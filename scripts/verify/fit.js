@@ -256,7 +256,7 @@ window.__fit = () => {
      window a boxed card is filled 1.15:1 apart from the page, so it stands out without a border to find it by. */
   const faint = new Set();
   for (const e of all) {
-    if (e.closest("button:disabled, input:disabled, select:disabled, [aria-disabled=true], svg, .slide") || !shown(e)) continue;
+    if (e.closest("button:disabled, input:disabled, select:disabled, [aria-disabled=true], svg") || (e.closest(".slide") && !e.closest(".empty")) || !shown(e)) continue;
     if (![...e.childNodes].some((n) => n.nodeType === 3 && n.textContent.trim())) continue;
     let fade = 1;
     for (let a = e; a; a = a.parentElement) fade *= Number(getComputedStyle(a).opacity);
@@ -304,7 +304,7 @@ window.__fit = () => {
     if (rows && !rows.children.length && !said) say("empty list says nothing", nav);
   }
   /* A box chosen on a slide's black canvas stands out from it 3:1, in light mode too. */
-  for (const box of all.filter((e) => e.matches(".lbox[aria-selected=true]"))) {
+  for (const box of all.filter((e) => e.matches(".lbox[aria-pressed=true]"))) {
     const canvas = box.parentElement;
     if (ratio(rgba(getComputedStyle(box).borderTopColor), behind(canvas)) < 3) say("chosen box lost on the canvas", box);
   }
@@ -383,6 +383,34 @@ window.__fit = () => {
   const texts = document.createTreeWalker(scope || document.body, NodeFilter.SHOW_TEXT);
   for (let n = texts.nextNode(); n; n = texts.nextNode()) {
     if (/\bhttps?:\/\//.test(n.textContent) && !n.parentElement.closest("code, kbd, input, textarea, [contenteditable]") && shown(n.parentElement)) say("shows a raw web address", n.parentElement);
+  }
+  /* Each control has a name to be read out and a role that allows its state; a click target is a control, not a bare
+     box. A field's hint reads at 4.5:1 on the field, as typed words do. */
+  const CONTROLS = "button, a[href], input:not([type=hidden]), select, textarea, summary, [contenteditable=true], [tabindex]:not([tabindex='-1']), [role=button], [role=tab], [role=option], [role=slider], [role=switch], [role=checkbox], [role=menuitem], [role=link]";
+  const ROLES = { "aria-selected": ["option", "tab", "gridcell", "row", "treeitem"], "aria-pressed": ["button"], "aria-checked": ["checkbox", "radio", "switch", "menuitemcheckbox", "menuitemradio", "option"] };
+  const roleOf = (e) => e.getAttribute("role") || (e.matches("button, summary, input[type=button], input[type=submit]") ? "button" : e.matches("a[href]") ? "link"
+    : e.matches("input[type=checkbox]") ? "checkbox" : e.matches("input[type=radio]") ? "radio" : e.matches("input[type=range]") ? "slider" : e.matches("select") ? "combobox"
+    : e.matches("input, textarea, [contenteditable=true]") ? "textbox" : "");
+  const spoken = (e) => {
+    const by = (e.getAttribute("aria-labelledby") || "").split(/\s+/).filter(Boolean).map((id) => document.getElementById(id)?.textContent ?? "").join(" ");
+    const labels = e.labels ? [...e.labels].map((l) => l.textContent).join(" ") : "";
+    const inner = e.matches("input, select, textarea, [contenteditable=true]") ? "" : e.textContent + [...e.querySelectorAll("img[alt], [aria-label]")].map((i) => i.alt || i.getAttribute("aria-label")).join(" ");
+    return [e.getAttribute("aria-label"), by, labels, inner, e.title, e.placeholder].filter(Boolean).join(" ").trim();
+  };
+  const unheard = (e) => !!e.closest("[aria-hidden=true], [inert]");
+  for (const e of all) {
+    if (!shown(e) || unheard(e)) continue;
+    if (e.matches(CONTROLS)) {
+      if (!spoken(e)) say("has no name", e);
+      for (const [state, roles] of Object.entries(ROLES)) if (e.hasAttribute(state) && !roles.includes(roleOf(e))) say(state + " on a " + (roleOf(e) || "box"), e);
+    } else {
+      for (const state of Object.keys(ROLES)) if (e.hasAttribute(state)) say(state + " on a box", e);
+      if (getComputedStyle(e).cursor === "pointer" && !e.closest(CONTROLS + ", label") && ![...e.children].some((c) => getComputedStyle(c).cursor === "pointer")) say("clicks with no role", e);
+    }
+    if (e.matches("input[placeholder]:not([value]), textarea[placeholder]") && !e.value && !e.disabled) {
+      const hint = rgba(getComputedStyle(e, "::placeholder").color);
+      if (ratio(over(hint, behind(e), hint[3]), behind(e)) < 4.5) say("hint too faint " + ratio(over(hint, behind(e), hint[3]), behind(e)).toFixed(2), e);
+    }
   }
   /* A sheet opens with nothing ringed: never on its close button. */
   if (dialog && document.activeElement?.matches("[data-close]")) say("takes the first focus", document.activeElement);
@@ -463,7 +491,8 @@ window.__tour = async (d, keep) => {
   setMode("run");
   /* The Lower third sheet is looked at with a name typed, so its preview is checked drawn. */
   const lower = async () => { d.$("#lowerName").value = "Pastor Dan Smith"; d.$("#lowerSecond").value = "Lead Pastor"; await openLower(); };
-  const sheets = { messages: openPage, "lower thirds": lower, "new playlist": () => openPlaylistSheet(null),
+  const blank = async () => { d.$("#lowerName").value = ""; d.$("#lowerSecond").value = ""; await openLower(); };
+  const sheets = { messages: openPage, "lower thirds empty": blank, "lower thirds": lower, "new playlist": () => openPlaylistSheet(null),
     "new song": openNewSong, "new service": openServiceSheet, import: () => click("#importBtn"), shortcuts: openShortcuts,
     duplicates: openDuplicates, timers: openTimers, layouts: openLayouts, "stage layouts": openStageLayouts, macros: openMacros, theme: () => editTheme(app.themes.find((t) => t.id === "lyrics") ?? app.themes[0]), welcome: openWelcome };
   for (const [name, open] of Object.entries(sheets)) await look(name, open);

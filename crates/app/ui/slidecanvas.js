@@ -81,7 +81,7 @@ function frameBox(node, frame) {
 
 function boxNode(e, item, at, here, theme, cqw) {
   const content = item.content;
-  const box = el("div", { className: `bx ${content.kind}`, "aria-selected": String(e.box === at) });
+  const box = el("div", { className: `bx ${content.kind}`, "aria-current": String(e.box === at) });
   box.dataset.at = at;
   frameBox(box, item.frame);
   if (content.kind === "words" || content.kind === "text") {
@@ -92,13 +92,30 @@ function boxNode(e, item, at, here, theme, cqw) {
     box.append(fitting(words));
   } else if (content.kind === "shape") {
     Object.assign(box.style, { background: content.fill, opacity: String(content.opacity / 100), borderRadius: content.shape === "ellipse" ? "50%" : "" });
+    pickable(e, box, at, content.shape === "ellipse" ? "Oval" : "Rectangle");
   } else if (content.kind === "media") {
     const picture = el("img", { alt: "", draggable: false, style: { objectFit: content.fit === "fill" ? "cover" : "contain" } });
     mediaThumb(content.media).then((url) => { if (url) picture.src = url; });
     box.append(picture);
+    pickable(e, box, at, named("media", content.media)?.name ?? "Picture");
   }
   if (e.box === at) box.append(...HANDLES.map((hd) => el("span", { className: "hd", "data-hd": hd })));
   return box;
+}
+
+// A shape or picture box is a button too, so the keyboard picks it as a click does; a words box picks with its words.
+function pickable(e, box, at, name) {
+  Object.assign(box, { tabIndex: 0 });
+  box.setAttribute("role", "button");
+  box.setAttribute("aria-label", name);
+  box.setAttribute("aria-pressed", String(e.box === at));
+  box.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" && event.key !== " ") return;
+    event.preventDefault();
+    e.box = at;
+    renderEditor();
+    $(`#canvas .bx[data-at="${at}"]`)?.focus();
+  });
 }
 
 function typed(e, at, kind, words, theme) {
@@ -205,6 +222,7 @@ function formatBar(e, theme, items) {
   const images = (app.library.media?.list ?? []).filter((item) => item.kind === "image");
   const image = choose("image", "", [["", images.length ? "+ Image" : "No images in Media"], ...images.map((item) => [item.id, item.name])],
     (id) => { if (id) slideAdd(e, theme, "media", id); });
+  image.setAttribute("aria-label", "Add a picture");
   image.disabled = full || !images.length;
   const parts = [button("+ Text", () => slideAdd(e, theme, "text"), { disabled: full, "data-fmt": "text" }), image,
     button("+ Shape", () => slideAdd(e, theme, "shape"), { disabled: full, "data-fmt": "shape" })];

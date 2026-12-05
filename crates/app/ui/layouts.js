@@ -169,7 +169,9 @@ function renderLayouts() {
       ...(item.content.kind === "shape" ? { background: item.content.fill, opacity: String(item.content.opacity / 100), borderRadius: item.content.shape === "ellipse" ? "50%" : "0" } : {}),
     } }, el("span", {}, boxLabel(item.content)), el("i", { className: "grip" }));
     box.dataset.item = String(index);
-    box.setAttribute("aria-selected", String(index === lay.chosen));
+    Object.assign(box, { tabIndex: 0 });
+    box.setAttribute("role", "button");
+    box.setAttribute("aria-pressed", String(index === lay.chosen));
     return box;
   }));
   renderPanel();
@@ -323,6 +325,15 @@ async function deleteLayout() {
 }
 
 // Dragging a box moves it; dragging its corner grip sizes it. Both stay on the canvas.
+// Return or Space on a box picks it, as a click does, and keeps the focus on it once it's redrawn.
+$("#layCanvas").addEventListener("keydown", (event) => {
+  const box = event.target.closest(".lbox");
+  if (!box || (event.key !== "Enter" && event.key !== " ")) return;
+  event.preventDefault();
+  lay.chosen = Number(box.dataset.item);
+  renderLayouts();
+  $(`#layCanvas .lbox[data-item="${lay.chosen}"]`)?.focus();
+});
 $("#layCanvas").addEventListener("pointerdown", (event) => {
   const box = event.target.closest(".lbox");
   if (!box) return;
