@@ -156,6 +156,17 @@ function put(node, text) {
   if (node.textContent !== value) node.textContent = value;
 }
 
+// One polite voice for what changes without the operator: the live slide, an unplugged output, a timer. Each kind
+// is said only when it changes, never its first reading unless `fresh` (a timer that appears has just started), and
+// nothing before the first poll is drawn, so opening the app is quiet.
+const heard = new Map();
+function announce(kind, text, fresh = false) {
+  if (!text) return;
+  const was = heard.get(kind);
+  heard.set(kind, text);
+  if (app.hearing && was !== text && (was !== undefined || fresh)) put($("#said"), text);
+}
+
 function fill(node, key, parts) {
   if (node.dataset.drawn === key) return;
   node.dataset.drawn = key;
@@ -1914,6 +1925,7 @@ function renderLive() {
     ? [el("b", {}, shown.what), theme ? ` in ${theme.name}` : "", ...(wordsCleared() ? [" · ", el("b", {}, "words cleared")] : [])]
     : [known ? "Clear. Type words and show them." : "Waiting for the engine."]));
   $("#whatson").dataset.live = shown ? "live" : known ? "clear" : "unknown";
+  announce("live", !known ? "" : frozen ? "Screens frozen" : shown ? `Live: ${shown.what}` : "Screens clear");
   renderNowPlaying();
   renderButtons();
   renderShelf();
@@ -2427,7 +2439,7 @@ function sheetError(box, fault) {
 
 // A clock past zero reads red, as ProPresenter's do.
 function putClock(clock, reading) {
-  clock.textContent = reading?.text ?? "";
+  put(clock, reading?.text ?? "");
   clock.classList.toggle("over", (reading?.seconds ?? 0) < 0);
 }
 
@@ -2449,6 +2461,7 @@ function renderLiveTimers() {
     const reading = app.timers.find((t) => t.timer === row.dataset.timer);
     putClock(row.querySelector(".clock"), reading);
     row.classList.toggle("paused", !reading?.running);
+    if (reading) announce(`timer ${reading.timer}`, `${reading.name}: ${!reading.running ? "stopped" : reading.seconds < 0 ? "past zero" : "running"}`, true);
   }
 }
 
@@ -5455,6 +5468,7 @@ async function poll() {
   renderFollow();
   followLive();
   renderMeter();
+  if (app.link === "up") app.hearing = true;
   if (app.shelf === "audio") renderShelf();
   if (app.link === "up" && libraryStale(was)) {
     app.pollsSinceLibrary = 0;
@@ -6043,8 +6057,9 @@ function renderLost() {
   const lost = lostOutputs();
   const button = $("#lostOut");
   button.hidden = !lost.length;
-  if (!lost.length) return;
   const lines = lost.map((l) => `${l.name} unplugged: ${l.what}`);
+  if (app.link === "up") announce("lost", lines.length ? lines.join(". ") : "Every output is plugged in again");
+  if (!lost.length) return;
   put(button.querySelector("[data-text]"), lines.length === 1 ? lines[0] : `${lines[0]} (and ${lines.length - 1} more)`);
   button.title = [...lines, `Opens Setup › ${lost[0].pane === "sound" ? "Sound" : "Screens & outputs"}`].join("\n");
   button.dataset.pane = lost[0].pane;

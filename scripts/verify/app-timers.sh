@@ -5,14 +5,14 @@
 # Start, Stop and Reset, each only when it applies. A started timer gets a row in the Live column that turns red once
 # it's past zero, holds when stopped and goes on Reset, while the stopping one rests at 0:00. Show on screens puts a
 # countdown on the audience screens as a stored message of the timer alone, made once, and is off for a timer whose
-# name can't be a message blank. In the Stage layouts sheet, the timer box's Shows list picks which timer it shows,
+# name can't be a message blank. A screen reader hears a timer start, pass zero and stop, politely. In the Stage layouts sheet, the timer box's Shows list picks which timer it shows,
 # stored with the layout, and the stage screen shows that timer rather than the first started one.
 # Paths: ^crates/app/ui/(app\.js|index\.html|app\.css|stagelayouts\.js)$
 # Paths: ^crates/app/src/engine\.rs$
 # Paths: ^crates/engine/src/timers\.rs$
 loop=app-timers
 usage="usage: scripts/verify/app-timers.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, makes timers in the Timers sheet with every field labelled, starts, stops and resets them from their rows, sees them in the Live column turning red past zero, shows a countdown on the audience screens, and picks which timer a stage layout's timer box shows"
-snap='const shown=(s)=>{const e=$(s);return e&&!e.hidden?e.textContent:""};const sel=$("#stlTimer");return {tag,link:$("#link").dataset.state||"",open:!!($("#sheetTimers")||{}).open,labs:$$("#timNew .lab").filter(l=>l.offsetParent!==null).map(l=>l.textContent),unlabelled:$$("#timNew :is(input,select)").filter(e=>!e.closest("label")).map(e=>e.id),rows:$$("#timerList > div").map(r=>r.dataset.timer+":"+[...r.querySelectorAll("button[data-act]")].map(b=>b.textContent+(b.disabled?"-":"+")).join(",")),clocks:$$("#timerList > div").map(r=>r.dataset.timer+"="+r.querySelector(".clock").textContent),live:$("#liveTimers").hidden?[]:$$("#liveTimerRows .timrow").map(r=>{const c=r.querySelector(".clock");return r.querySelector(".name").textContent+"|"+c.textContent+"|"+(c.classList.contains("over")?getComputedStyle(c).color:"plain")}),err:shown("#timerErr"),stlOpen:!!($("#sheetStageLayouts")||{}).open,stlTimer:sel?[...sel.options].map(o=>o.textContent).join(",")+"="+sel.value:"none",ids:$$("#stlList [data-layout]").map(b=>b.dataset.layout).join(",")}'
+snap='const shown=(s)=>{const e=$(s);return e&&!e.hidden?e.textContent:""};const sel=$("#stlTimer");return {tag,link:$("#link").dataset.state||"",open:!!($("#sheetTimers")||{}).open,labs:$$("#timNew .lab").filter(l=>l.offsetParent!==null).map(l=>l.textContent),unlabelled:$$("#timNew :is(input,select)").filter(e=>!e.closest("label")).map(e=>e.id),rows:$$("#timerList > div").map(r=>r.dataset.timer+":"+[...r.querySelectorAll("button[data-act]")].map(b=>b.textContent+(b.disabled?"-":"+")).join(",")),clocks:$$("#timerList > div").map(r=>r.dataset.timer+"="+r.querySelector(".clock").textContent),live:$("#liveTimers").hidden?[]:$$("#liveTimerRows .timrow").map(r=>{const c=r.querySelector(".clock");return r.querySelector(".name").textContent+"|"+c.textContent+"|"+(c.classList.contains("over")?getComputedStyle(c).color:"plain")}),err:shown("#timerErr"),stlOpen:!!($("#sheetStageLayouts")||{}).open,stlTimer:sel?[...sel.options].map(o=>o.textContent).join(",")+"="+sel.value:"none",ids:$$("#stlList [data-layout]").map(b=>b.dataset.layout).join(","),said:(window.__said||["none"]).join(" / ")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
@@ -44,11 +44,12 @@ ask made 'd.$("#timKinds [data-kind=countdown]").click();d.type("#timNewName","S
 [ "$(row made service)" = "service:Start+,Stop-,Reset-,Show on screens+" ] \
   && ok "a timer not started offers Start, with Stop and Reset there but off" || fail "a new timer's buttons: $(cat "$evidence/made.json")"
 
-ask over "$(press service start_timer)"'await d.until(s=>s.live.length===1&&s.live[0].split("|")[2]!=="plain")'
+ask over 'window.__said=[];new MutationObserver(()=>window.__said.push(d.$("#said").textContent)).observe(d.$("#said"),{childList:true,characterData:true,subtree:true});'"$(press service start_timer)"'await d.until(s=>s.live.length===1&&s.live[0].split("|")[2]!=="plain")'
 over_colour="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["live"][0].split("|")[2])' "$evidence/over.json" 2>> "$log")"
 [[ "$(ui over live)" == '["Service|-0:0'* ]] && red "$over_colour" && [ "$(row over service)" = "service:Start-,Stop+,Reset+,Show on screens+" ] \
   && ok "a started countdown shows in the Live column and turns red past zero ($over_colour), with only Stop and Reset on" \
   || fail "the Live column past zero: $(cat "$evidence/over.json")"
+[[ "$(ui over said)" == *"Service: past zero"* ]] && ok "a screen reader hears the timer start and pass zero, politely: $(ui over said)" || fail "the timer, said: $(ui over said)"
 
 ask halted "$(press doors start_timer)"'await d.until(s=>s.live.includes("Doors|0:00|plain"));await d.hold(1500)'
 python3 -I -c 'import json,sys; live=json.load(open(sys.argv[1]))["live"]; sys.exit(0 if "Doors|0:00|plain" in live and any(r.startswith("Service|-") and not r.endswith("|plain") for r in live) else 1)' "$evidence/halted.json" \
@@ -57,7 +58,7 @@ python3 -I -c 'import json,sys; live=json.load(open(sys.argv[1]))["live"]; sys.e
 ask held "$(press service stop_timer)"'await d.until(s=>s.rows[1].startsWith("service:Carry on+"))'
 ask reset "$(press service reset_timer)"'await d.until(s=>s.live.length===1)'
 [ "$(row held service)" = "service:Carry on+,Stop-,Reset+,Show on screens+" ] && [ "$(ui held live | grep -c Service)" = 1 ] && [[ "$(ui reset live)" == '["Doors|'* ]] \
-  && ok "Stop holds a timer in the Live column ready to carry on, and Reset takes it off" || fail "Stop and Reset: $(cat "$evidence/held.json") $(cat "$evidence/reset.json")"
+  && [[ "$(ui held said)" == *"Service: stopped"* ]] && ok "Stop holds a timer in the Live column ready to carry on, a screen reader hears it stop, and Reset takes it off" || fail "Stop and Reset: $(cat "$evidence/held.json") $(cat "$evidence/reset.json")"
 
 messages() { "$cli" message list | python3 -I -c 'import json,sys; print(" | ".join(m["name"]+"="+m["text"] for m in json.load(sys.stdin)["messages"]))'; }
 ask shown "$(press doors show)"'await d.hold(800);'"$(press doors show)"'await d.hold(800)'

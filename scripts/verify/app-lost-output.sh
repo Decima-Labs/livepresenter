@@ -4,11 +4,11 @@
 # sound desk, the status bar in Run says nothing while both are plugged in. Unplugging the projector mid-service names it
 # in the status bar in Run, with why nothing shows, and plugging it back in clears it. Unplugging the desk names it with
 # why nothing plays, both unplugged name the first and count the rest, and clicking the warning opens the Setup pane
-# that fixes it.
+# that fixes it. A screen reader hears each unplugging and the plugging back in, politely, and nothing at start.
 # Paths: ^crates/app/ui/(app\.js|index\.html|app\.css)$
 loop=app-lost-output
 usage="usage: scripts/verify/app-lost-output.sh [--bin <dir>]: starts the engine with a made-up projector and sound desk and the operator app headless against it, then unplugs each mid-service and proves the status bar in Run names what was lost and why, and clears once it's back. Exit 0 passed, 1 a step failed, 2 a problem with the loop itself."
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden&&!e.closest("[hidden]")};return {tag,link:$("#link").dataset.state||"",lost:v("#lostOut")?$("#lostOut").textContent:"",title:$("#lostOut").title,live:$("#lostOut").getAttribute("aria-live")||"",pane:["screens","sound"].filter(p=>v("#pane-"+p)).join(",")}'
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden&&!e.closest("[hidden]")};return {tag,link:$("#link").dataset.state||"",lost:v("#lostOut")?$("#lostOut").textContent:"",title:$("#lostOut").title,said:$("#said")?.textContent??"none",pane:["screens","sound"].filter(p=>v("#pane-"+p)).join(",")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 mac='{"id":"1","name":"Built-in Retina Display","width":3024,"height":1964,"x":0,"y":0,"main":true}'
@@ -41,16 +41,16 @@ start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin" "LIVEPRESENTER_DISPLAY
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
 
 ask plugged 'await d.until(s=>s.link==="up");await d.hold(3000)'
-[ -z "$(ui plugged lost)" ] && [ -z "$(ui plugged error)" ] && ok "with the projector and the desk plugged in, the status bar warns of nothing" || fail "with everything plugged in: $(cat "$evidence/plugged.json")"
+[ -z "$(ui plugged lost)" ] && [ -z "$(ui plugged error)" ] && [ -z "$(ui plugged said)" ] && ok "with the projector and the desk plugged in, the status bar warns of nothing" || fail "with everything plugged in: $(cat "$evidence/plugged.json")"
 
 plug "$mac"
 ask projector 'await d.until(s=>s.lost!=="")'
-[ "$(ui projector lost)" = "EPSON PJ unplugged: the audience screen shows nowhere" ] && [ "$(ui projector live)" = polite ] \
+[ "$(ui projector lost)" = "EPSON PJ unplugged: the audience screen shows nowhere" ] && [ "$(ui projector said)" = "$(ui projector lost)" ] \
   && ok "the projector unplugged mid-service is named in Run's status bar: $(ui projector lost)" || fail "with the projector unplugged: $(cat "$evidence/projector.json")"
 
 plug "$mac" "$projector"
 ask back 'await d.until(s=>s.lost==="")'
-[ -z "$(ui back lost)" ] && [ -z "$(ui back error)" ] && ok "plugged back in, the warning clears" || fail "with the projector back: $(cat "$evidence/back.json")"
+[ -z "$(ui back lost)" ] && [ -z "$(ui back error)" ] && [ "$(ui back said)" = "Every output is plugged in again" ] && ok "plugged back in, the warning clears and a screen reader hears so" || fail "with the projector back: $(cat "$evidence/back.json")"
 
 sound_devices no
 ask desk 'await d.until(s=>s.lost!=="")'
@@ -59,7 +59,7 @@ ask desk 'await d.until(s=>s.lost!=="")'
 
 plug "$mac"
 ask both 'await d.until(s=>s.lost.includes("more"))'
-[ "$(ui both lost)" = "EPSON PJ unplugged: the audience screen shows nowhere (and 1 more)" ] && [[ "$(ui both title)" == *"Sound Desk unplugged: nothing plays"* ]] \
+[ "$(ui both lost)" = "EPSON PJ unplugged: the audience screen shows nowhere (and 1 more)" ] && [[ "$(ui both title)" == *"Sound Desk unplugged: nothing plays"* ]] && [ "$(ui both said)" = "EPSON PJ unplugged: the audience screen shows nowhere. Sound Desk unplugged: nothing plays" ] \
   && ok "with both unplugged, the first is named and its tooltip lists both: $(ui both lost)" || fail "with both unplugged: $(cat "$evidence/both.json")"
 
 ask open 'd.$("#lostOut").click();await d.until(s=>s.pane!=="")'
