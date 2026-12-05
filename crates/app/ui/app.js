@@ -6651,6 +6651,7 @@ function showPane(pane) {
   if (pane === "themes") { loadStarters(); loadThemes(); }
   if (pane === "bibles") { renderBiblePane(); loadLibrary(); }
   if (pane === "ndi") loadNdi(true);
+  if (pane === "record") loadRecord();
   if (pane === "sound") { loadSound(); loadSinger(); }
   if (pane === "decklink") loadDecklink(true);
   hideCode();

@@ -16,6 +16,7 @@ mod network;
 mod planning_center;
 mod playlists;
 mod props;
+mod record;
 mod remote;
 mod screens;
 mod singer;
@@ -150,6 +151,9 @@ enum Action {
     /// Following the singer: the sound input and channel the lead vocal arrives on, such as Dante
     #[command(subcommand)]
     Singer(singer::SingerAction),
+    /// Recording a screen, with the mixed sound, to a movie file on this Mac
+    #[command(subcommand)]
+    Record(record::RecordAction),
     /// A backup Mac: follow the main Mac's live screens, and take over when it fails
     #[command(subcommand)]
     Follow(follow::FollowAction),
@@ -943,6 +947,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Network(action) => network::run(&action, client)?,
         Action::Midi(action) => midi::run(&action, client)?,
         Action::Singer(action) => singer::run(action, client)?,
+        Action::Record(action) => record::run(action, client)?,
         Action::Follow(action) => follow::run(action, client)?,
         Action::Media(action) => media(action, client)?,
         Action::Library(LibraryAction::Slides { cue }) => slides(&cue, client)?,
