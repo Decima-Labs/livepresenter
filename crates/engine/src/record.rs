@@ -67,7 +67,8 @@ struct State {
 struct Job {
     feed: RecordFeed,
     format: RecordFormat,
-    file: PathBuf,
+    /// The movie file; none for a stream.
+    file: Option<PathBuf>,
     size: (u32, u32),
     started: Instant,
     /// The newest frame of the recorded screen at the recording's size.
@@ -106,13 +107,16 @@ impl Recorder {
     pub fn status(&self) -> RecordStatus {
         let state = self.inner.lock();
         RecordStatus {
-            recording: state.job.as_ref().map(|job| Recording {
-                feed: job.feed,
-                format: job.format,
-                file: job.file.display().to_string(),
-                seconds: job.started.elapsed().as_secs(),
-                bytes: std::fs::metadata(&job.file).map_or(0, |meta| meta.len()),
-                frames_held: job.held,
+            recording: state.job.as_ref().and_then(|job| {
+                let file = job.file.as_ref()?;
+                Some(Recording {
+                    feed: job.feed,
+                    format: job.format,
+                    file: file.display().to_string(),
+                    seconds: job.started.elapsed().as_secs(),
+                    bytes: std::fs::metadata(file).map_or(0, |meta| meta.len()),
+                    frames_held: job.held,
+                })
             }),
             folder: self.inner.folder.display().to_string(),
             disk_free_bytes: disk_free(&self.inner.folder),
@@ -135,14 +139,14 @@ impl Recorder {
     }
 
     /// Takes a new frame of `feed`, BGRA at `size`; one of another size is left out.
-    pub fn send(&self, feed: RecordFeed, bgra: Vec<u8>, size: (u32, u32)) {
+    pub fn send(&self, feed: RecordFeed, bgra: &Arc<Vec<u8>>, size: (u32, u32)) {
         let mut state = self.inner.lock();
         if let Some(job) = state
             .job
             .as_mut()
             .filter(|job| job.feed == feed && job.size == size)
         {
-            job.frame = Some(Arc::new(bgra));
+            job.frame = Some(Arc::clone(bgra));
         }
     }
 
@@ -166,8 +170,7 @@ impl Recorder {
         start: RecordStart,
         size: (u32, u32),
     ) -> Result<RecordStatus, Refusal> {
-        let mut state = self.inner.lock();
-        if state.job.is_some() {
+        if self.inner.lock().job.is_some() {
             return Err(Refusal::Recording);
         }
         let format = start.format.unwrap_or_default();
@@ -177,13 +180,36 @@ impl Recorder {
             Refusal::Failed(format!("{} couldn't be made: {error}", folder.display()))
         })?;
         let file = new_file(folder);
+        self.begin(feed, format, Some(file.clone()), size, |sound, log| {
+            tools.recorder(size, sound, format, &file, log)
+        })?;
+        tracing::info!(file = %file.display(), ?feed, ?format, "recording");
+        Ok(self.status())
+    }
+
+    /// Starts sending `feed` at `size` with the mix's sound to the FFmpeg `spawn` starts, given
+    /// the sound's socket and FFmpeg's log.
+    ///
+    /// # Errors
+    /// One is already going, or FFmpeg or its socket couldn't be started.
+    pub(crate) fn begin(
+        &self,
+        feed: RecordFeed,
+        format: RecordFormat,
+        file: Option<PathBuf>,
+        size: (u32, u32),
+        spawn: impl FnOnce(&Path, std::fs::File) -> anyhow::Result<Child>,
+    ) -> Result<(), Refusal> {
+        let mut state = self.inner.lock();
+        if state.job.is_some() {
+            return Err(Refusal::Recording);
+        }
         let socket_dir = private_dir().map_err(|error| {
             Refusal::Failed(format!(
                 "no private folder for the sound to pass through: {error}"
             ))
         })?;
-        let started = launch(tools, size, format, &file, &socket_dir);
-        let (child, listener) = match started {
+        let (child, listener) = match launch(&socket_dir, spawn) {
             Ok(started) => started,
             Err(error) => {
                 let _ = std::fs::remove_dir_all(&socket_dir);
@@ -193,7 +219,7 @@ impl Recorder {
         state.job = Some(Job {
             feed,
             format,
-            file: file.clone(),
+            file,
             size,
             started: Instant::now(),
             frame: None,
@@ -210,9 +236,7 @@ impl Recorder {
             state.job = None;
             return Err(Refusal::Failed(format!("no thread to record on: {error}")));
         }
-        drop(state);
-        tracing::info!(file = %file.display(), ?feed, ?format, "recording");
-        Ok(self.status())
+        Ok(())
     }
 
     /// Stops the recording and waits for its file to be finished.
@@ -275,11 +299,8 @@ fn private_dir() -> std::io::Result<PathBuf> {
 }
 
 fn launch(
-    tools: &Tools,
-    size: (u32, u32),
-    format: RecordFormat,
-    file: &Path,
     socket_dir: &Path,
+    spawn: impl FnOnce(&Path, std::fs::File) -> anyhow::Result<Child>,
 ) -> Result<(Child, UnixListener), String> {
     let socket = socket_dir.join("sound");
     let listener = UnixListener::bind(&socket)
@@ -287,9 +308,7 @@ fn launch(
         .map_err(|error| format!("the sound socket couldn't be opened: {error}"))?;
     let log = std::fs::File::create(socket_dir.join("ffmpeg.log"))
         .map_err(|error| format!("FFmpeg's log couldn't be made: {error}"))?;
-    let child = tools
-        .recorder(size, &socket, format, file, log)
-        .map_err(|error| format!("{error:#}"))?;
+    let child = spawn(&socket, log).map_err(|error| format!("{error:#}"))?;
     Ok((child, listener))
 }
 
@@ -329,9 +348,9 @@ fn pace(inner: &Inner, mut child: Child, listener: UnixListener, socket_dir: &Pa
     });
     let _ = std::fs::remove_dir_all(socket_dir);
     let mut state = inner.lock();
-    if let Some(job) = state.job.take() {
-        tracing::info!(file = %job.file.display(), "recording finished");
-        state.last_file = Some(job.file);
+    if let Some(file) = state.job.take().and_then(|job| job.file) {
+        tracing::info!(file = %file.display(), "recording finished");
+        state.last_file = Some(file);
     }
     state.problem = problem;
     inner.ended.notify_all();

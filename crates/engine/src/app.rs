@@ -262,7 +262,7 @@ pub struct App {
     video: Arc<AtomicU64>,
     decklink: Arc<Feed>,
     ndi: Ndi,
-    recorder: Option<crate::record::Recorder>,
+    taps: Option<crate::stream::Taps>,
     looping: Arc<Looping>,
     /// What the meter reads.
     levels: Arc<crate::audio::Levels>,
@@ -307,7 +307,7 @@ struct Screen {
     /// Each stage screen's window, made the first time it's put on a display.
     stages: PerStage<Option<Arc<Window>>>,
     renderer: Renderer,
-    recorder: Option<crate::record::Recorder>,
+    taps: Option<crate::stream::Taps>,
 }
 
 impl App {
@@ -336,7 +336,7 @@ impl App {
             behind: None,
             decklink,
             ndi,
-            recorder: None,
+            taps: None,
             looping,
             levels: Arc::default(),
             walls: None,
@@ -358,10 +358,10 @@ impl App {
         self
     }
 
-    /// Draws the recorded screen for `recorder` while it records.
+    /// Draws the recorded and streamed screens for `taps` while they go.
     #[must_use]
-    pub fn recording(mut self, recorder: crate::record::Recorder) -> Self {
-        self.recorder = Some(recorder);
+    pub fn recording(mut self, taps: crate::stream::Taps) -> Self {
+        self.taps = Some(taps);
         self
     }
 
@@ -400,7 +400,7 @@ impl App {
             window,
             stages: PerStage::default(),
             renderer,
-            recorder: self.recorder.clone(),
+            taps: self.taps.clone(),
         });
         Ok(())
     }
@@ -1178,15 +1178,23 @@ impl Screen {
         self.record(look, patterns);
     }
 
-    /// Draws the recorded screen for the recording, while one is going.
+    /// Draws the screens the recording and the stream take, while either is going.
     fn record(&mut self, look: Look, patterns: Patterns) {
-        let Some(feed) = self
-            .recorder
-            .as_ref()
-            .and_then(crate::record::Recorder::wanted)
-        else {
+        let Some(taps) = self.taps.clone() else {
             return;
         };
+        for feed in taps.wanted() {
+            self.record_one(&taps, feed, look, patterns);
+        }
+    }
+
+    fn record_one(
+        &mut self,
+        taps: &crate::stream::Taps,
+        feed: RecordFeed,
+        look: Look,
+        patterns: Patterns,
+    ) {
         let (width, height) = crate::render::canvas();
         let (pattern, look, moving) = match feed {
             RecordFeed::Audience => (patterns.audience, look.audience, MovingScreen::Audience),
@@ -1198,10 +1206,9 @@ impl Screen {
                 .renderer
                 .capture_bgra(width, height, look, moving, OutputName::Ndi, None),
         };
-        match (drawn, &self.recorder) {
-            (Ok(bgra), Some(recorder)) => recorder.send(feed, bgra, (width, height)),
-            (Ok(_), None) => {}
-            (Err(error), _) => tracing::warn!(%error, "couldn't draw a frame to record"),
+        match drawn {
+            Ok(bgra) => taps.send(feed, bgra, (width, height)),
+            Err(error) => tracing::warn!(%error, "couldn't draw a frame to record"),
         }
     }
 }

@@ -112,4 +112,5 @@ pub(crate) fn add_paths(
             },
         }),
     );
+    crate::stream::add_paths(paths, generator, problems);
 }

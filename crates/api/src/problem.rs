@@ -133,6 +133,10 @@ pub enum ProblemCode {
     Recording,
     NotRecording,
     RecordFailed,
+    Streaming,
+    NotStreaming,
+    NoStreamDestination,
+    StreamFailed,
 }
 
 impl ProblemCode {
@@ -211,6 +215,9 @@ impl ProblemCode {
             | Self::FollowOff
             | Self::Recording
             | Self::NotRecording
+            | Self::Streaming
+            | Self::NotStreaming
+            | Self::NoStreamDestination
             | Self::StillMoving => 409,
             Self::BodyTooLarge => 413,
             Self::UnsupportedMediaType => 415,
@@ -259,6 +266,7 @@ impl ProblemCode {
             | Self::DecklinkUnfinished
             | Self::NdiUnavailable
             | Self::RecordFailed
+            | Self::StreamFailed
             | Self::AudioFailed
             | Self::AudioListFailed
             | Self::InputFailed
@@ -414,6 +422,10 @@ impl ProblemCode {
             Self::Recording => "A recording is already going; stop it first",
             Self::NotRecording => "Nothing is recording",
             Self::RecordFailed => "The recording couldn't start; nothing is recording",
+            Self::Streaming => "A stream is already going; stop it first",
+            Self::NotStreaming => "Nothing is streaming",
+            Self::NoStreamDestination => "No server and stream key are set to stream to",
+            Self::StreamFailed => "The stream couldn't start or its key couldn't be kept",
             Self::LookExists => "A look already has that id; nothing was changed",
             Self::LookLibraryFull => "The looks are as many as can be kept; delete one first",
             Self::LookStoreFailed => "The looks couldn't be saved; nothing was changed",

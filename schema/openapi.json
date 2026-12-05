@@ -6133,7 +6133,11 @@
           "props_full",
           "recording",
           "not_recording",
-          "record_failed"
+          "record_failed",
+          "streaming",
+          "not_streaming",
+          "no_stream_destination",
+          "stream_failed"
         ],
         "type": "string"
       },
@@ -8455,6 +8459,135 @@
       "Stop": {
         "additionalProperties": false,
         "description": "Stops the live video and shows its first frame again.",
+        "type": "object"
+      },
+      "StreamDestination": {
+        "additionalProperties": false,
+        "description": "Where to stream: the server's address and the stream key it gave.",
+        "properties": {
+          "key": {
+            "description": "The stream key; kept in the Keychain and never sent back.",
+            "type": "string"
+          },
+          "url": {
+            "description": "The server's address without the key, such as `rtmps://a.rtmps.youtube.com/live2`.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "url",
+          "key"
+        ],
+        "type": "object"
+      },
+      "StreamState": {
+        "oneOf": [
+          {
+            "const": "connecting",
+            "description": "Reaching the server for the first time.",
+            "type": "string"
+          },
+          {
+            "const": "live",
+            "description": "The server is taking the stream.",
+            "type": "string"
+          },
+          {
+            "const": "reconnecting",
+            "description": "The server was lost; trying again every few seconds.",
+            "type": "string"
+          }
+        ]
+      },
+      "StreamStatus": {
+        "additionalProperties": false,
+        "description": "Where streams go, whether a key is kept, and the stream going on now.",
+        "properties": {
+          "key_kept": {
+            "description": "Whether a stream key is kept in the Keychain.",
+            "type": "boolean"
+          },
+          "problem": {
+            "description": "Why the last stream stopped on its own, or what is wrong with the server now.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "streaming": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Streaming"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Null while nothing is streaming."
+          },
+          "url": {
+            "description": "The server's address; null until one is set.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "key_kept"
+        ],
+        "type": "object"
+      },
+      "Streaming": {
+        "additionalProperties": false,
+        "description": "The stream going on now.",
+        "properties": {
+          "feed": {
+            "$ref": "#/components/schemas/RecordFeed"
+          },
+          "frames_dropped": {
+            "description": "Frames left out because the network fell behind or the server was lost.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kbps_sent": {
+            "description": "What went to the server over the last second or two, in kilobits a second.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "kbps_target": {
+            "description": "The picture bitrate asked for, in kilobits a second.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "reconnects": {
+            "description": "How many times the server was lost and reached again.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "seconds": {
+            "description": "How long it has been streaming, in whole seconds.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "state": {
+            "$ref": "#/components/schemas/StreamState"
+          }
+        },
+        "required": [
+          "feed",
+          "state",
+          "seconds",
+          "kbps_target",
+          "kbps_sent",
+          "frames_dropped",
+          "reconnects"
+        ],
         "type": "object"
       },
       "SyncCode": {
@@ -15906,6 +16039,104 @@
         "summary": "Choose the sound input and channel the lead vocal arrives on, such as a Dante Virtual Soundcard channel, or null to stop listening; kept across restarts",
         "x-cli": "singer choose",
         "x-scope": "outputs:admin"
+      }
+    },
+    "/v1/stream": {
+      "get": {
+        "operationId": "stream_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamStatus"
+                }
+              }
+            },
+            "description": "Whether it is streaming"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Whether a stream is going on, with its bitrate, dropped frames and reconnects, and where streams go",
+        "x-cli": "stream status",
+        "x-scope": "live:view"
+      }
+    },
+    "/v1/stream/destination": {
+      "delete": {
+        "operationId": "stream_destination_forget",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamStatus"
+                }
+              }
+            },
+            "description": "Nowhere to stream"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Forget the server and remove its stream key from the Keychain",
+        "x-cli": "stream forget",
+        "x-scope": "admin"
+      },
+      "put": {
+        "operationId": "stream_destination_set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StreamDestination"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/StreamStatus"
+                }
+              }
+            },
+            "description": "Where streams go now"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Set the server to stream to and its stream key, which goes in the Keychain",
+        "x-cli": "stream set",
+        "x-scope": "admin"
       }
     },
     "/v1/sync": {

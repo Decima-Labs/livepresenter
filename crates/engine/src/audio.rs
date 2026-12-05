@@ -255,7 +255,7 @@ pub struct Destination {
 pub struct Bus {
     ndi: crate::ndi::Ndi,
     decklink: Arc<crate::decklink::Feed>,
-    recorder: crate::record::Recorder,
+    taps: crate::stream::Taps,
     mixing: Mutex<Mixing>,
 }
 
@@ -278,19 +278,19 @@ impl Bus {
     pub fn new(
         ndi: crate::ndi::Ndi,
         decklink: Arc<crate::decklink::Feed>,
-        recorder: crate::record::Recorder,
+        taps: crate::stream::Taps,
     ) -> Arc<Self> {
         Arc::new(Self {
             ndi,
             decklink,
-            recorder,
+            taps,
             mixing: Mutex::default(),
         })
     }
 
-    /// The recorder the mixed sound also goes to.
-    pub fn recorder(&self) -> &crate::record::Recorder {
-        &self.recorder
+    /// The recording and the stream the mixed sound also goes to.
+    pub fn taps(&self) -> &crate::stream::Taps {
+        &self.taps
     }
 
     fn join(self: &Arc<Self>) -> Inlet {
@@ -320,7 +320,7 @@ impl Bus {
         mixing.start += ready as u64;
         self.ndi.send_sound(&sent);
         self.decklink.send_sound(&sent);
-        self.recorder.send_sound(&sent);
+        self.taps.send_sound(&sent);
     }
 }
 

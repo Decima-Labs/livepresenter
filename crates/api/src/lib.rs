@@ -46,6 +46,7 @@ pub mod songs;
 pub mod songselect;
 pub mod stage;
 pub mod stage_layouts;
+pub mod stream;
 pub mod sync;
 pub mod theme;
 pub mod timers;
@@ -108,6 +109,8 @@ pub mod routes {
     pub const DECKLINK_PROFILE: &str = "/v1/devices/decklink/profile";
     pub const NDI: &str = "/v1/devices/ndi";
     pub const RECORD: &str = "/v1/record";
+    pub const STREAM: &str = "/v1/stream";
+    pub const STREAM_DESTINATION: &str = "/v1/stream/destination";
     pub const THEMES: &str = "/v1/library/themes";
     pub const FONTS: &str = "/v1/library/fonts";
     pub const THEME: &str = "/v1/library/themes/{id}";
