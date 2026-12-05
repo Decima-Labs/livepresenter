@@ -22,6 +22,11 @@ pub enum LibraryError {
     Number,
     #[error("a passage's last verse can't come before its first")]
     VerseOrder,
+    #[error(
+        "a passage has at most {} parts, such as Romans 5:8; 6:23",
+        Passage::MOST_PARTS
+    )]
+    PassageParts,
 }
 
 macro_rules! library_id {
@@ -192,6 +197,9 @@ pub const VERSE_NUMBER_MAX: u16 = 200;
 pub struct Number(u16);
 
 impl Number {
+    /// The first chapter or verse.
+    pub const MIN: Self = Self(1);
+
     #[must_use]
     pub fn get(self) -> u16 {
         self.0
@@ -226,7 +234,9 @@ impl JsonSchema for Number {
     }
 }
 
-/// Verses in one chapter, such as John 3:16-18. A whole chapter leaves both verses out.
+/// Verses of one book, such as John 3:16-18, John 3:16-4:2 or Romans 5:8; 6:23. Its first part is
+/// `chapter` and `verses`, and `more` holds each part after it, one chapter each, in the order
+/// they're read. A whole chapter leaves its verses out.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields, try_from = "PassageFields")]
 pub struct Passage {
@@ -234,6 +244,31 @@ pub struct Passage {
     pub chapter: Number,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verses: Option<Verses>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub more: Vec<PassagePart>,
+}
+
+/// Verses in one chapter, or the whole chapter when they're left out.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PassagePart {
+    pub chapter: Number,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub verses: Option<Verses>,
+}
+
+impl Passage {
+    /// The most parts a passage has, its first included.
+    pub const MOST_PARTS: usize = 32;
+
+    /// Each part in the order it's read, the first first.
+    pub fn parts(&self) -> impl Iterator<Item = PassagePart> + '_ {
+        std::iter::once(PassagePart {
+            chapter: self.chapter,
+            verses: self.verses,
+        })
+        .chain(self.more.iter().copied())
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -251,19 +286,29 @@ struct PassageFields {
     chapter: Number,
     #[serde(default)]
     verses: Option<Verses>,
+    #[serde(default)]
+    more: Vec<PassagePart>,
 }
 
 impl TryFrom<PassageFields> for Passage {
     type Error = LibraryError;
 
     fn try_from(fields: PassageFields) -> Result<Self, LibraryError> {
-        if fields.verses.is_some_and(|v| v.last < v.first) {
+        if fields.more.len() >= Self::MOST_PARTS {
+            return Err(LibraryError::PassageParts);
+        }
+        if std::iter::once(&fields.verses)
+            .chain(fields.more.iter().map(|part| &part.verses))
+            .flatten()
+            .any(|v| v.last < v.first)
+        {
             return Err(LibraryError::VerseOrder);
         }
         Ok(Self {
             book: fields.book,
             chapter: fields.chapter,
             verses: fields.verses,
+            more: fields.more,
         })
     }
 }

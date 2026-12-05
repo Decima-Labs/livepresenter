@@ -624,6 +624,10 @@
       "BibleVerse": {
         "additionalProperties": false,
         "properties": {
+          "chapter": {
+            "$ref": "#/components/schemas/Number",
+            "description": "The chapter the verse is in, which changes along a passage such as John 3:16-4:2."
+          },
           "text": {
             "type": "string"
           },
@@ -632,6 +636,7 @@
           }
         },
         "required": [
+          "chapter",
           "verse",
           "text"
         ],
@@ -4785,13 +4790,20 @@
       },
       "Passage": {
         "additionalProperties": false,
-        "description": "Verses in one chapter, such as John 3:16-18. A whole chapter leaves both verses out.",
+        "description": "Verses of one book, such as John 3:16-18, John 3:16-4:2 or Romans 5:8; 6:23. Its first part is\n`chapter` and `verses`, and `more` holds each part after it, one chapter each, in the order\nthey're read. A whole chapter leaves its verses out.",
         "properties": {
           "book": {
             "$ref": "#/components/schemas/Book"
           },
           "chapter": {
             "$ref": "#/components/schemas/Number"
+          },
+          "more": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/PassagePart"
+            },
+            "type": "array"
           },
           "verses": {
             "anyOf": [
@@ -4807,6 +4819,29 @@
         },
         "required": [
           "book",
+          "chapter"
+        ],
+        "type": "object"
+      },
+      "PassagePart": {
+        "additionalProperties": false,
+        "description": "Verses in one chapter, or the whole chapter when they're left out.",
+        "properties": {
+          "chapter": {
+            "$ref": "#/components/schemas/Number"
+          },
+          "verses": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Verses"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
           "chapter"
         ],
         "type": "object"

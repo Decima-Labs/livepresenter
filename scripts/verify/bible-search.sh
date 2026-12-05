@@ -5,7 +5,7 @@
 # the passage cues those verses as slides. `bible show loop jn 3.16-18 --slide 1` puts the passage's second slide live
 # in the bible-verse theme, labelled `John 3:18 LOOP`; a missing passage exits 3 and leaves the screens as they were,
 # and an unknown book is refused. A missing passage or translation exits 3, naming the passage written out. An unknown
-# book, a range across chapters or backwards, chapter 0, verse 999999, no chapter or `3::16` are refused with a fixed
+# book, a range backwards, chapter 0, verse 999999, no chapter or `3::16` are refused with a fixed
 # message quoting none of it. `bible search` finds verses with every word, in any case or order, each matching words
 # that start with it, in canon order, with `more` past the limit, and `lord's` matches `LORD’S` and `Lords`, `amo
 # dios` and `AMÓ ASÍ` match `Así amó Dios`, `ezechías` matches `Ezechîas` written with a combining accent, and Korean
@@ -119,7 +119,6 @@ expect lookup-past-end 3 "(passage_not_found)" "verses past the chapter's end ex
 expect lookup-empty 3 "(passage_not_found)" "a verse the translation lacks exits 3" bible lookup loop John 3:12
 expect lookup-no-bible 3 "(bible_not_found)" "a translation that isn't there exits 3" bible lookup nope John 3:16
 expect bad-book 1 "no book of the 66-book canon" "an unknown book is refused, quoting none of it" bible lookup loop QUOTEME 3:16
-expect bad-chapters 1 "verses within one chapter" "a range across chapters is refused" bible lookup loop John 3:16-4:2
 expect bad-order 1 "the last verse comes before the first" "a range ending before it starts is refused" bible lookup loop John 3:18-16
 expect bad-zero 1 "a number from 1 to 200" "chapter 0 is refused" bible lookup loop John 0
 expect bad-big 1 "a number from 1 to 200" "verse 999999 is refused" bible lookup loop John 3:999999

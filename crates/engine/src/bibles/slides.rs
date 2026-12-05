@@ -1,9 +1,12 @@
-//! Splits a passage into slides that fit a theme, each labelled with the verses it shows.
+//! Splits a passage into slides that fit a theme, each labelled with the verses it shows. A part
+//! of a passage that doesn't run straight on from the one before starts a slide of its own.
 
 use std::num::NonZeroU8;
 
 use livepresenter_api::SlideText;
 use livepresenter_api::library::{BibleId, ParallelLayout, Passage, Slide};
+
+use super::Chapters;
 use livepresenter_api::theme::{CANVAS_HEIGHT, LINE_SPACING, Position, Theme};
 
 pub const THEME: &str = "bible-verse";
@@ -62,13 +65,16 @@ impl Fit {
     }
 }
 
+/// A verse's place: its chapter, then its number.
+type At = (u16, u16);
+
 #[derive(Debug, Clone, Default)]
 struct Page {
     words: String,
     lines: usize,
     line_chars: usize,
-    first: u16,
-    last: u16,
+    first: At,
+    last: At,
     verses: u8,
 }
 
@@ -78,7 +84,7 @@ impl Page {
     }
 
     /// The page with `word` added, if it still fits.
-    fn with(&self, fit: Fit, word: &str, verse: u16) -> Option<Self> {
+    fn with(&self, fit: Fit, word: &str, verse: At) -> Option<Self> {
         let chars = word.chars().count();
         let mut next = self.clone();
         if next.is_empty() {
@@ -104,39 +110,68 @@ impl Page {
         (next.lines <= fit.lines).then_some(next)
     }
 
-    fn with_all(&self, fit: Fit, words: &[&str], verse: u16) -> Option<Self> {
+    fn with_all(&self, fit: Fit, words: &[&str], verse: At) -> Option<Self> {
         words
             .iter()
             .try_fold(self.clone(), |page, word| page.with(fit, word, verse))
     }
 }
 
-/// The verses a passage names that have words, or None when the chapter lacks them.
-fn named<'a>(passage: &Passage, chapter: &'a [Box<str>]) -> Option<Vec<(u16, &'a str)>> {
-    let (first, last) = match passage.verses {
-        Some(verses) => (verses.first.get(), verses.last.get()),
-        None => (1, u16::try_from(chapter.len()).ok()?),
-    };
-    if usize::from(last) > chapter.len() {
-        return None;
+/// A verse a passage names: the run of slides it's set in, its place and its words.
+type Named<'a> = (usize, At, &'a str);
+
+/// The verses a passage names that have words, in the order its parts are read, or None when the
+/// translation lacks a chapter or verse it names. A part starts a new run of slides unless it
+/// carries straight on from the end of the chapter before, as John 4:1-2 does after John
+/// 3:16-36.
+fn named<'a>(passage: &Passage, chapter: Chapters<'a>) -> Option<Vec<Named<'a>>> {
+    let mut named = Vec::new();
+    let mut run = 0;
+    let mut before: Option<(u16, bool)> = None;
+    for part in passage.parts() {
+        let at = part.chapter.get();
+        let verses = chapter(at)?;
+        let (first, last) = match part.verses {
+            Some(verses) => (verses.first.get(), verses.last.get()),
+            None => (1, u16::try_from(verses.len()).ok()?),
+        };
+        if usize::from(last) > verses.len() {
+            return None;
+        }
+        if let Some((chapter_before, ended)) = before
+            && !(ended && first == 1 && at == chapter_before + 1)
+        {
+            run += 1;
+        }
+        before = Some((at, usize::from(last) >= verses.len()));
+        named.extend((first..=last).filter_map(|n| {
+            let text = verses.get(usize::from(n) - 1)?;
+            (!text.is_empty()).then_some((run, (at, n), &**text))
+        }));
     }
-    Some(
-        (first..=last)
-            .filter_map(|n| {
-                let text = chapter.get(usize::from(n) - 1)?;
-                (!text.is_empty()).then_some((n, &**text))
-            })
-            .collect(),
-    )
+    Some(named)
 }
 
-/// A verse's words, led by its number when the slide numbers its verses.
-fn words(numbered: bool, n: u16, text: &str) -> Vec<String> {
+/// Whether two verses could share a slide: they sit in the same run, which a passage such as
+/// Romans 5:8; 6:23 never has.
+fn shares_a_slide(runs: impl Iterator<Item = usize> + Clone) -> bool {
+    runs.clone().zip(runs.skip(1)).any(|(one, two)| one == two)
+}
+
+/// A verse's words, led by its number when the slide numbers its verses: its chapter too when
+/// it's the first of a chapter after another on the slide, such as "4:1".
+fn words(numbered: bool, (chapter, n): At, turned: bool, text: &str) -> Vec<String> {
     if text.is_empty() {
         return Vec::new();
     }
     numbered
-        .then(|| n.to_string())
+        .then(|| {
+            if turned {
+                format!("{chapter}:{n}")
+            } else {
+                n.to_string()
+            }
+        })
         .into_iter()
         .chain(text.split(' ').map(str::to_owned))
         .collect()
@@ -148,7 +183,7 @@ pub fn parallel(
     [
         (first, first_book, first_chapter),
         (second, second_book, second_chapter),
-    ]: [(&BibleId, &str, &[Box<str>]); 2],
+    ]: [(&BibleId, &str, Chapters<'_>); 2],
     passage: &Passage,
     per_slide: Option<NonZeroU8>,
     theme: &Theme,
@@ -157,19 +192,24 @@ pub fn parallel(
     let fit = Fit::of(theme).shared(theme, layout);
     let one = named(passage, first_chapter)?;
     let two = named(passage, second_chapter)?;
-    let mut verses: Vec<u16> = one.iter().chain(&two).map(|(n, _)| *n).collect();
+    let mut verses: Vec<(usize, At)> = one
+        .iter()
+        .chain(&two)
+        .map(|(run, at, _)| (*run, *at))
+        .collect();
     verses.sort_unstable();
     verses.dedup();
     if verses.is_empty() {
         return None;
     }
-    let text_of = |list: &[(u16, &str)], n| {
+    let text_of = |list: &[Named<'_>], n| {
         list.iter()
-            .find_map(|(at, text)| (*at == n).then_some(*text))
+            .find_map(|(_, at, text)| (*at == n).then_some(*text))
             .unwrap_or_default()
             .to_owned()
     };
-    let numbered = verses.len() > 1 && per_slide.is_none_or(|n| n.get() > 1);
+    let numbered =
+        shares_a_slide(verses.iter().map(|(run, _)| *run)) && per_slide.is_none_or(|n| n.get() > 1);
     let mut pages: Vec<[Page; 2]> = Vec::new();
     let mut page = [Page::default(), Page::default()];
     let add = |page: &[Page; 2], parts: &[Vec<String>; 2], n| -> Option<[Page; 2]> {
@@ -185,13 +225,21 @@ pub fn parallel(
         };
         Some([with(&page[0], &parts[0])?, with(&page[1], &parts[1])?])
     };
-    for n in verses {
-        if per_slide.is_some_and(|max| page[0].verses.max(page[1].verses) >= max.get()) {
+    let mut before: Option<(usize, At)> = None;
+    for (run, n) in verses {
+        let fresh = before.is_some_and(|(was, _)| was != run);
+        let turned = before.is_some_and(|(was, (chapter, _))| was == run && chapter != n.0);
+        before = Some((run, n));
+        let started = !page[0].is_empty() || !page[1].is_empty();
+        if started
+            && (fresh
+                || per_slide.is_some_and(|max| page[0].verses.max(page[1].verses) >= max.get()))
+        {
             pages.push(std::mem::take(&mut page));
         }
         let whole = [
-            words(numbered, n, &text_of(&one, n)),
-            words(numbered, n, &text_of(&two, n)),
+            words(numbered, n, turned, &text_of(&one, n)),
+            words(numbered, n, turned, &text_of(&two, n)),
         ];
         if let Some(next) = add(&page, &whole, n) {
             page = next;
@@ -215,46 +263,63 @@ pub fn parallel(
         page.clone_from(last);
     }
     pages.push(page);
-    let both = |pages: &[Page; 2]| -> Option<Slide> {
-        let [one, two] = pages;
-        let (from, to) = (one.first.min(two.first), one.last.max(two.last));
-        let named = label(first_book, first, passage, from, to);
-        let (text, beside) = match layout {
-            ParallelLayout::SideBySide => (
-                format!("{}\n\n{named}", one.words),
-                Some(
-                    SlideText::try_from(format!(
-                        "{}\n\n{}",
-                        two.words,
-                        label(second_book, second, passage, from, to)
-                    ))
-                    .ok()?,
-                ),
-            ),
-            // One label under both, naming the translations in the order they're set.
-            ParallelLayout::Stacked => (
-                format!(
-                    "{}\n\n{}\n\n{named} · {}",
-                    one.words,
-                    two.words,
-                    second.to_string().to_uppercase()
-                ),
-                None,
-            ),
-        };
-        Some(Slide::Text {
-            text: SlideText::try_from(text).ok()?,
-            theme: theme.id.clone(),
-            background: None,
-            chords: None,
-            items: None,
-            beside,
-            translation: None,
-            copyright: None,
-            transition: None,
+    pages
+        .iter()
+        .map(|pages| {
+            paired(
+                pages,
+                [(first, first_book), (second, second_book)],
+                theme,
+                layout,
+            )
         })
+        .collect()
+}
+
+/// The slide a page of two translations makes, labelled as the layout sets them.
+fn paired(
+    pages: &[Page; 2],
+    [(first, first_book), (second, second_book)]: [(&BibleId, &str); 2],
+    theme: &Theme,
+    layout: ParallelLayout,
+) -> Option<Slide> {
+    let [one, two] = pages;
+    let (from, to) = (one.first.min(two.first), one.last.max(two.last));
+    let named = label(first_book, first, from, to);
+    let (text, beside) = match layout {
+        ParallelLayout::SideBySide => (
+            format!("{}\n\n{named}", one.words),
+            Some(
+                SlideText::try_from(format!(
+                    "{}\n\n{}",
+                    two.words,
+                    label(second_book, second, from, to)
+                ))
+                .ok()?,
+            ),
+        ),
+        // One label under both, naming the translations in the order they're set.
+        ParallelLayout::Stacked => (
+            format!(
+                "{}\n\n{}\n\n{named} · {}",
+                one.words,
+                two.words,
+                second.to_string().to_uppercase()
+            ),
+            None,
+        ),
     };
-    pages.iter().map(both).collect()
+    Some(Slide::Text {
+        text: SlideText::try_from(text).ok()?,
+        theme: theme.id.clone(),
+        background: None,
+        chords: None,
+        items: None,
+        beside,
+        translation: None,
+        copyright: None,
+        transition: None,
+    })
 }
 
 /// The `at`th of `count` nearly even runs of `words`.
@@ -264,14 +329,14 @@ fn even(words: &[String], at: usize, count: usize) -> Vec<String> {
     words.get(start..end).unwrap_or_default().to_vec()
 }
 
-/// The slides a passage opens as, or None when the chapter lacks the verses it names.
+/// The slides a passage opens as, or None when the translation lacks the verses it names.
 pub fn slides(
     bible: &BibleId,
     book: &str,
     passage: &Passage,
     per_slide: Option<NonZeroU8>,
     theme: &Theme,
-    chapter: &[Box<str>],
+    chapter: Chapters<'_>,
 ) -> Option<Vec<Slide>> {
     let fit = Fit::of(theme);
     let verses = named(passage, chapter)?;
@@ -279,19 +344,20 @@ pub fn slides(
         return None;
     }
     // A slide of one verse is labelled with it, so its number would say the same twice.
-    let numbered = verses.len() > 1 && per_slide.is_none_or(|n| n.get() > 1);
+    let numbered = shares_a_slide(verses.iter().map(|(run, _, _)| *run))
+        && per_slide.is_none_or(|n| n.get() > 1);
     let mut pages = Vec::new();
     let mut page = Page::default();
-    for (n, text) in verses {
-        if per_slide.is_some_and(|max| page.verses >= max.get()) {
+    let mut before: Option<(usize, At)> = None;
+    for (run, n, text) in verses {
+        let fresh = before.is_some_and(|(was, _)| was != run);
+        let turned = before.is_some_and(|(was, (chapter, _))| was == run && chapter != n.0);
+        before = Some((run, n));
+        if !page.is_empty() && (fresh || per_slide.is_some_and(|max| page.verses >= max.get())) {
             pages.push(std::mem::take(&mut page));
         }
-        let number = n.to_string();
-        let words: Vec<&str> = numbered
-            .then_some(number.as_str())
-            .into_iter()
-            .chain(text.split(' '))
-            .collect();
+        let owned = words(numbered, n, turned, text);
+        let words: Vec<&str> = owned.iter().map(String::as_str).collect();
         if let Some(next) = page.with_all(fit, &words, n) {
             page = next;
             continue;
@@ -315,7 +381,7 @@ pub fn slides(
             let text = format!(
                 "{}\n\n{}",
                 page.words,
-                label(book, bible, passage, page.first, page.last)
+                label(book, bible, page.first, page.last)
             );
             Some(Slide::Text {
                 text: SlideText::try_from(text).ok()?,
@@ -332,18 +398,15 @@ pub fn slides(
         .collect()
 }
 
-/// Names the verses a slide shows, such as "John 3:16-17 KJV", by the translation's own name for
-/// the book, so a Korean one reads "요한복음 3:16-17 KOR".
-fn label(book: &str, bible: &BibleId, passage: &Passage, first: u16, last: u16) -> String {
-    let verses = if first == last {
-        first.to_string()
+/// Names the verses a slide shows, such as "John 3:16-17 KJV" or "John 3:36-4:2 KJV", by the
+/// translation's own name for the book, so a Korean one reads "요한복음 3:16-17 KOR".
+fn label(book: &str, bible: &BibleId, (chapter, first): At, (to, last): At) -> String {
+    let verses = if (chapter, first) == (to, last) {
+        format!("{chapter}:{first}")
+    } else if chapter == to {
+        format!("{chapter}:{first}-{last}")
     } else {
-        format!("{first}-{last}")
+        format!("{chapter}:{first}-{to}:{last}")
     };
-    format!(
-        "{} {}:{verses} {}",
-        book,
-        passage.chapter.get(),
-        bible.to_string().to_uppercase()
-    )
+    format!("{book} {verses} {}", bible.to_string().to_uppercase())
 }

@@ -392,8 +392,8 @@ function named(shelf, id) {
 
 function passageLabel(passage) {
   const book = BOOKS.find((b) => b.id === passage.book)?.name ?? passage.book;
-  const v = passage.verses;
-  return `${book} ${passage.chapter}${v ? `:${v.first}${v.last !== v.first ? `-${v.last}` : ""}` : ""}`;
+  const part = ({ chapter, verses: v }) => `${chapter}${v ? `:${v.first}${v.last !== v.first ? `-${v.last}` : ""}` : ""}`;
+  return `${book} ${[passage, ...(passage.more ?? [])].map(part).join("; ")}`;
 }
 
 function cueLabel(cue) {
@@ -412,7 +412,7 @@ function cueLabel(cue) {
 function cueKey(cue) {
   if (!cue) return "";
   const v = cue.passage?.verses;
-  return [cue.kind, cue.song ?? cue.media ?? cue.input ?? cue.bible ?? cue.title ?? cue.layout ?? cue.timer, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, cue.verses_per_slide, cue.theme, cue.parallel?.bible, cue.parallel?.layout, cue.color].join("|");
+  return [cue.kind, cue.song ?? cue.media ?? cue.input ?? cue.bible ?? cue.title ?? cue.layout ?? cue.timer, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, JSON.stringify(cue.passage?.more ?? []), cue.verses_per_slide, cue.theme, cue.parallel?.bible, cue.parallel?.layout, cue.color].join("|");
 }
 
 function liveCue() {

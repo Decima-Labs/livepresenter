@@ -747,21 +747,7 @@ pub(super) fn titled(shared: &Shared, cue: &Cue) -> String {
             .songs
             .find(song)
             .map_or_else(|| song.to_string(), |found| found.title.as_str().to_owned()),
-        Cue::Scripture { passage, .. } => {
-            let book = crate::bibles::book_name(passage.book);
-            let chapter = passage.chapter.get();
-            match passage.verses {
-                Some(verses) if verses.first == verses.last => {
-                    format!("{book} {chapter}:{}", verses.first.get())
-                }
-                Some(verses) => format!(
-                    "{book} {chapter}:{}-{}",
-                    verses.first.get(),
-                    verses.last.get()
-                ),
-                None => format!("{book} {chapter}"),
-            }
-        }
+        Cue::Scripture { passage, .. } => crate::bibles::write_passage(passage),
         Cue::Media { media, .. } => shared
             .media
             .list()
