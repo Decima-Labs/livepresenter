@@ -2,9 +2,10 @@
 # Proves: Launches the engine on a scratch home and a scratch keychain, pointed at a stand-in Planning Center on
 # loopback, connected, with songs, pictures, a timer and a translation in the library, and the operator app headless
 # against it, through `app_drive.sh`. In Setup › Planning Center, Pull into a playlist opens one Fill from the library
-# sheet without anything filled yet: it says how many placeholders matched and how many need the operator, each row
+# sheet without anything filled yet, sitting clear of the window's top: it says how many placeholders matched and how many need the operator, each row
 # saying what fills it and how it was found, the song the library hasn't got offered from the plan's lyrics and the
-# tie left for the operator. Ticking the lyrics offer counts that song in, and Fill fills every match in one step,
+# tie left for the operator. In Run, a long title still to fill keeps to one line with its Not in library badge clear of
+# it. Ticking the lyrics offer counts that song in, and Fill fills every match in one step,
 # closes the sheet, says how many are left, and keeps Fill from the library… for the one still to fill. Then, in Run
 # with a song of the playlist live, clicking the placeholder still to fill says so in a small hint in its row, while the
 # song stays open beside the live column and on the screens; with nothing live it opens as before.
@@ -14,7 +15,7 @@
 # Paths: ^crates/engine/src/server/planning_center_fill\.rs$
 loop=app-planning-center-fill
 usage="usage: scripts/verify/app-planning-center-fill.sh [--bin <dir>]: starts the engine against a stand-in Planning Center and the operator app headless, pulls a plan, and fills its placeholders from one summary sheet"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",pane:v("#pane-pco"),plans:$$("#pcoPlans > div").length,sheet:!!$("#sheetFillAll")?.open,said:$("#fillAllSaid")?.textContent||"",rows:$$("#fillAllList > div").map(r=>r.dataset.state+"|"+r.querySelector(".k").textContent+"|"+r.querySelector(".v").textContent),lyrics:v("#fillAllLyricsRow"),offer:$("#fillAllLyricsSaid")?.textContent||"",go:$("#fillAllGo")?.textContent||"",goOff:!!$("#fillAllGo")?.disabled,err:v("#fillAllErr")?$("#fillAllErr").textContent:"",toast:$("#toast").classList.contains("on")?$("#toastText").textContent:"",again:v("#pcoFill"),done:v("#pcoDone")?$("#pcoDone").textContent:"",mode:app.mode,kind:app.pick?.cue?.kind||"",at:app.pick?.from?.at??-1,live:app.live?.cue?.song||"",hint:$("#shelf .item[data-at=\"8\"] .row-hint")?.textContent||"",empty:v("#cueEmpty")?$("#cueEmptyHead").textContent:"",slides:$$("#cueSlides .card").length}'
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const box=(e)=>e?.getBoundingClientRect();return {tag,sheetTop:$("#sheetFillAll")?.open?Math.round(box($("#sheetFillAll")).top):null,welcome:(()=>{const r=$$("#shelf .item").find(i=>i.querySelector(".t")?.textContent.startsWith("Welcome"));const t=r?.querySelector(".t"),b=box(r?.querySelector(".warn-badge"));if(!t||!b||!box(t).height)return "";const tb=box(t);return Math.round(tb.height/parseFloat(getComputedStyle(t).lineHeight))+" line, badge "+(b.top>=tb.bottom-0.5||b.left>=tb.right-0.5?"clear of":"over")+" the title"})(),link:$("#link").dataset.state||"",pane:v("#pane-pco"),plans:$$("#pcoPlans > div").length,sheet:!!$("#sheetFillAll")?.open,said:$("#fillAllSaid")?.textContent||"",rows:$$("#fillAllList > div").map(r=>r.dataset.state+"|"+r.querySelector(".k").textContent+"|"+r.querySelector(".v").textContent),lyrics:v("#fillAllLyricsRow"),offer:$("#fillAllLyricsSaid")?.textContent||"",go:$("#fillAllGo")?.textContent||"",goOff:!!$("#fillAllGo")?.disabled,err:v("#fillAllErr")?$("#fillAllErr").textContent:"",toast:$("#toast").classList.contains("on")?$("#toastText").textContent:"",again:v("#pcoFill"),done:v("#pcoDone")?$("#pcoDone").textContent:"",mode:app.mode,kind:app.pick?.cue?.kind||"",at:app.pick?.from?.at??-1,live:app.live?.cue?.song||"",hint:$("#shelf .item[data-at=\"8\"] .row-hint")?.textContent||"",empty:v("#cueEmpty")?$("#cueEmptyHead").textContent:"",slides:$$("#cueSlides .card").length}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
 
@@ -122,6 +123,12 @@ ask pulled 'await d.until(s=>s.link==="up");d.$(".modes [data-mode=setup]").clic
   && ok "it offers to make the song from the plan's lyrics" || fail "the lyrics offer: $(cat "$evidence/pulled.json")"
 [ "$(kinds)" = "placeholder placeholder song song placeholder placeholder placeholder placeholder placeholder" ] \
   && ok "and nothing but the two songs the pull matched is filled before Fill" || fail "the sheet filled before asked: $(kinds)"
+
+[ "$(ui pulled sheetTop)" -ge 20 ] 2> /dev/null && ok "the sheet sits $(ui pulled sheetTop) px below the window's top, not flush" || fail "the sheet's top: $(ui pulled sheetTop)"
+ask badged 'd.$("#sheetFillAll").close();d.$(".modes [data-mode=run]").click();d.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.welcome!=="");'"${dom}badged${dom_end}"
+[ "$(ui badged welcome)" = "1 line, badge clear of the title" ] \
+  && ok "a long title waiting to be filled keeps to one line, the Not in library badge clear of it" || fail "the Welcome row: $(ui badged welcome)"
+ask refill 'd.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=pco]").click();await d.until(s=>s.pane);d.$("#pcoFill").click();await d.until(s=>s.sheet&&s.said.includes("matched"));'
 
 ask lyrics 'd.$("#fillAllLyrics").click();await d.until(s=>s.go==="Fill 6");'"${dom}fill-lyrics${dom_end}"
 [ "$(ui lyrics said)" = "6 matched, 1 needs you" ] \
