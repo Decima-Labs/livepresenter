@@ -7,7 +7,7 @@ use axum::routing::get;
 use axum::{Json, Router};
 use livepresenter_api::lower_thirds::PEOPLE_MAX;
 use livepresenter_api::screens::{OutputName, Wall};
-use livepresenter_api::settings::Settings;
+use livepresenter_api::settings::{Settings, clear_groups_fault};
 use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::{Access, Shared, guarded, object_body, problem};
@@ -44,6 +44,9 @@ async fn set(
             ProblemCode::InvalidRequest,
             &format!("the quick list keeps at most {PEOPLE_MAX} people"),
         );
+    }
+    if let Some(fault) = clear_groups_fault(&settings.clear_groups) {
+        return problem(ProblemCode::InvalidRequest, &fault);
     }
     if let Some(theme) = [
         &settings.stream_theme,

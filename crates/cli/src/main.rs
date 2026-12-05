@@ -250,7 +250,7 @@ enum SettingsAction {
     /// Print them as JSON
     Show,
     /// Replace them; a setting left out goes back to its default, and the quick list of people
-    /// stays as it is
+    /// and the clear groups stay as they are unless given
     Set {
         /// At most this many verses on a Bible slide; left out, as many as fit
         #[arg(long)]
@@ -272,6 +272,10 @@ enum SettingsAction {
         /// The theme lower thirds are set in; left out, the starter lower third
         #[arg(long)]
         lower_third_theme: Option<String>,
+        /// The clear groups as JSON, such as
+        /// `'[{"name":"Words and props","icon":"words","layers":["slide","props"]}]'`; `[]` removes them
+        #[arg(long)]
+        clear_groups: Option<String>,
     },
 }
 
@@ -322,8 +326,11 @@ enum LiveAction {
         /// Take the lower third off
         #[arg(long)]
         lower_third: bool,
+        /// Fade the music out over two seconds
+        #[arg(long)]
+        audio: bool,
         /// Take everything off, as ProPresenter's Clear All
-        #[arg(long, conflicts_with_all = ["slide", "media", "message", "props", "lower_third"])]
+        #[arg(long, conflicts_with_all = ["slide", "media", "message", "props", "lower_third", "audio"])]
         all: bool,
     },
     /// Play the video on the audience screens, from where it is
@@ -716,6 +723,7 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
             message,
             props,
             lower_third,
+            audio,
             all,
         } => {
             let named = [
@@ -724,6 +732,7 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
                 (message, ClearLayer::Message),
                 (props, ClearLayer::Props),
                 (lower_third, ClearLayer::LowerThird),
+                (audio, ClearLayer::Audio),
             ];
             let layers: Vec<ClearLayer> = named
                 .into_iter()
@@ -800,8 +809,13 @@ fn settings(action: &SettingsAction, client: &Client) -> Result<String> {
             song_theme,
             logo,
             lower_third_theme,
+            clear_groups,
         } => {
             let kept = client.settings()?;
+            let clear_groups = match clear_groups {
+                Some(groups) => serde_json::from_str(groups)?,
+                None => kept.clear_groups,
+            };
             serde_json::to_string(
                 &client.settings_set(&livepresenter_api::settings::Settings {
                     verses_per_slide: *verses_per_slide,
@@ -816,6 +830,7 @@ fn settings(action: &SettingsAction, client: &Client) -> Result<String> {
                     people: kept.people,
                     welcomed: kept.welcomed,
                     outputs: kept.outputs,
+                    clear_groups,
                 })?,
             )?
         }

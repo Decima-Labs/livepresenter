@@ -148,7 +148,8 @@ pub enum AllLayers {
     All,
 }
 
-/// One layer `clear` can take off: `slide` takes live words off, `media` a live picture or video.
+/// One layer `clear` can take off: `slide` takes live words off, `media` a live picture or video,
+/// `audio` fades the music out over two seconds. `"all"` leaves the music as it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ClearLayer {
@@ -157,6 +158,7 @@ pub enum ClearLayer {
     Message,
     Props,
     LowerThird,
+    Audio,
 }
 
 impl ClearLayers {
