@@ -641,6 +641,13 @@ svg[hidden] { display: none; }
 .laypanel .row4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s-4); }
 .laypreview { width: 100%; aspect-ratio: 16 / 9; border-radius: var(--r-sm); background: var(--screen); }
 #sheetTheme .body, #sheetBible .body, #themeForm { display: flex; flex-direction: column; gap: var(--s-6); }
+#themeForm .face .field { flex: none; min-width: 0; }
+#themeForm .face input[type=number] { width: 120px; }
+#themeForm .face > .lab { align-self: flex-end; margin: 0 0 var(--s-6); }
+#thFace button { flex: none; min-width: 44px; font-size: var(--t-md); }
+#themeForm .well { display: flex; gap: var(--s-3); }
+#themeForm .well input[type=number] { flex: 1; min-width: 0; }
+#themeForm .well input[type=color] { flex: none; width: 48px; height: auto; padding: var(--s-2); }
 #themePrev .slide { border-radius: var(--r); box-shadow: 0 0 0 1px var(--line); }
 
 /* The New message and New timer forms at the foot of their sheets. */

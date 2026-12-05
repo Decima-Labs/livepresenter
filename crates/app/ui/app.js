@@ -182,6 +182,9 @@ function slide(text, theme, emptyText, beside) {
       justifyContent: JUSTIFY[style.position] ?? "center",
       padding: cqw(style.margin),
       textTransform: style.all_caps ? "uppercase" : "",
+      fontWeight: style.bold ? "700" : "",
+      fontStyle: style.italic ? "italic" : "",
+      lineHeight: style.line_spacing ? String(style.line_spacing / 100) : "",
       ...effectStyle(style.effects, cqw),
     } : { fontSize: cqw(88), textAlign: "center", justifyContent: "center", padding: cqw(120) },
   }, words));
@@ -246,10 +249,10 @@ const EFFECTS = {
   Glow: { key: "glow", start: 12, size: (e) => e.radius, make: (n, color) => ({ color, radius: n }) },
 };
 
-function setEffect(theme, name, on, size) {
+function setEffect(theme, name, on, size, color) {
   const { key, make } = EFFECTS[name];
   const effects = { ...theme.text.effects };
-  if (on) effects[key] = make(size, effects[key]?.color ?? "#000000");
+  if (on) effects[key] = make(size, color);
   else delete effects[key];
   if (Object.keys(effects).length) theme.text.effects = effects;
   else delete theme.text.effects;
@@ -260,6 +263,14 @@ function effectSizesFit(theme) {
     const effect = theme.text.effects?.[key];
     return !effect || (Number.isInteger(size(effect)) && size(effect) >= 1 && size(effect) <= 40);
   });
+}
+
+// Line spacing is kept as a percent of the size, 80 to 300; left out, it's 125.
+const SPACING_DEFAULT = 125;
+
+function spacingFits(theme) {
+  const spacing = theme.text.line_spacing;
+  return spacing === undefined || (Number.isInteger(spacing) && spacing >= 80 && spacing <= 300);
 }
 
 function describeLive(live) {
@@ -4258,6 +4269,7 @@ function fillThemeForm() {
   $("#thSize").value = theme.text.size;
   $("#thMargin").value = theme.text.margin;
   $("#thCaps").checked = Boolean(theme.text.all_caps);
+  $("#thSpacing").value = (theme.text.line_spacing ?? SPACING_DEFAULT) / 100;
   const tr = theme.translation;
   $("#thTrOn").checked = Boolean(tr);
   $("#thTrSize").value = tr?.size ?? Math.max(16, Math.round(theme.text.size * 0.7));
@@ -4267,7 +4279,8 @@ function fillThemeForm() {
     const effect = theme.text.effects?.[key];
     $(`#th${name}On`).checked = Boolean(effect);
     $(`#th${name}`).value = effect ? size(effect) : start;
-    $(`#th${name}`).disabled = !effect;
+    $(`#th${name}Color`).value = effect?.color ?? "#000000";
+    $(`#th${name}`).disabled = $(`#th${name}Color`).disabled = !effect;
   }
 }
 
@@ -4291,11 +4304,12 @@ function renderThemeSheet() {
     for (const [group, value] of [["#thAlign", theme.text.align], ["#thPosition", theme.text.position], ["#thCopyright", theme.copyright ?? ""]]) {
       for (const button of $$(`${group} [data-v]`)) button.setAttribute("aria-pressed", String(button.dataset.v === value));
     }
+    for (const button of $$("#thFace [data-v]")) button.setAttribute("aria-pressed", String(Boolean(theme.text[button.dataset.v])));
   }
   $("#themeNote").textContent = e.mode === "copy" ? "Starter themes stay as they are, so saving keeps your changes as a new theme."
     : replace && file ? "A theme with this id is here already. Importing replaces it."
     : replace ? "Everything shown in this theme changes when you save, including what's on screen now." : "";
-  const sized = theme && Number.isInteger(theme.text.size) && Number.isInteger(theme.text.margin) && effectSizesFit(theme) && (!theme.translation || Number.isInteger(theme.translation.size));
+  const sized = theme && Number.isInteger(theme.text.size) && Number.isInteger(theme.text.margin) && effectSizesFit(theme) && spacingFits(theme) && (!theme.translation || Number.isInteger(theme.translation.size));
   $("#themeSave").disabled = app.link !== "up" || e.busy || !sized || Boolean(e.fault) || !theme.name.trim();
   $("#themeSave").textContent = e.busy ? "Saving…" : file ? (e.exists ? "Replace theme" : "Import theme") : e.mode === "copy" ? "Save as a new theme" : "Save theme";
 }
@@ -7692,6 +7706,15 @@ $("#thCaps").addEventListener("change", () => themeInput((t) => {
   if ($("#thCaps").checked) t.text.all_caps = true;
   else delete t.text.all_caps;
 }));
+$$("#thFace [data-v]").forEach((button) => button.addEventListener("click", () => themeInput((t) => {
+  if (t.text[button.dataset.v]) delete t.text[button.dataset.v];
+  else t.text[button.dataset.v] = true;
+})));
+$("#thSpacing").addEventListener("input", () => themeInput((t) => {
+  const percent = Math.round($("#thSpacing").valueAsNumber * 100);
+  if (Number.isNaN(percent) || percent === SPACING_DEFAULT) delete t.text.line_spacing;
+  else t.text.line_spacing = percent;
+}));
 $$("#thAlign [data-v]").forEach((button) => button.addEventListener("click", () => themeInput((t) => { t.text.align = button.dataset.v; })));
 $$("#thPosition [data-v]").forEach((button) => button.addEventListener("click", () => themeInput((t) => { t.text.position = button.dataset.v; })));
 $$("#thCopyright [data-v]").forEach((button) => button.addEventListener("click", () => themeInput((t) => {
@@ -7709,9 +7732,10 @@ $("#thTrSize").addEventListener("input", translationInput);
 $("#thTrColor").addEventListener("input", translationInput);
 $("#ccliLicence").addEventListener("change", saveLicence);
 for (const name of Object.keys(EFFECTS)) {
-  const effect = () => themeInput((t) => { setEffect(t, name, $(`#th${name}On`).checked, $(`#th${name}`).valueAsNumber); });
-  $(`#th${name}On`).addEventListener("change", () => { $(`#th${name}`).disabled = !$(`#th${name}On`).checked; effect(); });
+  const effect = () => themeInput((t) => { setEffect(t, name, $(`#th${name}On`).checked, $(`#th${name}`).valueAsNumber, $(`#th${name}Color`).value); });
+  $(`#th${name}On`).addEventListener("change", () => { $(`#th${name}`).disabled = $(`#th${name}Color`).disabled = !$(`#th${name}On`).checked; effect(); });
   $(`#th${name}`).addEventListener("input", effect);
+  $(`#th${name}Color`).addEventListener("input", effect);
 }
 $("#themeSave").addEventListener("click", saveTheme);
 $("#bibleImportBtn").addEventListener("click", () => { $("#bibleFile").value = ""; $("#bibleFile").click(); });
