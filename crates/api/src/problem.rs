@@ -76,6 +76,10 @@ pub enum ProblemCode {
     StageLayoutExists,
     StageLayoutLibraryFull,
     StageLayoutStoreFailed,
+    LookNotFound,
+    LookExists,
+    LookLibraryFull,
+    LookStoreFailed,
     SettingsStoreFailed,
     BackupNotFound,
     BackupInvalid,
@@ -149,6 +153,7 @@ impl ProblemCode {
             | Self::MacroNotFound
             | Self::LayoutNotFound
             | Self::StageLayoutNotFound
+            | Self::LookNotFound
             | Self::BackupNotFound
             | Self::AudioNoOutput
             | Self::PhoneNotFound
@@ -178,6 +183,8 @@ impl ProblemCode {
             | Self::LayoutLibraryFull
             | Self::StageLayoutExists
             | Self::StageLayoutLibraryFull
+            | Self::LookExists
+            | Self::LookLibraryFull
             | Self::SyncOn
             | Self::SyncOff
             | Self::MediaNotMissing
@@ -219,6 +226,7 @@ impl ProblemCode {
             | Self::MacroStopped
             | Self::LayoutStoreFailed
             | Self::StageLayoutStoreFailed
+            | Self::LookStoreFailed
             | Self::SettingsStoreFailed
             | Self::BackupFailed
             | Self::DecklinkStoreFailed
@@ -386,6 +394,10 @@ impl ProblemCode {
             Self::StageLayoutStoreFailed => {
                 "The stage layouts couldn't be saved; nothing was changed"
             }
+            Self::LookNotFound => "No look has that id",
+            Self::LookExists => "A look already has that id; nothing was changed",
+            Self::LookLibraryFull => "The looks are as many as can be kept; delete one first",
+            Self::LookStoreFailed => "The looks couldn't be saved; nothing was changed",
             Self::SettingsStoreFailed => "The settings couldn't be saved; nothing was changed",
             Self::BackupNotFound
             | Self::BackupInvalid

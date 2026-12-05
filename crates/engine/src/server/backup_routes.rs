@@ -40,6 +40,7 @@ fn kept(shared: &Shared) -> Vec<&dyn Kept> {
         &*shared.timers,
         &*shared.macros,
         &*shared.layouts,
+        &*shared.looks,
         &*shared.settings,
     ]);
     kept

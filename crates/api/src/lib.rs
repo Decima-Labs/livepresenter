@@ -36,6 +36,7 @@ pub mod problem;
 pub mod propresenter;
 pub mod props;
 pub mod remote;
+pub mod screen_looks;
 pub mod screens;
 pub mod settings;
 pub mod song_find;
@@ -150,6 +151,8 @@ pub mod routes {
     pub const LAYOUT_PREVIEW: &str = "/v1/library/layout-preview";
     pub const STAGE_LAYOUTS: &str = "/v1/library/stage-layouts";
     pub const STAGE_LAYOUT: &str = "/v1/library/stage-layouts/{id}";
+    pub const LOOKS: &str = "/v1/library/looks";
+    pub const LOOK: &str = "/v1/library/looks/{id}";
     pub const SETTINGS: &str = "/v1/settings";
     pub const REMOTE: &str = "/v1/remote";
     pub const REMOTE_PAIR: &str = "/v1/remote/pair";
@@ -191,6 +194,7 @@ pub mod home {
     pub const MACROS_FILE: &str = "macros.json";
     pub const LAYOUTS_FILE: &str = "layouts.json";
     pub const STAGE_LAYOUTS_FILE: &str = "stage-layouts.json";
+    pub const LOOKS_FILE: &str = "looks.json";
     pub const DECKLINK_FILE: &str = "decklink.json";
     pub const NDI_FILE: &str = "ndi.json";
     pub const SETTINGS_FILE: &str = "settings.json";

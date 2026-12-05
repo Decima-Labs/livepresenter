@@ -3646,6 +3646,11 @@
         ],
         "type": "object"
       },
+      "LookId": {
+        "description": "The id of a look, such as band-out",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+        "type": "string"
+      },
       "LowerThirdOn": {
         "description": "Which screens a lower third goes on.",
         "oneOf": [
@@ -5624,6 +5629,10 @@
           "stage_layout_exists",
           "stage_layout_library_full",
           "stage_layout_store_failed",
+          "look_not_found",
+          "look_exists",
+          "look_library_full",
+          "look_store_failed",
           "settings_store_failed",
           "backup_not_found",
           "backup_invalid",
@@ -5860,6 +5869,82 @@
           "chosen",
           "shown",
           "full_screen"
+        ],
+        "type": "object"
+      },
+      "ScreenLook": {
+        "additionalProperties": false,
+        "description": "A church's own look: the layers each screen draws, and the stage layout each stage screen uses.",
+        "properties": {
+          "audience": {
+            "$ref": "#/components/schemas/Layers"
+          },
+          "id": {
+            "$ref": "#/components/schemas/LookId",
+            "description": "Not one of the built-in looks' ids: everything, words, room or stream."
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "place": {
+            "default": 0,
+            "description": "Where it sits among the church's own looks, lowest first; looks at the same place go by id.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "stage": {
+            "$ref": "#/components/schemas/StageShows"
+          },
+          "stage_layout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StageLayoutId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The stage layout the stage screen uses; left out, its own arrangement."
+          },
+          "stage_two_layout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StageLayoutId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The stage layout the second stage screen uses; left out, its own arrangement."
+          },
+          "stream": {
+            "$ref": "#/components/schemas/Layers"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "audience",
+          "stream",
+          "stage"
+        ],
+        "type": "object"
+      },
+      "ScreenLookList": {
+        "additionalProperties": false,
+        "properties": {
+          "looks": {
+            "description": "In the order they sit, after the four built in.",
+            "items": {
+              "$ref": "#/components/schemas/ScreenLook"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "looks"
         ],
         "type": "object"
       },
@@ -10181,6 +10266,162 @@
         },
         "summary": "Replace a layout; the id in the body must be the one in the path",
         "x-cli": "layout update",
+        "x-scope": "library:write"
+      }
+    },
+    "/v1/library/looks": {
+      "get": {
+        "operationId": "looks",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenLookList"
+                }
+              }
+            },
+            "description": "The looks"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the library's own looks, in order; the four built in (everything, words, room, stream) come before them",
+        "x-cli": "look list",
+        "x-scope": "library:read"
+      },
+      "post": {
+        "operationId": "look_add",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScreenLook"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenLook"
+                }
+              }
+            },
+            "description": "The look as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Add a look; one with the id of a look already there, or of a built-in one, is refused",
+        "x-cli": "look add",
+        "x-scope": "library:write"
+      }
+    },
+    "/v1/library/looks/{id}": {
+      "delete": {
+        "operationId": "look_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LookId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenLook"
+                }
+              }
+            },
+            "description": "The look that was deleted"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Delete a look; the screens keep showing what it set",
+        "x-cli": "look delete",
+        "x-scope": "library:write"
+      },
+      "put": {
+        "operationId": "look_update",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/LookId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ScreenLook"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ScreenLook"
+                }
+              }
+            },
+            "description": "The look as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Replace a look, to rename it, move it or change what each screen shows; the id in the body must be the one in the path",
+        "x-cli": "look update",
         "x-scope": "library:write"
       }
     },
