@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Writes a big, long-lived church's made-up library straight into an engine home, the way the
 engine stores it: <songs> songs of five sections each, two Sunday services a week for a year, other
-playlists up to 200, and the usage log of the services. Usage: make_library.py <home> <songs>"""
+playlists up to <playlists>, 200 unless given, and the usage log of the services.
+Usage: make_library.py <home> <songs> [playlists]"""
 
 import datetime
 import json
@@ -9,6 +10,7 @@ import random
 import sys
 
 home, count = sys.argv[1], int(sys.argv[2])
+wanted = int(sys.argv[3]) if len(sys.argv) > 3 else 200
 rng = random.Random(7)
 WORDS = ("light harbour morning river grace mountain shelter mercy wonder sing rise faithful "
          "kingdom glory heart open fire still water stone song love strong door wide home "
@@ -35,9 +37,10 @@ for week in range(52):
         uses.update((day.isoformat(), song["id"]) for song in picked)
         playlists.append({"id": f"sunday-{day.isoformat()}-{hour}", "name": f"Sunday {day:%d %b %Y} {hour[:2]}:00",
                           "items": [{"kind": "song", "song": song["id"]} for song in picked]})
-for n in range(200 - len(playlists)):
+for n in range(wanted - len(playlists)):
     playlists.append({"id": f"event-{n:03d}", "name": f"Youth and events {n}",
                       "items": [{"kind": "song", "song": song["id"]} for song in rng.sample(songs, 10)]})
+playlists = playlists[:wanted]
 by_id = {song["id"]: song for song in songs}
 for name, key, items in (("songs", "songs", songs), ("playlists", "playlists", playlists),
                          ("usage", "uses", [{"day": day, "song": song, "title": by_id[song]["title"],
