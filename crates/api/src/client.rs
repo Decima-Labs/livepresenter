@@ -416,6 +416,22 @@ impl Client {
         self.delete_json(routes::NETWORK)
     }
 
+    pub fn singer(&self) -> Result<crate::singer::SingerStatus, ClientError> {
+        self.get_json(routes::SINGER)
+    }
+
+    pub fn singer_choose(
+        &self,
+        choice: &crate::singer::SingerChoice,
+    ) -> Result<crate::singer::SingerStatus, ClientError> {
+        Ok(accept(
+            self.authorized(self.agent.put(format!("{}{}", self.base, routes::SINGER)))
+                .send_json(choice)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
     pub fn midi(&self) -> Result<crate::midi::MidiStatus, ClientError> {
         self.get_json(routes::MIDI)
     }

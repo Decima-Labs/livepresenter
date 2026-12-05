@@ -324,6 +324,32 @@ impl Tools {
         command.spawn().context("starting FFmpeg")
     }
 
+    /// Listens to `channel`, counting from 1, of the sound input macOS knows as `unique_id`, as
+    /// 16 kHz mono 16-bit samples on the child's standard output.
+    pub fn voice(&self, unique_id: &str, channel: u16) -> Result<Child> {
+        let mut command = quiet(&self.ffmpeg);
+        command
+            .args(["-nostdin", "-loglevel", "error", "-f", "avfoundation"])
+            .arg("-audio_device_id")
+            .arg(format!("uid:{unique_id}"))
+            .args(["-i", "none"]);
+        voice_output(&mut command, channel);
+        command.spawn().context("starting FFmpeg")
+    }
+
+    /// Plays `file`'s sound once at its own speed as [`Self::voice`] sends an input's channel,
+    /// standing in for one where no microphone may be opened.
+    pub fn voice_file(&self, file: &Path, channel: u16) -> Result<Child> {
+        let mut command = quiet(&self.ffmpeg);
+        command
+            .args(["-nostdin", "-loglevel", "error"])
+            .args(input_options())
+            .args(["-re", "-i"])
+            .arg(file_url(file)?);
+        voice_output(&mut command, channel);
+        command.spawn().context("starting FFmpeg")
+    }
+
     /// `file` as sound alone in a codec LivePresenter plays: an audio stream and no picture but
     /// cover art. None for anything else, a video with sound included.
     pub fn sound_only(&self, file: &Path) -> Result<Option<SoundFile>> {
@@ -563,6 +589,20 @@ fn input_options() -> [&'static str; 8] {
         "-max_pixels",
         MAX_PIXELS,
     ]
+}
+
+/// One channel of the first sound stream, counting from 1, as 16 kHz mono 16-bit samples on
+/// standard output.
+fn voice_output(command: &mut Command, channel: u16) {
+    command
+        .args(["-map", "0:a:0", "-af"])
+        .arg(format!(
+            "pan=mono|c0=c{},aresample={}",
+            channel.saturating_sub(1),
+            crate::singer::RATE
+        ))
+        .args(["-f", "s16le", "-acodec", "pcm_s16le", "pipe:1"])
+        .stderr(Stdio::null());
 }
 
 /// A live picture fitted inside `width` x `height` and bordered in black to fill it, as RGBA

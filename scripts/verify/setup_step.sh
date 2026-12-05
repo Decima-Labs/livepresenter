@@ -102,13 +102,14 @@ stop_pid() {
   done
   return 0
 }
-#   no_cameras <folder>   makes an empty camera list in <folder> and points every engine started from
-#       here at it, so a loop never lists or opens the Mac's own cameras. An engine started with its
-#       own LIVEPRESENTER_VIDEO_INPUTS still uses that.
+#   no_cameras <folder>   makes empty camera and sound input lists in <folder> and points every engine
+#       started from here at them, so a loop never lists or opens the Mac's own cameras or microphones.
+#       An engine started with its own LIVEPRESENTER_VIDEO_INPUTS or LIVEPRESENTER_SOUND_INPUTS still uses that.
 no_cameras() {
   setup mkdir -p "$1"
   setup_to "$1/ffmpeg.txt" printf '%s\n' '[AVFoundation indev @ 0x1] AVFoundation video devices:' '[AVFoundation indev @ 0x1] AVFoundation audio devices:'
-  export LIVEPRESENTER_VIDEO_INPUTS="$1"
+  setup_to "$1/profiler.json" printf '%s\n' '{ "SPAudioDataType": [ { "_items": [] } ] }'
+  export LIVEPRESENTER_VIDEO_INPUTS="$1" LIVEPRESENTER_SOUND_INPUTS="$1"
 }
 # A Keychain dialog lands on the screen of whoever is at this Mac, and a loop must never put one there. A loop
 # makes its keychain and its items only through these; repo-rules refuses `add-generic-password` anywhere else

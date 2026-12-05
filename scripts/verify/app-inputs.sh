@@ -5,7 +5,8 @@
 # it live on the screens, that an NDI source's card is named for it and puts it live, that Setup › Sound offers the Mac's default and each output and starts on the default, that choosing the
 # desk reaches the engine and Default goes back, that Video sound can take an output of its own and go back to the
 # music's, that a 32-channel desk offers its 16 pairs and channels 3 and 4 reach the engine, and that a chosen desk that is unplugged stays chosen, named as not
-# connected with why nothing plays. Stand-in feeds play in place of real cameras, so no camera is opened
+# connected with why nothing plays. Stand-in feeds play in place of real cameras, so no camera is opened, and the
+# Lead vocal picker lists none of the Mac's own sound inputs, since `no_cameras` stands in an empty list for them
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/app/
@@ -13,7 +14,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-inputs
 usage="usage: scripts/verify/app-inputs.sh [--bin <dir>]: starts the engine with a stand-in camera, capture card and sound devices and the operator app headless against it, then puts the camera and an NDI source live from the Media shelf and chooses, clears and unplugs a sound output in Setup › Sound"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent+"|"+b.querySelector(".m").textContent),cards:$$("#cueSlides .card").length,card:($("#cueSlides .card")||{}).textContent||"",meta:$("#cueMeta").textContent,pane:v("#pane-sound"),options:[...($("#soundOutput")||{options:[]}).options].map(o=>o.value+"="+o.textContent),chosen:($("#soundOutput")||{}).value,state:($("#soundState")||{}).textContent,err:v("#soundErr")?$("#soundErr").textContent:""}'
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,singers:$$("#singerInput option").map(o=>o.textContent),link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent+"|"+b.querySelector(".m").textContent),cards:$$("#cueSlides .card").length,card:($("#cueSlides .card")||{}).textContent||"",meta:$("#cueMeta").textContent,pane:v("#pane-sound"),options:[...($("#soundOutput")||{options:[]}).options].map(o=>o.value+"="+o.textContent),chosen:($("#soundOutput")||{}).value,state:($("#soundState")||{}).textContent,err:v("#soundErr")?$("#soundErr").textContent:""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -67,6 +68,8 @@ ask sound 'd.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=sound]"
 [ "$(ui sound options)" = "[\"=The Mac's default (Studio Display Speakers)\", \"AppleUSBAudioEngine:Apple Inc.:Studio Display:0001:10,11=Studio Display Speakers\", \"$desk=Sound Desk\"]" ] \
   && [ "$(ui sound chosen)" = "" ] && [ "$(chosen)" = None ] \
   && ok "Setup › Sound offers the Mac's default and each output, and starts on the default" || fail "the Sound pane: $(cat "$evidence/sound.json")"
+ask singers 'await d.until(s=>s.singers.length>0)'
+[ "$(ui singers singers)" = '["None"]' ] && ok "the Lead vocal picker lists none of this Mac's own sound inputs" || fail "the Lead vocal picker: $(cat "$evidence/singers.json")"
 
 ask desk "{const p=d.\$(\"#soundOutput\");p.value=\"$desk\";p.dispatchEvent(new Event(\"change\"));}"'await d.until(s=>s.chosen!==""&&!s.err);await d.hold(300)'
 [ "$(chosen)" = "$desk" ] && [ "$(ui desk chosen)" = "$desk" ] && [ -z "$(ui desk state)" ] \

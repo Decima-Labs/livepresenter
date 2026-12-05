@@ -210,7 +210,7 @@ fn read(path: &Path) -> Result<String> {
     std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))
 }
 
-fn profiler() -> Result<String> {
+pub(crate) fn profiler() -> Result<String> {
     let mut command = Command::new(PROFILER);
     command
         .args(["SPAudioDataType", "-json"])
