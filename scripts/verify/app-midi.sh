@@ -73,7 +73,7 @@ wait_for "the program change to run Benediction" '[ "$(live)" = "Go in peace" ]'
 "$cli" live clear > /dev/null 2>> "$log" < /dev/null
 for message in "note 16 97 0" "off 16 97" "note 15 97 90" "note 16 96 90" "program 16 43" "note 16 95 1"; do send "$message"; done
 wait_for "the engine to hear the last of them" '[ "$(heard_number)" = 95 ]'
-[ "$(live)" = nothing ] && [ "$(midi 's["heard"]')" = "{\"channel\": 16, \"device\": \"$pad\", \"kind\": \"note\", \"number\": 95}" ] \
+[ "$(live)" = nothing ] && [ "$(midi 's["heard"]')" = "{\"channel\": 16, \"device\": \"$pad\", \"kind\": \"note\", \"number\": 95, \"velocity\": 1}" ] \
   && ok "a note off, a note on at velocity 0, another channel, another note and another program run nothing" || fail "messages that match no trigger: live $(live), heard $(midi 's.get("heard")')"
 
 ask duplicate 'd.$("#midiKind").value="note";d.type("#midiNumber","97");d.type("#midiChannel","16");d.$("#midiMacro").value="benediction";d.$("#midiAdd").click();await d.until(s=>s.err!=="")'

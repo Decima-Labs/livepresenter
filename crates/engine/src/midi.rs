@@ -1,8 +1,10 @@
 //! MIDI from every device on this Mac: each note on and program change is handed to the API,
-//! which runs the macro a trigger names (`server::midi_routes`).
+//! which runs the macro a trigger names, or ProPresenter's MIDI Map for a note none takes
+//! (`server::midi_routes`).
 
 use std::sync::{Mutex, PoisonError};
 
+use livepresenter_api::library::PlaylistId;
 use livepresenter_api::midi::{MidiHeard, MidiKind};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -14,13 +16,18 @@ pub struct Heard {
     /// 1 to 16.
     pub channel: u8,
     pub number: u8,
+    /// A note's velocity, 1 to 127; 0 for a program change.
+    pub velocity: u8,
 }
 
-/// The MIDI devices this Mac has now, and the last message heard.
+/// The MIDI devices this Mac has now, the last message heard, and the playlist and item
+/// ProPresenter's MIDI Map last picked.
 #[derive(Debug, Default)]
 pub struct Seen {
     devices: Mutex<Vec<String>>,
     heard: Mutex<Option<MidiHeard>>,
+    cue: Mutex<Option<MidiHeard>>,
+    picked: Mutex<(Option<PlaylistId>, Option<u32>)>,
 }
 
 impl Seen {
@@ -38,8 +45,31 @@ impl Seen {
             .clone()
     }
 
+    /// The last note ProPresenter's MIDI Map ran.
+    pub fn cue(&self) -> Option<MidiHeard> {
+        self.cue
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
     pub fn hear(&self, heard: MidiHeard) {
+        if heard.propresenter.is_some() {
+            *self.cue.lock().unwrap_or_else(PoisonError::into_inner) = Some(heard.clone());
+        }
         *self.heard.lock().unwrap_or_else(PoisonError::into_inner) = Some(heard);
+    }
+
+    /// The playlist and the item in it the MIDI Map's Select Playlist and Select Item picked.
+    pub fn picked(&self) -> (Option<PlaylistId>, Option<u32>) {
+        self.picked
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn pick(&self, playlist: Option<PlaylistId>, item: Option<u32>) {
+        *self.picked.lock().unwrap_or_else(PoisonError::into_inner) = (playlist, item);
     }
 
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
@@ -49,17 +79,17 @@ impl Seen {
 }
 
 /// A MIDI 1.0 channel voice message as one universal MIDI packet word: its kind, channel (1 to
-/// 16) and number, when it is a note on or a program change.
+/// 16), number and velocity (0 for a program change), when it is a note on or a program change.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn decoded(word: u32) -> Option<(MidiKind, u8, u8)> {
+fn decoded(word: u32) -> Option<(MidiKind, u8, u8, u8)> {
     let [kind_group, status, first, second] = word.to_be_bytes();
     if kind_group >> 4 != 2 {
         return None;
     }
     let channel = (status & 0x0f) + 1;
     match status & 0xf0 {
-        0x90 if second & 0x7f > 0 => Some((MidiKind::Note, channel, first & 0x7f)),
-        0xc0 => Some((MidiKind::Program, channel, first & 0x7f)),
+        0x90 if second & 0x7f > 0 => Some((MidiKind::Note, channel, first & 0x7f, second & 0x7f)),
+        0xc0 => Some((MidiKind::Program, channel, first & 0x7f, 0)),
         _ => None,
     }
 }
@@ -109,12 +139,13 @@ mod mac {
             move |events: &EventList, device: &mut String| {
                 for packet in events {
                     for &word in packet.data() {
-                        if let Some((kind, channel, number)) = decoded(word) {
+                        if let Some((kind, channel, number, velocity)) = decoded(word) {
                             let _ = sink.send(Heard {
                                 device: device.clone(),
                                 kind,
                                 channel,
                                 number,
+                                velocity,
                             });
                         }
                     }
