@@ -15,7 +15,7 @@
         "width": 1440,
         "height": 900,
         "minWidth": 1024,
-        "minHeight": 720,
+        "minHeight": 600,
         "visible": false,
         "dragDropEnabled": false,
         "backgroundThrottling": "disabled"

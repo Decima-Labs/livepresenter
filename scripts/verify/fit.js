@@ -141,7 +141,9 @@ window.__fit = () => {
       const [eb, b] = leaves[j];
       const w = Math.min(a.right, b.right) - Math.max(a.left, b.left);
       const h = Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top);
-      if (w > 2 && h > 2 && !ea.contains(eb) && !eb.contains(ea))
+      /* A popover floats over the page by design, so only what it holds is measured against itself. */
+      const floats = (e) => e.closest(".pop, .brightpop, [role=menu]");
+      if (w > 2 && h > 2 && !ea.contains(eb) && !eb.contains(ea) && floats(ea) === floats(eb))
         problems.add("overlaps " + name(ea) + ' "' + words(ea) + '" and ' + name(eb) + ' "' + words(eb) + '"');
     }
   }
@@ -427,6 +429,19 @@ window.__fit = () => {
       if (ratio(over(hint, behind(e), hint[3]), behind(e)) < 4.5) say("hint too faint " + ratio(over(hint, behind(e), hint[3]), behind(e)).toFixed(2), e);
     }
   }
+  /* With Reduce Motion on, nothing in the operator window moves: the sheet's reduced-motion rules are applied for a
+     moment and every transition and animation must then end at once. */
+  const still = document.createElement("style");
+  still.textContent = [...document.styleSheets].flatMap((s) => { try { return [...s.cssRules]; } catch { return []; } })
+    .filter((r) => r instanceof CSSMediaRule && /prefers-reduced-motion:\s*reduce/.test(r.media.mediaText))
+    .flatMap((r) => [...r.cssRules].map((c) => c.cssText)).join("\n");
+  document.head.append(still);
+  const secs = (v) => Math.max(0, ...v.split(",").map((t) => parseFloat(t) * (t.trim().endsWith("ms") ? 0.001 : 1)));
+  for (const e of all) {
+    const cs = getComputedStyle(e);
+    if (secs(cs.transitionDuration) + secs(cs.transitionDelay) > 0.001 || (cs.animationName !== "none" && secs(cs.animationDuration) > 0.001)) say("moves with Reduce Motion on", e);
+  }
+  still.remove();
   /* A sheet opens with nothing ringed: never on its close button. */
   if (dialog && document.activeElement?.matches("[data-close]")) say("takes the first focus", document.activeElement);
   return [...problems].sort();

@@ -448,7 +448,7 @@ body.filedrag .dropzone { border-color: var(--accent); color: var(--text); }
 .toast kbd { background: none; border-color: currentColor; color: inherit; }
 
 @media (prefers-reduced-motion: reduce) {
-  *, *::before, *::after { transition-duration: 1ms !important; }
+  *, *::before, *::after { transition-duration: 1ms !important; transition-delay: 0s !important; animation-duration: 1ms !important; animation-iteration-count: 1 !important; }
 }
 .player { display: flex; flex-direction: column; gap: var(--s-6); }
 .transport { display: flex; align-items: center; gap: var(--s-6); padding: var(--s-5) var(--s-6); border-radius: var(--r-lg); background: var(--panel); border: 1px solid var(--line); }
@@ -498,6 +498,14 @@ svg[hidden] { display: none; }
 .layer:disabled { color: var(--text-3); background: none; cursor: default; }
 .layer:disabled svg { opacity: .6; }
 .layer[aria-pressed=true] { border-color: var(--warn); background: var(--warn-soft); }
+/* A short window, such as a 13-inch Mac set to Larger Text, keeps the Clear panel in sight under the preview. */
+@media (max-height: 640px) {
+  .livecol > .program { width: 64%; align-self: center; }
+  .livecol.more { -webkit-mask-image: linear-gradient(to bottom, currentColor calc(100% - 16px), transparent); mask-image: linear-gradient(to bottom, currentColor calc(100% - 16px), transparent); }
+  .livecol .btn { height: 34px; }
+  .clearall { height: 32px; }
+  .layer { height: 40px; }
+}
 .toggles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-3); }
 .lookrow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-3); }
 .lookrow .tog[aria-pressed=true] { border-color: transparent; background: var(--accent); color: var(--accent-ink); }
@@ -605,7 +613,7 @@ svg[hidden] { display: none; }
 :is(#edBgs, #plBgs) .gbtn::before { content: none; }
 :is(#edBgs, #plBgs) .gbtn:has(img) { height: auto; padding: var(--s-2) var(--s-6) var(--s-2) var(--s-2); }
 :is(#edBgs, #plBgs) img { width: 64px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--r-xs); background: var(--line); }
-.snav { padding: var(--s-6) var(--s-4); gap: var(--s-1); }
+.snav { padding: var(--s-6) var(--s-4); gap: var(--s-1); overflow-y: auto; }
 .snav button { text-align: left; padding: var(--s-4) var(--s-6); border-radius: var(--r); color: var(--text-2); font-weight: var(--w-medium); }
 .snav button:hover { background: var(--hover); color: var(--text); }
 .snav button[aria-current=true] { background: var(--raised); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-2); }
