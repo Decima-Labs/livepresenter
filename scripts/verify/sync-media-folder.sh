@@ -1,7 +1,8 @@
 #!/bin/bash
 # Proves: Two engines share one library in a scratch folder, and someone who can write to the folder but has no key
 # tampers with the media there. With a link in place of one item's chunk folder, the engine holding it still syncs,
-# and a picture added after reaches the other engine.
+# and a picture added after reaches the other engine. Items the other engine's media library refuses, a page over
+# 40 MiB and one that isn't a picture, are not kept, fetched again every pass or left in its home.
 # Paths: ^crates/engine/src/sync
 # Paths: ^crates/engine/src/media\.rs$
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
@@ -103,6 +104,29 @@ case " $(held "$home_b") " in
   *" willow "*) ok "a picture added after still reaches engine B" ;;
   *) fail "engine B holds $(held "$home_b"), not the picture added after the link" ;;
 esac
+
+# Items the other engine's media library won't keep, as a peer with the key could send: a page far over the 40 MiB
+# an engine writes, and a page that isn't a picture. Neither is kept, and neither is fetched and assembled every pass.
+on "$home_a" media import "$files/lantern.png" --id x-oversize
+on "$home_a" media import "$files/lantern.png" --id x-undecodable
+setup python3 -I -c 'open(__import__("sys").argv[1], "wb").write(b"\x89PNG" + b"\0" * (41 << 20))' "$home_a/media/x-oversize/page-0.png"
+setup python3 -I -c 'open(__import__("sys").argv[1], "wb").write(b"\x89PNG" + b"not a picture" * 100)' "$home_a/media/x-undecodable/page-0.png"
+on "$home_a" playlist add sunday '{"kind":"media","media":"x-oversize"}'
+on "$home_a" playlist add sunday '{"kind":"media","media":"x-undecodable"}'
+on "$home_a" sync now
+for pass in 1 2 3; do on "$home_b" sync now; done
+case " $(held "$home_b") " in
+  *" x-oversize "* | *" x-undecodable "*) fail "engine B kept an item its media library should refuse: $(held "$home_b")" ;;
+  *) ok "engine B keeps neither the oversized page nor the one that isn't a picture" ;;
+esac
+grep -q "over 40 MiB" "$evidence/engine-b.log" \
+  && fail "engine B fetched and assembled a page its manifest said was over 40 MiB" \
+  || ok "engine B fetches nothing of a page its manifest says is over 40 MiB"
+tries="$(grep -c "media=x-undecodable" "$evidence/engine-b.log")"
+[ "$tries" = 1 ] && ok "engine B assembled the page that isn't a picture once, not every pass" \
+  || fail "engine B tried the page that isn't a picture $tries times over 3 passes, want 1"
+left="$(find "$home_b/sync-media" -type f 2>/dev/null | wc -l | tr -d ' ')"
+[ "$left" = 0 ] && ok "no refused item's chunks are left in engine B's home" || fail "$left refused chunks are left in engine B's home"
 
 if grep -rqF "$(cat "$files/code")" "$evidence" 2>/dev/null; then fail "the code appears in the evidence"; else ok "no evidence holds the code"; fi
 note "done: $failures failed; evidence in $evidence"

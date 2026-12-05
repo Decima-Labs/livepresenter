@@ -76,6 +76,10 @@ pub(super) struct Memory {
     /// What the last pass found still arriving of the media the shared items use.
     #[serde(skip)]
     pub(super) arriving: Vec<SyncMedia>,
+    /// Keyed hashes of the media manifests whose items the media library refused to keep, so
+    /// their chunks aren't fetched and assembled again every pass.
+    #[serde(default)]
+    pub(super) refused_media: BTreeSet<String>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -266,7 +270,16 @@ pub(super) fn run(
             &mut done,
         )
     });
-    let carried = pushed.and_then(|()| super::carry::run(&keys, &library, path, songs, media));
+    let carried = pushed.and_then(|()| {
+        super::carry::run(
+            &keys,
+            &library,
+            path,
+            songs,
+            media,
+            &mut memory.refused_media,
+        )
+    });
     if let Ok(arriving) = &carried {
         memory.arriving.clone_from(arriving);
     }
