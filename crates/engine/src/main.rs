@@ -2,6 +2,7 @@
 
 mod app;
 mod audio;
+mod awake;
 mod backups;
 mod bibles;
 mod bundles;
