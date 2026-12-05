@@ -2,8 +2,9 @@
 # Proves: Two engines share one library in a scratch folder, and someone who can write to the folder but has no key
 # tampers with the media there. With a link in place of one item's chunk folder, the engine holding it still syncs,
 # a picture added after reaches the other engine, and the engine holding it takes the link away and writes the item
-# again, which arrives byte for byte. With a video's chunks swapped, one overwritten, one deleted and its manifest
-# overwritten, the video arrives byte for byte once the engine holding it has passed again. Items the other engine's
+# again, which arrives byte for byte. With a video's chunks swapped, one overwritten, one overwritten in place at its
+# size, one deleted and its manifest overwritten, the video arrives byte for byte once the engine holding it has
+# passed again, and a pass after that, with nothing changed, opens no chunk but its one spot check. Items the other engine's
 # media library refuses, a page over 40 MiB and one that isn't a picture, are not kept, fetched again every pass or
 # left in its home.
 # Paths: ^crates/engine/src/sync
@@ -73,9 +74,10 @@ library="$shared/LivePresenter Library"
 make -f lavfi -i "color=c=0x2a6f97:s=640x360:d=1" -frames:v 1 "$files/harbour.png"
 make -f lavfi -i "color=c=0xd4a017:s=640x360:d=1" -frames:v 1 "$files/lantern.png"
 make -f lavfi -i "testsrc2=s=1280x720:r=30:d=8" -c:v mpeg4 -b:v 40M "$files/walk-in.mp4"
-make -f lavfi -i "testsrc2=s=1280x720:r=30:d=8" -vf hue=h=120 -c:v mpeg4 -b:v 40M "$files/tampered.mp4"
+make -f lavfi -i "testsrc2=s=1280x720:r=30:d=12" -vf hue=h=120 -c:v mpeg4 -b:v 40M "$files/tampered.mp4"
 
-start_engine pid_a a "$home_a" && ok "engine A ready" || { fail "engine A never started; $(tail -c 300 "$evidence/engine-a.log")"; exit 1; }
+# Engine A logs how many chunks each pass opens to check.
+RUST_LOG="info,wgpu_core=warn,wgpu_hal=warn,naga=warn,livepresenterd::sync::carry=debug" start_engine pid_a a "$home_a" && ok "engine A ready" || { fail "engine A never started; $(tail -c 300 "$evidence/engine-a.log")"; exit 1; }
 start_engine pid_b b "$home_b" && ok "engine B ready" || { fail "engine B never started; $(tail -c 300 "$evidence/engine-b.log")"; exit 1; }
 LIVEPRESENTER_HOME="$home_a" "$cli" sync create --folder "$shared" > "$files/created.json" 2>> "$log"
 setup_to "$files/code" python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["code"])' "$files/created.json"
@@ -120,22 +122,29 @@ manifests_before="$(ls "$library/media")"
 on "$home_a" media import "$files/tampered.mp4" --id x-tampered
 on "$home_a" playlist add sunday '{"kind":"media","media":"x-tampered"}'
 on "$home_a" sync now
-# The video's poster gets a chunk folder too; the video's is the one with a fourth chunk.
-tampered_blob="$(comm -13 <(echo "$blobs_before") <(ls "$library/blobs") | while read -r new; do [ -f "$library/blobs/$new/3.lpchunk" ] && echo "$library/blobs/$new"; done | head -1)"
+# The video's poster gets a chunk folder too; the video's is the one with a fifth chunk.
+tampered_blob="$(comm -13 <(echo "$blobs_before") <(ls "$library/blobs") | while read -r new; do [ -f "$library/blobs/$new/4.lpchunk" ] && echo "$library/blobs/$new"; done | head -1)"
 tampered_manifest="$library/media/$(comm -13 <(echo "$manifests_before") <(ls "$library/media") | head -1)"
-[ -f "$tampered_blob/3.lpchunk" ] && [ -f "$tampered_manifest" ] && ok "engine A wrote the second video in four chunks or more" \
-  || { fail "no new chunk folder with four chunks and a manifest for the second video"; exit 1; }
+[ -f "$tampered_blob/3.lpchunk" ] && [ -f "$tampered_manifest" ] && ok "engine A wrote the second video in five chunks or more" \
+  || { fail "no new chunk folder with five chunks and a manifest for the second video"; exit 1; }
 setup mv "$tampered_blob/0.lpchunk" "$files/swap"
 setup mv "$tampered_blob/1.lpchunk" "$tampered_blob/0.lpchunk"
 setup mv "$files/swap" "$tampered_blob/1.lpchunk"
 setup python3 -I -c 'import os,sys; open(sys.argv[1], "wb").write(os.urandom(4096))' "$tampered_blob/2.lpchunk"
 setup rm "$tampered_blob/3.lpchunk"
+setup python3 -I -c 'import os,sys; f=open(sys.argv[1], "r+b"); f.write(os.urandom(os.path.getsize(sys.argv[1])))' "$tampered_blob/4.lpchunk"
 setup python3 -I -c 'import os,sys; open(sys.argv[1], "wb").write(os.urandom(600))' "$tampered_manifest"
 on "$home_b" sync now
 for pass in 1 2 3; do on "$home_a" sync now; done
 on "$home_b" sync now
 cmp -s "$files/tampered.mp4" "$home_b/media/x-tampered/source" && ok "engine A wrote the tampered video's chunks and manifest again, and engine B keeps it byte for byte" \
   || fail "engine B doesn't hold the tampered video: $(held "$home_b")"
+on "$home_a" sync now
+checked="$(grep "checked the shared media's chunks" "$evidence/engine-a.log" | tail -1)"
+case "$checked" in
+  *"opened=0 spot_checked=0"* | *"opened=0 spot_checked=1"*) ok "a pass with nothing changed opens no chunk but its spot check: ${checked##*carry: }" ;;
+  *) fail "a pass with nothing changed opened chunks: ${checked:-no count logged}" ;;
+esac
 
 # Items the other engine's media library won't keep, as a peer with the key could send: a page far over the 40 MiB
 # an engine writes, and a page that isn't a picture. Neither is kept, and neither is fetched and assembled every pass.
