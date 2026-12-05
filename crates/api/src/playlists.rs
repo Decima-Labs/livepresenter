@@ -29,6 +29,13 @@ pub struct PlaylistMove {
     pub to: u32,
 }
 
+/// Gives a playlist a new name; its id, and so every link to it, stays as it was.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlaylistName {
+    pub name: Label,
+}
+
 /// Puts a playlist in a folder, or takes it out of the one it's in when `folder` is left out.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -130,25 +137,50 @@ pub(crate) fn add_paths(
             json!([id, at]),
         ) }),
     );
+    let post = |name: &str, summary: &str, leaf: &str, schema: Value| json!({ "post": with_body(operation(name, summary, true, leaf, json!([id])), schema) });
+    add_changes(paths, generator, &post);
+}
+
+/// The posts that change one playlist in place, each taking its own body.
+fn add_changes(
+    paths: &mut Map<String, Value>,
+    generator: &mut SchemaGenerator,
+    post: &dyn Fn(&str, &str, &str, Value) -> Value,
+) {
     paths.insert(
         routes::PLAYLIST_MOVE.into(),
-        json!({ "post": with_body(
-            operation("playlist_move", "Move a cue to another place in a playlist", true, "move", json!([id])),
+        post(
+            "playlist_move",
+            "Move a cue to another place in a playlist",
+            "move",
             generator.subschema_for::<PlaylistMove>().to_value(),
-        ) }),
+        ),
     );
     paths.insert(
         routes::PLAYLIST_FOLDER.into(),
-        json!({ "post": with_body(
-            operation("playlist_folder", "Put a playlist in a folder on the Playlists shelf, or take it out of one", true, "folder", json!([id])),
+        post(
+            "playlist_folder",
+            "Put a playlist in a folder on the Playlists shelf, or take it out of one",
+            "folder",
             generator.subschema_for::<PlaylistFolder>().to_value(),
-        ) }),
+        ),
+    );
+    paths.insert(
+        routes::PLAYLIST_NAME.into(),
+        post(
+            "playlist_rename",
+            "Give a playlist a new name",
+            "rename",
+            generator.subschema_for::<PlaylistName>().to_value(),
+        ),
     );
     paths.insert(
         routes::PLAYLIST_THEME.into(),
-        json!({ "post": with_body(
-            operation("playlist_theme", "Set a playlist's songs and passages in one theme", true, "theme", json!([id])),
+        post(
+            "playlist_theme",
+            "Set a playlist's songs and passages in one theme",
+            "theme",
             generator.subschema_for::<PlaylistTheme>().to_value(),
-        ) }),
+        ),
     );
 }

@@ -892,6 +892,17 @@ impl Client {
         )
     }
 
+    pub fn playlist_rename(
+        &self,
+        id: &PlaylistId,
+        name: &crate::playlists::PlaylistName,
+    ) -> Result<Playlist, ClientError> {
+        self.post_json(
+            &routes::PLAYLIST_NAME.replace("{id}", &id.to_string()),
+            name,
+        )
+    }
+
     pub fn bibles(&self) -> Result<BibleList, ClientError> {
         self.get_json(routes::BIBLES)
     }
@@ -1019,6 +1030,14 @@ impl Client {
             &routes::MEDIA_FOLDER.replace("{id}", &id.to_string()),
             folder,
         )
+    }
+
+    pub fn media_rename(
+        &self,
+        id: &MediaId,
+        name: &crate::library::MediaName,
+    ) -> Result<MediaSummary, ClientError> {
+        self.post_json(&routes::MEDIA_NAME.replace("{id}", &id.to_string()), name)
     }
 
     pub fn missing_media(&self) -> Result<crate::library::MissingMediaList, ClientError> {

@@ -82,7 +82,7 @@ ask slide-use "$(pick_item "$(python3 -I -c 'import json,sys; print([t["name"] f
 
 ask song-menu 'd.$("#shelves [data-shelf=songs]").click();await d.until(s=>s.rows.includes("Harbour Song"));'"$(right_click '#shelf .item')"'await d.until(s=>s.menu);d.report(d.snap("song-menu-open"));document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));await d.until(s=>!s.menu)'
 grep -m1 '"tag":"song-menu-open"' "$report" > "$evidence/song-menu-open.json"
-[ "$(ui song-menu-open items)" = '["Harbour Song…"]' ] && [ "$(ui song-menu menu)" = False ] \
+[ "$(ui song-menu-open items)" = '["Harbour Song…", "Delete"]' ] && [ "$(ui song-menu menu)" = False ] \
   && ok "right-clicking a song on the Songs shelf offers the song, and Escape closes the menu" || fail "the song's menu: $(cat "$evidence/song-menu-open.json") $(cat "$evidence/song-menu.json")"
 
 "$cli" live transition audience cut > /dev/null 2>> "$log"

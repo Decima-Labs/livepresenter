@@ -3774,6 +3774,19 @@
         ],
         "type": "object"
       },
+      "MediaName": {
+        "additionalProperties": false,
+        "description": "Gives a media item a new name; its id, and so every playlist, layout and macro that names it,\nstays as it was.",
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "type": "object"
+      },
       "MediaRelink": {
         "additionalProperties": false,
         "description": "Points everything naming the missing `from` at `to`, an item the library holds.",
@@ -5279,6 +5292,19 @@
         "required": [
           "from",
           "to"
+        ],
+        "type": "object"
+      },
+      "PlaylistName": {
+        "additionalProperties": false,
+        "description": "Gives a playlist a new name; its id, and so every link to it, stays as it was.",
+        "properties": {
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          }
+        },
+        "required": [
+          "name"
         ],
         "type": "object"
       },
@@ -10326,6 +10352,57 @@
         "x-scope": "library:write"
       }
     },
+    "/v1/library/media/{id}/name": {
+      "post": {
+        "operationId": "media_rename",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaName"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaSummary"
+                }
+              }
+            },
+            "description": "The item under its new name"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Give a media item a new name",
+        "x-cli": "media rename",
+        "x-scope": "library:write"
+      }
+    },
     "/v1/library/media/{id}/thumbnail.png": {
       "get": {
         "operationId": "media_thumbnail",
@@ -10989,6 +11066,56 @@
         },
         "summary": "Move a cue to another place in a playlist",
         "x-cli": "playlist move",
+        "x-scope": "library:write"
+      }
+    },
+    "/v1/library/playlists/{id}/name": {
+      "post": {
+        "operationId": "playlist_rename",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PlaylistId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaylistName"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Playlist"
+                }
+              }
+            },
+            "description": "The playlist as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Give a playlist a new name",
+        "x-cli": "playlist rename",
         "x-scope": "library:write"
       }
     },

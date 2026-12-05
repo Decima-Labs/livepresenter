@@ -38,7 +38,9 @@ use livepresenter_api::planning_center::{
     PlanningCenterConnect, PlanningCenterImport, PlanningCenterImported, PlanningCenterPlans,
     PlanningCenterStatus,
 };
-use livepresenter_api::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistTheme};
+use livepresenter_api::playlists::{
+    PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistName, PlaylistTheme,
+};
 use livepresenter_api::propresenter::{self, ProImport};
 use livepresenter_api::remote::{PairPhone, PairingPin, PhoneRole, RemoteOn, RemoteStatus};
 use livepresenter_api::settings::Settings;
@@ -577,6 +579,12 @@ pub fn theme_update(engine: tauri::State<'_, Engine>, theme: Theme) -> Result<Th
     Ok(engine.client()?.theme_update(&theme)?)
 }
 
+/// Deletes a theme; the app keeps what came back so Undo can add it again.
+#[tauri::command(async)]
+pub fn theme_delete(engine: tauri::State<'_, Engine>, id: ThemeId) -> Result<Theme, Fault> {
+    Ok(engine.client()?.theme_delete(&id)?)
+}
+
 #[tauri::command(async)]
 pub fn messages(engine: tauri::State<'_, Engine>) -> Result<MessageList, Fault> {
     Ok(engine.client()?.messages()?)
@@ -1108,6 +1116,36 @@ pub fn playlist_folder(
 }
 
 #[tauri::command(async)]
+pub fn playlist_rename(
+    engine: tauri::State<'_, Engine>,
+    id: PlaylistId,
+    name: String,
+) -> Result<Playlist, Fault> {
+    let name = label(name, "a playlist's name")?;
+    Ok(engine
+        .client()?
+        .playlist_rename(&id, &PlaylistName { name })?)
+}
+
+/// Deletes a playlist; the app keeps what came back so Undo can put it back as it was.
+#[tauri::command(async)]
+pub fn playlist_delete(
+    engine: tauri::State<'_, Engine>,
+    id: PlaylistId,
+) -> Result<Playlist, Fault> {
+    Ok(engine.client()?.playlist_delete(&id)?)
+}
+
+/// Puts back a playlist Delete took, with its id, items and folder.
+#[tauri::command(async)]
+pub fn playlist_restore(
+    engine: tauri::State<'_, Engine>,
+    playlist: Playlist,
+) -> Result<Playlist, Fault> {
+    Ok(engine.client()?.playlist_create(&playlist)?)
+}
+
+#[tauri::command(async)]
 pub fn playlist_move(
     engine: tauri::State<'_, Engine>,
     id: PlaylistId,
@@ -1349,6 +1387,18 @@ pub fn song_new(engine: tauri::State<'_, Engine>, song: NewSong) -> Result<Song,
     Ok(engine.client()?.song_add(&song)?)
 }
 
+/// Deletes a song; the app keeps what came back so Undo can put it back as it was.
+#[tauri::command(async)]
+pub fn song_delete(engine: tauri::State<'_, Engine>, id: SongId) -> Result<Song, Fault> {
+    Ok(engine.client()?.song_delete(&id)?)
+}
+
+/// Puts back a song Delete took, with its id, words and arrangements.
+#[tauri::command(async)]
+pub fn song_restore(engine: tauri::State<'_, Engine>, song: Song) -> Result<Song, Fault> {
+    Ok(engine.client()?.song_add(&song)?)
+}
+
 /// Stores the song a picked file holds in place of the one with its id, as the preview showed it.
 #[tauri::command(async)]
 pub fn song_replace(engine: tauri::State<'_, Engine>, song: Song) -> Result<Song, Fault> {
@@ -1587,6 +1637,24 @@ pub fn media_folder(
     folder: livepresenter_api::library::MediaFolder,
 ) -> Result<MediaSummary, Fault> {
     Ok(engine.client()?.media_folder(&id, &folder)?)
+}
+
+#[tauri::command(async)]
+pub fn media_rename(
+    engine: tauri::State<'_, Engine>,
+    id: MediaId,
+    name: String,
+) -> Result<MediaSummary, Fault> {
+    let name = label(name, "a media item's name")?;
+    Ok(engine
+        .client()?
+        .media_rename(&id, &livepresenter_api::library::MediaName { name })?)
+}
+
+/// Deletes a media item and its file, which can't be brought back.
+#[tauri::command(async)]
+pub fn media_delete(engine: tauri::State<'_, Engine>, id: MediaId) -> Result<MediaSummary, Fault> {
+    Ok(engine.client()?.media_delete(&id)?)
 }
 
 #[tauri::command(async)]

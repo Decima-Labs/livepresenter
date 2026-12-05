@@ -121,6 +121,7 @@ pub mod routes {
     pub const PLAYLIST_ITEM: &str = "/v1/library/playlists/{id}/items/{at}";
     pub const PLAYLIST_MOVE: &str = "/v1/library/playlists/{id}/move";
     pub const PLAYLIST_FOLDER: &str = "/v1/library/playlists/{id}/folder";
+    pub const PLAYLIST_NAME: &str = "/v1/library/playlists/{id}/name";
     pub const PLAYLIST_THEME: &str = "/v1/library/playlists/{id}/theme";
     pub const PLAYLIST_BUNDLE: &str = "/v1/library/playlists/{id}/bundle";
     pub const BUNDLES: &str = "/v1/library/bundles";
@@ -133,6 +134,7 @@ pub mod routes {
     pub const MEDIA_ITEM: &str = "/v1/library/media/{id}";
     pub const MEDIA_VOLUME: &str = "/v1/library/media/{id}/volume";
     pub const MEDIA_FOLDER: &str = "/v1/library/media/{id}/folder";
+    pub const MEDIA_NAME: &str = "/v1/library/media/{id}/name";
     pub const MEDIA_THUMBNAIL: &str = "/v1/library/media/{id}/thumbnail.png";
     pub const MISSING_MEDIA: &str = "/v1/library/missing-media";
     pub const MEDIA_RELINK: &str = "/v1/library/media-relink";

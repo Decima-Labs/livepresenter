@@ -214,6 +214,8 @@ enum MediaAction {
     Relink { from: String, to: String },
     /// Set how loud a video or sound item plays, 0 to 100; anything playing it takes it at once
     Volume { id: String, volume: u8 },
+    /// Give a media item a new name; its id, and every playlist that names it, stays
+    Rename { id: String, name: String },
     /// Put a media item in a folder on its shelf, or take it out of the one it's in with no folder
     Folder {
         id: String,
@@ -860,6 +862,12 @@ fn media(action: MediaAction, client: &Client) -> Result<String> {
         )?)?,
         MediaAction::Volume { id, volume } => media_volume(id, volume, client)?,
         MediaAction::Folder { id, folder } => media_folder(id, folder, client)?,
+        MediaAction::Rename { id, name } => serde_json::to_string(&client.media_rename(
+            &MediaId::try_from(id)?,
+            &livepresenter_api::library::MediaName {
+                name: Label::try_from(name)?,
+            },
+        )?)?,
         MediaAction::Delete { id } => {
             serde_json::to_string(&client.media_delete(&MediaId::try_from(id)?)?)?
         }

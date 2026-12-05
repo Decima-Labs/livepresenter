@@ -274,6 +274,20 @@ impl Media {
         Ok(Some(kept))
     }
 
+    /// Gives an item a new name, or None when the library holds nothing with its id.
+    pub fn rename(&self, id: &MediaId, name: Label) -> Result<Option<MediaSummary>> {
+        let mut store = self.lock();
+        let mut next = store.clone();
+        let Some(item) = next.items.get_mut(id) else {
+            return Ok(None);
+        };
+        item.name = name;
+        let kept = summary(item);
+        self.save(&mut next)?;
+        *store = next;
+        Ok(Some(kept))
+    }
+
     /// Whether a video loops when it ends, when it has been set while the video was live.
     pub fn looping(&self, id: &MediaId) -> Option<SetLoop> {
         self.lock().items.get(id)?.looping.clone()
