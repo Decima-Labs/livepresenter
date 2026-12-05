@@ -3387,7 +3387,7 @@ function openEditor(shown) {
     theme: song.theme ?? null,
     background: song.background ?? null,
     transpose: song.transpose ?? 0,
-    sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()), translation: s.translation ?? "", looks: slideSlots(s, "looks", "items"), labels: slideSlots(s, "labels", "label"), moves: slideSlots(s, "transitions", "transition"), offs: s.text.split("\n\n").filter((chunk) => chunk.trim()).map((_, i) => (s.off ?? []).includes(i) || null), color: s.color ?? null })),
+    sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()), translation: s.translation ?? "", looks: slideSlots(s, "looks", "items"), labels: slideSlots(s, "labels", "label"), notes: slideSlots(s, "notes", "note"), moves: slideSlots(s, "transitions", "transition"), offs: s.text.split("\n\n").filter((chunk) => chunk.trim()).map((_, i) => (s.off ?? []).includes(i) || null), color: s.color ?? null })),
     arrangement: song.arrangement ?? null,
     arrangements: (song.arrangements ?? []).map((named) => ({ name: named.name, order: [...named.order] })),
     arrEdit: null,
@@ -3433,10 +3433,10 @@ function slideSlots(section, list, field) {
 }
 
 // What each slide has of its own besides its words, kept in step with them as slides come and go.
-const SLIDE_OWN = ["looks", "labels", "moves", "offs"];
+const SLIDE_OWN = ["looks", "labels", "moves", "offs", "notes"];
 
 function editRows() {
-  return app.edit.sections.flatMap((s, si) => s.slides.map((text, i) => ({ id: s.id, at: [si, i], text, label: s.labels?.[i] ?? null, off: Boolean(s.offs?.[i]) })));
+  return app.edit.sections.flatMap((s, si) => s.slides.map((text, i) => ({ id: s.id, at: [si, i], text, label: s.labels?.[i] ?? null, note: s.notes?.[i] ?? null, off: Boolean(s.offs?.[i]) })));
 }
 
 function editedSong() {
@@ -3445,13 +3445,13 @@ function editedSong() {
   const sections = e.sections
     .map((s) => {
       // Each slide keeps its own boxes, label and transition as emptied slides drop out before it.
-      const kept = s.slides.map((t, i) => ({ text: t.trim().replace(/\n\s*\n/g, "\n"), items: s.looks?.[i], label: s.labels?.[i], transition: s.moves?.[i], off: s.offs?.[i] })).filter((k) => k.text);
+      const kept = s.slides.map((t, i) => ({ text: t.trim().replace(/\n\s*\n/g, "\n"), items: s.looks?.[i], label: s.labels?.[i], note: s.notes?.[i], transition: s.moves?.[i], off: s.offs?.[i] })).filter((k) => k.text);
       const own = (field) => {
         const list = kept.flatMap((k, slide) => (k[field] ? [{ slide, [field]: k[field] }] : []));
         return list.length ? list : undefined;
       };
       const off = kept.flatMap((k, slide) => (k.off ? [slide] : []));
-      return { id: s.id, text: kept.map((k) => k.text).join("\n\n"), translation: s.translation?.trim() || undefined, looks: own("items"), labels: own("label"), transitions: own("transition"), off: off.length ? off : undefined, color: s.color || undefined };
+      return { id: s.id, text: kept.map((k) => k.text).join("\n\n"), translation: s.translation?.trim() || undefined, looks: own("items"), labels: own("label"), notes: own("note"), transitions: own("transition"), off: off.length ? off : undefined, color: s.color || undefined };
     })
     .filter((s) => s.text)
     .map((s) => {
@@ -3761,9 +3761,10 @@ function renderEditor() {
   $("#edTrLabel").textContent = here ? `${sectionLabel(here.id)} in a second language` : "Second language";
   $("#edTr").disabled = !here;
   if (document.activeElement !== $("#edTr")) $("#edTr").value = here ? e.sections[here.at[0]].translation ?? "" : "";
-  $("#addSlide").disabled = $("#dupSlide").disabled = $("#edLabel").disabled = $("#edOff").disabled = !here;
+  $("#addSlide").disabled = $("#dupSlide").disabled = $("#edLabel").disabled = $("#edNote").disabled = $("#edOff").disabled = !here;
   $("#edOff").checked = Boolean(here?.off);
   if (document.activeElement !== $("#edLabel")) $("#edLabel").value = here?.label ?? "";
+  if (document.activeElement !== $("#edNote")) $("#edNote").value = here?.note ?? "";
   moveOptions($("#edMove"), "Screen's transition", here ? e.sections[here.at[0]].moves?.[here.at[1]] : null);
   $("#edMove").disabled = !here;
   $("#edSaved").textContent = e.saved;
@@ -3894,7 +3895,7 @@ function moveSlides(id) {
   let to = e.sections.find((s) => s.id === id);
   const taken = takeSlides(e, ats);
   if (!to) {
-    to = { id, slides: [], looks: [], labels: [], moves: [], offs: [] };
+    to = { id, slides: [], looks: [], labels: [], moves: [], offs: [], notes: [] };
     e.sections.push(to);
     if (e.arrangement?.length) e.arrangement = [...e.arrangement, id];
   }
@@ -8428,6 +8429,16 @@ $("#edLabel").addEventListener("input", () => {
   const row = $("#elist .erow[aria-current=true] > span");
   row?.querySelector(".lbl")?.remove();
   if (section.labels[i]) row?.querySelector(".t").before(el("span", { className: "lbl" }, section.labels[i]));
+  saveEdit();
+});
+// A slide's notes, such as "Band drops out", go to the stage screen's Notes box while it is live.
+$("#edNote").addEventListener("input", () => {
+  const e = app.edit;
+  const [si, i] = e.at;
+  const section = e.sections[si];
+  if (!section) return;
+  if (e.typing !== `note:${e.at}`) remember(e, `note:${e.at}`);
+  (section.notes ??= [])[i] = $("#edNote").value.trim() || null;
   saveEdit();
 });
 // A disabled slide stays in the song, dimmed in Run, and Next and Back step over it.

@@ -309,6 +309,12 @@ fn paired(
             None,
         ),
     };
+    verses_slide(text, theme, beside)
+}
+
+/// A slide of verses in `theme`, with `beside` in a column to their right; none when the words
+/// are more than a slide holds.
+fn verses_slide(text: String, theme: &Theme, beside: Option<SlideText>) -> Option<Slide> {
     Some(Slide::Text {
         text: SlideText::try_from(text).ok()?,
         theme: theme.id.clone(),
@@ -319,6 +325,7 @@ fn paired(
         translation: None,
         copyright: None,
         transition: None,
+        notes: None,
     })
 }
 
@@ -383,17 +390,7 @@ pub fn slides(
                 page.words,
                 label(book, bible, page.first, page.last)
             );
-            Some(Slide::Text {
-                text: SlideText::try_from(text).ok()?,
-                theme: theme.id.clone(),
-                background: None,
-                chords: None,
-                items: None,
-                beside: None,
-                translation: None,
-                copyright: None,
-                transition: None,
-            })
+            verses_slide(text, theme, None)
         })
         .collect()
 }

@@ -233,18 +233,7 @@ impl Draft {
             let text = SlideText::try_from(words).map_err(|_| ImportError::Words)?;
             let wanted = SectionId::try_from(slug(&name, SECTION_ID_MAX_CHARS))
                 .or_else(|_| SectionId::try_from(format!("part-{}", place + 1)))?;
-            let candidate = Section {
-                id: wanted.clone(),
-                text: text.clone(),
-                chords,
-                translation: None,
-                theme: None,
-                color: None,
-                looks: Vec::new(),
-                transitions: Vec::new(),
-                labels: Vec::new(),
-                off: Vec::new(),
-            };
+            let candidate = Section::plain(wanted.clone(), text.clone(), chords);
             let chords = candidate.chords_fit().then_some(candidate.chords).flatten();
             if let Some(same) = sections
                 .iter()
@@ -260,18 +249,7 @@ impl Draft {
                 .find(|candidate| sections.iter().all(|s| &s.id != candidate))
                 .ok_or(SongError::Sections)?;
             arrangement.push(id.clone());
-            sections.push(Section {
-                id,
-                text,
-                chords,
-                translation: None,
-                theme: None,
-                color: None,
-                looks: Vec::new(),
-                transitions: Vec::new(),
-                labels: Vec::new(),
-                off: Vec::new(),
-            });
+            sections.push(Section::plain(id, text, chords));
         }
         if sections.is_empty() {
             return Err(ImportError::NotSongSelect);

@@ -113,7 +113,7 @@ pub(super) async fn view(
         (
             None,
             Live::Cue {
-                slide: Slide::Page { notes, .. },
+                slide: Slide::Page { notes, .. } | Slide::Text { notes, .. },
                 ..
             },
         ) => notes.clone(),

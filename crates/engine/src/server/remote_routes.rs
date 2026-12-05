@@ -650,7 +650,7 @@ async fn showing(shared: &Shared) -> Result<Showing, Response> {
                     slides: count.map(|count| u32::try_from(count).unwrap_or(u32::MAX)),
                     from: from.map(|from| *from),
                     notes: match &slide {
-                        Slide::Page { notes, .. } => {
+                        Slide::Page { notes, .. } | Slide::Text { notes, .. } => {
                             notes.as_ref().map(|notes| notes.as_str().to_owned())
                         }
                         _ => None,
