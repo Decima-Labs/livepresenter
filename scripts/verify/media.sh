@@ -13,8 +13,8 @@
 # half-done import is swept at start, and that a media file with an unknown key, a repeated id, the wrong page count,
 # a missing folder, a climbing id or no JSON stops the engine with a fix that quotes nothing from it. After the
 # security pass it also checks that a page comes from the stream that was checked, that a phone video or photo turned
-# a quarter is kept upright, that a blank name is refused, that four crawling uploads neither block an import nor let
-# a fifth in (`media_busy`), that a GPL ffprobe beside an LGPL ffmpeg is refused, a relative
+# a quarter is kept upright, that a blank name is refused, that twelve crawling uploads neither block an import nor let
+# a thirteenth in (`media_busy`), that a GPL ffprobe beside an LGPL ffmpeg is refused, a relative
 # `LIVEPRESENTER_FFMPEG_DIR` is refused before anything in the working folder runs, that an HFS+ home saves, and that
 # a media file claiming four billion pages or sizeless pages stops the engine. It also checks that on a disk full to
 # the last block, deleting a video frees its space and saves the library
@@ -287,14 +287,14 @@ for name in '%20' '%C2%A0' '%E3%80%80'; do
 done
 
 slow=()
-for n in 1 2 3 4; do
+for n in $(seq 12); do
   curl -s -o /dev/null --limit-rate 100 -H "Authorization: Bearer $token" -H 'Content-Type: application/octet-stream' -H 'Transfer-Encoding: chunked' --data-binary @"$files/noise" "http://127.0.0.1:$port/v1/library/media/slow$n?name=Slow" &
   slow+=($!)
 done
-wait_for "four slow uploads to connect" '[ "$(lsof -a -p "$(IFS=,; echo "${slow[*]}")" -iTCP -sTCP:ESTABLISHED 2> /dev/null | grep -c ESTABLISHED)" -ge 4 ]'
+wait_for "twelve slow uploads to connect" '[ "$(lsof -a -p "$(IFS=,; echo "${slow[*]}")" -iTCP -sTCP:ESTABLISHED 2> /dev/null | grep -c ESTABLISHED)" -ge 12 ]'
 hold 1
 code="$(post busy --data-binary @"$files/red.png" "http://127.0.0.1:$port/v1/library/media/busy?name=Busy")"
-[ "$code" = 503 ] && grep -qF media_busy "$evidence/post-busy.json" && ok "a fifth upload while four crawl in is refused at once: 503 media_busy" || fail "a fifth upload: $code $(head -c 300 "$evidence/post-busy.json")"
+[ "$code" = 503 ] && grep -qF media_busy "$evidence/post-busy.json" && ok "a thirteenth upload while twelve crawl in is refused at once: 503 media_busy" || fail "a thirteenth upload: $code $(head -c 300 "$evidence/post-busy.json")"
 stop_pid "${slow[0]}"
 wait_for "the engine to free the slow upload's place" 'post fast --data-binary @"$files/red.png" "http://127.0.0.1:$port/v1/library/media/fast?name=Fast" > "$scratch/fast.code"; [ "$(cat "$scratch/fast.code")" != 503 ]' 'cat "$scratch/fast.code"'
 code="$(cat "$scratch/fast.code")"

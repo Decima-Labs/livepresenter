@@ -118,10 +118,15 @@ async fn import(
             );
         }
     }
-    let one_at_a_time = Arc::clone(&shared.importing).lock_owned().await;
+    let Ok(alone) = Arc::clone(&shared.importing)
+        .acquire_many_owned(super::imports_at_once())
+        .await
+    else {
+        return problem(ProblemCode::MediaStoreFailed, "the engine is stopping");
+    };
     let library = shared.clone();
     let imported = tokio::task::spawn_blocking(move || {
-        let _held = (one_at_a_time, arriving);
+        let _held = (alone, arriving);
         bundles::import(
             &staging.path(),
             &library.songs,

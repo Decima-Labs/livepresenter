@@ -99,16 +99,16 @@ pub fn serve() -> ExitCode {
     if livepresenter_decklink_sys::end_with_parent(MEMORY_EVERY).is_err() {
         return ExitCode::from(Refusal::Gone as u8);
     }
-    confine();
+    confine(IMPORT_WITHIN);
     match draw(std::io::stdin().lock(), std::io::stdout().lock()) {
         Ok(()) => ExitCode::SUCCESS,
         Err(refusal) => ExitCode::from(refusal as u8),
     }
 }
 
-/// Takes away what drawing never needs: writing files, starting programs, opening more files,
-/// and a core dump of what the PDF held.
-fn confine() {
+/// Takes away what reading an untrusted file never needs: writing files, starting programs,
+/// opening more files, more than `within` of CPU time, and a core dump of what the file held.
+pub(crate) fn confine(within: Duration) {
     use rustix::process::{Resource, Rlimit, setrlimit};
     let at_most = |most: u64| Rlimit {
         current: Some(most),
@@ -119,7 +119,7 @@ fn confine() {
         (Resource::Core, 0),
         (Resource::Nproc, 0),
         (Resource::Nofile, 3),
-        (Resource::Cpu, IMPORT_WITHIN.as_secs()),
+        (Resource::Cpu, within.as_secs()),
     ] {
         let _ = setrlimit(resource, at_most(most));
     }
@@ -379,7 +379,7 @@ fn ended(code: Option<i32>) -> String {
 }
 
 /// How much memory the child holds, by `ps`, since nothing on macOS caps it.
-fn memory(pid: u32) -> Option<u64> {
+pub(crate) fn memory(pid: u32) -> Option<u64> {
     let out = Command::new("/bin/ps")
         .args(["-o", "rss=", "-p", &pid.to_string()])
         .env_clear()

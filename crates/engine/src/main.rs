@@ -23,6 +23,7 @@ mod midi;
 mod ndi;
 mod openlyrics;
 mod pdf;
+mod photo;
 mod pictures;
 mod planning_center;
 mod pptx;
@@ -80,6 +81,9 @@ struct Args {
 fn main() -> Result<ExitCode> {
     if pdf::requested() {
         return Ok(pdf::serve());
+    }
+    if photo::requested() {
+        return Ok(photo::serve());
     }
     run().map(|()| ExitCode::SUCCESS)
 }
