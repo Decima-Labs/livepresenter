@@ -3101,6 +3101,49 @@
           }
         ]
       },
+      "EdgeBlend": {
+        "additionalProperties": false,
+        "description": "Canvas pixels an output fades to black over at each edge, so where two projectors overlap the\ntwo pictures add up to one: each fades out across the overlap as the other fades in.",
+        "properties": {
+          "bottom": {
+            "default": 0,
+            "format": "uint16",
+            "maximum": 540,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "gamma": {
+            "default": 22,
+            "description": "The projectors' gamma in tenths, 22 for most. Raise it when the overlap looks dark and\nlower it when it looks bright.",
+            "format": "uint8",
+            "maximum": 30,
+            "minimum": 10,
+            "type": "integer"
+          },
+          "left": {
+            "default": 0,
+            "format": "uint16",
+            "maximum": 960,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "right": {
+            "default": 0,
+            "format": "uint16",
+            "maximum": 960,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "top": {
+            "default": 0,
+            "format": "uint16",
+            "maximum": 540,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
       "EffectOffset": {
         "description": "Pixels on a 1920 by 1080 canvas: right or down when positive",
         "maximum": 40,
@@ -4896,6 +4939,9 @@
         "additionalProperties": false,
         "description": "One output's picture: its size, where its middle sits, how much is cut off each edge, and the\nback wall shown around it. Lengths are in pixels of the 1920 by 1080 canvas.",
         "properties": {
+          "blend": {
+            "$ref": "#/components/schemas/EdgeBlend"
+          },
           "colour": {
             "$ref": "#/components/schemas/ColourAdjust"
           },
