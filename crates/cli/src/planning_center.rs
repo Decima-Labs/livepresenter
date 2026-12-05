@@ -1,7 +1,9 @@
 use anyhow::{Context, Result};
 use clap::Subcommand;
 use livepresenter_api::client::Client;
-use livepresenter_api::planning_center::{PlanningCenterConnect, PlanningCenterImport};
+use livepresenter_api::planning_center::{
+    PlanningCenterConnect, PlanningCenterImport, PlanningCenterLive,
+};
 
 #[derive(Debug, Subcommand)]
 pub enum PlanningCenterAction {
@@ -28,6 +30,11 @@ pub enum PlanningCenterAction {
     },
     /// List the playlists kept in step with their plans, with when each was last read and what last changed
     Links,
+    /// Move Planning Center Services LIVE to each pulled plan's item as it goes live, or stop; it's off until turned on
+    Live {
+        #[arg(value_parser = ["on", "off"])]
+        state: String,
+    },
     /// Read every linked plan now, rather than waiting for the next 30-second check; the live item is never moved
     Sync,
 }
@@ -50,6 +57,11 @@ pub fn run(action: PlanningCenterAction, client: &Client) -> Result<String> {
             &client.planning_center_import(&PlanningCenterImport { service_type, plan })?,
         )?,
         PlanningCenterAction::Links => serde_json::to_string(&client.planning_center_links()?)?,
+        PlanningCenterAction::Live { state } => serde_json::to_string(
+            &client.planning_center_live(&PlanningCenterLive {
+                advance: state == "on",
+            })?,
+        )?,
         PlanningCenterAction::Sync => serde_json::to_string(&client.planning_center_sync()?)?,
     })
 }

@@ -73,6 +73,7 @@ mod midi_routes;
 mod network_routes;
 mod osc;
 mod pattern_routes;
+mod planning_center_live;
 mod planning_center_routes;
 mod planning_center_sync;
 mod playlist_routes;
@@ -366,6 +367,7 @@ async fn serve(
     let media = Arc::clone(&shared.media);
     let passes = tokio::spawn(sync_routes::every_pass(shared.clone()));
     let plans = tokio::spawn(planning_center_sync::every_check(shared.clone()));
+    let services_live = tokio::spawn(planning_center_live::every_item(shared.clone()));
     let backups = tokio::spawn(backup_routes::every_day(shared.clone()));
     let stage = tokio::spawn(stage_routes::every_view(shared.clone()));
     let ticks = tokio::spawn(message_routes::every_tick(shared.clone()));
@@ -386,6 +388,7 @@ async fn serve(
         .await;
     passes.abort();
     plans.abort();
+    services_live.abort();
     backups.abort();
     stage.abort();
     ticks.abort();

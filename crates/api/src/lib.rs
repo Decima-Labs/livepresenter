@@ -177,6 +177,7 @@ pub mod routes {
     pub const PLANNING_CENTER_IMPORT: &str = "/v1/planning-center/import";
     pub const PLANNING_CENTER_LINKS: &str = "/v1/planning-center/links";
     pub const PLANNING_CENTER_SYNC: &str = "/v1/planning-center/sync";
+    pub const PLANNING_CENTER_LIVE: &str = "/v1/planning-center/live";
 }
 
 pub mod home {

@@ -17,7 +17,20 @@ pub enum PlanningCenterStatus {
     On {
         /// The church's name, as Planning Center gave it when the token was checked.
         organization: Label,
+        /// Whether taking a pulled plan's item live moves Planning Center Services LIVE to it.
+        #[serde(default)]
+        advance_live: bool,
+        /// Why Services LIVE didn't move the last time an item went live, when it didn't.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        live_problem: Option<String>,
     },
+}
+
+/// Whether taking a pulled plan's item live moves Planning Center Services LIVE to that item.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanningCenterLive {
+    pub advance: bool,
 }
 
 /// A personal access token, made at api.planningcenteronline.com under Personal Access Tokens.
@@ -192,7 +205,20 @@ pub(crate) fn add_paths(
             "x-people-only": true,
             "x-cli": "planning-center connect",
             "requestBody": body(generator.subschema_for::<PlanningCenterConnect>().to_value()),
-            "responses": ok("Whether it's connected", status),
+            "responses": ok("Whether it's connected", status.clone()),
+        }}),
+    );
+    paths.insert(
+        routes::PLANNING_CENTER_LIVE.into(),
+        json!({ "post": {
+            "operationId": "planning_center_live",
+            "summary": "Turn on or off moving Planning Center Services LIVE to each pulled plan's item as it goes live; it takes control of Services LIVE when nobody has it, and never takes it from someone who does",
+            "description": people_only,
+            "x-scope": "admin",
+            "x-people-only": true,
+            "x-cli": "planning-center live",
+            "requestBody": body(generator.subschema_for::<PlanningCenterLive>().to_value()),
+            "responses": ok("Whether it's connected, and whether it moves Services LIVE", status.clone()),
         }}),
     );
     paths.insert(

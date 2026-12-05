@@ -18,6 +18,8 @@ use serde::{Deserialize, Serialize};
 use crate::home::{parse_own_file, remove_if_present, write_private};
 use crate::tokens::read_if_present;
 
+mod live;
+
 const SERVICE: &str = "LivePresenter Planning Center";
 const ACCOUNT: &str = "personal-access-token";
 const HOST: &str = "https://api.planningcenteronline.com";
@@ -59,6 +61,15 @@ pub enum Refusal {
 #[serde(deny_unknown_fields)]
 struct Saved {
     organization: Label,
+    #[serde(default)]
+    advance_live: bool,
+}
+
+/// Whether taking an item live moves Services LIVE, and why it last didn't.
+#[derive(Debug, Default)]
+struct LiveSetting {
+    advance: bool,
+    problem: Option<String>,
 }
 
 /// A plan item as it was last read, so the next read can say what changed.
@@ -156,6 +167,7 @@ pub struct PlanningCenter {
     /// The Keychain account, one per engine home, so one home's token never serves another.
     account: String,
     organization: Mutex<Option<Label>>,
+    live: Mutex<LiveSetting>,
     /// Held while the file and the Keychain item change together; never across a network call.
     changing: Mutex<()>,
 }
@@ -169,14 +181,15 @@ impl PlanningCenter {
             Ok(url) => anyhow::bail!("{URL_ENV} takes only http://127.0.0.1:<port>, not {url}"),
             Err(_) => HOST.to_owned(),
         };
-        let organization = match read_if_present(&file)? {
+        let saved = match read_if_present(&file)? {
             Some(bytes) => Some(
                 parse_own_file::<Saved>(&bytes)
-                    .with_context(|| format!("{} isn't one this engine wrote; move it aside to connect Planning Center again", file.display()))?
-                    .organization,
+                    .with_context(|| format!("{} isn't one this engine wrote; move it aside to connect Planning Center again", file.display()))?,
             ),
             None => None,
         };
+        let advance = saved.as_ref().is_some_and(|saved| saved.advance_live);
+        let organization = saved.map(|saved| saved.organization);
         let account = format!("{ACCOUNT} {}", file.parent().unwrap_or(&file).display());
         let links_file = file.with_file_name(PLANNING_CENTER_LINKS_FILE);
         let links = match read_if_present(&links_file)? {
@@ -196,12 +209,47 @@ impl PlanningCenter {
             host,
             account,
             organization: Mutex::new(organization),
+            live: Mutex::new(LiveSetting {
+                advance,
+                problem: None,
+            }),
             changing: Mutex::new(()),
         })
     }
 
     pub fn status(&self) -> PlanningCenterStatus {
-        status(self.lock().clone())
+        let organization = self.lock().clone();
+        status(organization, &self.live_setting())
+    }
+
+    /// Turns moving Services LIVE on or off, kept with the connection.
+    ///
+    /// # Errors
+    /// Not connected, or the file couldn't be written.
+    pub fn set_advance(&self, advance: bool) -> Result<PlanningCenterStatus, Refusal> {
+        let _changing = self.changing();
+        let organization = self.lock().clone().ok_or(Refusal::Off)?;
+        let bytes = serde_json::to_vec_pretty(&Saved {
+            organization,
+            advance_live: advance,
+        })
+        .map_err(|error| Refusal::Store(error.into()))?;
+        write_private(&self.file, &bytes).map_err(Refusal::Store)?;
+        *self.live_setting() = LiveSetting {
+            advance,
+            problem: None,
+        };
+        Ok(self.status())
+    }
+
+    /// Whether taking an item live should move Services LIVE.
+    pub fn advances(&self) -> bool {
+        self.live_setting().advance && self.lock().is_some()
+    }
+
+    /// Keeps why Services LIVE last didn't move, or that it did.
+    pub fn note_live(&self, problem: Option<String>) {
+        self.live_setting().problem = problem;
     }
 
     /// Checks the token with Planning Center, then keeps it; a token Planning Center refuses is
@@ -217,8 +265,10 @@ impl PlanningCenter {
                 "Planning Center gave an organization name the engine can't show".into(),
             )
         })?;
+        let advance_live = self.live_setting().advance;
         let bytes = serde_json::to_vec_pretty(&Saved {
             organization: name.clone(),
+            advance_live,
         })
         .map_err(|error| Refusal::Store(error.into()))?;
         let _changing = self.changing();
@@ -237,8 +287,8 @@ impl PlanningCenter {
             };
             return Err(Refusal::Store(error));
         }
-        *self.lock() = Some(name.clone());
-        Ok(status(Some(name)))
+        *self.lock() = Some(name);
+        Ok(self.status())
     }
 
     /// # Errors
@@ -247,6 +297,7 @@ impl PlanningCenter {
         let _changing = self.changing();
         remove_if_present(&self.file).map_err(Refusal::Store)?;
         *self.lock() = None;
+        *self.live_setting() = LiveSetting::default();
         keychain::forget(self.keychain.as_deref(), &self.account).map_err(Refusal::Store)?;
         Ok(PlanningCenterStatus::Off)
     }
@@ -423,6 +474,25 @@ impl PlanningCenter {
         path: &str,
         deadline: Instant,
     ) -> Result<T, Refusal> {
+        self.call(credential, path, deadline, false)
+    }
+
+    fn post<T: serde::de::DeserializeOwned>(
+        &self,
+        credential: &Credential,
+        path: &str,
+        deadline: Instant,
+    ) -> Result<T, Refusal> {
+        self.call(credential, path, deadline, true)
+    }
+
+    fn call<T: serde::de::DeserializeOwned>(
+        &self,
+        credential: &Credential,
+        path: &str,
+        deadline: Instant,
+        post: bool,
+    ) -> Result<T, Refusal> {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
             return Err(Refusal::Unreachable(
@@ -455,16 +525,31 @@ impl PlanningCenter {
                 format!("Planning Center couldn't be reached: {error}")
             })
         };
-        let mut response = agent
-            .get(format!("{}{path}", self.host))
-            .header("Authorization", credential.basic())
-            .header("X-PCO-API-Version", API_VERSION)
-            .header("Accept", "application/json")
-            .call()
-            .map_err(unreachable)?;
+        let url = format!("{}{path}", self.host);
+        let sent = if post {
+            agent
+                .post(url)
+                .header("Authorization", credential.basic())
+                .header("X-PCO-API-Version", API_VERSION)
+                .header("Accept", "application/json")
+                .send_empty()
+        } else {
+            agent
+                .get(url)
+                .header("Authorization", credential.basic())
+                .header("X-PCO-API-Version", API_VERSION)
+                .header("Accept", "application/json")
+                .call()
+        };
+        let mut response = sent.map_err(unreachable)?;
         let code = response.status().as_u16();
         match code {
-            200 => {}
+            200 | 201 => {}
+            403 | 422 if post => {
+                return Err(Refusal::Refused(
+                    "someone else is running Services LIVE, so it stays where they have it".into(),
+                ));
+            }
             401 | 403 => {
                 return Err(Refusal::Refused(
                     "Planning Center didn't accept the token; check its application id and secret, and that it can read Services".into(),
@@ -513,6 +598,10 @@ impl PlanningCenter {
         self.changing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn live_setting(&self) -> MutexGuard<'_, LiveSetting> {
+        self.live.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn lock(&self) -> MutexGuard<'_, Option<Label>> {
         self.organization
             .lock()
@@ -520,9 +609,13 @@ impl PlanningCenter {
     }
 }
 
-fn status(organization: Option<Label>) -> PlanningCenterStatus {
+fn status(organization: Option<Label>, live: &LiveSetting) -> PlanningCenterStatus {
     organization.map_or(PlanningCenterStatus::Off, |organization| {
-        PlanningCenterStatus::On { organization }
+        PlanningCenterStatus::On {
+            organization,
+            advance_live: live.advance,
+            live_problem: live.problem.clone(),
+        }
     })
 }
 

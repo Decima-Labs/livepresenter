@@ -332,7 +332,7 @@ fn carried(item: &Cue, fresh: Cue) -> Cue {
 }
 
 /// What a plan could have put in a playlist, named so the next pull finds it again.
-fn key(cue: &Cue) -> Option<String> {
+pub(super) fn key(cue: &Cue) -> Option<String> {
     match cue {
         Cue::Song { song, .. } => Some(format!("song {song}")),
         Cue::Placeholder { title } => Some(format!("placeholder {}", title.as_str())),

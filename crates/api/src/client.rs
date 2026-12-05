@@ -593,6 +593,13 @@ impl Client {
         self.post_json(routes::PLANNING_CENTER_CONNECT, connect)
     }
 
+    pub fn planning_center_live(
+        &self,
+        live: &crate::planning_center::PlanningCenterLive,
+    ) -> Result<crate::planning_center::PlanningCenterStatus, ClientError> {
+        self.post_json(routes::PLANNING_CENTER_LIVE, live)
+    }
+
     pub fn planning_center_disconnect(
         &self,
     ) -> Result<crate::planning_center::PlanningCenterStatus, ClientError> {
