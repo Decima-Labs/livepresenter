@@ -36,7 +36,7 @@ pub fn size() -> Option<(f64, f64)> {
 pub const CATCH_ERRORS: &str = r#"(() => {
   const report = (error) => window.__TAURI_INTERNALS__.invoke("drive_report", { line: JSON.stringify({ tag: "page-error", error }) });
   window.addEventListener("error", (e) => report(`${e.message} at ${e.filename}:${e.lineno}`));
-  window.addEventListener("unhandledrejection", (e) => report(`unhandled rejection: ${e.reason?.stack ?? e.reason}`));
+  window.addEventListener("unhandledrejection", (e) => report(`unhandled rejection: ${e.reason} at ${e.reason?.stack ?? "?"}`));
 })();"#;
 
 pub fn start(window: tauri::WebviewWindow) {
