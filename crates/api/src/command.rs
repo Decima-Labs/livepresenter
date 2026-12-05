@@ -113,7 +113,7 @@ pub struct ShowCue {
     pub from: Option<PlaylistPlace>,
 }
 
-/// Puts the live item's next slide on the screens, as a clicker or Stream Deck's Next does.
+/// Puts the live item's next slide on the screens, as a clicker or Stream Deck's Next does; after a clear, the slide after the one it took off.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Next {}

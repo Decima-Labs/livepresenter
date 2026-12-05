@@ -8,7 +8,8 @@
 # sheet's Open ProPresenter guide button asks the app to open that page; that ⌘F puts the cursor in the
 # library's search box; that Esc there empties the box without clearing the screens; and that a clicker's Page Down
 # and Page Up step the slides with the cursor in that box and with a sheet open, F1 clears the screens over a sheet,
-# and Esc closes a sheet without clearing them.
+# Esc closes a sheet without clearing them, and Space after F1 goes on from the slide after the one cleared, as in
+# ProPresenter.
 # Paths: ^crates/app/
 # Paths: ^docs/coming-from-propresenter\.md$
 loop=app-keys
@@ -95,5 +96,7 @@ after_esc="$(live_at)"
 ask sheet-f1 "$(press document '{key:"/",metaKey:true}')await d.until(s=>s.open);$(press 'd.$("#sheetKeys")' '{key:"F1"}')await d.hold(500)"
 [ "$after_esc" = "steps 1" ] && [ "$(live_at)" = "nothing " ] && [ "$(ui sheet-f1 open)" = True ] \
   && ok "Esc over a sheet leaves the screens alone, and F1 over a sheet clears them" || fail "clear keys over a sheet: after Esc $after_esc, after F1 $(live_at)"
+ask space-after-clear "d.\$(\"#sheetKeys\").close();await d.until(s=>!s.open);$(press document '{key:" "}')await d.hold(800)"
+[ "$(live_at)" = "steps 2" ] && ok "Space after F1 puts up the slide after the one cleared, as in ProPresenter" || fail "Space after Clear all: live $(live_at)"
 
 finish

@@ -1267,7 +1267,7 @@
                 "type": "object"
               },
               {
-                "description": "Puts the live item's next slide on the screens, as a clicker or Stream Deck's Next does.",
+                "description": "Puts the live item's next slide on the screens, as a clicker or Stream Deck's Next does; after a clear, the slide after the one it took off.",
                 "properties": {
                   "type": {
                     "const": "next",
@@ -4504,7 +4504,7 @@
       },
       "Next": {
         "additionalProperties": false,
-        "description": "Puts the live item's next slide on the screens, as a clicker or Stream Deck's Next does.",
+        "description": "Puts the live item's next slide on the screens, as a clicker or Stream Deck's Next does; after a clear, the slide after the one it took off.",
         "type": "object"
       },
       "NoteText": {
