@@ -6138,6 +6138,11 @@ function remoteAdd(event) {
   });
 }
 
+function networkTurn() {
+  const on = $("#netOn").checked;
+  remoteDo(async () => ({ network: await invoke(on ? "network_on" : "network_off") }));
+}
+
 function remoteRevoke(id) {
   remoteDo(async () => ({ tokens: (await invoke("remote_revoke", { id })).tokens, revoking: null }));
 }
@@ -6266,6 +6271,15 @@ function renderRemotes() {
   emptyInto("remote", remote?.fault ? ["Can't read the remotes", faultText(remote.fault)] : !loaded ? ["Reading the remotes", ""] : null);
   $("#remoteFacts").hidden = !loaded;
   $("#remoteAddress").textContent = remote?.address ?? "";
+  const network = remote?.network?.state === "on" ? remote.network : null;
+  $("#netOn").checked = !!network;
+  $("#netOn").disabled = !!remote?.busy;
+  $("#netNote").textContent = network
+    ? "Type this host and port into Companion. When Companion runs on this Mac, 127.0.0.1 works as the host too."
+    : "Only apps on this Mac can reach LivePresenter. Turn this on for Companion, even when it runs on this Mac.";
+  $("#netHostRow").hidden = $("#netPortRow").hidden = !network;
+  $("#netHost").textContent = network ? new URL(network.address).hostname : "";
+  $("#netPort").textContent = network ? String(network.port) : "";
   $("#remoteNew").hidden = !remote?.minted;
   $("#remoteNewName").textContent = remote?.minted ? `Key for ${remote.minted.info.name}` : "";
   $("#remoteKey").textContent = remote?.minted?.token ?? "";
@@ -6942,6 +6956,7 @@ $("#syncNow").addEventListener("click", syncNow);
 $("#syncShowCode").addEventListener("click", syncShowCode);
 $$("[data-pick]").forEach((button) => button.addEventListener("click", () => pickFolder(button.dataset.pick)));
 $("#remoteForm").addEventListener("submit", remoteAdd);
+$("#netOn").addEventListener("change", networkTurn);
 $("#remoteKeyDone").addEventListener("click", hideKey);
 $("#phoneForm").addEventListener("submit", phoneOn);
 $("#pairForm").addEventListener("submit", phonePair);

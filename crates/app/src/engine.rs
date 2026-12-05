@@ -33,6 +33,7 @@ use livepresenter_api::looks::looks;
 use livepresenter_api::macros::{Macro, MacroList, MacroSteps};
 use livepresenter_api::messages::{Message, MessageList, MessageText};
 use livepresenter_api::midi::{MidiStatus, MidiTriggers};
+use livepresenter_api::network::{NetworkOn, NetworkStatus};
 use livepresenter_api::planning_center::{
     PlanningCenterConnect, PlanningCenterImport, PlanningCenterImported, PlanningCenterPlans,
     PlanningCenterStatus,
@@ -225,6 +226,7 @@ pub struct Remotes {
     address: String,
     tokens: Vec<TokenInfo>,
     phone: RemoteStatus,
+    network: NetworkStatus,
 }
 
 /// Only device keys are remotes: listing a person's or an agent's key here would let the pane
@@ -242,7 +244,20 @@ pub fn remotes(engine: tauri::State<'_, Engine>) -> Result<Remotes, Fault> {
         tokens: remote_keys(&client)?,
         address: client.base().to_owned(),
         phone: client.remote()?,
+        network: client.network()?,
     })
+}
+
+/// Lets Companion and other remotes on the church's network reach the engine, on its usual port,
+/// as `livepresenter network on` does.
+#[tauri::command(async)]
+pub fn network_on(engine: tauri::State<'_, Engine>) -> Result<NetworkStatus, Fault> {
+    Ok(engine.client()?.network_on(&NetworkOn { port: None })?)
+}
+
+#[tauri::command(async)]
+pub fn network_off(engine: tauri::State<'_, Engine>) -> Result<NetworkStatus, Fault> {
+    Ok(engine.client()?.network_off()?)
 }
 
 #[tauri::command(async)]
