@@ -220,11 +220,13 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .livecol.more { -webkit-mask-image: linear-gradient(to bottom, currentColor calc(100% - 48px), transparent); mask-image: linear-gradient(to bottom, currentColor calc(100% - 48px), transparent); }
 .livecol > .program { margin-top: var(--s-2); }
 .livecol > .minis { margin-top: calc(var(--group) - var(--gap)); }
-.livehead { position: relative; display: flex; align-items: center; gap: var(--s-4); }
+.livehead { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); row-gap: var(--s-5); }
 .livehead h2 { margin: 0; font-size: var(--t-md); font-weight: var(--w-semi); color: var(--text-2); }
 .onair { font: var(--w-bold) var(--t-2xs) var(--font); letter-spacing: .08em; color: var(--live-ink); background: var(--live); padding: var(--s-2) var(--s-4); border-radius: var(--r-sm); }
 .onair.off { background: var(--raised); color: var(--text-3); box-shadow: inset 0 0 0 1px var(--line); }
-.recpill { display: inline-flex; align-items: center; gap: var(--s-2); font: var(--w-bold) var(--t-2xs) var(--font); font-variant-numeric: tabular-nums; color: var(--live); padding: var(--s-2) var(--s-4); border-radius: var(--r-sm); box-shadow: inset 0 0 0 1px var(--live); }
+.recpill { display: inline-flex; align-items: center; gap: var(--s-2); font: var(--w-bold) var(--t-2xs) var(--font); font-variant-numeric: tabular-nums; color: var(--live); padding: var(--s-2) var(--s-4); border-radius: var(--r-sm); box-shadow: inset 0 0 0 1px var(--live); white-space: nowrap; }
+.recpill[data-state=connecting], .recpill[data-state=reconnecting] { color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn); }
+.recpill[data-state=connecting] .recdot, .recpill[data-state=reconnecting] .recdot { background: var(--warn); }
 .recdot { width: 8px; height: 8px; border-radius: 50%; background: var(--live); }
 .recrow { align-items: center; gap: var(--s-6); }
 .rectime { font: var(--w-medium) var(--t-xl) var(--mono); font-variant-numeric: tabular-nums; }

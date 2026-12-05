@@ -1,5 +1,8 @@
-// Recording a screen with the sound mix to a movie on this Mac: Setup › Record, and the pill by
-// On Air that shows how long it has been going wherever the operator is.
+// Recording a screen with the sound mix to a movie on this Mac: Setup › Record & stream, and the
+// pill by On Air that shows how long it has been going wherever the operator is. A recording
+// started from the CLI or a remote shows within a few seconds.
+
+let recordTick = 0;
 
 function recordClock(seconds) {
   const h = Math.floor(seconds / 3600);
@@ -71,6 +74,7 @@ async function recordToggle() {
 
 $("#recBtn").addEventListener("click", recordToggle);
 setInterval(() => {
-  if ((app.mode === "setup" && app.pane === "record") || app.recorder?.recording) loadRecord();
+  recordTick += 1;
+  if ((app.mode === "setup" && app.pane === "record") || app.recorder?.recording || recordTick % 5 === 0) loadRecord();
 }, 1000);
 loadRecord();
