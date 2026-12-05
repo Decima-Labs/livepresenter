@@ -344,16 +344,13 @@ impl Media {
     )> {
         let item = self.lock().items.get(id)?.clone();
         let folder = self.folder(id);
-        let mut files: Vec<(String, PathBuf)> = (0..item.pages)
-            .map(|page| {
-                let name = page_file(page);
+        let files = file_names(item.kind, item.pages)
+            .into_iter()
+            .map(|name| {
                 let path = folder.join(&name);
                 (name, path)
             })
             .collect();
-        if matches!(item.kind, MediaKind::Video | MediaKind::Audio) {
-            files.push((SOURCE.to_owned(), folder.join(SOURCE)));
-        }
         Some((
             livepresenter_api::bundles::BundledMedia {
                 id: item.id,
@@ -1120,6 +1117,12 @@ fn shrink(page: &Picture, width: u32, height: u32) -> Picture {
         height,
         rgba,
     }
+}
+
+/// The names of an item's files in its folder, in the order a bundle or the shared folder lists them.
+pub fn file_names(kind: MediaKind, pages: u32) -> Vec<String> {
+    let source = matches!(kind, MediaKind::Video | MediaKind::Audio).then(|| SOURCE.to_owned());
+    (0..pages).map(page_file).chain(source).collect()
 }
 
 fn page_file(page: u32) -> String {

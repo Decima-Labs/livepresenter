@@ -1,0 +1,345 @@
+//! The pictures and videos the shared songs and playlists use, carried through the folder beside
+//! the records. Each file is cut into sealed chunks under `blobs/<keyed hash of its SHA-256>/`, so
+//! a file two items share is stored once, and a pass that stops leaves what it wrote for the next to
+//! go on from. An item's manifest, `media/<keyed hash of its id>.lpmedia`, is written only once all
+//! its chunks are; an engine that finds one copies each chunk home as it arrives, and keeps the item
+//! once it has every one.
+
+use std::collections::BTreeSet;
+use std::fs;
+use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
+use std::os::fd::OwnedFd;
+use std::os::unix::fs::OpenOptionsExt as _;
+use std::path::Path;
+
+use anyhow::{Context, Result, bail};
+use hmac::Mac;
+use livepresenter_api::bundles::BundledMedia;
+use livepresenter_api::library::{Cue, MediaId};
+use livepresenter_api::sync::SyncMedia;
+use rustix::fs::{AtFlags, Mode, OFlags};
+use serde::{Deserialize, Serialize};
+use sha2::{Digest as _, Sha256};
+
+use super::pass::{Keys, open_dir, subfolder};
+use super::{Refusal, hex, keyed, settle, write_new};
+use crate::home::{create_private_dir, write_private};
+use crate::media::{self, Media};
+use crate::songs::Songs;
+
+const BLOBS: &str = "blobs";
+const MANIFESTS: &str = "media";
+const MANIFEST_SUFFIX: &str = ".lpmedia";
+const CHUNK_SUFFIX: &str = ".lpchunk";
+/// Where chunks wait in the engine's home until their item is whole.
+const STAGING: &str = "sync-media";
+const CHUNK_BYTES: u64 = 4 * 1024 * 1024;
+/// A sealed chunk's format byte, nonce and tag.
+const SEALED_EXTRA: u64 = 64;
+const MANIFEST_MAX_BYTES: u64 = 256 * 1024;
+const FILE_MAX_BYTES: u64 = 64 * 1024 * 1024 * 1024;
+/// Chunks one pass moves each way, so a pass stays short and the rest waits for the next.
+const CHUNKS_PER_PASS: usize = 64;
+const MEDIA_LABEL: &[u8] = b"livepresenter sync v1 media";
+const BLOB_LABEL: &[u8] = b"livepresenter sync v1 blob";
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Manifest {
+    media: BundledMedia,
+    files: Vec<Carried>,
+}
+
+#[derive(Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Carried {
+    name: String,
+    bytes: u64,
+    sha256: String,
+}
+
+/// Writes the media this engine holds that the folder lacks, then takes what it lacks from the
+/// folder, and returns what is still arriving.
+pub(super) fn run(
+    keys: &Keys,
+    library: &OwnedFd,
+    home_file: &Path,
+    songs: &Songs,
+    media: &Media,
+) -> Result<Vec<SyncMedia>, Refusal> {
+    let blobs = subfolder(library, BLOBS)?;
+    let manifests = subfolder(library, MANIFESTS)?;
+    let staging = home_file.with_file_name(STAGING);
+    let mut budget = CHUNKS_PER_PASS;
+    let used = used(songs);
+    let mut wrote = false;
+    for id in used.iter().filter(|id| media.holds(id)) {
+        let pushed = push(keys, &blobs, &manifests, media, id, &mut budget);
+        match pushed {
+            Ok(any) => wrote |= any,
+            Err(error) => return Err(Refusal::Folder(format!("{error:#}"))),
+        }
+    }
+    if wrote {
+        settle(&blobs)
+            .and_then(|()| settle(&manifests))
+            .map_err(|error| Refusal::Folder(format!("{error:#}")))?;
+    }
+    let mut budget = CHUNKS_PER_PASS;
+    let mut arriving = Vec::new();
+    for id in used.into_iter().filter(|id| !media.holds(id)) {
+        match pull(keys, (&blobs, &manifests), media, &staging, &id, &mut budget) {
+            Ok(None) => tracing::info!(media = %id, "a picture or video arrived from the shared library"),
+            Ok(Some(item)) => arriving.push(item),
+            Err(error) => {
+                tracing::warn!(media = %id, error = format!("{error:#}"), "couldn't take a shared picture or video; trying again next pass");
+                arriving.push(SyncMedia {
+                    id: id.to_string(),
+                    name: None,
+                    bytes: None,
+                    have: 0,
+                });
+            }
+        }
+    }
+    Ok(arriving)
+}
+
+/// Every picture and video a shared song or playlist shows.
+fn used(songs: &Songs) -> BTreeSet<MediaId> {
+    let (library, playlists) = songs.synced();
+    let backgrounds = library.all().into_iter().filter_map(|song| song.background);
+    let cued = playlists
+        .all()
+        .into_iter()
+        .flat_map(|playlist| playlist.items)
+        .filter_map(|cue| match cue {
+            Cue::Media { media, .. } => Some(media),
+            Cue::Song { background, .. } | Cue::Timer { background, .. } => background,
+            _ => None,
+        });
+    backgrounds.chain(cued).collect()
+}
+
+fn digest(file: &mut fs::File) -> std::io::Result<(u64, String)> {
+    let mut hash = Sha256::new();
+    let mut buffer = vec![0; 1 << 20];
+    let mut bytes = 0;
+    loop {
+        let read = file.read(&mut buffer)?;
+        let Some(read_bytes) = buffer.get(..read).filter(|got| !got.is_empty()) else {
+            return Ok((bytes, hex(&hash.finalize())));
+        };
+        hash.update(read_bytes);
+        bytes += read as u64;
+    }
+}
+
+fn hidden(keys: &Keys, label: &[u8], text: &str) -> String {
+    let mut mac = keyed(&keys.name);
+    mac.update(label);
+    mac.update(&[0]);
+    mac.update(text.as_bytes());
+    hex(mac.finalize().into_bytes().get(..16).unwrap_or_default())
+}
+
+fn exists(folder: &OwnedFd, name: &str) -> bool {
+    rustix::fs::statat(folder, name, AtFlags::SYMLINK_NOFOLLOW).is_ok()
+}
+
+const fn chunks(bytes: u64) -> u64 {
+    bytes.div_ceil(CHUNK_BYTES)
+}
+
+fn chunk_len(bytes: u64, index: u64) -> u64 {
+    bytes.saturating_sub(index * CHUNK_BYTES).min(CHUNK_BYTES)
+}
+
+/// Written only if nothing is there; another engine writing the same name first is as good.
+fn write_once(folder: &OwnedFd, name: &str, bytes: &[u8]) -> Result<()> {
+    match write_new(folder, name, bytes) {
+        Err(_) if exists(folder, name) => Ok(()),
+        written => written,
+    }
+}
+
+/// Whether it wrote anything.
+fn push(
+    keys: &Keys,
+    blobs: &OwnedFd,
+    manifests: &OwnedFd,
+    media: &Media,
+    id: &MediaId,
+    budget: &mut usize,
+) -> Result<bool> {
+    let manifest = format!("{}{MANIFEST_SUFFIX}", hidden(keys, MEDIA_LABEL, &id.to_string()));
+    if exists(manifests, &manifest) || *budget == 0 {
+        return Ok(false);
+    }
+    let Some((bundled, files)) = media.bundled(id) else {
+        return Ok(false);
+    };
+    let mut carried = Vec::new();
+    for (name, path) in files {
+        let mut file = fs::File::open(&path).with_context(|| format!("opening {}", path.display()))?;
+        let (bytes, sha256) =
+            digest(&mut file).with_context(|| format!("reading {}", path.display()))?;
+        let blob = subfolder(blobs, &hidden(keys, BLOB_LABEL, &sha256))
+            .map_err(|refusal| anyhow::anyhow!("{refusal}"))?;
+        for index in 0..chunks(bytes) {
+            let chunk = format!("{index}{CHUNK_SUFFIX}");
+            if exists(&blob, &chunk) {
+                continue;
+            }
+            let Some(left) = budget.checked_sub(1) else {
+                return Ok(true);
+            };
+            *budget = left;
+            let mut plain = Vec::new();
+            file.seek(SeekFrom::Start(index * CHUNK_BYTES))
+                .and_then(|_| (&mut file).take(CHUNK_BYTES).read_to_end(&mut plain))
+                .with_context(|| format!("reading {}", path.display()))?;
+            write_once(&blob, &chunk, &keys.seal(&plain)?)?;
+        }
+        carried.push(Carried {
+            name,
+            bytes,
+            sha256,
+        });
+    }
+    let plain = serde_json::to_vec(&Manifest {
+        media: bundled,
+        files: carried,
+    })?;
+    write_once(manifests, &manifest, &keys.seal(&plain)?)?;
+    Ok(true)
+}
+
+/// None once the item is kept, else how far along it is.
+fn pull(
+    keys: &Keys,
+    (blobs, manifests): (&OwnedFd, &OwnedFd),
+    media: &Media,
+    staging: &Path,
+    id: &MediaId,
+    budget: &mut usize,
+) -> Result<Option<SyncMedia>> {
+    let folder = hidden(keys, MEDIA_LABEL, &id.to_string());
+    let waiting = SyncMedia {
+        id: id.to_string(),
+        name: None,
+        bytes: None,
+        have: 0,
+    };
+    let manifest = format!("{folder}{MANIFEST_SUFFIX}");
+    let Some(Manifest { media: bundled, files }) =
+        read_sealed(keys, manifests, &manifest, MANIFEST_MAX_BYTES)
+            .and_then(|plain| serde_json::from_slice(&plain).ok())
+            .filter(|manifest| fits(manifest, id))
+    else {
+        return Ok(Some(waiting));
+    };
+    let staged = staging.join(&folder);
+    create_private_dir(&staged)?;
+    let (mut have, mut bytes) = (0, 0);
+    for (at, file) in files.iter().enumerate() {
+        bytes += file.bytes;
+        let blob = open_dir(blobs, &hidden(keys, BLOB_LABEL, &file.sha256)).ok();
+        for index in 0..chunks(file.bytes) {
+            let want = chunk_len(file.bytes, index);
+            let path = staged.join(format!("{at}-{index}"));
+            if fs::metadata(&path).is_ok_and(|kept| kept.len() == want) {
+                have += want;
+                continue;
+            }
+            let Some(blob) = blob.as_ref().filter(|_| *budget > 0) else {
+                continue;
+            };
+            let name = format!("{index}{CHUNK_SUFFIX}");
+            let Some(plain) = read_sealed(keys, blob, &name, CHUNK_BYTES + SEALED_EXTRA)
+                .filter(|plain| plain.len() as u64 == want)
+            else {
+                continue;
+            };
+            *budget -= 1;
+            write_private(&path, &plain)?;
+            have += want;
+        }
+    }
+    if have < bytes {
+        return Ok(Some(SyncMedia {
+            name: Some(bundled.name.as_str().to_owned()),
+            bytes: Some(bytes),
+            have,
+            ..waiting
+        }));
+    }
+    let mut damaged = false;
+    let adopted = media.adopt(bundled, |dir| {
+        assemble(&staged, &files, dir).inspect_err(|_| damaged = true)
+    });
+    if damaged || adopted.is_ok() {
+        // A chunk that doesn't add up is fetched again; one kept is no longer needed.
+        let _ = fs::remove_dir_all(&staged);
+    }
+    adopted.map(|_| None).map_err(Into::into)
+}
+
+/// The manifest lists the files an item of its kind has, under the id it was asked for.
+fn fits(manifest: &Manifest, id: &MediaId) -> bool {
+    let extra = u64::from(matches!(
+        manifest.media.kind,
+        livepresenter_api::library::MediaKind::Video | livepresenter_api::library::MediaKind::Audio
+    ));
+    manifest.media.id == *id
+        && manifest.files.len() as u64 == u64::from(manifest.media.pages) + extra
+        && media::file_names(manifest.media.kind, manifest.media.pages)
+            .iter()
+            .zip(&manifest.files)
+            .all(|(name, file)| {
+                *name == file.name
+                    && file.bytes <= FILE_MAX_BYTES
+                    && super::unhex::<32>(&file.sha256).is_some()
+            })
+}
+
+fn read_sealed(keys: &Keys, folder: &OwnedFd, name: &str, most: u64) -> Option<Vec<u8>> {
+    let fd = rustix::fs::openat(
+        folder,
+        name,
+        OFlags::RDONLY | OFlags::NOFOLLOW | OFlags::NONBLOCK | OFlags::CLOEXEC,
+        Mode::empty(),
+    )
+    .ok()?;
+    let file = fs::File::from(fd);
+    file.metadata().ok()?.is_file().then_some(())?;
+    let mut bytes = Vec::new();
+    file.take(most + 1).read_to_end(&mut bytes).ok()?;
+    (bytes.len() as u64 <= most).then_some(())?;
+    keys.open(&bytes)
+}
+
+/// Joins each file's chunks in the folder `adopt` gives, refusing any whose hash isn't the one
+/// its manifest names.
+fn assemble(staged: &Path, files: &[Carried], dir: &Path) -> Result<()> {
+    for (at, file) in files.iter().enumerate() {
+        let path = dir.join(&file.name);
+        let mut out = fs::OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .mode(0o600)
+            .open(&path)
+            .with_context(|| format!("writing {}", path.display()))?;
+        let mut hash = Sha256::new();
+        for index in 0..chunks(file.bytes) {
+            let chunk = fs::read(staged.join(format!("{at}-{index}")))?;
+            hash.update(&chunk);
+            out.write_all(&chunk)?;
+        }
+        out.sync_all()?;
+        if hex(&hash.finalize()) != file.sha256 {
+            bail!("{} doesn't match the hash it was sent with", file.name);
+        }
+    }
+    Ok(())
+}

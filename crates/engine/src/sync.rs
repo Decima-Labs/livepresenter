@@ -9,12 +9,14 @@ use std::os::fd::OwnedFd;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
+mod carry;
 mod pass;
 
 use anyhow::{Context, Result, bail};
 use hmac::{Hmac, KeyInit, Mac};
 use livepresenter_api::sync::{
-    LIBRARY_FOLDER, SyncCode, SyncConflict, SyncCreated, SyncLastPass, SyncPass, SyncStatus,
+    LIBRARY_FOLDER, SyncCode, SyncConflict, SyncCreated, SyncLastPass, SyncMedia, SyncPass,
+    SyncStatus,
 };
 use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags};
 use rustix::io::Errno;
@@ -22,6 +24,7 @@ use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
 use crate::home::{parse_own_file, replace_own_file};
+use crate::media::Media;
 use crate::songs::Songs;
 use crate::themes::Themes;
 use crate::tokens::{digest_bytes, read_if_present};
@@ -51,6 +54,7 @@ struct Report {
     last: Option<SyncLastPass>,
     conflicts: Vec<SyncConflict>,
     macs: Option<u32>,
+    arriving: Vec<SyncMedia>,
 }
 
 /// Never prints the key.
@@ -123,6 +127,7 @@ impl Sharing {
             last: None,
             conflicts: memory.conflicts.iter().cloned().collect(),
             macs: memory.macs(),
+            arriving: Vec::new(),
         };
         Ok(Self {
             path,
@@ -137,18 +142,27 @@ impl Sharing {
     }
 
     /// Takes the other engines' changes from the folder, then writes this engine's.
-    pub fn pass(&self, songs: &Songs, themes: &Themes) -> Result<SyncPass, Refusal> {
+    pub fn pass(&self, songs: &Songs, themes: &Themes, media: &Media) -> Result<SyncPass, Refusal> {
         let mut memory = self.memory.lock().unwrap_or_else(PoisonError::into_inner);
         let joined = self.lock().joined.clone().ok_or(Refusal::Off)?;
-        let result = pass::run(&joined, &mut memory, &self.memory_path, songs, themes);
+        let result = pass::run(
+            &joined,
+            &mut memory,
+            &self.memory_path,
+            (songs, themes, media),
+        );
         let (done, problem) = match &result {
             Ok(done) => (Some(done.clone()), None),
             Err(refusal) => (None, Some(format!("{refusal:#}"))),
         };
-        let (conflicts, macs) = if memory.library() == joined.library {
-            (memory.conflicts.iter().cloned().collect(), memory.macs())
+        let (conflicts, macs, arriving) = if memory.library() == joined.library {
+            (
+                memory.conflicts.iter().cloned().collect(),
+                memory.macs(),
+                memory.arriving.clone(),
+            )
         } else {
-            (Vec::new(), None)
+            (Vec::new(), None, Vec::new())
         };
         *self.report.lock().unwrap_or_else(PoisonError::into_inner) = Report {
             library: joined.library,
@@ -159,6 +173,7 @@ impl Sharing {
             }),
             conflicts,
             macs,
+            arriving,
         };
         result
     }
@@ -181,7 +196,18 @@ impl Sharing {
                 Vec::new()
             },
             macs: report.macs.filter(|_| ours),
+            media: if ours {
+                report.arriving.clone()
+            } else {
+                Vec::new()
+            },
         }
+    }
+
+    /// The picture or video, if the last pass found it still arriving from the shared folder.
+    pub fn arriving(&self, id: &str) -> Option<SyncMedia> {
+        let report = self.report.lock().unwrap_or_else(PoisonError::into_inner);
+        report.arriving.iter().find(|item| item.id == id).cloned()
     }
 
     /// Makes a new library in a folder inside `folder`, and returns its code.
@@ -338,6 +364,7 @@ impl Joined {
             last_pass: None,
             conflicts: Vec::new(),
             macs: None,
+            media: Vec::new(),
         }
     }
 

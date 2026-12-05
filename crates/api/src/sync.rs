@@ -89,7 +89,25 @@ pub enum SyncStatus {
         /// How many engines have synced the library, this one included, as far as the records
         /// read show: one that joined but never ran a pass isn't counted. None before a pass.
         macs: Option<u32>,
+        /// The pictures and videos the shared songs and playlists use that haven't all reached
+        /// this Mac yet, with how much of each has; empty once every one is here. Each goes live
+        /// once it has arrived, and the rest of the playlist goes live meanwhile.
+        #[serde(default)]
+        media: Vec<SyncMedia>,
     },
+}
+
+/// A picture or video still arriving from the shared folder.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SyncMedia {
+    pub id: String,
+    /// Its name, or None until the engine that has it writes what it is to the folder.
+    pub name: Option<String>,
+    /// Its size, or None until then.
+    pub bytes: Option<u64>,
+    /// How much of it is on this Mac, kept across restarts.
+    pub have: u64,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -162,8 +180,8 @@ pub struct SyncCode {
     pub code: String,
 }
 
-/// What one sync pass did. Songs, playlists and imported themes sync; the usage log, tokens,
-/// Bibles and media stay on each Mac.
+/// What one sync pass did. Songs, playlists and imported themes sync, with the pictures and videos
+/// they use; the usage log, tokens, Bibles and other media stay on each Mac.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SyncPass {

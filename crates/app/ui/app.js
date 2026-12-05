@@ -453,6 +453,9 @@ function slideFace(s) {
 
 // What's wrong with a cue before it goes live, as { label, head, why, relink }, or null when nothing is.
 function cueWarning(cue) {
+  if (cue?.kind === "media" && app.missingMedia?.has(cue.media) && arrivingIds().includes(cue.media)) {
+    return { label: "Arriving", head: "Still arriving", why: "Its file is on its way from the shared library and goes live once it's all here; the rest of the playlist goes live now.", relink: false, arriving: true };
+  }
   if (cue?.kind === "media" && app.missingMedia?.has(cue.media)) {
     return { label: "Missing", head: "File missing", why: "Its file isn't in the library any more. Open it and choose Relink… to pick the file again.", relink: true };
   }
@@ -460,6 +463,11 @@ function cueWarning(cue) {
     return { label: "Not in library", head: "Not in the library", why: "It keeps its place in the playlist, but nothing in the library goes with it yet. Choose Fill with… to put a song, presentation, video or music in its place.", relink: false };
   }
   return null;
+}
+
+// The media the shared library is still bringing to this Mac, by id.
+function arrivingIds() {
+  return app.sync?.status?.state === "on" ? (app.sync.status.media ?? []).map((item) => item.id) : [];
 }
 
 function warnBadge(warning) {
@@ -474,9 +482,11 @@ function playlistWarnings(playlist) {
 function playlistBadges(playlist) {
   const warnings = playlist.items.map(cueWarning).filter(Boolean);
   const missing = warnings.filter((w) => w.relink).length;
-  const unfilled = warnings.length - missing;
+  const arriving = warnings.filter((w) => w.arriving).length;
+  const unfilled = warnings.length - missing - arriving;
   return [
     ...(missing ? [warnBadge({ label: `${missing} missing`, why: "Some of its media isn't in the library any more." })] : []),
+    ...(arriving ? [warnBadge({ label: `${arriving} arriving`, why: "Some of its media is still on its way from the shared library; the rest goes live now." })] : []),
     ...(unfilled ? [warnBadge({ label: `${unfilled} to fill`, why: "Some of its items have nothing from the library yet. Open each and choose Fill with…" })] : []),
   ];
 }
@@ -5862,8 +5872,11 @@ function renderSyncChip(sync, at) {
     synced: `Songs, services and themes match the other Macs.${did}`,
   }[state]);
   const recent = on ? sync.conflicts.filter((conflict) => Date.now() - Date.parse(conflict.at) < 86400000) : [];
+  const arriving = on ? sync.media ?? [] : [];
   $("#popConflicts").replaceChildren(...recent.slice(0, 3).map((conflict) =>
-    el("li", {}, `${conflict.title ?? `A ${conflict.kind}`} was changed on two Macs at once; ${conflict.kept === sync.device ? "this Mac's" : "another Mac's"} edit was kept`)));
+    el("li", {}, `${conflict.title ?? `A ${conflict.kind}`} was changed on two Macs at once; ${conflict.kept === sync.device ? "this Mac's" : "another Mac's"} edit was kept`)),
+  ...arriving.slice(0, 3).map((item) =>
+    el("li", {}, `${item.name ?? item.id} is still arriving${item.bytes ? `, ${Math.floor((item.have * 100) / item.bytes)}% here` : ""}; it goes live once it's here`)));
 }
 
 // Options holds the picked item's settings that aren't run every service; it shows when any of them apply.
@@ -6915,8 +6928,11 @@ async function loadSync() {
   if (app.sync?.busy || app.syncAsked !== asked) return;
   const sync = { ...app.sync, ...read };
   if (JSON.stringify(sync) === JSON.stringify(app.sync)) return;
+  const arrived = JSON.stringify(arrivingIds());
   app.sync = sync;
   renderSync();
+  // A file that has all arrived is in the library now, so the library is read again for it.
+  if (JSON.stringify(arrivingIds()) !== arrived) loadLibrary();
 }
 
 // One sync request at a time; a fault shows under the pane and leaves what's shown as it was.
@@ -7425,6 +7441,25 @@ function renderCloudStatus(status) {
     : `${status.conflicts.length === 1 ? "1 conflict" : `${status.conflicts.length} conflicts`} · kept ${whose} edit of ${conflict.title ?? `a ${conflict.kind}`}, changed on two Macs at once`;
   $("#cloudFolder").textContent = placeName(status.folder);
   $("#cloudConflict").parentElement.hidden = $("#cloudFolder").parentElement.hidden = false;
+  renderArriving(status.media ?? []);
+}
+
+// The pictures and videos the shared playlists use that haven't all reached this Mac, each with how
+// much is here. Only a change is drawn, so the second-by-second poll leaves the list alone.
+function renderArriving(media) {
+  const drawn = JSON.stringify(media);
+  $("#cloudMediaRow").hidden = !media.length;
+  if ($("#cloudMedia").dataset.drawn === drawn) return;
+  $("#cloudMedia").dataset.drawn = drawn;
+  const what = media.length === 1 ? "picture or video" : "pictures and videos";
+  $("#cloudMediaHead").textContent = `${media.length} ${what} still arriving · each goes live once it's here, and the rest of the playlist goes live now`;
+  $("#cloudMedia").replaceChildren(...media.map((item) => {
+    const share = item.bytes ? Math.floor((item.have * 100) / item.bytes) : 0;
+    return el("li", {},
+      el("span", { className: "t", title: item.name ?? item.id }, item.name ?? item.id),
+      el("div", { className: "rail", role: "progressbar", "aria-label": `${item.name ?? item.id} arriving`, "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(share) }, el("div", { className: "fill", style: { width: `${share}%` } })),
+      el("span", { className: "small" }, item.bytes == null ? "Not sent yet" : `${share}% · ${megabytes(item.have)} of ${megabytes(item.bytes)}`));
+  }));
 }
 
 function renderSync() {

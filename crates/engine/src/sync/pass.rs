@@ -16,7 +16,7 @@ use hmac::Mac;
 use livepresenter_api::Theme;
 use livepresenter_api::library::Playlist;
 use livepresenter_api::songs::Song;
-use livepresenter_api::sync::{SyncConflict, SyncKind as Kind, SyncPass};
+use livepresenter_api::sync::{SyncConflict, SyncKind as Kind, SyncMedia, SyncPass};
 use rustix::fs::{Dir, Mode, OFlags};
 use rustix::io::Errno;
 use serde::de::DeserializeOwned;
@@ -28,6 +28,7 @@ use super::{
     unhex, write_new,
 };
 use crate::home::{parse_own_file, replace_own_file};
+use crate::media::Media;
 use crate::shelf::{Shelf, Shelved, digest_of};
 use crate::songs::Songs;
 use crate::themes::Themes;
@@ -72,6 +73,9 @@ pub(super) struct Memory {
     devices: BTreeSet<String>,
     #[serde(skip)]
     on_disk: Option<String>,
+    /// What the last pass found still arriving of the media the shared items use.
+    #[serde(skip)]
+    pub(super) arriving: Vec<SyncMedia>,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -116,8 +120,8 @@ struct Local {
     digest: String,
 }
 
-struct Keys {
-    name: [u8; 32],
+pub(super) struct Keys {
+    pub(super) name: [u8; 32],
     data: XChaCha20Poly1305,
 }
 
@@ -210,8 +214,7 @@ pub(super) fn run(
     joined: &Joined,
     memory: &mut Memory,
     path: &Path,
-    songs: &Songs,
-    themes: &Themes,
+    (songs, themes, media): (&Songs, &Themes, &Media),
 ) -> Result<SyncPass, Refusal> {
     let key = unhex::<KEY_BYTES>(&joined.key)
         .ok_or_else(|| Refusal::Store(anyhow!("the key file is damaged")))?;
@@ -243,8 +246,8 @@ pub(super) fn run(
         themes,
         &mut done,
     );
-    let (library, playlists) = songs.synced();
-    let kept = library.keep_synced().and_then(|()| playlists.keep_synced());
+    let (shelf, playlists) = songs.synced();
+    let kept = shelf.keep_synced().and_then(|()| playlists.keep_synced());
     let pulled = match kept {
         Ok(()) => pulled,
         Err(error) => {
@@ -263,8 +266,12 @@ pub(super) fn run(
             &mut done,
         )
     });
+    let carried = pushed.and_then(|()| super::carry::run(&keys, &library, path, songs, media));
+    if let Ok(arriving) = &carried {
+        memory.arriving.clone_from(arriving);
+    }
     memory.save(path).map_err(Refusal::Store)?;
-    pushed.map(|()| done)
+    carried.map(|_| done)
 }
 
 /// The folder still holds the library this engine joined, under the same key.
@@ -290,7 +297,7 @@ fn open_joined(joined: &Joined, key: &[u8; KEY_BYTES]) -> Result<OwnedFd, Refusa
     Ok(library)
 }
 
-fn subfolder(parent: &OwnedFd, name: &str) -> Result<OwnedFd, Refusal> {
+pub(super) fn subfolder(parent: &OwnedFd, name: &str) -> Result<OwnedFd, Refusal> {
     match rustix::fs::mkdirat(parent, name, Mode::from_raw_mode(0o755)) {
         Ok(()) | Err(Errno::EXIST) => {}
         Err(error) => return Err(Refusal::Folder(format!("couldn't make {name}: {error}"))),
@@ -299,7 +306,7 @@ fn subfolder(parent: &OwnedFd, name: &str) -> Result<OwnedFd, Refusal> {
         .map_err(|_| Refusal::Folder(format!("{name} in the library is a link or a file")))
 }
 
-fn open_dir(parent: &OwnedFd, name: &str) -> rustix::io::Result<OwnedFd> {
+pub(super) fn open_dir(parent: &OwnedFd, name: &str) -> rustix::io::Result<OwnedFd> {
     let flags = OFlags::RDONLY | OFlags::DIRECTORY | OFlags::NOFOLLOW | OFlags::CLOEXEC;
     rustix::fs::openat(parent, name, flags, Mode::empty())
 }
@@ -355,7 +362,7 @@ impl Keys {
         hex(mac.finalize().into_bytes().get(..8).unwrap_or_default())
     }
 
-    fn seal(&self, plain: &[u8]) -> Result<Vec<u8>> {
+    pub(super) fn seal(&self, plain: &[u8]) -> Result<Vec<u8>> {
         let nonce = random::<NONCE_BYTES>()?;
         let sealed = self
             .data
@@ -364,7 +371,7 @@ impl Keys {
         Ok([&[FORMAT][..], &nonce, &sealed].concat())
     }
 
-    fn open(&self, bytes: &[u8]) -> Option<Vec<u8>> {
+    pub(super) fn open(&self, bytes: &[u8]) -> Option<Vec<u8>> {
         let (&format, rest) = bytes.split_first()?;
         let (nonce, sealed) = rest.split_at_checked(NONCE_BYTES)?;
         let nonce: [u8; NONCE_BYTES] = nonce.try_into().ok()?;

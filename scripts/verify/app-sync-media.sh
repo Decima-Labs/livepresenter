@@ -1,0 +1,70 @@
+#!/bin/bash
+# Proves: Two engines on scratch homes share a library in a scratch folder, and the operator app runs headless against
+# the second. The first holds a playlist with a multi-chunk video and a picture; with a chunk of the video still missing
+# from the folder, Cloud sync lists the video as still arriving with a bar and how much of it is here, says the rest
+# of the playlist goes live meanwhile, and leaves the picture that has arrived off the list; the header's sync popover
+# names it too, and the playlist on the shelf marks it arriving rather than missing. Once the rest arrives and a pass runs, the list goes away.
+# Paths: ^crates/engine/
+# Paths: ^crates/api/
+# Paths: ^crates/cli/
+# Paths: ^crates/app/
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
+export LIVEPRESENTER_HEADLESS=1
+loop=app-sync-media
+usage="usage: scripts/verify/app-sync-media.sh [--bin <dir>]: starts two engines on scratch homes sharing a library in a scratch folder and the operator app headless against the second, then proves Cloud sync and the sync popover list a video the shared playlist uses that is still arriving, with how much of it is here, the shelf marks it arriving, and drop it once it has all arrived"
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const x=(s)=>($(s)||{}).textContent||"";return {tag,cloudPane:v("#pane-cloud"),macs:x("#cloudMacs"),row:v("#cloudMediaRow"),head:x("#cloudMediaHead"),items:$$("#cloudMedia li").map(l=>[...l.children].map(c=>c.textContent).join(" | ")),bars:$$("#cloudMedia [role=progressbar]").map(b=>b.getAttribute("aria-valuenow")),badges:$$("#shelf .warn-badge").map(b=>b.textContent).join("|"),pop:v("#syncPop"),popConflicts:$$("#popConflicts li").map(l=>l.textContent).join("|")}'
+read -r _ _ ffmpeg_cache < <("$(git rev-parse --show-toplevel)/scripts/lgpl-ffmpeg.sh") || { echo "$loop: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
+export LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin"
+source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
+
+shared="$scratch/shared"
+home_a="$scratch/home-a"
+files="$scratch/files"
+setup mkdir -p "$shared" "$home_a" "$files/aside"
+pid_a=""
+trap 'stop "$pid_a"; cleanup' EXIT
+a() { LIVEPRESENTER_HOME="$home_a" "$cli" "$@" < /dev/null > /dev/null 2>> "$log"; }
+b() { "$cli" "$@" < /dev/null > /dev/null 2>> "$log"; }
+make() { setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y "$@"; }
+
+make -f lavfi -i "color=c=0x2a6f97:s=640x360:d=1" -frames:v 1 "$files/harbour.png"
+make -f lavfi -i "testsrc2=s=1280x720:r=30:d=8" -c:v mpeg4 -b:v 40M "$files/walk-in.mp4"
+
+start_engine
+"$engine" --home "$home_a" > "$evidence/engine-a.log" 2>&1 &
+pid_a=$!
+wait_engine "$pid_a" "$home_a"
+LIVEPRESENTER_HOME="$home_a" "$cli" sync create --folder "$shared" > "$files/created.json" 2>> "$log" < /dev/null
+field "$files/created.json" code > "$files/code" 2>> "$log"
+"$cli" sync join --folder "$shared" < "$files/code" > /dev/null 2>> "$log"
+a media import "$files/harbour.png" --id harbour
+a media import "$files/walk-in.mp4" --id walk-in
+a playlist create sunday "Sunday Morning"
+a playlist add sunday '{"kind":"media","media":"walk-in"}'
+a playlist add sunday '{"kind":"media","media":"harbour"}'
+a sync now
+video_blob="$(find "$shared/LivePresenter Library/blobs" -name '2.lpchunk' -exec dirname {} \; | head -1)"
+[ -n "$video_blob" ] || { fail "a pass on the first engine wrote none of the video's chunks to the folder"; exit 1; }
+setup mv "$video_blob/1.lpchunk" "$files/aside/"
+b sync now
+
+start_app arriving || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
+ask arriving 'showPane("cloud");await d.until(s=>s.macs!==""&&s.items.length>0)'
+first() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1]))[sys.argv[2]]; print(v[0] if len(v) == 1 else "")' "$evidence/$1.json" "$2" 2>/dev/null; }
+item="$(first arriving items)"
+share="$(first arriving bars)"
+[ "$(ui arriving row)" = True ] && [ "$(ui arriving head)" = "1 picture or video still arriving · each goes live once it's here, and the rest of the playlist goes live now" ] \
+  && ok "Cloud sync says one picture or video is still arriving and the rest of the playlist goes live now" || fail "Cloud sync's arriving row: $(cat "$evidence/arriving.json")"
+python3 -I -c 'import re,sys; sys.exit(0 if re.fullmatch(r"walk-in\S* \|  \| (\d+)% · [\d.]+ MB of [\d.]+ MB", sys.argv[1]) and 0 < int(sys.argv[2]) < 100 and sys.argv[1].split(" | ")[2].startswith(sys.argv[2] + "%") else 1)' "$item" "${share:-0}" \
+  && ok "it lists only the video, with a bar at $share% and how much is here: $item" || fail "the arriving list: $(ui arriving items)"
+ask popover 'd.$("#syncChip").click();await d.until(s=>s.pop)'
+[[ "$(ui popover popConflicts)" == walk-in*" is still arriving, $share% here; it goes live once it's here" ]] \
+  && ok "the sync popover names the video still arriving" || fail "the popover: $(ui popover popConflicts)"
+[ "$(ui popover badges)" = "1 arriving|Arriving" ] && ok "the shelf marks the playlist and the video arriving, not missing" || fail "the shelf's marks: $(ui popover badges)"
+
+setup mv "$files/aside/1.lpchunk" "$video_blob/"
+b sync now
+ask arrived 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));loadSync();await d.until(s=>!s.row&&s.badges==="")'
+[ "$(ui arrived row)" = False ] && [ "$(ui arrived items)" = "[]" ] && [ -z "$(ui arrived badges)" ] && ok "once the video has all arrived Cloud sync lists nothing arriving and the shelf marks nothing" || fail "after the rest arrived: $(cat "$evidence/arrived.json")"
+
+finish
