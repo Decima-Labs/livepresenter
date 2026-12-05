@@ -8,7 +8,7 @@
 # once. A server that drops each stream is reached again less and less often; setting a new destination while
 # streaming is refused, and forgetting the destination ends the stream and its connection. An address that is set
 # while stream.json can't be written still pairs the new key with the new server, never the old one. Forgetting while
-# the status is read, 300 times over, never hangs. No log or file in the engine's home holds a key, and no keychain
+# the status is read, 1,500 times over, never hangs. No log or file in the engine's home holds a key, and no keychain
 # dialog opens.
 # Owns: ^scripts/verify/rtmp_hostile\.py$
 # Paths: ^crates/engine/src/stream\.rs$
@@ -166,6 +166,10 @@ forgot="$(now)"
 wait_for --within 3 "no connection to the drop server" "[ \"\$(sockets $drop_port)\" = 0 ]" "lsof -nP -a -p $engine_pid -iTCP" \
   && ok "and its connection" || fail "after the forget the engine still holds $(sockets "$drop_port") connections to the drop server"
 
+hold 5
+[ "$(events drop 'e["event"]=="key" and e["t"]>since' "$forgot")" = 0 ] && ok "the drop server never received its key in the 5 s after the forget" \
+  || fail "the drop server received the forgotten key $(events drop 'e["event"]=="key" and e["t"]>since' "$forgot") times in the 5 s after the forget"
+ask stop-dropped DELETE /v1/stream > /dev/null
 server old_port take old
 destination old "rtmp://127.0.0.1:$old_port/live" "$(key old)"
 [ "$(ask set-old PUT /v1/stream/destination "$scratch/old.json")" = 200 ] && trust || fail "setting the old server: $(cat "$evidence/set-old.json")"
@@ -186,31 +190,30 @@ destination race "rtmp://127.0.0.1:9/live" "$(key kept)"
 python3 -I - "$port" "$home/api-token" "$scratch/race.json" > "$evidence/race.txt" 2>> "$log" <<'PY'
 import http.client, sys, threading, time
 port, token, body = int(sys.argv[1]), open(sys.argv[2]).read().strip(), open(sys.argv[3], "rb").read()
-def call(method, path, payload=None):
+def call(method, path, payload=None, gate=None):
     c = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+    c.connect()
+    if gate: gate.wait()
     c.request(method, path, payload, {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
     r = c.getresponse(); r.read(); return r.status
-until = time.time() + 120
-for n in range(1, 301):
+until = time.time() + 240
+for n in range(1, 1501):
     if time.time() > until:
         print(f"ran out of time after {n - 1} rounds"); sys.exit(1)
     call("PUT", "/v1/stream/destination", body)
     gate, out = threading.Barrier(5), []
     def go(method, path):
-        gate.wait()
-        try: out.append(call(method, path))
+        try: out.append(call(method, path, gate=gate))
         except OSError: out.append("hung")
     threads = [threading.Thread(target=go, args=a) for a in [("DELETE", "/v1/stream/destination")] + [("GET", "/v1/stream")] * 4]
     [t.start() for t in threads]; [t.join() for t in threads]
     if "hung" in out:
         print(f"round {n}: {out}"); sys.exit(1)
-print("300 rounds, every request answered")
+print("1500 rounds, every request answered")
 PY
 [ $? = 0 ] && ok "forgetting while the status is read never hangs: $(cat "$evidence/race.txt")" || fail "forgetting while the status is read: $(cat "$evidence/race.txt")"
 
 [ "$(events drip 'e["event"]=="key"')" = 0 ] && ok "the drip server never received its key" || fail "the drip server received its key after the stream stopped"
-[ "$(events drop 'e["event"]=="key" and e["t"]>since' "$forgot")" = 0 ] && ok "the drop server never received its key after the forget" \
-  || fail "the drop server received the forgotten key $(events drop 'e["event"]=="key" and e["t"]>since' "$forgot") times"
 setup_to "$scratch/forms" python3 -I -c 'import sys; k=sys.argv[1]; print(k); print(k.upper()); print("".join("%%%02x" % b for b in k.encode()))' "$echo_key"
 if grep -rqF -f "$scratch/forms" "$evidence" "$home" || grep -rqF -f <(cut -d= -f2 "$scratch/keys") "$evidence" "$home"; then
   fail "a key, in capitals or percent-encoded, reached the evidence, the engine's log or its home"
