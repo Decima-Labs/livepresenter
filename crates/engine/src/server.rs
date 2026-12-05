@@ -1024,6 +1024,17 @@ fn media_slides(
             format!("{media} is a picture; only a video plays"),
         ),
         Some(slides) => return Ok(slides),
+        None if let Some(arriving) = shared.sync.arriving(&media.to_string()) => (
+            ProblemCode::MediaArriving,
+            format!(
+                "{} is still arriving from the shared library, {}% here; it goes live once it has all arrived",
+                arriving.name.unwrap_or(arriving.id),
+                arriving
+                    .bytes
+                    .filter(|bytes| *bytes > 0)
+                    .map_or(0, |bytes| arriving.have.saturating_mul(100) / bytes)
+            ),
+        ),
         None => (
             ProblemCode::MediaNotFound,
             format!("nothing in the media library is called {media}; see livepresenter media list"),

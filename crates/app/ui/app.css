@@ -296,6 +296,13 @@ input.switch:disabled { opacity: .5; cursor: default; }
 input.switch:is(:focus-visible, :where(.keyed) :is(:focus, [data-ring])) { outline: 2px solid var(--focus); outline-offset: 2px; }
 .kvlist .k.grow { min-width: fit-content; }
 .kvlist .v { font-size: var(--t-sm); color: var(--text-3); min-width: 0; overflow-wrap: anywhere; }
+.kvlist > div.arriving { flex-direction: column; align-items: stretch; gap: var(--s-4); }
+.arriving ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--s-4); }
+.arriving li { display: grid; grid-template-columns: minmax(0, 1fr) 160px auto; align-items: center; gap: var(--s-5); font-size: var(--t-sm); }
+.arriving li .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.arriving li .rail { height: 6px; border-radius: var(--r); background: var(--line-2); overflow: hidden; }
+.arriving li .fill { height: 100%; background: var(--next); }
+.arriving li .small { color: var(--text-3); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
 .kvlist > div.dupes { flex-direction: column; align-items: stretch; gap: var(--s-4); }
 .dupes label { display: flex; align-items: center; gap: var(--s-5); }
 .dupes .btn { align-self: flex-end; }

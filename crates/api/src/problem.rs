@@ -97,6 +97,7 @@ pub enum ProblemCode {
     NdiUnavailable,
     NdiStoreFailed,
     MediaNotMissing,
+    MediaArriving,
     AudioFailed,
     AudioNoOutput,
     AudioNoInput,
@@ -194,6 +195,7 @@ impl ProblemCode {
             | Self::SyncOn
             | Self::SyncOff
             | Self::MediaNotMissing
+            | Self::MediaArriving
             | Self::InputNotConnected
             | Self::BundleIncomplete
             | Self::PlaceholderCue
@@ -429,6 +431,7 @@ impl ProblemCode {
             Self::SongLibraryFull
             | Self::PlaylistLibraryFull
             | Self::MediaNotMissing
+            | Self::MediaArriving
             | Self::PlaceholderCue
             | Self::HeaderCue
             | Self::PlanningCenterOff
@@ -455,6 +458,9 @@ impl ProblemCode {
             }
             Self::MediaNotMissing => {
                 "That media item is in the library; only a missing one is relinked"
+            }
+            Self::MediaArriving => {
+                "That picture or video is still arriving from the shared library; the rest of the playlist goes live meanwhile"
             }
             Self::PlaceholderCue => {
                 "That item has nothing in the library yet; add its song or slides, then bring the plan or playlist in again"
