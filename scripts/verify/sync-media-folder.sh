@@ -1,8 +1,11 @@
 #!/bin/bash
 # Proves: Two engines share one library in a scratch folder, and someone who can write to the folder but has no key
 # tampers with the media there. With a link in place of one item's chunk folder, the engine holding it still syncs,
-# and a picture added after reaches the other engine. Items the other engine's media library refuses, a page over
-# 40 MiB and one that isn't a picture, are not kept, fetched again every pass or left in its home.
+# a picture added after reaches the other engine, and the engine holding it takes the link away and writes the item
+# again, which arrives byte for byte. With a video's chunks swapped, one overwritten, one deleted and its manifest
+# overwritten, the video arrives byte for byte once the engine holding it has passed again. Items the other engine's
+# media library refuses, a page over 40 MiB and one that isn't a picture, are not kept, fetched again every pass or
+# left in its home.
 # Paths: ^crates/engine/src/sync
 # Paths: ^crates/engine/src/media\.rs$
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
@@ -70,6 +73,7 @@ library="$shared/LivePresenter Library"
 make -f lavfi -i "color=c=0x2a6f97:s=640x360:d=1" -frames:v 1 "$files/harbour.png"
 make -f lavfi -i "color=c=0xd4a017:s=640x360:d=1" -frames:v 1 "$files/lantern.png"
 make -f lavfi -i "testsrc2=s=1280x720:r=30:d=8" -c:v mpeg4 -b:v 40M "$files/walk-in.mp4"
+make -f lavfi -i "testsrc2=s=1280x720:r=30:d=8" -vf hue=h=120 -c:v mpeg4 -b:v 40M "$files/tampered.mp4"
 
 start_engine pid_a a "$home_a" && ok "engine A ready" || { fail "engine A never started; $(tail -c 300 "$evidence/engine-a.log")"; exit 1; }
 start_engine pid_b b "$home_b" && ok "engine B ready" || { fail "engine B never started; $(tail -c 300 "$evidence/engine-b.log")"; exit 1; }
@@ -104,6 +108,34 @@ case " $(held "$home_b") " in
   *" willow "*) ok "a picture added after still reaches engine B" ;;
   *) fail "engine B holds $(held "$home_b"), not the picture added after the link" ;;
 esac
+on "$home_a" sync now
+[ ! -L "$video_blob" ] && ok "engine A took the link away" || fail "the link is still in place of the video's chunk folder"
+on "$home_b" sync now
+cmp -s "$files/walk-in.mp4" "$home_b/media/walk-in/source" && ok "engine A wrote the video again, and engine B keeps it byte for byte" \
+  || fail "engine B doesn't hold the video the link stood in for: $(held "$home_b")"
+
+# Someone without the key swaps two of a video's chunks, overwrites one, deletes one, and overwrites its manifest.
+blobs_before="$(ls "$library/blobs")"
+manifests_before="$(ls "$library/media")"
+on "$home_a" media import "$files/tampered.mp4" --id x-tampered
+on "$home_a" playlist add sunday '{"kind":"media","media":"x-tampered"}'
+on "$home_a" sync now
+# The video's poster gets a chunk folder too; the video's is the one with a fourth chunk.
+tampered_blob="$(comm -13 <(echo "$blobs_before") <(ls "$library/blobs") | while read -r new; do [ -f "$library/blobs/$new/3.lpchunk" ] && echo "$library/blobs/$new"; done | head -1)"
+tampered_manifest="$library/media/$(comm -13 <(echo "$manifests_before") <(ls "$library/media") | head -1)"
+[ -f "$tampered_blob/3.lpchunk" ] && [ -f "$tampered_manifest" ] && ok "engine A wrote the second video in four chunks or more" \
+  || { fail "no new chunk folder with four chunks and a manifest for the second video"; exit 1; }
+setup mv "$tampered_blob/0.lpchunk" "$files/swap"
+setup mv "$tampered_blob/1.lpchunk" "$tampered_blob/0.lpchunk"
+setup mv "$files/swap" "$tampered_blob/1.lpchunk"
+setup python3 -I -c 'import os,sys; open(sys.argv[1], "wb").write(os.urandom(4096))' "$tampered_blob/2.lpchunk"
+setup rm "$tampered_blob/3.lpchunk"
+setup python3 -I -c 'import os,sys; open(sys.argv[1], "wb").write(os.urandom(600))' "$tampered_manifest"
+on "$home_b" sync now
+for pass in 1 2 3; do on "$home_a" sync now; done
+on "$home_b" sync now
+cmp -s "$files/tampered.mp4" "$home_b/media/x-tampered/source" && ok "engine A wrote the tampered video's chunks and manifest again, and engine B keeps it byte for byte" \
+  || fail "engine B doesn't hold the tampered video: $(held "$home_b")"
 
 # Items the other engine's media library won't keep, as a peer with the key could send: a page far over the 40 MiB
 # an engine writes, and a page that isn't a picture. Neither is kept, and neither is fetched and assembled every pass.

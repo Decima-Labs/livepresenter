@@ -448,6 +448,30 @@ fn undo_create(parent: &OwnedFd, library: Option<&OwnedFd>) {
 /// service never uploads half a file and nothing already in the folder is replaced; the dot keeps
 /// the services from syncing the unfinished file. It reaches the disk but may wait in the drive's
 /// cache until `settle`, so a pass writing thousands of records flushes the drive once, not each.
+/// Written whole to a hidden name, then moved over whatever `name` holds: for a file at a name
+/// only the key makes that someone without it broke.
+fn write_over(folder: &OwnedFd, name: &str, bytes: &[u8]) -> Result<()> {
+    let unfinished = format!(".{name}.{}.partial", hex(&random::<8>()?));
+    let written = rustix::fs::openat(
+        folder,
+        unfinished.as_str(),
+        OFlags::WRONLY | OFlags::CREATE | OFlags::EXCL | OFlags::NOFOLLOW | OFlags::CLOEXEC,
+        Mode::from_raw_mode(0o644),
+    )
+    .map_err(std::io::Error::from)
+    .and_then(|fd| {
+        let mut file = fs::File::from(fd);
+        file.write_all(bytes)
+            .and_then(|()| rustix::fs::fsync(&file).map_err(std::io::Error::from))
+    })
+    .and_then(|()| {
+        rustix::fs::renameat(folder, unfinished.as_str(), folder, name)
+            .map_err(std::io::Error::from)
+    });
+    let _ = rustix::fs::unlinkat(folder, unfinished.as_str(), AtFlags::empty());
+    written.with_context(|| format!("replacing {name}"))
+}
+
 fn write_new(folder: &OwnedFd, name: &str, bytes: &[u8]) -> Result<()> {
     let unfinished = format!(".{name}.{}.partial", hex(&random::<8>()?));
     let written = rustix::fs::openat(

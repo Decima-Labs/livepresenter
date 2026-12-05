@@ -17,12 +17,13 @@ use hmac::Mac;
 use livepresenter_api::bundles::BundledMedia;
 use livepresenter_api::library::{Cue, MediaId};
 use livepresenter_api::sync::SyncMedia;
-use rustix::fs::{AtFlags, Mode, OFlags};
+use rustix::fs::{AtFlags, FileType, Mode, OFlags};
+use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest as _, Sha256};
 
-use super::pass::{Keys, open_dir, subfolder};
-use super::{Refusal, hex, keyed, settle, write_new};
+use super::pass::{Keys, SEAL_OVERHEAD, open_dir, subfolder};
+use super::{Refusal, hex, keyed, settle, write_new, write_over};
 use crate::home::{create_private_dir, write_private};
 use crate::media::{self, Media};
 use crate::songs::Songs;
@@ -34,12 +35,12 @@ const CHUNK_SUFFIX: &str = ".lpchunk";
 /// Where chunks wait in the engine's home until their item is whole.
 const STAGING: &str = "sync-media";
 const CHUNK_BYTES: u64 = 4 * 1024 * 1024;
-/// A sealed chunk's format byte, nonce and tag.
-const SEALED_EXTRA: u64 = 64;
 const MANIFEST_MAX_BYTES: u64 = 256 * 1024;
 const FILE_MAX_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 /// Chunks one pass moves each way, so a pass stays short and the rest waits for the next.
 const CHUNKS_PER_PASS: usize = 64;
+/// Chunks one pass opens to check, of those already in the folder.
+const AUDITS_PER_PASS: usize = 16;
 const MEDIA_LABEL: &[u8] = b"livepresenter sync v1 media";
 const BLOB_LABEL: &[u8] = b"livepresenter sync v1 blob";
 const REFUSED_LABEL: &[u8] = b"livepresenter sync v1 refused media";
@@ -65,9 +66,8 @@ pub(super) fn run(
     keys: &Keys,
     library: &OwnedFd,
     home_file: &Path,
-    songs: &Songs,
-    media: &Media,
-    refused: &mut BTreeSet<String>,
+    (songs, media): (&Songs, &Media),
+    (refused, audited): (&mut BTreeSet<String>, &mut u64),
 ) -> Result<Vec<SyncMedia>, Refusal> {
     let blobs = subfolder(library, BLOBS)?;
     let manifests = subfolder(library, MANIFESTS)?;
@@ -75,8 +75,20 @@ pub(super) fn run(
     let mut budget = CHUNKS_PER_PASS;
     let used = used(songs);
     let mut wrote = false;
+    let mut audit = Audit {
+        from: *audited,
+        seen: 0,
+        left: AUDITS_PER_PASS,
+        next: 0,
+    };
     for id in used.iter().filter(|id| media.holds(id)) {
-        match push(keys, &blobs, &manifests, media, id, &mut budget) {
+        match push(
+            keys,
+            (&blobs, &manifests),
+            media,
+            id,
+            (&mut budget, &mut audit),
+        ) {
             Ok(any) => wrote |= any,
             // One item the folder won't take leaves the rest to carry on; the next pass tries it again.
             Err(error) => {
@@ -85,6 +97,7 @@ pub(super) fn run(
             }
         }
     }
+    *audited = audit.resume();
     if wrote {
         settle(&blobs)
             .and_then(|()| settle(&manifests))
@@ -177,47 +190,158 @@ fn write_once(folder: &OwnedFd, name: &str, bytes: &[u8]) -> Result<()> {
     }
 }
 
-/// Whether it wrote anything.
+/// A chunk's state in the folder, as the engine holding its file finds it.
+enum Found {
+    Missing,
+    Sound,
+    /// The wrong size, not a plain file, or bytes that don't open where they are.
+    Broken,
+}
+
+/// Opens a few of the folder's chunks each pass, going on from where the last pass stopped, so
+/// one someone without the key overwrote at the right size is found and written again.
+struct Audit {
+    from: u64,
+    seen: u64,
+    left: usize,
+    next: u64,
+}
+
+impl Audit {
+    fn take(&mut self) -> bool {
+        let at = self.seen;
+        self.seen += 1;
+        let take = at >= self.from && self.left > 0;
+        if take {
+            self.left -= 1;
+            self.next = at + 1;
+        }
+        take
+    }
+
+    /// Where the next pass starts: from the top once this one opened fewer than it could.
+    const fn resume(&self) -> u64 {
+        if self.left > 0 { 0 } else { self.next }
+    }
+}
+
+/// The folder an item's chunks go in, with a link someone put at its name taken away first.
+fn blob_folder(blobs: &OwnedFd, name: &str) -> Result<OwnedFd> {
+    match subfolder(blobs, name) {
+        Err(_)
+            if rustix::fs::statat(blobs, name, AtFlags::SYMLINK_NOFOLLOW)
+                .is_ok_and(|stat| FileType::from_raw_mode(stat.st_mode) == FileType::Symlink) =>
+        {
+            rustix::fs::unlinkat(blobs, name, AtFlags::empty())
+                .with_context(|| format!("taking away the link at {name}"))?;
+            subfolder(blobs, name).map_err(|refusal| anyhow::anyhow!("{refusal}"))
+        }
+        opened => opened.map_err(|refusal| anyhow::anyhow!("{refusal}")),
+    }
+}
+
+fn found(keys: &Keys, blob: &OwnedFd, place: (&str, &str), want: u64, audit: &mut Audit) -> Found {
+    let (folder, chunk) = place;
+    match rustix::fs::statat(blob, chunk, AtFlags::SYMLINK_NOFOLLOW) {
+        Err(Errno::NOENT) => Found::Missing,
+        Ok(stat)
+            if FileType::from_raw_mode(stat.st_mode) == FileType::RegularFile
+                && u64::try_from(stat.st_size).is_ok_and(|size| size == want + SEAL_OVERHEAD) =>
+        {
+            let opens = || {
+                read_sealed(
+                    keys,
+                    blob,
+                    chunk,
+                    &format!("{folder}/{chunk}"),
+                    want + SEAL_OVERHEAD,
+                )
+                .is_some_and(|plain| plain.len() as u64 == want)
+            };
+            if !audit.take() || opens() {
+                Found::Sound
+            } else {
+                Found::Broken
+            }
+        }
+        _ => Found::Broken,
+    }
+}
+
+/// Whether it wrote anything. Writes what the folder lacks of an item this engine holds, and
+/// again what someone without the key broke there: a chunk missing, the wrong size, a link or
+/// one that doesn't open, and a manifest that doesn't open.
 fn push(
     keys: &Keys,
-    blobs: &OwnedFd,
-    manifests: &OwnedFd,
+    (blobs, manifests): (&OwnedFd, &OwnedFd),
     media: &Media,
     id: &MediaId,
-    budget: &mut usize,
+    (budget, audit): (&mut usize, &mut Audit),
 ) -> Result<bool> {
     let manifest = format!(
         "{}{MANIFEST_SUFFIX}",
         hidden(keys, MEDIA_LABEL, &id.to_string())
     );
-    if exists(manifests, &manifest) || *budget == 0 {
-        return Ok(false);
-    }
     let Some((bundled, files)) = media.bundled(id) else {
         return Ok(false);
     };
+    let sealed = read_sealed(keys, manifests, &manifest, &manifest, MANIFEST_MAX_BYTES)
+        .and_then(|plain| serde_json::from_slice::<Manifest>(&plain).ok())
+        .filter(|read| fits(read, id));
+    let mut wrote = false;
     let mut carried = Vec::new();
     for (name, path) in files {
-        let mut file =
-            fs::File::open(&path).with_context(|| format!("opening {}", path.display()))?;
-        let (bytes, sha256) =
-            digest(&mut file).with_context(|| format!("reading {}", path.display()))?;
-        let blob = subfolder(blobs, &hidden(keys, BLOB_LABEL, &sha256))
-            .map_err(|refusal| anyhow::anyhow!("{refusal}"))?;
+        let mut file = None;
+        let known = sealed
+            .as_ref()
+            .and_then(|read| read.files.iter().find(|carried| carried.name == name));
+        let (bytes, sha256) = if let Some(carried) = known {
+            (carried.bytes, carried.sha256.clone())
+        } else {
+            let opened = file.insert(
+                fs::File::open(&path).with_context(|| format!("opening {}", path.display()))?,
+            );
+            digest(opened).with_context(|| format!("reading {}", path.display()))?
+        };
+        let folder = hidden(keys, BLOB_LABEL, &sha256);
+        let blob = blob_folder(blobs, &folder)?;
         for index in 0..chunks(bytes) {
             let chunk = format!("{index}{CHUNK_SUFFIX}");
-            if exists(&blob, &chunk) {
+            let want = chunk_len(bytes, index);
+            let state = found(keys, &blob, (&folder, &chunk), want, audit);
+            if matches!(state, Found::Sound) {
                 continue;
             }
             let Some(left) = budget.checked_sub(1) else {
                 return Ok(true);
             };
             *budget = left;
+            let file = if let Some(file) = file.as_mut() {
+                file
+            } else {
+                let mut opened =
+                    fs::File::open(&path).with_context(|| format!("opening {}", path.display()))?;
+                let (_, held) =
+                    digest(&mut opened).with_context(|| format!("reading {}", path.display()))?;
+                if held != sha256 {
+                    bail!(
+                        "the folder's manifest names other bytes for {name} than this engine holds"
+                    );
+                }
+                file.insert(opened)
+            };
             let mut plain = Vec::new();
             file.seek(SeekFrom::Start(index * CHUNK_BYTES))
-                .and_then(|_| (&mut file).take(CHUNK_BYTES).read_to_end(&mut plain))
+                .and_then(|_| file.take(CHUNK_BYTES).read_to_end(&mut plain))
                 .with_context(|| format!("reading {}", path.display()))?;
-            write_once(&blob, &chunk, &keys.seal(&plain)?)?;
+            let sealed = keys.seal_at(&plain, &format!("{folder}/{chunk}"))?;
+            if matches!(state, Found::Missing) {
+                write_once(&blob, &chunk, &sealed)?;
+            } else {
+                tracing::warn!(media = %id, chunk = %index, "a chunk in the shared folder was damaged; writing it again");
+                write_over(&blob, &chunk, &sealed)?;
+            }
+            wrote = true;
         }
         carried.push(Carried {
             name,
@@ -225,11 +349,20 @@ fn push(
             sha256,
         });
     }
+    if sealed.is_some() {
+        return Ok(wrote);
+    }
     let plain = serde_json::to_vec(&Manifest {
         media: bundled,
         files: carried,
     })?;
-    write_once(manifests, &manifest, &keys.seal(&plain)?)?;
+    let sealed = keys.seal_at(&plain, &manifest)?;
+    if exists(manifests, &manifest) {
+        tracing::warn!(media = %id, "the shared folder's manifest for an item was damaged; writing it again");
+        write_over(manifests, &manifest, &sealed)?;
+    } else {
+        write_once(manifests, &manifest, &sealed)?;
+    }
     Ok(true)
 }
 
@@ -256,7 +389,7 @@ fn pull(
             files,
         },
         mark,
-    )) = read_sealed(keys, manifests, &manifest, MANIFEST_MAX_BYTES).and_then(|plain| {
+    )) = read_sealed(keys, manifests, &manifest, &manifest, MANIFEST_MAX_BYTES).and_then(|plain| {
         let read: Manifest = serde_json::from_slice(&plain).ok()?;
         let mark = hidden(keys, REFUSED_LABEL, &hex(&Sha256::digest(&plain)));
         fits(&read, id).then_some((read, mark))
@@ -276,7 +409,8 @@ fn pull(
     let (mut have, mut bytes) = (0, 0);
     for (at, file) in files.iter().enumerate() {
         bytes += file.bytes;
-        let blob = open_dir(blobs, &hidden(keys, BLOB_LABEL, &file.sha256)).ok();
+        let blob_name = hidden(keys, BLOB_LABEL, &file.sha256);
+        let blob = open_dir(blobs, &blob_name).ok();
         for index in 0..chunks(file.bytes) {
             let want = chunk_len(file.bytes, index);
             let path = staged.join(format!("{at}-{index}"));
@@ -288,7 +422,8 @@ fn pull(
                 continue;
             };
             let name = format!("{index}{CHUNK_SUFFIX}");
-            let Some(plain) = read_sealed(keys, blob, &name, CHUNK_BYTES + SEALED_EXTRA)
+            let place = format!("{blob_name}/{name}");
+            let Some(plain) = read_sealed(keys, blob, &name, &place, want + SEAL_OVERHEAD)
                 .filter(|plain| plain.len() as u64 == want)
             else {
                 continue;
@@ -346,7 +481,15 @@ fn fits(manifest: &Manifest, id: &MediaId) -> bool {
             })
 }
 
-fn read_sealed(keys: &Keys, folder: &OwnedFd, name: &str, most: u64) -> Option<Vec<u8>> {
+/// What the file at `name` holds, if it opens as sealed for `place`, the path in the library it
+/// was written to.
+fn read_sealed(
+    keys: &Keys,
+    folder: &OwnedFd,
+    name: &str,
+    place: &str,
+    most: u64,
+) -> Option<Vec<u8>> {
     let fd = rustix::fs::openat(
         folder,
         name,
@@ -359,7 +502,7 @@ fn read_sealed(keys: &Keys, folder: &OwnedFd, name: &str, most: u64) -> Option<V
     let mut bytes = Vec::new();
     file.take(most + 1).read_to_end(&mut bytes).ok()?;
     (bytes.len() as u64 <= most).then_some(())?;
-    keys.open(&bytes)
+    keys.open_at(&bytes, place)
 }
 
 /// Joins each file's chunks in the folder `adopt` gives, refusing any whose hash isn't the one

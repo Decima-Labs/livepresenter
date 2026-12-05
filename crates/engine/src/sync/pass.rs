@@ -10,7 +10,7 @@ use std::os::fd::OwnedFd;
 use std::path::Path;
 
 use anyhow::{Context, Result, anyhow};
-use chacha20poly1305::aead::Aead;
+use chacha20poly1305::aead::{Aead, Payload};
 use chacha20poly1305::{KeyInit as _, XChaCha20Poly1305, XNonce};
 use hmac::Mac;
 use livepresenter_api::Theme;
@@ -38,6 +38,8 @@ const ITEMS: &str = "items";
 const SUFFIX: &str = ".lpsync";
 const FORMAT: u8 = 1;
 const NONCE_BYTES: usize = 24;
+/// What sealing adds to the plain bytes: the format byte, the nonce and the tag.
+pub(super) const SEAL_OVERHEAD: u64 = 1 + NONCE_BYTES as u64 + 16;
 const RECORD_MAX_BYTES: u64 = 1024 * 1024;
 /// Caps on what one pass reads, so a folder stuffed with files can't stall the engine.
 const ENTRIES_MAX: usize = 20_000;
@@ -80,6 +82,9 @@ pub(super) struct Memory {
     /// their chunks aren't fetched and assembled again every pass.
     #[serde(default)]
     pub(super) refused_media: BTreeSet<String>,
+    /// How far through the shared media's chunks the passes have got opening each to check it.
+    #[serde(default)]
+    pub(super) media_audit: u64,
 }
 
 #[derive(Clone, Serialize, Deserialize)]
@@ -275,9 +280,8 @@ pub(super) fn run(
             &keys,
             &library,
             path,
-            songs,
-            media,
-            &mut memory.refused_media,
+            (songs, media),
+            (&mut memory.refused_media, &mut memory.media_audit),
         )
     });
     if let Ok(arriving) = &carried {
@@ -382,6 +386,33 @@ impl Keys {
             .encrypt(&XNonce::from(nonce), plain)
             .map_err(|_| anyhow!("couldn't encrypt a record"))?;
         Ok([&[FORMAT][..], &nonce, &sealed].concat())
+    }
+
+    /// Sealed to the name it is written under, so it opens there alone: sealed bytes copied or
+    /// swapped to another name in the folder don't open.
+    pub(super) fn seal_at(&self, plain: &[u8], place: &str) -> Result<Vec<u8>> {
+        let nonce = random::<NONCE_BYTES>()?;
+        let msg = Payload {
+            msg: plain,
+            aad: place.as_bytes(),
+        };
+        let sealed = self
+            .data
+            .encrypt(&XNonce::from(nonce), msg)
+            .map_err(|_| anyhow!("couldn't encrypt {place}"))?;
+        Ok([&[FORMAT][..], &nonce, &sealed].concat())
+    }
+
+    pub(super) fn open_at(&self, bytes: &[u8], place: &str) -> Option<Vec<u8>> {
+        let (&format, rest) = bytes.split_first()?;
+        let (nonce, sealed) = rest.split_at_checked(NONCE_BYTES)?;
+        let nonce: [u8; NONCE_BYTES] = nonce.try_into().ok()?;
+        (format == FORMAT).then_some(())?;
+        let msg = Payload {
+            msg: sealed,
+            aad: place.as_bytes(),
+        };
+        self.data.decrypt(&XNonce::from(nonce), msg).ok()
     }
 
     pub(super) fn open(&self, bytes: &[u8]) -> Option<Vec<u8>> {
