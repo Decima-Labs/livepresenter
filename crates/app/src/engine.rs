@@ -35,8 +35,9 @@ use livepresenter_api::messages::{Message, MessageList, MessageText};
 use livepresenter_api::midi::{MidiStatus, MidiTriggers};
 use livepresenter_api::network::{NetworkOn, NetworkStatus};
 use livepresenter_api::planning_center::{
-    PlanningCenterConnect, PlanningCenterImport, PlanningCenterImported, PlanningCenterLinks,
-    PlanningCenterLive, PlanningCenterPlans, PlanningCenterStatus,
+    PlanningCenterConnect, PlanningCenterFill, PlanningCenterFilled, PlanningCenterImport,
+    PlanningCenterImported, PlanningCenterLinks, PlanningCenterLive, PlanningCenterPlans,
+    PlanningCenterStatus,
 };
 use livepresenter_api::playlists::{
     PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistName, PlaylistTheme,
@@ -804,6 +805,14 @@ pub fn planning_center_import(
     import: PlanningCenterImport,
 ) -> Result<PlanningCenterImported, Fault> {
     Ok(engine.client()?.planning_center_import(&import)?)
+}
+
+#[tauri::command(async)]
+pub fn planning_center_fill(
+    engine: tauri::State<'_, Engine>,
+    fill: PlanningCenterFill,
+) -> Result<PlanningCenterFilled, Fault> {
+    Ok(engine.client()?.planning_center_fill(&fill)?)
 }
 
 #[tauri::command(async)]

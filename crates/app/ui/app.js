@@ -6775,6 +6775,77 @@ function pcoDisconnect() {
   pcoDo(async () => ({ status: await invoke("planning_center_disconnect"), plans: null, asking: false }));
 }
 
+// What fills each of a pulled playlist's placeholders, asked of the engine and shown on one sheet, so the operator
+// fills them all with one press rather than one by one.
+const FILL_BY = { ccli: "same CCLI number", title: "same title", name: "closest name", passage: "Bible passage" };
+
+async function openFillAll(playlist) {
+  if (locked() || app.link !== "up") return;
+  app.fillAll = { playlist, answer: null, busy: true, fault: null };
+  $("#fillAllLyrics").checked = false;
+  renderFillAll();
+  if (!$("#sheetFillAll").open) $("#sheetFillAll").showModal();
+  try {
+    app.fillAll.answer = await invoke("planning_center_fill", { fill: { playlist } });
+  } catch (fault) {
+    app.fillAll.fault = fault;
+  }
+  app.fillAll.busy = false;
+  renderFillAll();
+}
+
+// The placeholders sorted three ways: filled from the library, made from the plan's lyrics when asked, and those
+// left for the operator.
+function fillAllCounts(answer, lyrics) {
+  const rows = answer?.placeholders ?? [];
+  const fromLyrics = rows.filter((row) => row.by === "lyrics").length;
+  const found = rows.filter((row) => row.by && row.by !== "lyrics").length + (lyrics ? fromLyrics : 0);
+  return { found, fromLyrics, need: rows.length - found };
+}
+
+function renderFillAll() {
+  const fill = app.fillAll;
+  if (!fill) return;
+  const lyrics = $("#fillAllLyrics").checked;
+  const { found, fromLyrics, need } = fillAllCounts(fill.answer, lyrics);
+  put($("#fillAllSaid"), fill.busy ? "Looking in the library…" : !fill.answer ? ""
+    : `${found} matched, ${need} need${need === 1 ? "s" : ""} you`);
+  $("#fillAllList").replaceChildren(...(fill.answer?.placeholders ?? []).map((row) => {
+    const said = row.by === "lyrics" ? (lyrics ? "A new song from the plan's lyrics" : "Not in the library. The plan has its lyrics.")
+      : row.by ? `${row.with} · ${FILL_BY[row.by]}` : "Nothing in the library is close enough. Fill it from the playlist.";
+    const line = el("div", {}, el("span", { className: "grow" }, el("span", { className: "k" }, row.title), el("br"), el("span", { className: "v" }, said)));
+    line.dataset.state = row.by === "lyrics" ? (lyrics ? "matched" : "lyrics") : row.by ? "matched" : "needs";
+    return line;
+  }));
+  $("#fillAllLyricsRow").hidden = !fromLyrics;
+  put($("#fillAllLyricsSaid"), `Make ${fromLyrics === 1 ? "the song" : "each song"} the library hasn't got from the plan's lyrics`);
+  $("#fillAllGo").textContent = found ? `Fill ${found}` : "Fill";
+  $("#fillAllGo").disabled = fill.busy || !found || app.link !== "up";
+  sheetError($("#fillAllErr"), fill.fault);
+}
+
+async function fillAllGo() {
+  const fill = app.fillAll;
+  if (!fill || fill.busy || locked()) return;
+  const lyrics = $("#fillAllLyrics").checked;
+  fill.busy = true;
+  fill.fault = null;
+  renderFillAll();
+  try {
+    const filled = await invoke("planning_center_fill", { fill: { playlist: fill.playlist, apply: true, lyrics } });
+    storePlaylist(filled.playlist);
+    const done = filled.placeholders.filter((row) => row.filled).length;
+    const left = filled.placeholders.length - done;
+    $("#sheetFillAll").close();
+    toast(`Filled ${done} of ${filled.placeholders.length}` + (left ? `. ${left} still to fill from the playlist.` : "."));
+    renderPco();
+  } catch (fault) {
+    fill.fault = fault;
+  }
+  fill.busy = false;
+  renderFillAll();
+}
+
 function pcoImport(plan) {
   pcoDo(async () => {
     const imported = await invoke("planning_center_import", { import: { service_type: plan.service_type, plan: plan.plan } });
@@ -6784,6 +6855,9 @@ function pcoImport(plan) {
     const text = `${imported.replaced ? "Updated" : "Made"} the playlist ${imported.playlist.name} with ${songs} song${songs === 1 ? "" : "s"} from the library`
       + (missing ? `; ${missing} item${missing === 1 ? " isn't" : "s aren't"} in the library yet.` : ".");
     return { done: text, pulled: imported.playlist.id };
+  }).then(() => {
+    const pulled = named("playlists", app.pco?.pulled);
+    if (!app.pco?.error && pulled?.items.some((cue) => cue.kind === "placeholder")) openFillAll(pulled.id);
   });
 }
 
@@ -6826,6 +6900,7 @@ function renderPco() {
   $("#pcoDone").hidden = !pco?.done;
   $("#pcoPulled").hidden = !pco?.done;
   $("#pcoOpen").hidden = !named("playlists", pco?.pulled);
+  $("#pcoFill").hidden = !named("playlists", pco?.pulled)?.items.some((cue) => cue.kind === "placeholder");
   $("#pcoDone").textContent = pco?.done ?? "";
   const plans = on ? pco.plans : null;
   $("#pcoPlans").hidden = !plans?.length;
@@ -8066,6 +8141,9 @@ $("#pcoAskNo").addEventListener("click", () => { app.pco.asking = false; renderP
 $("#pcoAskYes").addEventListener("click", pcoDisconnect);
 $("#pcoLive").addEventListener("change", pcoLiveTurn);
 $("#pcoOpen").addEventListener("click", pcoOpen);
+$("#pcoFill").addEventListener("click", () => openFillAll(app.pco?.pulled));
+$("#fillAllLyrics").addEventListener("change", renderFillAll);
+$("#fillAllGo").addEventListener("click", fillAllGo);
 $("#backupUndo").addEventListener("click",() => { if (app.backups?.done) backupRestore(app.backups.done.undo, true); });
 $$("[data-copy]").forEach((button) => button.addEventListener("click", () => navigator.clipboard.writeText($(`#${button.dataset.copy}`).textContent)));
 $("#syncLeave").addEventListener("click", () => { app.sync.leaving = true; renderSync(); });
