@@ -2,7 +2,8 @@
 # Proves: The library's shelves rename and delete what they hold, from each row's context menu, never for good at once
 # and never what's in use: a song in a playlist isn't deleted and the toast says which playlist holds it; a song in none
 # leaves the engine and Undo in the toast puts it back under its id; a playlist renamed in place keeps its id, and one
-# deleted comes back with its items on Undo; a picture renamed in place keeps its id; a picture on screen isn't deleted
+# deleted comes back with its items on Undo; a picture renamed in place keeps its id, even with a library read
+# begun before it still under way; a picture on screen isn't deleted
 # and the toast says so; a picture deleted leaves its shelf with Undo while the engine keeps its file, comes back on
 # Undo, and leaves the engine only once the toast has gone, its copy in the library's media folder going with it while
 # the file it was imported from stays where it was; a theme on screen isn't deleted and the toast says so; and a theme
@@ -78,9 +79,10 @@ ask pl-back 'd.$("#toastUndo").click();await d.until(s=>s.heads.includes("Sunday
 [ "$pl_gone" = False ] && [ "$(ui pl-gone toast)" = "Deleted Sunday 9 AM +undo" ] && [ "$(has playlist sunday)" = True ] \
   && ok "Delete takes a playlist out of the engine, and Undo brings it back with its song" || fail "deleting a playlist: engine had it $pl_gone then $(has playlist sunday), app $(cat "$evidence/pl-gone.json") $(cat "$evidence/pl-back.json")"
 
-ask pic-renamed 'd.$("#shelves [data-shelf=media]").click();await d.until(s=>s.tiles.includes("sunrise"));'"$(menu_on '#shelf .tile[data-media=sunrise]' 0)$(pick 'Rename…')$(type_name 'Sunrise loop')"'await d.until(s=>s.tiles.includes("Sunrise loop")&&!s.renaming)'
-[ "$(name_of media sunrise)" = "Sunrise loop" ] \
-  && ok "Rename… on a picture names it in place, and the engine keeps the new name under the same id" || fail "renaming a picture: engine $(name_of media sunrise), app $(cat "$evidence/pic-renamed.json")"
+# A library re-read begun before the rename answers after it, as the app's own re-read every 15 polls can.
+ask pic-renamed 'd.$("#shelves [data-shelf=media]").click();await d.until(s=>s.tiles.includes("sunrise"));await d.until(()=>!app.libraryLoading);let late;d.invoke=(c,...a)=>{const p=window.__TAURI_INTERNALS__.invoke(c,...a);return c==="media"&&!late?(late=p.then(r=>d.hold(2000).then(()=>r))):p};loadLibrary();'"$(menu_on '#shelf .tile[data-media=sunrise]' 0)$(pick 'Rename…')$(type_name 'Sunrise loop')"'await d.until(s=>s.tiles.includes("Sunrise loop")&&!s.renaming);await late;await d.until(()=>!app.libraryLoading);delete d.invoke;if(!d.snap("").tiles.includes("Sunrise loop"))throw new Error("a library read begun before the rename put the old name back: "+JSON.stringify(d.snap("").tiles))'
+[ -z "$(ui pic-renamed error)" ] && [ "$(name_of media sunrise)" = "Sunrise loop" ] \
+  && ok "Rename… on a picture names it in place, the engine keeps the new name under the same id, and a library read begun before it doesn't put the old name back" || fail "renaming a picture: engine $(name_of media sunrise), app $(cat "$evidence/pic-renamed.json")"
 
 "$cli" live cue '{"kind":"media","media":"cross"}' > /dev/null 2>> "$log" || fail "putting cross live: $(tail -n 2 "$log")"
 ask pic-held 'await d.until(s=>s.onair.startsWith("cross ·"));'"$(menu_on '#shelf .tile[data-media=cross]' 0)$(pick Delete)"'await d.until(s=>s.toast.includes("on screen"))'

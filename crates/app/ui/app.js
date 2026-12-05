@@ -58,6 +58,7 @@ const app = {
   // The slide a clear took off, which Next goes on from while nothing is live.
   resume: null,
   libraryLoading: false,
+  libraryEdits: 0,
   shelf: "playlists",
   // The playlist folders the operator has folded shut, kept between launches.
   folded: new Set(),
@@ -829,6 +830,7 @@ async function renameInLibrary(shelf, id, name) {
 }
 
 function dropFromShelf(shelf, id) {
+  app.libraryEdits += 1;
   app.library[shelf] = { list: shelfList(shelf).filter((item) => item.id !== id) };
   const kind = shelf === "songs" ? "song" : "media";
   if (app.pick.kind === "cue" && app.pick.cue?.kind === kind && app.pick.cue[kind] === id) pickWords();
@@ -1950,6 +1952,7 @@ async function loadInputs() {
 async function loadLibrary() {
   if (app.libraryLoading) return;
   app.libraryLoading = true;
+  const edits = app.libraryEdits;
   const [answers, missing] = await Promise.all([
     Promise.all(SHELVES.map((shelf) => invoke(shelf).then((body) => ({ list: body[shelf]?.filter((item) => !app.leaving.has(item.id)) }), (fault) => ({ fault })))),
     invoke("missing_media").then((body) => new Set(body.missing.map((item) => item.media)), () => null),
@@ -1965,6 +1968,9 @@ async function loadLibrary() {
   const held = (list, gone, kept) => JSON.stringify([list, gone && [...gone], kept]);
   const same = held(answers, missing, [settings ?? app.settings, links]) === held(SHELVES.map((shelf) => app.library[shelf]), app.missingMedia, [app.settings, app.pcoLinks]);
   app.libraryLoading = false;
+  // A rename or delete that landed while the shelves were being read is newer than what they said,
+  // so that answer is dropped and the shelves read again.
+  if (app.libraryEdits !== edits) return loadLibrary();
   if (same) {
     if (settings) offerWelcome();
     return;
@@ -2518,6 +2524,7 @@ function emptyInto(prefix, empty) {
 
 // Puts a playlist the engine answered with on the shelf at once, then reads the shelf again.
 function storePlaylist(playlist) {
+  app.libraryEdits += 1;
   const list = shelfList("playlists");
   app.library.playlists = { list: list.some((p) => p.id === playlist.id) ? list.map((p) => (p.id === playlist.id ? playlist : p)) : [...list, playlist] };
   app.loaded += 1;
@@ -5309,6 +5316,7 @@ async function sendVolume() {
 }
 
 function storeMedia(item) {
+  app.libraryEdits += 1;
   const list = app.library.media?.list;
   if (!list) return;
   const at = list.findIndex((m) => m.id === item.id);
@@ -8155,7 +8163,19 @@ $("#phoneForm").addEventListener("submit", phoneOn);
 $("#pairForm").addEventListener("submit", phonePair);
 $("#midiForm").addEventListener("submit", midiAdd);
 $("#midiLearn").addEventListener("click", midiLearn);
-$("#bandToggle").addEventListener("click", () => midiSave(app.midi.status.triggers, app.midi.status.propresenter_map != null ? null : 0));
+// The triggers are read again first: the app's copy can be older than a change made from elsewhere,
+// and saving it would put back a trigger that change took out.
+$("#bandToggle").addEventListener("click", async () => {
+  if (app.midi?.busy) return;
+  try {
+    app.midi.status = await invoke("midi");
+  } catch (fault) {
+    app.midi.error = fault;
+    renderMidi();
+    return;
+  }
+  midiSave(app.midi.status.triggers, app.midi.status.propresenter_map != null ? null : 0);
+});
 $("#phoneOff").addEventListener("click", () => phoneDo(() => invoke("phone_off")));
 $("#pcoForm").addEventListener("submit", pcoConnect);
 $("#pcoDisconnect").addEventListener("click", () => { app.pco.asking = true; renderPco(); });

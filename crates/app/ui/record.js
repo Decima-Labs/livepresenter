@@ -38,7 +38,9 @@ function renderRecord() {
     return;
   }
   put($("#recFolder"), rec.folder);
-  put($("#recDisk"), rec.disk_free_bytes == null ? "Free space unknown" : `${recordBytes(rec.disk_free_bytes)} free`);
+  // Free space moves with everything else on the Mac, so it's written only while the pane shows it;
+  // opening the pane reads it afresh.
+  if (app.mode === "setup" && app.pane === "record") put($("#recDisk"), rec.disk_free_bytes == null ? "Free space unknown" : `${recordBytes(rec.disk_free_bytes)} free`);
   const btn = $("#recBtn");
   put(btn, going ? "Stop" : "Record");
   btn.setAttribute("aria-pressed", String(Boolean(going)));
