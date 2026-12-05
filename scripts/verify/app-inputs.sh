@@ -6,7 +6,8 @@
 # desk reaches the engine and Default goes back, that Video sound can take an output of its own and go back to the
 # music's, that a 32-channel desk offers its 16 pairs and channels 3 and 4 reach the engine, and that a chosen desk that is unplugged stays chosen, named as not
 # connected with why nothing plays. Stand-in feeds play in place of real cameras, so no camera is opened, and the
-# Lead vocal picker lists none of the Mac's own sound inputs, since `no_cameras` stands in an empty list for them
+# Lead vocal picker lists none of the Mac's own sound inputs, since `no_cameras` stands in an empty list for them, and
+# the engine lists none of its MIDI devices, since `no_cameras` names one no device has
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/app/
@@ -70,6 +71,19 @@ ask sound 'd.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=sound]"
   && ok "Setup › Sound offers the Mac's default and each output, and starts on the default" || fail "the Sound pane: $(cat "$evidence/sound.json")"
 ask singers 'await d.until(s=>s.singers.length>0)'
 [ "$(ui singers singers)" = '["None"]' ] && ok "the Lead vocal picker lists none of this Mac's own sound inputs" || fail "the Lead vocal picker: $(cat "$evidence/singers.json")"
+# A made-up MIDI device stands in for one on this Mac, or another loop's, which no_cameras keeps out.
+stray="LivePresenter loop stray $$ $RANDOM"
+mkfifo "$scratch/stray"
+python3 -I "$root/scripts/verify/midi_source.py" "$stray" < "$scratch/stray" > "$scratch/stray.out" 2>> "$log" &
+stray_pid=$!
+trap 'exec 6>&-; stop "$stray_pid"; cleanup' EXIT
+exec 6> "$scratch/stray"
+wait_for "the made-up MIDI device to start" 'grep -q "^ready$" "$scratch/stray.out" || ! kill -0 "$stray_pid" 2>/dev/null'
+hold 1.5
+"$cli" midi status > "$evidence/midi.json" 2>> "$log" && [ "$(field "$evidence/midi.json" devices)" = "[]" ] \
+  && ok "the engine lists none of the MIDI devices on this Mac, such as another loop's" || fail "MIDI devices: $(field "$evidence/midi.json" devices)"
+exec 6>&-
+stop "$stray_pid" || fail "the made-up MIDI device $stray_pid didn't stop"
 
 ask desk "{const p=d.\$(\"#soundOutput\");p.value=\"$desk\";p.dispatchEvent(new Event(\"change\"));}"'await d.until(s=>s.chosen!==""&&!s.err);await d.hold(300)'
 [ "$(chosen)" = "$desk" ] && [ "$(ui desk chosen)" = "$desk" ] && [ -z "$(ui desk state)" ] \

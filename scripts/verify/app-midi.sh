@@ -15,12 +15,12 @@ usage="usage: scripts/verify/app-midi.sh [--bin <dir>]: starts the engine on a s
 snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",setupBtn:!!$(".modes [data-mode=setup]"),form:v("#midiForm"),devices:$("#midiDevices").textContent,heard:$("#midiHeard").textContent,learn:v("#midiLearn"),rows:$$("#midiList > div").map(r=>[...r.children].slice(0,2).map(c=>c.textContent).join("|")).join("; "),empty:$$("#midiList > span").map(e=>e.textContent).join(""),kind:$("#midiKind").value,number:$("#midiNumber").value,channel:$("#midiChannel").value,macros:$$("#midiMacro option").map(o=>o.value).join(","),err:v("#midiErr")?$("#midiErr").textContent:""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
-# A real pad on this Mac hears nothing the loop sets up: the loop's triggers are on channel 16 and notes few pads send.
-pad="Made-up Pad $$"
+# The engine hears only the made-up pad, by its name, so a real device on this Mac sends it nothing.
+pad="Made-up Pad $$ $RANDOM"
 source_pid=""
 trap 'exec 4>&-; stop "$source_pid"; cleanup' EXIT
 
-start_engine
+start_engine "LIVEPRESENTER_MIDI_DEVICE=$pad"
 printf '%s' '[{"area":"live","type":"show_text","text":"Welcome to worship"}]' | "$cli" macro add welcome "Welcome" > /dev/null 2>> "$log"
 printf '%s' '[{"area":"live","type":"show_text","text":"Go in peace"}]' | "$cli" macro add benediction "Benediction" > /dev/null 2>> "$log"
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
@@ -93,7 +93,7 @@ ask removed 'd.$("#midiList > [data-trigger=\"0\"] button").click();await d.unti
   && ok "Remove takes the note trigger out of the engine" || fail "removing a trigger: engine $(midi 's["triggers"]'), app $(cat "$evidence/removed.json")"
 
 stop "$engine_pid"
-start_engine
+start_engine "LIVEPRESENTER_MIDI_DEVICE=$pad"
 "$cli" live clear > /dev/null 2>> "$log" < /dev/null
 wait_for "the restarted engine to find the pad" '[[ "$(devices)" == *"$pad"* ]]'
 send "program 9 42"

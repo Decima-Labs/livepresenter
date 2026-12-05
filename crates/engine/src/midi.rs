@@ -81,6 +81,10 @@ impl Seen {
 /// A MIDI 1.0 channel voice message as one universal MIDI packet word: its kind, channel (1 to
 /// 16), number and velocity (0 for a program change), when it is a note on or a program change.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+/// The one MIDI device the engine lists and hears, by its name, in place of every device on the
+/// Mac: a loop names its made-up device, so a note from a real one never reaches it.
+pub const DEVICE_ENV: &str = "LIVEPRESENTER_MIDI_DEVICE";
+
 fn decoded(word: u32) -> Option<(MidiKind, u8, u8, u8)> {
     let [kind_group, status, first, second] = word.to_be_bytes();
     if kind_group >> 4 != 2 {
@@ -119,7 +123,7 @@ mod mac {
     use coremidi::{Client, EventList, Protocol, Sources};
     use tokio::sync::mpsc::UnboundedSender;
 
-    use super::{Heard, Seen, decoded};
+    use super::{DEVICE_ENV, Heard, Seen, decoded};
 
     /// How often the devices are listed again, so one plugged in later is heard.
     const RESCAN: Duration = Duration::from_millis(500);
@@ -163,6 +167,7 @@ mod mac {
         // loop, so the loop runs between scans; the mode is named by its string, which is safe to
         // build, unlike reading the framework's constant.
         let mode = CFString::from_static_string("kCFRunLoopDefaultMode");
+        let only = std::env::var(DEVICE_ENV).ok();
         let mut connected = HashSet::new();
         loop {
             let mut names = Vec::new();
@@ -174,6 +179,9 @@ mod mac {
                 let name = source
                     .display_name()
                     .unwrap_or_else(|| "MIDI device".to_owned());
+                if only.as_ref().is_some_and(|only| *only != name) {
+                    continue;
+                }
                 present.insert(id);
                 if !connected.contains(&id) {
                     match port.connect_source(&source, name.clone()) {
