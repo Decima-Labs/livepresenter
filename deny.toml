@@ -21,6 +21,7 @@ allow = [
   "BSL-1.0",
   "0BSD",
   "MPL-2.0",
+  "CDLA-Permissive-2.0",
 ]
 
 [licenses.private]
