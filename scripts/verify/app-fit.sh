@@ -1,8 +1,10 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home holding the sample service, two dozen songs (each with a long-named and a
 # short named arrangement, so a playlist song shows its Arrangement picker) and six playlists with long
-# real-world names and three pictures on the props shelf with one up, and the operator app headless against it, through `app_drive.sh`, at 1024x800, 1280x800, 1440x900
-# and 1920x1080. At each size it opens every page an operator reaches (each Run shelf with an item open, Type words,
+# real-world names, the first ending in a header and a placeholder, three pictures on the props shelf with one up,
+# long-named walk-in music playing, a message with two blanks and a timer, and the operator app headless against it, through `app_drive.sh`, at 1024x800, 1280x800, 1440x900
+# and 1920x1080. At each size it opens every page an operator reaches (each Run shelf with an item open, an item's
+# options, the slide editor, Type words,
 # every Setup pane, every sheet that opens without picking a file, the welcome card) and runs `fit.js` on it, which
 # finds a label or button whose words wrap, words cut off or past their box, a control off the window or over another,
 # a panel that scrolls sideways, a panel marked data-whole (the Clear panel) not wholly in sight, a sheet,
@@ -14,7 +16,8 @@
 # button whose words are under 13px or icon under 22px, a button whose words are under 4.5:1 on its fill (3:1 while it
 # can't be pressed), words under 4.5:1 on
 # what's behind them, and, at 1280 where the app runs light, a field filled darker than its panel or a card that
-# blends into the page. A name cut short
+# blends into the page, a select, slider or tick box drawn by the Mac, a label crammed under the control above it or
+# not level with the control beside it, and a message preview with a hole where a blank goes. A name cut short
 # with an ellipsis passes only off a button and when hovering shows it whole. Each one found must be listed in
 # app-fit.known, and each one listed must still happen, so the list only shrinks. Each page's markup at each size is
 # kept in the evidence to render as a picture.
@@ -29,13 +32,18 @@ known="$root/scripts/verify/app-fit.known"
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
 setup mkdir -p "$home/bibles"
 setup python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
-start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin"
+start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin" "LIVEPRESENTER_AUDIO_SINK=$scratch/sink.f32"
 props=("testsrc2=s=640x360" "smptebars=s=640x360" "mandelbrot=s=640x360")
 for n in "${!props[@]}"; do
   setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "${props[$n]}" -frames:v 1 "$scratch/prop-$n.png"
   setup_to /dev/null "$cli" media import "$scratch/prop-$n.png" --id "prop-$n" --name "Prop $n"
 done
 setup_to /dev/null "$cli" prop show prop-1
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=600" -ac 2 -c:a aac "$scratch/walk-in.m4a"
+setup_to /dev/null "$cli" media import "$scratch/walk-in.m4a" --id walk-in --name "Walk-in Music (Upbeat Instrumental Mix, Extended)"
+setup_to /dev/null "$cli" audio play walk-in
+setup_to /dev/null "$cli" message add child-page "Child page" "Parent of {Child}, please come to {Room}"
+setup_to /dev/null "$cli" timer add main "Service countdown" --countdown 5:00
 
 songs=("Great Is Thy Faithfulness" "How Great Thou Art (Then Sings My Soul)" "Come Thou Fount of Every Blessing"
   "Here I Am to Worship (Light of the World)" "10,000 Reasons (Bless the Lord)" "Before the Throne of God Above"
@@ -58,6 +66,8 @@ for p in "${!playlists[@]}"; do
     setup_to /dev/null "$cli" playlist add "list-$p" "{\"kind\":\"song\",\"song\":\"song-$((i % ${#songs[@]}))\"}"
   done
 done
+setup_to /dev/null "$cli" playlist add list-0 '{"kind":"header","title":"Message"}'
+setup_to /dev/null "$cli" playlist add list-0 '{"kind":"placeholder","title":"Sermon"}'
 
 fit="$(tr '\n' ' ' < "$root/scripts/verify/fit.js")"
 found="$evidence/found.txt"
