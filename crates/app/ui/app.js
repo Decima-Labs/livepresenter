@@ -7622,7 +7622,7 @@ function renderSetup() {
 
 const FIT_OUTPUTS = { audience: "Audience", stage: "Stage", ndi: "NDI", decklink: "DeckLink" };
 const PLAIN_COLOUR = { brightness: 0, contrast: 0, saturation: 0 };
-const PLAIN_FIT = { scale: 100, x: 0, y: 0, crop: { left: 0, right: 0, top: 0, bottom: 0 }, colour: PLAIN_COLOUR, wall: null, mask: null };
+const PLAIN_FIT = { scale: 100, x: 0, y: 0, crop: { left: 0, right: 0, top: 0, bottom: 0 }, colour: PLAIN_COLOUR, wall: null, mask: null, blend: { left: 0, right: 0, top: 0, bottom: 0, gamma: 22 } };
 const MASK_SHAPES = { "": "None", rectangle: "Rectangle", rounded_rectangle: "Rounded rectangle", ellipse: "Ellipse", polygon: "Drawn shape" };
 const MASK_HINTS = {
   "": "The whole output shows.",
@@ -7630,10 +7630,10 @@ const MASK_HINTS = {
   box: "Drag across the preview to draw it. Only what's inside shows, back wall too.",
 };
 
-// The engine leaves out an output that isn't changed, and a crop edge, colour or wall that isn't set.
+// The engine leaves out an output that isn't changed, and a crop edge, colour, wall or blend that isn't set.
 function keptFit(output) {
   const kept = app.settings?.outputs?.[output] ?? {};
-  return { ...PLAIN_FIT, ...kept, crop: { ...PLAIN_FIT.crop, ...kept.crop }, colour: { ...PLAIN_COLOUR, ...kept.colour }, wall: kept.wall ?? null, mask: kept.mask ?? null };
+  return { ...PLAIN_FIT, ...kept, crop: { ...PLAIN_FIT.crop, ...kept.crop }, colour: { ...PLAIN_COLOUR, ...kept.colour }, wall: kept.wall ?? null, mask: kept.mask ?? null, blend: { ...PLAIN_FIT.blend, ...kept.blend } };
 }
 
 // The mask as an SVG path over a 1920 by 1080 box: the whole box, then the shape, so even-odd
@@ -7728,13 +7728,16 @@ function renderFits(up) {
   shade.id = "fitMaskDraw";
   shadePath.setAttribute("fill-rule", "evenodd");
   shade.append(shadePath);
-  const preview = el("div", { className: "fit-preview", id: "fitPreview" }, pic, shade);
+  const fades = el("span", { className: "fit-blend" });
+  const preview = el("div", { className: "fit-preview", id: "fitPreview" }, pic, fades, shade);
   const paint = () => {
     const { wall } = fit;
     shadePath.setAttribute("d", maskPath(fit.mask));
     shade.classList.toggle("drawing", Boolean(fit.mask));
     Object.assign(pic.style, fitStyle(fit));
     Object.assign(minis[output].style, fitStyle(fit));
+    const ramp = (side, to, across) => fit.blend[side] ? [`linear-gradient(to ${to}, #000, transparent ${(fit.blend[side] / across) * 100}%)`] : [];
+    fades.style.backgroundImage = [...ramp("left", "right", 1920), ...ramp("right", "left", 1920), ...ramp("top", "bottom", 1080), ...ramp("bottom", "top", 1080)].join(",");
     preview.style.backgroundColor = wall?.kind === "colour" ? wall.colour : "#000";
     preview.style.backgroundImage = "";
     if (wall?.kind === "media") mediaThumb(wall.media).then((url) => { if (url && fit.wall === wall) preview.style.backgroundImage = `url("${url}")`; });
@@ -7816,6 +7819,7 @@ function renderFits(up) {
   clearCorners.addEventListener("click", () => { fit.mask = { shape: "polygon", points: [] }; changed(); });
   showMaskControls();
   const edge = (label, side) => row(label, `crop-${side}`, 0, 480, () => fit.crop[side], (v) => { fit.crop[side] = v; });
+  const fade = (label, side, max) => row(label, `blend-${side}`, 0, max, () => fit.blend[side], (v) => { fit.blend = { ...fit.blend, [side]: v }; });
   const tone = (label, key) => row(label, key, -100, 100, () => fit.colour[key], (v) => { fit.colour = { ...fit.colour, [key]: v }; });
   const wallPick = el("select", { className: "input", id: "fitWall", disabled: !up, ariaLabel: "Back wall" },
     el("option", { value: "", selected: !fit.wall }, "Black"),
@@ -7847,6 +7851,9 @@ function renderFits(up) {
     el("label", { className: "fit-row" }, el("span", { className: "k" }, "Mask"), maskPick),
     radiusRow,
     el("div", { className: "row" }, maskHint, clearCorners),
+    fade("Blend left", "left", 960), fade("Blend right", "right", 960), fade("Blend top", "top", 540), fade("Blend bottom", "bottom", 540),
+    row("Blend gamma", "blend-gamma", 10, 30, () => fit.blend.gamma, (v) => { fit.blend = { ...fit.blend, gamma: v }; }),
+    el("span", { className: "small", id: "fitBlendHint" }, "Fade an edge over the width where two projectors overlap, so they make one picture. Gamma is in tenths: 22 suits most projectors; raise it if the overlap looks dark."),
     el("div", { className: "row" }, reset, el("span", { className: "small", id: "fitNote", role: "status" }))));
   paint();
 }

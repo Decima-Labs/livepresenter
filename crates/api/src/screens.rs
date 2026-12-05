@@ -490,6 +490,8 @@ pub struct OutputFit {
     /// The part of the output that shows, back wall and all; the whole output without one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub mask: Option<Mask>,
+    #[serde(default, skip_serializing_if = "EdgeBlend::is_none")]
+    pub blend: EdgeBlend,
 }
 
 fn full_scale() -> u16 {
@@ -506,6 +508,7 @@ impl Default for OutputFit {
             colour: ColourAdjust::default(),
             wall: None,
             mask: None,
+            blend: EdgeBlend::default(),
         }
     }
 }
@@ -554,7 +557,10 @@ impl OutputFit {
                 "an output's brightness, contrast and saturation change by at most {ADJUST_MAX} percent"
             ));
         }
-        self.mask.as_ref().and_then(Mask::fault)
+        self.mask
+            .as_ref()
+            .and_then(Mask::fault)
+            .or_else(|| self.blend.fault())
     }
 }
 
@@ -680,6 +686,74 @@ impl Crop {
     #[must_use]
     pub fn is_none(&self) -> bool {
         *self == Self::default()
+    }
+}
+
+/// The most an output fades over at its left or right edge, and at its top or bottom: half the
+/// canvas each way.
+pub const BLEND_ACROSS_MAX: u16 = 960;
+pub const BLEND_DOWN_MAX: u16 = 540;
+pub const BLEND_GAMMA_MIN: u8 = 10;
+pub const BLEND_GAMMA_MAX: u8 = 30;
+
+/// Canvas pixels an output fades to black over at each edge, so where two projectors overlap the
+/// two pictures add up to one: each fades out across the overlap as the other fades in.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct EdgeBlend {
+    #[serde(default)]
+    #[schemars(range(max = 960))]
+    pub left: u16,
+    #[serde(default)]
+    #[schemars(range(max = 960))]
+    pub right: u16,
+    #[serde(default)]
+    #[schemars(range(max = 540))]
+    pub top: u16,
+    #[serde(default)]
+    #[schemars(range(max = 540))]
+    pub bottom: u16,
+    /// The projectors' gamma in tenths, 22 for most. Raise it when the overlap looks dark and
+    /// lower it when it looks bright.
+    #[serde(default = "blend_gamma")]
+    #[schemars(range(min = 10, max = 30))]
+    pub gamma: u8,
+}
+
+fn blend_gamma() -> u8 {
+    22
+}
+
+impl Default for EdgeBlend {
+    fn default() -> Self {
+        Self {
+            left: 0,
+            right: 0,
+            top: 0,
+            bottom: 0,
+            gamma: blend_gamma(),
+        }
+    }
+}
+
+impl EdgeBlend {
+    #[must_use]
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Why the blend can't be used, if it can't.
+    #[must_use]
+    pub fn fault(&self) -> Option<String> {
+        if self.left.max(self.right) > BLEND_ACROSS_MAX || self.top.max(self.bottom) > BLEND_DOWN_MAX
+        {
+            return Some(format!(
+                "an output fades over at most {BLEND_ACROSS_MAX} pixels at its left or right edge and {BLEND_DOWN_MAX} at its top or bottom"
+            ));
+        }
+        (!(BLEND_GAMMA_MIN..=BLEND_GAMMA_MAX).contains(&self.gamma)).then(|| {
+            format!("an edge blend's gamma is {BLEND_GAMMA_MIN} to {BLEND_GAMMA_MAX} tenths")
+        })
     }
 }
 

@@ -1105,14 +1105,15 @@ impl Renderer {
         Ok(())
     }
 
-    /// Draws the mask of the fit at `at` for an output `width` by `height`, once for each size.
+    /// Draws the mask and edge blend of the fit at `at` for an output `width` by `height`, once for
+    /// each size.
     fn mask_for(&mut self, at: usize, width: u32, height: u32) {
         let Some(fitting) = self.fits.get(at) else {
             return;
         };
-        let Some(shape) = &fitting.fit.mask else {
+        if fitting.fit.mask.is_none() && fitting.fit.blend.is_none() {
             return;
-        };
+        }
         let drawn = fitting
             .mask
             .as_ref()
@@ -1120,7 +1121,7 @@ impl Renderer {
         if drawn {
             return;
         }
-        let picture = mask::picture(shape, width, height);
+        let picture = mask::picture(fitting.fit.mask.as_ref(), fitting.fit.blend, width, height);
         let page = self
             .pages
             .upload_at(&self.device, &self.queue, &picture, fit::WHOLE_OUTPUT);
