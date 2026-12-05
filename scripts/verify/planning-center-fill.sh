@@ -6,9 +6,10 @@
 # offered from the plan's lyrics, a Bible reading by the passage its title names, anything else by the one closest
 # picture or timer name, and nothing for a title two names tie for. With --apply it fills all of them in one step
 # but the lyrics song and the tie, and with --lyrics it makes that song from the plan's lyrics, keeping its CCLI
-# number, and fills it too; a playlist that isn't there is refused (`playlist_not_found`)
+# number, and fills it too. When the plan then gains an item, `planning-center sync` adds only that item: no filled
+# placeholder comes back. A playlist that isn't there is refused (`playlist_not_found`)
 # Owns: ^crates/engine/src/server/planning_center_fill\.rs$
-# Paths: ^crates/engine/src/(planning_center\.rs|server/planning_center_routes\.rs)$
+# Paths: ^crates/engine/src/(planning_center\.rs|server/planning_center_(routes|sync)\.rs)$
 # Paths: ^crates/cli/src/planning_center\.rs$
 # Paths: ^crates/api/src/planning_center\.rs$
 # Paths: ^scripts/verify/make_bible\.py$
@@ -114,6 +115,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
 
     def do_GET(self):
         path = self.path.split("?")[0]
+        if path.endswith("/plans/9100/items") and os.path.exists(f"{scratch}/changed"):
+            ROUTES[path]["data"] = ROUTES[path]["data"][:10] + [item("10", "Offering")]
         status, body = (200, ROUTES[path]) if path in ROUTES else (404, {"errors": [{"status": "404"}]})
         if self.headers.get("Authorization") != good:
             status, body = 401, {"errors": [{"status": "401", "title": "Unauthorized"}]}
@@ -186,6 +189,11 @@ expect lyrics 0 '"placeholders"' "fill --apply --lyrics answers" planning-center
 made="$("$cli" playlist show planning-center-9100 < /dev/null 2>> "$log" | jq_ 'v["items"][5]["song"]')"
 [ "$("$cli" song show "$made" < /dev/null 2>> "$log" | jq_ '"|".join([v["title"], str(v.get("ccli")), str(len(v["sections"]))])')" = "Steady Ground|7000003|2" ] \
   && ok "the song made has the plan's title, CCLI number and both sections" || fail "the song made: $("$cli" song show "$made" 2>&1 < /dev/null | head -c 300)"
+
+setup touch "$scratch/changed"
+expect sync 0 '"links"' "the plan gains an offering and sync takes it" planning-center sync
+[ "$(kinds)" = "['header', 'media', 'timer', 'song', 'song', 'song', 'scripture', 'media', 'media', 'placeholder', 'placeholder']" ] \
+  && ok "sync adds only the offering, and no filled placeholder comes back" || fail "after the plan changed: $(kinds)"
 
 expect missing 3 "(playlist_not_found)" "a playlist that isn't there is refused" planning-center fill planning-center-404
 
