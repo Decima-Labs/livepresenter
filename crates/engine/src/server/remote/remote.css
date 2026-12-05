@@ -18,6 +18,9 @@ details select { width: 100%; margin: 8px 0; }
 ol { list-style: none; margin: 0; padding: 0; max-height: 40dvh; overflow: auto; display: flex; flex-direction: column; gap: 6px; }
 ol button { width: 100%; text-align: left; padding: 14px 12px; font-weight: 500; }
 ol button.live { background: #2f6fed; }
+#looks { display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px; margin-top: 6px; }
+#looks button { padding: 14px 8px; font-size: .95rem; }
+#looks [aria-pressed=true] { background: #2f6fed; }
 #clears { display: grid; grid-template-columns: repeat(4, 1fr); gap: 6px; }
 #clears button { padding: 12px 4px; font-size: .9rem; }
 #clears .danger { grid-column: 1 / -1; background: #5a1f1f; }

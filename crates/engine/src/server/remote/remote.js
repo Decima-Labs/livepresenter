@@ -5,6 +5,8 @@ let polling = null;
 let shown = null;
 let listed = null;
 let from = null;
+let looks = null;
+let look = null;
 
 async function call(path, body) {
   const init = { method: body === undefined ? "GET" : "POST", credentials: "same-origin" };
@@ -20,6 +22,7 @@ function signedOut() {
   polling = null;
   shown = null;
   listed = null;
+  looks = null;
   $("remote").hidden = true;
   $("signin").hidden = false;
   $("pin").focus();
@@ -39,6 +42,9 @@ function show(now) {
   const known = now.slide != null && now.slides != null && now.slide < now.slides;
   $("where").textContent = known ? `${now.slide + 1} of ${now.slides}` : "";
   from = now.from ?? null;
+  look = now.look ?? null;
+  if (control && (looks === null || (look && !looks.some((one) => one.id === look)))) loadLooks();
+  else markLook();
   if (control && listed === null) loadPlaylists();
   else if (control && from && from.playlist !== shown) openPlaylist(from.playlist);
   else mark();
@@ -98,6 +104,29 @@ async function openPlaylist(id) {
   mark();
 }
 
+async function loadLooks() {
+  looks = [];
+  const response = await call("/looks");
+  if (!response.ok) return;
+  looks = (await response.json()).looks;
+  $("looks").replaceChildren(
+    ...looks.map(({ id, name }) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = name;
+      button.dataset.look = id;
+      return button;
+    }),
+  );
+  markLook();
+}
+
+function markLook() {
+  for (const button of $("looks").querySelectorAll("button")) {
+    button.setAttribute("aria-pressed", String(button.dataset.look === look));
+  }
+}
+
 function mark() {
   const at = from && from.playlist === shown ? String(from.at) : null;
   for (const button of $("items").querySelectorAll("button")) {
@@ -134,6 +163,11 @@ $("items").addEventListener("click", async (event) => {
   const button = event.target.closest("button");
   if (!button || !shown) return;
   answer(await call("/go", { playlist: shown, at: Number(button.dataset.at) }));
+});
+
+$("looks").addEventListener("click", async (event) => {
+  const button = event.target.closest("button");
+  if (button) answer(await call("/look", { look: button.dataset.look }));
 });
 
 for (const button of $("clears").querySelectorAll("button")) {

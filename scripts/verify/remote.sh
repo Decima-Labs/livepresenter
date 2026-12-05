@@ -9,7 +9,9 @@
 # and /back step its slides as `live status` reads them, step past either end is refused (409) and /clear clears the
 # screens; a phone lists the playlists and a playlist's items, and tapping one puts it live from its first slide, with /state
 # naming where it came from, its notes and the clock; an unknown playlist or item is refused (404); clearing one layer
-# leaves the rest; a phone paired to only watch reads the live slide but is refused Next, Back, Clear and Go (403); `remote
+# leaves the rest; a phone lists the four built-in looks and the church's own after them, tapping its own look sets the
+# audience, stream and stage as it says with /state naming it, and an unknown look is refused (404); a phone paired to
+# only watch reads the live slide but is refused Next, Back, Clear, Go and a look (403); `remote
 # revoke` unpairs one phone at once, even for a request whose body was still coming, and an unknown id is refused
 # (exit 3); a cookie another page sets ahead of the phone's doesn't lock it out; a phone signing out unpairs itself; five
 # wrong PINs stop the PIN and lock that phone out, even with a new PIN (429); a PIN past its time is refused; a restart
@@ -315,20 +317,34 @@ code="$(lan stage GET /state -H "$(with "$pastor")")"
 [ "$code" = 200 ] && jq_ 'v["clock"]' < "$evidence/stage.body" | grep -Eq '^[0-9]{1,2}:[0-9]{2} [AP]M$' \
   && [ "$(jq_ 'v["notes"]' < "$evidence/stage.body")" = "Welcome everyone" ] \
   && ok "with a PDF page live, the watching phone reads its notes and the clock" || fail "the stage state: $code $(head -c 300 "$evidence/stage.body")"
+setup_to "$scratch/look.json" printf '%s' '{"id":"band-out","name":"Band out","place":0,"audience":{"slide":true,"media":false,"message":true,"props":false,"lower_third":true},"stream":{"slide":true,"media":true,"message":true,"props":true,"lower_third":true},"stage":"chords"}'
+"$cli" look add < "$scratch/look.json" > /dev/null 2>> "$log" || fail "storing the band-out look: $(tail -n 2 "$log")"
+code="$(lan looks GET /looks -H "$(with "$first")")"
+[ "$code" = 200 ] && [ "$(jq_ '[l["id"] for l in v["looks"]]' < "$evidence/looks.body")" = "['everything', 'words', 'room', 'stream', 'band-out']" ] \
+  && ok "a phone lists the four built-in looks, then the church's own" || fail "the looks: $code $(head -c 300 "$evidence/looks.body")"
+screens() { "$cli" live status < /dev/null | jq_ 'v.get("screens") and [v["screens"]["look"]["audience"]["media"], v["screens"]["look"]["stream"]["media"], v["screens"]["look"]["stage"]]'; }
+code="$(post look-pastor /look --data-binary '{"look":"band-out"}' -H "$(with "$pastor")")"
+[ "$code" = 403 ] && [ "$(screens)" = None ] && ok "a watching phone is refused switching the look (403)" || fail "the watching phone's look: $code, $(screens)"
+code="$(post look /look --data-binary '{"look":"band-out"}' -H "$(with "$first")")"
+[ "$code" = 200 ] && [ "$(screens)" = "[False, True, 'chords']" ] && [ "$(jq_ 'v["look"]' < "$evidence/look.body")" = band-out ] \
+  && ok "tapping the church's own look sets the audience, stream and stage as it says, and the state names it" \
+  || fail "the phone's look: $code, $(screens), $(head -c 300 "$evidence/look.body")"
+code="$(post look-none /look --data-binary '{"look":"nowhere"}' -H "$(with "$first")")"
+[ "$code" = 404 ] && [ "$(screens)" = "[False, True, 'chords']" ] && ok "an unknown look is refused (404)" || fail "an unknown look: $code, $(screens)"
 code="$(post clear-bad /clear --data-binary '{"layers":["lights"]}' -H "$(with "$first")")"
 [ "$code" = 422 ] || [ "$code" = 400 ] && ok "a layer that doesn't exist is refused ($code)" || fail "clear an unknown layer: $code"
 code="$(lan page-ui GET /)"
 missing=""
-for id in playlistPick items clears clock notes; do
+for id in playlistPick items looks clears clock notes; do
   grep -qF "id=\"$id\"" "$evidence/page-ui.body" || missing="$missing #$id"
 done
 for layer in slide media message props all; do
   grep -qF "data-layers=\"$layer\"" "$evidence/page-ui.body" || missing="$missing clear-$layer"
 done
-for call in '"/go"' '"/playlists"' '"/clear", { layers }' '"stage"'; do
+for call in '"/go"' '"/look"' '"/playlists"' '"/clear", { layers }' '"stage"'; do
   grep -qF "$call" "$evidence/script.body" || missing="$missing $call"
 done
-[ "$code" = 200 ] && [ -z "$missing" ] && ok "the page carries the playlist, a clear button per layer and the stage view" \
+[ "$code" = 200 ] && [ -z "$missing" ] && ok "the page carries the playlist, the looks, a clear button per layer and the stage view" \
   || fail "the page lacks:$missing ($code)"
 
 "$cli" tokens new "Booth iPad" --kind device --scope admin > "$scratch/device.json" 2>> "$log" < /dev/null

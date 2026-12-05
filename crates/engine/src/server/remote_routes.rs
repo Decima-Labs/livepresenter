@@ -1,7 +1,7 @@
 //! The phone remote: its switch and pairing on this Mac's API, and the page phones on the
 //! church's network pair with. That page has its own small listener, apart from the API's, so a
-//! paired phone can step the live cue on and back, put up a playlist's item and clear the
-//! screens, or only watch the live slide, its notes and the clock, and nothing else.
+//! paired phone can step the live cue on and back, put up a playlist's item, switch the screens
+//! to a look and clear them, or only watch the live slide, its notes and the clock, and nothing else.
 
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
@@ -21,6 +21,7 @@ use livepresenter_api::library::{Cue, PlaylistId, PlaylistPlace, Slide};
 use livepresenter_api::remote::{
     DEFAULT_PORT, LABEL_MAX_CHARS, PAIRED_FOR_DAYS, PairPhone, PhoneRole, RemoteOn, RemoteStatus,
 };
+use livepresenter_api::screen_looks::UseLook;
 use livepresenter_api::{Clear, Command, Live, LiveCmd, ProblemCode, Scope, ShowCue, routes};
 use serde::{Deserialize, Serialize};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
@@ -30,7 +31,7 @@ use tokio::time::{Instant, Sleep};
 
 use super::{
     Access, Reached, Shared, Step, Stepless, ask, cue_slides, end_on, guarded, landed_on,
-    object_body, perform, problem, stepped,
+    look_routes, object_body, perform, problem, stepped,
 };
 use crate::app::UserEvent;
 use crate::remote::Login;
@@ -329,6 +330,8 @@ fn lan_router(shared: Shared) -> Router {
         .route("/playlists", get(playlists))
         .route("/playlist", get(playlist))
         .route("/go", post(go))
+        .route("/looks", get(looks))
+        .route("/look", post(use_look))
         .layer(DefaultBodyLimit::max(BODY_MAX_BYTES))
         .layer(axum::middleware::from_fn_with_state(
             shared.clone(),
@@ -566,7 +569,8 @@ async fn logout(State(shared): State<Shared>, headers: HeaderMap) -> Response {
 }
 
 /// What the phone shows: what it may do, the live slide's words, the next slide's, where in the
-/// item it is, the playlist place it went up from, the slide's notes and this Mac's clock.
+/// item it is, the playlist place it went up from, the slide's notes, the look the screens show
+/// and this Mac's clock.
 #[derive(Debug, Default, Serialize)]
 struct Showing {
     role: Option<PhoneRole>,
@@ -576,6 +580,7 @@ struct Showing {
     slides: Option<u32>,
     from: Option<PlaylistPlace>,
     notes: Option<String>,
+    look: Option<String>,
     clock: String,
 }
 
@@ -593,7 +598,9 @@ async fn now(State(shared): State<Shared>, Extension(role): Extension<PhoneRole>
 async fn showing(shared: &Shared) -> Result<Showing, Response> {
     let state = ask(&shared.proxy, None, UserEvent::State).await?;
     let clock = jiff::ZonedDateTime::now().strftime("%-I:%M %p").to_string();
+    let look = look_routes::showing(shared, &state.screens).map(|(id, _)| id);
     Ok(Showing {
+        look,
         clock,
         ..match state.live {
             Live::Nothing => Showing::default(),
@@ -798,6 +805,31 @@ async fn go(
         from: Some(PlaylistPlace { playlist, at }),
     };
     let shown = perform(&shared, Command::Live(LiveCmd::ShowCue(show)), Some(turn)).await;
+    answered(&shared, shown).await
+}
+
+/// The four built-in looks, then the church's own in its order, each by id and name.
+async fn looks(State(shared): State<Shared>) -> Response {
+    let looks: Vec<serde_json::Value> = look_routes::every(&shared)
+        .into_iter()
+        .map(|(id, name)| serde_json::json!({ "id": id, "name": name }))
+        .collect();
+    Json(serde_json::json!({ "looks": looks })).into_response()
+}
+
+/// Switches the screens to a look, as `livepresenter look use` does.
+async fn use_look(
+    State(shared): State<Shared>,
+    ConnectInfo(peer): ConnectInfo<SocketAddr>,
+    body: Body,
+) -> Response {
+    let chosen = match object_body::<UseLook>(body) {
+        Ok(chosen) => chosen,
+        Err(response) => return *response,
+    };
+    let turn = Arc::clone(&shared.live).lock_owned().await;
+    tracing::info!(peer = %peer.ip(), look = %chosen.look, "the phone remote switched the look");
+    let shown = perform(&shared, Command::Live(LiveCmd::UseLook(chosen)), Some(turn)).await;
     answered(&shared, shown).await
 }
 
