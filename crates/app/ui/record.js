@@ -17,15 +17,15 @@ function recordBytes(bytes) {
 
 async function loadRecord() {
   try {
-    app.record = await invoke("record");
+    app.recorder = await invoke("record");
   } catch (fault) {
-    app.record = { fault };
+    app.recorder = { fault };
   }
   renderRecord();
 }
 
 function renderRecord() {
-  const rec = app.record;
+  const rec = app.recorder;
   if (!rec) return;
   const going = rec.fault ? null : rec.recording;
   $("#recPill").hidden = !going;
@@ -54,11 +54,11 @@ function renderRecord() {
 
 async function recordToggle() {
   const btn = $("#recBtn");
-  const going = app.record?.recording;
+  const going = app.recorder?.recording;
   btn.disabled = true;
   $("#recErr").hidden = true;
   try {
-    app.record = going
+    app.recorder = going
       ? await invoke("record_stop")
       : await invoke("record_start", { start: { feed: $("#recFeed").value, format: $("#recFormat").value } });
   } catch (fault) {
@@ -71,6 +71,6 @@ async function recordToggle() {
 
 $("#recBtn").addEventListener("click", recordToggle);
 setInterval(() => {
-  if ((app.mode === "setup" && app.pane === "record") || app.record?.recording) loadRecord();
+  if ((app.mode === "setup" && app.pane === "record") || app.recorder?.recording) loadRecord();
 }, 1000);
 loadRecord();
