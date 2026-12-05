@@ -1,6 +1,6 @@
 //! Streaming a screen with the mixed sound ([`livepresenter_api::stream`]): the recorder's paced
 //! frames and sound go to FFmpeg for H.264 and AAC in FLV, which [`crate::rtmp`] publishes. The
-//! server's address is kept in stream.json and its key in the Keychain, never in a file or a log.
+//! server's address and key are kept together in the Keychain, the key never in a file or a log.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -21,6 +21,8 @@ use crate::settings::Store;
 pub const STREAM_FILE: &str = "stream.json";
 const SERVICE: &str = "LivePresenter stream";
 const ACCOUNT: &str = "stream key";
+/// How long stopping waits for the publisher to have stopped sending.
+const HALT_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -42,13 +44,39 @@ struct Kept {
     url: Option<String>,
 }
 
+/// Where streams go, as last read from or written to the Keychain.
+#[derive(Debug, Clone, Default)]
+struct Destination {
+    url: Option<String>,
+    key_kept: bool,
+}
+
 /// Streams one screen at a time to the server set.
 #[derive(Debug)]
 pub struct Streamer {
     tap: Recorder,
     kept: Store<Kept>,
     key: Item,
+    /// Every Keychain call for the key is made holding this, so forgetting can't race reading it,
+    /// and the status reads what it holds rather than the Keychain.
+    destination: Mutex<Option<Destination>>,
     going: Mutex<Option<(Arc<Health>, u32)>>,
+}
+
+/// The Keychain item holds the address and the key together, so neither can be kept without the
+/// other and a key never goes to an address it wasn't set with.
+fn sealed(url: &str, key: &str) -> Vec<u8> {
+    format!("{url}\n{key}").into_bytes()
+}
+
+/// The address and key the Keychain item holds; an item kept before the address went in with it
+/// holds only the key, whose address is stream.json's.
+fn unsealed(secret: Vec<u8>, kept: Option<String>) -> Option<(String, String)> {
+    let secret = String::from_utf8(secret).ok()?;
+    match secret.split_once('\n') {
+        Some((url, key)) => Some((url.to_owned(), key.to_owned())),
+        None => Some((kept?, secret)),
+    }
 }
 
 impl Streamer {
@@ -59,12 +87,40 @@ impl Streamer {
             tap: Recorder::in_movies(home),
             kept: Store::open(home.join(STREAM_FILE))?,
             key: Item::new(SERVICE, ACCOUNT),
+            destination: Mutex::default(),
             going: Mutex::default(),
         })
     }
 
     pub fn tap(&self) -> &Recorder {
         &self.tap
+    }
+
+    /// The address and key, read from the Keychain while holding the destination's lock.
+    fn read(&self) -> anyhow::Result<Option<(String, String)>> {
+        Ok(self
+            .key
+            .find()?
+            .and_then(|secret| unsealed(secret, self.kept.get().url)))
+    }
+
+    fn destination(&self) -> Destination {
+        let mut destination = self
+            .destination
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        destination
+            .get_or_insert_with(|| match self.read() {
+                Ok(Some((url, _))) => Destination {
+                    url: Some(url),
+                    key_kept: true,
+                },
+                _ => Destination {
+                    url: self.kept.get().url,
+                    key_kept: false,
+                },
+            })
+            .clone()
     }
 
     pub fn status(&self) -> StreamStatus {
@@ -91,42 +147,66 @@ impl Streamer {
                 frames_dropped: health.dropped.load(Relaxed),
                 reconnects: health.reconnects.load(Relaxed),
             });
+        let Destination { url, key_kept } = self.destination();
         StreamStatus {
-            url: self.kept.get().url,
-            key_kept: self.key.find().is_ok_and(|key| key.is_some()),
+            url,
+            key_kept,
             streaming,
             problem: stopped.or_else(|| health.and_then(|(health, _)| health.problem())),
         }
     }
 
-    /// Checks the address and key, then keeps the key in the Keychain and the address in
-    /// stream.json.
+    /// Checks the address and key, then keeps both in the Keychain, and the address in
+    /// stream.json for those who read it there. Refused while a stream is going, which keeps
+    /// the address and key it started with.
     ///
     /// # Errors
-    /// The address or key is malformed, or either couldn't be kept.
+    /// A stream is going, the address or key is malformed, or they couldn't be kept.
     pub fn set(&self, url: &str, key: &str) -> Result<StreamStatus, Refusal> {
         Target::parse(url, key).map_err(Refusal::Invalid)?;
+        let mut destination = self
+            .destination
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        if self.tap.going().0.is_some() {
+            return Err(Refusal::Streaming);
+        }
         self.key
-            .store(key.as_bytes())
+            .store(&sealed(url, key))
             .map_err(|error| Refusal::Failed(format!("the key couldn't be kept: {error:#}")))?;
+        *destination = Some(Destination {
+            url: Some(url.to_owned()),
+            key_kept: true,
+        });
         self.kept
             .set(Kept {
                 url: Some(url.to_owned()),
             })
             .map_err(|error| Refusal::Failed(format!("the address couldn't be kept: {error:#}")))?;
+        drop(destination);
         tracing::info!(%url, "stream server set");
         Ok(self.status())
     }
 
+    /// Stops any stream going, so the key goes nowhere more, then forgets the address and key.
+    ///
     /// # Errors
     /// The key couldn't be taken out of the Keychain, or stream.json couldn't be written.
     pub fn forget(&self) -> Result<StreamStatus, Refusal> {
+        self.end();
+        let mut destination = self
+            .destination
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        *destination = None;
         self.key
             .forget()
             .map_err(|error| Refusal::Failed(format!("the key couldn't be removed: {error:#}")))?;
+        *destination = Some(Destination::default());
         self.kept.set(Kept::default()).map_err(|error| {
             Refusal::Failed(format!("the address couldn't be removed: {error:#}"))
         })?;
+        drop(destination);
         Ok(self.status())
     }
 
@@ -144,13 +224,14 @@ impl Streamer {
                 "kbps must be from {KBPS_MIN} to {KBPS_MAX}"
             )));
         }
-        let url = self.kept.get().url.ok_or(Refusal::NoDestination)?;
-        let key = self
-            .key
-            .find()
+        let destination = self
+            .destination
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner);
+        let (url, key) = self
+            .read()
             .map_err(|error| Refusal::Failed(format!("the key couldn't be read: {error:#}")))?
             .ok_or(Refusal::NoDestination)?;
-        let key = String::from_utf8(key).map_err(|_| Refusal::NoDestination)?;
         let target = Target::parse(&url, &key).map_err(Refusal::Invalid)?;
         let health = Arc::new(Health::default());
         let publishing = Arc::clone(&health);
@@ -168,6 +249,7 @@ impl Streamer {
                     .spawn(move || crate::rtmp::publish(&target, flv, &publishing))?;
                 Ok(child)
             });
+        drop(destination);
         match begun {
             Ok(()) => {}
             Err(crate::record::Refusal::Recording) => return Err(Refusal::Streaming),
@@ -178,13 +260,28 @@ impl Streamer {
         Ok(self.status())
     }
 
+    /// Ends the publisher first, so nothing more goes to the server, then the recorder feeding it.
+    fn end(&self) {
+        let going = self
+            .going
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone();
+        if let Some((health, _)) = going
+            && !health.halt(HALT_WAIT)
+        {
+            tracing::warn!("the stream's publisher didn't stop in time");
+        }
+        let _ = self.tap.stop();
+    }
+
     /// # Errors
     /// Nothing is streaming.
     pub fn stop(&self) -> Result<StreamStatus, Refusal> {
         if self.tap.going().0.is_none() {
             return Err(Refusal::NotStreaming);
         }
-        let _ = self.tap.stop();
+        self.end();
         tracing::info!("stream stopped");
         Ok(self.status())
     }
