@@ -100,7 +100,7 @@ pub(super) fn run(
             &mut budget,
         ) {
             Ok(None) => {
-                tracing::info!(media = %id, "a picture or video arrived from the shared library")
+                tracing::info!(media = %id, "a picture or video arrived from the shared library");
             }
             Ok(Some(item)) => arriving.push(item),
             Err(error) => {
