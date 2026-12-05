@@ -1,14 +1,14 @@
-//! Reads the references people type, such as "John 3:16-18", "jn 3 16", "1 Cor 13", "Ps 23.1" or "Jude 3",
-//! into a passage. A fault never quotes the reference.
+//! Reads the references people type, such as "John 3:16-18", "jn 3 16", "1 Cor 13", "Ps 23.1", "Jude 3",
+//! "John 3:16-4:2" or "Rom 5:8; 6:23", into a passage. A fault never quotes the reference.
 
-use livepresenter_api::library::{Number, Passage, Verses};
+use livepresenter_api::library::{Book, Number, Passage, PassagePart, Verses};
 
 use super::books;
 
 #[derive(Debug, PartialEq, Eq, thiserror::Error)]
 pub enum ReferenceError {
     #[error(
-        "a reference is a book, a chapter and maybe verses, such as John 3, John 3:16 or John 3:16-18"
+        "a reference is a book, a chapter and maybe verses, such as John 3, John 3:16, John 3:16-18, John 3:16-4:2 or Romans 5:8; 6:23"
     )]
     Shape,
     #[error(
@@ -17,23 +17,39 @@ pub enum ReferenceError {
     Book,
     #[error("a chapter or verse is a number from 1 to 200")]
     Number,
-    #[error("a passage is verses within one chapter, such as John 3:16-18")]
-    Chapters,
+    #[error(
+        "a passage has at most {} parts, such as Romans 5:8; 6:23",
+        Passage::MOST_PARTS
+    )]
+    Parts,
     #[error("the last verse comes before the first")]
     Order,
+    /// A passage runs on past a chapter the translation doesn't have.
+    #[error("the translation lacks a chapter the passage runs through")]
+    Chapter(Book, u16),
 }
 
 /// Reads a reference into a passage, knowing books by the names `local` holds for each, in canon
-/// order, as well as by their English ones.
+/// order, as well as by their English ones. `verses_in` says how many verses a chapter has, for a
+/// passage that runs on from one chapter into the next.
+///
+/// Parts are split by semicolons, after which a lone number is a chapter, and by commas, after
+/// which it's a verse in the chapter before: "Rom 5:8; 6" ends with Romans 6, and "Rom 5:8, 10"
+/// with verse 10 of Romans 5.
 ///
 /// # Errors
-/// It isn't a book, a chapter and maybe verses in one chapter.
-pub fn parse(reference: &str, local: &[&[Box<str>]]) -> Result<Passage, ReferenceError> {
-    let reference = reference.trim().trim_end_matches('.');
+/// It isn't a book and chapters with maybe verses, it has too many parts, or it runs through a
+/// chapter `verses_in` doesn't know.
+pub fn parse(
+    reference: &str,
+    local: &[&[Box<str>]],
+    verses_in: impl Fn(Book, u16) -> Option<u16>,
+) -> Result<Passage, ReferenceError> {
+    let reference = reference.trim().trim_end_matches(['.', ';', ',', ' ']);
     let numbers_at = reference
         .char_indices()
         .rev()
-        .take_while(|&(_, c)| c.is_ascii_digit() || " :.-\u{2013}\u{2014}".contains(c))
+        .take_while(|&(_, c)| c.is_ascii_digit() || " :.-;,\u{2013}\u{2014}".contains(c))
         .last()
         .map_or(reference.len(), |(at, _)| at);
     let (name, numbers) = reference.split_at(numbers_at);
@@ -46,7 +62,7 @@ pub fn parse(reference: &str, local: &[&[Box<str>]]) -> Result<Passage, Referenc
     let book = books::by_name(name.trim(), local).ok_or(ReferenceError::Book)?;
     // ProPresenter reads "jn 3 16" as John 3:16, so a space between two numbers stands for the
     // colon when none is written.
-    let spaced = !numbers.contains([':', '.']);
+    let spaced = !numbers.contains([':', '.', ';', ',']);
     let mut gap = false;
     let mut written = String::new();
     for c in numbers.trim().chars() {
@@ -69,46 +85,132 @@ pub fn parse(reference: &str, local: &[&[Box<str>]]) -> Result<Passage, Referenc
             c => c,
         });
     }
-    let numbers = written;
-    let one_chapter = books::has_one_chapter(book);
-    let (start, end) = match numbers.split_once('-') {
-        Some((start, end)) => (start, Some(end)),
-        None => (numbers.as_str(), None),
-    };
-    let (chapter, first) = match start.split_once(':') {
-        Some((chapter, verse)) => (number(chapter)?, Some(number(verse)?)),
-        None if start.is_empty() && end.is_none() && one_chapter => (number("1")?, None),
-        None if one_chapter => (number("1")?, Some(number(start)?)),
-        None => (number(start)?, None),
-    };
-    let last = match (end, first) {
-        (None, _) => first,
-        (Some(end), Some(_)) => Some(match end.split_once(':') {
-            Some((to_chapter, verse)) if number(to_chapter)? == chapter => number(verse)?,
-            Some(_) => return Err(ReferenceError::Chapters),
-            None => number(end)?,
-        }),
-        (Some(_), None) => return Err(ReferenceError::Chapters),
-    };
-    let verses = match (first, last) {
-        (Some(first), Some(last)) if last < first => return Err(ReferenceError::Order),
-        (Some(first), Some(last)) => Some(Verses { first, last }),
-        _ => None,
-    };
-    Ok(Passage {
+    let mut read = Reading {
         book,
-        chapter,
-        verses,
-    })
+        one_chapter: books::has_one_chapter(book),
+        verses_in,
+        parts: Vec::new(),
+    };
+    if written.is_empty() {
+        if !read.one_chapter {
+            return Err(ReferenceError::Shape);
+        }
+        read.push(Number::MIN, None)?;
+        return read.passage();
+    }
+    for group in written.split(';') {
+        for (at, item) in group.split(',').enumerate() {
+            let after_verses =
+                at > 0 && read.parts.last().is_some_and(|part| part.verses.is_some());
+            read.item(item, after_verses)?;
+        }
+    }
+    read.passage()
+}
+
+/// The parts read so far, and what reading the next needs.
+struct Reading<F> {
+    book: Book,
+    one_chapter: bool,
+    verses_in: F,
+    parts: Vec<PassagePart>,
+}
+
+impl<F: Fn(Book, u16) -> Option<u16>> Reading<F> {
+    fn push(
+        &mut self,
+        chapter: Number,
+        verses: Option<(Number, Number)>,
+    ) -> Result<(), ReferenceError> {
+        if self.parts.len() >= Passage::MOST_PARTS {
+            return Err(ReferenceError::Parts);
+        }
+        let verses = match verses {
+            Some((first, last)) if last < first => return Err(ReferenceError::Order),
+            Some((first, last)) => Some(Verses { first, last }),
+            None => None,
+        };
+        self.parts.push(PassagePart { chapter, verses });
+        Ok(())
+    }
+
+    /// One item between commas or semicolons, such as "3:16-4:2", "16-18", "6" or "3-4". A lone
+    /// number is a verse after a comma that follows verses, or in a book of one chapter, and a
+    /// chapter otherwise.
+    fn item(&mut self, item: &str, after_verses: bool) -> Result<(), ReferenceError> {
+        let (start, end) = match item.split_once('-') {
+            Some((start, end)) => (start, Some(end)),
+            None => (item, None),
+        };
+        let (chapter, first) = match start.split_once(':') {
+            Some((chapter, verse)) => (number(chapter)?, Some(number(verse)?)),
+            None if after_verses => (
+                self.parts
+                    .last()
+                    .map(|part| part.chapter)
+                    .ok_or(ReferenceError::Shape)?,
+                Some(number(start)?),
+            ),
+            None if self.one_chapter => (Number::MIN, Some(number(start)?)),
+            None => (number(start)?, None),
+        };
+        let Some(end) = end else {
+            return self.push(chapter, first.map(|first| (first, first)));
+        };
+        // Where it ends: a verse in the same chapter, a chapter and verse, or a whole chapter.
+        let (to, last) = match (end.split_once(':'), first) {
+            (Some((to, verse)), _) => (number(to)?, Some(number(verse)?)),
+            (None, Some(_)) => (chapter, Some(number(end)?)),
+            (None, None) => (number(end)?, None),
+        };
+        if to < chapter {
+            return Err(ReferenceError::Order);
+        }
+        if to == chapter {
+            return match last {
+                Some(last) => self.push(chapter, Some((first.unwrap_or(Number::MIN), last))),
+                None => self.push(chapter, None),
+            };
+        }
+        // It runs on into a later chapter: the rest of the first, every chapter between, then the
+        // start of the last.
+        match first {
+            Some(first) => {
+                let all = (self.verses_in)(self.book, chapter.get())
+                    .and_then(|all| Number::try_from(all).ok())
+                    .ok_or(ReferenceError::Chapter(self.book, chapter.get()))?;
+                self.push(chapter, Some((first, all.max(first))))?;
+            }
+            None => self.push(chapter, None)?,
+        }
+        for between in chapter.get() + 1..to.get() {
+            let between = Number::try_from(between).map_err(|_| ReferenceError::Number)?;
+            self.push(between, None)?;
+        }
+        self.push(to, last.map(|last| (Number::MIN, last)))
+    }
+
+    fn passage(self) -> Result<Passage, ReferenceError> {
+        let mut parts = self.parts.into_iter();
+        let first = parts.next().ok_or(ReferenceError::Shape)?;
+        Ok(Passage {
+            book: self.book,
+            chapter: first.chapter,
+            verses: first.verses,
+            more: parts.collect(),
+        })
+    }
 }
 
 fn number(digits: &str) -> Result<Number, ReferenceError> {
     if digits.is_empty() || digits.len() > 3 || !digits.bytes().all(|b| b.is_ascii_digit()) {
-        return Err(if digits.is_empty() || digits.contains([':', '-']) {
-            ReferenceError::Shape
-        } else {
-            ReferenceError::Number
-        });
+        return Err(
+            if digits.is_empty() || digits.contains([':', '-', ';', ',']) {
+                ReferenceError::Shape
+            } else {
+                ReferenceError::Number
+            },
+        );
     }
     digits
         .parse::<u16>()
@@ -117,16 +219,23 @@ fn number(digits: &str) -> Result<Number, ReferenceError> {
         .ok_or(ReferenceError::Number)
 }
 
-/// Writes a passage out in full under the book's name, such as "John 3:16-18" or "Psalm 23".
+/// Writes a passage out in full under the book's name, such as "John 3:16-18", "Psalm 23" or
+/// "Romans 5:8; 6:23", each part after the first after a semicolon.
 pub fn write(passage: &Passage, book: &str) -> String {
-    let chapter = passage.chapter.get();
-    match passage.verses {
-        None => format!("{book} {chapter}"),
-        Some(Verses { first, last }) if first == last => {
-            format!("{book} {chapter}:{}", first.get())
-        }
-        Some(Verses { first, last }) => {
-            format!("{book} {chapter}:{}-{}", first.get(), last.get())
-        }
-    }
+    let parts: Vec<String> = passage
+        .parts()
+        .map(|part| {
+            let chapter = part.chapter.get();
+            match part.verses {
+                None => chapter.to_string(),
+                Some(Verses { first, last }) if first == last => {
+                    format!("{chapter}:{}", first.get())
+                }
+                Some(Verses { first, last }) => {
+                    format!("{chapter}:{}-{}", first.get(), last.get())
+                }
+            }
+        })
+        .collect();
+    format!("{book} {}", parts.join("; "))
 }

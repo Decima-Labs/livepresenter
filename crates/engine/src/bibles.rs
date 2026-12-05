@@ -3,6 +3,11 @@
 
 mod books;
 pub(crate) use books::name as book_name;
+
+/// A passage written out under its English book name, such as "Romans 5:8; 6:23".
+pub(crate) fn write_passage(passage: &Passage) -> String {
+    reference::write(passage, book_name(passage.book))
+}
 mod format;
 mod import;
 mod reference;
@@ -26,6 +31,9 @@ use livepresenter_api::library::{
 
 use crate::tokens::read_own_file;
 use format::Text;
+
+/// A translation's verses in each chapter of one book, by chapter number.
+pub type Chapters<'a> = &'a dyn Fn(u16) -> Option<&'a [Box<str>]>;
 
 /// The folder in the home that holds imported translations.
 pub const DIR: &str = "bibles";
@@ -211,33 +219,34 @@ impl Bibles {
         theme: &livepresenter_api::theme::Theme,
         parallel: Option<&Parallel>,
     ) -> Result<Vec<Slide>, Missing> {
-        let chapter = |id: &BibleId| {
+        let opened = |id: &BibleId| {
             let entry = self.lock().get(id).cloned();
             let text = entry
                 .and_then(|entry| entry.text())
                 .ok_or_else(|| Missing::Bible(id.clone()))?;
-            text.chapter(passage.book, passage.chapter.get())
-                .is_some()
+            passage
+                .parts()
+                .all(|part| text.chapter(passage.book, part.chapter.get()).is_some())
                 .then_some(text)
                 .ok_or_else(|| Missing::Passage(id.clone()))
         };
-        let first_text = chapter(id)?;
+        let first_text = opened(id)?;
         let first_book = first_text.book_name(passage.book);
-        let first = first_text
-            .chapter(passage.book, passage.chapter.get())
-            .unwrap_or_default();
+        let first = |at| first_text.chapter(passage.book, at);
         let Some(parallel) = parallel else {
-            return slides::slides(id, first_book, passage, per_slide, theme, first)
+            return slides::slides(id, first_book, passage, per_slide, theme, &first)
                 .ok_or_else(|| Missing::Passage(id.clone()));
         };
-        let second_text = chapter(&parallel.bible)?;
-        let second = second_text
-            .chapter(passage.book, passage.chapter.get())
-            .unwrap_or_default();
+        let second_text = opened(&parallel.bible)?;
+        let second = |at| second_text.chapter(passage.book, at);
         slides::parallel(
             [
-                (id, first_book, first),
-                (&parallel.bible, second_text.book_name(passage.book), second),
+                (id, first_book, &first),
+                (
+                    &parallel.bible,
+                    second_text.book_name(passage.book),
+                    &second,
+                ),
             ],
             passage,
             per_slide,
@@ -264,31 +273,49 @@ impl Bibles {
         let text = match self.text(id) {
             Ok(text) => text,
             Err(missing) => {
-                reference::parse(written, &[])?;
+                // Without the translation no chapter's length is known, so any will do to read
+                // the reference's shape.
+                reference::parse(written, &[], |_, _| {
+                    Some(livepresenter_api::library::VERSE_NUMBER_MAX)
+                })?;
                 return Err(missing);
             }
         };
-        let passage = reference::parse(written, &text.names())?;
+        let passage = reference::parse(written, &text.names(), |book, at| {
+            text.chapter(book, at)
+                .and_then(|verses| u16::try_from(verses.len()).ok())
+        })
+        .map_err(|fault| match fault {
+            reference::ReferenceError::Chapter(book, at) => {
+                FindError::Passage(id.clone(), format!("{} {at}", text.book_name(book)))
+            }
+            fault => fault.into(),
+        })?;
         let shown = reference::write(&passage, text.book_name(passage.book));
         let missing = || FindError::Passage(id.clone(), shown.clone());
-        let chapter = text
-            .chapter(passage.book, passage.chapter.get())
-            .ok_or_else(missing)?;
-        let (first, last) = match passage.verses {
-            Some(Verses { first, last }) => (first.get(), last.get()),
-            None => (1, u16::try_from(chapter.len()).unwrap_or(u16::MAX)),
-        };
-        let verses: Vec<BibleVerse> = (first..=last)
-            .filter_map(|n| {
+        let mut verses = Vec::new();
+        for part in passage.parts() {
+            let chapter = text
+                .chapter(passage.book, part.chapter.get())
+                .ok_or_else(missing)?;
+            let (first, last) = match part.verses {
+                Some(Verses { first, last }) => (first.get(), last.get()),
+                None => (1, u16::try_from(chapter.len()).unwrap_or(u16::MAX)),
+            };
+            if usize::from(last) > chapter.len() {
+                return Err(missing());
+            }
+            verses.extend((first..=last).filter_map(|n| {
                 let words = chapter.get(usize::from(n).checked_sub(1)?)?;
                 Some(BibleVerse {
+                    chapter: part.chapter,
                     verse: Number::try_from(n).ok()?,
                     text: words.to_string(),
                 })
                 .filter(|verse| !verse.text.is_empty())
-            })
-            .collect();
-        if usize::from(last) > chapter.len() || verses.is_empty() {
+            }));
+        }
+        if verses.is_empty() {
             return Err(missing());
         }
         Ok(BibleVerses {
@@ -317,6 +344,7 @@ impl Bibles {
                         first: verse,
                         last: verse,
                     }),
+                    more: Vec::new(),
                 };
                 Some(BibleHit {
                     reference: reference::write(&passage, text.book_name(hit.book)),

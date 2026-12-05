@@ -70,6 +70,8 @@ pub struct BibleVerses {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct BibleVerse {
+    /// The chapter the verse is in, which changes along a passage such as John 3:16-4:2.
+    pub chapter: Number,
     pub verse: Number,
     pub text: String,
 }
