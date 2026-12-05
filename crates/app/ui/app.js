@@ -1986,6 +1986,15 @@ async function copyPlaylist(playlist) {
   toast(`Made ${made.name} from ${playlist.name}`);
 }
 
+// A new playlist goes where the volunteer is working: the folder of the playlist last open, or the one folder
+// a library brought over from ProPresenter keeps its services in.
+function newPlaylistFolder() {
+  const held = app.held ? named("playlists", app.held.playlist) : null;
+  if (held) return held.folder ?? "";
+  const folders = new Set(shelfList("playlists").map((playlist) => playlist.folder).filter(Boolean));
+  return folders.size === 1 ? [...folders][0] : "";
+}
+
 // Add to playlist offers every playlist and a new one; New playlist only makes one.
 function openPlaylistSheet(cue) {
   if (locked()) return;
@@ -1994,7 +2003,7 @@ function openPlaylistSheet(cue) {
   $("#plH").textContent = cue ? `Add ${cueLabel(cue)} to a playlist` : "New playlist";
   $("#plNameLab").textContent = cue ? "Or make a new playlist with it" : "Name";
   $("#plName").value = cue ? "" : nextSundayName();
-  $("#plFolder").value = "";
+  $("#plFolder").value = newPlaylistFolder();
   $("#plFolders").replaceChildren(...[...new Set(shelfList("playlists").map((p) => p.folder).filter(Boolean))].sort().map((name) => el("option", { value: name })));
   sheetError($("#plErr"), null);
   $("#sheetPlaylist").showModal();
