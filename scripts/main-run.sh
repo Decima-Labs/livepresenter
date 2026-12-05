@@ -12,17 +12,32 @@ sha="$(git -C "$root" rev-parse refs/remotes/origin/main)"
 short="${sha:0:9}"
 results="$root/evidence/main-run"
 mkdir -p "$results"
+# Two runs building into one target dir swap each other's binaries under their loops, so each run holds one
+# folder of a small pool for its whole life; the pool keeps builds warm without ever sharing a folder.
+pool="$root/target/main-run"
+mkdir -p "$pool"
+lock=""
+claim() {
+  local n held
+  for n in 1 2 3; do
+    if mkdir "$pool/$n.lock" 2>/dev/null; then echo "$$" > "$pool/$n.lock/pid"; lock="$pool/$n.lock"; slot="$pool/$n"; return 0; fi
+    held="$(cat "$pool/$n.lock/pid" 2>/dev/null || true)"
+    if [ -n "$held" ] && ! kill -0 "$held" 2>/dev/null; then mv "$pool/$n.lock" "$pool/$n.lock.stale.$$" 2>/dev/null && rm -rf "${pool:?}/$n.lock.stale.$$"; fi
+  done
+  return 1
+}
+until claim; do echo "main-run: every target folder in target/main-run is held by another run; waiting" >&2; sleep 30; done
 tree="$(mktemp -d "${TMPDIR:-/tmp}/main-run.XXXXXX")"
 cleanup() {
   if [ -d "$tree/evidence" ]; then cp -R "$tree/evidence/." "$results/$short/"; fi
   git -C "$root" worktree remove --force "${tree:?}" >/dev/null 2>&1 || rm -rf "${tree:?}"
   git -C "$root" worktree prune
+  rm -rf "${lock:?}"
 }
 trap cleanup EXIT
-mkdir -p "$results/$short"
+mkdir -p "$results/$short" "$slot"
 git -C "$root" worktree add -q --detach "$tree" "$sha"
-mkdir -p "$root/target"
-ln -s "$root/target" "$tree/target"
+ln -s "$slot" "$tree/target"
 
 record() { printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$sha" "$1" >> "$results/history.log"; }
 run() { (cd "$tree" && scripts/pre-pr.sh --all) > "$results/$short/run-$1.log" 2>&1; }
