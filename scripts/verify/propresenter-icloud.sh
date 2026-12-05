@@ -23,8 +23,9 @@ cli="$bin/livepresenter"
 for binary in "$engine" "$cli"; do
   [ -x "$binary" ] || { echo "propresenter-icloud: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 done
-# The shim changes what a process sees of the disk, so it only ever goes into this checkout's own debug build.
-[ "$bin" = "$(cd "$root" && pwd -P)/target/debug" ] || { echo "propresenter-icloud: the iCloud shim only loads into this checkout's target/debug, not $bin" >&2; exit 2; }
+# The shim changes what a process sees of the disk, so it only ever goes into this checkout's own debug build,
+# followed through a symlinked target as main-run makes.
+[ "$bin" = "$(cd "$root/target/debug" 2>/dev/null && pwd -P)" ] || { echo "propresenter-icloud: the iCloud shim only loads into this checkout's target/debug, not $bin" >&2; exit 2; }
 
 evidence="$root/evidence/propresenter-icloud/$(date +%Y%m%d-%H%M%S)-$$"
 setup mkdir -p "$evidence"
