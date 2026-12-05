@@ -4,6 +4,10 @@
 # that isn't RTMP, a key with spaces and an unknown field are refused as problem JSON and keep nothing; `stream
 # forget` takes the key out of the keychain. The key never reaches a log, the evidence or the engine's home, and no
 # keychain dialog opens during the run.
+# Streaming the stream screen with the room's sound, a local RTMP stub that takes only that key receives H.264 and
+# AAC stereo that ffprobe reads; the status says live with bitrate, dropped frames and reconnects; the stream reconnects
+# when the stub comes back; the audience screen records meanwhile; an RTMPS server without TLS is named; bad starts,
+# stops and bitrates are refused; no command line but the stub's holds the key.
 # Owns: ^crates/engine/src/stream\.rs$
 # Owns: ^crates/engine/src/rtmp\.rs$
 # Owns: ^crates/engine/src/server/stream_routes\.rs$
@@ -12,9 +16,10 @@
 # Paths: ^crates/engine/
 # Paths: ^crates/api/
 # Paths: ^crates/cli/
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/stream.sh [--bin <dir>]: starts the built engine on a scratch home with a scratch keychain, sets and forgets where it streams, and checks the key stays in the keychain"
+usage="usage: scripts/verify/stream.sh [--bin <dir>]: starts the built engine on a scratch home with a scratch keychain, streams the stream screen to a local RTMP stub while recording the audience screen, and checks what the stub received with ffprobe"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -31,24 +36,34 @@ cli="$bin/livepresenter"
 for binary in "$engine" "$cli"; do
   [ -x "$binary" ] || { echo "stream: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 done
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { echo "stream: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
+ffmpeg="$ffmpeg_cache/bin/ffmpeg"
+ffprobe="$ffmpeg_cache/bin/ffprobe"
 
 evidence="$root/evidence/stream/$(date +%Y%m%d-%H%M%S)-$$"
 setup mkdir -p "$evidence"
 setup_into scratch mktemp -d "${TMPDIR:-/tmp}/stream.XXXXXX"
 home="$scratch/home"
-unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_KEYCHAIN
+files="$scratch/files"
+mac="$scratch/mac"
+movies="$mac/Movies/LivePresenter"
+setup mkdir -p "$files" "$mac"
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_FFMPEG_DIR LIVEPRESENTER_KEYCHAIN
 export LIVEPRESENTER_HOME="$home"
+export LIVEPRESENTER_AUDIO_SINK="$scratch/sink.f32"
 keychain="$scratch/scratch.keychain-db"
 no_cameras "$scratch/inputs"
 log="$evidence/steps.log"
 failures=0
 engine_pid=""
+stub_pid=""
 
 note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 cleanup() {
   stop_pid "$engine_pid"
+  stop_pid "$stub_pid"
   security delete-keychain "$keychain" 2> /dev/null
   rm -rf "${scratch:?}"
 }
@@ -56,11 +71,13 @@ trap cleanup EXIT
 
 {
   echo "revision $(git -C "$root" rev-parse HEAD 2>/dev/null || echo none)$(git -C "$root" diff --quiet HEAD 2>/dev/null || echo ' dirty')"
-  shasum -a 256 "$engine" "$cli"
+  shasum -a 256 "$engine" "$cli" "$ffmpeg"
 } > "$evidence/revision.txt"
 
 # holds <json file> <python expression> [<arg>...]: whether the expression holds of the file's JSON as r, the args in sys.argv[3:]
 holds() { python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if eval(sys.argv[2]) else 1)' "$@" 2>>"$log"; }
+make() { setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y "$@"; }
+free_port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 # api <method> <path> [<body>]: asks the engine, printing the answer, and fails unless it is a 200
 api() {
   curl -sf --max-time 30 -X "$1" -H "Authorization: Bearer $(cat "$home/api-token")" -H "Content-Type: application/json" \
@@ -75,27 +92,53 @@ refused() {
   [ "$code" = "$5" ] && holds "$evidence/$1.json" 'r["code"]==sys.argv[3]' "$6" && ok "$2 is refused as $6: $(head -c 160 "$evidence/$1.json")" \
     || fail "$2: HTTP $code $(head -c 300 "$evidence/$1.json")"
 }
+# stub <port> <file>: an RTMP server on <port> that takes only the key's stream and copies it to <file>; its log
+# holds the key, so it stays in the scratch folder
+stub() {
+  "$ffmpeg" -nostdin -hide_banner -loglevel info -y -listen 1 -i "rtmp://127.0.0.1:$1/live/$key" -c copy -f flv "$2" >> "$scratch/stub.log" 2>&1 &
+  stub_pid=$!
+  wait_for "the RTMP stub on port $1" "lsof -nP -a -p $stub_pid -iTCP:$1 -sTCP:LISTEN > /dev/null" "tail -c 300 '$scratch/stub.log'"
+}
+# probe <name> <file>: ffprobe's reading of what a stub received
+probe() {
+  setup_to "$evidence/probe-$1.json" "$ffprobe" -v error -count_frames -show_entries \
+    stream=codec_type,codec_name,width,height,nb_read_frames,sample_rate,channels -of json "$2"
+}
+received() {
+  holds "$evidence/probe-$1.json" 'sorted((s["codec_type"],s["codec_name"]) for s in r["streams"])==[("audio","aac"),("video","h264")] and all(int(s["nb_read_frames"])>=int(sys.argv[3]) for s in r["streams"]) and [s for s in r["streams"] if s["codec_type"]=="audio"][0]["channels"]==2' "$2" \
+    && ok "the $1 holds H.264 and AAC stereo: $(python3 -I -c 'import json,sys; print(", ".join(s["codec_name"] + " " + s["nb_read_frames"] + " frames" for s in json.load(open(sys.argv[1]))["streams"]))' "$evidence/probe-$1.json")" \
+    || fail "what the $1 holds: $(cat "$evidence/probe-$1.json")"
+}
 
+make -f lavfi -i "color=c=navy:s=640x360" -frames:v 1 "$files/logo.png"
+make -f lavfi -i "sine=frequency=660:sample_rate=48000:duration=120,volume=2.5" -ac 2 -c:a flac "$files/walk.flac"
 setup_into key python3 -I -c 'import secrets; print("lp-stream-" + secrets.token_hex(12))'
 setup_to "$scratch/key" printf '%s\n' "$key"
 
 scratch_keychain "$keychain"
-LIVEPRESENTER_KEYCHAIN="$keychain" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
+HOME="$mac" LIVEPRESENTER_KEYCHAIN="$keychain" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" RUST_LOG="info,livepresenterd=debug" \
+  "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
 wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 port="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$home/engine.json")"
+setup_to /dev/null "$cli" media import "$files/logo.png" --id logo
+setup_to /dev/null "$cli" media import "$files/walk.flac" --id walk
+setup_to /dev/null "$cli" live cue '{"kind":"media","media":"logo"}'
+setup_to /dev/null "$cli" audio play walk
 
 status idle
 holds "$evidence/status-idle.json" 'r["url"] is None and r["key_kept"] is False and r["streaming"] is None' \
   && ok "a new engine streams nowhere and keeps no key" || fail "the idle status: $(head -c 400 "$evidence/status-idle.json")"
+refused no-destination "a start with nowhere set" POST /v1/stream 409 no_stream_destination '{}'
+refused stop-idle "a stop with nothing streaming" DELETE /v1/stream 409 not_streaming
 refused not-rtmp "a server that isn't RTMP" PUT /v1/stream/destination 422 invalid_request '{"url":"http://127.0.0.1/live","key":"abc"}'
 refused key-spaces "a key with spaces" PUT /v1/stream/destination 422 invalid_request '{"url":"rtmp://127.0.0.1/live","key":"a b"}'
 refused set-field "an unknown field" PUT /v1/stream/destination 422 invalid_request '{"url":"rtmp://127.0.0.1/live","key":"abc","name":"x"}'
 [ ! -e "$home/stream.json" ] || holds "$home/stream.json" 'r.get("url") is None' && ok "the refusals kept nothing" || fail "a refused set kept $(cat "$home/stream.json")"
 
-url="rtmp://127.0.0.1:1935/live"
-"$cli" stream set "$url" < "$scratch/key" > "$evidence/set.json" 2>> "$log" \
-  && holds "$evidence/set.json" 'r["key_kept"] is True and r["url"]==sys.argv[3]' "$url" \
+rtmp_port="$(free_port)"
+"$cli" stream set "rtmp://127.0.0.1:$rtmp_port/live" < "$scratch/key" > "$evidence/set.json" 2>> "$log" \
+  && holds "$evidence/set.json" 'r["key_kept"] is True and r["url"]==sys.argv[3]' "rtmp://127.0.0.1:$rtmp_port/live" \
   && ok "stream set keeps the server and the key from standard input" || fail "stream set: $(cat "$evidence/set.json")"
 # The engine made the item, so its own binary is on the item's access list; the partition list lets it read the item
 # again without asking anyone.
@@ -103,10 +146,62 @@ security set-generic-password-partition-list -S "unsigned:,apple-tool:,apple:" -
   && ok "the key's item trusts the engine without a dialog" || { fail "the key's item couldn't be trusted"; exit 1; }
 security find-generic-password -s "LivePresenter stream" -a "stream key" "$keychain" > /dev/null 2>&1 && ok "the key is in the keychain" || fail "the key isn't in the keychain"
 grep -qF -- "$key" "$home/stream.json" && fail "stream.json holds the key" || ok "stream.json doesn't hold the key"
+refused kbps "a bitrate out of range" POST /v1/stream 422 invalid_request '{"kbps":100}'
+refused start-field "an unknown field" POST /v1/stream 422 invalid_request '{"feed":"stream","colour":"red"}'
+
+stub "$rtmp_port" "$scratch/first.flv" || { fail "the RTMP stub never listened"; exit 1; }
+api POST /v1/stream '{"kbps":2500}' > "$evidence/start.json" 2>> "$log" && ok "the stream starts" || fail "starting the stream: $(cat "$evidence/start.json")"
+first_stub="$stub_pid"
+wait_for --within 30 "the stream to be live and sending" "status live && holds '$evidence/status-live.json' 'r[\"streaming\"][\"state\"]==\"live\" and r[\"streaming\"][\"kbps_sent\"]>0 and r[\"streaming\"][\"seconds\"]>=3'" "cat '$evidence/status-live.json'" \
+  && ok "the health line says live, $(python3 -I -c 'import json,sys; g=json.load(open(sys.argv[1]))["streaming"]; print(g["kbps_sent"], "kbps of", g["kbps_target"], "sent,", g["frames_dropped"], "frames dropped,", g["reconnects"], "reconnects")' "$evidence/status-live.json")" \
+  || fail "the stream never went live"
+refused twice "a second start while streaming" POST /v1/stream 409 streaming '{}'
+setup_to "$scratch/ps.txt" ps -axww -o pid=,command=
+python3 -I -c 'import sys; sys.exit(any(sys.argv[2] in line and line.split()[0] != sys.argv[3] for line in open(sys.argv[1])))' "$scratch/ps.txt" "$key" "$first_stub" \
+  && ok "no command line but the stub's holds the key" || fail "a command line other than the stub's holds the key"
+
+api POST /v1/record '{"feed":"audience"}' > "$evidence/record-start.json" 2>> "$log" || fail "recording while streaming: $(cat "$evidence/record-start.json")"
+wait_for --within 30 "3 s of the recording" "api GET /v1/record > '$evidence/record-going.json' && holds '$evidence/record-going.json' 'r[\"recording\"][\"seconds\"]>=3'" "cat '$evidence/record-going.json'"
+api DELETE /v1/record > "$evidence/record-stop.json" 2>> "$log"
+movie="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["last_file"] or "")' "$evidence/record-stop.json")"
+if [[ "$movie" == "$movies/"*.mov ]] && [ -s "$movie" ]; then
+  probe movie "$movie"
+  received movie 60 && ok "the audience screen recorded to $movie while the stream went on"
+else
+  fail "no movie from the recording: $(cat "$evidence/record-stop.json")"
+fi
+status after-record
+holds "$evidence/status-after-record.json" 'r["streaming"]["state"]=="live"' && ok "stopping the recording leaves the stream live" || fail "after the recording: $(cat "$evidence/status-after-record.json")"
+
+stop_pid "$first_stub"
+probe first-stub "$scratch/first.flv"
+received first-stub 60
+stub "$rtmp_port" "$scratch/second.flv" || fail "the second RTMP stub never listened"
+wait_for --within 40 "the stream to reconnect" "status back && holds '$evidence/status-back.json' 'r[\"streaming\"][\"state\"]==\"live\" and r[\"streaming\"][\"reconnects\"]>=1 and r[\"streaming\"][\"kbps_sent\"]>0'" "cat '$evidence/status-back.json'" \
+  && ok "the stream reconnected on its own: $(python3 -I -c 'import json,sys; g=json.load(open(sys.argv[1]))["streaming"]; print(g["reconnects"], "reconnects,", g["frames_dropped"], "frames dropped")' "$evidence/status-back.json")" \
+  || fail "the stream never reconnected"
+wait_for --within 20 "the second stub to receive 3 s" "[ \"\$(stat -f %z '$scratch/second.flv' 2> /dev/null || echo 0)\" -gt 200000 ]" "ls -l '$scratch/second.flv'"
+api DELETE /v1/stream > "$evidence/stop.json" 2>> "$log" && holds "$evidence/stop.json" 'r["streaming"] is None' \
+  && ok "the stream stops" || fail "stopping the stream: $(cat "$evidence/stop.json")"
+wait_gone "$stub_pid" || stop_pid "$stub_pid"
+probe second-stub "$scratch/second.flv"
+received second-stub 30
+
+tls_port="$(free_port)"
+"$cli" stream set "rtmps://127.0.0.1:$tls_port/live" < "$scratch/key" > /dev/null 2>> "$log"
+security set-generic-password-partition-list -S "unsigned:,apple-tool:,apple:" -k scratch -s "LivePresenter stream" -a "stream key" "$keychain" > /dev/null 2>> "$log"
+stub "$tls_port" "$scratch/tls.flv"
+api POST /v1/stream '{}' > /dev/null 2>> "$log"
+wait_for --within 20 "an RTMPS server that doesn't speak TLS to be named" "status tls && holds '$evidence/status-tls.json' '\"secure connection\" in (r[\"problem\"] or \"\") and r[\"streaming\"][\"state\"]!=\"live\"'" "cat '$evidence/status-tls.json'" \
+  && ok "an RTMPS server that doesn't speak TLS is named: $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["problem"])' "$evidence/status-tls.json")" \
+  || fail "the RTMPS failure was never named"
+setup_to /dev/null api DELETE /v1/stream
+stop_pid "$stub_pid"
 
 "$cli" stream forget > "$evidence/forget.json" 2>> "$log" && holds "$evidence/forget.json" 'r["key_kept"] is False and r["url"] is None' \
   && ok "stream forget forgets the server" || fail "stream forget: $(cat "$evidence/forget.json")"
 security find-generic-password -s "LivePresenter stream" -a "stream key" "$keychain" > /dev/null 2>&1 && fail "the key is still in the keychain" || ok "and takes the key out of the keychain"
+[ -z "$(pgrep -f "flv -flvflags" 2> /dev/null)" ] && ok "no stream encoder is left running" || fail "a stream encoder is still running"
 
 if grep -rqF -- "$key" "$evidence" "$home"; then fail "the key reached the evidence, the engine's log or its home"; else ok "no log, evidence or file in the engine's home holds the key"; fi
 ok "no keychain dialog opened during the run"

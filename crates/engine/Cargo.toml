@@ -26,6 +26,7 @@ hmac.workspace = true
 jiff.workspace = true
 http-body-util.workspace = true
 miniz_oxide.workspace = true
+native-tls = "0.2"
 hayro.workspace = true
 png.workspace = true
 pollster.workspace = true

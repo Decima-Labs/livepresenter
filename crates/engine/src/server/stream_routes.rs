@@ -1,17 +1,18 @@
-//! Where a screen with the mixed sound streams to ([`crate::stream`]). Only a person at this Mac
-//! sets or forgets the server and its key.
+//! Streaming a screen with the mixed sound ([`crate::stream`]): where streams go, starting one
+//! and stopping it. Only a person at this Mac sets or forgets the server and its key.
 
 use std::sync::Arc;
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Extension, State};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{get, put};
+use axum::routing::{get, post, put};
 use axum::{Json, Router};
-use livepresenter_api::stream::{StreamDestination, StreamStatus};
+use livepresenter_api::stream::{StreamDestination, StreamStart, StreamStatus};
 use livepresenter_api::{ProblemCode, Scope, routes};
 
-use super::{Access, Door, Shared, guarded, object_body, problem};
+use super::{Access, Door, Shared, guarded, object_body, problem, unarmed_agent};
+use crate::app::UserEvent;
 use crate::stream::{Refusal, Streamer};
 use crate::tokens::Caller;
 
@@ -21,7 +22,10 @@ pub(super) fn routes() -> Router<Shared> {
     Router::new()
         .route(
             routes::STREAM,
-            guarded(Access::Scope(Scope::LiveView), get(status)),
+            guarded(Access::Scope(Scope::LiveView), get(status)).merge(guarded(
+                Access::Scope(Scope::LiveControl),
+                post(start).delete(stop),
+            )),
         )
         .route(
             routes::STREAM_DESTINATION,
@@ -83,8 +87,49 @@ async fn forget(
     run(&shared, Streamer::forget).await
 }
 
+async fn start(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Body,
+) -> Response {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LiveControl) {
+        return refusal;
+    }
+    let request: StreamStart = match object_body(body) {
+        Ok(request) => request,
+        Err(response) => return *response,
+    };
+    let Ok(tools) = shared.media.tools() else {
+        return problem(
+            ProblemCode::MediaToolsMissing,
+            "this engine has no LGPL FFmpeg to stream with",
+        );
+    };
+    let size = crate::render::canvas();
+    let response = run(&shared, move |streamer| {
+        streamer.start(&tools, request, size)
+    })
+    .await;
+    if response.status().is_success() {
+        tracing::info!(by = caller.id, "stream started");
+        let _ = shared.proxy.send_event(UserEvent::Record);
+    }
+    response
+}
+
+async fn stop(State(shared): State<Shared>, Extension(caller): Extension<Caller>) -> Response {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LiveControl) {
+        return refusal;
+    }
+    tracing::info!(by = caller.id, "stopping the stream");
+    run(&shared, Streamer::stop).await
+}
+
 fn refused(refusal: &Refusal) -> Response {
     let code = match refusal {
+        Refusal::Streaming => ProblemCode::Streaming,
+        Refusal::NotStreaming => ProblemCode::NotStreaming,
+        Refusal::NoDestination => ProblemCode::NoStreamDestination,
         Refusal::Invalid(_) => ProblemCode::InvalidRequest,
         Refusal::Failed(_) => ProblemCode::StreamFailed,
     };
