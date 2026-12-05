@@ -316,6 +316,9 @@ pub struct Screens {
     /// The stage layout the stage screen uses; absent when it keeps its own arrangement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage_layout: Option<crate::library::StageLayoutId>,
+    /// The stage layout the second stage screen uses; absent when it keeps its own arrangement.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stage_two_layout: Option<crate::library::StageLayoutId>,
     /// The test pattern each screen shows in place of what it draws; absent when none does.
     #[serde(default, skip_serializing_if = "Patterns::is_none")]
     pub patterns: Patterns,
@@ -325,6 +328,18 @@ impl Screens {
     #[must_use]
     pub fn is_default(&self) -> bool {
         *self == Self::default()
+    }
+
+    /// The stage layout `screen` uses; None when it keeps its own arrangement.
+    #[must_use]
+    pub const fn stage_layout_of(
+        &self,
+        screen: crate::stage::StageScreen,
+    ) -> Option<&crate::library::StageLayoutId> {
+        match screen {
+            crate::stage::StageScreen::Stage => self.stage_layout.as_ref(),
+            crate::stage::StageScreen::StageTwo => self.stage_two_layout.as_ref(),
+        }
     }
 }
 

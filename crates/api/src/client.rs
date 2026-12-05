@@ -20,7 +20,7 @@ use crate::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistTheme}
 use crate::propresenter::ProImport;
 use crate::songs::Song;
 use crate::songselect::SongImport;
-use crate::stage::StageView;
+use crate::stage::{StageQuery, StageView};
 use crate::stage_layouts::{StageLayout, StageLayoutList};
 use crate::timers::{Timer, TimerList};
 use crate::{
@@ -31,10 +31,16 @@ use crate::{
 const FRAME_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
 
 /// A timer id is only letters, digits and dashes, so it needs no escaping in a query.
-fn stage_path(route: &str, timer: Option<&TimerId>) -> String {
-    match timer {
-        Some(timer) => format!("{route}?timer={timer}"),
-        None => route.to_owned(),
+fn stage_path(route: &str, asked: &StageQuery) -> String {
+    let timer = asked.timer.as_ref().map(|timer| format!("timer={timer}"));
+    let screen = asked
+        .screen
+        .map(|screen| format!("screen={}", screen.as_str()));
+    let query: Vec<String> = timer.into_iter().chain(screen).collect();
+    if query.is_empty() {
+        route.to_owned()
+    } else {
+        format!("{route}?{}", query.join("&"))
     }
 }
 /// Long enough to send a large file and for the engine to check and convert it.
@@ -288,13 +294,13 @@ impl Client {
         self.post_json(routes::SCREENS_IDENTIFY, &serde_json::json!({}))
     }
 
-    /// What the stage screen shows, with `timer` on it rather than the first started one.
-    pub fn stage(&self, timer: Option<&TimerId>) -> Result<StageView, ClientError> {
-        self.get_json(&stage_path(routes::STAGE, timer))
+    /// What a stage screen shows, with the asked timer on it rather than the first started one.
+    pub fn stage(&self, asked: &StageQuery) -> Result<StageView, ClientError> {
+        self.get_json(&stage_path(routes::STAGE, asked))
     }
 
-    pub fn stage_frame(&self, timer: Option<&TimerId>) -> Result<Vec<u8>, ClientError> {
-        self.png(&stage_path(routes::STAGE_FRAME, timer))
+    pub fn stage_frame(&self, asked: &StageQuery) -> Result<Vec<u8>, ClientError> {
+        self.png(&stage_path(routes::STAGE_FRAME, asked))
     }
 
     pub fn stage_preview(

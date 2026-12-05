@@ -17,6 +17,7 @@ use livepresenter_api::library::TimerId;
 use livepresenter_api::messages::{ClearMessage, ShowMessage};
 use livepresenter_api::props::{ClearProp, ShowProp};
 use livepresenter_api::screens::{ClearStageNote, Freeze, Look, SetLook, StageNote, Unfreeze};
+use livepresenter_api::stage::StageScreen;
 use livepresenter_api::stage_layouts::SetStageLayout;
 use livepresenter_api::timers::TimerReading;
 use livepresenter_api::{Live, ProblemCode, Scope, State as LiveState, routes};
@@ -340,13 +341,16 @@ fn steps(have: &LiveState, want: &LiveState) -> Vec<(&'static str, LiveCmd)> {
             },
         ));
     }
-    if here.stage_layout != there.stage_layout {
-        steps.push((
-            "stage layout",
-            LiveCmd::SetStageLayout(SetStageLayout {
-                layout: there.stage_layout.clone(),
-            }),
-        ));
+    for screen in StageScreen::ALL {
+        if here.stage_layout_of(screen) != there.stage_layout_of(screen) {
+            steps.push((
+                "stage layout",
+                LiveCmd::SetStageLayout(SetStageLayout {
+                    layout: there.stage_layout_of(screen).cloned(),
+                    screen: Some(screen),
+                }),
+            ));
+        }
     }
     if here.frozen && !there.frozen {
         steps.push(("unfreeze", LiveCmd::Unfreeze(Unfreeze {})));

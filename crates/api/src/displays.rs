@@ -35,10 +35,23 @@ pub enum DisplayScreen {
     Audience,
     /// The stage screen: the words, what's next, notes and the clock, for those up front.
     Stage,
+    /// A second stage screen, such as a confidence monitor at the back of the room, with its
+    /// own stage layout.
+    StageTwo,
 }
 
 impl DisplayScreen {
-    pub const ALL: [Self; 2] = [Self::Audience, Self::Stage];
+    pub const ALL: [Self; 3] = [Self::Audience, Self::Stage, Self::StageTwo];
+
+    /// The stage screen this is, or None for the audience screen.
+    #[must_use]
+    pub const fn stage(self) -> Option<crate::stage::StageScreen> {
+        match self {
+            Self::Audience => None,
+            Self::Stage => Some(crate::stage::StageScreen::Stage),
+            Self::StageTwo => Some(crate::stage::StageScreen::StageTwo),
+        }
+    }
 }
 
 /// Where a screen goes.

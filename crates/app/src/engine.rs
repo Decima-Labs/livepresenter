@@ -1221,11 +1221,19 @@ pub fn media_thumbnail(
     ))
 }
 
-/// The stage screen with the first started timer, as PNG bytes like `frame`.
+/// A stage screen, the first unless `screen` names the other, with the first started timer, as
+/// PNG bytes like `frame`.
 #[tauri::command(async)]
-pub fn stage_frame(engine: tauri::State<'_, Engine>) -> Result<tauri::ipc::Response, Fault> {
+pub fn stage_frame(
+    engine: tauri::State<'_, Engine>,
+    screen: Option<livepresenter_api::stage::StageScreen>,
+) -> Result<tauri::ipc::Response, Fault> {
+    let asked = livepresenter_api::stage::StageQuery {
+        timer: None,
+        screen,
+    };
     Ok(tauri::ipc::Response::new(
-        engine.client()?.stage_frame(None)?,
+        engine.client()?.stage_frame(&asked)?,
     ))
 }
 

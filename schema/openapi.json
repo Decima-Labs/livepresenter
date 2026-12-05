@@ -1750,7 +1750,7 @@
                 "type": "object"
               },
               {
-                "description": "Chooses the stage layout the stage screen uses.",
+                "description": "Chooses the stage layout a stage screen uses.",
                 "properties": {
                   "layout": {
                     "anyOf": [
@@ -1762,6 +1762,17 @@
                       }
                     ],
                     "description": "The stage layout to use; left out, the stage screen's own arrangement."
+                  },
+                  "screen": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/StageScreen"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The stage screen it's for; left out, the first."
                   },
                   "type": {
                     "const": "set_stage_layout",
@@ -2837,6 +2848,11 @@
           {
             "const": "stage",
             "description": "The stage screen: the words, what's next, notes and the clock, for those up front.",
+            "type": "string"
+          },
+          {
+            "const": "stage_two",
+            "description": "A second stage screen, such as a confidence monitor at the back of the room, with its\nown stage layout.",
             "type": "string"
           }
         ]
@@ -5744,6 +5760,17 @@
             ],
             "description": "The stage layout the stage screen uses; absent when it keeps its own arrangement."
           },
+          "stage_two_layout": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StageLayoutId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The stage layout the second stage screen uses; absent when it keeps its own arrangement."
+          },
           "transitions": {
             "$ref": "#/components/schemas/Transitions",
             "default": {
@@ -5956,7 +5983,7 @@
       },
       "SetStageLayout": {
         "additionalProperties": false,
-        "description": "Chooses the stage layout the stage screen uses.",
+        "description": "Chooses the stage layout a stage screen uses.",
         "properties": {
           "layout": {
             "anyOf": [
@@ -5968,6 +5995,17 @@
               }
             ],
             "description": "The stage layout to use; left out, the stage screen's own arrangement."
+          },
+          "screen": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StageScreen"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The stage screen it's for; left out, the first."
           }
         },
         "type": "object"
@@ -7193,6 +7231,22 @@
           }
         },
         "type": "object"
+      },
+      "StageScreen": {
+        "description": "One of the two stage screens, each with its own display and stage layout.",
+        "oneOf": [
+          {
+            "enum": [
+              "stage"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "stage_two",
+            "description": "The second stage screen, such as a confidence monitor at the back of the room.",
+            "type": "string"
+          }
+        ]
       },
       "StageShows": {
         "description": "What the stage screen shows.",
@@ -12897,7 +12951,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Choose the stage layout the stage screen uses; left out, its own arrangement",
+        "summary": "Choose the stage layout a stage screen uses; left out, its own arrangement",
         "x-cli": "stage-layout use",
         "x-scope": "live:control"
       }

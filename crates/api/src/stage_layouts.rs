@@ -132,13 +132,16 @@ impl JsonSchema for StageBoxes {
     }
 }
 
-/// Chooses the stage layout the stage screen uses.
+/// Chooses the stage layout a stage screen uses.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetStageLayout {
     /// The stage layout to use; left out, the stage screen's own arrangement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout: Option<StageLayoutId>,
+    /// The stage screen it's for; left out, the first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<crate::stage::StageScreen>,
 }
 
 pub(crate) const SET_STAGE_LAYOUT: Operation = Operation {
@@ -146,7 +149,7 @@ pub(crate) const SET_STAGE_LAYOUT: Operation = Operation {
     path: "/v1/live/set-stage-layout",
     scope: Scope::LiveControl,
     cli: "stage-layout use",
-    summary: "Choose the stage layout the stage screen uses; left out, its own arrangement",
+    summary: "Choose the stage layout a stage screen uses; left out, its own arrangement",
 };
 
 pub(crate) fn add_paths(

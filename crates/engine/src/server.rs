@@ -118,12 +118,12 @@ pub struct Config {
 pub struct Server {
     shutdown: Option<oneshot::Sender<()>>,
     thread: Option<JoinHandle<()>>,
-    staging: Arc<AtomicBool>,
+    staging: crate::app::Staging,
 }
 
 impl Server {
-    /// The flag the screens set while the stage screen is in a window.
-    pub fn staging(&self) -> Arc<AtomicBool> {
+    /// The flags the screens set while each stage screen is in a window.
+    pub fn staging(&self) -> crate::app::Staging {
         Arc::clone(&self.staging)
     }
 
@@ -188,8 +188,8 @@ struct Shared {
     live: Arc<tokio::sync::Mutex<()>>,
     importing: Arc<tokio::sync::Mutex<()>>,
     uploads: Arc<tokio::sync::Semaphore>,
-    /// Set while the stage screen is in a window, so its view is sent to be drawn there.
-    staging: Arc<AtomicBool>,
+    /// Set while each stage screen is in a window, so its view is sent to be drawn there.
+    staging: crate::app::Staging,
     /// The shown message, while it has blanks that read a timer.
     ticking: Arc<Mutex<Option<message_routes::Ticking>>>,
     /// How many times a lower third has gone up or come down.
@@ -1943,7 +1943,10 @@ async fn perform_beside(shared: &Shared, command: LiveCmd) -> Response {
                 Ok(layout) => {
                     screens(
                         shared,
-                        ScreenOp::StageLayout(layout.map(|layout| layout.id)),
+                        ScreenOp::StageLayout(
+                            set.screen.unwrap_or_default(),
+                            layout.map(|layout| layout.id),
+                        ),
                     )
                     .await
                 }

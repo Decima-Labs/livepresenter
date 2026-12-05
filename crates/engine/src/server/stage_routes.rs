@@ -7,7 +7,7 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use livepresenter_api::library::{Cue, Slide, TimerId};
 use livepresenter_api::screens::Languages;
-use livepresenter_api::stage::{StagePreview, StageQuery, StageView};
+use livepresenter_api::stage::{PerStage, StagePreview, StageQuery, StageScreen, StageView};
 use livepresenter_api::{Live, Playback, ProblemCode, Scope, SlideText, routes};
 
 use super::{Access, Shared, ask, cue_slides, guarded, object_body, problem};
@@ -43,22 +43,22 @@ pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
 }
 
 async fn show(State(shared): State<Shared>, asked: Asked) -> Response {
-    let timer = match timer(asked) {
-        Ok(timer) => timer,
+    let (timer, screen) = match timer(asked) {
+        Ok(asked) => asked,
         Err(response) => return *response,
     };
-    match view(&shared, timer, None).await {
+    match view(&shared, screen, timer, None).await {
         Ok(view) => Json(view).into_response(),
         Err(response) => response,
     }
 }
 
 async fn frame(State(shared): State<Shared>, asked: Asked) -> Response {
-    let timer = match timer(asked) {
-        Ok(timer) => timer,
+    let (timer, screen) = match timer(asked) {
+        Ok(asked) => asked,
         Err(response) => return *response,
     };
-    match view(&shared, timer, None).await {
+    match view(&shared, screen, timer, None).await {
         Ok(view) => super::frame(&shared, Shot::Stage(Box::new(view))).await,
         Err(response) => response,
     }
@@ -76,25 +76,27 @@ async fn preview(State(shared): State<Shared>, body: Body) -> Response {
         );
     };
     let words = (preview.current, preview.next, preview.chords);
-    match view(&shared, preview.timer, Some(words)).await {
+    match view(&shared, StageScreen::Stage, preview.timer, Some(words)).await {
         Ok(view) => super::frame(&shared, Shot::Stage(Box::new(view))).await,
         Err(response) => response,
     }
 }
 
-fn timer(asked: Asked) -> Result<Option<TimerId>, Box<Response>> {
-    let Ok(Query(StageQuery { timer })) = asked else {
+/// The timer and stage screen asked for, the first stage screen when none is named.
+fn timer(asked: Asked) -> Result<(Option<TimerId>, StageScreen), Box<Response>> {
+    let Ok(Query(StageQuery { timer, screen })) = asked else {
         return Err(Box::new(problem(
             ProblemCode::InvalidRequest,
-            "name the timer with ?timer=, a timer id; see livepresenter timer list",
+            "name the timer with ?timer=, a timer id (see livepresenter timer list), and the screen with ?screen=, stage or stage_two",
         )));
     };
-    Ok(timer)
+    Ok((timer, screen.unwrap_or_default()))
 }
 
-/// What the stage shows now, with `instead` in place of the live slide's when given.
+/// What stage screen `screen` shows now, with `instead` in place of the live slide's when given.
 async fn view(
     shared: &Shared,
+    screen: StageScreen,
     timer: Option<TimerId>,
     instead: Option<Words>,
 ) -> Result<StageView, Response> {
@@ -148,8 +150,7 @@ async fn view(
     };
     let layout = state
         .screens
-        .stage_layout
-        .as_ref()
+        .stage_layout_of(screen)
         .and_then(|id| shared.stage_layouts.find(id));
     let timer = timer.or_else(|| layout.as_ref().and_then(|layout| layout.timer.clone()));
     let timer = state
@@ -249,29 +250,35 @@ fn words(slide: &Slide, languages: Languages) -> Option<SlideText> {
     }
 }
 
-/// Sends the stage screen's view to be drawn each time it changes, while it's in a window.
+/// Sends each stage screen's view to be drawn each time it changes, while it's in a window.
 pub(super) async fn every_view(shared: Shared) {
     let mut tick = tokio::time::interval(STAGE_LOOK);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
-    let mut sent: Option<StageView> = None;
+    let mut sent: PerStage<Option<StageView>> = PerStage::default();
     loop {
         tick.tick().await;
-        if !shared.staging.load(std::sync::atomic::Ordering::Relaxed) {
-            sent = None;
-            continue;
-        }
-        let Ok(view) = view(&shared, None, None).await else {
-            continue;
-        };
-        if sent.as_ref() != Some(&view) {
-            if shared
-                .proxy
-                .send_event(UserEvent::StageView(Box::new(view.clone())))
-                .is_err()
+        for screen in StageScreen::ALL {
+            if !shared
+                .staging
+                .of(screen)
+                .load(std::sync::atomic::Ordering::Relaxed)
             {
-                return;
+                *sent.of_mut(screen) = None;
+                continue;
             }
-            sent = Some(view);
+            let Ok(view) = view(&shared, screen, None, None).await else {
+                continue;
+            };
+            if sent.of(screen).as_ref() != Some(&view) {
+                if shared
+                    .proxy
+                    .send_event(UserEvent::StageView(screen, Box::new(view.clone())))
+                    .is_err()
+                {
+                    return;
+                }
+                *sent.of_mut(screen) = Some(view);
+            }
         }
     }
 }

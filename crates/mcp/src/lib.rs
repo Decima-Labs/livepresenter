@@ -434,10 +434,14 @@ fn call(
                 Reading::SyncStatus => as_text(client.sync_status()),
                 Reading::Media => as_text(client.media()),
                 Reading::Usage => as_text(client.usage()),
-                Reading::Stage => as_text(client.stage(None)),
+                Reading::Stage => {
+                    as_text(client.stage(&livepresenter_api::stage::StageQuery::default()))
+                }
                 Reading::AudienceFrame => as_image(client.audience_frame()),
                 Reading::StreamFrame => as_image(client.stream_frame()),
-                Reading::StageFrame => as_image(client.stage_frame(None)),
+                Reading::StageFrame => {
+                    as_image(client.stage_frame(&livepresenter_api::stage::StageQuery::default()))
+                }
             }
         }
         Tool::Command(kind) => match kind.parse(&arguments.to_string()) {
