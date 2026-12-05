@@ -1514,6 +1514,10 @@ fn stage_boxed(
     width: f32,
 ) -> Vec<Laid> {
     let mut laid = Vec::new();
+    let up_next = stage
+        .up_next
+        .as_ref()
+        .map(|name| format!("Up next: {name}"));
     if boxes.frame(Part::Message).is_none() {
         laid.extend(
             stage
@@ -1564,6 +1568,18 @@ fn stage_boxed(
                 STAGE_WORDS,
                 SANS,
                 STAGE_MESSAGE,
+            ),
+            Part::UpNext => (
+                up_next.as_deref().unwrap_or_default(),
+                STAGE_NEXT,
+                SANS,
+                STAGE_LIGHT,
+            ),
+            Part::VideoLeft => (
+                stage.video_left.as_deref().unwrap_or_default(),
+                height,
+                MONOSPACE,
+                STAGE_TIMER,
             ),
         };
         let buffer = fit_box(fs, text, font, most, width, height);

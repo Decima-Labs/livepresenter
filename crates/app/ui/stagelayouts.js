@@ -7,11 +7,13 @@
 
 const STAGE_PARTS = {
   current: { label: "Current slide", frame: { x: 40, y: 40, width: 1220, height: 560 } },
-  next: { label: "Next slide", frame: { x: 40, y: 640, width: 1220, height: 400 } },
+  next: { label: "Next slide", frame: { x: 40, y: 640, width: 1220, height: 260 } },
   clock: { label: "Clock", frame: { x: 1300, y: 40, width: 580, height: 160 } },
   timer: { label: "Timer", frame: { x: 1300, y: 240, width: 580, height: 160 } },
-  notes: { label: "Notes", frame: { x: 1300, y: 780, width: 580, height: 260 } },
-  message: { label: "Message", frame: { x: 1300, y: 440, width: 580, height: 300 } },
+  notes: { label: "Notes", frame: { x: 1300, y: 860, width: 580, height: 180 } },
+  message: { label: "Message", frame: { x: 1300, y: 640, width: 580, height: 180 } },
+  up_next: { label: "Up next", frame: { x: 40, y: 940, width: 1220, height: 100 } },
+  video_left: { label: "Video left", frame: { x: 1300, y: 440, width: 580, height: 160 } },
 };
 const STAGE_PRESETS = [
   { name: "Current and next", boxes: { current: [40, 40, 1840, 600], next: [40, 680, 1840, 360] } },
