@@ -2,10 +2,11 @@
 # Proves: Launches the engine on a scratch home with a made-up library of 200 songs and the operator app headless
 # against it, through `app_drive.sh`, with a song's slide live and the Songs shelf open, as a volunteer leaves it
 # through a service. Over 65 seconds that take in at least one of the app's library re-reads and a new minute on the
-# stage's clock, the app writes no node into its page, since nothing it shows changed, and holds no picture it let go:
-# it makes no blob URL, which the web view would keep decoded, and closes each bitmap it replaces. With --minutes N it
-# then samples what the web view, the app and the engine hold each 5 seconds for N minutes and fits a line to the
-# second half, once the web view's warm-up has levelled off: together they grow by no more than 20 MB an hour.
+# stage's clock, and a change in the Mac's free space, the app writes no node into its page, since nothing it shows
+# changed, and holds no picture it let go: it makes no blob URL, which the web view would keep decoded, and closes each
+# bitmap it replaces. With --minutes N it then samples what the web view, the app and the engine hold each 5 seconds for
+# N minutes and fits a line to the second half, once the web view's warm-up has levelled off: together they grow by no
+# more than 20 MB an hour.
 # Paths: ^crates/app/ui/
 loop=app-soak
 usage="usage: scripts/verify/app-soak.sh [--bin <dir>] [--minutes N]: starts the engine with 200 made-up songs and the operator app headless against it with a slide live, checks that over 65 seconds the app writes nothing into the page and holds no picture it let go, then with --minutes N (30 or more) samples the web view, the app and the engine for N minutes and checks the second half grows by no more than 20 MB an hour"
@@ -46,8 +47,13 @@ ask ready 'await d.until(s=>s.link==="up"&&app.library.songs?.list?.length===200
 
 # Counts every node written into the page, text included, and every picture made and let go, over a library re-read
 # and a new minute on the stage's clock. A picture shown from a blob URL stays decoded in the web view after the URL
-# is revoked, so one each minute grew it by about 50 MB an hour.
+# is revoked, so one each minute grew it by about 50 MB an hour. A file comes and goes on the Mac's disk meanwhile, as
+# builds and recordings make them, and Setup's free space, which no one is looking at, isn't written either.
+churn() { hold 10; dd if=/dev/zero of="$scratch/churn" bs=1m count=300 2> /dev/null || return 1; hold 15; rm -f "${scratch:?}/churn"; }
+churn &
+churn_pid=$!
 ask quiet 'const T=window.__TAURI_INTERNALS__;window.__reads=0;d.invoke=(c,...a)=>{if(c==="songs")window.__reads++;return T.invoke(c,...a)};let n=0,urls=0,made=0,closed=0;const url=URL.createObjectURL,bitmap=window.createImageBitmap,close=ImageBitmap.prototype.close;URL.createObjectURL=(b)=>{urls++;return url(b)};window.createImageBitmap=(...a)=>{made++;return bitmap(...a)};ImageBitmap.prototype.close=function(){closed++;return close.call(this)};const o=new MutationObserver(rs=>{for(const r of rs)n+=r.type==="characterData"?1:r.addedNodes.length});o.observe(document,{childList:true,subtree:true,characterData:true});await d.hold(65000);o.disconnect();delete d.invoke;URL.createObjectURL=url;window.createImageBitmap=bitmap;ImageBitmap.prototype.close=close;Object.assign(window,{__written:n,__urls:urls,__made:made,__closed:closed})'
+wait "$churn_pid" || fail "the loop couldn't write the 300 MB file that changes the Mac's free space"
 [ -z "$(ui quiet error)" ] && [ "$(ui quiet reads)" -ge 1 ] && [ "$(ui quiet written)" = 0 ] \
   && ok "the app re-read the library $(ui quiet reads) time(s) over 65 seconds and wrote no node into its page" \
   || fail "over 65 seconds with nothing changing, the app wrote $(ui quiet written) node(s) into its page across $(ui quiet reads) library re-read(s): $(cat "$evidence/quiet.json")"

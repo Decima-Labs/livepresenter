@@ -7,7 +7,8 @@
 # card in Setup › Remote & Companion says it is connected and names the last cue and its song section; that Next and
 # Previous Item step over a header, Next and Previous Slide, Clear Slide and Clear All run; that a slide past the end
 # and an action LivePresenter lacks change nothing and say why; that a macro trigger on the same note runs first;
-# that the map moves with its start note and is refused past 99; and that Turn off in the card stops it.
+# that the map moves with its start note and is refused past 99; and that Turn off in the card stops it, putting back
+# no trigger taken out since the app last read them.
 # Owns: ^crates/engine/src/server/pro_midi\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/api/
@@ -148,8 +149,11 @@ printf '%s' '{"triggers":[],"propresenter_map":100}' | "$cli" midi set > /dev/nu
     && ok "a map starting past note 99 is refused, as its 29 notes wouldn't fit" || fail "the map at 100: $(cat "$evidence/map-100.err"), map $(midi 's.get("propresenter_map")')"; }
 printf '%s' '{"triggers":[]}' | "$cli" midi set > /dev/null 2>> "$log"
 
-ask off 'await d.until(s=>s.toggle==="Turn off");d.$("#bandToggle").click();await d.until(s=>s.state==="Off"&&s.toggle==="Turn on")'
-[ -z "$(ui off error)" ] && [ "$(midi 's.get("propresenter_map")')" = null ] && ok "Turn off in the card turns the map off in the engine" || fail "Turn off: map $(midi 's.get("propresenter_map")'), app $(cat "$evidence/off.json")"
+# The app read the triggers while the macro's was still there, as it can between its reads.
+ask off 'await d.until(s=>s.toggle==="Turn off");app.midi.status={...app.midi.status,triggers:[{on:{kind:"note",number:19},macro:"welcome"}]};d.$("#bandToggle").click();await d.until(s=>s.state==="Off"&&s.toggle==="Turn on")'
+[ -z "$(ui off error)" ] && [ "$(midi 's.get("propresenter_map")')" = null ] && [ "$(midi 's["triggers"]')" = '[]' ] \
+  && ok "Turn off in the card turns the map off in the engine, and puts back no trigger taken out since the app last read them" \
+  || fail "Turn off: map $(midi 's.get("propresenter_map")'), triggers $(midi 's["triggers"]'), app $(cat "$evidence/off.json")"
 "$cli" live clear > /dev/null 2>> "$log" < /dev/null
 send "note 1 19 1"
 [ "$(live)" = nothing ] && [ "$(midi 's["heard"].get("propresenter")')" = null ] && ok "with the map off, Trigger Slide does nothing" || fail "the map off: live $(live), heard $(midi 's["heard"]')"
