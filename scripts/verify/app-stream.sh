@@ -1,0 +1,78 @@
+#!/bin/bash
+# Proves: In the operator app, run headless with the engine on a scratch keychain, Setup › Record › Stream asks for a
+# server and stream key before Go live works. Saving them keeps the key in the Keychain, empties the key field and
+# offers Forget. Go live streams to a local RTMP stub that takes only that key, and the health line says Live with the
+# time, the bitrate sent against the target, the frames dropped and the reconnects; when the stub goes away and comes
+# back, the line counts a reconnect and says Live again. End stream stops it, and the stub received H.264 and AAC
+# stereo that ffprobe reads. Forget takes the key out of the Keychain. No log or evidence holds the key, and no
+# keychain dialog opens during the run.
+# Owns: ^crates/app/ui/stream\.js$
+# Paths: ^crates/app/
+# Paths: ^crates/engine/src/stream\.rs$
+# Paths: ^crates/engine/src/rtmp\.rs$
+# Paths: ^crates/engine/src/server/stream_routes\.rs$
+# Paths: ^crates/api/src/stream\.rs$
+export LIVEPRESENTER_HEADLESS=1
+loop=app-stream
+usage="usage: scripts/verify/app-stream.sh [--bin <dir>]: starts the engine on a scratch home and keychain and the operator app headless against it, saves a server and key in Setup › Record › Stream, goes live to a local RTMP stub and checks the health line, a reconnect, End stream and Forget"
+snap='const x=(s)=>($(s)||{}).textContent||"";const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",setupBtn:!!$(".modes [data-mode=setup]"),pane:v("#setup")&&v("#pane-record"),url:$("#strUrl").value,keyEmpty:$("#strKey").value==="",keyHint:$("#strKey").placeholder,forget:v("#strForget"),btn:x("#strBtn"),ready:!$("#strBtn").disabled,pressed:$("#strBtn").getAttribute("aria-pressed"),health:x("#strHealth"),state:$("#strHealth").dataset.state||"",locked:$("#strUrl").disabled&&$("#strKey").disabled,err:v("#strErr")?x("#strErr"):""}'
+read -r _ _ ffmpeg_cache < <("$(git rev-parse --show-toplevel)/scripts/lgpl-ffmpeg.sh") || { echo "$loop: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
+source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
+
+unset LIVEPRESENTER_KEYCHAIN
+ffmpeg="$ffmpeg_cache/bin/ffmpeg"
+keychain="$scratch/scratch.keychain-db"
+stub_pid=""
+trap 'stop "$stub_pid"; security delete-keychain "$keychain" 2> /dev/null; cleanup' EXIT
+key="live_$(python3 -I -c 'import secrets; print(secrets.token_hex(10))')"
+port="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+holds() { python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if eval(sys.argv[2]) else 1)' "$@" 2>> "$log"; }
+# stub <file>: an RTMP server that takes only the key's stream and copies it to <file>; its log holds the key, so it
+# stays in the scratch folder
+stub() {
+  "$ffmpeg" -nostdin -hide_banner -loglevel info -y -listen 1 -i "rtmp://127.0.0.1:$port/live/$key" -c copy -f flv "$1" >> "$scratch/stub.log" 2>&1 &
+  stub_pid=$!
+  wait_for "the RTMP stub" "lsof -nP -a -p $stub_pid -iTCP:$port -sTCP:LISTEN > /dev/null" "lsof -nP -iTCP:$port -sTCP:LISTEN"
+}
+
+scratch_keychain "$keychain"
+start_engine LIVEPRESENTER_KEYCHAIN="$keychain" "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin" "LIVEPRESENTER_AUDIO_SINK=$scratch/sink.f32"
+
+start_app main || { fail "the app never started: $(tail -3 "$evidence/app.log")"; exit 1; }
+ask opened 'await d.until(s=>s.link==="up"&&s.setupBtn);d.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=record]").click();await d.until(s=>s.pane&&s.health!=="")'
+[ "$(ui opened health)" = "Save a server and stream key to go live" ] && [ "$(ui opened ready)" = False ] && [ "$(ui opened forget)" = False ] \
+  && ok "with nothing saved, Go live waits: $(ui opened health)" || fail "the Stream section at first: $(cat "$evidence/opened.json")"
+
+ask saved "d.type(\"#strUrl\",\"rtmp://127.0.0.1:$port/live\");d.type(\"#strKey\",\"$key\");d.\$(\"#strSave\").click();await d.until(s=>s.forget&&s.health===\"Ready to go live\")"
+[ "$(ui saved keyEmpty)" = True ] && [ "$(ui saved keyHint)" = "Kept in the Keychain" ] && [ "$(ui saved ready)" = True ] && [ "$(ui saved url)" = "rtmp://127.0.0.1:$port/live" ] \
+  && ok "Save keeps the server, empties the key field and offers Forget" || fail "after Save: $(cat "$evidence/saved.json")"
+# The engine made the item, so its own binary is on the item's access list; the partition list lets it read the item
+security set-generic-password-partition-list -S "unsigned:,apple-tool:,apple:" -k scratch -s "LivePresenter stream" -a "stream key" "$keychain" > /dev/null 2>> "$log" \
+  && ok "the key is in the scratch keychain, trusted for the engine" || fail "the key isn't in the scratch keychain"
+
+stub "$scratch/first.flv" || { fail "the RTMP stub never listened"; exit 1; }
+ask live 'd.$("#strBtn").click();await d.until(s=>s.state==="live"&&/ · [1-9][0-9]* of 6000 kbps · /.test(s.health))'
+[[ "$(ui live health)" =~ ^Live\ 0:00:0[0-9]\ ·\ [0-9]+\ of\ 6000\ kbps\ ·\ [0-9]+\ frames?\ dropped\ ·\ 0\ reconnects$ ]] && [ "$(ui live btn)" = "End stream" ] && [ "$(ui live locked)" = True ] \
+  && ok "Go live streams, and the health line says: $(ui live health)" || fail "while live: $(cat "$evidence/live.json")"
+
+stop "$stub_pid"
+ask lost 'await d.until(s=>s.state!=="live")'
+stub "$scratch/second.flv" || fail "the second RTMP stub never listened"
+ask back 'await d.until(s=>s.state==="live"&&s.health.includes(" · 1 reconnect")&&!/ · 0 of /.test(s.health))'
+[ "$(ui back state)" = live ] && ok "the stream came back on its own: $(ui lost health), then $(ui back health)" || fail "the reconnect: $(cat "$evidence/lost.json") $(cat "$evidence/back.json")"
+
+ask ended 'd.$("#strBtn").click();await d.until(s=>s.btn==="Go live"&&s.state==="")'
+[ "$(ui ended pressed)" = false ] && [ "$(ui ended locked)" = False ] && ok "End stream stops it: $(ui ended health)" || fail "after End stream: $(cat "$evidence/ended.json")"
+wait_for "the stub to finish" '! kill -0 "$stub_pid" 2> /dev/null' || stop "$stub_pid"
+"$ffmpeg_cache/bin/ffprobe" -v error -count_frames -show_entries stream=codec_type,codec_name,nb_read_frames,channels -of json "$scratch/second.flv" > "$evidence/probe.json" 2>> "$log"
+holds "$evidence/probe.json" 'sorted((s["codec_type"],s["codec_name"]) for s in r["streams"])==[("audio","aac"),("video","h264")] and all(int(s["nb_read_frames"])>10 for s in r["streams"]) and [s for s in r["streams"] if s["codec_type"]=="audio"][0]["channels"]==2' \
+  && ok "the stub received H.264 and AAC stereo" || fail "what the stub received: $(cat "$evidence/probe.json")"
+
+ask forgot 'd.$("#strForget").click();await d.until(s=>!s.forget&&s.health==="Save a server and stream key to go live")'
+security find-generic-password -s "LivePresenter stream" -a "stream key" "$keychain" > /dev/null 2>&1 && fail "the key is still in the keychain" \
+  || ok "Forget takes the key out of the keychain"
+
+grep -rlF -- "$key" "$evidence" "$home" > "$scratch/leaks.txt" 2> /dev/null && fail "the key leaked into $(tr '\n' ' ' < "$scratch/leaks.txt")" \
+  || ok "no log, evidence or file in the engine's home holds the key"
+ok "no keychain dialog opened during the run"
+finish

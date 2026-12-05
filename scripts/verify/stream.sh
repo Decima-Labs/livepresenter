@@ -97,7 +97,7 @@ refused() {
 stub() {
   "$ffmpeg" -nostdin -hide_banner -loglevel info -y -listen 1 -i "rtmp://127.0.0.1:$1/live/$key" -c copy -f flv "$2" >> "$scratch/stub.log" 2>&1 &
   stub_pid=$!
-  wait_for "the RTMP stub on port $1" "lsof -nP -a -p $stub_pid -iTCP:$1 -sTCP:LISTEN > /dev/null" "tail -c 300 '$scratch/stub.log'"
+  wait_for "the RTMP stub on port $1" "lsof -nP -a -p $stub_pid -iTCP:$1 -sTCP:LISTEN > /dev/null" "lsof -nP -iTCP:$1 -sTCP:LISTEN"
 }
 # probe <name> <file>: ffprobe's reading of what a stub received
 probe() {
@@ -183,7 +183,7 @@ wait_for --within 40 "the stream to reconnect" "status back && holds '$evidence/
 wait_for --within 20 "the second stub to receive 3 s" "[ \"\$(stat -f %z '$scratch/second.flv' 2> /dev/null || echo 0)\" -gt 200000 ]" "ls -l '$scratch/second.flv'"
 api DELETE /v1/stream > "$evidence/stop.json" 2>> "$log" && holds "$evidence/stop.json" 'r["streaming"] is None' \
   && ok "the stream stops" || fail "stopping the stream: $(cat "$evidence/stop.json")"
-wait_gone "$stub_pid" || stop_pid "$stub_pid"
+wait_for "the stub to finish" '! kill -0 "$stub_pid" 2> /dev/null' || stop_pid "$stub_pid"
 probe second-stub "$scratch/second.flv"
 received second-stub 30
 

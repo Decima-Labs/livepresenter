@@ -15,13 +15,22 @@ pub const KBPS_MAX: u32 = 20_000;
 pub const KBPS_DEFAULT: u32 = 6000;
 
 /// Where to stream: the server's address and the stream key it gave.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StreamDestination {
     /// The server's address without the key, such as `rtmps://a.rtmps.youtube.com/live2`.
     pub url: String,
     /// The stream key; kept in the Keychain and never sent back.
     pub key: String,
+}
+
+/// Leaves the key out, so a log of the request never holds it.
+impl std::fmt::Debug for StreamDestination {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("StreamDestination")
+            .field("url", &self.url)
+            .finish_non_exhaustive()
+    }
 }
 
 /// What to stream; anything left out takes its default.
