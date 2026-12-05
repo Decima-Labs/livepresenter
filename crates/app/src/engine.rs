@@ -434,6 +434,28 @@ pub fn screen_pattern(
 }
 
 #[tauri::command(async)]
+pub fn record(
+    engine: tauri::State<'_, Engine>,
+) -> Result<livepresenter_api::record::RecordStatus, Fault> {
+    Ok(engine.client()?.record()?)
+}
+
+#[tauri::command(async)]
+pub fn record_start(
+    engine: tauri::State<'_, Engine>,
+    start: livepresenter_api::record::RecordStart,
+) -> Result<livepresenter_api::record::RecordStatus, Fault> {
+    Ok(engine.client()?.record_start(&start)?)
+}
+
+#[tauri::command(async)]
+pub fn record_stop(
+    engine: tauri::State<'_, Engine>,
+) -> Result<livepresenter_api::record::RecordStatus, Fault> {
+    Ok(engine.client()?.record_stop()?)
+}
+
+#[tauri::command(async)]
 pub fn ndi(engine: tauri::State<'_, Engine>) -> Result<livepresenter_api::NdiStatus, Fault> {
     Ok(engine.client()?.ndi()?)
 }

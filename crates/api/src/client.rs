@@ -517,6 +517,21 @@ impl Client {
         .read_json()?)
     }
 
+    pub fn record(&self) -> Result<crate::record::RecordStatus, ClientError> {
+        self.get_json(routes::RECORD)
+    }
+
+    pub fn record_start(
+        &self,
+        start: &crate::record::RecordStart,
+    ) -> Result<crate::record::RecordStatus, ClientError> {
+        self.post_json(routes::RECORD, start)
+    }
+
+    pub fn record_stop(&self) -> Result<crate::record::RecordStatus, ClientError> {
+        self.delete_json(routes::RECORD)
+    }
+
     pub fn decklink_status(&self) -> Result<crate::DeckLinkStatus, ClientError> {
         self.get_json(routes::DECKLINK_AUDIENCE)
     }
