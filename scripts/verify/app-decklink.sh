@@ -40,7 +40,7 @@ ask send "$(pick audience output $first)$(pick audience mode Hp59)$(pick overlay
 
 ask outputs 'await d.until(s=>s.foot.includes("fill + key"));d.$(".snav [data-pane=screens]").click();await d.until(s=>s.sends.includes("fill + key"))'
 [ "$(ui outputs foot)" = "Audience · DeckLink Duo 2 (1) SDI | Words overlay · DeckLink Duo 2 (2) fill + key" ] \
-  && [ "$(ui outputs sends)" = "audience=Sends to DeckLink Duo 2 (1) SDI | stream=Sends to DeckLink Duo 2 (2) fill + key | stage=" ] \
+  && [ "$(ui outputs sends)" = "audience=Sends to DeckLink Duo 2 (1) SDI | stream=Sends to DeckLink Duo 2 (2) fill + key | stage= | stage_two=" ] \
   && [ "$(ui opened foot)" = "Audience · no DeckLink or NDI | Words overlay · no DeckLink or NDI" ] \
   && ok "the footer and the Screens cards say which DeckLink output each screen goes out on: $(ui outputs foot)" || fail "where each screen goes: before $(ui opened foot), after $(cat "$evidence/outputs.json")"
 ask back 'd.$(".snav [data-pane=decklink]").click();await d.until(s=>s.pane)'
