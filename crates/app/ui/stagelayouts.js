@@ -193,7 +193,9 @@ function renderStageLayouts() {
     } }, el("span", {}, STAGE_PARTS[placed.part]?.label ?? placed.part), el("i", { className: "grip" }));
     box.dataset.item = String(index);
     box.dataset.part = placed.part;
-    box.setAttribute("aria-selected", String(index === stl.chosen));
+    Object.assign(box, { tabIndex: 0 });
+    box.setAttribute("role", "button");
+    box.setAttribute("aria-pressed", String(index === stl.chosen));
     return box;
   }));
   renderStagePanel();
@@ -274,6 +276,15 @@ async function deleteStageLayout() {
 }
 
 // Dragging a box moves it; dragging its corner grip sizes it. Both stay on the stage screen.
+// Return or Space on a box picks it, as a click does, and keeps the focus on it once it's redrawn.
+$("#stlCanvas").addEventListener("keydown", (event) => {
+  const box = event.target.closest(".lbox");
+  if (!box || (event.key !== "Enter" && event.key !== " ")) return;
+  event.preventDefault();
+  stl.chosen = Number(box.dataset.item);
+  renderStageLayouts();
+  $(`#stlCanvas .lbox[data-item="${stl.chosen}"]`)?.focus();
+});
 $("#stlCanvas").addEventListener("pointerdown", (event) => {
   const box = event.target.closest(".lbox");
   if (!box) return;

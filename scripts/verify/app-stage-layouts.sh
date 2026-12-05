@@ -14,7 +14,7 @@
 # Paths: ^scripts/verify/png_stats\.py$
 loop=app-stage-layouts
 usage="usage: scripts/verify/app-stage-layouts.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, builds a stage layout in the Stage layouts sheet from its presets, parts and canvas, saves it, switches it on and off the stage screen from the Live column, sees a switch made from the CLI, and deletes it"
-snap='const shown=(s)=>{const e=$(s);return e&&!e.hidden?e.textContent:""};const p=$("#stageLayoutPick");return {tag,link:$("#link").dataset.state||"",open:!!($("#sheetStageLayouts")||{}).open,ids:$$("#stlList [data-layout]").map(b=>b.dataset.layout).join(","),boxes:$$("#stlCanvas .lbox").map(b=>b.dataset.part).join(","),parts:$$("#stlParts [aria-pressed=true]").map(b=>b.dataset.part).join(","),draft:typeof stl!=="undefined"&&stl.draft?JSON.stringify(stl.draft):"",save:$("#stlSave").disabled?"off":"on",err:shown("#stlErr"),pick:p?[...p.options].map(o=>o.value).filter(v=>!v.startsWith("preset:")).join(","):"missing",presets:p?[...p.options].filter(o=>o.value.startsWith("preset:")).map(o=>o.textContent).join(","):"",picked:p?p.value:"",pickOff:p?p.disabled:true}'
+snap='const shown=(s)=>{const e=$(s);return e&&!e.hidden?e.textContent:""};const p=$("#stageLayoutPick");return {tag,link:$("#link").dataset.state||"",open:!!($("#sheetStageLayouts")||{}).open,ids:$$("#stlList [data-layout]").map(b=>b.dataset.layout).join(","),boxes:$$("#stlCanvas .lbox").map(b=>b.dataset.part).join(","),parts:$$("#stlParts [aria-pressed=true]").map(b=>b.dataset.part).join(","),draft:typeof stl!=="undefined"&&stl.draft?JSON.stringify(stl.draft):"",save:$("#stlSave").disabled?"off":"on",err:shown("#stlErr"),pick:p?[...p.options].map(o=>o.value).filter(v=>!v.startsWith("preset:")).join(","):"missing",presets:p?[...p.options].filter(o=>o.value.startsWith("preset:")).map(o=>o.textContent).join(","):"",picked:p?p.value:"",pickOff:p?p.disabled:true,pressed:$$("#stlCanvas .lbox").findIndex(b=>b.getAttribute("aria-pressed")==="true"),focused:document.activeElement?.closest?.("#stlCanvas .lbox")?.dataset.item??""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
@@ -64,6 +64,12 @@ print(f"x {before['x']} -> {after['x']}, width {before['width']} -> {after['widt
 sys.exit(0 if after["x"] < before["x"] - 300 and after["y"] <= before["y"] and after["width"] < before["width"] and after["height"] == before["height"] else 1)
 PY
 clock="$(frame_of "$evidence/dragged.json" clock 2>/dev/null)"
+
+key() { printf 'd.$$("#stlCanvas .lbox")[%s].focus();document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"%s",bubbles:true,cancelable:true}));await d.hold(100);' "$1" "$2"; }
+ask enter-box "$(key 1 Enter)"
+ask space-box "$(key 0 " ")"
+[ "$(ui enter-box pressed)" = 1 ] && [ "$(ui enter-box focused)" = 1 ] && [ "$(ui space-box pressed)" = 0 ] && [ "$(ui space-box focused)" = 0 ] \
+  && ok "Return or Space on a focused box chooses it, as a click does, and the focus stays on it" || fail "choosing a box by key: $(cat "$evidence/enter-box.json" "$evidence/space-box.json" | head -c 400)"
 
 ask saved 'd.type("#stlName","Worship band");await d.until(s=>s.save==="on");d.$("#stlSave").click();await d.until(s=>s.ids==="worship-band")'
 [ "$(stored '[b["part"] for b in l["boxes"]] + [l["name"]]')" = '["current", "next", "clock", "timer", "message", "up_next", "video_left", "Worship band"]' ] && [ "$(stored 'l["boxes"][2]["frame"]')" = "$clock" ] \

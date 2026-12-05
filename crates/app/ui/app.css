@@ -433,7 +433,7 @@ body.filedrag .dropzone { border-color: var(--accent); color: var(--text); }
 .slide .txt { position: absolute; inset: 0; display: flex; flex-direction: column; white-space: pre-line; line-height: 1.25; overflow: hidden; }
 .slide .tr { margin-top: .5em; }
 .slide .credit { position: absolute; left: 1.46cqw; right: 1.46cqw; bottom: 1.46cqw; font-size: 1.5625cqw; line-height: 1.25; text-align: center; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.slide .empty { position: absolute; inset: 0; display: grid; place-items: center; font-size: 3cqw; color: var(--screen-dim); font-weight: var(--w-medium); }
+.slide .empty { position: absolute; inset: 0; display: grid; place-items: center; font-size: 3cqw; color: var(--screen-hint); font-weight: var(--w-medium); }
 /* An empty monitor says what it waits for, over the engine's picture, in words readable from the desk. */
 .livecol .slide .empty { z-index: 1; padding: 0 var(--s-6); font-size: var(--t-sm); line-height: 1.4; text-align: center; white-space: pre-line; color: var(--screen-hint); }
 .program .slide .empty { font-size: var(--t-body); }
@@ -503,7 +503,7 @@ svg[hidden] { display: none; }
 .stagepick .row { flex-wrap: nowrap; gap: var(--s-3); }
 .stlpresets { display: flex; flex-wrap: wrap; gap: var(--s-3); }
 .stlcanvas { background: var(--screen); }
-.stlcanvas .lbox[aria-selected="true"] { border-color: var(--screen-ink); }
+.stlcanvas .lbox[aria-pressed="true"] { border-color: var(--screen-ink); }
 .stlcanvas .lbox .grip { background: var(--screen-ink); }
 .stlcanvas .lbox span { font-size: var(--t-sm); }
 .props:empty { display: none; }
@@ -561,7 +561,7 @@ svg[hidden] { display: none; }
 .boxes .bx { position: absolute; box-sizing: border-box; cursor: move; outline: 1px dashed var(--screen-line); outline-offset: -1px; }
 .boxes .bx .txt { cursor: inherit; }
 .boxes .bx .txt:focus { cursor: text; user-select: text; }
-.boxes .bx[aria-selected=true] { outline: 2px solid var(--focus); z-index: 1; }
+.boxes .bx[aria-current=true] { outline: 2px solid var(--focus); z-index: 1; }
 .boxes .bx img { width: 100%; height: 100%; display: block; pointer-events: none; }
 .boxes .hd { position: absolute; width: 10px; height: 10px; box-sizing: border-box; background: var(--focus); border: 1px solid var(--screen-ink); border-radius: var(--r-xs); z-index: 2; }
 .boxes .hd[data-hd=nw] { left: 0; top: 0; cursor: nwse-resize; }
@@ -664,7 +664,7 @@ svg[hidden] { display: none; }
 .lbox { position: absolute; box-sizing: border-box; border: 1px dashed var(--screen-hint); cursor: move; display: flex; align-items: center; justify-content: center; overflow: hidden; }
 .lbox span { font-size: var(--t-xs); color: var(--screen-ink); text-shadow: 0 1px 2px var(--screen); padding: var(--s-1) var(--s-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 /* The canvas is the black screen in both looks, so the chosen box takes the screen's own ink. */
-.lbox[aria-selected="true"] { border: 2px solid var(--screen-ink); z-index: 1; }
+.lbox[aria-pressed="true"] { border: 2px solid var(--screen-ink); z-index: 1; }
 .lbox .grip { position: absolute; right: 0; bottom: 0; width: 12px; height: 12px; background: var(--screen-ink); cursor: nwse-resize; }
 .laypanel { display: flex; flex-direction: column; gap: var(--s-4); }
 .laypanel .row4 { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--s-4); }
@@ -706,7 +706,7 @@ select.input { -webkit-appearance: none; appearance: none; font: inherit; color:
 #phonePort, #midiNumber, #midiChannel { width: 9em; flex: none; }
 #lowerHow { align-items: flex-end; }
 #msgFields:empty { display: none; }
-.input::placeholder { color: var(--text-3); opacity: 1; }
+.input::placeholder, .edtext::placeholder { color: var(--text-3); opacity: 1; }
 /* A control set in a line of words keeps clear of them. */
 .kvlist .v > :is(button, .btn, .input, label, select), #ndiCredit .btn { margin-left: var(--s-5); }
 /* Labelled fields side by side in a card, with their button on the fields' bottom edge. */
