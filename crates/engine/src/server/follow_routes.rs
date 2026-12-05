@@ -21,9 +21,7 @@ use livepresenter_api::stage_layouts::SetStageLayout;
 use livepresenter_api::timers::TimerReading;
 use livepresenter_api::{Live, ProblemCode, Scope, State as LiveState, routes};
 
-use super::{
-    Access, Door, Shared, UserEvent, ask, guarded, keep_live, object_body, perform_now, problem,
-};
+use super::{Access, Door, Shared, UserEvent, ask, guarded, object_body, perform_now, problem};
 use crate::app::{Ticket, TimerOp};
 use crate::follow::{Mode, Refusal};
 use crate::tokens::Caller;
@@ -211,12 +209,25 @@ async fn mirror(shared: &Shared, want: &LiveState) {
     let Ok(have) = ask(&shared.proxy, None, UserEvent::State).await else {
         return;
     };
+    let missing = show_as(shared, &have, want).await;
+    drop(turn);
+    shared.kept.changed();
+    if shared.follow.waiting(missing.clone()) {
+        if let Some(what) = missing {
+            tracing::warn!(what, "the backup can't show all the main shows");
+        } else {
+            tracing::info!("the backup shows all the main shows");
+        }
+    }
+}
+
+/// Makes the screens, showing `have`, show `want`, with the turn held, and says the first thing
+/// that couldn't be shown.
+pub(super) async fn show_as(shared: &Shared, have: &LiveState, want: &LiveState) -> Option<String> {
     let mut missing = None;
-    for (what, command) in steps(&have, want) {
-        let response = perform_now(shared, Command::Live(command.clone()), None).await;
-        if response.status().is_success() {
-            keep_live(shared, &command);
-        } else if missing.is_none() {
+    for (what, command) in steps(have, want) {
+        let response = perform_now(shared, Command::Live(command), None).await;
+        if !response.status().is_success() && missing.is_none() {
             missing = Some(format!("{what}: {}", detail(response).await));
         }
     }
@@ -243,14 +254,7 @@ async fn mirror(shared: &Shared, want: &LiveState) {
             missing = Some("timer: see the engine log".into());
         }
     }
-    drop(turn);
-    if shared.follow.waiting(missing.clone()) {
-        if let Some(what) = missing {
-            tracing::warn!(what, "the backup can't show all the main shows");
-        } else {
-            tracing::info!("the backup shows all the main shows");
-        }
-    }
+    missing
 }
 
 /// The commands that make what this Mac shows match what the main shows.

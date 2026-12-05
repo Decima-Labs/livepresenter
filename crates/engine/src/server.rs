@@ -61,6 +61,7 @@ mod display_routes;
 mod follow_routes;
 mod identify_routes;
 mod input_routes;
+mod kept;
 mod layout_routes;
 mod macro_routes;
 mod media_routes;
@@ -191,8 +192,8 @@ struct Shared {
     ticking: Arc<Mutex<Option<message_routes::Ticking>>>,
     /// How many times a lower third has gone up or come down.
     lower_thirds: Arc<AtomicU64>,
-    /// Where what was last put live is kept, for a crashed engine to put back.
-    live_file: Arc<std::path::Path>,
+    /// What is on the screens, kept for a crashed engine to put back.
+    kept: Arc<kept::Keeper>,
 }
 
 pub fn spawn(
@@ -268,10 +269,11 @@ pub fn spawn(
         staging: Arc::default(),
         ticking: Arc::default(),
         lower_thirds: Arc::default(),
-        live_file: config
-            .engine_file
-            .with_file_name(livepresenter_api::home::LIVE_FILE)
-            .into(),
+        kept: Arc::new(kept::Keeper::new(
+            config
+                .engine_file
+                .with_file_name(livepresenter_api::home::LIVE_FILE),
+        )),
     };
     let staging = Arc::clone(&shared.staging);
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
@@ -338,7 +340,7 @@ async fn serve(
         return;
     }
     tracing::info!(port, "API listening on 127.0.0.1");
-    put_back_live(&shared).await;
+    kept::put_back(&shared).await;
 
     let media = Arc::clone(&shared.media);
     let passes = tokio::spawn(sync_routes::every_pass(shared.clone()));
@@ -348,6 +350,7 @@ async fn serve(
     let zeros = tokio::spawn(at_zero::every_tick(shared.clone()));
     let announcing = tokio::spawn(announce::every_slide(shared.clone()));
     let following = tokio::spawn(follow_routes::every_beat(shared.clone()));
+    let keeping = tokio::spawn(kept::every_change(shared.clone()));
     remote_routes::open_kept(&shared).await;
     network_routes::open_kept(&shared).await;
     settings_routes::send_stream_theme(&shared);
@@ -366,6 +369,7 @@ async fn serve(
     zeros.abort();
     announcing.abort();
     following.abort();
+    keeping.abort();
     if let Err(error) = served {
         tracing::error!(%error, "the API server stopped");
     }
@@ -1584,47 +1588,6 @@ fn unarmed_agent(shared: &Shared, caller: &Caller, scope: Scope) -> Option<Respo
     None
 }
 
-/// Puts back what was live when the engine last stopped without meaning to, as after a crash, so
-/// the audience sees the slide they saw rather than a blank screen. A video comes back on its first
-/// frame, waiting to be played.
-async fn put_back_live(shared: &Shared) {
-    let kept = match std::fs::read(&shared.live_file) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
-        Err(error) => {
-            tracing::warn!(%error, "couldn't read what was live before the engine stopped");
-            return;
-        }
-    };
-    let Ok(command) = serde_json::from_slice::<Command>(&kept) else {
-        tracing::warn!("what was live before the engine stopped isn't a command; it stays clear");
-        return;
-    };
-    let turn = Arc::clone(&shared.live).lock_owned().await;
-    let response = perform(shared, command, Some(turn)).await;
-    if response.status().is_success() {
-        tracing::info!("put back what was live before the engine stopped");
-    } else {
-        tracing::warn!(status = %response.status(), "couldn't put back what was live before the engine stopped");
-    }
-}
-
-/// Keeps what a command put live, or forgets it once the screens are cleared.
-fn keep_live(shared: &Shared, command: &LiveCmd) {
-    let kept = match command {
-        LiveCmd::ShowText(_) | LiveCmd::ShowCue(_) => {
-            serde_json::to_vec(&Command::Live(command.clone()))
-                .map_err(anyhow::Error::from)
-                .and_then(|bytes| crate::home::write_private(&shared.live_file, &bytes))
-        }
-        LiveCmd::Clear(_) => crate::home::remove_if_present(&shared.live_file),
-        _ => Ok(()),
-    };
-    if let Err(error) = kept {
-        tracing::warn!(error = format!("{error:#}"), "couldn't keep what is live");
-    }
-}
-
 #[derive(Debug, Clone, Copy)]
 enum Step {
     Next,
@@ -1898,7 +1861,7 @@ async fn perform(shared: &Shared, command: Command, turn: Option<OwnedMutexGuard
     }
     let response = perform_now(shared, command, turn).await;
     if response.status().is_success() {
-        keep_live(shared, &given);
+        shared.kept.changed();
     }
     response
 }

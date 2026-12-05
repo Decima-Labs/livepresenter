@@ -1837,11 +1837,12 @@ function renderLink() {
   const states = {
     looking: ["off", "Starting", "Starting the screens"],
     up: ["", "Connected", "Screens running"],
-    down: ["off", "Screens stopped", "Screens stopped. Quit LivePresenter and open it again"],
+    down: ["off", "Screens stopped", app.restarts ? "Screens stopped. Starting them again" : "Screens stopped. Quit LivePresenter and open it again"],
     refused: ["fail", "Not allowed", "This window isn't allowed to run the screens"],
     badToken: ["fail", "Key isn't valid", "The access key LivePresenter started with isn't valid"],
-    lost: ["fail", "Not answering", "Screens not answering. Quit LivePresenter and open it again"],
+    lost: ["fail", "Not answering", app.restarts ? "Screens not answering" : "Screens not answering. Quit LivePresenter and open it again"],
   };
+  $("#restartEngine").hidden = !app.restarts || (app.link !== "down" && app.link !== "lost");
   const [dot, chip, foot] = states[app.link];
   $("#linkDot").className = `dot ${dot}`;
   $("#footDot").className = `dot ${dot}`;
@@ -3151,20 +3152,20 @@ $("#edSvc").addEventListener("change", () => {
   renderEditor();
 });
 
-// Saves run one at a time, and typing during a save queues one more with the latest words.
-function saveEdit(delay = 0) {
+// Each change is saved at once, so words typed just before the app or the screens stop are kept.
+// Saves run one at a time, and typing during a save queues one more with the latest words. One the
+// engine never got goes again once the screens answer (see poll).
+function saveEdit() {
   const e = app.edit;
-  clearTimeout(e.timer);
   e.saved = "Saving";
   $("#edSaved").textContent = e.saved;
-  e.timer = setTimeout(async () => {
-    if (e.saving) { e.again = true; return; }
-    e.again = false;
-    const sung = editSung();
-    e.saving = invoke("song_replace", { song: editedSong() })
-      .then(() => { savedLive(e, sung); return "Saved"; }, (fault) => faultText(fault))
-      .then((said) => { e.saving = null; if (e.again) saveEdit(); else e.saved = said; if (app.edit === e) $("#edSaved").textContent = e.saved; });
-  }, delay);
+  if (e.saving) { e.again = true; return; }
+  e.again = false;
+  e.unsent = false;
+  const sung = editSung();
+  e.saving = invoke("song_replace", { song: editedSong() })
+    .then(() => { savedLive(e, sung); return "Saved"; }, (fault) => { e.unsent = fault?.kind !== "refused"; return faultText(fault); })
+    .then((said) => { e.saving = null; if (e.again) saveEdit(); else e.saved = said; if (app.edit === e) $("#edSaved").textContent = e.saved; });
 }
 
 // Where each slide the engine shows for the song comes from, in sung order, as "section,slide", for
@@ -3320,7 +3321,7 @@ function wordsView(e, here, theme, cur) {
     const row = $$("#elist .erow")[cur];
     row.querySelector(".t").textContent = text;
     row.querySelector(".slide").replaceWith(slide(text, theme));
-    saveEdit(400);
+    saveEdit();
   });
   return face;
 }
@@ -3644,7 +3645,7 @@ function textTyped() {
   });
   e.at = [0, 0];
   renderEditor();
-  saveEdit(400);
+  saveEdit();
 }
 
 function closeEditor() {
@@ -5378,6 +5379,13 @@ async function poll() {
     app.link = "up";
     if (!app.followBusy) app.follow = follow;
     took(state);
+    // Opened mid-service, as after a crash, the app opens on the playlist item that is live.
+    if (!app.metLive) {
+      app.metLive = true;
+      const live = liveCue();
+      if (live?.from && app.pick.kind === "words") pickCue(live.cue, live.from);
+    }
+    if (app.edit?.unsent && !app.edit.saving) saveEdit();
   } catch (fault) {
     if (epoch !== app.epoch) return;
     app.link = linkFrom(fault);
@@ -7583,7 +7591,7 @@ $("#edTr").addEventListener("input", () => {
   if (!section) return;
   if (e.typing !== `tr:${e.at}`) remember(e, `tr:${e.at}`);
   section.translation = $("#edTr").value;
-  saveEdit(400);
+  saveEdit();
 });
 // A slide's label, such as "Bridge ×2", is the operator's alone: it shows on the slide in Run.
 $("#edLabel").addEventListener("input", () => {
@@ -7596,7 +7604,7 @@ $("#edLabel").addEventListener("input", () => {
   const row = $("#elist .erow[aria-current=true] > span");
   row?.querySelector(".lbl")?.remove();
   if (section.labels[i]) row?.querySelector(".t").before(el("span", { className: "lbl" }, section.labels[i]));
-  saveEdit(400);
+  saveEdit();
 });
 // A disabled slide stays in the song, dimmed in Run, and Next and Back step over it.
 $("#edOff").addEventListener("change", () => {
@@ -7607,7 +7615,7 @@ $("#edOff").addEventListener("change", () => {
   remember(e);
   (section.offs ??= [])[i] = $("#edOff").checked || null;
   renderEditor();
-  saveEdit(0);
+  saveEdit();
 });
 $("#addSlide").addEventListener("click", () => addSlide(false));
 $("#edUndo").addEventListener("click", () => undoEdit(true));
@@ -7878,6 +7886,18 @@ $("#advSel").addEventListener("change", setAdvance);
 app.props = storedNames(localStorage.getItem("props") ?? JSON.stringify([localStorage.getItem("prop")]));
 $("#propCorner").value = localStorage.getItem("propCorner") ?? "";
 loadLiveFrom();
+invoke("engine_restarts").then((restarts) => { app.restarts = restarts; renderLink(); }, () => {});
+$("#restartEngine").addEventListener("click", async () => {
+  $("#restartEngine").disabled = true;
+  put($("#footText"), "Restarting the screens");
+  try {
+    await invoke("engine_restart");
+  } catch (fault) {
+    toast(faultText(fault));
+  } finally {
+    $("#restartEngine").disabled = false;
+  }
+});
 for (const button of document.querySelectorAll("#thumbSeg [data-thumbs]")) button.addEventListener("click", () => setThumbs(button.dataset.thumbs));
 $("#thumbRange").addEventListener("input", () => setThumbs($("#thumbRange").value));
 setThumbs(localStorage.getItem("thumbs"));

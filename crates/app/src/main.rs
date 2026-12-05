@@ -19,6 +19,8 @@ macro_rules! handler {
         tauri::generate_handler![
             $($extra,)*
             engine::live,
+            engine::engine_restarts,
+            engine::engine_restart,
             lock::lock_state,
             lock::lock_set,
             lock::lock_open,
