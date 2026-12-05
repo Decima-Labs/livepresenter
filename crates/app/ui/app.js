@@ -4855,6 +4855,7 @@ function neighbour(delta) {
 async function step(delta) {
   const was = liveCue();
   if (!was || $(delta > 0 ? "#nextBtn" : "#backBtn").disabled) return;
+  $("#moves").open = false;
   const at = delta > 0 && app.record ? await trackTime() : null;
   if (await send({ area: "live", type: delta > 0 ? "next" : "back" })) return;
   const live = liveCue();
