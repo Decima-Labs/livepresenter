@@ -44,6 +44,8 @@ macro_rules! handler {
             engine::decklink_overlay,
             engine::app_version,
             engine::remotes,
+            engine::network_on,
+            engine::network_off,
             engine::phone_on,
             engine::phone_off,
             engine::phone_status,

@@ -439,12 +439,14 @@
         <p class="lead">Let Bitfocus Companion, a Stream Deck or a script run the screens. Each one gets its own key, and you can take a key back at any time.</p>
         <div class="empty-state" id="remoteEmpty" hidden><b id="remoteEmptyHead"></b><span id="remoteEmptyWhy"></span></div>
         <div class="kvlist boxed" id="remoteFacts" hidden>
-          <div><span class="k grow">Address</span><code id="remoteAddress"></code><button class="btn sm" type="button" data-copy="remoteAddress">Copy</button></div>
-          <div><span class="grow"><span class="k">Reaches</span><br><span class="v">Keys work on this Mac only, so run Companion here. For a volunteer's phone, use the phone remote below.</span></span></div>
+          <div><label class="grow" for="netOn"><span class="k">Let Companion and remotes connect</span><br><span class="v" id="netNote"></span></label><input type="checkbox" role="switch" class="switch" id="netOn"></div>
+          <div id="netHostRow"><span class="k grow">Host</span><code id="netHost"></code><button class="btn sm" type="button" data-copy="netHost">Copy</button></div>
+          <div id="netPortRow"><span class="k grow">Port</span><code id="netPort"></code><button class="btn sm" type="button" data-copy="netPort">Copy</button></div>
+          <div><span class="k grow">Address on this Mac</span><code id="remoteAddress"></code><button class="btn sm" type="button" data-copy="remoteAddress">Copy</button></div>
         </div>
         <div class="kvlist boxed" id="remoteNew" hidden>
-          <div><span class="k grow" id="remoteNewName"></span><code class="code-big" id="remoteKey"></code><button class="btn sm" type="button" data-copy="remoteKey">Copy</button></div>
-          <div><span class="v grow">In Companion, add a ProPresenter connection. Set the host to this Mac's address, or <code>127.0.0.1</code> when Companion runs here, the port to <code>1026</code>, and the controller password to this key. Its buttons then run Next, Back, the clears, a playlist item, the looks, the timers and the stage message. Once, on this Mac, open the network with <code>livepresenter network on</code>. The key isn't shown again.</span><button class="btn sm" type="button" id="remoteKeyDone">I've saved it</button></div>
+          <div><span class="k grow" id="remoteNewName"></span><code class="code-key" id="remoteKey"></code><button class="btn sm" type="button" data-copy="remoteKey">Copy</button></div>
+          <div><span class="v grow">In Companion, add a ProPresenter connection with the host and port above, and this key as its controller password. Its buttons then run Next, Back, the clears, a playlist item, the looks, the timers and the stage message. The key isn't shown again.</span><button class="btn sm" type="button" id="remoteKeyDone">I've saved it</button></div>
         </div>
         <div class="kvlist boxed" id="remoteList"></div>
         <form class="kvlist boxed" id="remoteForm">
