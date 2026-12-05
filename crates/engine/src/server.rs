@@ -73,6 +73,7 @@ mod midi_routes;
 mod network_routes;
 mod osc;
 mod pattern_routes;
+mod planning_center_fill;
 mod planning_center_live;
 mod planning_center_routes;
 mod planning_center_sync;

@@ -2,7 +2,7 @@ use anyhow::{Context, Result};
 use clap::Subcommand;
 use livepresenter_api::client::Client;
 use livepresenter_api::planning_center::{
-    PlanningCenterConnect, PlanningCenterImport, PlanningCenterLive,
+    PlanningCenterConnect, PlanningCenterFill, PlanningCenterImport, PlanningCenterLive,
 };
 
 #[derive(Debug, Subcommand)]
@@ -27,6 +27,17 @@ pub enum PlanningCenterAction {
         /// The plan's id, as plans lists it
         #[arg(long)]
         plan: String,
+    },
+    /// Fill a pulled playlist's placeholders from the library in one step; without --apply it only says what would fill each
+    Fill {
+        /// The playlist's id, such as planning-center-9001
+        playlist: String,
+        /// Fill them, rather than only saying what would
+        #[arg(long)]
+        apply: bool,
+        /// Make a song from the plan's lyrics for each song the library hasn't got
+        #[arg(long)]
+        lyrics: bool,
     },
     /// List the playlists kept in step with their plans, with when each was last read and what last changed
     Links,
@@ -55,6 +66,18 @@ pub fn run(action: PlanningCenterAction, client: &Client) -> Result<String> {
         PlanningCenterAction::Plans => serde_json::to_string(&client.planning_center_plans()?)?,
         PlanningCenterAction::Import { service_type, plan } => serde_json::to_string(
             &client.planning_center_import(&PlanningCenterImport { service_type, plan })?,
+        )?,
+        PlanningCenterAction::Fill {
+            playlist,
+            apply,
+            lyrics,
+        } => serde_json::to_string(
+            &client.planning_center_fill(&PlanningCenterFill {
+                playlist: livepresenter_api::library::PlaylistId::try_from(playlist)
+                    .context("that isn't a playlist id")?,
+                apply,
+                lyrics,
+            })?,
         )?,
         PlanningCenterAction::Links => serde_json::to_string(&client.planning_center_links()?)?,
         PlanningCenterAction::Live { state } => {

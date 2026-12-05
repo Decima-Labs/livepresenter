@@ -115,6 +115,62 @@ pub struct PlanningCenterImported {
     pub placeholders: Vec<Label>,
 }
 
+/// Fills a playlist's placeholders from the library in one step, matching each as the plan it
+/// was pulled from has it: a song by CCLI number, then by title; anything else by name.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanningCenterFill {
+    pub playlist: PlaylistId,
+    /// Fill them; left out, only say what would fill each.
+    #[serde(default)]
+    pub apply: bool,
+    /// Make a song from the plan's lyrics for each song the library hasn't got.
+    #[serde(default)]
+    pub lyrics: bool,
+}
+
+/// How a placeholder found what fills it.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PlanningCenterFillBy {
+    /// The song's CCLI number, as the plan has it.
+    Ccli,
+    /// The song's title, ignoring case and punctuation.
+    Title,
+    /// The name of a video, picture, sound, presentation or timer in the library.
+    Name,
+    /// The Bible passage its title names, such as John 3:16-17.
+    Passage,
+    /// A new song made from the lyrics the plan has for it.
+    Lyrics,
+}
+
+/// One placeholder, and what fills it or would.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanningCenterFilling {
+    /// Where it stands in the playlist, counting from 0.
+    pub at: u32,
+    pub title: Label,
+    /// How it found what fills it; left out, nothing in the library does and the operator chooses.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub by: Option<PlanningCenterFillBy>,
+    /// The name of what fills it, such as a video's or a song's.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub with: Option<Label>,
+    /// True once it's filled.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub filled: bool,
+}
+
+/// A playlist's placeholders, and what fills each.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanningCenterFilled {
+    pub playlist: Playlist,
+    pub placeholders: Vec<PlanningCenterFilling>,
+}
+
 /// A playlist pulled from a plan, which the engine keeps in step with the plan: it reads the plan
 /// again every 30 seconds while Planning Center is connected.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -242,6 +298,7 @@ pub(crate) fn add_paths(
             "responses": ok("The playlist, and how each item matched", generator.subschema_for::<PlanningCenterImported>().to_value()),
         }}),
     );
+    add_fill_path(paths, generator, problems);
     let links = generator.subschema_for::<PlanningCenterLinks>().to_value();
     paths.insert(
         routes::PLANNING_CENTER_LINKS.into(),
@@ -261,6 +318,27 @@ pub(crate) fn add_paths(
             "x-scope": "library:write",
             "x-cli": "planning-center sync",
             "responses": ok("The linked playlists", links),
+        }}),
+    );
+}
+
+fn add_fill_path(
+    paths: &mut Map<String, Value>,
+    generator: &mut SchemaGenerator,
+    problems: &Value,
+) {
+    paths.insert(
+        routes::PLANNING_CENTER_FILL.into(),
+        json!({ "post": {
+            "operationId": "planning_center_fill",
+            "summary": "Fill a pulled playlist's placeholders from the library in one step: a song by the plan's CCLI number, then by title, or from the plan's lyrics when asked; a Bible reading by its passage; anything else by the name of a video, picture, sound, presentation or timer. Without apply it only says what would fill each",
+            "x-scope": "library:write",
+            "x-cli": "planning-center fill",
+            "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<PlanningCenterFill>().to_value() } } },
+            "responses": {
+                "200": { "description": "The playlist, and what fills each placeholder", "content": { "application/json": { "schema": generator.subschema_for::<PlanningCenterFilled>().to_value() } } },
+                "default": problems,
+            },
         }}),
     );
 }

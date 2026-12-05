@@ -97,12 +97,14 @@ pub struct LinkedPlan {
 }
 
 /// One item of a plan, in its order.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub enum Item {
     Song {
         title: String,
         ccli: Option<u32>,
         arrangement: Option<PlanArrangement>,
+        /// The words the plan's arrangement has, with a heading over each section.
+        lyrics: Option<String>,
     },
     /// A header, which divides the plan into parts such as Pre-service and Worship.
     Header {
@@ -122,6 +124,7 @@ impl Item {
                 title,
                 ccli,
                 arrangement,
+                ..
             } => Seen {
                 kind: "song".into(),
                 title: tidy(title),
@@ -150,7 +153,7 @@ impl Item {
 }
 
 /// The arrangement a plan sings a song in: its name and its sections' names, as "Verse 1".
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct PlanArrangement {
     pub name: String,
     pub sequence: Vec<String>,
@@ -792,6 +795,7 @@ struct IncludedAttributes {
     ccli_number: Option<u64>,
     name: Option<String>,
     sequence: Option<Vec<String>>,
+    lyrics: Option<String>,
 }
 
 impl Items {
@@ -810,14 +814,17 @@ impl Items {
             Some("song") => {
                 let links = item.relationships.as_ref();
                 let song = self.included(links.and_then(|r| r.song.as_ref()), "Song");
-                let arrangement = self
-                    .included(links.and_then(|r| r.arrangement.as_ref()), "Arrangement")
-                    .and_then(|a| {
-                        Some(PlanArrangement {
-                            name: a.name.clone()?,
-                            sequence: a.sequence.clone()?,
-                        })
-                    });
+                let arranged =
+                    self.included(links.and_then(|r| r.arrangement.as_ref()), "Arrangement");
+                let lyrics = arranged
+                    .and_then(|a| a.lyrics.clone())
+                    .filter(|words| !words.trim().is_empty());
+                let arrangement = arranged.and_then(|a| {
+                    Some(PlanArrangement {
+                        name: a.name.clone()?,
+                        sequence: a.sequence.clone()?,
+                    })
+                });
                 Item::Song {
                     title: song
                         .and_then(|s| s.title.clone())
@@ -827,6 +834,7 @@ impl Items {
                         .and_then(|s| s.ccli_number)
                         .and_then(|n| u32::try_from(n).ok()),
                     arrangement,
+                    lyrics,
                 }
             }
             _ => Item::Other { title },
