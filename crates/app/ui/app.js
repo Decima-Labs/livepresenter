@@ -5920,20 +5920,24 @@ function renderSound() {
     select.disabled = !!sound.fault;
     const channels = sound.outputs?.find((o) => o.device === chosen?.device)?.channels ?? 2;
     pair.hidden = !!sound.fault || channels < 4;
+    // Sound outputs are read again every ten seconds, so the lists are drawn only when they change.
+    const drawn = JSON.stringify([sound.fault ? faultText(sound.fault) : sound.outputs, chosen, unset, pair.hidden]);
+    if (select.dataset.drawn === drawn) return;
+    select.dataset.drawn = drawn;
     if (!pair.hidden) {
       pair.replaceChildren(...Array.from({ length: Math.floor(channels / 2) }, (_, i) => el("option", { value: String(2 * i + 1) }, `Channels ${2 * i + 1} and ${2 * i + 2}`)));
       pair.value = String(chosen.pair);
     }
     if (sound.fault) {
       select.replaceChildren();
-      state.textContent = faultText(sound.fault);
+      put(state, faultText(sound.fault));
       return;
     }
     const options = [el("option", { value: "" }, unset), ...sound.outputs.map((o) => el("option", { value: o.device }, o.name))];
     if (chosen && !chosen.connected) options.push(el("option", { value: chosen.device }, `${chosen.name} (not connected)`));
     select.replaceChildren(...options);
     select.value = chosen?.device ?? "";
-    state.textContent = chosen && !chosen.connected ? "Not connected. Nothing plays until it's plugged back in or you choose another output." : "";
+    put(state, chosen && !chosen.connected ? "Not connected. Nothing plays until it's plugged back in or you choose another output." : "");
   };
   fill($("#soundOutput"), $("#soundPair"), $("#soundState"), sound.chosen, mac ? `The Mac's default (${mac.name})` : "The Mac's default");
   fill($("#videoSoundOutput"), $("#videoSoundPair"), $("#videoSoundState"), sound.video, "Same as the sound output");
