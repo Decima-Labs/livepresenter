@@ -228,7 +228,14 @@ fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {
             config.height = height;
         }
     }
-    let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?.build()?;
+    let builder = tauri::WebviewWindowBuilder::from_config(app.handle(), &config)?;
+    #[cfg(debug_assertions)]
+    let builder = if drive::driven() {
+        builder.initialization_script(drive::CATCH_ERRORS)
+    } else {
+        builder
+    };
+    let window = builder.build()?;
     window.set_title(&title)?;
     if !headless {
         window.show()?;

@@ -147,9 +147,18 @@ start_app() {
   env "${as_mac_user[@]}" ${vars[@]+"${vars[@]}"} LIVEPRESENTER_APP_DRIVE="$fifo" LIVEPRESENTER_APP_DRIVE_OUT="$report" RUST_BACKTRACE=1 "$app" ${args[@]+"${args[@]}"} >> "$evidence/app.log" 2>&1 &
   app_pid=$!
   exec 3<>"$fifo"
-  printf '%s window.__drive.report({tag:"ready-%s"});\n' "$prelude" "$name" >&3
+  # Ready once the page has loaded and app.js has run, so a UI that died loading isn't driven.
+  printf '%s (async()=>{const end=Date.now()+30000;while(document.readyState!=="complete"&&Date.now()<end)await window.__drive.hold(50);window.__drive.report({tag:"ready-%s",booted:typeof app==="object"})})();\n' "$prelude" "$name" >&3
   wait_for --within 60 "the app to start" '! kill -0 "$app_pid" 2>/dev/null || grep -q "\"tag\":\"ready-$name\"" "$report"'
-  grep -q "\"tag\":\"ready-$name\"" "$report"
+  grep -q "\"tag\":\"ready-$name\"" "$report" || return 1
+  page_errors && return 1
+  grep -q "\"tag\":\"ready-$name\",\"booted\":true" "$report" || { fail "the app's page loaded but app.js never ran"; return 1; }
+}
+
+# page_errors: notes each error the page threw that nothing caught, and fails if there was one.
+page_errors() {
+  grep -q '"tag":"page-error"' "$report" || return 1
+  fail "the app's page threw: $(grep '"tag":"page-error"' "$report" | head -3 | tr '\n' ' ')"
 }
 
 
@@ -160,6 +169,7 @@ finish() {
     && ok "the app never put a window on screen" || fail "the app has a window on screen: $(cat "$evidence/windows.json")"
   kill -0 "$app_pid" 2>/dev/null && ok "the app is still running" || fail "the app exited: $(tail -3 "$evidence/app.log")"
   grep -qiE "panicked|error" "$evidence/app.log" && fail "the app logged an error: $(grep -m1 -iE 'panicked|error' "$evidence/app.log")" || ok "the app logged no errors"
+  page_errors || ok "the app's page threw no error"
   if [ "$failures" -eq 0 ]; then note "$loop: passed; evidence in ${evidence#"$root"/}"; exit 0; fi
   note "$loop: $failures step(s) failed; evidence in ${evidence#"$root"/}"
   exit 1
