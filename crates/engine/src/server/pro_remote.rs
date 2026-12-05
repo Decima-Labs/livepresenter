@@ -5,16 +5,21 @@
 //! API runs for it, under that key; a message this engine has no command for is left unanswered,
 //! as ProPresenter leaves one it doesn't know.
 
+use std::collections::BTreeMap;
+use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Mutex, PoisonError};
 use std::time::Duration;
 
 use axum::Router;
 use axum::extract::ws::{
     Message, WebSocket, WebSocketUpgrade, rejection::WebSocketUpgradeRejection,
 };
-use axum::extract::{Extension, State};
+use axum::extract::{ConnectInfo, Extension, State};
+use axum::http::request::Parts;
 use axum::response::Response;
 use axum::routing::get;
+use livepresenter_api::auth::TokenKind;
 use livepresenter_api::{Command, ProblemCode, Scope};
 use serde_json::{Value, json};
 
@@ -25,30 +30,67 @@ pub(super) const PATH: &str = "/remote";
 /// ProPresenter's remote messages are a few hundred bytes; a stage message is the longest.
 const MESSAGE_MAX_BYTES: usize = 16 * 1024;
 const SIGN_IN_WITHIN: Duration = Duration::from_secs(10);
+/// How often an open connection checks that its key and its door still stand, so taking either
+/// back ends it even while Companion sends nothing.
+const RECHECK_EVERY: Duration = Duration::from_secs(1);
 /// A booth runs one Companion, or two; more is a program holding connections open.
 const BRIDGES_MAX: usize = 8;
 /// What Companion's module reads to know it reached ProPresenter 7.
 const MAJOR_VERSION: u8 = 7;
 
-static OPEN: AtomicUsize = AtomicUsize::new(0);
+/// Connections that have signed in, which the cap counts.
+static SIGNED_IN: AtomicUsize = AtomicUsize::new(0);
+/// Connections not yet signed in, by the address they came from, so a computer without a key
+/// can't hold every place and lock Companion out.
+static SIGNING_IN: Mutex<BTreeMap<Option<IpAddr>, usize>> = Mutex::new(BTreeMap::new());
+/// Companion opens one connection and signs in at once; a second covers a reconnect.
+const SIGNING_IN_PER_PEER: usize = 2;
 
-/// One of the open connections, counted until it is dropped, whether or not the WebSocket opened.
-struct Held;
+/// A signed-in connection, counted until it is dropped.
+struct SignedIn;
 
-impl Held {
+impl SignedIn {
     fn take() -> Option<Self> {
-        if OPEN.fetch_add(1, Ordering::SeqCst) < BRIDGES_MAX {
+        if SIGNED_IN.fetch_add(1, Ordering::SeqCst) < BRIDGES_MAX {
             Some(Self)
         } else {
-            OPEN.fetch_sub(1, Ordering::SeqCst);
+            SIGNED_IN.fetch_sub(1, Ordering::SeqCst);
             None
         }
     }
 }
 
-impl Drop for Held {
+impl Drop for SignedIn {
     fn drop(&mut self) {
-        OPEN.fetch_sub(1, Ordering::SeqCst);
+        SIGNED_IN.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
+/// A connection still signing in from one address, counted until it is dropped, whether or not
+/// the WebSocket opened.
+struct SigningIn(Option<IpAddr>);
+
+impl SigningIn {
+    fn take(peer: Option<IpAddr>) -> Option<Self> {
+        let mut signing_in = SIGNING_IN.lock().unwrap_or_else(PoisonError::into_inner);
+        let count = signing_in.entry(peer).or_default();
+        if *count >= SIGNING_IN_PER_PEER {
+            return None;
+        }
+        *count += 1;
+        Some(Self(peer))
+    }
+}
+
+impl Drop for SigningIn {
+    fn drop(&mut self) {
+        let mut signing_in = SIGNING_IN.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some(count) = signing_in.get_mut(&self.0) {
+            *count -= 1;
+            if *count == 0 {
+                signing_in.remove(&self.0);
+            }
+        }
     }
 }
 
@@ -73,6 +115,7 @@ pub(super) fn routes() -> Router<Shared> {
 async fn upgrade(
     State(shared): State<Shared>,
     Extension(door): Extension<Door>,
+    parts: Parts,
     upgrade: Result<WebSocketUpgrade, WebSocketUpgradeRejection>,
 ) -> Response {
     let Ok(upgrade) = upgrade else {
@@ -81,36 +124,46 @@ async fn upgrade(
             "this address takes Companion's ProPresenter connection, over a WebSocket",
         );
     };
-    let Some(held) = Held::take() else {
+    let peer = parts
+        .extensions
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(address)| address.ip());
+    let Some(signing_in) = SigningIn::take(peer) else {
         return problem(
             ProblemCode::ProPresenterBusy,
-            "too many ProPresenter connections are open; close one in Companion",
+            "this computer already has ProPresenter connections waiting to sign in",
         );
     };
     upgrade
         .max_message_size(MESSAGE_MAX_BYTES)
         .max_frame_size(MESSAGE_MAX_BYTES)
-        .on_upgrade(move |socket| async move {
-            bridge(&shared, door, socket).await;
-            drop(held);
-        })
+        .on_upgrade(move |socket| bridge(shared, door, socket, signing_in))
 }
 
-async fn bridge(shared: &Shared, door: Door, mut socket: WebSocket) {
-    let Ok(Some(caller)) = tokio::time::timeout(SIGN_IN_WITHIN, sign_in(shared, &mut socket)).await
-    else {
+async fn bridge(shared: Shared, door: Door, mut socket: WebSocket, signing_in: SigningIn) {
+    let signed_in = tokio::time::timeout(SIGN_IN_WITHIN, sign_in(&shared, door, &mut socket)).await;
+    drop(signing_in);
+    let Ok(Some((caller, _signed_in))) = signed_in else {
         let _ = socket.send(Message::Close(None)).await;
         return;
     };
+    let shared = &shared;
     tracing::info!(
         token = caller.id,
         ?door,
         "Companion's ProPresenter connection signed in"
     );
-    while let Some(Ok(message)) = socket.recv().await {
-        if network_routes::closed(shared, door).await.is_some() {
+    loop {
+        let heard = tokio::time::timeout(RECHECK_EVERY, socket.recv()).await;
+        if network_routes::closed(shared, door).await.is_some() || !shared.tokens.holds(&caller.id)
+        {
             break;
         }
+        let message = match heard {
+            Err(_) => continue,
+            Ok(Some(Ok(message))) => message,
+            Ok(_) => break,
+        };
         let Message::Text(text) = message else {
             continue;
         };
@@ -122,6 +175,9 @@ async fn bridge(shared: &Shared, door: Door, mut socket: WebSocket) {
             .and_then(Value::as_str)
             .unwrap_or_default();
         let outcome = match action {
+            "looksRequest" if !caller.grant.allows(Scope::LiveView) => {
+                Err("the key can't watch the screens, so it isn't told the look".into())
+            }
             "looksRequest" => match looks(shared).await {
                 Some(answer) => socket
                     .send(Message::Text(answer.to_string().into()))
@@ -151,14 +207,24 @@ async fn bridge(shared: &Shared, door: Door, mut socket: WebSocket) {
 
 /// The first message must sign in, with a key of a device's own that runs the screens; a wrong
 /// one is told so and the connection closed, as ProPresenter does.
-async fn sign_in(shared: &Shared, socket: &mut WebSocket) -> Option<Caller> {
-    let Some(Ok(Message::Text(text))) = socket.recv().await else {
-        return None;
+async fn sign_in(
+    shared: &Shared,
+    door: Door,
+    socket: &mut WebSocket,
+) -> Option<(Caller, SignedIn)> {
+    let text = loop {
+        match socket.recv().await {
+            Some(Ok(Message::Text(text))) => break text,
+            Some(Ok(Message::Ping(_) | Message::Pong(_))) => {}
+            _ => return None,
+        }
     };
     let request = serde_json::from_str::<Value>(text.as_str()).unwrap_or_default();
     let refused =
         |error: &str| json!({ "action": "authenticate", "authenticated": 0, "error": error });
-    let answer = if request.get("action").and_then(Value::as_str) == Some("authenticate") {
+    let answer = if network_routes::closed(shared, door).await.is_some() {
+        Err(refused("the network is closed to remotes"))
+    } else if request.get("action").and_then(Value::as_str) == Some("authenticate") {
         let password = request
             .get("password")
             .and_then(Value::as_str)
@@ -169,18 +235,26 @@ async fn sign_in(shared: &Shared, socket: &mut WebSocket) -> Option<Caller> {
             .filter(|caller| caller.id != LOCAL_ID)
         {
             None => Err(refused("the password isn't a LivePresenter key")),
+            Some(caller) if caller.grant.kind() != TokenKind::Device => Err(refused(
+                "the password must be a remote's key, made in Setup › Remote & Companion",
+            )),
             Some(caller) if !caller.grant.allows(Scope::LiveControl) => Err(refused(
                 "this key only watches; make one that runs the screens",
             )),
-            Some(caller) => Ok(caller),
+            Some(caller) => match SignedIn::take() {
+                Some(signed_in) => Ok((caller, signed_in)),
+                None => Err(refused(
+                    "too many ProPresenter connections are open; close one in Companion",
+                )),
+            },
         }
     } else {
         Err(refused("sign in first"))
     };
     let (reply, caller) = match answer {
-        Ok(caller) => (
+        Ok(signed_in) => (
             json!({ "action": "authenticate", "authenticated": 1, "error": "", "controller": 1, "majorVersion": MAJOR_VERSION, "minorVersion": 0 }),
-            Some(caller),
+            Some(signed_in),
         ),
         Err(reply) => {
             if refusal_logged() {

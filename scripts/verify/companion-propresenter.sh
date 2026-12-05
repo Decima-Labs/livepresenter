@@ -8,7 +8,11 @@
 # `playlist:item`, one out of range changes nothing, the looks list names the four looks and which is up, a look
 # button sets both screens, clock buttons start, stop and reset the first timer, the stage message is shown and hidden,
 # Clear Text, Clear Messages and Clear All take off what they name; an oversized message closes the connection and
-# the engine runs on; a revoked key and a closed network are refused; and this Mac's own port takes the same sign-in
+# the engine runs on; a person's key is refused, a key that can't watch isn't told the look, and a key taken back
+# or a network closed while a connection sits open ends it, and a connection opened before the close can't sign in
+# after it; a keepalive ping before the sign-in is answered; a computer opening connections without a key
+# holds at most two places, so Companion still signs in; a revoked key and a closed network are refused; and this
+# Mac's own port takes the same sign-in
 # Paths: ^crates/engine/
 # Paths: ^crates/api/src/problem\.rs$
 # Paths: ^scripts/verify/propresenter_client\.py$
@@ -99,11 +103,20 @@ for song in harbour-lights still-waters; do "$cli" song add "$scratch/$song.json
 "$cli" playlist add sunday '{"kind":"song","song":"still-waters"}' > /dev/null 2>> "$log" < /dev/null
 "$cli" timer add walk-in "Walk-in" --countdown 5:00 > /dev/null 2>> "$log" < /dev/null
 "$cli" message add car-lights "Car lights" "A grey van has its lights on" > /dev/null 2>> "$log" < /dev/null
-"$cli" tokens new "Companion on the booth Mac" --kind device --scope live:control > "$scratch/deck.json" 2>> "$log" < /dev/null
+"$cli" tokens new "Companion on the booth Mac" --kind device --scope live:view --scope live:control > "$scratch/deck.json" 2>> "$log" < /dev/null
 deck="$(jq_ 'v["token"]' < "$scratch/deck.json")"
 deck_id="$(jq_ 'v["info"]["id"]' < "$scratch/deck.json")"
 "$cli" tokens new "Lobby screen" --kind device --scope live:view > "$scratch/lobby.json" 2>> "$log" < /dev/null
 lobby="$(jq_ 'v["token"]' < "$scratch/lobby.json")"
+"$cli" tokens new "Worship leader" --kind human --scope live:view --scope live:control > "$scratch/person.json" 2>> "$log" < /dev/null
+person="$(jq_ 'v["token"]' < "$scratch/person.json")"
+"$cli" tokens new "Script" --kind device --scope live:control > "$scratch/blind.json" 2>> "$log" < /dev/null
+blind="$(jq_ 'v["token"]' < "$scratch/blind.json")"
+"$cli" tokens new "Second deck" --kind device --scope live:view --scope live:control > "$scratch/spare.json" 2>> "$log" < /dev/null
+spare="$(jq_ 'v["token"]' < "$scratch/spare.json")"
+spare_id="$(jq_ 'v["info"]["id"]' < "$scratch/spare.json")"
+"$cli" tokens new "Booth laptop" --kind device --scope live:view --scope live:control > "$scratch/third.json" 2>> "$log" < /dev/null
+third="$(jq_ 'v["token"]' < "$scratch/third.json")"
 [ -n "$deck" ] && [ -n "$lobby" ] && ok "the network is on at port $port with a key that runs the screens and one that only watches" \
   || fail "setting up: $(tail -c 300 "$log")"
 "$cli" live cue '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log" < /dev/null
@@ -194,6 +207,39 @@ pro oversized "$port" "$(auth "$deck")" "$big" "$next"
 said oversized closed && [ "$(stage_note)" = None ] && [ "$(live_where)" = "harbour-lights 0 None" ] && kill -0 "$engine_pid" \
   && ok "a 40 KB message closes the connection, runs nothing after it, and the engine runs on" || fail "oversized: $(head -c 300 "$evidence/oversized.out"); live $(live_where)"
 
+expect_refused person "$person" "a remote's key" "a person's key, though it runs the screens, isn't a remote's and can't sign in"
+pro blind "$port" "$(auth "$blind")" '{"action":"looksRequest"}'
+said blind '"authenticated":1' && ! said blind lookID && ok "a key that runs the screens but can't watch them isn't told the look" || fail "looks for a key that can't watch: $(head -c 300 "$evidence/blind.out")"
+
+lan_ip="$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null)"
+python3 -I "$root/scripts/verify/propresenter_client.py" "$port" --host "${lan_ip:-127.0.0.1}" --stay "$(auth "$spare")" > "$evidence/kept-open.out" 2>&1 &
+kept=$!
+wait_for --within 10 "the second deck to sign in" 'said kept-open "\"authenticated\":1"'
+"$cli" tokens revoke "$spare_id" > /dev/null 2>> "$log" < /dev/null
+wait_for --within 5 "the revoked deck's connection to end" '! kill -0 "$kept" 2> /dev/null' || stop_pid "$kept"
+said kept-open closed && ok "a key taken back while its connection sits open ends that connection within seconds" \
+  || fail "a revoked key's open connection stayed open: $(head -c 300 "$evidence/kept-open.out")"
+
+pro ping "$port" --ping "$(auth "$deck")"
+said ping '"authenticated":1' && ok "a keepalive ping before the sign-in is answered and the sign-in still works" || fail "a ping before signing in: $(head -c 300 "$evidence/ping.out")"
+
+if [ -n "$lan_ip" ]; then
+  squatters=()
+  for i in 1 2 3 4 5 6 7 8; do
+    python3 -I "$root/scripts/verify/propresenter_client.py" "$port" --host "$lan_ip" --idle > "$evidence/squat-$i.out" 2>&1 &
+    squatters+=("$!")
+  done
+  wait_for --within 10 "each connection without a key to open or be refused" 'for i in 1 2 3 4 5 6 7 8; do grep -qE "^(open|refused)" "$evidence/squat-$i.out" || exit 1; done'
+  pro squatted "$port" "$(auth "$deck")"
+  held="$(cat "$evidence"/squat-*.out | grep -c '^open')"
+  for pid in "${squatters[@]}"; do stop_pid "$pid"; done
+  said squatted '"authenticated":1' && [ "$held" -le 2 ] \
+    && ok "a computer at $lan_ip holding connections without a key keeps only $held waiting, and Companion still signs in" \
+    || fail "connections without a key held $held places: $(head -c 300 "$evidence/squatted.out")"
+else
+  note "skip this Mac has no network address on en0 or en1, so no second computer to hold connections from"
+fi
+
 pro local "$local_port" "$(auth "$deck")" "$next"
 said local '"authenticated":1' && [ "$(live_where)" = "harbour-lights 1 None" ] \
   && ok "this Mac's own port takes the same sign-in, for Companion on this Mac" || fail "local: $(head -c 300 "$evidence/local.out")"
@@ -201,7 +247,22 @@ said local '"authenticated":1' && [ "$(live_where)" = "harbour-lights 1 None" ] 
 "$cli" tokens revoke "$deck_id" > /dev/null 2>> "$log" < /dev/null
 "$cli" live cue '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log" < /dev/null
 expect_refused revoked "$deck" "isn't a LivePresenter key" "a key taken back in Setup can't sign in any more"
+setup_into late mktemp -u "$scratch/late.XXXXXX"
+python3 -I "$root/scripts/verify/propresenter_client.py" "$port" --after "$late" "$(auth "$third")" "$next" > "$evidence/late.out" 2>&1 &
+slow=$!
+wait_for --within 10 "a slow Companion to open its connection" 'said late open'
+python3 -I "$root/scripts/verify/propresenter_client.py" "$port" --stay "$(auth "$third")" > "$evidence/at-close.out" 2>&1 &
+open_at_close=$!
+wait_for --within 10 "Companion to sign in before the network closes" 'said at-close "\"authenticated\":1"'
 "$cli" network off > /dev/null 2>> "$log" < /dev/null
+wait_for --within 5 "the open connection to end with the network" '! kill -0 "$open_at_close" 2> /dev/null' || stop_pid "$open_at_close"
+said at-close closed && ok "closing the network ends the connections that came in through it" \
+  || fail "a connection outlived the network: $(head -c 300 "$evidence/at-close.out")"
+before="$(live_where)"
+setup touch "$late"
+wait_for --within 10 "the slow Companion to finish" '! kill -0 "$slow" 2> /dev/null' || stop_pid "$slow"
+! said late '"authenticated":1' && [ "$(live_where)" = "$before" ] && ok "a connection opened before the network closed can't sign in after it" \
+  || fail "signing in through a closed network: $(head -c 300 "$evidence/late.out"); live $(live_where)"
 pro closed "$port" "$(auth "$lobby")"
 ! said closed '"authenticated"' && ok "with the network closed, nothing answers on its port" || fail "network off: $(head -c 300 "$evidence/closed.out")"
 

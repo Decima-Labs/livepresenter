@@ -5,7 +5,13 @@ every message has been acted on by the time it quits. It prints each message the
 per line, and `closed` once the engine closes. A refused handshake prints `refused <status>` and the
 body, and exits 3.
 
-  propresenter_client.py <port> [--origin <url>] <message>...
+  propresenter_client.py <port> [--host <ip>] [--origin <url>] [--ping] [--idle] [--stay] [--after <file>] <message>...
+
+--host connects to that address of this Mac instead of 127.0.0.1, as a computer on the network does;
+--ping sends a WebSocket ping before the messages, as a keepalive can; --idle sends nothing, prints `open`
+once the WebSocket opens and waits for the engine to close it, as a computer without a key can;
+--stay sends the messages and then waits for the engine to close, as a connection left open does; --after
+prints `open` once the WebSocket opens and waits for <file> to exist before sending, as a slow sign-in does.
 """
 
 import base64
@@ -13,18 +19,34 @@ import os
 import socket
 import struct
 import sys
+import time
 
 args = sys.argv[1:]
 port = int(args.pop(0))
+host = "127.0.0.1"
 origin = None
-if args[:1] == ["--origin"]:
-    origin = args[1]
-    args = args[2:]
+ping = idle = False
+stay = False
+after = None
+while args[:1] in (["--host"], ["--origin"], ["--ping"], ["--idle"], ["--stay"], ["--after"]):
+    flag = args.pop(0)
+    if flag == "--host":
+        host = args.pop(0)
+    elif flag == "--origin":
+        origin = args.pop(0)
+    elif flag == "--ping":
+        ping = True
+    elif flag == "--stay":
+        stay = True
+    elif flag == "--after":
+        after = args.pop(0)
+    else:
+        idle = True
 
-sock = socket.create_connection(("127.0.0.1", port), timeout=10)
+sock = socket.create_connection((host, port), timeout=None if stay or after else 15 if idle else 10)
 key = base64.b64encode(os.urandom(16)).decode()
 head = (
-    f"GET /remote HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
+    f"GET /remote HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
     f"Sec-WebSocket-Key: {key}\r\nSec-WebSocket-Version: 13\r\n"
 )
 if origin:
@@ -89,9 +111,26 @@ def frames():
         yield first & 0x0F, take(size)
 
 
+if idle:
+    print("open", flush=True)
+    try:
+        for opcode, _ in frames():
+            if opcode == 0x8:
+                break
+    except (EOFError, OSError):
+        pass
+    print("closed")
+    sys.exit(0)
+if after:
+    print("open", flush=True)
+    while not os.path.exists(after):
+        time.sleep(0.05)
+if ping:
+    send(0x9, b"still there")
 for message in args:
     send(0x1, message.encode())
-send(0x8, b"")
+if not stay:
+    send(0x8, b"")
 try:
     for opcode, payload in frames():
         if opcode == 0x1:
