@@ -6,8 +6,10 @@
 Beside `# Proves:`, a loop names the paths it drives: `# Paths:` then regexes. A file that only some of the loops
 matching it need is claimed with `# Owns:` instead, by each loop that needs it. A changed path runs every loop that
 owns it, or, when none does, every loop whose `# Paths:` match it. A loop also runs when its own script changes, and
-when a helper in scripts/verify/ that it reads changes. SHARED paths run every loop and UNTESTED paths none. The
-selector itself, a path nothing matches, a symlink or submodule, and a name with a line break run every loop.
+when a helper in scripts/verify/ that it reads changes. It runs too when it holds word for word on-screen text a
+change takes out, or the text on a line beside one the change adds or takes out, so a loop that reads a message or a
+list runs when that changes. SHARED paths run every loop and UNTESTED paths none. The selector itself, a path nothing
+matches, a symlink or submodule, and a name with a line break run every loop.
 Each changed path takes the loops of the headers at the base and at the commit, so a header narrowed beside a change
 still runs what it named before. `pre-pr.sh --all` diffs from the empty tree, so it runs every loop too. Everything
 is read from the commits, never the working tree."""
@@ -34,6 +36,10 @@ GONE = "scripts/verify/map.tsv"
 HEADER = re.compile(r"^# (Paths|Owns):(.*)$")
 LINKS = {"120000", "160000"}
 EVERY = None
+# On-screen text: quoted strings, template text up to a `${`, and the words between HTML tags, at least two words long.
+# Each is matched on its own, since in markup `"><span class="` reads as a quoted string around the words.
+TEXT = tuple(re.compile(p) for p in (r'"((?:[^"\\\n]|\\.){12,})"', r"'((?:[^'\\\n]|\\.){12,})'", r"`([^`$\n]{12,})",
+                                     r">([^<>\n]{12,})<"))
 # A file only some loops drive would change what the other loops prove if it reached every route.
 WHOLE_ROUTER = re.compile(r"\w+\s*:\s*(axum::)?Router\s*<|\.(fallback|fallback_service)\s*\(")
 
@@ -125,6 +131,40 @@ def changes(base: str, sha: str) -> list[tuple[str, str, str]]:
     return found
 
 
+def words(line: str) -> set[str]:
+    return {text for pattern in TEXT for text in pattern.findall(line) if " " in text.strip()}
+
+
+def changed_text(base: str, sha: str, path: str) -> set[str]:
+    """The on-screen text a change takes out of a file, and the text on the lines beside each line of text it adds or
+    takes out, as an item added to a list changes what a loop that reads the whole list sees."""
+    try:
+        now = git("show", f"{sha}:{path}").decode(errors="replace")
+    except subprocess.CalledProcessError:
+        now = ""
+    lines = git("diff", "-U1", "--no-renames", base, sha, "--", path).decode(errors="replace").splitlines()
+    found: set[str] = set()
+    for at, line in enumerate(lines):
+        if line.startswith(("---", "+++")) or not line.startswith(("-", "+")) or not words(line[1:]):
+            continue
+        if line.startswith("-"):
+            found |= {text for text in words(line[1:]) if text not in now}
+        for beside in (lines[at - 1] if at else "", lines[at + 1] if at + 1 < len(lines) else ""):
+            if beside.startswith(" "):
+                found |= words(beside[1:])
+    return found
+
+
+def expecting(sha: str, texts: set[str]) -> set[str]:
+    """The loops at sha that still hold any of the texts word for word."""
+    found: set[str] = set()
+    for text in sorted(texts):
+        hits = subprocess.run(["git", "grep", "-l", "-F", "-e", text, sha, "--", f"{VERIFY}*.sh"],
+                              capture_output=True).stdout.decode()
+        found |= {line.split(":", 1)[1][len(VERIFY):] for line in hits.splitlines()} - {PLANTER}
+    return found
+
+
 def select(base: str, sha: str) -> list[str]:
     loops, problems = at(sha)
     if problems:
@@ -153,6 +193,12 @@ def select(base: str, sha: str) -> list[str]:
                 why = "no loop's header names it"
             for found in named:
                 picked |= found
+            if not path.startswith(VERIFY):
+                reads = expecting(sha, changed_text(base, sha, path))
+                if reads - picked:
+                    print(f"loops: {' '.join(sorted(reads - picked))}, because they read text {path} changes",
+                          file=sys.stderr)
+                picked |= reads
         if why:
             print(f"loops: every loop, because {path} changed and {why}", file=sys.stderr)
             return sorted(loops)
