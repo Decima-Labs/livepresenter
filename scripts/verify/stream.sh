@@ -7,7 +7,8 @@
 # Streaming the stream screen with the room's sound, a local RTMP stub that takes only that key receives H.264 and
 # AAC stereo that ffprobe reads; the status says live with bitrate, dropped frames and reconnects; the stream reconnects
 # when the stub comes back; the audience screen records meanwhile; an RTMPS server without TLS is named; bad starts,
-# stops and bitrates are refused; no command line but the stub's holds the key.
+# stops and bitrates are refused; a server answering with an object nested 250,000 deep is named and the engine
+# stays up; no command line but the stub's holds the key.
 # Owns: ^crates/engine/src/stream\.rs$
 # Owns: ^crates/engine/src/rtmp\.rs$
 # Owns: ^crates/engine/src/server/stream_routes\.rs$
@@ -195,6 +196,30 @@ api POST /v1/stream '{}' > /dev/null 2>> "$log"
 wait_for --within 20 "an RTMPS server that doesn't speak TLS to be named" "status tls && holds '$evidence/status-tls.json' '\"secure connection\" in (r[\"problem\"] or \"\") and r[\"streaming\"][\"state\"]!=\"live\"'" "cat '$evidence/status-tls.json'" \
   && ok "an RTMPS server that doesn't speak TLS is named: $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["problem"])' "$evidence/status-tls.json")" \
   || fail "the RTMPS failure was never named"
+setup_to /dev/null api DELETE /v1/stream
+stop_pid "$stub_pid"
+
+# A hostile server answers connect with an object nested 250,000 deep, inside the 1 MiB message limit
+hostile_port="$(free_port)"
+python3 -I -c 'import socket,struct,sys
+s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(("127.0.0.1",int(sys.argv[1]))); s.listen(4)
+body=b"\x02\x00\x07_result\x00"+struct.pack(">d",1.0)+b"\x03"+b"\x00\x01a\x03"*250000
+def msg(kind,payload): return bytes([3])+b"\x00\x00\x00"+len(payload).to_bytes(3,"big")+bytes([kind])+b"\x00\x00\x00\x00"+payload
+while True:
+    c,_=s.accept(); c.settimeout(15)
+    try:
+        c.recv(1537,socket.MSG_WAITALL); c.sendall(b"\x03"+bytes(3072)); c.recv(1536,socket.MSG_WAITALL)
+        c.sendall(msg(1,struct.pack(">I",1<<20))+msg(20,body)); c.recv(65536)
+    except OSError: pass
+    c.close()' "$hostile_port" >> "$log" 2>&1 &
+stub_pid=$!
+wait_for "the hostile server" "lsof -nP -a -p $stub_pid -iTCP:$hostile_port -sTCP:LISTEN > /dev/null"
+"$cli" stream set "rtmp://127.0.0.1:$hostile_port/live" < "$scratch/key" > /dev/null 2>> "$log"
+security set-generic-password-partition-list -S "unsigned:,apple-tool:,apple:" -k scratch -s "LivePresenter stream" -a "stream key" "$keychain" > /dev/null 2>> "$log"
+api POST /v1/stream '{}' > /dev/null 2>> "$log"
+wait_for --within 30 "the hostile server to be named" "status hostile && holds '$evidence/status-hostile.json' 'r[\"problem\"] and r[\"streaming\"][\"state\"]!=\"live\"'" "cat '$evidence/status-hostile.json'" \
+  && kill -0 "$engine_pid" 2> /dev/null && ok "a server that nests its answer 250,000 deep is named, and the engine stays up: $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["problem"])' "$evidence/status-hostile.json")" \
+  || fail "the engine didn't survive a deeply nested answer: $(tail -c 300 "$evidence/engine.log")"
 setup_to /dev/null api DELETE /v1/stream
 stop_pid "$stub_pid"
 

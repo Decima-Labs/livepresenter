@@ -25,6 +25,8 @@ const AUDIO: u8 = 8;
 const VIDEO: u8 = 9;
 const DATA: u8 = 18;
 const COMMAND: u8 = 20;
+/// The deepest the server's answers may nest objects; real ones nest one or two.
+const DEPTH_MAX: u8 = 16;
 
 /// Where to publish: a server's address and the stream key.
 #[derive(Clone)]
@@ -648,6 +650,11 @@ fn put_name(out: &mut Vec<u8>, text: &str) {
 }
 
 fn take(bytes: &mut &[u8]) -> Option<Amf> {
+    take_within(bytes, DEPTH_MAX)
+}
+
+/// One value nested no more than `depth` objects deep, so a hostile server can't exhaust the stack.
+fn take_within(bytes: &mut &[u8], depth: u8) -> Option<Amf> {
     let (&kind, rest) = bytes.split_first()?;
     *bytes = rest;
     Some(match kind {
@@ -655,6 +662,7 @@ fn take(bytes: &mut &[u8]) -> Option<Amf> {
         1 => Amf::Num(f64::from(take_n::<1>(bytes)?[0])),
         2 => Amf::Str(take_name(bytes)?),
         3 | 8 => {
+            let inner = depth.checked_sub(1)?;
             if kind == 8 {
                 take_n::<4>(bytes)?;
             }
@@ -665,7 +673,7 @@ fn take(bytes: &mut &[u8]) -> Option<Amf> {
                     *bytes = bytes.get(1..).unwrap_or_default();
                     break Amf::Obj(pairs);
                 }
-                pairs.push((name, take(bytes)?));
+                pairs.push((name, take_within(bytes, inner)?));
             }
         }
         5 | 6 => Amf::Null,
