@@ -5340,6 +5340,7 @@ async function poll() {
   app.pollsSinceLibrary += 1;
   if (app.link === "up" && app.mode === "setup" && app.pane === "screens") loadDisplays();
   renderLink();
+  renderLost();
   renderLive();
   renderFollow();
   followLive();
@@ -5811,6 +5812,7 @@ async function loadDisplays() {
     app.displays = { fault };
   }
   renderSetup();
+  renderLost();
 }
 
 async function displayChoose(screen, placement) {
@@ -5820,6 +5822,7 @@ async function displayChoose(screen, placement) {
     app.displays = { ...app.displays, fault };
   }
   renderSetup();
+  renderLost();
 }
 
 // Where a screen goes: a chosen display that is unplugged stays listed, and the screen goes nowhere until it's back,
@@ -5857,6 +5860,7 @@ async function loadSound() {
     app.sound = { fault };
   }
   renderSound();
+  renderLost();
 }
 
 // A chosen output that is unplugged stays in the list, so the operator sees what is set and why nothing plays.
@@ -5900,6 +5904,31 @@ async function soundChoose(event) {
     $("#soundErr").hidden = false;
   }
   renderSound();
+  renderLost();
+}
+
+// A projector or sound output chosen for the service that is unplugged, named in the status bar in every mode,
+// so the operator in Run learns the room went dark or silent without opening Setup.
+function lostOutputs() {
+  if (app.link !== "up") return [];
+  const screens = (app.displays?.screens ?? [])
+    .filter((s) => s.chosen.to === "display" && !s.chosen.connected)
+    .map((s) => ({ name: s.chosen.name, what: `the ${s.screen} screen shows nowhere`, pane: "screens" }));
+  const sound = [[app.sound?.chosen, "nothing plays"], [app.sound?.video, "video sound doesn't play"]]
+    .filter(([chosen]) => chosen && !chosen.connected)
+    .map(([chosen, what]) => ({ name: chosen.name, what, pane: "sound" }));
+  return [...screens, ...sound];
+}
+
+function renderLost() {
+  const lost = lostOutputs();
+  const button = $("#lostOut");
+  button.hidden = !lost.length;
+  if (!lost.length) return;
+  const lines = lost.map((l) => `${l.name} unplugged: ${l.what}`);
+  put(button.querySelector("[data-text]"), lines.length === 1 ? lines[0] : `${lines[0]} (and ${lines.length - 1} more)`);
+  button.title = [...lines, `Opens Setup › ${lost[0].pane === "sound" ? "Sound" : "Screens & outputs"}`].join("\n");
+  button.dataset.pane = lost[0].pane;
 }
 
 // The words overlay card is the engine's stream screen; NDI sends it whole and as words alone.
@@ -7819,6 +7848,11 @@ $("#videoSoundPair").addEventListener("change", soundChoose);
 setInterval(() => { if (app.mode === "setup" && app.pane === "decklink") loadDecklink(false); }, 2000);
 $("#dlForm").addEventListener("submit", dlSave);
 setInterval(loadOutputs, 3000);
+// Displays are cheap to read; sound outputs run FFmpeg and System Information, so they're read only while one is chosen.
+loadSound();
+setInterval(() => { if (app.link === "up") loadDisplays(); }, 2000);
+setInterval(() => { if (app.link === "up" && (!app.sound || app.sound.fault || app.sound.chosen || app.sound.video)) loadSound(); }, 10000);
+$("#lostOut").addEventListener("click", (event) => { setMode("setup"); showPane(event.currentTarget.dataset.pane); });
 $$("#dlForm select").forEach((select) => select.addEventListener("change", () => dlRow(select.closest("[data-feed]").dataset.feed)));
 
 // The update chip offers a newer LivePresenter; one press installs it once nothing is live, then reopens the app.
