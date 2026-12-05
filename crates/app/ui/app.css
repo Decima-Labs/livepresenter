@@ -366,6 +366,9 @@ body.filedrag .dropzone { border-color: var(--accent); color: var(--text); }
 .audiobar .ctl { grid-column: 1 / -1; display: flex; flex-wrap: wrap; gap: var(--gap); }
 #audioAdd { flex-basis: 100%; }
 .audiobar .ctl .btn { flex: 1; }
+#audioShuffle .lamp { width: 7px; height: 7px; border-radius: 50%; background: var(--line-2); flex: none; transition: background .2s; }
+#audioShuffle[aria-pressed=true] { border-color: var(--warn); background: var(--warn-soft); }
+#audioShuffle[aria-pressed=true] .lamp { background: var(--warn); }
 .item.track { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--s-6); min-height: 40px; }
 .track .m { font-family: var(--mono); font-variant-numeric: tabular-nums; }
 .track.is-playing .t { color: var(--live); }

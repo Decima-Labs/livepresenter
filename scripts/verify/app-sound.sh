@@ -9,7 +9,7 @@
 # Audio shelf lists the sound items with their lengths and the Media shelf doesn't, that clicking a track there picks
 # it without playing and opens it in the header, whose Add to playlist then adds it, that Add to playlist adds the picked track to a playlist, that double-clicking a track plays the
 # shelf through from it, round to the top, with its name, place and a time-left countdown, that Pause holds it with
-# the countdown still and Play plays on into the next track, that Fade out ends it, that the Live column shows the
+# the countdown still and Play plays on into the next track, that Fade out ends it, that with Shuffle on a double-clicked track plays first and the rest of the bin follows in a random order, that the Live column shows the
 # track playing or paused with the same time left and a progress bar and drops it when it ends, that Play plays the
 # picked track when nothing is playing, that a picked video's
 # slider starts at 100% and sets the video's volume, and that the Live column shows the video playing with its time left, and that Next
@@ -20,7 +20,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-sound
 usage="usage: scripts/verify/app-sound.sh [--bin <dir>]: starts the engine with a sound item and a video and the operator app headless against it, then plays the sound, turns it down and fades it out from the app while reading the Sound meter, plays, pauses and fades the Audio shelf while reading the Live column, and sets the video's volume"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const t=(s)=>($(s)||{}).textContent||"";return {tag,walkMeta:($$("#shelf .item").find(b=>b.querySelector(".t")?.textContent==="walk-in")?.querySelector(".m")||{}).textContent||"",nextUp:t("#nextUp"),nextOff:!!($("#nextBtn")||{}).disabled,cue:t("#cueTitle"),addTo:v("#addToBtn"),picked:t("#shelf .track[aria-current=true] .t"),plsheet:!!($("#sheetPlaylist")||{}).open,plh:t("#plH"),link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),meta:t("#cueMeta"),sound:v("#soundCue"),vol:v("#volRow"),volume:($("#volume")||{}).value,out:t("#volOut"),now:t("#soundNow"),meter:t("#meterDb"),empty:v("#cueEmpty"),head:t("#cueEmptyHead"),all:v("#soundAll")?t("#soundAll"):"",err:(v("#cueErr")?t("#cueErr"):"")+(v("#volErr")?t("#volErr"):""),tracks:$$("#shelf .track").map(b=>b.querySelector(".t").textContent+"|"+b.querySelector(".m").textContent),bar:t("#audioNow"),left:t("#audioLeft"),pp:t("#audioPlay"),on:t("#shelf .track.is-playing .t"),np:$$("#nowPlaying .np").map(r=>r.dataset.kind+"|"+r.querySelector(".n").textContent),npleft:t("#nowPlaying .np .left"),npw:(($("#nowPlaying .np .prog i")||{}).style||{}).width||"",toast:$("#toast").classList.contains("on")?t("#toastText"):"",clearAll:!$("#clearAll").disabled}'
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const t=(s)=>($(s)||{}).textContent||"";return {tag,walkMeta:($$("#shelf .item").find(b=>b.querySelector(".t")?.textContent==="walk-in")?.querySelector(".m")||{}).textContent||"",nextUp:t("#nextUp"),nextOff:!!($("#nextBtn")||{}).disabled,cue:t("#cueTitle"),addTo:v("#addToBtn"),picked:t("#shelf .track[aria-current=true] .t"),plsheet:!!($("#sheetPlaylist")||{}).open,plh:t("#plH"),link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),meta:t("#cueMeta"),sound:v("#soundCue"),vol:v("#volRow"),volume:($("#volume")||{}).value,out:t("#volOut"),now:t("#soundNow"),meter:t("#meterDb"),empty:v("#cueEmpty"),head:t("#cueEmptyHead"),all:v("#soundAll")?t("#soundAll"):"",err:(v("#cueErr")?t("#cueErr"):"")+(v("#volErr")?t("#volErr"):""),tracks:$$("#shelf .track").map(b=>b.querySelector(".t").textContent+"|"+b.querySelector(".m").textContent),bar:t("#audioNow"),left:t("#audioLeft"),pp:t("#audioPlay"),on:t("#shelf .track.is-playing .t"),np:$$("#nowPlaying .np").map(r=>r.dataset.kind+"|"+r.querySelector(".n").textContent),npleft:t("#nowPlaying .np .left"),npw:(($("#nowPlaying .np .prog i")||{}).style||{}).width||"",toast:$("#toast").classList.contains("on")?t("#toastText"):"",clearAll:!$("#clearAll").disabled,shuffle:($("#audioShuffle")||{getAttribute:()=>""}).getAttribute("aria-pressed")||"",inOrder:window.inOrder||""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -97,7 +97,7 @@ started="$(secs "$(ui binplay left)")"; counted="$(secs "$(ui counted left)")"
 width="$(ui counted npw)"
 [ "$(ui counted np)" = '["audio|hymn"]' ] && [ "$(ui counted npleft)" = "$(ui counted left)" ] && [ -n "$width" ] && [ "$width" != 0% ] \
   && ok "the Live column shows hymn playing, $(ui counted npleft) left and its bar at $width" || fail "the Live column's audio: $(cat "$evidence/counted.json")"
-ask paused 'd.$("#audioPlay").click();await d.until(s=>s.pp==="Play"&&s.bar==="hymn \u00b7 1 of 2 \u00b7 Paused")'
+ask paused 'd.$("#audioPlay").click();await d.until(s=>s.pp==="Play"&&s.bar==="hymn \u00b7 1 of 2 \u00b7 Paused");for(let p=-1;p!==app.audio.playing.position_ms;){p=app.audio.playing.position_ms;await d.hold(600);}'
 held_at="$(held)"
 ask held 'await d.hold(2000);await d.until(s=>s.pp==="Play")'
 [ "${held_at%% *}" = True ] && [ "$(held)" = "$held_at" ] && [ "$(ui held left)" = "$(ui paused left)" ] \
@@ -134,5 +134,16 @@ ask landed 'await d.until(s=>s.nextUp.startsWith("Next: walk-in")&&!s.nextOff);d
 ask onward 'd.$("#nextBtn").click();await d.until(s=>s.nextUp==="Last slide of this item")'
 [ "$(shown)" = cross ] && [ "$(playing)" = walk-in ] \
   && ok "the following Next goes on to the next picture as the sound plays on" || fail "Next past the sound: engine shows $(shown) and plays $(playing), app $(cat "$evidence/onward.json")"
+
+for tone in 3:330 4:550 5:770 6:880; do
+  setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=${tone#*:}:sample_rate=48000:duration=6" -ac 2 -c:a aac -b:a 192k "$files/tone-${tone%%:*}.m4a"
+  setup "$cli" media import "$files/tone-${tone%%:*}.m4a" --id "tone-${tone%%:*}"
+done
+ask shuffled 'd.$("#shelves [data-shelf=audio]").click();await d.until(s=>s.tracks.length===6&&s.shuffle==="false");d.$("#audioShuffle").click();await d.until(s=>s.shuffle==="true");const o=audioOrder(),at=o.indexOf("hymn");window.inOrder=[...o.slice(at),...o.slice(0,at)].join(",");for(let i=0;i<8;i++){d.$$("#shelf .track").find(b=>b.querySelector(".t").textContent==="hymn").dispatchEvent(new MouseEvent("dblclick",{bubbles:true}));await d.hold(800);await d.until(s=>s.bar==="hymn \u00b7 1 of 6");if(app.audio.media.join(",")!==window.inOrder)break;}'
+order="$(queued)"
+[ "$(ui shuffled shuffle)" = true ] && [ "${order%%,*}" = hymn ] && [ "$order" != "$(ui shuffled inOrder)" ] \
+  && [ "$(tr , '\n' <<< "$order" | sort | tr '\n' ,)" = "$(ui shuffled inOrder | tr , '\n' | sort | tr '\n' ,)" ] \
+  && ok "with Shuffle on, a double-clicked track plays first and the rest of the bin follows in a random order" || fail "shuffle: engine plays $order, the bin from hymn is $(ui shuffled inOrder), app $(cat "$evidence/shuffled.json")"
+"$cli" audio stop --fade-ms 0 > /dev/null 2>> "$log"
 
 finish

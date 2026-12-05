@@ -18,7 +18,7 @@ const SHELF_EMPTY = {
   songs: ["No songs yet", "Bring them over from ProPresenter: choose Import below, then Bring over from ProPresenter, and pick your ProPresenter folder."],
   bibles: ["No Bibles yet", "Import a translation in Setup, under Bibles."],
   media: ["No media yet", "Bring in pictures, videos or a PowerPoint with Import below."],
-  audio: ["No audio yet", "Bring in walk-in music or sound effects with Import sound below."],
+  audio: ["No audio yet", "Bring in walk-in music or sound effects with Import audio below."],
 };
 const NO_AUDIO = { playing: null, media: [], crossfade_ms: 0, repeat: false, fading_out: false, paused: false };
 const BOOKS = ("Gen:Genesis Exod:Exodus Lev:Leviticus Num:Numbers Deut:Deuteronomy Josh:Joshua Judg:Judges Ruth 1Sam:1_Samuel 2Sam:2_Samuel "
@@ -60,6 +60,7 @@ const app = {
   // The playlist folders the operator has folded shut, kept between launches.
   folded: new Set(),
   plShut: new Set(),
+  shuffle: false,
   newBins: new Set(),
   namingBin: false,
   renaming: null,
@@ -1185,7 +1186,7 @@ function audioOrder() {
 function playFrom(id) {
   const order = audioOrder();
   const at = Math.max(0, order.indexOf(id));
-  soundCommand("audio_play", { play: { media: [...order.slice(at), ...order.slice(0, at)], repeat: true } });
+  soundCommand("audio_play", { play: { media: [...order.slice(at), ...order.slice(0, at)], repeat: true, shuffle: app.shuffle } });
 }
 
 function playSound(media) {
@@ -1228,6 +1229,12 @@ function audioBar() {
   const play = el("button", { className: "btn primary", type: "button", id: "audioPlay" }, "Play");
   const fade = el("button", { className: "btn", type: "button", id: "audioFade" }, "Fade out");
   const add = el("button", { className: "btn", type: "button", id: "audioAdd" }, "Add to playlist");
+  const shuffle = el("button", { className: "btn", type: "button", id: "audioShuffle", title: "From the next Play, the tracks after the first play in a random order" }, el("span", { className: "lamp", ariaHidden: "true" }), "Shuffle");
+  shuffle.addEventListener("click", () => {
+    app.shuffle = !app.shuffle;
+    localStorage.setItem("shuffle", String(app.shuffle));
+    renderAudioBar();
+  });
   // Play goes on with a held track unless another has been picked since, which then plays instead.
   play.addEventListener("click", () => {
     const audio = app.audio;
@@ -1240,7 +1247,7 @@ function audioBar() {
   add.addEventListener("click", () => { if (pickedTrack()) openPlaylistSheet({ kind: "media", media: pickedTrack() }); });
   return el("div", { className: "audiobar", id: "audioBar" },
     el("span", { className: "now", id: "audioNow" }), el("span", { className: "left", id: "audioLeft" }),
-    el("div", { className: "prog" }, el("i", { id: "audioProg" })), el("div", { className: "ctl" }, play, fade, add));
+    el("div", { className: "prog" }, el("i", { id: "audioProg" })), el("div", { className: "ctl" }, play, shuffle, fade, add));
 }
 
 function renderAudioBar() {
@@ -1253,6 +1260,7 @@ function renderAudioBar() {
   $("#audioPlay").disabled = !up || audio === undefined || !!audio?.fading_out;
   $("#audioFade").disabled = !up || !playing || !!audio.fading_out;
   $("#audioAdd").disabled = !up || !pickedTrack() || locked();
+  $("#audioShuffle").setAttribute("aria-pressed", String(app.shuffle));
   const state = !playing ? "" : audio.fading_out ? " \u00b7 Fading out" : audio.paused ? " \u00b7 Paused" : "";
   const now = !playing ? "Not playing"
     : `${item?.name ?? playing.media}${audio.media.length > 1 ? ` \u00b7 ${playing.index + 1} of ${audio.media.length}` : ""}${state}`;
@@ -7995,6 +8003,7 @@ $("#ccliExport").addEventListener("click", exportUsage);
 setAppearance(localStorage.getItem("appearance"));
 app.folded = new Set(storedNames(localStorage.getItem("folded")));
 app.plShut = new Set(storedNames(localStorage.getItem("plShut")));
+app.shuffle = localStorage.getItem("shuffle") === "true";
 $("#advSel").addEventListener("change", setAdvance);
 app.props = storedNames(localStorage.getItem("props") ?? JSON.stringify([localStorage.getItem("prop")]));
 $("#propCorner").value = localStorage.getItem("propCorner") ?? "";

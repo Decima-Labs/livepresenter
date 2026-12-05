@@ -239,6 +239,11 @@
             "default": true,
             "description": "Whether the list starts again after its last track; true if left out.",
             "type": "boolean"
+          },
+          "shuffle": {
+            "default": false,
+            "description": "Whether the tracks after the first play in a random order, as ProPresenter's shuffle does;\nthe first still plays first, so a picked track starts the music. False if left out.",
+            "type": "boolean"
           }
         },
         "required": [

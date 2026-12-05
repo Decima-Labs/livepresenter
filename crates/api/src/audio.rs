@@ -76,6 +76,10 @@ pub struct AudioPlay {
     /// Whether the list starts again after its last track; true if left out.
     #[serde(default = "yes")]
     pub repeat: bool,
+    /// Whether the tracks after the first play in a random order, as ProPresenter's shuffle does;
+    /// the first still plays first, so a picked track starts the music. False if left out.
+    #[serde(default)]
+    pub shuffle: bool,
 }
 
 /// How long the music takes to fade out.

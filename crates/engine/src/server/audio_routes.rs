@@ -58,7 +58,7 @@ async fn play(
     if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LiveControl) {
         return refusal;
     }
-    let request: AudioPlay = match object_body(body) {
+    let mut request: AudioPlay = match object_body(body) {
         Ok(request) => request,
         Err(response) => return *response,
     };
@@ -68,6 +68,11 @@ async fn play(
             &format!("play 1 to {TRACKS_MAX} sound items"),
         );
     }
+    if request.shuffle
+        && let Some(rest) = request.media.get_mut(1..)
+    {
+        shuffle(rest);
+    }
     let crossfade = Duration::from_millis(u32::from(request.crossfade_ms).into());
     match start(&shared, request.media, crossfade, request.repeat).await {
         Ok(status) => {
@@ -75,6 +80,20 @@ async fn play(
             (StatusCode::ACCEPTED, Json(status)).into_response()
         }
         Err(response) => *response,
+    }
+}
+
+/// Puts `items` in a random order, each order as likely as any other.
+fn shuffle<T>(items: &mut [T]) {
+    for last in (1..items.len()).rev() {
+        let mut bytes = [0; 8];
+        if let Err(error) = getrandom::fill(&mut bytes) {
+            tracing::warn!(%error, "couldn't shuffle the walk-in music");
+            return;
+        }
+        let bound = u64::try_from(last + 1).unwrap_or(u64::MAX);
+        let pick = usize::try_from(u64::from_le_bytes(bytes) % bound).unwrap_or(last);
+        items.swap(last, pick);
     }
 }
 
