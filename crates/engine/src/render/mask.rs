@@ -26,7 +26,13 @@ pub(super) fn picture(mask: Option<&Mask>, blend: EdgeBlend, width: u32, height:
     let mut shown = vec![0.0_f32; width as usize];
     for (row, pixels) in rgba.chunks_exact_mut(width as usize * 4).enumerate() {
         let row = f32_from(u32::try_from(row).unwrap_or(u32::MAX));
-        let fade_down = fade((row + 0.5) * down, blend.top, blend.bottom, CANVAS_HEIGHT, power);
+        let fade_down = fade(
+            (row + 0.5) * down,
+            blend.top,
+            blend.bottom,
+            CANVAS_HEIGHT,
+            power,
+        );
         if let Some(mask) = mask {
             shown.fill(0.0);
             for part in 0..ROWS_PER_PIXEL {
@@ -38,8 +44,12 @@ pub(super) fn picture(mask: Option<&Mask>, blend: EdgeBlend, width: u32, height:
         } else {
             shown.fill(1.0);
         }
-        for (([_, _, _, alpha], seen), fade_across) in
-            pixels.as_chunks_mut::<4>().0.iter_mut().zip(&shown).zip(&fades)
+        for (([_, _, _, alpha], seen), fade_across) in pixels
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(&shown)
+            .zip(&fades)
         {
             *alpha = byte((1.0 - seen.clamp(0.0, 1.0) * fade_down * fade_across) * 255.0);
         }

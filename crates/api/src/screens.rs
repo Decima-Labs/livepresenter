@@ -745,7 +745,8 @@ impl EdgeBlend {
     /// Why the blend can't be used, if it can't.
     #[must_use]
     pub fn fault(&self) -> Option<String> {
-        if self.left.max(self.right) > BLEND_ACROSS_MAX || self.top.max(self.bottom) > BLEND_DOWN_MAX
+        if self.left.max(self.right) > BLEND_ACROSS_MAX
+            || self.top.max(self.bottom) > BLEND_DOWN_MAX
         {
             return Some(format!(
                 "an output fades over at most {BLEND_ACROSS_MAX} pixels at its left or right edge and {BLEND_DOWN_MAX} at its top or bottom"
