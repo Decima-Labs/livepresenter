@@ -23,7 +23,7 @@ use livepresenter_api::auth::TokenKind;
 use livepresenter_api::{Command, ProblemCode, Scope};
 use serde_json::{Value, json};
 
-use super::{Door, Shared, UserEvent, ask, network_routes, problem, refusal_logged};
+use super::{Door, Shared, UserEvent, ask, look_routes, network_routes, problem, refusal_logged};
 use crate::tokens::{Caller, LOCAL_ID};
 
 pub(super) const PATH: &str = "/remote";
@@ -93,20 +93,6 @@ impl Drop for SigningIn {
         }
     }
 }
-
-/// The Looks row's presets, as the operator app names them, by the layers the audience and
-/// stream screens each show.
-const LOOKS: [(&str, &str, Layers, Layers); 4] = [
-    ("everything", "Everything", EVERY, EVERY),
-    ("words", "Words only", WORDS, WORDS),
-    ("room", "Room only", EVERY, NONE),
-    ("stream", "Stream only", NONE, EVERY),
-];
-/// Slide, media, message, props and lower third.
-type Layers = [bool; 5];
-const EVERY: Layers = [true; 5];
-const WORDS: Layers = [true, false, true, false, true];
-const NONE: Layers = [false; 5];
 
 pub(super) fn routes() -> Router<Shared> {
     Router::new().route(PATH, get(upgrade))
@@ -296,16 +282,7 @@ fn command(shared: &Shared, action: &str, request: &Value) -> Option<Result<Comm
                 .get("lookID")
                 .and_then(Value::as_str)
                 .unwrap_or_default();
-            LOOKS
-                .iter()
-                .find(|look| look.0 == id)
-                .ok_or_else(|| "no look has this id".to_owned())
-                .and_then(|&(_, _, audience, stream)| {
-                    live(
-                        "set_look",
-                        json!({ "audience": layers(audience), "stream": layers(stream) }),
-                    )
-                })
+            live("use_look", json!({ "look": id }))
         }
         "clockStart" | "clockStop" | "clockReset" => {
             let kind = match action {
@@ -366,27 +343,16 @@ fn index(request: &Value, field: &str) -> Option<usize> {
     }
 }
 
-fn layers([slide, media, message, props, lower_third]: Layers) -> Value {
-    json!({ "slide": slide, "media": media, "message": message, "props": props, "lower_third": lower_third })
-}
-
 /// The looks Companion offers on a button, and which one the screens show now.
 async fn looks(shared: &Shared) -> Option<Value> {
     let state = ask(&shared.proxy, None, UserEvent::State).await.ok()?;
-    let look = serde_json::to_value(state.screens.look).ok()?;
-    let active = LOOKS
-        .iter()
-        .find(|&&(_, _, audience, stream)| {
-            look.get("audience") == Some(&layers(audience))
-                && look.get("stream") == Some(&layers(stream))
-        })
-        .map_or(
-            json!({ "lookID": "", "lookName": "Custom" }),
-            |look| json!({ "lookID": look.0, "lookName": look.1 }),
-        );
-    let looks: Vec<Value> = LOOKS
-        .iter()
-        .map(|look| json!({ "lookID": look.0, "lookName": look.1 }))
+    let active = look_routes::showing(shared, &state.screens).map_or(
+        json!({ "lookID": "", "lookName": "Custom" }),
+        |(id, name)| json!({ "lookID": id, "lookName": name }),
+    );
+    let looks: Vec<Value> = look_routes::every(shared)
+        .into_iter()
+        .map(|(id, name)| json!({ "lookID": id, "lookName": name }))
         .collect();
     Some(json!({ "action": "looksRequest", "looks": looks, "activeLook": active }))
 }

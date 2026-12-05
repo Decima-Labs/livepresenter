@@ -1,9 +1,10 @@
 use anyhow::{Result, anyhow};
 use clap::Subcommand;
 use livepresenter_api::client::Client;
+use livepresenter_api::command::{Command, LiveCmd};
 use livepresenter_api::library::LookId;
 use livepresenter_api::problem::json_fault;
-use livepresenter_api::screen_looks::ScreenLook;
+use livepresenter_api::screen_looks::{ScreenLook, UseLook};
 
 #[derive(Debug, Subcommand)]
 pub enum LookAction {
@@ -17,6 +18,8 @@ pub enum LookAction {
     Update,
     /// Delete a look
     Delete { id: String },
+    /// Switch the screens to a look: everything, words, room, stream, or one of the library's own
+    Use { id: String },
 }
 
 pub fn run(action: LookAction, client: &Client) -> Result<String> {
@@ -27,6 +30,11 @@ pub fn run(action: LookAction, client: &Client) -> Result<String> {
         LookAction::Update => serde_json::to_string(&client.look_update(&read()?)?)?,
         LookAction::Delete { id } => {
             serde_json::to_string(&client.look_delete(&LookId::try_from(id)?)?)?
+        }
+        LookAction::Use { id } => {
+            let look = LookId::try_from(id)?;
+            let command = Command::Live(LiveCmd::UseLook(UseLook { look }));
+            serde_json::to_string(&client.send(&command)?)?
         }
     })
 }

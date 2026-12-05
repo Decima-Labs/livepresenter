@@ -14,6 +14,7 @@ use livepresenter_api::library::{MediaId, Slide, StageLayoutId, TimerId};
 use livepresenter_api::lower_thirds::ShowLowerThird;
 use livepresenter_api::messages::ShownMessage;
 use livepresenter_api::props::ShownProp;
+use livepresenter_api::screen_looks::ScreenLook;
 use livepresenter_api::screens::{
     Layers, Look, MovingScreen, NoteText, OutputFit, OutputName, Pattern, Patterns, ScreenName,
     Screens, SetLook, SetTransition, StageShows, Transition, Transitions,
@@ -105,6 +106,8 @@ pub enum ScreenOp {
     Freeze,
     Unfreeze,
     Look(SetLook),
+    /// One of the church's own looks: the layers each screen draws and each stage screen's layout.
+    OwnLook(Box<ScreenLook>),
     Transition(SetTransition),
     Note(Option<NoteText>),
     /// Chooses the stage layout a stage screen uses, or its own arrangement.
@@ -666,6 +669,11 @@ impl App {
                 {
                     screen.renderer.lay_out_words(&self.state.live, scene);
                 }
+            }
+            ScreenOp::OwnLook(look) => {
+                screens.look = screens.look.with(look.change());
+                screens.stage_layout = look.stage_layout;
+                screens.stage_two_layout = look.stage_two_layout;
             }
             ScreenOp::Transition(change) => {
                 let transition = Transition {

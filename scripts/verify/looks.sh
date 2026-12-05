@@ -1,16 +1,19 @@
 #!/bin/bash
-# Proves: A church's own looks are stored, renamed, put in order and deleted through the CLI. Made-up looks setting
-# each screen's layers, what the stage shows and a stored stage layout for each stage screen go in with `look add`;
-# one using a built-in look's id, a stage layout that isn't stored, or an id already stored is refused. `look list`
-# keeps the order the places give and follows a rename and a reorder through `look update`, the looks are still there
-# after the engine restarts, and a deleted look is gone (exit 3).
+# Proves: A church's own looks are stored, renamed, put in order, switched to and deleted through the CLI. A made-up
+# look sending words only to the audience, everything to the stream, chords to the stage and a stored stage layout
+# to the stage screen goes up with `look use`, and `live status` shows each screen as it set; a built-in look then
+# changes the audience and stream and leaves the stage alone. A look using a built-in look's id, or a stage layout
+# that isn't stored, is refused, and so is using a look that isn't stored (exit 3). `look list` keeps the order the
+# places give and follows a rename and a reorder; a macro runs `use_look`; the looks are still there after the
+# engine restarts; a look whose stage layout was deleted since leaves the stage on its own arrangement; and a deleted
+# look can't be used.
 # Paths: ^crates/engine/src/server/look_routes\.rs$
 # Paths: ^crates/engine/src/screen_looks\.rs$
 # Paths: ^crates/api/src/screen_looks\.rs$
 # Paths: ^crates/cli/src/looks\.rs$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/looks.sh [--bin <dir>]: launches the built engine on a scratch home, stores made-up looks through the CLI and checks the order, a rename, refusals, that they outlast a restart and that a delete takes them away"
+usage="usage: scripts/verify/looks.sh [--bin <dir>]: launches the built engine on a scratch home, stores made-up looks through the CLI, switches the screens to them, a built-in look and a macro that uses one, and checks the live state, the order, refusals and that they outlast a restart"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -87,6 +90,17 @@ given() {
     fail "$what: exit $code, want $want; $(head -c 300 "$evidence/$name.out") $(head -c 300 "$evidence/$name.err")"
   fi
 }
+# Prints the screens from `live status`, saved as step $1: the audience's and stream's media layer, what the stage
+# shows, and the stage layout of each stage screen, or "none".
+screens() {
+  "$cli" live status > "$evidence/$1.json" 2>> "$log"
+  python3 -I -c '
+import json, sys
+s = json.load(open(sys.argv[1]))["screens"]
+look = s["look"]
+print(look["audience"]["media"], look["stream"]["media"], look["stage"], s.get("stage_layout") or "none", s.get("stage_two_layout") or "none")
+' "$evidence/$1.json" 2>> "$log" || echo unreadable
+}
 # Prints the ids and names `look list` gives, in order, saved as step $1.
 listed() {
   "$cli" look list > "$evidence/$1.json" 2>> "$log"
@@ -110,20 +124,38 @@ given "$(baptism 0)" again 4 "(look_exists)" "a look with an id already stored i
 order="$(listed order)"
 [ "$order" = "baptism=Baptism band-out=Band out" ] && ok "look list keeps the order the places give" || fail "the first order: $order"
 
+expect use 0 "" "look use band-out" look use band-out
+seen="$(screens band-out)"
+[ "$seen" = "False True chords band band" ] && ok "switches the audience to words only, the stream to everything, the stage to chords and both stage screens to the layout" || fail "band-out on the screens: $seen"
+expect words 0 "" "look use words" look use words
+seen="$(screens words)"
+[ "$seen" = "False False chords band band" ] && ok "a built-in look changes the audience and stream and leaves the stage alone" || fail "words on the screens: $seen"
+expect unknown 3 "(look_not_found)" "using a look that isn't stored exits 3" look use nowhere
+
 given "$(band_out "Band away" 0)" rename 0 '"name":"Band away"' "look update renames band-out and moves it to the front" look update
 given "$(baptism 1)" move 0 '"place":1' "and moves baptism after it" look update
 order="$(listed reordered)"
 [ "$order" = "band-out=Band away baptism=Baptism" ] && ok "look list follows the rename and the new order" || fail "the new order: $order"
+
+given '[{"area":"live","type":"use_look","look":"baptism"}]' macro 0 '"id":"to-baptism"' "a macro that uses the baptism look is stored" macro add to-baptism "To baptism"
+expect run 0 "" "macro run to-baptism" macro run to-baptism
+seen="$(screens macro)"
+[ "$seen" = "True False notes none none" ] && ok "the macro switches the screens to the baptism look" || fail "the macro's look on the screens: $seen"
 
 stop_engine
 start_engine && ok "the engine restarts" || { fail "the engine never restarted; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 order="$(listed kept)"
 [ "$order" = "band-out=Band away baptism=Baptism" ] && ok "the looks are still stored, in order, after a restart" || fail "after a restart: $order"
 
+expect layout-gone 0 '"id":"band"' "the stage layout band-out uses is deleted" stage-layout delete band
+expect use-gone 0 "" "look use band-out after that" look use band-out
+seen="$(screens layout-gone)"
+[ "$seen" = "False True chords none none" ] && ok "sets the layers and leaves both stage screens on their own arrangement" || fail "band-out without its layout: $seen"
+
 expect delete 0 '"id":"band-out"' "look delete takes band-out away" look delete band-out
 order="$(listed deleted)"
 [ "$order" = "baptism=Baptism" ] && ok "and look list no longer has it" || fail "after the delete: $order"
-expect deleted-show 3 "(look_not_found)" "a deleted look can't be shown (exit 3)" look show band-out
+expect deleted-use 3 "(look_not_found)" "a deleted look can't be used (exit 3)" look use band-out
 
 if [ "$failures" -eq 0 ]; then
   note "looks: passed; evidence in ${evidence#"$root"/}"

@@ -1,4 +1,4 @@
-//! The church's own looks' routes.
+//! The church's own looks' routes, and switching the screens to a look.
 
 use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::extract::{Extension, Path, State};
@@ -6,11 +6,13 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use livepresenter_api::library::LookId;
-use livepresenter_api::screen_looks::{ScreenLook, ScreenLookList};
+use livepresenter_api::screen_looks::{BUILT_IN_LOOKS, BuiltInLook, ScreenLook, ScreenLookList};
+use livepresenter_api::screens::Screens;
 use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::song_routes::refused;
-use super::{Access, Shared, guarded, object_body, problem, stage_layout_routes};
+use super::{Access, Shared, guarded, object_body, problem, screens, stage_layout_routes};
+use crate::app::ScreenOp;
 use crate::shelf::StoreError;
 use crate::tokens::Caller;
 
@@ -29,7 +31,7 @@ pub(super) fn routes() -> Router<Shared> {
 }
 
 /// The church's own looks in the order it gave them.
-fn in_order(shared: &Shared) -> Vec<ScreenLook> {
+pub(super) fn in_order(shared: &Shared) -> Vec<ScreenLook> {
     let mut looks = shared.looks.all();
     looks.sort_by(|a, b| (a.place, &a.id).cmp(&(b.place, &b.id)));
     looks
@@ -68,6 +70,65 @@ fn look_id(id: Id) -> Result<LookId, Box<Response>> {
     };
     LookId::try_from(id)
         .map_err(|error| Box::new(problem(ProblemCode::InvalidRequest, &error.to_string())))
+}
+
+/// Switches the screens to a built-in look, or to one of the church's own with its stage
+/// layouts; the languages each screen shows stay as they are. A stage layout deleted since the
+/// look was saved leaves that stage screen on its own arrangement.
+pub(super) async fn use_look(shared: &Shared, id: &LookId) -> Response {
+    if let Some(built_in) = BuiltInLook::find(&id.to_string()) {
+        return screens(shared, ScreenOp::Look(built_in.change())).await;
+    }
+    match find(shared, id) {
+        Ok(mut look) => {
+            for layout in [&mut look.stage_layout, &mut look.stage_two_layout] {
+                if layout
+                    .as_ref()
+                    .is_some_and(|id| shared.stage_layouts.find(id).is_none())
+                {
+                    *layout = None;
+                }
+            }
+            screens(shared, ScreenOp::OwnLook(Box::new(look))).await
+        }
+        Err(response) => *response,
+    }
+}
+
+/// Every look by id and name, the four built in first, then the church's own in order.
+pub(super) fn every(shared: &Shared) -> Vec<(String, String)> {
+    BUILT_IN_LOOKS
+        .iter()
+        .map(|look| (look.id.to_owned(), look.name.to_owned()))
+        .chain(
+            in_order(shared)
+                .into_iter()
+                .map(|look| (look.id.to_string(), String::from(look.name))),
+        )
+        .collect()
+}
+
+/// The look the screens show now, by id and name: one of the church's own whose every screen
+/// matches, else a built-in one whose audience and stream layers match.
+pub(super) fn showing(shared: &Shared, screens: &Screens) -> Option<(String, String)> {
+    in_order(shared)
+        .into_iter()
+        .find(|look| {
+            screens.look.audience == look.audience
+                && screens.look.stream == look.stream
+                && screens.look.stage == look.stage
+                && screens.stage_layout == look.stage_layout
+                && screens.stage_two_layout == look.stage_two_layout
+        })
+        .map(|look| (look.id.to_string(), String::from(look.name)))
+        .or_else(|| {
+            BUILT_IN_LOOKS
+                .iter()
+                .find(|look| {
+                    screens.look.audience == look.audience && screens.look.stream == look.stream
+                })
+                .map(|look| (look.id.to_owned(), look.name.to_owned()))
+        })
 }
 
 async fn list(State(shared): State<Shared>) -> Json<ScreenLookList> {
