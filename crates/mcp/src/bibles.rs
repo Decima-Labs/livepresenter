@@ -153,6 +153,7 @@ impl BibleTool {
                         .bible_lookup(&bible, &BibleLookup { reference })
                         .and_then(|found| {
                             let cue = Cue::Scripture {
+                                r#macro: None,
                                 bible,
                                 passage: found.passage,
                                 verses_per_slide,

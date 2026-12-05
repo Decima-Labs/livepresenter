@@ -307,6 +307,7 @@ pub(super) fn match_items(
         if let Some((song, by)) = found {
             let arrangement = planned.and_then(|planned| sung_in(shared, &song, &planned));
             cues.push(Cue::Song {
+                r#macro: None,
                 song: song.clone(),
                 theme: None,
                 background: None,

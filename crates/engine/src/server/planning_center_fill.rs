@@ -193,6 +193,7 @@ fn passage(shared: &Shared, title: &Label) -> Option<Found> {
         by: PlanningCenterFillBy::Passage,
         with: Label::try_from(verses.reference).ok()?,
         cue: Some(Cue::Scripture {
+            r#macro: None,
             bible,
             passage: verses.passage,
             verses_per_slide: None,
@@ -210,6 +211,7 @@ fn passage(shared: &Shared, title: &Label) -> Option<Found> {
 fn named(shared: &Shared, title: &Label) -> Option<Found> {
     let media = shared.media.list().media.into_iter().map(|item| {
         let cue = Cue::Media {
+            r#macro: None,
             media: item.id,
             transition: None,
             advance_s: None,
@@ -220,6 +222,7 @@ fn named(shared: &Shared, title: &Label) -> Option<Found> {
     });
     let timers = shared.timers.all().into_iter().map(|timer| {
         let cue = Cue::Timer {
+            r#macro: None,
             timer: timer.id,
             background: None,
             transition: None,

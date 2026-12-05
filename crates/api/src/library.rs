@@ -334,6 +334,9 @@ pub enum Cue {
         /// own transition; left out, each screen's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         transition: Option<crate::screens::Transition>,
+        /// A stored macro that runs as this item goes up from another, such as starting a timer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        r#macro: Option<MacroId>,
         /// Seconds each slide holds before the next goes up on its own, on to the playlist's next
         /// item after the last and round to its first after its last, as an announcement loop runs.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -358,6 +361,9 @@ pub enum Cue {
         /// own transition; left out, each screen's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         transition: Option<crate::screens::Transition>,
+        /// A stored macro that runs as this item goes up from another, such as starting a timer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        r#macro: Option<MacroId>,
         /// Seconds each slide holds before the next goes up on its own, on to the playlist's next
         /// item after the last and round to its first after its last, as an announcement loop runs.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -369,6 +375,9 @@ pub enum Cue {
         /// own transition; left out, each screen's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         transition: Option<crate::screens::Transition>,
+        /// A stored macro that runs as this item goes up from another, such as starting a timer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        r#macro: Option<MacroId>,
         /// Seconds each slide holds before the next goes up on its own, on to the playlist's next
         /// item after the last and round to its first after its last, as an announcement loop runs.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -387,6 +396,9 @@ pub enum Cue {
         /// own transition; left out, each screen's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         transition: Option<crate::screens::Transition>,
+        /// A stored macro that runs as this item goes up from another, such as starting a timer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        r#macro: Option<MacroId>,
         /// Seconds each slide holds before the next goes up on its own, on to the playlist's next
         /// item after the last and round to its first after its last, as an announcement loop runs.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -414,6 +426,9 @@ pub enum Cue {
         /// left out, each screen's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         transition: Option<crate::screens::Transition>,
+        /// A stored macro that runs as this item goes up from another, such as starting a timer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        r#macro: Option<MacroId>,
     },
     /// A stored layout's pictures, shapes and text, such as an announcement, as one slide.
     Layout {
@@ -422,6 +437,9 @@ pub enum Cue {
         /// own transition; left out, each screen's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         transition: Option<crate::screens::Transition>,
+        /// A stored macro that runs as this item goes up from another, such as starting a timer.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        r#macro: Option<MacroId>,
         /// Seconds each slide holds before the next goes up on its own, on to the playlist's next
         /// item after the last and round to its first after its last, as an announcement loop runs.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -430,6 +448,21 @@ pub enum Cue {
 }
 
 impl Cue {
+    /// A song item sung in `arrangement`, with nothing else of its own.
+    #[must_use]
+    pub const fn song(song: SongId, arrangement: Option<Label>) -> Self {
+        Self::Song {
+            song,
+            theme: None,
+            background: None,
+            arrangement,
+            transition: None,
+            r#macro: None,
+            advance_s: None,
+            track: None,
+        }
+    }
+
     /// How long each of this item's slides holds before the next goes up on its own, if it does.
     #[must_use]
     pub fn advance(&self) -> Option<AdvanceSeconds> {
@@ -457,14 +490,28 @@ impl Cue {
         }
     }
 
+    /// The macro this item runs as it goes up from another, if any.
+    #[must_use]
+    pub fn cue_macro(&self) -> Option<&MacroId> {
+        match self {
+            Self::Song { r#macro, .. }
+            | Self::Scripture { r#macro, .. }
+            | Self::Media { r#macro, .. }
+            | Self::Input { r#macro, .. }
+            | Self::Layout { r#macro, .. }
+            | Self::Timer { r#macro, .. } => r#macro.as_ref(),
+            Self::Placeholder { .. } | Self::Header { .. } => None,
+        }
+    }
+
     /// Whether it is a header, which divides a playlist and is stepped over.
     #[must_use]
     pub const fn is_header(&self) -> bool {
         matches!(self, Self::Header { .. })
     }
 
-    /// Whether the two are the same item, whatever transition, slide times, advance or way of
-    /// playing each asks for.
+    /// Whether the two are the same item, whatever transition, slide times, advance, way of
+    /// playing or macro each asks for.
     #[must_use]
     pub fn same_item(&self, other: &Self) -> bool {
         let bare = |cue: &Self| {
@@ -503,6 +550,15 @@ impl Cue {
                     ..
                 } => (*transition, *advance_s) = (None, None),
                 Self::Timer { transition, .. } => *transition = None,
+                Self::Placeholder { .. } | Self::Header { .. } => {}
+            }
+            match &mut cue {
+                Self::Song { r#macro, .. }
+                | Self::Scripture { r#macro, .. }
+                | Self::Media { r#macro, .. }
+                | Self::Input { r#macro, .. }
+                | Self::Layout { r#macro, .. }
+                | Self::Timer { r#macro, .. } => *r#macro = None,
                 Self::Placeholder { .. } | Self::Header { .. } => {}
             }
             cue

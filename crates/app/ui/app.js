@@ -1674,6 +1674,9 @@ function drawPick() {
   const item = from ? named("playlists", from.playlist)?.items[from.at] : null;
   $("#advSel").hidden = !item || header;
   $("#advSel").value = String(item?.advance_s ?? "");
+  $("#plMacro").hidden = !item || header || item.kind === "placeholder";
+  macroOptions($("#plMacro"), item?.macro);
+  $("#plMacro").disabled = !up;
   const shown = item?.transition;
   moveOptions($("#plTransition"), "Screen's transition", shown);
   $("#plTransition").disabled = !up || !from;
@@ -1963,6 +1966,8 @@ async function loadLibrary() {
   // doesn't draw every shelf again.
   const links = await invoke("planning_center_links").then((body) => body.links.map(({ playlist, change, problem }) => ({ playlist, change, problem })), () => app.pcoLinks);
   if (timers) app.timerNames = new Map(timers.timers.map((timer) => [timer.id, timer.name]));
+  const macros = await invoke("macros").catch(() => null);
+  if (macros) app.macroNames = new Map(macros.macros.map((made) => [made.id, made.name]));
   // The library is read again every 15 polls; drawing every shelf afresh each time when nothing
   // changed grew the web view by about 300 MB an hour with 200 songs.
   const held = (list, gone, kept) => JSON.stringify([list, gone && [...gone], kept]);
@@ -3172,6 +3177,7 @@ async function saveMacro() {
   sheetError($("#macNewErr"), null);
   const rest = (app.macroList?.list ?? []).filter((m) => m.id !== made.id);
   app.macroList = { list: [...rest, made].sort((a, b) => a.id.localeCompare(b.id)) };
+  app.macroNames = new Map(app.macroList.list.map((one) => [one.id, one.name]));
   resetMacDraft();
   app.drawn.macros = "";
   renderMacros();
@@ -3186,6 +3192,7 @@ async function deleteMacro(id) {
     return;
   }
   app.macroList = { list: (app.macroList?.list ?? []).filter((m) => m.id !== id) };
+  app.macroNames = new Map(app.macroList.list.map((one) => [one.id, one.name]));
   if (app.macDraft.edit === id) resetMacDraft();
   app.drawn.macros = "";
   renderMacros();
@@ -3415,7 +3422,7 @@ function openEditor(shown) {
     theme: song.theme ?? null,
     background: song.background ?? null,
     transpose: song.transpose ?? 0,
-    sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()), translation: s.translation ?? "", looks: slideSlots(s, "looks", "items"), labels: slideSlots(s, "labels", "label"), notes: slideSlots(s, "notes", "note"), moves: slideSlots(s, "transitions", "transition"), offs: s.text.split("\n\n").filter((chunk) => chunk.trim()).map((_, i) => (s.off ?? []).includes(i) || null), color: s.color ?? null })),
+    sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()), translation: s.translation ?? "", looks: slideSlots(s, "looks", "items"), labels: slideSlots(s, "labels", "label"), notes: slideSlots(s, "notes", "note"), fires: slideSlots(s, "macros", "macro"), moves: slideSlots(s, "transitions", "transition"), offs: s.text.split("\n\n").filter((chunk) => chunk.trim()).map((_, i) => (s.off ?? []).includes(i) || null), color: s.color ?? null })),
     arrangement: song.arrangement ?? null,
     arrangements: (song.arrangements ?? []).map((named) => ({ name: named.name, order: [...named.order] })),
     arrEdit: null,
@@ -3461,10 +3468,10 @@ function slideSlots(section, list, field) {
 }
 
 // What each slide has of its own besides its words, kept in step with them as slides come and go.
-const SLIDE_OWN = ["looks", "labels", "moves", "offs", "notes"];
+const SLIDE_OWN = ["looks", "labels", "moves", "offs", "notes", "fires"];
 
 function editRows() {
-  return app.edit.sections.flatMap((s, si) => s.slides.map((text, i) => ({ id: s.id, at: [si, i], text, label: s.labels?.[i] ?? null, note: s.notes?.[i] ?? null, off: Boolean(s.offs?.[i]) })));
+  return app.edit.sections.flatMap((s, si) => s.slides.map((text, i) => ({ id: s.id, at: [si, i], text, label: s.labels?.[i] ?? null, note: s.notes?.[i] ?? null, fire: s.fires?.[i] ?? null, off: Boolean(s.offs?.[i]) })));
 }
 
 function editedSong() {
@@ -3473,13 +3480,13 @@ function editedSong() {
   const sections = e.sections
     .map((s) => {
       // Each slide keeps its own boxes, label and transition as emptied slides drop out before it.
-      const kept = s.slides.map((t, i) => ({ text: t.trim().replace(/\n\s*\n/g, "\n"), items: s.looks?.[i], label: s.labels?.[i], note: s.notes?.[i], transition: s.moves?.[i], off: s.offs?.[i] })).filter((k) => k.text);
+      const kept = s.slides.map((t, i) => ({ text: t.trim().replace(/\n\s*\n/g, "\n"), items: s.looks?.[i], label: s.labels?.[i], note: s.notes?.[i], macro: s.fires?.[i], transition: s.moves?.[i], off: s.offs?.[i] })).filter((k) => k.text);
       const own = (field) => {
         const list = kept.flatMap((k, slide) => (k[field] ? [{ slide, [field]: k[field] }] : []));
         return list.length ? list : undefined;
       };
       const off = kept.flatMap((k, slide) => (k.off ? [slide] : []));
-      return { id: s.id, text: kept.map((k) => k.text).join("\n\n"), translation: s.translation?.trim() || undefined, looks: own("items"), labels: own("label"), notes: own("note"), transitions: own("transition"), off: off.length ? off : undefined, color: s.color || undefined };
+      return { id: s.id, text: kept.map((k) => k.text).join("\n\n"), translation: s.translation?.trim() || undefined, looks: own("items"), labels: own("label"), notes: own("note"), macros: own("macro"), transitions: own("transition"), off: off.length ? off : undefined, color: s.color || undefined };
     })
     .filter((s) => s.text)
     .map((s) => {
@@ -3789,10 +3796,11 @@ function renderEditor() {
   $("#edTrLabel").textContent = here ? `${sectionLabel(here.id)} in a second language` : "Second language";
   $("#edTr").disabled = !here;
   if (document.activeElement !== $("#edTr")) $("#edTr").value = here ? e.sections[here.at[0]].translation ?? "" : "";
-  $("#addSlide").disabled = $("#dupSlide").disabled = $("#edLabel").disabled = $("#edNote").disabled = $("#edOff").disabled = !here;
+  $("#addSlide").disabled = $("#dupSlide").disabled = $("#edLabel").disabled = $("#edNote").disabled = $("#edMacro").disabled = $("#edOff").disabled = !here;
   $("#edOff").checked = Boolean(here?.off);
   if (document.activeElement !== $("#edLabel")) $("#edLabel").value = here?.label ?? "";
   if (document.activeElement !== $("#edNote")) $("#edNote").value = here?.note ?? "";
+  macroOptions($("#edMacro"), here?.fire);
   moveOptions($("#edMove"), "Screen's transition", here ? e.sections[here.at[0]].moves?.[here.at[1]] : null);
   $("#edMove").disabled = !here;
   $("#edSaved").textContent = e.saved;
@@ -3923,7 +3931,7 @@ function moveSlides(id) {
   let to = e.sections.find((s) => s.id === id);
   const taken = takeSlides(e, ats);
   if (!to) {
-    to = { id, slides: [], looks: [], labels: [], moves: [], offs: [], notes: [] };
+    to = { id, slides: [], looks: [], labels: [], moves: [], offs: [], notes: [], fires: [] };
     e.sections.push(to);
     if (e.arrangement?.length) e.arrangement = [...e.arrangement, id];
   }
@@ -5539,6 +5547,21 @@ function renderStage() {
   if (url) picture.append(frameCanvas(url));
   $("#miniStage").replaceChildren(picture);
   $("#miniStage").dataset.state = url ? "shown" : "none";
+}
+
+// The stored macros, for a playlist item or a slide to run as it goes live; one since deleted
+// stays named, so the pick doesn't quietly change.
+function macroOptions(select, chosen) {
+  const names = app.macroNames ?? new Map();
+  const gone = chosen && !names.has(chosen) ? [el("option", { value: chosen }, `${chosen} (deleted)`)] : [];
+  select.replaceChildren(el("option", { value: "" }, "No macro"), ...[...names].map(([id, name]) => el("option", { value: id }, name)), ...gone);
+  select.value = chosen ?? "";
+}
+
+// The engine runs the item's macro as the item goes up from another, with the app closed too.
+async function setItemMacro() {
+  const id = $("#plMacro").value;
+  await changeItem(({ macro: _, ...bare }) => (id ? { ...bare, macro: id } : bare));
 }
 
 // The seconds are kept on the playlist item, so the engine runs the announcement loop with the app
@@ -8482,6 +8505,16 @@ $("#edNote").addEventListener("input", () => {
   (section.notes ??= [])[i] = $("#edNote").value.trim() || null;
   saveEdit();
 });
+// A slide's macro, such as starting the sermon timer, runs in the engine each time the slide goes live.
+$("#edMacro").addEventListener("change", () => {
+  const e = app.edit;
+  const [si, i] = e.at;
+  const section = e.sections[si];
+  if (!section) return;
+  remember(e);
+  (section.fires ??= [])[i] = $("#edMacro").value || null;
+  saveEdit();
+});
 // A disabled slide stays in the song, dimmed in Run, and Next and Back step over it.
 $("#edOff").addEventListener("change", () => {
   const e = app.edit;
@@ -8810,6 +8843,7 @@ app.folded = new Set(storedNames(localStorage.getItem("folded")));
 app.plShut = new Set(storedNames(localStorage.getItem("plShut")));
 app.shuffle = localStorage.getItem("shuffle") === "true";
 $("#advSel").addEventListener("change", setAdvance);
+$("#plMacro").addEventListener("change", setItemMacro);
 app.props = storedNames(localStorage.getItem("props") ?? JSON.stringify([localStorage.getItem("prop")]));
 $("#propCorner").value = localStorage.getItem("propCorner") ?? "";
 loadLiveFrom();

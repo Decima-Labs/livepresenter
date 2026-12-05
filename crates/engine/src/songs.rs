@@ -6,7 +6,7 @@ use std::path::Path;
 use anyhow::Result;
 use livepresenter_api::layouts::Items;
 use livepresenter_api::library::{
-    Cue, Label, MediaId, Playlist, PlaylistId, PlaylistList, Slide, SongId, SongList,
+    Cue, Label, MacroId, MediaId, Playlist, PlaylistId, PlaylistList, Slide, SongId, SongList,
 };
 use livepresenter_api::playlists::{
     PLAYLIST_ITEMS_MAX, PLAYLISTS_MAX, PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistTheme,
@@ -25,7 +25,7 @@ use crate::words::Wanted;
 const LYRICS_THEME: &str = "lyrics";
 
 /// Each slide's words, chords, translation, theme, own boxes, transition, whether it's off, the
-/// section it is in and its note, in the order the song is sung, leaving out any a slide can't
+/// section it is in, its note and its macro, in the order the song is sung, leaving out any a slide can't
 /// hold, so a found slide's number is the one the song opens at.
 type Shown<'a> = (
     SlideText,
@@ -37,6 +37,7 @@ type Shown<'a> = (
     bool,
     &'a SectionId,
     Option<&'a NoteText>,
+    Option<&'a MacroId>,
 );
 
 fn shown<'a>(song: &'a Song, arrangement: Option<&Label>) -> impl Iterator<Item = Shown<'a>> {
@@ -56,11 +57,12 @@ fn shown<'a>(song: &'a Song, arrangement: Option<&Label>) -> impl Iterator<Item 
                         section.is_off(at),
                         &section.id,
                         section.note(at),
+                        section.slide_macro(at),
                     )
                 })
         })
         .filter_map(
-            |(((words, chords), translation), theme, items, transition, off, id, note)| {
+            |(((words, chords), translation), theme, items, transition, off, id, note, fired)| {
                 Some((
                     SlideText::try_from(words.to_owned()).ok()?,
                     chords,
@@ -71,6 +73,7 @@ fn shown<'a>(song: &'a Song, arrangement: Option<&Label>) -> impl Iterator<Item 
                     off,
                     id,
                     note,
+                    fired,
                 ))
             },
         )
@@ -192,7 +195,15 @@ impl Songs {
         let song = self.find(id)?;
         shown(&song, arrangement)
             .nth(at as usize)
-            .map(|(.., section, _)| section.clone())
+            .map(|(.., section, _, _)| section.clone())
+    }
+
+    /// The macro the song's slide `at`, counting from 0 in the order it is sung, runs as it goes live.
+    pub fn macro_at(&self, id: &SongId, arrangement: Option<&Label>, at: u32) -> Option<MacroId> {
+        let song = self.find(id)?;
+        shown(&song, arrangement)
+            .nth(at as usize)
+            .and_then(|(.., fired)| fired.cloned())
     }
 
     /// How many slides the song has in the order it is sung.
@@ -241,7 +252,7 @@ impl Songs {
             shown(&song, arrangement)
                 .enumerate()
                 .map(
-                    |(at, (text, chords, translation, own, items, transition, _, _, note))| {
+                    |(at, (text, chords, translation, own, items, transition, _, _, note, _))| {
                         let theme = own.cloned().unwrap_or_else(|| theme.clone());
                         let on = copyright(&theme);
                         Slide::Text {
@@ -277,7 +288,7 @@ impl Songs {
         self.find(id).map_or_else(Vec::new, |song| {
             shown(&song, arrangement)
                 .zip(0u32..)
-                .filter_map(|((.., off, _, _), at)| off.then_some(at))
+                .filter_map(|((.., off, _, _, _), at)| off.then_some(at))
                 .collect()
         })
     }
