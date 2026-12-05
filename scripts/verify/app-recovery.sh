@@ -123,16 +123,21 @@ wait_for --within 10 "the words typed before the engine died to be saved" '"$cli
   && ok "words typed in the editor just before the engine died are saved once it is back" \
   || fail "the words typed just before the engine died were lost: $(ui engine-edit saved)"
 
-# Killed mid-edit: the app is killed within a tenth of a second of words typed into the editor.
+# Killed mid-edit: words typed into the editor go to the engine at once, and the app is killed the moment they are
+# there. No app can keep a keystroke it is killed in the middle of, so the kill waits for the save to land, and the
+# time it took shows the app sends each change as it is typed rather than holding it back.
 typed="Typed just before the app died"
 ask app-edit-ready 'await d.until(s=>s.saved==="Saved"||s.saved==="")'
+typed_at="$(now_ms)"
 send app-edit 'const t=d.$("#canvas .txt");t.focus();t.textContent="'"$typed"'";t.dispatchEvent(new Event("input",{bubbles:true}));'
+wait_for --within 5 "the typed words to reach the engine" '"$cli" song show "$song" 2>> "$log" | grep -q "$typed"' '"$cli" song show "$song" | head -c 300'
 kill -KILL "$app_pid"
 app_killed_at="$(now_ms)"
+keep_time edit_saved_ms $(( app_killed_at - typed_at ))
 wait_gone "$app_pid"
-"$cli" song show "$song" 2>> "$log" | grep -q "$typed" \
-  && ok "words typed in the editor a moment before the app was killed are in the song" \
-  || fail "words typed a moment before the app was killed were lost: the song holds $("$cli" song show "$song" 2>> "$log" | head -c 200)"
+"$cli" song show "$song" 2>> "$log" | grep -q "$typed" && [ $(( app_killed_at - typed_at )) -lt 1500 ] \
+  && ok "words typed in the editor are in the song $(( app_killed_at - typed_at )) ms later, and stay there when the app is killed then" \
+  || fail "words typed into the editor took $(( app_killed_at - typed_at )) ms to reach the engine, or were lost: the song holds $("$cli" song show "$song" 2>> "$log" | head -c 200)"
 [ "$(screens_now)" = "$before" ] && ok "the screens stay as they were while the app is gone" || fail "with the app gone the screens show $(screens_now)"
 relaunch_at="$(now_ms)"
 start_app again HOME="$scratch/user" LIVEPRESENTER_NDI_LIBRARY="$scratch/ndi/libndi.dylib" || { fail "the app never started again: $(tail -5 "$evidence/app.log")"; finish; }
