@@ -12,7 +12,7 @@
 # Paths: ^crates/api/src/(library|playlists|client|openapi)\.rs$
 loop=app-library-delete
 usage="usage: scripts/verify/app-library-delete.sh [--bin <dir>]: starts the engine with a song in a playlist, two pictures and an added theme, and the operator app headless against it, then renames and deletes each from its shelf's context menu, checking the engine and the shelf after each and that Undo puts back what Delete took"
-snap='const t=(s)=>($(s)||{}).textContent||"";return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item:not(.tile) .t").map(e=>e.textContent),heads:$$("#shelf button.seg .grow").map(e=>e.textContent),tiles:$$("#shelf .tile .t").map(e=>e.textContent),themes:$$("#shelf .theme").map(b=>b.dataset.theme),renaming:!!$("#shelf .renamer"),menu:$("#themeMenu").hidden?[]:$$("#themeMenu .menu-item").map(b=>b.textContent),menuHead:$("#themeMenu").hidden?"":$$("#themeMenu .menu-head").map(e=>e.textContent).join(" | "),missing:$$("#shelf .warn").length,toast:$("#toast").classList.contains("on")?t("#toastText")+($("#toastUndo").hidden?"":" +undo"):"",error:$("#sendErr").hidden?"":t("#sendErr")}'
+snap='const t=(s)=>($(s)||{}).textContent||"";return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item:not(.tile) .t").map(e=>e.textContent),heads:$$("#shelf button.seg .grow").map(e=>e.textContent),tiles:$$("#shelf .tile .t").map(e=>e.textContent),themes:$$("#shelf .theme").map(b=>b.dataset.theme),renaming:!!$("#shelf .renamer"),menu:$("#themeMenu").hidden?[]:$$("#themeMenu .menu-item").map(b=>b.textContent),menuHead:$("#themeMenu").hidden?"":$$("#themeMenu .menu-head").map(e=>e.textContent).join(" | "),missing:$$("#shelf .warn").length,toast:$("#toast").classList.contains("on")?t("#toastText")+($("#toastUndo").hidden?"":" +undo"):"",error:$("#sendErr").hidden?"":t("#sendErr"),onair:t("#whatson")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -83,7 +83,7 @@ ask pic-renamed 'd.$("#shelves [data-shelf=media]").click();await d.until(s=>s.t
   && ok "Rename… on a picture names it in place, and the engine keeps the new name under the same id" || fail "renaming a picture: engine $(name_of media sunrise), app $(cat "$evidence/pic-renamed.json")"
 
 "$cli" live cue '{"kind":"media","media":"cross"}' > /dev/null 2>> "$log" || fail "putting cross live: $(tail -n 2 "$log")"
-ask pic-held 'await d.until(s=>s.link==="up");await d.hold(1500);'"$(menu_on '#shelf .tile[data-media=cross]' 0)$(pick Delete)"'await d.until(s=>s.toast.includes("on screen"))'
+ask pic-held 'await d.until(s=>s.onair.startsWith("cross ·"));'"$(menu_on '#shelf .tile[data-media=cross]' 0)$(pick Delete)"'await d.until(s=>s.toast.includes("on screen"))'
 [ "$(has media cross)" = True ] && [ "$(ui pic-held toast)" = "cross is on screen now, so it can't be deleted." ] \
   && ok "Delete on a picture on screen keeps it, and the toast says it's on screen" || fail "deleting a picture on screen: engine has it $(has media cross), app $(cat "$evidence/pic-held.json")"
 
@@ -100,12 +100,12 @@ ask pic-final "$(menu_on '#shelf .tile[data-media=sunrise]' 0)$(pick Delete)"'aw
   || fail "a picture's delete going through: engine has it $(has media sunrise), library copy before '$own_copy' after $([ -e "$home/media/sunrise" ] && echo there || echo gone), original $([ -f "$files/sunrise.png" ] && echo kept || echo DELETED), app $(cat "$evidence/pic-final.json")"
 
 "$cli" live show "Theme on screen" --theme added > /dev/null 2>> "$log" || fail "showing words in the added theme: $(tail -n 2 "$log")"
-ask theme-held 'd.$("#shelves [data-shelf=themes]").click();await d.until(s=>s.themes.includes("added"));await d.hold(1500);d.$("#shelf .theme[data-theme=added]").click();await d.until(s=>s.menu.includes("Delete"));'"$(pick Delete)"'await d.until(s=>s.toast.includes("on screen"))'
+ask theme-held 'd.$("#shelves [data-shelf=themes]").click();await d.until(s=>s.themes.includes("added")&&s.onair.includes("in Added Theme"));d.$("#shelf .theme[data-theme=added]").click();await d.until(s=>s.menu.includes("Delete"));'"$(pick Delete)"'await d.until(s=>s.toast.includes("on screen"))'
 [ "$(has theme added)" = True ] && [ "$(ui theme-held toast)" = "Added Theme is on screen now, so it can't be deleted." ] \
   && ok "Delete on the theme on screen keeps it, and the toast says it's on screen" || fail "deleting the theme on screen: engine has it $(has theme added), app $(cat "$evidence/theme-held.json")"
 "$cli" live cue '{"kind":"media","media":"cross"}' > /dev/null 2>> "$log" || fail "putting cross back live: $(tail -n 2 "$log")"
 
-ask theme-menu 'await d.hold(1500);d.$("#shelf .theme[data-theme=lyrics]").click();await d.until(s=>s.menu.length)'
+ask theme-menu 'await d.until(s=>s.onair.startsWith("cross ·"));d.$("#shelf .theme[data-theme=lyrics]").click();await d.until(s=>s.menu.length)'
 ask theme-gone 'document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));await d.until(s=>!s.menu.length);d.$("#shelf .theme[data-theme=added]").click();await d.until(s=>s.menu.includes("Delete"));'"$(pick Delete)"'await d.until(s=>!s.themes.includes("added")&&s.toast)'
 theme_gone="$(has theme added)"
 ask theme-back 'd.$("#toastUndo").click();await d.until(s=>s.themes.includes("added"))'
