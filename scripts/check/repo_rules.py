@@ -491,6 +491,20 @@ def page_clipboard_only(files: list[pathlib.Path], problems: list[str]) -> None:
                             "Mac; a Tauri command or plugin can't be stubbed there, so call navigator.clipboard from the page")
 
 
+COUNTED_PLURAL = re.compile(r"\$\{[^}]*\} (slides|items|files|verses|songs|books|tracks|pictures|playlists|sounds|videos|translations)\b")
+
+
+def counts_agree(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        name = rel(path)
+        if not (name.startswith("crates/app/ui/") and path.suffix == ".js"):
+            continue
+        for number, line in enumerate(path.read_text().splitlines(), 1):
+            if found := COUNTED_PLURAL.search(line):
+                problems.append(f"{name}:{number}: a count before \"{found.group(1)}\" reads \"1 {found.group(1)}\" when it is 1; "
+                                f"write `${{n}} {found.group(1)[:-1]}${{n === 1 ? \"\" : \"s\"}}`")
+
+
 APP_ICON = "crates/app/icons/icon.png"
 
 
@@ -605,7 +619,7 @@ def main() -> int:
     for check in (unsafe_code, no_agent_files, no_tests, no_workflows, clean_repo, executables, headless_loops, loops_hide_cameras, loops_name_their_build,
                   no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, loops_stop_on_setup, loops_wait_for_conditions, loops_stop_with_stop_pid,
                   loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs,
-                  page_clipboard_only, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens):
+                  page_clipboard_only, counts_agree, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens):
         check(files, problems)
     for problem in problems:
         print(f"repo-rules: {problem}", file=sys.stderr)
