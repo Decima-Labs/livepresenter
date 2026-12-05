@@ -362,6 +362,28 @@ window.__fit = () => {
   if (prev && shown(prev)) for (const blank of document.querySelectorAll("#msgFields input[data-blank]")) {
     if (!blank.value.trim() && !prev.textContent.includes(blank.dataset.blank)) say("preview leaves a hole for", blank);
   }
+  /* A menu keeps each choice to one line, as a Mac menu does, and widens or cuts the name short instead. */
+  for (const s of document.querySelectorAll(".menu-item > span")) {
+    if (!shown(s)) continue;
+    const range = document.createRange();
+    range.selectNodeContents(s);
+    if (new Set([...range.getClientRects()].map((q) => Math.round(q.top))).size > 1) say("menu choice wraps", s.parentElement);
+  }
+  /* Segmented controls stacked in one Setup card's value column line up on both edges, so neither looks squeezed. */
+  const segs = all.filter((e) => e.matches(".v > .seg-ctl") && shown(e));
+  const home = (e) => e.closest(".boxed, section");
+  for (let i = 1; i < segs.length; i++) for (let j = 0; j < i; j++) {
+    const a = segs[j].getBoundingClientRect(), b = segs[i].getBoundingClientRect();
+    if (home(segs[i]) === home(segs[j]) && Math.abs(a.right - b.right) < 2 && Math.abs(a.width - b.width) > 4) say("not as wide as the segmented control beside it", segs[i]);
+  }
+  /* The dock asks for a slide click only while there are slides to click. */
+  const hint = document.querySelector(".dock > .small");
+  if (hint && !scope && shown(hint) && ![...document.querySelectorAll("#cueSlides > *")].some(shown)) say("asks for a slide click with no slides", hint);
+  /* A web address is a button or a copyable code, never loose in the words. */
+  const texts = document.createTreeWalker(scope || document.body, NodeFilter.SHOW_TEXT);
+  for (let n = texts.nextNode(); n; n = texts.nextNode()) {
+    if (/\bhttps?:\/\//.test(n.textContent) && !n.parentElement.closest("code, kbd, input, textarea, [contenteditable]") && shown(n.parentElement)) say("shows a raw web address", n.parentElement);
+  }
   /* A sheet opens with nothing ringed: never on its close button. */
   if (dialog && document.activeElement?.matches("[data-close]")) say("takes the first focus", document.activeElement);
   return [...problems].sort();
@@ -379,6 +401,7 @@ window.__tour = async (d, keep) => {
     for (const s of document.querySelectorAll("dialog[open]")) s.close();
     document.querySelector("#welcome").hidden = true;
     closeItemOpts();
+    closeMenu(false);
   };
   const click = (s) => {
     const e = d.$(s);
@@ -426,6 +449,11 @@ window.__tour = async (d, keep) => {
   await look("run media", async () => { await shelf("media"); click("#shelf .item"); });
   await look("run audio", async () => { await shelf("audio"); click("#shelf .item"); });
   await look("run themes", () => shelf("themes"));
+  await look("item menu", async () => {
+    await shelf("playlists");
+    const row = d.$("#shelf .item:not(.plhead)"), r = row.getBoundingClientRect();
+    row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: r.left + 24, clientY: r.top + 12 }));
+  });
   await look("item options", async () => { await shelf("playlists"); click("#shelf .item"); await d.hold(200); click("#itemOptsBtn"); });
   await look("editor", async () => { await shelf("songs"); click("#shelf .item"); await d.hold(200); click("#editBtn"); });
   closeEditor();
