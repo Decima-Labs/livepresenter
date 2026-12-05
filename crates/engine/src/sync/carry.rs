@@ -74,10 +74,13 @@ pub(super) fn run(
     let used = used(songs);
     let mut wrote = false;
     for id in used.iter().filter(|id| media.holds(id)) {
-        let pushed = push(keys, &blobs, &manifests, media, id, &mut budget);
-        match pushed {
+        match push(keys, &blobs, &manifests, media, id, &mut budget) {
             Ok(any) => wrote |= any,
-            Err(error) => return Err(Refusal::Folder(format!("{error:#}"))),
+            // One item the folder won't take leaves the rest to carry on; the next pass tries it again.
+            Err(error) => {
+                wrote = true;
+                tracing::warn!(media = %id, error = format!("{error:#}"), "couldn't write a shared picture or video to the folder; trying again next pass");
+            }
         }
     }
     if wrote {
@@ -88,8 +91,17 @@ pub(super) fn run(
     let mut budget = CHUNKS_PER_PASS;
     let mut arriving = Vec::new();
     for id in used.into_iter().filter(|id| !media.holds(id)) {
-        match pull(keys, (&blobs, &manifests), media, &staging, &id, &mut budget) {
-            Ok(None) => tracing::info!(media = %id, "a picture or video arrived from the shared library"),
+        match pull(
+            keys,
+            (&blobs, &manifests),
+            media,
+            &staging,
+            &id,
+            &mut budget,
+        ) {
+            Ok(None) => {
+                tracing::info!(media = %id, "a picture or video arrived from the shared library")
+            }
             Ok(Some(item)) => arriving.push(item),
             Err(error) => {
                 tracing::warn!(media = %id, error = format!("{error:#}"), "couldn't take a shared picture or video; trying again next pass");
@@ -172,7 +184,10 @@ fn push(
     id: &MediaId,
     budget: &mut usize,
 ) -> Result<bool> {
-    let manifest = format!("{}{MANIFEST_SUFFIX}", hidden(keys, MEDIA_LABEL, &id.to_string()));
+    let manifest = format!(
+        "{}{MANIFEST_SUFFIX}",
+        hidden(keys, MEDIA_LABEL, &id.to_string())
+    );
     if exists(manifests, &manifest) || *budget == 0 {
         return Ok(false);
     }
@@ -181,7 +196,8 @@ fn push(
     };
     let mut carried = Vec::new();
     for (name, path) in files {
-        let mut file = fs::File::open(&path).with_context(|| format!("opening {}", path.display()))?;
+        let mut file =
+            fs::File::open(&path).with_context(|| format!("opening {}", path.display()))?;
         let (bytes, sha256) =
             digest(&mut file).with_context(|| format!("reading {}", path.display()))?;
         let blob = subfolder(blobs, &hidden(keys, BLOB_LABEL, &sha256))
@@ -232,10 +248,12 @@ fn pull(
         have: 0,
     };
     let manifest = format!("{folder}{MANIFEST_SUFFIX}");
-    let Some(Manifest { media: bundled, files }) =
-        read_sealed(keys, manifests, &manifest, MANIFEST_MAX_BYTES)
-            .and_then(|plain| serde_json::from_slice(&plain).ok())
-            .filter(|manifest| fits(manifest, id))
+    let Some(Manifest {
+        media: bundled,
+        files,
+    }) = read_sealed(keys, manifests, &manifest, MANIFEST_MAX_BYTES)
+        .and_then(|plain| serde_json::from_slice(&plain).ok())
+        .filter(|manifest| fits(manifest, id))
     else {
         return Ok(Some(waiting));
     };

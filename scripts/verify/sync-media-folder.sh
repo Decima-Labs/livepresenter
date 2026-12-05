@@ -1,0 +1,109 @@
+#!/bin/bash
+# Proves: Two engines share one library in a scratch folder, and someone who can write to the folder but has no key
+# tampers with the media there. With a link in place of one item's chunk folder, the engine holding it still syncs,
+# and a picture added after reaches the other engine.
+# Paths: ^crates/engine/src/sync
+# Paths: ^crates/engine/src/media\.rs$
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
+set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
+usage="usage: scripts/verify/sync-media-folder.sh [--bin <dir>]: launches two built engines sharing one library in a scratch folder, tampers with the shared media there as someone with no key could, and proves the engines carry on and recover"
+bin="target/debug"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --bin) bin="${2:?--bin needs a folder}"; shift 2 ;;
+    -h|--help) echo "$usage"; exit 0 ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
+bin="$(cd "$bin" && pwd)" || { echo "sync-media-folder: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+engine="$bin/livepresenterd"
+cli="$bin/livepresenter"
+for binary in "$engine" "$cli"; do
+  [ -x "$binary" ] || { echo "sync-media-folder: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+done
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { echo "sync-media-folder: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
+ffmpeg="$ffmpeg_cache/bin/ffmpeg"
+export LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin"
+
+evidence="$root/evidence/sync-media-folder/$(date +%Y%m%d-%H%M%S)-$$"
+setup mkdir -p "$evidence"
+setup_into home_a mktemp -d "${TMPDIR:-/tmp}/tamper-home-a.XXXXXX"
+setup_into home_b mktemp -d "${TMPDIR:-/tmp}/tamper-home-b.XXXXXX"
+setup_into shared mktemp -d "${TMPDIR:-/tmp}/tamper-folder.XXXXXX"
+setup_into files mktemp -d "${TMPDIR:-/tmp}/tamper-files.XXXXXX"
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
+log="$evidence/steps.log"
+failures=0
+pid_a=""
+pid_b=""
+
+note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
+ok() { note "ok   $*"; }
+fail() { note "FAIL $*"; failures=$((failures + 1)); }
+cleanup() {
+  stop_pid "$pid_a"
+  stop_pid "$pid_b"
+  rm -rf "${home_a:?}" "${home_b:?}" "${shared:?}" "${files:?}"
+}
+trap cleanup EXIT
+
+{
+  echo "revision $(git -C "$root" rev-parse HEAD 2>/dev/null || echo none)$(git -C "$root" diff --quiet HEAD 2>/dev/null || echo ' dirty')"
+  shasum -a 256 "$engine" "$cli" "$ffmpeg"
+} > "$evidence/revision.txt"
+
+make() { setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y "$@"; }
+start_engine() {
+  local into="$1" name="$2" home="$3"
+  "$engine" --home "$home" >> "$evidence/engine-$name.log" 2>&1 &
+  printf -v "$into" '%s' "$!"
+  wait_engine "$!" "$home"
+}
+on() { local home="$1"; shift; LIVEPRESENTER_HOME="$home" "$cli" "$@" < /dev/null > /dev/null 2>> "$log"; }
+held() { LIVEPRESENTER_HOME="$1" "$cli" media list 2>> "$log" | python3 -I -c 'import json,sys; print(" ".join(sorted(m["id"] for m in json.load(sys.stdin)["media"])))'; }
+library="$shared/LivePresenter Library"
+
+make -f lavfi -i "color=c=0x2a6f97:s=640x360:d=1" -frames:v 1 "$files/harbour.png"
+make -f lavfi -i "color=c=0xd4a017:s=640x360:d=1" -frames:v 1 "$files/lantern.png"
+make -f lavfi -i "testsrc2=s=1280x720:r=30:d=8" -c:v mpeg4 -b:v 40M "$files/walk-in.mp4"
+
+start_engine pid_a a "$home_a" && ok "engine A ready" || { fail "engine A never started; $(tail -c 300 "$evidence/engine-a.log")"; exit 1; }
+start_engine pid_b b "$home_b" && ok "engine B ready" || { fail "engine B never started; $(tail -c 300 "$evidence/engine-b.log")"; exit 1; }
+LIVEPRESENTER_HOME="$home_a" "$cli" sync create --folder "$shared" > "$files/created.json" 2>> "$log"
+setup_to "$files/code" python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["code"])' "$files/created.json"
+LIVEPRESENTER_HOME="$home_b" "$cli" sync join --folder "$shared" < "$files/code" > /dev/null 2>> "$log" \
+  && ok "engine A starts a library and engine B joins it" || fail "joining failed; $(tail -c 300 "$log")"
+
+on "$home_a" media import "$files/harbour.png" --id harbour-blue
+on "$home_a" media import "$files/walk-in.mp4" --id walk-in
+on "$home_a" playlist create sunday "Sunday Morning"
+on "$home_a" playlist add sunday '{"kind":"media","media":"harbour-blue"}'
+on "$home_a" playlist add sunday '{"kind":"media","media":"walk-in"}'
+on "$home_a" sync now
+video_blob="$(find "$library/blobs" -name '2.lpchunk' -exec dirname {} \; | head -1)"
+[ -n "$video_blob" ] && ok "engine A wrote the video to the folder in chunks" || { fail "no chunk folder holds the video"; exit 1; }
+
+# A link where one item's chunks go: the folder refuses it, and that item alone waits.
+setup mkdir -p "$files/aside" "$files/outside"
+setup mv "$video_blob" "$files/aside/video-blob"
+setup mv "$library/media" "$files/aside/media"
+setup ln -s "$files/outside" "$video_blob"
+# Its id sorts after the video's, so it is written after the item that fails.
+on "$home_a" media import "$files/lantern.png" --id willow
+on "$home_a" playlist add sunday '{"kind":"media","media":"willow"}'
+LIVEPRESENTER_HOME="$home_a" "$cli" sync now < /dev/null > "$evidence/sync-with-link.out" 2>&1 \
+  && ok "engine A still syncs with a link in place of the video's chunk folder" \
+  || fail "engine A's sync failed over one item's link: $(head -c 300 "$evidence/sync-with-link.out")"
+[ -z "$(find "$files/outside" -mindepth 1 -print -quit)" ] && ok "nothing was written through the link" || fail "engine A wrote through the link: $(find "$files/outside" -mindepth 1 | head -3)"
+on "$home_b" sync now
+case " $(held "$home_b") " in
+  *" willow "*) ok "a picture added after still reaches engine B" ;;
+  *) fail "engine B holds $(held "$home_b"), not the picture added after the link" ;;
+esac
+
+if grep -rqF "$(cat "$files/code")" "$evidence" 2>/dev/null; then fail "the code appears in the evidence"; else ok "no evidence holds the code"; fi
+note "done: $failures failed; evidence in $evidence"
+[ "$failures" = 0 ]

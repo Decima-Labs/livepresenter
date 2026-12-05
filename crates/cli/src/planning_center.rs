@@ -57,11 +57,11 @@ pub fn run(action: PlanningCenterAction, client: &Client) -> Result<String> {
             &client.planning_center_import(&PlanningCenterImport { service_type, plan })?,
         )?,
         PlanningCenterAction::Links => serde_json::to_string(&client.planning_center_links()?)?,
-        PlanningCenterAction::Live { state } => serde_json::to_string(
-            &client.planning_center_live(&PlanningCenterLive {
+        PlanningCenterAction::Live { state } => {
+            serde_json::to_string(&client.planning_center_live(&PlanningCenterLive {
                 advance: state == "on",
-            })?,
-        )?,
+            })?)?
+        }
         PlanningCenterAction::Sync => serde_json::to_string(&client.planning_center_sync()?)?,
     })
 }

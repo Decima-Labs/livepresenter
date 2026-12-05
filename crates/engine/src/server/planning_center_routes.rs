@@ -12,8 +12,8 @@ use axum::{Json, Router};
 use livepresenter_api::library::{Cue, Label, Playlist, PlaylistId, SongId};
 use livepresenter_api::planning_center::{
     PlanningCenterConnect, PlanningCenterImport, PlanningCenterImported, PlanningCenterLink,
-    PlanningCenterLinks, PlanningCenterLive, PlanningCenterMatch, PlanningCenterMatched, PlanningCenterPlans,
-    PlanningCenterStatus,
+    PlanningCenterLinks, PlanningCenterLive, PlanningCenterMatch, PlanningCenterMatched,
+    PlanningCenterPlans, PlanningCenterStatus,
 };
 use livepresenter_api::songs::{ARRANGEMENT_MAX, NamedArrangement, SectionId, Song};
 use livepresenter_api::{ProblemCode, Scope, routes};
@@ -110,7 +110,11 @@ async fn live(
     })
     .await;
     if outcome.is_ok() {
-        tracing::info!(by = caller.id, advance, "set whether Services LIVE follows the show");
+        tracing::info!(
+            by = caller.id,
+            advance,
+            "set whether Services LIVE follows the show"
+        );
     }
     answer(outcome)
 }
