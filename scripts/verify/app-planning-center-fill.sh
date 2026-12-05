@@ -5,13 +5,16 @@
 # sheet without anything filled yet: it says how many placeholders matched and how many need the operator, each row
 # saying what fills it and how it was found, the song the library hasn't got offered from the plan's lyrics and the
 # tie left for the operator. Ticking the lyrics offer counts that song in, and Fill fills every match in one step,
-# closes the sheet, says how many are left, and keeps Fill from the library… for the one still to fill.
+# closes the sheet, says how many are left, and keeps Fill from the library… for the one still to fill. Then, in Run
+# with a song of the playlist live, clicking the placeholder still to fill says so in a small hint in its row, while the
+# song stays open beside the live column and on the screens; with nothing live it opens as before.
 # Owns: ^crates/app/ui/app\.js$
 # Paths: ^crates/app/
+# Paths: ^crates/app/ui/app\.css$
 # Paths: ^crates/engine/src/server/planning_center_fill\.rs$
 loop=app-planning-center-fill
 usage="usage: scripts/verify/app-planning-center-fill.sh [--bin <dir>]: starts the engine against a stand-in Planning Center and the operator app headless, pulls a plan, and fills its placeholders from one summary sheet"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",pane:v("#pane-pco"),plans:$$("#pcoPlans > div").length,sheet:!!$("#sheetFillAll")?.open,said:$("#fillAllSaid")?.textContent||"",rows:$$("#fillAllList > div").map(r=>r.dataset.state+"|"+r.querySelector(".k").textContent+"|"+r.querySelector(".v").textContent),lyrics:v("#fillAllLyricsRow"),offer:$("#fillAllLyricsSaid")?.textContent||"",go:$("#fillAllGo")?.textContent||"",goOff:!!$("#fillAllGo")?.disabled,err:v("#fillAllErr")?$("#fillAllErr").textContent:"",toast:$("#toast").classList.contains("on")?$("#toastText").textContent:"",again:v("#pcoFill"),done:v("#pcoDone")?$("#pcoDone").textContent:""}'
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",pane:v("#pane-pco"),plans:$$("#pcoPlans > div").length,sheet:!!$("#sheetFillAll")?.open,said:$("#fillAllSaid")?.textContent||"",rows:$$("#fillAllList > div").map(r=>r.dataset.state+"|"+r.querySelector(".k").textContent+"|"+r.querySelector(".v").textContent),lyrics:v("#fillAllLyricsRow"),offer:$("#fillAllLyricsSaid")?.textContent||"",go:$("#fillAllGo")?.textContent||"",goOff:!!$("#fillAllGo")?.disabled,err:v("#fillAllErr")?$("#fillAllErr").textContent:"",toast:$("#toast").classList.contains("on")?$("#toastText").textContent:"",again:v("#pcoFill"),done:v("#pcoDone")?$("#pcoDone").textContent:"",mode:app.mode,kind:app.pick?.cue?.kind||"",at:app.pick?.from?.at??-1,live:app.live?.cue?.song||"",hint:$("#shelf .item[data-at=\"8\"] .row-hint")?.textContent||"",empty:v("#cueEmpty")?$("#cueEmptyHead").textContent:"",slides:$$("#cueSlides .card").length}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
 
@@ -129,5 +132,15 @@ ask filled 'd.$("#fillAllGo").click();await d.until(s=>!s.sheet&&s.toast!=="");'
   && ok "Fill fills every match in one step, the lyrics song too" || fail "after Fill: $(kinds)"
 [ "$(ui filled toast)" = "Filled 6 of 7. 1 still to fill from the playlist." ] && [ "$(ui filled again)" = True ] \
   && ok "it closes the sheet, says one is left, and keeps Fill from the library… for it" || fail "after Fill: $(cat "$evidence/filled.json")"
+
+row='d.$("#shelf .item[data-playlist=\"planning-center-9100\"][data-at=\"AT\"]").click()'
+ask hinted 'for(const x of d.$$("dialog[open]"))x.close();d.$(".modes [data-mode=run]").click();d.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.mode==="run"&&d.$$("#shelf .item[data-playlist=\"planning-center-9100\"]").length===9);'"${row/AT/2}"';await d.until(s=>s.kind==="song"&&s.slides>0);d.$("#cueSlides .card").click();await d.until(s=>s.live==="harbour");'"${row/AT/8}"';await d.until(s=>s.hint!=="");'"${dom}placeholder-hint${dom_end}"
+[ "$(ui hinted hint)" = "Nothing to show yet, so Next skips it. Fill it when nothing's live." ] \
+  && ok "clicking the placeholder with a song live says so in a hint in its row" || fail "the placeholder clicked mid-service: $(cat "$evidence/hinted.json")"
+[ "$(ui hinted kind)" = song ] && [ "$(ui hinted at)" = 2 ] && [ -z "$(ui hinted empty)" ] && [ "$(ui hinted live)" = harbour ] \
+  && ok "and the live song stays open and on the screens, with no Not in the library page" || fail "the placeholder clicked mid-service opened $(ui hinted kind) at $(ui hinted at), page '$(ui hinted empty)', live '$(ui hinted live)'"
+ask idle 'd.$("#clearAll").click();await d.until(s=>s.live==="");'"${row/AT/8}"';await d.until(s=>s.kind==="placeholder");'
+[ "$(ui idle empty)" = "Not in the library" ] \
+  && ok "with nothing live, the placeholder opens with what it needs, as before" || fail "the placeholder clicked with nothing live: $(cat "$evidence/idle.json")"
 
 finish

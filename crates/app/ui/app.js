@@ -522,10 +522,10 @@ function cueRow(cue, meta, from = null) {
   const button = row(key, cueLabel(cue), meta, {
     current: () => app.pick.kind === "cue" && cueKey(app.pick.cue) === key && here(app.pick.from),
     live: () => cueKey(liveCue()?.cue) === key && (!app.liveFrom || here(app.liveFrom)),
-    onPick: () => pickCue(cue, from, null, !!from),
+    onPick: () => (hintsInstead(cue, from) ? hintRow(from) : pickCue(cue, from, null, !!from)),
     warning: cueWarning(cue),
   });
-  button.browse = () => pickCue(cue, from);
+  button.browse = () => (hintsInstead(cue, from) ? hintRow(from) : pickCue(cue, from));
   if (cue.kind === "song") button.addEventListener("contextmenu", (event) => {
     event.preventDefault();
     const playlist = from ? named("playlists", from.playlist) : null;
@@ -538,6 +538,24 @@ function cueRow(cue, meta, from = null) {
     libraryMenu(at, "songs", cue.song, themeItems(at, targets));
   });
   return button;
+}
+
+// A playlist's empty placeholder clicked while something is on the screens says so in its row, so the item open
+// beside what's live stays open.
+function hintsInstead(cue, from) {
+  return cue.kind === "placeholder" && Boolean(from) && describeLive(app.live) != null;
+}
+
+function hintRow(from) {
+  app.rowHint = { playlist: from.playlist, at: from.at };
+  app.drawn.shelf = null;
+  renderShelf();
+  clearTimeout(app.rowHintTimer);
+  app.rowHintTimer = setTimeout(() => {
+    app.rowHint = null;
+    app.drawn.shelf = null;
+    renderShelf();
+  }, 6000);
 }
 
 function emptyState(head, why) {
@@ -1279,6 +1297,9 @@ function itemRow(playlist, cue, at) {
   Object.assign(item, { draggable: true, title: `${cueLabel(cue)} · drag to move it in the playlist` });
   item.dataset.playlist = playlist.id;
   item.dataset.at = String(at);
+  if (app.rowHint?.playlist === playlist.id && app.rowHint.at === at) {
+    item.append(el("span", { className: "row-hint", role: "status" }, "Nothing to show yet, so Next skips it. Fill it when nothing's live."));
+  }
   item.addEventListener("dragstart", (event) => {
     if (locked() || app.link !== "up") return event.preventDefault();
     app.draggingItem = { playlist: playlist.id, at };
