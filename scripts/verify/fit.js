@@ -67,6 +67,7 @@ window.__fit = () => {
     const cs = getComputedStyle(e);
     const own = clipped(e, e.getBoundingClientRect());
     if (!own.box) continue;
+    if (e.matches("button, summary, label, .btn, [role=button], [role=tab], [role=menuitem]") && words(e) && (cs.webkitUserSelect || cs.userSelect) !== "none") say("selectable", e);
     if (e.matches(CONTROL) && !e.matches(PROSE)) {
       const gap = parseFloat(cs.fontSize) * 0.6;
       const lines = runs(e);
@@ -210,6 +211,20 @@ window.__fit = () => {
     if (gaps.length && Math.max(...gaps) - Math.min(...gaps) > 2) problems.add("uneven gaps " + gaps.join("/") + " in " + name(pane));
     const steps = [...pane.querySelectorAll(".k")].filter(shown).map((e) => /^(\d+) · /.exec(e.textContent.trim())?.[1]).filter(Boolean).map(Number);
     if (steps.some((n, i) => n !== i + 1)) problems.add("steps go " + steps.join(", ") + " in " + name(pane));
+  }
+  /* A popover or menu sits wholly in the window and in each box that clips it, a scrolling one too: what's past a
+     scroller's left or top edge can't be scrolled to, as Brightness's screen names once were. */
+  for (const e of document.querySelectorAll(".pop, .brightpop, [role=menu]")) {
+    if (!shown(e)) continue;
+    const r = e.getBoundingClientRect();
+    let off = r.left < -1 || r.top < -1 || r.right > innerWidth + 1 || r.bottom > innerHeight + 1;
+    for (let a = e.parentElement; !off && getComputedStyle(e).position !== "fixed" && a && a !== document.documentElement; a = a.parentElement) {
+      const cs = getComputedStyle(a);
+      if (cs.overflowX === "visible" && cs.overflowY === "visible") continue;
+      const q = a.getBoundingClientRect();
+      off = r.left < q.left - 1 || r.right > q.right + 1 || r.top < q.top - 1 || (!/auto|scroll/.test(cs.overflowY) && r.bottom > q.bottom + 1);
+    }
+    if (off) problems.add("popover cut " + name(e));
   }
   /* A panel marked data-whole, such as the Clear panel, and an open sheet's title bar and buttons row must be wholly
      in sight without scrolling. */
@@ -430,6 +445,8 @@ window.__tour = async (d, keep) => {
     document.querySelector("#welcome").hidden = true;
     closeItemOpts();
     closeMenu(false);
+    closeSyncPop?.();
+    for (const x of document.querySelectorAll("details[open]")) x.open = false;
   };
   const click = (s) => {
     const e = d.$(s);
@@ -483,6 +500,10 @@ window.__tour = async (d, keep) => {
     row.dispatchEvent(new MouseEvent("contextmenu", { bubbles: true, cancelable: true, clientX: r.left + 24, clientY: r.top + 12 }));
   });
   await look("item options", async () => { await shelf("playlists"); click("#shelf .item"); await d.hold(200); click("#itemOptsBtn"); });
+  await look("brightness", async () => { setMode("run"); click("#brightness > summary"); });
+  await look("transitions", async () => { setMode("run"); click("#moves > summary"); });
+  await look("theme menu", async () => { await shelf("themes"); click("#shelf .theme"); });
+  await look("library sync", async () => { setMode("run"); openSyncPop(); });
   await look("editor", async () => { await shelf("songs"); click("#shelf .item"); await d.hold(200); click("#editBtn"); });
   closeEditor();
   await look("type words", async () => { await shelf("playlists"); click("#wordsBtn"); });
