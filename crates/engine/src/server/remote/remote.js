@@ -7,6 +7,8 @@ let listed = null;
 let from = null;
 let looks = null;
 let look = null;
+let props = null;
+let up = [];
 
 async function call(path, body) {
   const init = { method: body === undefined ? "GET" : "POST", credentials: "same-origin" };
@@ -23,6 +25,7 @@ function signedOut() {
   shown = null;
   listed = null;
   looks = null;
+  props = null;
   $("remote").hidden = true;
   $("signin").hidden = false;
   $("pin").focus();
@@ -45,6 +48,9 @@ function show(now) {
   look = now.look ?? null;
   if (control && (looks === null || (look && !looks.some((one) => one.id === look)))) loadLooks();
   else markLook();
+  up = now.props ?? [];
+  if (control && props === null) loadProps();
+  else markProps();
   if (control && listed === null) loadPlaylists();
   else if (control && from && from.playlist !== shown) openPlaylist(from.playlist);
   else mark();
@@ -127,6 +133,29 @@ function markLook() {
   }
 }
 
+async function loadProps() {
+  props = [];
+  const response = await call("/props");
+  if (!response.ok) return;
+  props = (await response.json()).props;
+  $("props").replaceChildren(
+    ...props.map(({ id, name }) => {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.textContent = name;
+      button.dataset.prop = id;
+      return button;
+    }),
+  );
+  markProps();
+}
+
+function markProps() {
+  for (const button of $("props").querySelectorAll("button")) {
+    button.setAttribute("aria-pressed", String(up.includes(button.dataset.prop)));
+  }
+}
+
 function mark() {
   const at = from && from.playlist === shown ? String(from.at) : null;
   for (const button of $("items").querySelectorAll("button")) {
@@ -168,6 +197,11 @@ $("items").addEventListener("click", async (event) => {
 $("looks").addEventListener("click", async (event) => {
   const button = event.target.closest("button");
   if (button) answer(await call("/look", { look: button.dataset.look }));
+});
+
+$("props").addEventListener("click", async (event) => {
+  const button = event.target.closest("button");
+  if (button) answer(await call("/prop", { media: button.dataset.prop }));
 });
 
 for (const button of $("clears").querySelectorAll("button")) {

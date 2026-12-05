@@ -1,6 +1,7 @@
 //! Props: a picture from Media, such as the church's logo, shown above the slides on each screen
 //! whose look includes props, until taken down. A picture with clear parts lets the slide show
-//! through them, so a logo in one corner sits over every slide that follows.
+//! through them, so a logo in one corner sits over every slide that follows. Several can be up at
+//! once, each in its own place and with its own transition.
 
 use std::borrow::Cow;
 
@@ -9,8 +10,13 @@ use serde::{Deserialize, Serialize};
 
 use crate::command::{Operation, Scope};
 use crate::library::MediaId;
+use crate::screens::Transition;
 
-/// Puts a picture from Media above the slides, in place of any prop already up.
+/// How many props can be up at once; a show beyond this is refused.
+pub const PROPS_MAX: usize = 8;
+
+/// Puts a picture from Media above the slides, on top of the props already up; showing one that
+/// is already up moves it, or changes its transition, where it is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ShowProp {
@@ -19,6 +25,10 @@ pub struct ShowProp {
     /// A corner to set the picture in, such as a logo bug; without it the picture fills the screen.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<PropPlace>,
+    /// How this prop comes up and goes down; without it, each screen's own transition. A cut
+    /// pops it and a wipe uncovers it from the left; any other kind dissolves.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transition: Option<Transition>,
 }
 
 /// Where a prop smaller than the screen sits: in a corner, inset from its edges.
@@ -102,18 +112,25 @@ impl JsonSchema for PropWidth {
     }
 }
 
-/// Takes the prop down, leaving the slides under it.
+/// Takes one prop down in its own transition, or every prop when no media is given, leaving the
+/// slides under them.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
-pub struct ClearProp {}
+pub struct ClearProp {
+    /// The prop to take down; it must be up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaId>,
+}
 
-/// The prop above the slides.
+/// A prop above the slides.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct ShownProp {
     pub media: MediaId,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub place: Option<PropPlace>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transition: Option<Transition>,
 }
 
 pub const SHOW_PROP: Operation = Operation {
@@ -121,7 +138,7 @@ pub const SHOW_PROP: Operation = Operation {
     path: "/v1/live/show-prop",
     scope: Scope::LiveControl,
     cli: "prop show",
-    summary: "Put a picture from Media, such as a logo, above the slides on each screen whose look shows props",
+    summary: "Put a picture from Media, such as a logo, above the slides and any props up, on each screen whose look shows props",
 };
 
 pub const CLEAR_PROP: Operation = Operation {
@@ -129,5 +146,5 @@ pub const CLEAR_PROP: Operation = Operation {
     path: "/v1/live/clear-prop",
     scope: Scope::LiveControl,
     cli: "prop clear",
-    summary: "Take the prop down, leaving the slides under it",
+    summary: "Take one prop down, or all of them, leaving the slides under them",
 };

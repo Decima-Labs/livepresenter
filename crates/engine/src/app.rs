@@ -13,7 +13,7 @@ use livepresenter_api::displays::{
 use livepresenter_api::library::{MediaId, Slide, StageLayoutId, TimerId};
 use livepresenter_api::lower_thirds::ShowLowerThird;
 use livepresenter_api::messages::ShownMessage;
-use livepresenter_api::props::ShownProp;
+use livepresenter_api::props::{PROPS_MAX, ShownProp};
 use livepresenter_api::screen_looks::ScreenLook;
 use livepresenter_api::screens::{
     Layers, Look, MovingScreen, NoteText, OutputFit, OutputName, Pattern, Patterns, ScreenName,
@@ -115,8 +115,10 @@ pub enum ScreenOp {
     /// A stage layout was deleted; each stage screen leaves it if it used it.
     StageLayoutGone(StageLayoutId),
     Pattern(ScreenName, Option<Pattern>),
-    /// Puts a prop above the slides, or takes it down.
-    Prop(Option<(ShownProp, Picture)>),
+    /// Puts a prop above the slides and any props up, or moves one already up.
+    ShowProp(ShownProp, Picture),
+    /// Takes one prop down, or all of them.
+    ClearProps(Option<MediaId>),
 }
 
 /// Why a display choice was refused, and what to say.
@@ -633,6 +635,53 @@ impl App {
             .map_err(|e| format!("{e:#}"))
     }
 
+    /// Puts a prop on top, or changes one already up where it is, dropping the bottom one past
+    /// the most that can be up.
+    fn show_prop(&mut self, shown: &ShownProp, picture: &Picture) {
+        let props = &mut self.state.props;
+        match props.iter_mut().find(|up| up.media == shown.media) {
+            Some(up) => *up = shown.clone(),
+            None => props.push(shown.clone()),
+        }
+        if props.len() > PROPS_MAX {
+            let gone = props.remove(0);
+            if let Some(screen) = &mut self.screen {
+                screen.renderer.clear_props(Some(&gone.media));
+            }
+        }
+        self.state.prop = props.last().cloned();
+        if let Some(screen) = &mut self.screen {
+            if !self.cut {
+                screen
+                    .renderer
+                    .overlays_changing(&self.state.screens, shown.transition);
+            }
+            screen.renderer.show_prop(shown, picture);
+        }
+    }
+
+    /// Takes one prop down in its own transition, or all of them in each screen's.
+    fn clear_props(&mut self, media: Option<&MediaId>) {
+        let props = &mut self.state.props;
+        let own = media.and_then(|media| {
+            props
+                .iter()
+                .find(|up| up.media == *media)
+                .map(|up| up.transition)
+        });
+        let fading = !self.cut && (own.is_some() || (media.is_none() && !props.is_empty()));
+        props.retain(|up| media.is_some_and(|media| *media != up.media));
+        self.state.prop = props.last().cloned();
+        if let Some(screen) = &mut self.screen {
+            if fading {
+                screen
+                    .renderer
+                    .overlays_changing(&self.state.screens, own.flatten());
+            }
+            screen.renderer.clear_props(media);
+        }
+    }
+
     fn change_screens(&mut self, op: ScreenOp) {
         let screens = &mut self.state.screens;
         match op {
@@ -695,18 +744,8 @@ impl App {
                 }
             }
             ScreenOp::Pattern(screen, pattern) => screens.patterns.set(screen, pattern),
-            ScreenOp::Prop(shown) => {
-                let (prop, picture) = shown.unzip();
-                let place = prop.as_ref().and_then(|prop| prop.place);
-                let fading = !self.cut && (prop.is_some() || self.state.prop.is_some());
-                self.state.prop = prop;
-                if let Some(screen) = &mut self.screen {
-                    if fading {
-                        screen.renderer.overlays_changing(&self.state.screens);
-                    }
-                    screen.renderer.set_prop(picture.as_ref(), place);
-                }
-            }
+            ScreenOp::ShowProp(shown, picture) => self.show_prop(&shown, &picture),
+            ScreenOp::ClearProps(media) => self.clear_props(media.as_ref()),
         }
         self.state.screens.frozen = self.held.is_some();
         if let Some(screen) = &mut self.screen {
@@ -790,7 +829,7 @@ impl App {
         self.state.message = shown;
         if let Some(screen) = &mut self.screen {
             if fading {
-                screen.renderer.overlays_changing(&self.state.screens);
+                screen.renderer.overlays_changing(&self.state.screens, None);
             }
             let text = self.state.message.as_ref().map(|shown| shown.text.as_str());
             screen.renderer.set_message(text);
@@ -817,7 +856,7 @@ impl App {
         self.state.lower_third = shown.map(|shown| shown.0.clone());
         if let Some(screen) = &mut self.screen {
             if fading {
-                screen.renderer.overlays_changing(&self.state.screens);
+                screen.renderer.overlays_changing(&self.state.screens, None);
             }
             screen
                 .renderer

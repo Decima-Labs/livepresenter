@@ -22,7 +22,7 @@ use livepresenter_api::library::{
 };
 use livepresenter_api::lower_thirds::ShowLowerThird;
 use livepresenter_api::messages::{ShowMessage, ShownMessage};
-use livepresenter_api::props::{ShowProp, ShownProp};
+use livepresenter_api::props::{ClearProp, PROPS_MAX, ShowProp, ShownProp};
 use livepresenter_api::screens::{FrameQuery, SetLook};
 use livepresenter_api::{
     AiArm, ArmRequest, Command, Health, Kind, Me, MintedToken, NewToken, Problem, ProblemCode,
@@ -1858,8 +1858,8 @@ async fn cleared(shared: &Shared, layers: &ClearLayers) -> Result<Command, Respo
             return Err(gone);
         }
     }
-    if layers.has(ClearLayer::Props) && state.prop.is_some() {
-        let gone = screens(shared, ScreenOp::Prop(None)).await;
+    if layers.has(ClearLayer::Props) && !state.props.is_empty() {
+        let gone = screens(shared, ScreenOp::ClearProps(None)).await;
         if !gone.status().is_success() {
             return Err(gone);
         }
@@ -1949,7 +1949,7 @@ async fn perform_beside(shared: &Shared, command: LiveCmd) -> Response {
         LiveCmd::ShowMessage(show) => show_message(shared, show).await,
         LiveCmd::ClearMessage(_) => message(shared, None).await,
         LiveCmd::ShowProp(show) => show_prop(shared, show).await,
-        LiveCmd::ClearProp(_) => screens(shared, ScreenOp::Prop(None)).await,
+        LiveCmd::ClearProp(clear) => clear_prop(shared, clear).await,
         LiveCmd::ShowLowerThird(show) => show_lower_third(shared, show).await,
         LiveCmd::ClearLowerThird(_) => lower_third(shared, None).await,
         LiveCmd::Freeze(_) => screens(shared, ScreenOp::Freeze).await,
@@ -2208,6 +2208,23 @@ async fn show_message(shared: &Shared, show: ShowMessage) -> Response {
     }
 }
 
+/// Takes one prop down, refusing one that isn't up, or all of them.
+async fn clear_prop(shared: &Shared, clear: ClearProp) -> Response {
+    if let Some(media) = &clear.media {
+        match ask(&shared.proxy, None, UserEvent::State).await {
+            Ok(state) if state.props.iter().any(|up| up.media == *media) => {}
+            Ok(_) => {
+                return problem(
+                    ProblemCode::PropNotUp,
+                    &format!("{media} isn't up as a prop; see livepresenter state"),
+                );
+            }
+            Err(response) => return response,
+        }
+    }
+    screens(shared, ScreenOp::ClearProps(clear.media)).await
+}
+
 /// A picture from Media above the slides, read and decoded off the async workers.
 async fn show_prop(shared: &Shared, show: ShowProp) -> Response {
     let kind = shared
@@ -2238,6 +2255,16 @@ async fn show_prop(shared: &Shared, show: ShowProp) -> Response {
             );
         }
     }
+    let up = match ask(&shared.proxy, None, UserEvent::State).await {
+        Ok(state) => state.props,
+        Err(response) => return response,
+    };
+    if up.len() >= PROPS_MAX && up.iter().all(|up| up.media != show.media) {
+        return problem(
+            ProblemCode::PropsFull,
+            &format!("{PROPS_MAX} props are up; take one down with livepresenter prop clear"),
+        );
+    }
     let library = Arc::clone(&shared.media);
     let media = show.media.clone();
     let read = tokio::task::spawn_blocking(move || library.page(&media, 0))
@@ -2249,8 +2276,9 @@ async fn show_prop(shared: &Shared, show: ShowProp) -> Response {
             let shown = ShownProp {
                 media: show.media,
                 place: show.place,
+                transition: show.transition,
             };
-            screens(shared, ScreenOp::Prop(Some((shown, picture)))).await
+            screens(shared, ScreenOp::ShowProp(shown, picture)).await
         }
         Err(error) => {
             tracing::error!(error = format!("{error:#}"), "couldn't show a prop");

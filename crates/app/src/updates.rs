@@ -387,7 +387,7 @@ fn clear(home: &Path) -> bool {
         state.live == Live::Nothing
             && state.video.is_none()
             && state.message.is_none()
-            && state.prop.is_none()
+            && state.props.is_empty()
             && state.lower_third.is_none()
             && state.timers.is_empty()
             && state.sound.is_none()
