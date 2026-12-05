@@ -77,6 +77,8 @@ const app = {
   sheet: null,
   sheetFor: null,
   slidesTicket: 0,
+  // Bumped when the picked cue's slides arrive, which redraws the picked cue but not the shelf.
+  picked: 0,
   refTicket: 0,
   refFault: null,
   refHits: null,
@@ -457,12 +459,26 @@ function playlistWarnings(playlist) {
 }
 
 // "John 3:16-18", "Ps 23", "1 John 1:9": a book by its OSIS id, its name or the start of its name.
+// A row's marks, whether it's picked and whether it's live, are read again by markShelf, so picking
+// or going live re-marks the shelf's rows rather than drawing thousands of them again.
 function row(key, title, meta, { current, live, onPick, warning = null }) {
-  const button = el("button", { className: `item${live ? " is-live" : ""}`, type: "button", "aria-current": String(current), title },
+  const button = el("button", { className: "item", type: "button", title },
     el("span", { className: "t" }, title), el("span", { className: "m" }, meta), ...(warning ? [warnBadge(warning)] : []));
   button.dataset.key = key;
+  button.marks = () => [current(), live()];
+  markRow(button);
   button.addEventListener("click", onPick);
   return button;
+}
+
+function markRow(button) {
+  const [current, live] = button.marks();
+  if (button.getAttribute("aria-current") !== String(current)) button.setAttribute("aria-current", String(current));
+  if (button.classList.contains("is-live") !== live) button.classList.toggle("is-live", live);
+}
+
+function markShelf() {
+  for (const button of $("#shelf").querySelectorAll(".item")) if (button.marks) markRow(button);
 }
 
 // A row picked from a playlist remembers its place, so Next runs on into the playlist's next item.
@@ -470,8 +486,8 @@ function cueRow(cue, meta, from = null) {
   const key = cueKey(cue);
   const here = (place) => !from || (place?.playlist === from.playlist && place.at === from.at);
   const button = row(key, cueLabel(cue), meta, {
-    current: app.pick.kind === "cue" && cueKey(app.pick.cue) === key && here(app.pick.from),
-    live: cueKey(liveCue()?.cue) === key && (!app.liveFrom || here(app.liveFrom)),
+    current: () => app.pick.kind === "cue" && cueKey(app.pick.cue) === key && here(app.pick.from),
+    live: () => cueKey(liveCue()?.cue) === key && (!app.liveFrom || here(app.liveFrom)),
     onPick: () => pickCue(cue, from, null, !!from),
     warning: cueWarning(cue),
   });
@@ -603,8 +619,8 @@ function foundRow(hit) {
   const key = cueKey(cue);
   const meta = hit.slide == null ? (hit.ccli ? `CCLI ${hit.ccli}` : "") : `Slide ${hit.slide + 1} · ${foundLine(hit.words, app.found.words)}`;
   return row(key, hit.title, meta, {
-    current: app.pick.kind === "cue" && cueKey(app.pick.cue) === key && !app.pick.from,
-    live: cueKey(liveCue()?.cue) === key && !app.liveFrom,
+    current: () => app.pick.kind === "cue" && cueKey(app.pick.cue) === key && !app.pick.from,
+    live: () => cueKey(liveCue()?.cue) === key && !app.liveFrom,
     onPick: () => pickCue(cue, null, hit.slide ?? null),
   });
 }
@@ -905,7 +921,9 @@ function mediaTile(item) {
   });
   tile.addEventListener("dragend", endPlaylistDrag);
   const pic = tile.querySelector(".pic");
-  mediaThumb(item.id).then((url) => url && pic.prepend(el("img", { src: url, alt: "", draggable: false })));
+  pic.show = () => mediaThumb(item.id).then((url) => url && pic.prepend(el("img", { src: url, alt: "", draggable: false })));
+  if (mediaThumbs.has(item.id)) pic.show();
+  else thumbsInView().observe(pic);
   if (item.duration_ms != null && item.kind === "video") {
     pic.append(el("span", { className: "dur" }, clockText(Math.round(item.duration_ms / 1000))));
   }
@@ -1095,9 +1113,16 @@ async function fileDropped(event) {
 function renderShelf() {
   const find = $("#find").value.trim();
   findSongs(find);
-  if (unchanged("shelf", app.shelf, app.pick.kind, app.pick.bible, cueKey(app.pick.cue), app.pick.from, app.liveFrom, find, app.shelf === "audio" && app.audio?.playing?.media)) return renderAudioBar();
-  for (const button of document.querySelectorAll("#shelves [data-shelf]")) button.setAttribute("aria-pressed", String(button.dataset.shelf === app.shelf));
   $("#wordsBtn").setAttribute("aria-pressed", String(app.pick.kind === "words"));
+  // What's picked and what's live only re-mark the rows, so a library of thousands isn't drawn
+  // again on every click and every slide.
+  const drawn = JSON.stringify([app.loaded, app.link === "up", app.shelf, find, app.shelf === "audio" && app.audio?.playing?.media]);
+  if (app.drawn.shelf === drawn) {
+    markShelf();
+    return renderAudioBar();
+  }
+  app.drawn.shelf = drawn;
+  for (const button of document.querySelectorAll("#shelves [data-shelf]")) button.setAttribute("aria-pressed", String(button.dataset.shelf === app.shelf));
   $("#newSongBtn").hidden = app.shelf !== "songs";
   $("#dupesBtn").hidden = app.shelf !== "songs";
   $("#newPlBtn").hidden = app.shelf !== "playlists";
@@ -1127,11 +1152,11 @@ function renderShelf() {
     rows = tracks.length ? [audioBar(), el("div", { className: "tracks" }, ...tracks)] : [];
   } else {
     rows = list.filter((bible) => matches(bible.name, bible.id)).map((bible) => row(`bible|${bible.id}`, bible.name, bible.license, {
-      current: app.pick.kind === "bible" && app.pick.bible === bible.id,
-      live: liveCue()?.cue.kind === "scripture" && liveCue().cue.bible === bible.id,
+      current: () => app.pick.kind === "bible" && app.pick.bible === bible.id,
+      live: () => liveCue()?.cue.kind === "scripture" && liveCue().cue.bible === bible.id,
       onPick: () => pickBible(bible.id),
     }));
-    if (find && !rows.length) rows = list.map((bible) => row(`find|${bible.id}`, find, `Open in ${bible.name}`, { current: false, live: false, onPick: () => findPassage(bible.id, find) }));
+    if (find && !rows.length) rows = list.map((bible) => row(`find|${bible.id}`, find, `Open in ${bible.name}`, { current: () => false, live: () => false, onPick: () => findPassage(bible.id, find) }));
   }
   if (list?.length && !rows.length) rows = [emptyState("Nothing matches", `Nothing on this shelf has \u201c${find}\u201d in it.`)];
   $("#shelf").replaceChildren(...rows);
@@ -1278,7 +1303,7 @@ function renderPick() {
 }
 
 function drawPick() {
-  if (unchanged("pick", app.pick.kind, app.pick.bible, app.pick.playlist, cueKey(app.pick.cue), app.pick.from, app.pick.at, app.liveFrom, app.sending, app.logo, app.props.join("|"), $("#ref").value.trim() !== "", faultText(app.refFault))) return;
+  if (unchanged("pick", app.picked, app.pick.kind, app.pick.bible, app.pick.playlist, cueKey(app.pick.cue), app.pick.from, app.pick.at, app.liveFrom, app.sending, app.logo, app.props.join("|"), $("#ref").value.trim() !== "", faultText(app.refFault))) return;
   const words = app.pick.kind === "words";
   $("#wordsPane").hidden = !words;
   $("#cuePane").hidden = words;
@@ -1439,7 +1464,7 @@ async function fillPlaceholder(cue) {
 async function loadSlides(cue) {
   const ticket = ++app.slidesTicket;
   app.slides = null;
-  app.loaded += 1;
+  app.picked += 1;
   renderPick();
   if (!cue) return;
   let slides;
@@ -1457,7 +1482,7 @@ async function loadSlides(cue) {
   }
   if (ticket !== app.slidesTicket) return;
   app.slides = slides;
-  app.loaded += 1;
+  app.picked += 1;
   renderPick();
 }
 
@@ -1505,7 +1530,7 @@ async function loadSheet(items) {
     .then((answer) => ({ cue, list: answer.slides, off: answer.off ?? [] }), (fault) => ({ cue, fault }))));
   if (ticket !== app.slidesTicket) return;
   app.sheet = sheet;
-  app.loaded += 1;
+  app.picked += 1;
   renderPick();
 }
 
@@ -4977,6 +5002,19 @@ function frameCanvas(id) {
 
 // The editor redraws on every click, so each picture is fetched once per run rather than per redraw.
 const mediaThumbs = new Map();
+// A shelf of hundreds of pictures asks only for those within a screen of view, so the ones on screen
+// don't wait behind the rest: with 500 they took half a second to appear.
+let thumbsSeen = null;
+function thumbsInView() {
+  thumbsSeen ??= new IntersectionObserver((seen) => {
+    for (const { target, isIntersecting } of seen) {
+      if (!isIntersecting) continue;
+      thumbsSeen.unobserve(target);
+      target.show();
+    }
+  }, { root: $("#shelf").parentElement, rootMargin: "100% 0px" });
+  return thumbsSeen;
+}
 function mediaThumb(id) {
   if (!mediaThumbs.has(id)) mediaThumbs.set(id, pngUrl("media_thumbnail", { id }).catch(() => null));
   return mediaThumbs.get(id);

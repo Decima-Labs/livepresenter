@@ -442,8 +442,8 @@ ask switch "$(pick "Second Made-Up Translation")"'await d.until(s=>s.meta.starts
   || fail "switching translation: the box reads $(ui switch ref) and the passage $(ui switch meta)"
 ask switch-back "$(pick "Loop Made-Up Translation")"'await d.until(s=>s.meta.startsWith("John 3:16-18 LOOP"))'
 
-ask words 'd.$("#wordsBtn").click();await d.until(s=>s.pane==="words")'
-[ "$(ui words pane)" = words ] && ok "Type words brings the words composer back" || fail "Type words: $(cat "$evidence/words.json")"
+ask words 'd.$("#wordsBtn").click();await d.until(s=>s.pane==="words"&&d.$("#wordsBtn").getAttribute("aria-pressed")==="true")'
+[ "$(ui words pane)" = words ] && ok "Type words brings the words composer back and shows itself pressed" || fail "Type words: $(cat "$evidence/words.json")"
 
 # song_parts: the song as the engine keeps it, one line per section, then its arrangement and theme.
 song_parts() { "$cli" song show harbour-lights | python3 -I -c 'import json,sys; s=json.load(sys.stdin); print("; ".join("%s=%r" % (x["id"], x["text"]) for x in s["sections"]), s.get("arrangement"), s.get("theme"))'; }
