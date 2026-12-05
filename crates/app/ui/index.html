@@ -140,6 +140,16 @@
       </div>
     </section>
 
+    <section class="mediabin" id="mediaBin" aria-label="Media bin">
+      <div class="binsize" id="binSize" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Media bin height" aria-controls="binTiles" aria-valuemin="120" aria-valuemax="600" aria-valuenow="200" title="Drag to make the media bin taller or shorter"></div>
+      <div class="binbar">
+        <button class="fold" type="button" id="binFold" aria-expanded="true" aria-controls="binTiles"><span class="chev" aria-hidden="true"></span>Media bin</button>
+        <div class="seg-ctl" role="group" aria-label="What the bin shows" id="binTabs"><button type="button" data-bintab="media" aria-pressed="true">Media</button><button type="button" data-bintab="audio" aria-pressed="false">Audio</button></div>
+        <span class="small binhelp" id="binHelp"></span>
+      </div>
+      <div class="bintiles" id="binTiles"></div>
+    </section>
+
     <aside class="col livecol" aria-label="On screen now">
       <div class="livehead">
         <h2>Live</h2>
