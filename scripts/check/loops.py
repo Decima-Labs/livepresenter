@@ -8,7 +8,8 @@ matching it need is claimed with `# Owns:` instead, by each loop that needs it. 
 owns it, or, when none does, every loop whose `# Paths:` match it. A loop also runs when its own script changes, and
 when a helper in scripts/verify/ that it reads changes. It runs too when it holds word for word on-screen text a
 change takes out, or the text on a line beside one the change adds or takes out, so a loop that reads a message or a
-list runs when that changes. SHARED paths run every loop and UNTESTED paths none. The selector itself, a path nothing
+list runs when that changes, and when it reads an element by an id a changed line names, so a loop that reads a value
+the page fills in runs when the fill changes. SHARED paths run every loop and UNTESTED paths none. The selector itself, a path nothing
 matches, a symlink or submodule, and a name with a line break run every loop.
 Each changed path takes the loops of the headers at the base and at the commit, so a header narrowed beside a change
 still runs what it named before. `pre-pr.sh --all` diffs from the empty tree, so it runs every loop too. Everything
@@ -40,6 +41,8 @@ EVERY = None
 # Each is matched on its own, since in markup `"><span class="` reads as a quoted string around the words.
 TEXT = tuple(re.compile(p) for p in (r'"((?:[^"\\\n]|\\.){12,})"', r"'((?:[^'\\\n]|\\.){12,})'", r"`([^`$\n]{12,})",
                                      r">([^<>\n]{12,})<"))
+# An element a line names by its id, as the UI reads and writes it.
+IDS = re.compile(r"""\$\(\s*["'`]#([\w-]+)|getElementById\(\s*["'`]([\w-]+)""")
 # A file only some loops drive would change what the other loops prove if it reached every route.
 WHOLE_ROUTER = re.compile(r"\w+\s*:\s*(axum::)?Router\s*<|\.(fallback|fallback_service)\s*\(")
 
@@ -165,6 +168,24 @@ def expecting(sha: str, texts: set[str]) -> set[str]:
     return found
 
 
+def changed_ids(base: str, sha: str, path: str) -> set[str]:
+    """The ids of the elements on the lines a change adds or takes out. A line that swaps a value the engine sends for
+    fixed text takes out no text a loop holds, yet a loop that reads that element sees it change."""
+    lines = git("diff", "-U0", "--no-renames", base, sha, "--", path).decode(errors="replace").splitlines()
+    return {"#" + "".join(found) for line in lines if line.startswith(("-", "+")) and not line.startswith(("---", "+++"))
+            for found in IDS.findall(line[1:])}
+
+
+def reading(sha: str, ids: set[str]) -> set[str]:
+    """The loops at sha that read any of the elements by id."""
+    found: set[str] = set()
+    for name in sorted(ids):
+        hits = subprocess.run(["git", "grep", "-l", "-F", "-w", "-e", name, sha, "--", f"{VERIFY}*.sh"],
+                              capture_output=True).stdout.decode()
+        found |= {line.split(":", 1)[1][len(VERIFY):] for line in hits.splitlines()} - {PLANTER}
+    return found
+
+
 def select(base: str, sha: str) -> list[str]:
     loops, problems = at(sha)
     if problems:
@@ -198,6 +219,12 @@ def select(base: str, sha: str) -> list[str]:
                 if reads - picked:
                     print(f"loops: {' '.join(sorted(reads - picked))}, because they read text {path} changes",
                           file=sys.stderr)
+                picked |= reads
+                ids = changed_ids(base, sha, path)
+                reads = reading(sha, ids)
+                if reads - picked:
+                    print(f"loops: {' '.join(sorted(reads - picked))}, because they read {' '.join(sorted(ids))}, "
+                          f"which {path} changes", file=sys.stderr)
                 picked |= reads
         if why:
             print(f"loops: every loop, because {path} changed and {why}", file=sys.stderr)
