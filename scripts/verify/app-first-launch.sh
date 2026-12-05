@@ -10,7 +10,8 @@
 # on a second empty home with a made-up ProPresenter library in the app's Documents › ProPresenter and two displays
 # beside the Mac's own, the card finds that folder on its own, one click brings its song over, the screens step
 # suggests the projector for the audience and the second display for the stage, and Use these puts each full screen
-# there in the engine; `settings set` afterwards keeps the welcome seen.
+# there in the engine, keeping the projector by name, so unplugging it shows the audience screen nowhere rather than on
+# the stage display; `settings set` afterwards keeps the welcome seen.
 # Paths: ^crates/app/
 # Paths: ^crates/api/src/(settings|propresenter/bring)\.rs$
 # Paths: ^crates/cli/src/main\.rs$
@@ -132,6 +133,12 @@ screens = {s["screen"]: s for s in json.load(open(sys.argv[1]))["screens"]}
 assert screens["audience"]["on"] == "2" and screens["audience"]["full_screen"], screens
 assert screens["stage"]["on"] == "3" and screens["stage"]["full_screen"], screens
 PY
+setup_to "$scratch/displays.json" printf '[%s,%s]\n' "$mac" "$stage"
+unplugged() { "$cli" screens displays 2>> "$log" | python3 -I -c 'import json,sys; a={s["screen"]: s for s in json.load(sys.stdin)["screens"]}["audience"]; sys.exit(0 if a.get("on") is None and a["chosen"].get("connected") is False else 1)'; }
+wait_for "the engine to see EPSON PJ unplugged" unplugged '"$cli" screens displays' \
+  && ok "with EPSON PJ unplugged after Use these, the audience screen shows nowhere and says EPSON PJ isn't connected, rather than moving onto Stage TV" \
+  || fail "after unplugging EPSON PJ the engine's screens: $("$cli" screens displays 2>&1 | head -c 600)"
+setup_to "$scratch/displays.json" printf '[%s,%s,%s]\n' "$mac" "$projector" "$stage"
 "$cli" settings show > "$evidence/used-settings.json" 2>> "$log"
 [ "$(field "$evidence/used-settings.json" welcomed)" = True ] && ok "finishing the welcome keeps that it was seen" || fail "settings after Use these: $(cat "$evidence/used-settings.json")"
 "$cli" settings set --verses-per-slide 2 > "$evidence/set-settings.json" 2>> "$log"
