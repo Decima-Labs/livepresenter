@@ -1,0 +1,115 @@
+#!/bin/bash
+# Proves: The library's shelves rename and delete what they hold, from each row's context menu, never for good at once
+# and never what's in use: a song in a playlist isn't deleted and the toast says which playlist holds it; a song in none
+# leaves the engine and Undo in the toast puts it back under its id; a playlist renamed in place keeps its id, and one
+# deleted comes back with its items on Undo; a picture renamed in place keeps its id; a picture on screen isn't deleted
+# and the toast says so; a picture deleted leaves its shelf with Undo while the engine keeps its file, comes back on
+# Undo, and leaves the engine only once the toast has gone, its copy in the library's media folder going with it while
+# the file it was imported from stays where it was; a theme on screen isn't deleted and the toast says so; and a theme
+# the operator added deletes from the Themes shelf and comes back on Undo, while a starter offers no Delete
+# Paths: ^crates/app/
+# Paths: ^crates/engine/src/(songs\.rs|media\.rs|server/media_routes\.rs)$
+# Paths: ^crates/api/src/(library|playlists|client|openapi)\.rs$
+loop=app-library-delete
+usage="usage: scripts/verify/app-library-delete.sh [--bin <dir>]: starts the engine with a song in a playlist, two pictures and an added theme, and the operator app headless against it, then renames and deletes each from its shelf's context menu, checking the engine and the shelf after each and that Undo puts back what Delete took"
+snap='const t=(s)=>($(s)||{}).textContent||"";return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item:not(.tile) .t").map(e=>e.textContent),heads:$$("#shelf button.seg .grow").map(e=>e.textContent),tiles:$$("#shelf .tile .t").map(e=>e.textContent),themes:$$("#shelf .theme").map(b=>b.dataset.theme),renaming:!!$("#shelf .renamer"),menu:$("#themeMenu").hidden?[]:$$("#themeMenu .menu-item").map(b=>b.textContent),menuHead:$("#themeMenu").hidden?"":$$("#themeMenu .menu-head").map(e=>e.textContent).join(" | "),missing:$$("#shelf .warn").length,toast:$("#toast").classList.contains("on")?t("#toastText")+($("#toastUndo").hidden?"":" +undo"):"",error:$("#sendErr").hidden?"":t("#sendErr")}'
+source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
+
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
+files="$scratch/files"
+setup mkdir -p "$files"
+for pic in sunrise:0xe76f51 cross:0x2a9d8f; do
+  setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "color=c=${pic#*:}:s=640x360" -frames:v 1 "$files/${pic%%:*}.png"
+done
+start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin"
+setup python3 -I -c '
+import json, sys
+json.dump({"id": "harbour", "title": "Harbour Song", "sections": [{"id": "verse-1", "text": "First verse"}],
+    "arrangement": ["verse-1"]}, open(sys.argv[1], "w"))' "$scratch/song.json"
+setup_to /dev/null "$cli" song add "$scratch/song.json"
+setup python3 -I -c '
+import json, sys
+json.dump({"id": "loose", "title": "Loose Song", "sections": [{"id": "verse-1", "text": "Only verse"}], "arrangement": ["verse-1"]}, open(sys.argv[1], "w"))' "$scratch/loose.json"
+setup_to /dev/null "$cli" song add "$scratch/loose.json"
+setup_to /dev/null "$cli" playlist create sunday "Sunday"
+setup_to /dev/null "$cli" playlist add sunday '{"kind":"song","song":"harbour"}'
+for pic in sunrise cross; do
+  setup_to /dev/null "$cli" media import "$files/$pic.png" --id "$pic" --name "$pic"
+done
+setup_to /dev/null "$cli" theme export lyrics --out "$scratch/added.json"
+setup python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["theme"].update(id="added", name="Added Theme"); json.dump(v, open(sys.argv[1],"w"))' "$scratch/added.json"
+setup_to /dev/null "$cli" theme import "$scratch/added.json"
+
+start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
+
+# listed <noun> <id> [field]: whether the engine's list of that noun holds the id, or with a field, that item's field.
+listed() { "$cli" "$1" list 2>> "$log" | python3 -I -c 'import json,sys; v=next(iter(json.load(sys.stdin).values())); i=[i for i in v if i["id"]==sys.argv[1]]; print(i[0][sys.argv[2]] if len(sys.argv)>2 and i else bool(i))' "${@:2}"; }
+has() { listed "$1" "$2"; }
+name_of() { listed "$1" "$2" name; }
+# menu_on <selector> <index>: right-clicks that row, as the operator does, and waits for its menu.
+menu_on() { printf 'const e=d.$$("%s")[%s];const r=e.getBoundingClientRect();e.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:r.left+4,clientY:r.top+4}));await d.until(s=>s.menu.length);' "$1" "$2"; }
+# pick <label>: clicks the open menu's item with that label.
+pick() { printf 'd.$$("#themeMenu .menu-item").find(b=>b.textContent==="%s").click();' "$1"; }
+# type_name <name>: types into the rename box and presses Return.
+type_name() { printf 'await d.until(s=>s.renaming);const i=d.$("#shelf .renamer");i.value="%s";i.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));' "$1"; }
+song_row='#shelf .item:not(.tile)'
+
+ask song-held 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=songs]").click();await d.until(s=>s.rows.includes("Harbour Song"));'"$(menu_on "$song_row" 0)$(pick Delete)"'await d.until(s=>s.toast)'
+[ "$(has song harbour)" = True ] && [ "$(ui song-held toast)" = "Harbour Song is in Sunday, so it can't be deleted. Take it out of Sunday first." ] && [[ "$(ui song-held rows)" == *Harbour* ]] \
+  && ok "Delete on a song in a playlist keeps it, and the toast says which playlist holds it" || fail "deleting a song in a playlist: engine has it $(has song harbour), app $(cat "$evidence/song-held.json")"
+
+ask song-menu "$(menu_on "$song_row" 1)"
+ask song-gone "$(pick Delete)"'await d.until(s=>!s.rows.includes("Loose Song")&&s.toast.startsWith("Deleted"))'
+gone_in_engine="$(has song loose)"
+[[ "$(ui song-menu menu)" == *'"Delete"'* ]] && [ "$gone_in_engine" = False ] && [ "$(ui song-gone toast)" = "Deleted Loose Song +undo" ] \
+  && ok "Delete on a song in no playlist takes it off the Songs shelf and out of the engine, with Undo in the toast" || fail "deleting a song: engine has it $gone_in_engine, app $(cat "$evidence/song-menu.json") $(cat "$evidence/song-gone.json")"
+
+ask song-back 'd.$("#toastUndo").click();await d.until(s=>s.rows.includes("Loose Song"))'
+[ "$(has song loose)" = True ] \
+  && ok "Undo puts the song back under its id" || fail "undoing a song's delete: engine has it $(has song loose), app $(cat "$evidence/song-back.json")"
+
+ask pl-renamed 'd.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.heads.includes("Sunday"));'"$(menu_on '#shelf button.seg' 0)$(pick 'Rename…')$(type_name 'Sunday 9 AM')"'await d.until(s=>s.heads.includes("Sunday 9 AM")&&!s.renaming)'
+[ "$(name_of playlist sunday)" = "Sunday 9 AM" ] && [ "$(ui pl-renamed rows)" = '["Harbour Song"]' ] \
+  && ok "Rename… on a playlist names it in place, and the engine keeps the new name under the same id" || fail "renaming a playlist: engine $(name_of playlist sunday), app $(cat "$evidence/pl-renamed.json")"
+
+ask pl-gone "$(menu_on '#shelf button.seg' 0)$(pick Delete)"'await d.until(s=>!s.heads.length&&s.toast)'
+pl_gone="$(has playlist sunday)"
+ask pl-back 'd.$("#toastUndo").click();await d.until(s=>s.heads.includes("Sunday 9 AM")&&s.rows.includes("Harbour Song"))'
+[ "$pl_gone" = False ] && [ "$(ui pl-gone toast)" = "Deleted Sunday 9 AM +undo" ] && [ "$(has playlist sunday)" = True ] \
+  && ok "Delete takes a playlist out of the engine, and Undo brings it back with its song" || fail "deleting a playlist: engine had it $pl_gone then $(has playlist sunday), app $(cat "$evidence/pl-gone.json") $(cat "$evidence/pl-back.json")"
+
+ask pic-renamed 'd.$("#shelves [data-shelf=media]").click();await d.until(s=>s.tiles.includes("sunrise"));'"$(menu_on '#shelf .tile[data-media=sunrise]' 0)$(pick 'Rename…')$(type_name 'Sunrise loop')"'await d.until(s=>s.tiles.includes("Sunrise loop")&&!s.renaming)'
+[ "$(name_of media sunrise)" = "Sunrise loop" ] \
+  && ok "Rename… on a picture names it in place, and the engine keeps the new name under the same id" || fail "renaming a picture: engine $(name_of media sunrise), app $(cat "$evidence/pic-renamed.json")"
+
+"$cli" live cue '{"kind":"media","media":"cross"}' > /dev/null 2>> "$log" || fail "putting cross live: $(tail -n 2 "$log")"
+ask pic-held 'await d.until(s=>s.link==="up");await d.hold(1500);'"$(menu_on '#shelf .tile[data-media=cross]' 0)$(pick Delete)"'await d.until(s=>s.toast.includes("on screen"))'
+[ "$(has media cross)" = True ] && [ "$(ui pic-held toast)" = "cross is on screen now, so it can't be deleted." ] \
+  && ok "Delete on a picture on screen keeps it, and the toast says it's on screen" || fail "deleting a picture on screen: engine has it $(has media cross), app $(cat "$evidence/pic-held.json")"
+
+ask pic-gone "$(menu_on '#shelf .tile[data-media=sunrise]' 0)$(pick Delete)"'await d.until(s=>!s.tiles.includes("Sunrise loop")&&s.toast.startsWith("Deleted"))'
+kept="$(has media sunrise)"
+ask pic-back 'd.$("#toastUndo").click();await d.until(s=>s.tiles.includes("Sunrise loop"))'
+[ "$kept" = True ] && [ "$(ui pic-gone toast)" = "Deleted Sunrise loop +undo" ] && [ "$(has media sunrise)" = True ] \
+  && ok "Delete takes a picture off its shelf with Undo while the engine keeps its file, and Undo puts it back" || fail "deleting a picture with Undo: engine had it $kept then $(has media sunrise), app $(cat "$evidence/pic-gone.json") $(cat "$evidence/pic-back.json")"
+
+own_copy="$([ -d "$home/media/sunrise" ] && echo yes)"
+ask pic-final "$(menu_on '#shelf .tile[data-media=sunrise]' 0)$(pick Delete)"'await d.until(s=>!s.tiles.includes("Sunrise loop")&&s.toast.startsWith("Deleted"));await d.until(s=>!s.toast);await d.hold(800)'
+[ "$(has media sunrise)" = False ] && [[ "$(ui pic-final tiles)" != *Sunrise* ]] && [ "$own_copy" = yes ] && [ ! -e "$home/media/sunrise" ] && [ -f "$files/sunrise.png" ] \
+  && ok "once the toast has gone without Undo, the engine deletes the picture and its copy in the library, and the file it was imported from stays" \
+  || fail "a picture's delete going through: engine has it $(has media sunrise), library copy before '$own_copy' after $([ -e "$home/media/sunrise" ] && echo there || echo gone), original $([ -f "$files/sunrise.png" ] && echo kept || echo DELETED), app $(cat "$evidence/pic-final.json")"
+
+"$cli" live show "Theme on screen" --theme added > /dev/null 2>> "$log" || fail "showing words in the added theme: $(tail -n 2 "$log")"
+ask theme-held 'd.$("#shelves [data-shelf=themes]").click();await d.until(s=>s.themes.includes("added"));await d.hold(1500);d.$("#shelf .theme[data-theme=added]").click();await d.until(s=>s.menu.includes("Delete"));'"$(pick Delete)"'await d.until(s=>s.toast.includes("on screen"))'
+[ "$(has theme added)" = True ] && [ "$(ui theme-held toast)" = "Added Theme is on screen now, so it can't be deleted." ] \
+  && ok "Delete on the theme on screen keeps it, and the toast says it's on screen" || fail "deleting the theme on screen: engine has it $(has theme added), app $(cat "$evidence/theme-held.json")"
+"$cli" live cue '{"kind":"media","media":"cross"}' > /dev/null 2>> "$log" || fail "putting cross back live: $(tail -n 2 "$log")"
+
+ask theme-menu 'await d.hold(1500);d.$("#shelf .theme[data-theme=lyrics]").click();await d.until(s=>s.menu.length)'
+ask theme-gone 'document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));await d.until(s=>!s.menu.length);d.$("#shelf .theme[data-theme=added]").click();await d.until(s=>s.menu.includes("Delete"));'"$(pick Delete)"'await d.until(s=>!s.themes.includes("added")&&s.toast)'
+theme_gone="$(has theme added)"
+ask theme-back 'd.$("#toastUndo").click();await d.until(s=>s.themes.includes("added"))'
+[[ "$(ui theme-menu menu)" != *'"Delete"'* ]] && [ "$theme_gone" = False ] && [ "$(ui theme-gone toast)" = "Deleted Added Theme +undo" ] && [ "$(has theme added)" = True ] \
+  && ok "an added theme deletes from the Themes shelf and comes back on Undo, and a starter offers no Delete" || fail "deleting a theme: engine had it $theme_gone then $(has theme added), app $(cat "$evidence/theme-menu.json") $(cat "$evidence/theme-gone.json")"
+
+finish

@@ -12,8 +12,8 @@ use axum::{Json, Router};
 use livepresenter_api::command::{Command, LiveCmd};
 use livepresenter_api::layouts::{Content, Items};
 use livepresenter_api::library::{
-    Cue, MediaFolder, MediaId, MediaRelink, MediaRelinked, MediaUse, MediaVolume, MissingMedia,
-    MissingMediaList, Slide,
+    Cue, MediaFolder, MediaId, MediaName, MediaRelink, MediaRelinked, MediaUse, MediaVolume,
+    MissingMedia, MissingMediaList, Slide,
 };
 use livepresenter_api::macros::MacroSteps;
 use livepresenter_api::{ProblemCode, Scope, routes};
@@ -44,6 +44,10 @@ pub(super) fn routes() -> Router<Shared> {
             routes::MEDIA_FOLDER,
             guarded(Access::Scope(Scope::LibraryWrite), post(file)),
         )
+        .route(
+            routes::MEDIA_NAME,
+            guarded(Access::Scope(Scope::LibraryWrite), post(rename)),
+        )
 }
 
 async fn file(
@@ -66,6 +70,42 @@ async fn file(
     match shared.media.set_shelf_folder(&id, folder) {
         Ok(Some(item)) => {
             tracing::info!(by = caller.id, media = %id, folder = ?item.folder, "filed a media item");
+            Json(item).into_response()
+        }
+        Ok(None) => problem(
+            ProblemCode::MediaNotFound,
+            &format!("nothing in the media library is called {id}; see livepresenter media list"),
+        ),
+        Err(error) => {
+            tracing::error!(
+                error = format!("{error:#}"),
+                "couldn't save the media library"
+            );
+            problem(ProblemCode::MediaStoreFailed, "see the engine log")
+        }
+    }
+}
+
+async fn rename(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    id: Result<Path<String>, PathRejection>,
+    body: Body,
+) -> Response {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LibraryWrite) {
+        return refusal;
+    }
+    let id = match media_id(id) {
+        Ok(id) => id,
+        Err(response) => return *response,
+    };
+    let MediaName { name } = match object_body(body) {
+        Ok(request) => request,
+        Err(response) => return *response,
+    };
+    match shared.media.rename(&id, name) {
+        Ok(Some(item)) => {
+            tracing::info!(by = caller.id, media = %id, "renamed a media item");
             Json(item).into_response()
         }
         Ok(None) => problem(

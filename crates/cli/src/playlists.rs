@@ -6,7 +6,9 @@ use livepresenter_api::ThemeId;
 use livepresenter_api::client::Client;
 use livepresenter_api::command::{Command, LiveCmd, ShowCue};
 use livepresenter_api::library::{Cue, Label, Playlist, PlaylistId, PlaylistPlace};
-use livepresenter_api::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistTheme};
+use livepresenter_api::playlists::{
+    PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistName, PlaylistTheme,
+};
 
 #[derive(Debug, Subcommand)]
 pub enum PlaylistAction {
@@ -46,6 +48,8 @@ pub enum PlaylistAction {
     /// Put a playlist in a folder, such as `playlist folder sunday-0900 "Sunday AM"`, or take it
     /// out of the one it's in when no folder is given
     Folder { id: String, folder: Option<String> },
+    /// Give a playlist a new name, such as `playlist rename sunday-0900 "Sunday 9 AM"`; its id stays
+    Rename { id: String, name: String },
     /// Set every song and passage in a playlist in one theme, such as `playlist theme sunday-0900
     /// lyrics`, or give each its own back when no theme is given
     Theme { id: String, theme: Option<String> },
@@ -120,6 +124,12 @@ pub fn run(action: PlaylistAction, client: &Client) -> Result<String> {
             &id(name)?,
             &PlaylistFolder {
                 folder: folder.map(Label::try_from).transpose()?,
+            },
+        )?,
+        PlaylistAction::Rename { id: playlist, name } => client.playlist_rename(
+            &id(playlist)?,
+            &PlaylistName {
+                name: Label::try_from(name)?,
             },
         )?,
         PlaylistAction::Theme { id: name, theme } => client.playlist_theme(

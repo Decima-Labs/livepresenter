@@ -468,6 +468,31 @@ fn add_media_folder(
             },
         }}),
     );
+    add_media_name(paths, generator, problems, id);
+}
+
+fn add_media_name(
+    paths: &mut Map<String, Value>,
+    generator: &mut SchemaGenerator,
+    problems: &Value,
+    id: &Value,
+) {
+    let item = generator.subschema_for::<MediaSummary>().to_value();
+    paths.insert(
+        routes::MEDIA_NAME.into(),
+        json!({ "post": {
+            "operationId": "media_rename",
+            "summary": "Give a media item a new name",
+            "x-scope": "library:write",
+            "x-cli": "media rename",
+            "parameters": [id],
+            "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<crate::library::MediaName>().to_value() } } },
+            "responses": {
+                "200": { "description": "The item under its new name", "content": { "application/json": { "schema": item } } },
+                "default": problems,
+            },
+        }}),
+    );
 }
 
 fn add_missing_media(

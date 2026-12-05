@@ -60,6 +60,11 @@ const app = {
   plShut: new Set(),
   newBins: new Set(),
   namingBin: false,
+  renaming: null,
+  toastUndo: null,
+  toastDone: null,
+  // Media items deleted while their Undo is still on offer, kept off the shelf until the engine deletes them.
+  leaving: new Set(),
   draggingMedia: null,
   track: null,
   // The playlist being dragged to a folder, or null.
@@ -461,10 +466,13 @@ function cueRow(cue, meta, from = null) {
   if (cue.kind === "song") button.addEventListener("contextmenu", (event) => {
     event.preventDefault();
     const playlist = from ? named("playlists", from.playlist) : null;
-    targetMenu(menuAt(event, button), [
+    const targets = [
       { where: "song", song: cue.song, label: cueLabel(cue) },
       ...(playlist ? [playlistTarget(playlist)] : []),
-    ]);
+    ];
+    if (from || !named("songs", cue.song)) return targetMenu(menuAt(event, button), targets);
+    const at = menuAt(event, button);
+    libraryMenu(at, "songs", cue.song, themeItems(at, targets));
   });
   return button;
 }
@@ -643,6 +651,196 @@ function binNamer() {
   return input;
 }
 
+// Rename and Delete for what the library shelves hold. A rename is typed in place of the row; a
+// delete takes the item off its shelf at once and offers Undo, which puts it back with the same id.
+// Something on a screen or in a playlist isn't deleted, and the toast says why.
+const LIBRARY_KINDS = {
+  songs: { one: "song", name: (song) => song.title, remove: "song_delete", restore: (song) => invoke("song_restore", { song }) },
+  playlists: { one: "playlist", name: (playlist) => playlist.name, remove: "playlist_delete", rename: "playlist_rename", restore: (playlist) => invoke("playlist_restore", { playlist }) },
+  media: { one: "media item", name: (item) => item.name, remove: "media_delete", rename: "media_rename" },
+};
+
+function libraryReady() {
+  return app.link === "up" && !locked();
+}
+
+function libraryMenu(at, shelf, id, lead = []) {
+  const kind = LIBRARY_KINDS[shelf];
+  const item = named(shelf, id);
+  if (!item || !libraryReady()) return lead.length && openMenu(at, lead);
+  const name = kind.name(item);
+  openMenu(at, [
+    ...lead,
+    { head: name },
+    ...(kind.rename ? [{ label: "Rename…", run: () => startRename(shelf, id) }] : []),
+    { label: "Delete", run: () => deleteFromLibrary(shelf, id) },
+  ]);
+}
+
+// The ids of a shelf's items the engine's live state says the audience screens show now: the
+// cue's song or media item, the slide's theme, its page or video, and the picture behind its words.
+function onScreen(shelf) {
+  const live = app.live;
+  const slide = live?.type === "cue" ? live.slide : null;
+  if (shelf === "themes") return [live?.type === "text" ? live.theme : slide?.theme];
+  if (shelf === "songs") return [live?.cue?.kind === "song" ? live.cue.song : null];
+  if (shelf === "media") return [live?.cue?.kind === "media" ? live.cue.media : null, slide?.media, slide?.background];
+  return [];
+}
+
+// Why an item can't be deleted now, as the toast says it: it's on a screen, playing, or in a
+// playlist. Null when nothing holds it.
+function heldBy(shelf, id, name) {
+  const kind = { songs: "song", media: "media" }[shelf];
+  if (onScreen(shelf).includes(id)) return `${name} is on screen now, so it can't be deleted.`;
+  if (shelf === "media" && app.audio?.playing?.media === id) return `${name} is playing now, so it can't be deleted.`;
+  if (shelf === "playlists" && app.liveFrom?.playlist === id) return `What's on screen came from ${name}, so it can't be deleted.`;
+  const holder = kind && shelfList("playlists").find((playlist) => playlist.items.some((cue) => cue.kind === kind && cue[kind] === id));
+  return holder ? `${name} is in ${holder.name}, so it can't be deleted. Take it out of ${holder.name} first.` : null;
+}
+
+function startRename(shelf, id) {
+  const item = named(shelf, id);
+  if (!item || !libraryReady()) return;
+  const input = el("input", { className: "input binname renamer", type: "text", value: LIBRARY_KINDS[shelf].name(item), maxLength: 80, "aria-label": `New name for ${LIBRARY_KINDS[shelf].name(item)}` });
+  app.renaming = { shelf, id, input };
+  const done = async (keep) => {
+    if (app.renaming?.input !== input) return;
+    app.renaming = null;
+    const name = input.value.trim();
+    if (keep && name && name !== LIBRARY_KINDS[shelf].name(named(shelf, id) ?? item)) await renameInLibrary(shelf, id, name);
+    app.drawn.shelf = null;
+    renderShelf();
+  };
+  input.addEventListener("keydown", (event) => {
+    if (event.key === "Enter") { event.preventDefault(); done(true); }
+    if (event.key === "Escape") { event.preventDefault(); done(false); }
+  });
+  input.addEventListener("blur", () => input.isConnected && done(true));
+  app.drawn.shelf = null;
+  renderShelf();
+  input.focus();
+  input.select();
+}
+
+// The input a row being renamed is drawn as, or null when it isn't being renamed.
+function renamer(shelf, id) {
+  const input = app.renaming?.shelf === shelf && app.renaming.id === id ? app.renaming.input : null;
+  if (input) queueMicrotask(() => input.isConnected && document.activeElement !== input && input.focus());
+  return input;
+}
+
+async function renameInLibrary(shelf, id, name) {
+  let stored;
+  try {
+    stored = await invoke(LIBRARY_KINDS[shelf].rename, { id, name });
+  } catch (fault) {
+    showError(faultText(fault));
+    return;
+  }
+  showError(null);
+  if (shelf === "playlists") storePlaylist(stored);
+  else {
+    storeMedia(stored);
+    app.loaded += 1;
+  }
+  toast(`Renamed to ${name}`);
+}
+
+function dropFromShelf(shelf, id) {
+  app.library[shelf] = { list: shelfList(shelf).filter((item) => item.id !== id) };
+  const kind = shelf === "songs" ? "song" : "media";
+  if (app.pick.kind === "cue" && app.pick.cue?.kind === kind && app.pick.cue[kind] === id) pickWords();
+  if (app.pick.kind === "sheet" && app.pick.playlist === id) pickWords();
+  app.loaded += 1;
+  app.drawn.shelf = null;
+  renderShelf();
+  renderPick();
+}
+
+async function deleteFromLibrary(shelf, id) {
+  const kind = LIBRARY_KINDS[shelf];
+  const item = named(shelf, id);
+  if (!item || !libraryReady()) return;
+  const held = heldBy(shelf, id, kind.name(item));
+  if (held) return toast(held);
+  if (!kind.restore) return deleteLater(shelf, id, kind.name(item));
+  let gone;
+  try {
+    gone = await invoke(kind.remove, { id });
+  } catch (fault) {
+    showError(faultText(fault));
+    return;
+  }
+  showError(null);
+  dropFromShelf(shelf, id);
+  loadLibrary();
+  const name = kind.name(gone);
+  toast(`Deleted ${name}`, async () => {
+    try {
+      await kind.restore(gone);
+    } catch (fault) {
+      showError(faultText(fault));
+      return;
+    }
+    showError(null);
+    toast(`Put back ${name}`);
+    app.loaded += 1;
+    loadLibrary();
+  });
+}
+
+// A media item's file can't come back once the engine deletes it, so the item leaves its shelf at
+// once and the engine deletes it only when the toast, and its Undo, have gone.
+function deleteLater(shelf, id, name) {
+  app.leaving.add(id);
+  dropFromShelf(shelf, id);
+  const back = () => {
+    app.leaving.delete(id);
+    loadLibrary();
+  };
+  toast(`Deleted ${name}`, () => {
+    back();
+    toast(`Put back ${name}`);
+  }, async () => {
+    try {
+      await invoke(LIBRARY_KINDS[shelf].remove, { id });
+      showError(null);
+    } catch (fault) {
+      showError(faultText(fault));
+    }
+    back();
+  });
+}
+
+async function deleteTheme(theme) {
+  if (!libraryReady()) return;
+  if (onScreen("themes").includes(theme.id)) return toast(`${theme.name} is on screen now, so it can't be deleted.`);
+  let gone;
+  try {
+    gone = await invoke("theme_delete", { id: theme.id });
+  } catch (fault) {
+    showError(faultText(fault));
+    return;
+  }
+  showError(null);
+  app.themes = app.themes.filter((t) => t.id !== gone.id);
+  app.loaded += 1;
+  renderShelf();
+  loadThemes();
+  toast(`Deleted ${gone.name}`, async () => {
+    try {
+      await invoke("theme_add", { theme: gone });
+    } catch (fault) {
+      showError(faultText(fault));
+      return;
+    }
+    showError(null);
+    toast(`Put back ${gone.name}`);
+    loadThemes();
+  });
+}
+
 async function mediaDropped(event) {
   const id = app.draggingMedia;
   event.preventDefault();
@@ -671,8 +869,21 @@ async function mediaDropped(event) {
 }
 
 function mediaTile(item) {
+  const input = renamer("media", item.id);
+  if (input) {
+    const box = el("div", { className: "item tile renaming" }, el("span", { className: "pic" }), input);
+    box.dataset.kind = item.kind;
+    box.dataset.media = item.id;
+    mediaThumb(item.id).then((url) => url && box.firstChild.prepend(el("img", { src: url, alt: "", draggable: false })));
+    return box;
+  }
   const cue = { kind: "media", media: item.id };
   const tile = binTile(cueRow(cue, item.kind[0].toUpperCase() + item.kind.slice(1)), item.kind);
+  tile.dataset.media = item.id;
+  tile.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    libraryMenu(menuAt(event, tile), "media", item.id);
+  });
   tile.draggable = true;
   tile.addEventListener("dragstart", (event) => {
     if (locked() || app.link !== "up") return event.preventDefault();
@@ -706,7 +917,8 @@ function playlistRows(playlist, find, folderFound) {
   if (!items.length && find) return [];
   const warned = playlistWarnings(playlist);
   const open = !!find || !app.plShut.has(playlist.id);
-  const head = el("button", { className: "seg", type: "button", "aria-expanded": String(open), draggable: true, title: `${playlist.name} · drag onto a folder to file it there` },
+  const input = renamer("playlists", playlist.id);
+  const head = input ?? el("button", { className: "seg", type: "button", "aria-expanded": String(open), draggable: true, title: `${playlist.name} · drag onto a folder to file it there` },
     el("span", { className: "chev", "aria-hidden": "true" }), el("span", { className: "grow" }, playlist.name), ...(warned ? [warnBadge({ label: `${warned} missing`, why: "Some of its media isn't in the library any more." })] : []));
   head.dataset.playlist = playlist.id;
   head.addEventListener("dragstart", (event) => {
@@ -716,7 +928,12 @@ function playlistRows(playlist, find, folderFound) {
     $("#shelf").classList.add("dragging");
   });
   head.addEventListener("dragend", endPlaylistDrag);
-  head.addEventListener("click", () => shutPlaylist(playlist.id));
+  head.addEventListener("click", () => !input && shutPlaylist(playlist.id));
+  head.addEventListener("contextmenu", (event) => {
+    if (input) return;
+    event.preventDefault();
+    libraryMenu(menuAt(event, head), "playlists", playlist.id);
+  });
   const body = items.length ? items.map(({ cue, at }) => itemRow(playlist, cue, at)) : [el("div", { className: "small seg" }, "Nothing in it yet")];
   return [head, el("div", { className: "pl-body" }, ...(open ? body : []))];
 }
@@ -921,6 +1138,8 @@ function playSound(media) {
 // A click picks a track for Play and Add to playlist; a double-click plays it, so a stray click
 // never cuts into the music that's on.
 function trackRow(item) {
+  const input = renamer("media", item.id);
+  if (input) return input;
   const on = app.audio?.playing?.media === item.id;
   const button = el("button", { className: `item track${on ? " is-playing" : ""}`, type: "button", "aria-current": String(app.track === item.id), title: item.name },
     el("span", { className: "t" }, item.name),
@@ -937,6 +1156,10 @@ function trackRow(item) {
     loadSlides(cue);
   });
   button.addEventListener("dblclick", () => { if (app.link === "up" && app.audio !== undefined) playFrom(item.id); });
+  button.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    libraryMenu(menuAt(event, button), "media", item.id);
+  });
   return button;
 }
 
@@ -1361,7 +1584,7 @@ async function loadLibrary() {
   if (app.libraryLoading) return;
   app.libraryLoading = true;
   const [answers, missing] = await Promise.all([
-    Promise.all(SHELVES.map((shelf) => invoke(shelf).then((body) => ({ list: body[shelf] }), (fault) => ({ fault })))),
+    Promise.all(SHELVES.map((shelf) => invoke(shelf).then((body) => ({ list: body[shelf]?.filter((item) => !app.leaving.has(item.id)) }), (fault) => ({ fault })))),
     invoke("missing_media").then((body) => new Set(body.missing.map((item) => item.media)), () => null),
   ]);
   const settings = await invoke("settings").catch(() => null);
@@ -3898,8 +4121,9 @@ function themeShelf() {
   return el("div", { className: "themes shelf-themes" }, ...shown.map((theme) => {
     const button = el("button", { className: "theme", type: "button", "aria-haspopup": "menu" }, slide(THEME_SAMPLE, theme), theme.name);
     button.dataset.theme = theme.id;
-    const open = (event) => {
+    const open = async (event) => {
       event.preventDefault();
+      app.starters ??= await invoke("theme_starters").catch(() => undefined);
       const { song, playlist } = themeTargets();
       const targets = [
         ...(song ? song.sections.map((s) => sectionTarget(song, s.id)) : []),
@@ -3910,6 +4134,7 @@ function themeShelf() {
         { head: targets.length ? `Use ${theme.name} for` : "Open a song or a playlist to use this theme for it" },
         ...targets.map((target) => ({ label: target.label, run: () => applyTheme(theme, target) })),
         { label: "Edit theme…", run: () => editTheme(theme) },
+        ...(app.starters?.includes(theme.id) || !libraryReady() ? [] : [{ label: "Delete", run: () => deleteTheme(theme) }]),
       ]);
     };
     button.addEventListener("click", open);
@@ -3919,14 +4144,18 @@ function themeShelf() {
 }
 
 function targetMenu(at, targets, lead = []) {
-  const themes = targets.length && app.themes.length ? [
+  const themes = themeItems(at, targets);
+  if (lead.length || themes.length) openMenu(at, [...lead, ...themes]);
+}
+
+function themeItems(at, targets) {
+  return targets.length && app.themes.length ? [
     { head: "Apply theme to" },
     ...targets.map((target) => ({ label: `${target.label}…`, run: () => openMenu(at, [
       { head: `Apply to ${target.label}` },
       ...app.themes.map((theme) => ({ theme, label: theme.name, run: () => applyTheme(theme, target) })),
     ]) })),
   ] : [];
-  if (lead.length || themes.length) openMenu(at, [...lead, ...themes]);
 }
 
 // Where a menu opens: at the pointer, or under the element when the keyboard asked for it.
@@ -5281,9 +5510,15 @@ async function undoClear() {
 }
 
 let toastTimer;
-function toast(text, undo) {
+// `undo` is true for a clear, which Z also takes back, or the function that takes back a delete;
+// `done` runs once the toast goes, or another replaces it, without Undo.
+function toast(text, undo, done) {
+  settleToast();
+  app.toastUndo = typeof undo === "function" ? undo : null;
+  app.toastDone = done ?? null;
   $("#toastText").textContent = text;
   $("#toastUndo").hidden = !undo;
+  $("#toastUndo kbd").hidden = !!app.toastUndo;
   $("#toast").classList.add("on");
   clearTimeout(toastTimer);
   toastTimer = setTimeout(hideToast, undo ? 8000 : 2600);
@@ -5291,6 +5526,13 @@ function toast(text, undo) {
 
 function hideToast() {
   $("#toast").classList.remove("on");
+  settleToast();
+}
+
+function settleToast() {
+  const done = app.toastDone;
+  app.toastDone = null;
+  done?.();
 }
 
 function setAppearance(mode) {
@@ -7199,7 +7441,13 @@ document.addEventListener("keydown", (event) => {
   event.preventDefault();
   k.run(event);
 });
-$("#toastUndo").addEventListener("click", undoClear);
+$("#toastUndo").addEventListener("click", () => {
+  const undo = app.toastUndo;
+  if (!undo) return undoClear();
+  app.toastUndo = app.toastDone = null;
+  hideToast();
+  undo();
+});
 $("#editBtn").addEventListener("click", () => openEditor());
 $("#edImport").addEventListener("click", () => $("#edFile").click());
 $("#edFile").addEventListener("change", () => {

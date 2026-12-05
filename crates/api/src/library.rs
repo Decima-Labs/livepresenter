@@ -807,6 +807,14 @@ pub struct MediaVolume {
     pub volume: Volume,
 }
 
+/// Gives a media item a new name; its id, and so every playlist, layout and macro that names it,
+/// stays as it was.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MediaName {
+    pub name: Label,
+}
+
 /// Puts a media item in a folder on its shelf, or takes it out of the one it's in when `folder`
 /// is left out. A folder holds whatever is put in it and goes when its last item leaves.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]

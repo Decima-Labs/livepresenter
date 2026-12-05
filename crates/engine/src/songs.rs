@@ -407,6 +407,13 @@ impl Songs {
         })
     }
 
+    pub fn playlist_rename(&self, id: &PlaylistId, name: Label) -> Result<Playlist, StoreError> {
+        self.playlists.change(id, |playlist| {
+            playlist.name = name;
+            Ok(())
+        })
+    }
+
     pub fn playlist_file(
         &self,
         id: &PlaylistId,
