@@ -4398,7 +4398,6 @@ async function showPage() {
 function renderButtons() {
   const up = app.link === "up";
   $("#showBtn").disabled = !up || app.sending || $("#words").value.trim() === "";
-  $("#clearAll").disabled = !up || app.sending || (!describeLive(app.live) && !app.message && !app.prop && !app.lowerThird);
   const logo = app.logo && named("media", app.logo);
   $("#logoBtn").disabled = !up || app.sending || !logo;
   $("#logoBtn").setAttribute("aria-pressed", String(logoLive()));
@@ -4421,6 +4420,7 @@ function renderButtons() {
 function renderClears() {
   const idle = app.link !== "up" || app.sending;
   const s = liveCue()?.slide;
+  $("#clearAll").disabled = idle || (!describeLive(app.live) && !app.message && !app.prop && !app.lowerThird && !musicOn());
   $("#clearMediaBtn").disabled = idle || !s || s.kind === "text";
   $("#clearPropBtn").disabled = idle || !app.prop;
   $("#clearMsgBtn").disabled = idle || !app.message;
@@ -5155,10 +5155,21 @@ function escClear() {
   toast("Press Esc again to clear all");
 }
 
+function musicOn() {
+  return !!app.audio?.playing && !app.audio.fading_out;
+}
+
+// Clear all fades the music out too, as ProPresenter's Clear All stops its audio, so the walk-in
+// ends when the service starts.
 async function clearAll(layers = "all") {
   if ($("#clearAll").disabled) return;
   const was = { live: app.live, video: app.video };
   const said = clearedText(layers);
+  if (layers === "all" && musicOn()) fadeSound();
+  if (!describeLive(app.live) && !app.message && !app.prop && !app.lowerThird) {
+    if (said) toast(said);
+    return;
+  }
   if (await send({ area: "live", type: "clear", ...(layers ? { layers } : {}) })) return;
   const undoable = !!was.live && was.live.type !== "nothing";
   if (undoable) app.cleared = was;
@@ -5177,6 +5188,7 @@ function clearedText(layers) {
     app.message && has("message") && "the message",
     app.prop && has("props") && "the prop",
     app.lowerThird && has("lower_third") && "the lower third",
+    layers === "all" && musicOn() && "the music",
   ].filter(Boolean);
   if (!gone.length) return "";
   const running = app.timers.filter((timer) => timer.running).length;

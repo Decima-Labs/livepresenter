@@ -3,7 +3,8 @@
 # in place of the speakers, and the operator app headless against it, through `app_drive.sh`. It checks that the Sound
 # meter in the live column reads Silent, that clicking the sound in a playlist plays it at once with Play, Fade out and a
 # Volume slider at 100% and the meter reading its level, that dragging the slider to 50 reaches the engine and the
-# meter drops by about 12 dB, that Fade out ends the music and the meter goes back to Silent, that a sound picked in a
+# meter drops by about 12 dB, that Fade out ends the music and the meter goes back to Silent, that Clear all (F1) fades the music
+# out as ProPresenter's Clear All stops its audio, and says so, that a sound picked in a
 # playlist plays the playlist's sounds in turn from it, round to the first, that F5 (ProPresenter's Clear audio) fades it out, that the
 # Audio shelf lists the sound items with their lengths and the Media shelf doesn't, that clicking a track there picks
 # it without playing, that Add to playlist adds the picked track to a playlist, that double-clicking a track plays the
@@ -18,7 +19,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-sound
 usage="usage: scripts/verify/app-sound.sh [--bin <dir>]: starts the engine with a sound item and a video and the operator app headless against it, then plays the sound, turns it down and fades it out from the app while reading the Sound meter, plays, pauses and fades the Audio shelf while reading the Live column, and sets the video's volume"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const t=(s)=>($(s)||{}).textContent||"";return {tag,picked:t("#shelf .track[aria-current=true] .t"),plsheet:!!($("#sheetPlaylist")||{}).open,plh:t("#plH"),link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),meta:t("#cueMeta"),sound:v("#soundCue"),vol:v("#volRow"),volume:($("#volume")||{}).value,out:t("#volOut"),now:t("#soundNow"),meter:t("#meterDb"),empty:v("#cueEmpty"),head:t("#cueEmptyHead"),all:v("#soundAll")?t("#soundAll"):"",err:(v("#cueErr")?t("#cueErr"):"")+(v("#volErr")?t("#volErr"):""),tracks:$$("#shelf .track").map(b=>b.querySelector(".t").textContent+"|"+b.querySelector(".m").textContent),bar:t("#audioNow"),left:t("#audioLeft"),pp:t("#audioPlay"),on:t("#shelf .track.is-playing .t"),np:$$("#nowPlaying .np").map(r=>r.dataset.kind+"|"+r.querySelector(".n").textContent),npleft:t("#nowPlaying .np .left"),npw:(($("#nowPlaying .np .prog i")||{}).style||{}).width||""}'
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const t=(s)=>($(s)||{}).textContent||"";return {tag,picked:t("#shelf .track[aria-current=true] .t"),plsheet:!!($("#sheetPlaylist")||{}).open,plh:t("#plH"),link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),meta:t("#cueMeta"),sound:v("#soundCue"),vol:v("#volRow"),volume:($("#volume")||{}).value,out:t("#volOut"),now:t("#soundNow"),meter:t("#meterDb"),empty:v("#cueEmpty"),head:t("#cueEmptyHead"),all:v("#soundAll")?t("#soundAll"):"",err:(v("#cueErr")?t("#cueErr"):"")+(v("#volErr")?t("#volErr"):""),tracks:$$("#shelf .track").map(b=>b.querySelector(".t").textContent+"|"+b.querySelector(".m").textContent),bar:t("#audioNow"),left:t("#audioLeft"),pp:t("#audioPlay"),on:t("#shelf .track.is-playing .t"),np:$$("#nowPlaying .np").map(r=>r.dataset.kind+"|"+r.querySelector(".n").textContent),npleft:t("#nowPlaying .np .left"),npw:(($("#nowPlaying .np .prog i")||{}).style||{}).width||"",toast:$("#toast").classList.contains("on")?t("#toastText"):"",clearAll:!$("#clearAll").disabled}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -59,6 +60,11 @@ quiet="$(db turned)"
 
 ask faded 'd.$("#soundFade").click();await d.until(s=>s.now==="Not playing"&&s.meter==="Silent")'
 [ "$(playing)" = None ] && ok "Fade out ends the music and the meter goes back to Silent" || fail "fading out: engine $(playing), app $(cat "$evidence/faded.json")"
+
+ask walk-in 'await d.until(s=>!s.clearAll);d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="walk-in").click();await d.until(s=>s.now.startsWith("Playing")&&s.clearAll)'
+ask cleared 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"F1",bubbles:true,cancelable:true}));await d.until(s=>s.toast!=="");await d.until(s=>s.now==="Not playing")'
+wait_for "the engine to finish the fade" '[ "$(playing)" = None ]' '"$cli" audio status' && [ "$(ui cleared toast)" = "Cleared the music" ] \
+  && ok "with only the walk-in playing, Clear all is ready, and F1 fades the music out and says \"$(ui cleared toast)\"" || fail "F1 with music playing: engine $(playing), app $(cat "$evidence/cleared.json")"
 
 ask all 'd.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.rows.includes("walk-in"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="walk-in").click();await d.until(s=>s.sound&&s.all==="Play all 2 in order"&&!d.$("#soundAll").disabled);d.$("#soundAll").click();await d.until(s=>s.now.startsWith("Track 1 of 2: walk-in"))'
 all_queued="$(queued)"
