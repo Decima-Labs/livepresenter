@@ -58,9 +58,9 @@ ask opened 'await d.until(s=>s.link==="up"&&s.setupBtn);d.$(".modes [data-mode=s
 [ "$(ui opened cards)" = "audience:slide+media+message+props+lower_third+both stream:slide+media+message+props+lower_third+ stage:slides" ] && [ "$(ui opened run)" = False ] && [ "$(ui opened screens)" = True ] \
   && ok "Setup opens on Screens & outputs: the audience, words overlay and stage screens, each with what it shows and its picture" || fail "the Screens & outputs pane: $(cat "$evidence/opened.json")"
 ask needs 'await d.until(s=>s.needs.split("|").length===4)'
-[[ "$(ui needs needs)" == "SDI output through a DeckLink card"*"Desktop Video isn't installed"*"|Install Blackmagic Desktop Video, free from https://www.blackmagicdesign.com/support/family/capture-and-playbackCopy|"* ]] \
+[[ "$(ui needs needs)" == "SDI output through a DeckLink cardNot installed|Install Blackmagic Desktop Video, free from https://www.blackmagicdesign.com/support/family/capture-and-playbackCopy|"* ]] \
   && ok "with no Desktop Video, Screens & outputs says SDI output needs it and where to get it free" || fail "what to install: $(cat "$evidence/needs.json")"
-[[ "$(ui needs needs)" == *"|NDI output to the network"*"the NDI runtime isn't installed"*"|Install the NDI runtime, free from https://ndi.link/NDIRedistV6AppleCopy" ]] \
+[[ "$(ui needs needs)" == *"|NDI output to the networkNot installed|Install the NDI runtime, free from https://ndi.link/NDIRedistV6AppleCopy" ]] \
   && ok "with no NDI runtime, it says NDI output needs it and where to get it free" || fail "what to install for NDI: $(cat "$evidence/needs.json")"
 [ "$(ui needs needsBelow)" = True ] && ok "what DeckLink and NDI need sits below the screens, so a room with only a projector sees its screens first" \
   || fail "what to install comes before the screens: $(cat "$evidence/needs.json")"
@@ -122,7 +122,7 @@ ask about 'd.$(".snav [data-pane=about]").click();await d.until(s=>s.about.inclu
 
 notice="$("$cli" output ndi show 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["notice"])')"
 ask ndi-off 'd.$(".snav [data-pane=ndi]").click();await d.until(s=>s.ndiPane&&s.ndiRuntime!=="");d.$("#pane-ndi [data-link=ndi-runtime]").click();await d.until(s=>s.linkErr!==""||!s.ndiPane);d.$("#ndiForm [data-feed=audience] input").value="Sanctuary";d.$("#ndiForm").requestSubmit();await d.until(s=>s.ndiErr!=="")'
-[[ "$(ui ndi-off ndiRuntime)" == *"https://ndi.link/NDIRedistV6Apple"* ]] && [ "$(ui ndi-off ndiGet)" = True ] && [ "$(ui ndi-off ndiLinks)" = ndi-runtime,ndi ] \
+[ "$(ui ndi-off ndiRuntime)" = "Not installed" ] && [ "$(ui ndi-off ndiGet)" = True ] && [ "$(ui ndi-off ndiLinks)" = ndi-runtime,ndi ] \
   && [ "$(ui ndi-off ndiNotice)" = "$notice Visit ndi.video" ] && [ -n "$notice" ] && [[ "$(ui ndi-off ndiErr)" == *NDI* ]] \
   && [ "$("$cli" output ndi show 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["senders"]))')" = 0 ] \
   && ok "without the NDI runtime the NDI pane says why, offers NDI's download and its notice and link, and sends nothing: $(ui ndi-off ndiErr)" || fail "the NDI pane without the runtime: $(cat "$evidence/ndi-off.json")"
