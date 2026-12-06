@@ -27,8 +27,10 @@ pub enum ProItem {
         file: String,
         arrangement: Option<String>,
     },
+    /// A header, with its colour when it has one that shows.
     Header {
         name: String,
+        color: Option<crate::theme::Rgb>,
     },
     Placeholder {
         name: String,
@@ -158,7 +160,7 @@ fn item_of(bytes: &[u8]) -> Result<ProItem, ProError> {
     each(bytes, |field, value| {
         match (field, value) {
             (2, Field::Bytes(value)) => name = text(value)?,
-            (3, Field::Bytes(_)) => kind = Some(Kind::Header),
+            (3, Field::Bytes(header)) => kind = Some(Kind::Header(header_color(header))),
             (4, Field::Bytes(presentation)) => {
                 kind = Some(Kind::Presentation(
                     file_of(presentation)?,
@@ -181,7 +183,7 @@ fn item_of(bytes: &[u8]) -> Result<ProItem, ProError> {
             file,
             arrangement,
         },
-        Some(Kind::Header) => ProItem::Header { name },
+        Some(Kind::Header(color)) => ProItem::Header { name, color },
         Some(Kind::Placeholder) => ProItem::Placeholder { name },
         Some(Kind::Media(file)) => ProItem::Media { name, file },
         Some(Kind::Other) | None => ProItem::Other { name },
@@ -190,10 +192,22 @@ fn item_of(bytes: &[u8]) -> Result<ProItem, ProError> {
 
 enum Kind {
     Presentation(String, Option<String>),
-    Header,
+    Header(Option<crate::theme::Rgb>),
     Placeholder,
     Media(std::path::PathBuf),
     Other,
+}
+
+/// A `Header`'s colour, its field 1; one that can't be read is no colour.
+fn header_color(bytes: &[u8]) -> Option<crate::theme::Rgb> {
+    let mut color = None;
+    let _ = each(bytes, |field, value| {
+        if let (1, Field::Bytes(value)) = (field, value) {
+            color = super::design::rgb(value).ok().flatten();
+        }
+        Ok(())
+    });
+    color
 }
 
 /// What a cue nests its media under changes between `ProPresenter` versions, so this looks

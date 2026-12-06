@@ -2,7 +2,8 @@
 # Proves: `propresenter bring` imports a made-up ProPresenter 7 library folder in one go: each `.pro` song under
 # Libraries, then each playlist in Playlists/Presentation with its folder, its songs pointing at the songs just
 # brought, each sung in the arrangement it picks when the song has it, a song it can't find and a placeholder kept as
-# placeholders, and its headers and cues with no file left out and counted. Its media cues come over as media items:
+# placeholders, its headers kept with their colour and a nameless one left out, and cues with no file left out and
+# counted. Its media cues come over as media items:
 # one whose file is still at its saved path, one whose file moved under the brought folder's Media, both cues of one
 # file sharing a single import, and one whose file is nowhere kept as a placeholder. Each file gets a row saying what happened and what it left out. A damaged song, an oversized one and a
 # damaged playlist file get a refusal that quotes nothing, while hidden files, links and FIFOs are passed over. A
@@ -10,7 +11,7 @@
 # under its file's name.
 # Paths: ^crates/cli/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
-# Paths: ^crates/api/src/propresenter/(bring|playlists)\.rs$
+# Paths: ^crates/api/src/propresenter/(bring|playlists|design)\.rs$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/propresenter-bring.sh [--bin <dir>]: launches the built engine on a scratch home and brings a made-up ProPresenter library folder over through the CLI"
@@ -137,6 +138,10 @@ put(os.path.join(d, "Media", "Assets", "Walk In.png"), png(40, 40, 200))
 def media_cue(cid, url):
     return ld(5, uuid(1, cid) + ld(2, "cue") + ld(10, uuid(1, cid + "-a") + ld(23, ld(1, ld(2, uuid(1, cid + "-m") + ld(1, ld(1, url)))))))
 
+def f32(field, x):
+    import struct
+    return varint(field << 3 | 5) + struct.pack("<f", x)
+
 def item(name, kind):
     return ld(1, uuid(1, "I-" + name) + ld(2, name) + kind)
 
@@ -161,6 +166,8 @@ easter = playlist("Easter Morning", 1, items=[
     item("Gone Song", presentation_url("file:///Users/someone/Gone%20Song.pro")),
     item("Sermon", ld(8, uuid(1, "P-1"))),
     item("Walk-in video", ld(5, uuid(1, "Q-1"))),
+    item("Response", ld(3, ld(1, f32(1, 1.0) + f32(2, 0.5) + f32(3, 0.0) + f32(4, 1.0)))),
+    item(" ", ld(3, b"")),
     item("Countdown", media_cue("Q-2", "file://" + elsewhere.replace(" ", "%20") + "/Countdown%20Loop.png")),
     item("Walk In", media_cue("Q-3", "file:///Users/someone/Documents/ProPresenter/Media/Assets/Walk%20In.png")),
     item("Countdown again", media_cue("Q-4", "file://" + elsewhere.replace(" ", "%20") + "/Countdown%20Loop.png")),
@@ -190,7 +197,7 @@ want = {
     "Libraries/Default/Lamplit Shore.pro": (True, "Added Lamplit Shore to Songs. Left out 1 group no arrangement uses: Tag."),
     "Libraries/Default/Harbour Evening.pro6": (True, "Added Harbour Evening to Songs. Left out the slides' design: fonts, colours, backgrounds and layout."),
     "Libraries/Default/Plain Order.pro": (True, "Added Plain Order to Songs."),
-    "Playlists/Presentation › Easter Morning": (True, "Added playlist Easter Morning with 8 items, 3 media cues in Media. Left out 1 header; 1 media or other cue; 1 song not brought over, so a placeholder keeps its place; 1 media file not found on this Mac, so a placeholder keeps its place."),
+    "Playlists/Presentation › Easter Morning": (True, "Added playlist Easter Morning with 10 items, 3 media cues in Media. Left out 1 header with no name; 1 media or other cue; 1 song not brought over, so a placeholder keeps its place; 1 media file not found on this Mac, so a placeholder keeps its place."),
     "Playlists/Presentation › Midweek": (True, "Added playlist Midweek with 1 item."),
 }
 bad = [f"{k}: {rows.get(k)}" for k, v in want.items() if rows.get(k) != v]
@@ -213,8 +220,8 @@ python3 -I -c 'import json,sys; ids=sorted(s["id"] for s in json.load(open(sys.a
 python3 -I -c '
 import json, sys
 p = json.load(open(sys.argv[1]))
-sys.exit(0 if p.get("folder") == "Sundays" and p["items"] == [{"kind": "song", "song": "lamplit-shore", "arrangement": "Twice"}, {"kind": "song", "song": "lamplit-shore"}, {"kind": "placeholder", "title": "Gone Song"}, {"kind": "placeholder", "title": "Sermon"}, {"kind": "media", "media": "countdown-loop"}, {"kind": "media", "media": "walk-in"}, {"kind": "media", "media": "countdown-loop"}, {"kind": "placeholder", "title": "Bumper"}] else 1)' "$evidence/easter.out" \
-  && ok "Easter Morning sits in the Sundays folder with the song in the arrangement its item picks, again in its own order where the item names an arrangement the song lacks, the missing song and the sermon as placeholders, the media cues as media items and the gone bumper as a placeholder" || fail "Easter Morning: $(head -c 400 "$evidence/easter.out")"
+sys.exit(0 if p.get("folder") == "Sundays" and p["items"] == [{"kind": "header", "title": "Welcome"}, {"kind": "song", "song": "lamplit-shore", "arrangement": "Twice"}, {"kind": "song", "song": "lamplit-shore"}, {"kind": "placeholder", "title": "Gone Song"}, {"kind": "placeholder", "title": "Sermon"}, {"kind": "header", "title": "Response", "color": "#ff8000"}, {"kind": "media", "media": "countdown-loop"}, {"kind": "media", "media": "walk-in"}, {"kind": "media", "media": "countdown-loop"}, {"kind": "placeholder", "title": "Bumper"}] else 1)' "$evidence/easter.out" \
+  && ok "Easter Morning sits in the Sundays folder with the song in the arrangement its item picks, again in its own order where the item names an arrangement the song lacks, the missing song and the sermon as placeholders, the media cues as media items, the gone bumper as a placeholder, and its headers in place, Response in its orange" || fail "Easter Morning: $(head -c 400 "$evidence/easter.out")"
 "$cli" media list > "$evidence/media.out" 2>&1
 python3 -I -c 'import json,sys; m=sorted((x["id"], x["name"]) for x in json.load(open(sys.argv[1]))["media"]); sys.exit(0 if m == [("countdown-loop", "Countdown Loop"), ("walk-in", "Walk In")] else 1)' "$evidence/media.out" \
   && ok "Media holds the countdown from its saved path and the walk-in found under the moved folder's Media, each once" || fail "Media: $(head -c 400 "$evidence/media.out")"
