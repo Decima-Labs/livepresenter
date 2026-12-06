@@ -1,7 +1,8 @@
 #!/bin/bash
 # Proves: The engine's stream key goes only where it was set, and only while a stream is going, against RTMP servers on
 # loopback that misbehave (scripts/verify/rtmp_hostile.py). An address with a key pasted after the app is refused, and one
-# with an app and an instance is kept, logged only up to its app.
+# with an app and an instance is kept, logged only up to its app. A key kept without its address, as an older version
+# kept it, is never sent to the server stream.json names.
 # A server refusing the publish with the key quoted in capitals and percent-encoded, a forged log line and terminal
 # escapes is named by its status code alone, in the status and the log. A server that drips its handshake a byte at
 # a time is named within 20 s rather than holding the stream at connecting, and stopping closes its connection at
@@ -93,16 +94,31 @@ events() {
 sockets() { lsof -nP -a -p "$engine_pid" -iTCP@127.0.0.1:"$1" 2> /dev/null | grep -c ESTABLISHED; }
 now() { python3 -I -c 'import time; print(time.time())'; }
 
-setup_to "$scratch/keys" python3 -I -c 'import secrets; [print(f"{label}=lp-stream-{secrets.token_hex(12)}") for label in ("echo", "drip", "drop", "new", "old", "kept", "raced")]'
+setup_to "$scratch/keys" python3 -I -c 'import secrets; [print(f"{label}=lp-stream-{secrets.token_hex(12)}") for label in ("echo", "drip", "drop", "new", "old", "kept", "raced", "legacy")]'
 key() { sed -n "s/^$1=//p" "$scratch/keys"; }
 
 scratch_keychain "$keychain"
+# An item kept before the address went in with it holds only the key; stream.json names a server it was never set with.
+server legacy_port take legacy
+setup mkdir -p "$home"
+keychain_item "$keychain" "$engine" "LivePresenter stream" "stream key" "$(key legacy)"
+setup_to "$home/stream.json" printf '{"url":"rtmp://127.0.0.1:%s/live"}' "$legacy_port"
 HOME="$mac" LIVEPRESENTER_KEYCHAIN="$keychain" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" RUST_LOG="info,livepresenterd=debug" \
   "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
 wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 port="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$home/engine.json")"
 setup_to "$scratch/start.json" printf '{}'
+
+status legacy
+holds "$evidence/status-legacy.json" 'r["key_kept"] is False' && ok "a key kept without its address reads as not kept" \
+  || fail "a key kept without its address reads as kept: $(head -c 300 "$evidence/status-legacy.json")"
+code="$(ask start-legacy POST /v1/stream "$scratch/start.json")"
+[ "$code" = 200 ] && wait_for --within 10 "the legacy server to receive the key" "[ \"\$(events legacy 'e[\"event\"]==\"key\"')\" -ge 1 ]" "cat '$scratch/legacy.jsonl'"
+ask stop-legacy DELETE /v1/stream > /dev/null
+[ "$code" = 409 ] && holds "$evidence/start-legacy.json" 'r["code"]=="no_stream_destination"' && [ "$(events legacy 'e["event"]=="key"')" = 0 ] \
+  && ok "and is never sent to the server stream.json names" \
+  || fail "a key kept without its address: start answered $code and the server stream.json names got it $(events legacy 'e["event"]=="key"') times"
 
 # pasted <name> <url> <key> <what>: setting <url> with <key> is refused, saying where the key goes, and nothing keeps it
 pasted() {
