@@ -1,0 +1,120 @@
+#!/bin/bash
+# Proves: Gives the engine a made-up two-channel Dante input that plays the first two verses of Amazing Grace (1779,
+# public domain), one line pair at a time with a gap after each, spoken by macOS's `say`, on channel 2 and a quiet
+# hiss on channel 1, and a stand-in that serves the pinned speech model, with the operator app headless against it,
+# through `app_drive.sh`. The song is sung verse 1, a switched-off tag that repeats verse 2's first slide, verse 2,
+# then verse 1 again. With the song live at its first slide, it checks that the live slide moves through the song as
+# each line is sung, never back and never onto the switched-off tag; that the first verse sung again goes to its
+# second place in the song, not its first; and that another song live, sharing a few of its words, stays where it is
+# while the verse is sung.
+# Owns: ^crates/engine/src/sung\.rs$
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/app/
+# Paths: ^crates/api/src/singer\.rs$
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
+loop=app-singer-follow
+usage="usage: scripts/verify/app-singer-follow.sh [--bin <dir>]: sings Amazing Grace on a made-up Dante input's channel 2 and proves the live song's slide follows the words sung"
+snap='return {tag,link:$("#link").dataset.state||""}'
+source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
+
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
+model="$("$root/scripts/speech-model.sh")" || { note "no speech model; scripts/speech-model.sh says why"; exit 2; }
+ff="$ffmpeg_cache/bin/ffmpeg"
+name="$(basename "$model")"
+
+inputs="$scratch/inputs"
+files="$scratch/files"
+setup mkdir -p "$inputs" "$files"
+dante="com.audinate.dante.DanteVirtualSoundcard:0"
+setup_to "$inputs/ffmpeg.txt" printf '%s\n' "[AVFoundation indev @ 0x1] AVFoundation video devices:" "[AVFoundation indev @ 0x1] AVFoundation audio devices:" "[AVFoundation indev @ 0x1] [0] Dante Virtual Soundcard  [uid:$dante]"
+setup_to "$inputs/profiler.json" printf '%s\n' '{ "SPAudioDataType": [ { "_items": [ { "_name": "Dante Virtual Soundcard", "coreaudio_device_input": 2, "coreaudio_device_output": 2 } ] } ] }'
+
+lines=(
+  "Amazing grace, how sweet the sound, that saved a wretch like me."
+  "I once was lost, but now am found, was blind, but now I see."
+  "'Twas grace that taught my heart to fear, and grace my fears relieved."
+  "How precious did that grace appear the hour I first believed."
+)
+# Each line pair, then two and a half seconds' quiet; after the last, twelve seconds' quiet before the stand-in plays
+# it all again.
+parts=()
+for i in 0 1 2 3; do
+  setup say -o "$scratch/line-$i.aiff" "${lines[$i]}"
+  setup "$ff" -nostdin -hide_banner -loglevel error -y -i "$scratch/line-$i.aiff" -af "aresample=48000,aformat=channel_layouts=mono,apad=pad_dur=$([ "$i" = 3 ] && echo 12 || echo 2.5)" -c:a pcm_s16le "$scratch/line-$i.wav"
+  parts+=(-i "$scratch/line-$i.wav")
+done
+setup "$ff" -nostdin -hide_banner -loglevel error -y -f lavfi -i "anoisesrc=r=48000:color=pink:amplitude=0.003:seed=7" "${parts[@]}" \
+  -filter_complex "[1:a][2:a][3:a][4:a]concat=n=4:v=0:a=1[sung];[0][sung]amerge=inputs=2" -c:a pcm_s16le "$inputs/0.mov"
+
+setup python3 -I - "$files" <<'PY'
+import json, sys
+json.dump({"id": "amazing-grace", "title": "Amazing Grace", "sections": [
+    {"id": "verse-1", "text": "Amazing grace, how sweet the sound\nThat saved a wretch like me\n\nI once was lost, but now am found\nWas blind, but now I see"},
+    {"id": "tag", "text": "'Twas grace that taught my heart to fear\nAnd grace my fears relieved", "off": [0]},
+    {"id": "verse-2", "text": "'Twas grace that taught my heart to fear\nAnd grace my fears relieved\n\nHow precious did that grace appear\nThe hour I first believed"},
+], "arrangement": ["verse-1", "tag", "verse-2", "verse-1"]}, open(f"{sys.argv[1]}/grace.json", "w"))
+json.dump({"id": "open-fields", "title": "Open Fields", "sections": [
+    {"id": "verse-1", "text": "Open fields beneath the sky\nRivers running wide\n\nEvery morning, grace anew\nSaved and sweet and found"},
+]}, open(f"{sys.argv[1]}/fields.json", "w"))
+PY
+
+served="$scratch/served"
+server_pid=""
+trap 'stop_pid "$server_pid"; cleanup' EXIT
+setup mkdir -p "$served"
+setup ln -s "$model" "$served/$name"
+setup_to "$scratch/serve.py" printf '%s\n' 'import functools, http.server, os, sys' \
+  'served, scratch = sys.argv[1:3]' \
+  'class Handler(http.server.SimpleHTTPRequestHandler):' \
+  '    def log_message(self, *args): pass' \
+  'server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Handler, directory=served))' \
+  'open(f"{scratch}/port.tmp", "w").write(str(server.server_address[1]))' \
+  'os.rename(f"{scratch}/port.tmp", f"{scratch}/port")' \
+  'server.serve_forever()'
+python3 -I "$scratch/serve.py" "$served" "$scratch" 2>> "$log" &
+server_pid=$!
+wait_for "the stand-in to serve the model" '[ -s "$scratch/port" ]' 'ls "$scratch"'
+start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin" "LIVEPRESENTER_SOUND_INPUTS=$inputs" "LIVEPRESENTER_SPEECH_MODEL_URL=http://127.0.0.1:$(cat "$scratch/port")/$name"
+setup_to /dev/null "$cli" song add "$files/grace.json"
+setup_to /dev/null "$cli" song add "$files/fields.json"
+start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
+
+# where: the live song and slide number, or what else is live.
+where() { "$cli" live status 2>> "$log" < /dev/null | python3 -I -c '
+import json,sys
+l=json.load(sys.stdin)["live"]
+print(l["cue"].get("song") + "@" + str(l["index"]) if l["type"] == "cue" else l["type"])'; }
+# follow <tag> <seconds> <until>: notes each slide the live song moves to, for up to <seconds> or until it reaches <until>.
+follow() {
+  local end=$((SECONDS + $2)) now last=""
+  : > "$evidence/follow-$1.txt"
+  while [ "$SECONDS" -lt "$end" ]; do
+    now="$(where)"
+    [ "$now" = "$last" ] || { echo "$now" >> "$evidence/follow-$1.txt"; last="$now"; }
+    [ "$now" = "$3" ] && break
+    hold 0.2
+  done
+  paste -sd' ' "$evidence/follow-$1.txt"
+}
+cue() { "$cli" live cue "{\"kind\":\"song\",\"song\":\"$1\"}" --slide "$2" > /dev/null 2>> "$log" < /dev/null; }
+
+# Channel 1 only hisses, so the model is fetched and ready before the singing starts from its first line.
+"$cli" singer choose "$dante" --channel 1 > /dev/null 2>> "$log"
+ready() { "$cli" singer heard 2>> "$log" | python3 -I -c 'import json,sys; sys.exit(0 if json.load(sys.stdin)["speech"]["state"] == "ready" else 1)'; }
+wait_for --within 120 "the speech model to be ready" ready \
+  || { fail "the speech model never got ready: $("$cli" singer heard 2>&1 | head -c 300)"; exit 1; }
+cue amazing-grace 0
+"$cli" singer choose "$dante" --channel 2 > /dev/null 2>> "$log"
+moves="$(follow verse 60 amazing-grace@4)"
+[ "$moves" = "amazing-grace@0 amazing-grace@1 amazing-grace@3 amazing-grace@4" ] \
+  && ok "the live slide follows each line sung, never back and never onto the switched-off tag: $moves" || fail "following the verse: $moves"
+moves="$(follow again 40 amazing-grace@6)"
+[ "$moves" = "amazing-grace@4 amazing-grace@5 amazing-grace@6" ] \
+  && ok "the first verse sung again goes to its second place in the song: $moves" || fail "the first verse again: $moves"
+
+cue open-fields 0
+moves="$(follow other 30 never)"
+[ "$moves" = "open-fields@0" ] && ok "another song live stays where it is while Amazing Grace is sung" || fail "another song live: $moves"
+
+finish

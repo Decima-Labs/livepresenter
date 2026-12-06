@@ -6,12 +6,15 @@ use axum::extract::{Extension, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
 use axum::{Json, Router};
+use livepresenter_api::auth::Grant;
+use livepresenter_api::command::{Command, LiveCmd, ShowCue};
+use livepresenter_api::library::Cue;
 use livepresenter_api::singer::SingerChoice;
-use livepresenter_api::{ProblemCode, Scope, routes};
+use livepresenter_api::{Live, ProblemCode, Scope, routes};
 
-use super::{Access, Shared, guarded, object_body, problem, unarmed_agent};
+use super::{Access, Shared, UserEvent, ask, guarded, object_body, problem, unarmed_agent};
 use crate::singer::{self, KeptSinger, Listed};
-use crate::tokens::Caller;
+use crate::tokens::{Caller, LOCAL_ID};
 
 pub(super) fn routes() -> Router<Shared> {
     Router::new()
@@ -27,13 +30,80 @@ pub(super) fn routes() -> Router<Shared> {
 }
 
 /// Starts listening to the input chosen before the engine last stopped, if any, keeping the speech
-/// model in `speech_dir` and running it on the GPU when `gpu` is set.
-pub(super) fn listen(shared: &Shared, speech_dir: std::path::PathBuf, gpu: bool) {
+/// model in `speech_dir` and running it on the GPU when `gpu` is set, and following the live song's
+/// lyrics on `runtime`.
+pub(super) fn listen(
+    shared: &Shared,
+    speech_dir: std::path::PathBuf,
+    gpu: bool,
+    runtime: &tokio::runtime::Handle,
+) {
+    runtime.spawn(follow(shared.clone()));
     shared.ear.want(shared.singer.get().chosen);
     let media = std::sync::Arc::clone(&shared.media);
     shared
         .ear
         .start(move || media.tools().ok(), speech_dir, gpu);
+}
+
+/// The singer may move the live song's slide, as a remote that cues slides may, and no more.
+fn singer_caller() -> Caller {
+    Caller {
+        id: LOCAL_ID.to_owned(),
+        grant: Grant::Device {
+            scopes: std::collections::BTreeSet::from([Scope::LiveView, Scope::LiveControl]),
+        },
+    }
+}
+
+/// Each time the speech model hears new words, puts up the live song's slide that holds them, if
+/// it isn't up already.
+async fn follow(shared: Shared) {
+    loop {
+        shared.ear.speech.new_words().await;
+        let (_, Some(words)) = shared.ear.speech.heard() else {
+            continue;
+        };
+        let Ok(screens) = ask(&shared.proxy, None, UserEvent::State).await else {
+            continue;
+        };
+        let Live::Cue {
+            cue, index, from, ..
+        } = screens.live
+        else {
+            continue;
+        };
+        let Cue::Song {
+            song, arrangement, ..
+        } = &cue
+        else {
+            continue;
+        };
+        let Some(slides) = shared.songs.sung_words(song, arrangement.as_ref()) else {
+            continue;
+        };
+        let heard = crate::words::folded(&words.text);
+        let Some(to) = crate::sung::sung_slide(&slides, index as usize, &heard) else {
+            continue;
+        };
+        let slide = u32::try_from(to).unwrap_or(u32::MAX);
+        let command = Command::Live(LiveCmd::ShowCue(ShowCue {
+            cue,
+            slide,
+            from: from.map(|from| *from),
+        }));
+        let response = super::run(State(shared.clone()), Extension(singer_caller()), command).await;
+        if response.status().is_success() {
+            tracing::info!(
+                from = index,
+                to = slide,
+                heard = words.text,
+                "the singer moved the live slide"
+            );
+        } else {
+            tracing::warn!(status = %response.status(), "the singer's slide was refused");
+        }
+    }
 }
 
 async fn heard(State(shared): State<Shared>) -> Response {

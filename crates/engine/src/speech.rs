@@ -45,6 +45,8 @@ pub struct Speech {
     inner: Mutex<Inner>,
     changed: Condvar,
     thread: Mutex<Option<std::thread::JoinHandle<()>>>,
+    /// Woken each time the model hears new words.
+    heard_new: tokio::sync::Notify,
 }
 
 struct Inner {
@@ -76,6 +78,7 @@ impl Default for Speech {
             }),
             changed: Condvar::new(),
             thread: Mutex::new(None),
+            heard_new: tokio::sync::Notify::new(),
         }
     }
 }
@@ -120,6 +123,11 @@ impl Speech {
         if inner.new >= STEP {
             self.changed.notify_all();
         }
+    }
+
+    /// Waits until the model hears new words.
+    pub async fn new_words(&self) {
+        self.heard_new.notified().await;
     }
 
     /// The model's state, and the words it heard in the last few seconds.
@@ -231,6 +239,7 @@ impl Speech {
                     let mut inner = self.lock();
                     if inner.choice == choice {
                         inner.words = Some((Instant::now(), words));
+                        self.heard_new.notify_one();
                     }
                 }
                 Ok(None) => {}
