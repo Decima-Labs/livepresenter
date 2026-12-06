@@ -448,6 +448,9 @@ body.filedrag .dropzone { border-color: var(--accent); color: var(--text); }
 .card .cap .n { font: var(--w-semi) var(--t-sm) var(--font); font-variant-numeric: tabular-nums; color: inherit; }
 .card .cap .grp { font-size: var(--t-md); font-weight: var(--w-bold); color: var(--text); flex: none; }
 .card[style*="--gc"] .cap .grp { color: var(--group-ink); }
+.mac { flex: none; display: inline-block; max-width: 40%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; vertical-align: 1px; padding: 0 var(--s-3); border-radius: var(--r-pill); background: color-mix(in srgb, var(--accent) 18%, transparent); color: var(--accent); font: var(--w-semi) var(--t-2xs) var(--font); }
+.mac::before { content: "Macro · "; opacity: .7; }
+.item .m .mac { margin-left: var(--s-4); }
 .card .cap .lbl, .erow .lbl { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-xs); font-weight: var(--w-semi); padding: 0 var(--s-2); border-radius: var(--r-xs); background: var(--raised); color: var(--text); }
 .card[style*="--gc"] .cap .lbl { background: color-mix(in srgb, var(--group-ink) 18%, transparent); color: var(--group-ink); }
 .erow .lbl { display: block; width: fit-content; max-width: 100%; margin: var(--s-1) 0; }
