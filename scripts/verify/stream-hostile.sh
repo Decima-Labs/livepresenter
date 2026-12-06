@@ -8,8 +8,8 @@
 # once. A server that drops each stream is reached again less and less often; setting a new destination while
 # streaming is refused, and forgetting the destination ends the stream and its connection. An address that is set
 # while stream.json can't be written still pairs the new key with the new server, never the old one. Forgetting while
-# the status is read, 1,500 times over, never hangs. No log or file in the engine's home holds a key, and no keychain
-# dialog opens.
+# the status is read, 1,500 times over, never hangs, and forgetting just as a stream starts ends it. No log or file in
+# the engine's home holds a key, and no keychain dialog opens.
 # Owns: ^scripts/verify/rtmp_hostile\.py$
 # Paths: ^crates/engine/src/stream\.rs$
 # Paths: ^crates/engine/src/rtmp\.rs$
@@ -93,7 +93,7 @@ events() {
 sockets() { lsof -nP -a -p "$engine_pid" -iTCP@127.0.0.1:"$1" 2> /dev/null | grep -c ESTABLISHED; }
 now() { python3 -I -c 'import time; print(time.time())'; }
 
-setup_to "$scratch/keys" python3 -I -c 'import secrets; [print(f"{label}=lp-stream-{secrets.token_hex(12)}") for label in ("echo", "drip", "drop", "new", "old", "kept")]'
+setup_to "$scratch/keys" python3 -I -c 'import secrets; [print(f"{label}=lp-stream-{secrets.token_hex(12)}") for label in ("echo", "drip", "drop", "new", "old", "kept", "raced")]'
 key() { sed -n "s/^$1=//p" "$scratch/keys"; }
 
 scratch_keychain "$keychain"
@@ -170,6 +170,39 @@ hold 5
 [ "$(events drop 'e["event"]=="key" and e["t"]>since' "$forgot")" = 0 ] && ok "the drop server never received its key in the 5 s after the forget" \
   || fail "the drop server received the forgotten key $(events drop 'e["event"]=="key" and e["t"]>since' "$forgot") times in the 5 s after the forget"
 ask stop-dropped DELETE /v1/stream > /dev/null
+server raced_port take raced
+destination raced "rtmp://127.0.0.1:$raced_port/live" "$(key raced)"
+python3 -I - "$port" "$home/api-token" "$scratch/raced.json" "$keychain" > "$evidence/raced.txt" 2>> "$log" <<'PY'
+import collections, http.client, json, subprocess, sys, threading, time
+port, token, body = int(sys.argv[1]), open(sys.argv[2]).read().strip(), open(sys.argv[3], "rb").read()
+trust = ["security", "set-generic-password-partition-list", "-S", "unsigned:,apple-tool:,apple:", "-k", "scratch",
+         "-s", "LivePresenter stream", "-a", "stream key", sys.argv[4]]
+answers = collections.Counter()
+def call(method, path, payload=None, gate=None, wait=0.0):
+    c = http.client.HTTPConnection("127.0.0.1", port, timeout=15)
+    c.connect()
+    if gate: gate.wait()
+    time.sleep(wait)
+    c.request(method, path, payload, {"Authorization": "Bearer " + token, "Content-Type": "application/json"})
+    r = c.getresponse(); return r.status, r.read()
+for n in range(200):
+    call("PUT", "/v1/stream/destination", body)
+    subprocess.run(trust, stdout=subprocess.DEVNULL, check=True)
+    gate, out, lead = threading.Barrier(2), {}, (n % 40 - 10) / 10000
+    def go(name, method, path, wait):
+        out[name] = call(method, path, b"{}" if method == "POST" else None, gate, wait)[0]
+    threads = [threading.Thread(target=go, args=("start", "POST", "/v1/stream", max(0, -lead))),
+               threading.Thread(target=go, args=("forget", "DELETE", "/v1/stream/destination", max(0, lead)))]
+    [t.start() for t in threads]; [t.join() for t in threads]
+    status = json.loads(call("GET", "/v1/stream")[1])
+    call("DELETE", "/v1/stream")
+    answers[f"{out['start']}/{out['forget']}"] += 1
+    if out["forget"] == 200 and status["streaming"] is not None:
+        print(f"round {n + 1}: start answered {out['start']}, the forget 200, and the stream is still {status['streaming']['state']}"); sys.exit(1)
+print(f"200 rounds, no stream outlived the forget; start/forget answered {dict(answers)}")
+PY
+[ $? = 0 ] && ok "forgetting just as a stream starts ends it: $(cat "$evidence/raced.txt")" || fail "forgetting just as a stream starts: $(cat "$evidence/raced.txt")"
+
 server old_port take old
 destination old "rtmp://127.0.0.1:$old_port/live" "$(key old)"
 [ "$(ask set-old PUT /v1/stream/destination "$scratch/old.json")" = 200 ] && trust || fail "setting the old server: $(cat "$evidence/set-old.json")"
