@@ -4,7 +4,8 @@
 # seconds, the bytes so far and the disk space left; a second start is refused while it goes; a DELETE finishes a
 # .mov file that ffprobe reads as H.264 video at 30 frames a second, navy, with AAC stereo sound at 48 kHz that holds the
 # 660 Hz tone; HEVC and ProRes recordings come out as HEVC and ProRes; a stop with nothing recording, an unknown format
-# and an unknown field are refused as problem JSON. An engine killed mid-recording, as in a crash, records on in a new
+# and an unknown field are refused as problem JSON. An encoder that stops reading for 12 seconds, as on a Mac too
+# busy to run it, picks up again and finishes a movie as long as the recording. An engine killed mid-recording, as in a crash, records on in a new
 # file as it starts again and names the one the crash ended, which still plays; one stopped on purpose records nothing
 # as it starts again. Nothing is left running.
 # Paths: ^crates/engine/
@@ -144,6 +145,30 @@ def power(f): return math.hypot(sum(x*math.cos(2*math.pi*f*i/48000) for i,x in e
 print(json.dumps({"samples":len(a),"peak":round(max(map(abs,a),default=0),3),"hz660":round(power(660),3),"hz440":round(power(440),3)}))' "$evidence/sound.f32"
   holds "$evidence/sound.json" 'r["samples"]>=60000 and r["hz660"]>0.1 and r["hz660"]>10*r["hz440"]' \
     && ok "the sound is the walk-in music's 660 Hz tone: $(cat "$evidence/sound.json")" || fail "the recorded sound: $(cat "$evidence/sound.json")"
+fi
+
+# A stalled encoder: FFmpeg paused for 12 seconds reads nothing, as on a Mac too busy to run it, and then goes on.
+# Sound sent ahead of the picture it was short of left it waiting on a picture that never came, and the recording
+# stopped for good while its status said it went on.
+if record_api POST '{"format":"h264"}' > "$evidence/start-stall.json" 2>> "$log" \
+  && wait_for --within 60 "2 s of the recording to stall" "status before-stall && holds '$evidence/status-before-stall.json' 'r[\"recording\"][\"seconds\"]>=2'" "cat '$evidence/status-before-stall.json'"; then
+  encoder="$(recorders)"
+  kill -STOP $encoder
+  hold 12
+  kill -CONT $encoder
+  hold 4
+  record_api DELETE > "$evidence/stop-stall.json" 2>> "$log"
+  file="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["last_file"] or "")' "$evidence/stop-stall.json" 2>> "$log")"
+  if [ -s "$file" ]; then
+    probe stall "$file"
+    holds "$evidence/probe-stall.json" 'int(r["streams"][0]["nb_read_frames"])>=480 and len(r["streams"])==2' \
+      && ok "an encoder paused for 12 seconds picks up again: the movie holds $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["streams"][0]["nb_read_frames"])' "$evidence/probe-stall.json") frames over the 18 seconds, with its sound" \
+      || fail "after a 12-second stall the movie is short: $(cat "$evidence/probe-stall.json")"
+  else
+    fail "after a 12-second stall the recording never finished: $(cat "$evidence/stop-stall.json")"
+  fi
+else
+  fail "couldn't start the recording to stall: $(cat "$evidence/start-stall.json")"
 fi
 
 record_api POST '{}' > /dev/null 2>> "$log" && {
