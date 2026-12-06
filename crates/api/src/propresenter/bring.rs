@@ -7,10 +7,10 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use super::playlists::{ProItem, playlists};
+use super::playlists::{ProItem, is_media, playlists};
 use super::{PRO_FILE_MAX_BYTES, ProImport, read_with};
 use crate::client::{Client, ClientError};
-use crate::library::{Cue, Label, Playlist, PlaylistId, SongId};
+use crate::library::{Cue, Label, MediaId, Playlist, PlaylistId, SongId};
 
 /// A church's library is hundreds of songs; this bounds a folder that is something else.
 const FILES_MAX: usize = 5000;
@@ -103,6 +103,16 @@ pub fn bring(client: &Client, folder: &Path) -> Result<Vec<Brought>, BringError>
         said.push(row);
     }
 
+    let mut media = MediaFiles {
+        by_name: std::mem::take(&mut found.media),
+        stored: client
+            .media()?
+            .media
+            .into_iter()
+            .map(|media| media.id)
+            .collect(),
+        brought: HashMap::new(),
+    };
     let mut taken: HashSet<PlaylistId> = client
         .playlists()?
         .playlists
@@ -134,7 +144,7 @@ pub fn bring(client: &Client, folder: &Path) -> Result<Vec<Brought>, BringError>
         }
         for list in lists {
             let file = format!("{file} › {}", list.name.trim());
-            let (ok, text) = playlist(client, list, &by_file, &mut taken);
+            let (ok, text) = playlist(client, list, &by_file, &mut media, &mut taken);
             said.push(Brought {
                 file,
                 ok,
@@ -149,6 +159,66 @@ pub fn bring(client: &Client, folder: &Path) -> Result<Vec<Brought>, BringError>
 struct Found {
     songs: Vec<PathBuf>,
     playlists: Vec<PathBuf>,
+    /// Each media file under the folder by its lowercased name, the first found of a name.
+    media: HashMap<String, PathBuf>,
+}
+
+/// Where a playlist's media cues find their files, and what this run has already brought.
+struct MediaFiles {
+    by_name: HashMap<String, PathBuf>,
+    stored: HashSet<MediaId>,
+    brought: HashMap<PathBuf, MediaId>,
+}
+
+impl MediaFiles {
+    /// The file a cue plays: at the path `ProPresenter` saved when it's still there, or else the
+    /// file of the same name under the folder being brought, as when the library moved Macs.
+    fn find(&self, saved: &Path) -> Option<PathBuf> {
+        let here = |path: &Path| {
+            std::fs::symlink_metadata(path)
+                .is_ok_and(|meta| meta.is_file() && why_unreadable(bsd_flags(&meta)).is_none())
+        };
+        if here(saved) {
+            return Some(saved.to_path_buf());
+        }
+        let name = saved.file_name()?.to_str()?.to_lowercase();
+        self.by_name.get(&name).filter(|path| here(path)).cloned()
+    }
+
+    /// The library's id for the cue's file, sending it to Media the first time it's needed. A
+    /// file whose name's id is in Media already, as on a second run, is taken to be that one.
+    fn bring(&mut self, client: &Client, saved: &Path) -> Result<MediaId, Missing> {
+        let path = self.find(saved).ok_or(Missing::NotFound)?;
+        if let Some(id) = self.brought.get(&path) {
+            return Ok(id.clone());
+        }
+        let stem = path
+            .file_stem()
+            .and_then(|stem| stem.to_str())
+            .ok_or(Missing::Refused)?;
+        let name = Label::try_from(stem.trim().to_owned()).map_err(|_| Missing::Refused)?;
+        let slug = crate::songselect::slug(stem, crate::library::LIBRARY_ID_MAX_CHARS);
+        let id = MediaId::try_from(if slug.is_empty() {
+            "media".to_owned()
+        } else {
+            slug
+        })
+        .map_err(|_| Missing::Refused)?;
+        if !self.stored.contains(&id) {
+            let file = std::fs::File::open(&path).map_err(|_| Missing::Refused)?;
+            client
+                .media_import(&id, &name, file)
+                .map_err(|_| Missing::Refused)?;
+            self.stored.insert(id.clone());
+        }
+        self.brought.insert(path, id.clone());
+        Ok(id)
+    }
+}
+
+enum Missing {
+    NotFound,
+    Refused,
 }
 
 /// Collects song files anywhere under the folder and playlist documents in any `Playlists`
@@ -187,6 +257,9 @@ fn walk(
             match extension.as_deref() {
                 Some("pro" | "pro6") => found.songs.push(path),
                 None if in_playlists => found.playlists.push(path),
+                _ if is_media(&path) => {
+                    found.media.entry(name.to_lowercase()).or_insert(path);
+                }
                 _ => {}
             }
         }
@@ -315,6 +388,7 @@ fn playlist(
     client: &Client,
     list: super::playlists::ProPlaylist,
     by_file: &HashMap<String, FromFile>,
+    media: &mut MediaFiles,
     taken: &mut HashSet<PlaylistId>,
 ) -> (bool, String) {
     let Ok(name) = Label::try_from(list.name.trim().to_owned()) else {
@@ -337,7 +411,7 @@ fn playlist(
             ),
         );
     }
-    let (mut headers, mut others, mut missing) = (0, 0, 0);
+    let mut tally = Tally::default();
     let mut items = Vec::new();
     for item in list.items {
         match item {
@@ -358,18 +432,24 @@ fn playlist(
                 )),
                 None => match placeholder(&name, &file) {
                     Some(title) => {
-                        missing += 1;
+                        tally.missing += 1;
                         items.push(Cue::Placeholder { title });
                     }
-                    None => others += 1,
+                    None => tally.others += 1,
                 },
             },
             ProItem::Placeholder { name } => match placeholder(&name, "") {
                 Some(title) => items.push(Cue::Placeholder { title }),
-                None => others += 1,
+                None => tally.others += 1,
             },
-            ProItem::Header { .. } => headers += 1,
-            ProItem::Other { .. } => others += 1,
+            ProItem::Media { name, file } => {
+                match media_cue(client, media, &mut tally, &name, &file) {
+                    Some(cue) => items.push(cue),
+                    None => tally.others += 1,
+                }
+            }
+            ProItem::Header { .. } => tally.headers += 1,
+            ProItem::Other { .. } => tally.others += 1,
         }
     }
     let count = items.len();
@@ -384,23 +464,20 @@ fn playlist(
     match client.playlist_create(&stored) {
         Ok(playlist) => {
             taken.insert(id);
-            let mut left = Vec::new();
-            if headers > 0 {
-                left.push(super::counted(headers, "header", "", &[]));
-            }
-            if others > 0 {
-                left.push(super::counted(others, "media or other cue", "", &[]));
-            }
-            if missing > 0 {
-                left.push(super::counted(
-                    missing,
-                    "song",
-                    " not brought over, so a placeholder keeps its place",
-                    &[],
-                ));
-            }
+            let left = tally.left();
             let items = super::counted(count, "item", "", &[]);
-            let added = format!("Added playlist {} with {items}", playlist.name.as_str());
+            let media = if tally.brought > 0 {
+                format!(
+                    ", {} in Media",
+                    super::counted(tally.brought, "media cue", "", &[])
+                )
+            } else {
+                String::new()
+            };
+            let added = format!(
+                "Added playlist {} with {items}{media}",
+                playlist.name.as_str()
+            );
             (
                 true,
                 if left.is_empty() {
@@ -411,6 +488,78 @@ fn playlist(
             )
         }
         Err(error) => (false, error.to_string()),
+    }
+}
+
+/// A media cue as a media item when its file is found and Media takes it, or else a placeholder
+/// named after the cue, counted either way.
+fn media_cue(
+    client: &Client,
+    media: &mut MediaFiles,
+    tally: &mut Tally,
+    name: &str,
+    file: &Path,
+) -> Option<Cue> {
+    match media.bring(client, file) {
+        Ok(id) => {
+            tally.brought += 1;
+            Some(Cue::Media {
+                media: id,
+                transition: None,
+                r#macro: None,
+                advance_s: None,
+                play: false,
+                then_next: false,
+            })
+        }
+        Err(why) => {
+            *match why {
+                Missing::NotFound => &mut tally.not_found,
+                Missing::Refused => &mut tally.refused,
+            } += 1;
+            let stem = file
+                .file_stem()
+                .and_then(|stem| stem.to_str())
+                .unwrap_or("");
+            placeholder(name, stem).map(|title| Cue::Placeholder { title })
+        }
+    }
+}
+
+/// What a playlist's items came over as, where that isn't a song or placeholder kept as it was.
+#[derive(Default)]
+struct Tally {
+    headers: usize,
+    others: usize,
+    missing: usize,
+    brought: usize,
+    not_found: usize,
+    refused: usize,
+}
+
+impl Tally {
+    /// What the playlist left out, each as a phrase, in the order a row says them.
+    fn left(&self) -> Vec<String> {
+        const KEPT: &str = ", so a placeholder keeps its place";
+        [
+            (self.headers, "header", String::new()),
+            (self.others, "media or other cue", String::new()),
+            (self.missing, "song", format!(" not brought over{KEPT}")),
+            (
+                self.not_found,
+                "media file",
+                format!(" not found on this Mac{KEPT}"),
+            ),
+            (
+                self.refused,
+                "media file",
+                format!(" Media couldn't take{KEPT}"),
+            ),
+        ]
+        .into_iter()
+        .filter(|(count, _, _)| *count > 0)
+        .map(|(count, noun, rest)| super::counted(count, noun, &rest, &[]))
+        .collect()
     }
 }
 

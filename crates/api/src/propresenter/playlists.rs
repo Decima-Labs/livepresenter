@@ -33,7 +33,12 @@ pub enum ProItem {
     Placeholder {
         name: String,
     },
-    /// A media cue, a Planning Center link or anything else that isn't a presentation.
+    /// A media cue, and the path of the file it plays as `ProPresenter` saved it.
+    Media {
+        name: String,
+        file: std::path::PathBuf,
+    },
+    /// A Planning Center link, a cue with no file or anything else that isn't a presentation.
     Other {
         name: String,
     },
@@ -161,7 +166,10 @@ fn item_of(bytes: &[u8]) -> Result<ProItem, ProError> {
                 ));
             }
             (8, Field::Bytes(_)) => kind = Some(Kind::Placeholder),
-            (5 | 6, Field::Bytes(_)) => kind = Some(Kind::Other),
+            (5, Field::Bytes(cue)) => {
+                kind = Some(media_file(cue, 0).map_or(Kind::Other, Kind::Media));
+            }
+            (6, Field::Bytes(_)) => kind = Some(Kind::Other),
             (2..=6 | 8, _) => return Err(ProError::Malformed),
             _ => {}
         }
@@ -175,6 +183,7 @@ fn item_of(bytes: &[u8]) -> Result<ProItem, ProError> {
         },
         Some(Kind::Header) => ProItem::Header { name },
         Some(Kind::Placeholder) => ProItem::Placeholder { name },
+        Some(Kind::Media(file)) => ProItem::Media { name, file },
         Some(Kind::Other) | None => ProItem::Other { name },
     })
 }
@@ -183,7 +192,52 @@ enum Kind {
     Presentation(String, Option<String>),
     Header,
     Placeholder,
+    Media(std::path::PathBuf),
     Other,
+}
+
+/// What a cue nests its media under changes between `ProPresenter` versions, so this looks
+/// through the cue for the first `file://` URL naming a picture, video, sound or document.
+const CUE_DEPTH_MAX: usize = 12;
+
+/// The extensions a media cue's file may have that the library can take.
+pub const MEDIA_EXTENSIONS: [&str; 17] = [
+    "png", "jpg", "jpeg", "gif", "heic", "heif", "tif", "tiff", "mp4", "mov", "m4v", "pdf", "pptx",
+    "mp3", "m4a", "wav", "aiff",
+];
+
+/// Whether a file's name ends in one of [`MEDIA_EXTENSIONS`], in any case.
+#[must_use]
+pub fn is_media(path: &std::path::Path) -> bool {
+    path.extension()
+        .and_then(|extension| extension.to_str())
+        .is_some_and(|extension| MEDIA_EXTENSIONS.contains(&extension.to_lowercase().as_str()))
+}
+
+fn media_file(bytes: &[u8], depth: usize) -> Option<std::path::PathBuf> {
+    let mut found = None;
+    let _ = each(bytes, |_, value| {
+        if let (None, Field::Bytes(inner)) = (&found, value) {
+            found = inner
+                .strip_prefix(b"file://")
+                .and_then(|rest| rest.strip_prefix(b"localhost").or(Some(rest)))
+                .filter(|path| path.starts_with(b"/"))
+                .and_then(|path| decoded(path).ok())
+                .map(|path| {
+                    std::path::PathBuf::from(std::ffi::OsString::from(
+                        String::from_utf8_lossy(&path).into_owned(),
+                    ))
+                })
+                .filter(|path| is_media(path))
+                .or_else(|| {
+                    (depth < CUE_DEPTH_MAX)
+                        .then(|| media_file(inner, depth + 1))
+                        .flatten()
+                });
+        }
+        Ok(())
+    });
+    found
 }
 
 fn arrangement_of(bytes: &[u8]) -> Result<Option<String>, ProError> {

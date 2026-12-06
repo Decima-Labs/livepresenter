@@ -2,12 +2,15 @@
 # Proves: `propresenter bring` imports a made-up ProPresenter 7 library folder in one go: each `.pro` song under
 # Libraries, then each playlist in Playlists/Presentation with its folder, its songs pointing at the songs just
 # brought, each sung in the arrangement it picks when the song has it, a song it can't find and a placeholder kept as
-# placeholders, and its headers and media cues left out and
-# counted. Each file gets a row saying what happened and what it left out. A damaged song, an oversized one and a
+# placeholders, and its headers and cues with no file left out and counted. Its media cues come over as media items:
+# one whose file is still at its saved path, one whose file moved under the brought folder's Media, both cues of one
+# file sharing a single import, and one whose file is nowhere kept as a placeholder. Each file gets a row saying what happened and what it left out. A damaged song, an oversized one and a
 # damaged playlist file get a refusal that quotes nothing, while hidden files, links and FIFOs are passed over. A
-# second run leaves every song and playlist as it is. A ProPresenter 6 `.pro6` that names no title is brought over
+# second run leaves every song, playlist and media file as it is. A ProPresenter 6 `.pro6` that names no title is brought over
 # under its file's name.
 # Paths: ^crates/cli/
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
+# Paths: ^crates/api/src/propresenter/(bring|playlists)\.rs$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/propresenter-bring.sh [--bin <dir>]: launches the built engine on a scratch home and brings a made-up ProPresenter library folder over through the CLI"
@@ -21,6 +24,7 @@ while [ "$#" -gt 0 ]; do
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
 source "$root/scripts/verify/setup_step.sh"
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { echo "propresenter-bring: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
 bin="$(cd "$bin" && pwd)" || { echo "propresenter-bring: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -32,7 +36,7 @@ evidence="$root/evidence/propresenter-bring/$(date +%Y%m%d-%H%M%S)-$$"
 setup mkdir -p "$evidence"
 setup_into home mktemp -d "${TMPDIR:-/tmp}/bring-home.XXXXXX"
 setup_into files mktemp -d "${TMPDIR:-/tmp}/bring-files.XXXXXX"
-unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_FFMPEG_DIR
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
 failures=0
@@ -118,6 +122,21 @@ put(os.path.join(songs, "Harbour Evening.pro6"), b'<?xml version="1.0"?>\n<RVPre
     b'<NSString rvXMLIvarName="PlainText">QSBtYWRlLXVwIGV2ZW5pbmcgbGluZQ==</NSString></RVTextElement></array></RVDisplaySlide>'
     b'</array></RVSlideGrouping></array></RVPresentationDocument>')
 
+def png(r, g, b_):
+    import struct, zlib
+    raw = b"".join(b"\x00" + bytes([r, g, b_]) * 4 for _ in range(4))
+    chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+    return b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
+
+elsewhere = os.path.join(sys.argv[1], "Elsewhere")
+os.makedirs(elsewhere)
+put(os.path.join(elsewhere, "Countdown Loop.png"), png(200, 40, 40))
+os.makedirs(os.path.join(d, "Media", "Assets"))
+put(os.path.join(d, "Media", "Assets", "Walk In.png"), png(40, 40, 200))
+
+def media_cue(cid, url):
+    return ld(5, uuid(1, cid) + ld(2, "cue") + ld(10, uuid(1, cid + "-a") + ld(23, ld(1, ld(2, uuid(1, cid + "-m") + ld(1, ld(1, url)))))))
+
 def item(name, kind):
     return ld(1, uuid(1, "I-" + name) + ld(2, name) + kind)
 
@@ -142,6 +161,10 @@ easter = playlist("Easter Morning", 1, items=[
     item("Gone Song", presentation_url("file:///Users/someone/Gone%20Song.pro")),
     item("Sermon", ld(8, uuid(1, "P-1"))),
     item("Walk-in video", ld(5, uuid(1, "Q-1"))),
+    item("Countdown", media_cue("Q-2", "file://" + elsewhere.replace(" ", "%20") + "/Countdown%20Loop.png")),
+    item("Walk In", media_cue("Q-3", "file:///Users/someone/Documents/ProPresenter/Media/Assets/Walk%20In.png")),
+    item("Countdown again", media_cue("Q-4", "file://" + elsewhere.replace(" ", "%20") + "/Countdown%20Loop.png")),
+    item("Bumper", media_cue("Q-5", "file:///Users/someone/Gone%20Bumper.mp4")),
 ])
 midweek = playlist("Midweek", 1, items=[item("Plain", presentation_local("Libraries/Default/Plain Order.PRO"))])
 root = playlist("root", 4, children=[playlist("Sundays", 2, children=[easter]), midweek])
@@ -149,7 +172,7 @@ put(os.path.join(lists, "Presentation"), ld(1, ld(1, "made-up app info")) + vi(2
 put(os.path.join(lists, "Stage"), ld(3, b"MARKER") + b"\xff" * 11 + b"\x01")
 PY
 
-"$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
+LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
 wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 
@@ -167,7 +190,7 @@ want = {
     "Libraries/Default/Lamplit Shore.pro": (True, "Added Lamplit Shore to Songs. Left out 1 group no arrangement uses: Tag."),
     "Libraries/Default/Harbour Evening.pro6": (True, "Added Harbour Evening to Songs. Left out the slides' design: fonts, colours, backgrounds and layout."),
     "Libraries/Default/Plain Order.pro": (True, "Added Plain Order to Songs."),
-    "Playlists/Presentation › Easter Morning": (True, "Added playlist Easter Morning with 4 items. Left out 1 header; 1 media or other cue; 1 song not brought over, so a placeholder keeps its place."),
+    "Playlists/Presentation › Easter Morning": (True, "Added playlist Easter Morning with 8 items, 3 media cues in Media. Left out 1 header; 1 media or other cue; 1 song not brought over, so a placeholder keeps its place; 1 media file not found on this Mac, so a placeholder keeps its place."),
     "Playlists/Presentation › Midweek": (True, "Added playlist Midweek with 1 item."),
 }
 bad = [f"{k}: {rows.get(k)}" for k, v in want.items() if rows.get(k) != v]
@@ -190,8 +213,11 @@ python3 -I -c 'import json,sys; ids=sorted(s["id"] for s in json.load(open(sys.a
 python3 -I -c '
 import json, sys
 p = json.load(open(sys.argv[1]))
-sys.exit(0 if p.get("folder") == "Sundays" and p["items"] == [{"kind": "song", "song": "lamplit-shore", "arrangement": "Twice"}, {"kind": "song", "song": "lamplit-shore"}, {"kind": "placeholder", "title": "Gone Song"}, {"kind": "placeholder", "title": "Sermon"}] else 1)' "$evidence/easter.out" \
-  && ok "Easter Morning sits in the Sundays folder with the song in the arrangement its item picks, again in its own order where the item names an arrangement the song lacks, the missing song and the sermon as placeholders" || fail "Easter Morning: $(head -c 400 "$evidence/easter.out")"
+sys.exit(0 if p.get("folder") == "Sundays" and p["items"] == [{"kind": "song", "song": "lamplit-shore", "arrangement": "Twice"}, {"kind": "song", "song": "lamplit-shore"}, {"kind": "placeholder", "title": "Gone Song"}, {"kind": "placeholder", "title": "Sermon"}, {"kind": "media", "media": "countdown-loop"}, {"kind": "media", "media": "walk-in"}, {"kind": "media", "media": "countdown-loop"}, {"kind": "placeholder", "title": "Bumper"}] else 1)' "$evidence/easter.out" \
+  && ok "Easter Morning sits in the Sundays folder with the song in the arrangement its item picks, again in its own order where the item names an arrangement the song lacks, the missing song and the sermon as placeholders, the media cues as media items and the gone bumper as a placeholder" || fail "Easter Morning: $(head -c 400 "$evidence/easter.out")"
+"$cli" media list > "$evidence/media.out" 2>&1
+python3 -I -c 'import json,sys; m=sorted((x["id"], x["name"]) for x in json.load(open(sys.argv[1]))["media"]); sys.exit(0 if m == [("countdown-loop", "Countdown Loop"), ("walk-in", "Walk In")] else 1)' "$evidence/media.out" \
+  && ok "Media holds the countdown from its saved path and the walk-in found under the moved folder's Media, each once" || fail "Media: $(head -c 400 "$evidence/media.out")"
 "$cli" playlist show midweek > "$evidence/midweek.out" 2>&1
 python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1])); sys.exit(0 if "folder" not in p and p["items"] == [{"kind": "song", "song": "plain-order"}] else 1)' "$evidence/midweek.out" \
   && ok "Midweek finds its song from a local path whatever the extension's case" || fail "Midweek: $(head -c 400 "$evidence/midweek.out")"
@@ -203,6 +229,10 @@ rows = {r["file"]: r["said"] for r in json.load(open(sys.argv[1]))}
 sys.exit(0 if rows.get("Libraries/Default/Lamplit Shore.pro") == "Lamplit Shore is already in Songs, so it was left as it is"
          and rows.get("Playlists/Presentation › Midweek") == "Midweek is already in Playlists, so it was left as it is" else 1)' "$evidence/again.out" \
   && ok "a second run leaves the songs and playlists already brought as they are" || fail "the second run: $(head -c 400 "$evidence/again.out")"
+
+"$cli" media list > "$evidence/media-again.out" 2>&1
+python3 -I -c 'import json,sys; sys.exit(0 if len(json.load(open(sys.argv[1]))["media"]) == 2 else 1)' "$evidence/media-again.out" \
+  && ok "the second run brings no media file twice" || fail "Media after the second run: $(head -c 400 "$evidence/media-again.out")"
 
 "$cli" propresenter bring "$files/absent" > "$evidence/absent.out" 2> "$evidence/absent.err"
 code=$?
