@@ -25,6 +25,7 @@ Pictures and videos stay in their folders. Bring them in with **Import**, then *
 | Arrangements | Arrangements | The song editor's **Arrangement** list |
 | Playlist | Playlist | The **Playlists** shelf; **New playlist** makes one named for next Sunday |
 | Media bin | Media | The **Media** shelf |
+| Locate missing files | Find missing files… | Open an item badged **Missing** and choose **Find missing files…**, then pick the folder that holds your media; every missing file found there by name comes back at once. **Relink…** picks one file |
 | Audio bin | Sounds in Media | Import a sound and pick it on the **Media** shelf to see **Play** and **Fade out** |
 | Bible | Bible | The **Bible** shelf; type a reference such as *John 3:16* in its search box and press Return |
 | Announcements layer | An announcement loop | Pick a playlist item and choose how many seconds each slide shows; the slides then run on by themselves. F7 stops them |

@@ -532,7 +532,7 @@ ask missing "$(shelf playlists)await d.until(s=>s.rows.length>0&&s.segBadges.len
   || fail "the missing picture on the shelf: $(ui missing segBadges) $(ui missing badges) $(ui missing rows)"
 ask missing-open "$(pick red)"'await d.until(s=>s.toast!=="")'
 [ "$(ui missing-open cueEmpty)" = "File missing" ] && [ "$(ui missing-open relink)" = True ] \
-  && [ "$(ui missing-open toast)" = "Sunday Morning has 1 item whose file is missing. Open it and choose Relink… to pick the file again." ] \
+  && [ "$(ui missing-open toast)" = "Sunday Morning has 1 item whose file is missing. Open it to relink it." ] \
   && ok "opening it says the file is missing, offers Relink…, and warns once about the playlist" || fail "opening the missing picture: $(cat "$evidence/missing-open.json")"
 red64="$(base64 < "$files/red.png" | tr -d '\n')"
 ask relinked 'const b=Uint8Array.from(atob("'"$red64"'"),c=>c.charCodeAt(0)),t=new DataTransfer();t.items.add(new File([b],"red.png"));const i=d.$("#relinkFile");i.files=t.files;i.dispatchEvent(new Event("change"));await d.until(s=>s.cueEmpty===""&&s.slides.length===1&&!s.relink&&s.segBadges.length===0)'
