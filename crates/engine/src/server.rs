@@ -2027,13 +2027,26 @@ async fn perform_beside(shared: &Shared, command: LiveCmd) -> Response {
 }
 
 /// How the live picture or video fills the screen, and where a video starts, in milliseconds.
-fn framing(shared: &Shared, live: &Live) -> (Scaling, u64) {
-    match live {
+fn framed(
+    shared: &Shared,
+    live: &Live,
+    look: Option<Theme>,
+    picture: Option<Picture>,
+    placed: Option<Placed>,
+) -> Scene {
+    let (scaling, start_ms) = match live {
         Live::Cue {
             slide: Slide::Video { media } | Slide::Page { media, .. },
             ..
         } => (shared.media.scaling(media), shared.media.start(media)),
         _ => (Scaling::Fit, 0),
+    };
+    Scene {
+        look,
+        picture,
+        placed,
+        scaling,
+        start_ms,
     }
 }
 
@@ -2100,14 +2113,7 @@ async fn perform_now(
         shared.player.stop();
     }
     let ticket = Ticket::default();
-    let (scaling, start_ms) = framing(&shared, &live);
-    let scene = Scene {
-        look,
-        picture,
-        placed,
-        scaling,
-        start_ms,
-    };
+    let scene = framed(&shared, &live, look, picture, placed);
     let event = |reply| UserEvent::Show(live, scene, ticket.clone(), reply);
     match ask(&shared.proxy, Some(&ticket), event).await {
         Ok(mut state) => {
