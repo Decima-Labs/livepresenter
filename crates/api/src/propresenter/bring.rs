@@ -448,7 +448,7 @@ fn playlist(
                     None => tally.others += 1,
                 }
             }
-            ProItem::Header { .. } => tally.headers += 1,
+            ProItem::Header { name, color } => items.extend(header(&name, color, &mut tally)),
             ProItem::Other { .. } => tally.others += 1,
         }
     }
@@ -526,6 +526,15 @@ fn media_cue(
     }
 }
 
+/// A header under its name and colour, or counted when its name can't be a title.
+fn header(name: &str, color: Option<crate::theme::Rgb>, tally: &mut Tally) -> Option<Cue> {
+    let title = Label::try_from(name.trim().to_owned()).ok();
+    if title.is_none() {
+        tally.headers += 1;
+    }
+    title.map(|title| Cue::Header { title, color })
+}
+
 /// What a playlist's items came over as, where that isn't a song or placeholder kept as it was.
 #[derive(Default)]
 struct Tally {
@@ -542,7 +551,7 @@ impl Tally {
     fn left(&self) -> Vec<String> {
         const KEPT: &str = ", so a placeholder keeps its place";
         [
-            (self.headers, "header", String::new()),
+            (self.headers, "header", " with no name".to_owned()),
             (self.others, "media or other cue", String::new()),
             (self.missing, "song", format!(" not brought over{KEPT}")),
             (
