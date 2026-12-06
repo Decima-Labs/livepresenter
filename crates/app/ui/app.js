@@ -1614,11 +1614,20 @@ function renderNowPlaying() {
 }
 
 function renderPick() {
+  renderOpNote();
   renderPlayer();
   renderSoundCue();
   renderTrack();
   drawPick();
   syncItemOpts();
+}
+
+// The song's notes for whoever runs it, such as "Slower this week", above its slides each time
+// it's picked, as ProPresenter shows its operator notes.
+function renderOpNote() {
+  const words = app.pick.kind === "cue" && app.pick.cue?.kind === "song" && app.slides?.song?.id === app.pick.cue.song ? app.slides.song.notes ?? "" : "";
+  $("#opNote").hidden = !words;
+  put($("#opNoteText"), words);
 }
 
 function drawPick() {
@@ -3800,6 +3809,7 @@ function renderEditor() {
   $("#edOff").checked = Boolean(here?.off);
   if (document.activeElement !== $("#edLabel")) $("#edLabel").value = here?.label ?? "";
   if (document.activeElement !== $("#edNote")) $("#edNote").value = here?.note ?? "";
+  if (document.activeElement !== $("#edOpNote")) $("#edOpNote").value = e.song.notes ?? "";
   macroOptions($("#edMacro"), here?.fire);
   moveOptions($("#edMove"), "Screen's transition", here ? e.sections[here.at[0]].moves?.[here.at[1]] : null);
   $("#edMove").disabled = !here;
@@ -8503,6 +8513,13 @@ $("#edNote").addEventListener("input", () => {
   if (!section) return;
   if (e.typing !== `note:${e.at}`) remember(e, `note:${e.at}`);
   (section.notes ??= [])[i] = $("#edNote").value.trim() || null;
+  saveEdit();
+});
+// The song's operator notes show in Run above its slides, never on a screen.
+$("#edOpNote").addEventListener("input", () => {
+  const e = app.edit;
+  const notes = $("#edOpNote").value.trim();
+  e.song = { ...e.song, notes: notes || undefined };
   saveEdit();
 });
 // A slide's macro, such as starting the sermon timer, runs in the engine each time the slide goes live.
