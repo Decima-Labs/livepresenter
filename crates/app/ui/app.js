@@ -2973,8 +2973,9 @@ async function openTimers() {
 }
 
 // A macro step in a few words, from its command type, like "start timer".
+// A saved macro's steps in the words the step picker uses for them.
 function stepWords(command) {
-  const words = String(command?.type ?? "step").replaceAll("_", " ");
+  const words = macroStepKind(String(command?.type ?? "step")).label.toLowerCase();
   const what = command?.timer ?? command?.message ?? command?.look ?? command?.media ?? command?.text;
   return typeof what === "string" ? `${words} ${what.length > 24 ? `${what.slice(0, 24)}…` : what}` : words;
 }

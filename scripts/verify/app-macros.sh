@@ -1,7 +1,7 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home with a timer and two stored macros, and the operator app headless
 # against it, through `app_drive.sh`. It checks that the Macros sheet lists Freeze and All screens pinned above the
-# stored macros with their steps and ids; that Run on a stored macro runs its steps in the engine and closes the sheet; that
+# stored macros with their steps, named as the step picker names them, and ids; that Run on a stored macro runs its steps in the engine and closes the sheet; that
 # the pinned Freeze freezes and unfreezes the screens and shows it on; that a refused macro leaves the sheet open and
 # says why; and that a volunteer can make a macro in the sheet (Clear all then Freeze), run it, and delete it, with
 # no CLI; and that saving an edited macro keeps a step's theme, which the sheet doesn't show.
@@ -26,7 +26,7 @@ open_sheet='await d.until(s=>s.link==="up"&&s.onair!=="");d.$("#macrosBtn").clic
 run() { printf 'd.$("#macroList > [data-macro=\\"%s\\"] [data-act=\\"run\\"]").click();' "$1"; }
 
 ask listed "$open_sheet"
-[ "$(ui listed ids)" = "freeze,all-screens,broken,speaking" ] && [[ "$(ui listed rows)" == *"Freeze · pinned"* ]] && [[ "$(ui listed rows)" == *"show text The Good Shepherd, start timer speaking"* ]] && [ "$(ui listed tags)" = "broken,speaking" ] \
+[ "$(ui listed ids)" = "freeze,all-screens,broken,speaking" ] && [[ "$(ui listed rows)" == *"Freeze · pinned"* ]] && [[ "$(ui listed rows)" == *"show words The Good Shepherd, start timer speaking"* ]] && [ "$(ui listed tags)" = "broken,speaking" ] \
   && ok "the Macros sheet lists Freeze and All screens pinned above the stored macros, each with their steps, and each stored macro's id for Companion" || fail "the Macros sheet: $(cat "$evidence/listed.json")"
 
 ask ran "$(run speaking)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
