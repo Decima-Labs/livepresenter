@@ -3,7 +3,8 @@
 # made-up songs, 200 playlists (a year of Sunday services) and their usage log, the engine opens within 3 s,
 # `song list` holds all 3,000 and a word search answers within 1 s, a 3,001st song adds and an edit saves each
 # within 1 s and both survive a restart, the first sync into an empty folder writes all 3,201 items within the
-# CLI's 10 s answer, and a second engine on an empty home joins and takes them all within 10 s, even after a pass
+# CLI's 10 s answer, a pass that can write only one of its two records exits non-zero naming the one it couldn't
+# write and the next pass writes it, and a second engine on an empty home joins and takes them all within 10 s, even after a pass
 # that couldn't save what it took was refused and the engine restarted; and on a home holding the most songs a library can, 10,000, the engine
 # still opens within 5 s and the next song is refused with a fix
 # Paths: ^crates/engine/src/(shelf|songs|tokens|home)\.rs$
@@ -50,6 +51,7 @@ fail() { note "FAIL $*"; failures=$((failures + 1)); }
 cleanup() {
   stop_pid "$engine_pid"
   stop_pid "$joiner_pid"
+  [ -n "${items:-}" ] && chmod 0755 "$items" 2>/dev/null
   rm -rf "${home:?}" "${full:?}" "${shared:?}" "${joiner:?}" "${files:?}"
 }
 trap cleanup EXIT
@@ -118,6 +120,22 @@ within 1000 "song list answers after a restart" "$cli" song list
 within 10000 "the first sync writes the whole library" "$cli" sync now
 pushed="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pushed"])' "$evidence/out.json" 2>> "$log")"
 [ "$pushed" = 3201 ] && ok "it wrote all 3,001 songs and 200 playlists" || fail "the first sync wrote ${pushed:-nothing}, not 3,201: $(head -c 300 "$evidence/out.json")"
+# A folder that takes an edit to a song already there but no new item folder: one record of two can't be written.
+items="$(find "$shared" -mindepth 2 -maxdepth 2 -type d -name items | head -1)"
+setup_to "$evidence/second-song.json" python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s.update(id="second-song", title="Lantern Shore Twice"); print(json.dumps(s))' "$evidence/new-song.json"
+setup_to "$evidence/edited-again.json" python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["title"]="Lantern Shore Once More"; print(json.dumps(s))' "$evidence/new-song.json"
+setup "$cli" song update "$evidence/edited-again.json"
+setup "$cli" song add "$evidence/second-song.json"
+setup chmod 0555 "$items"
+"$cli" sync now > "$evidence/partial.out" 2> "$evidence/partial.err"
+code=$?
+setup chmod 0755 "$items"
+[ "$code" != 0 ] && grep -qF "couldn't write 1 of 2 records" "$evidence/partial.err" \
+  && ok "a pass that wrote only some records exits $code and counts the one it couldn't write: $(head -c 200 "$evidence/partial.err")" \
+  || fail "a pass that couldn't write one record of two: exit $code; $(head -c 300 "$evidence/partial.out") $(head -c 300 "$evidence/partial.err")"
+within 10000 "the next pass writes the record that failed" "$cli" sync now
+pushed="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pushed"])' "$evidence/out.json" 2>> "$log")"
+[ "$pushed" = 1 ] && ok "it wrote only the one record left" || fail "the next pass wrote ${pushed:-nothing}, not 1: $(head -c 300 "$evidence/out.json")"
 stop_pid "$engine_pid"
 # open_joiner <name>: starts the second engine on its home.
 open_joiner() {
@@ -138,8 +156,8 @@ within 10000 "after a restart, the second engine takes the whole library" "$cli"
 within 1000 "song list answers on the second engine" "$cli" song list
 songs="$(count songs)"
 within 1000 "playlist list answers on the second engine" "$cli" playlist list
-[ "$songs" = 3001 ] && [ "$(count playlists)" = 200 ] && ok "the second engine holds all 3,001 songs and 200 playlists" \
-  || fail "the second engine holds ${songs:-no} songs and $(count playlists) playlists, not 3,001 and 200"
+[ "$songs" = 3002 ] && [ "$(count playlists)" = 200 ] && ok "the second engine holds all 3,002 songs and 200 playlists" \
+  || fail "the second engine holds ${songs:-no} songs and $(count playlists) playlists, not 3,002 and 200"
 stop_pid "$joiner_pid"
 
 setup python3 -I "$root/scripts/verify/make_library.py" "$full" 10000

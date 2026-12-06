@@ -743,48 +743,74 @@ fn push(
     local: BTreeMap<String, Local>,
     done: &mut SyncPass,
 ) -> Result<(), Refusal> {
-    let gone: Vec<String> = memory
+    let gone: Vec<(String, Kind, String)> = memory
         .items
         .iter()
         .filter(|(folder, known)| known.digest.is_some() && !local.contains_key(*folder))
-        .map(|(folder, _)| folder.clone())
+        .map(|(folder, known)| (folder.clone(), known.kind, known.id.clone()))
         .collect();
+    let mut changes: Vec<(String, Change)> = Vec::new();
     for (folder, item) in local {
         let known = memory.items.get(&folder);
         if known.is_some_and(|known| known.digest.as_deref() == Some(item.digest.as_str())) {
             continue;
         }
-        let change = (item.kind, item.id, Some((item.value, item.digest)));
-        write_record(keys, device, items, memory, &folder, change)?;
-        done.pushed += 1;
+        changes.push((
+            folder,
+            (item.kind, item.id, Some((item.value, item.digest))),
+        ));
     }
-    for folder in gone {
-        let Some(known) = memory.items.get(&folder) else {
-            continue;
-        };
-        let (kind, id) = (known.kind, known.id.clone());
-        write_record(keys, device, items, memory, &folder, (kind, id, None))?;
-        done.pushed += 1;
+    changes.extend(
+        gone.into_iter()
+            .map(|(folder, kind, id)| (folder, (kind, id, None))),
+    );
+    let planned: Vec<Planned> = changes
+        .into_iter()
+        .map(|(folder, change)| plan(device, memory, folder, change))
+        .collect();
+    let total = planned.len();
+    let written = write_all(keys, device, items, &planned);
+    let mut failed = 0_usize;
+    let mut first = None;
+    for (planned, written) in planned.into_iter().zip(written) {
+        match written {
+            Ok(name) => {
+                record_written(keys, device, memory, planned, &name);
+                done.pushed += 1;
+            }
+            Err(error) => {
+                failed += 1;
+                first.get_or_insert(error);
+            }
+        }
     }
     if done.pushed > 0 {
         settle(items).map_err(|error| Refusal::Folder(format!("{error:#}")))?;
     }
-    Ok(())
+    // A pass that wrote only some records fails, naming how many it couldn't write, so it never
+    // reads as a clean one; those written are remembered, and the next pass tries the rest.
+    match first {
+        None => Ok(()),
+        Some(error) => Err(Refusal::Folder(format!(
+            "couldn't write {failed} of {total} records to the folder, so the next pass tries them again: {error}"
+        ))),
+    }
 }
 
-fn write_record(
-    keys: &Keys,
-    device: &str,
-    items: &OwnedFd,
-    memory: &mut Memory,
-    folder: &str,
-    (kind, id, value): (Kind, String, Option<(Value, String)>),
-) -> Result<(), Refusal> {
-    let known = memory
-        .items
-        .entry(folder.to_owned())
-        .or_insert_with(|| Known::new(kind, &id));
-    let lamport = known.lamport + 1;
+type Change = (Kind, String, Option<(Value, String)>);
+
+/// A record to write, with what the item's memory takes once it is written.
+struct Planned {
+    folder: String,
+    record: Record,
+    digest: Option<String>,
+    title: Option<String>,
+}
+
+fn plan(device: &str, memory: &Memory, folder: String, (kind, id, value): Change) -> Planned {
+    let known = memory.items.get(&folder);
+    let lamport = known.map_or(0, |known| known.lamport) + 1;
+    let dropped = known.and_then(|known| known.dropping.clone());
     let (value, digest) = value.unzip();
     let title = title_of(value.as_ref());
     let record = Record {
@@ -793,21 +819,102 @@ fn write_record(
         device: device.to_owned(),
         lamport,
         value,
-        dropped: known.dropping.clone(),
+        dropped,
     };
+    Planned {
+        folder,
+        record,
+        digest,
+        title,
+    }
+}
+
+/// The most records written at once. Each write waits on the disk, and a big library's first pass
+/// writes thousands, so one at a time takes the whole pass past the CLI's wait on a busy Mac.
+const WRITERS: usize = 8;
+
+/// Writes each planned record, several at once, and gives each one's file name or why it failed,
+/// in the order planned.
+fn write_all(
+    keys: &Keys,
+    device: &str,
+    items: &OwnedFd,
+    planned: &[Planned],
+) -> Vec<Result<String, Refusal>> {
+    let next = std::sync::atomic::AtomicUsize::new(0);
+    let mut written: Vec<(usize, Result<String, Refusal>)> = std::thread::scope(|scope| {
+        let workers: Vec<_> = (0..WRITERS.min(planned.len()))
+            .map(|_| {
+                scope.spawn(|| {
+                    let mut mine = Vec::new();
+                    loop {
+                        let at = next.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+                        let Some(one) = planned.get(at) else {
+                            return mine;
+                        };
+                        mine.push((at, write_record(keys, device, items, one)));
+                    }
+                })
+            })
+            .collect();
+        workers
+            .into_iter()
+            .flat_map(|worker| {
+                worker.join().unwrap_or_else(|_| {
+                    vec![(
+                        usize::MAX,
+                        Err(Refusal::Folder("a sync writer stopped".into())),
+                    )]
+                })
+            })
+            .collect()
+    });
+    written.sort_by_key(|(at, _)| *at);
+    let mut by_place: Vec<Result<String, Refusal>> = Vec::with_capacity(planned.len());
+    let mut written = written.into_iter().peekable();
+    for at in 0..planned.len() {
+        match written.next_if(|(place, _)| *place == at) {
+            Some((_, result)) => by_place.push(result),
+            None => by_place.push(Err(Refusal::Folder("a sync writer stopped".into()))),
+        }
+    }
+    by_place
+}
+
+fn write_record(
+    keys: &Keys,
+    device: &str,
+    items: &OwnedFd,
+    planned: &Planned,
+) -> Result<String, Refusal> {
     // A random tail, so no file planted at a name this engine would pick can block its record.
-    let written = serde_json::to_vec(&record)
+    serde_json::to_vec(&planned.record)
         .context("writing a record")
         .and_then(|plain| keys.seal(&plain))
         .and_then(|sealed| {
+            let lamport = planned.record.lamport;
             let name = format!("{device}-{lamport}-{}{SUFFIX}", hex(&random::<4>()?));
-            let records = subfolder(items, folder).map_err(|refusal| anyhow!("{refusal}"))?;
+            let records =
+                subfolder(items, &planned.folder).map_err(|refusal| anyhow!("{refusal}"))?;
             write_new(&records, &name, &sealed)?;
             Ok(name)
-        });
-    let name = written.map_err(|error| Refusal::Folder(format!("{error:#}")))?;
-    let mark = keys.mark(folder, &name);
-    known.lamport = lamport;
+        })
+        .map_err(|error| Refusal::Folder(format!("{error:#}")))
+}
+
+fn record_written(keys: &Keys, device: &str, memory: &mut Memory, planned: Planned, name: &str) {
+    let Planned {
+        folder,
+        record,
+        digest,
+        title,
+    } = planned;
+    let mark = keys.mark(&folder, name);
+    let known = memory
+        .items
+        .entry(folder)
+        .or_insert_with(|| Known::new(record.kind, &record.id));
+    known.lamport = record.lamport;
     device.clone_into(&mut known.device);
     known.digest = digest;
     known.title = title;
@@ -816,5 +923,4 @@ fn write_record(
         memory.note(conflict);
     }
     memory.remember(mark);
-    Ok(())
 }
