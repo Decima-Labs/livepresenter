@@ -1299,6 +1299,7 @@ function itemRow(playlist, cue, at) {
   Object.assign(item, { draggable: true, title: `${cueLabel(cue)} · drag to move it in the playlist` });
   item.dataset.playlist = playlist.id;
   item.dataset.at = String(at);
+  if (cue.macro) item.querySelector(".m").append(macroMark(cue.macro, "as the item goes up"));
   if (app.rowHint?.playlist === playlist.id && app.rowHint.at === at) {
     item.append(el("span", { className: "row-hint", role: "status" }, "Nothing to show yet, so Next skips it. Fill it when nothing's live."));
   }
@@ -1428,7 +1429,7 @@ function renderShelf() {
   $("#wordsBtn").setAttribute("aria-pressed", String(app.pick.kind === "words"));
   // What's picked and what's live only re-mark the rows, so a library of thousands isn't drawn
   // again on every click and every slide.
-  const drawn = JSON.stringify([app.loaded, app.link === "up", app.shelf, find, app.shelf === "audio" && app.audio?.playing?.media]);
+  const drawn = JSON.stringify([app.loaded, app.link === "up", app.shelf, find, app.shelf === "audio" && app.audio?.playing?.media, [...(app.macroNames ?? [])]]);
   if (app.drawn.shelf === drawn) {
     markShelf();
     return renderAudioBar();
@@ -1656,6 +1657,7 @@ function drawPick() {
   const up = app.link === "up";
   const groups = slideGroups(app.slides?.song, list, cue);
   const labels = groups ? slideLabels(app.slides.song, cue) : [];
+  const fires = groups ? slideFires(app.slides.song, cue) : [];
   const off = app.slides?.off ?? [];
   $("#cueArr").hidden = !groups;
   $("#editBtn").hidden = !app.slides?.song;
@@ -1716,7 +1718,7 @@ function drawPick() {
     const chip = groups ? groupChip(groups[i], "grp", "span", app.slides.song.sections) : null;
     const card = el("button", { className: `card${mark}`, type: "button", disabled: !up || app.sending },
       slideCard(s),
-      el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), ...(chip ? [chip] : []), ...(labels[i] ? [el("span", { className: "lbl" }, labels[i])] : []), el("span", { className: "tx" }, (face.text ?? "").split("\n")[0])));
+      el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), ...(chip ? [chip] : []), ...(labels[i] ? [el("span", { className: "lbl" }, labels[i])] : []), ...(fires[i] ? [macroMark(fires[i], "as the slide goes up")] : []), el("span", { className: "tx" }, (face.text ?? "").split("\n")[0])));
     if (chip) card.style.setProperty("--gc", chip.style.getPropertyValue("--gc"));
     card.dataset.index = String(i);
     offCard(card, off.includes(i));
@@ -3321,6 +3323,20 @@ function slideLabels(song, cue) {
     const section = song.sections.find((s) => s.id === id);
     return section ? slideSlots(section, "labels", "label") : [];
   });
+}
+
+// Each shown slide's macro, in the order the cue sings the song.
+function slideFires(song, cue) {
+  return arrangement(song, cue).flatMap((id) => {
+    const section = song.sections.find((s) => s.id === id);
+    return section ? slideSlots(section, "macros", "macro") : [];
+  });
+}
+
+// A mark naming the macro a slide or playlist item runs, so the operator knows before it fires.
+function macroMark(id, when) {
+  const name = app.macroNames?.get(id) ?? `${id} (deleted)`;
+  return el("span", { className: "mac", title: `Runs the macro ${name} ${when}` }, name);
 }
 
 // Each shown slide's group and its place in that group, in the order the cue sings the song.
