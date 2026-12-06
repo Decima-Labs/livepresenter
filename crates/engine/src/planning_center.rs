@@ -18,7 +18,10 @@ use serde::{Deserialize, Serialize};
 use crate::home::{parse_own_file, remove_if_present, write_private};
 use crate::tokens::read_if_present;
 
+mod files;
 mod live;
+
+pub use files::Attachment;
 
 const SERVICE: &str = "LivePresenter Planning Center";
 const ACCOUNT: &str = "personal-access-token";
@@ -36,7 +39,7 @@ const ITEM_PAGES_MAX: usize = 4;
 const PAGE: usize = 100;
 /// Each call to the engine ends within this, under the CLI's and the app's 10 seconds, so a slow
 /// Planning Center never outlives the request that asked for it.
-const CALL_LIMIT: Duration = Duration::from_secs(8);
+pub(crate) const CALL_LIMIT: Duration = Duration::from_secs(8);
 const RETRY_AFTER_MAX: u32 = 3600;
 /// The most plans kept in step at once, the latest pulled kept; each costs a read or two a check.
 const LINKS_MAX: usize = 20;
@@ -107,11 +110,11 @@ pub enum Item {
         lyrics: Option<String>,
     },
     /// A header, which divides the plan into parts such as Pre-service and Worship.
-    Header {
-        title: String,
-    },
+    Header { title: String },
     Other {
         title: String,
+        /// Planning Center's id for the item, which its attached files hang off.
+        id: Option<String>,
     },
 }
 
@@ -143,7 +146,7 @@ impl Item {
                 title: tidy(title),
                 detail: String::new(),
             },
-            Self::Other { title } => Seen {
+            Self::Other { title, .. } => Seen {
                 kind: "item".into(),
                 title: tidy(title),
                 detail: String::new(),
@@ -477,7 +480,7 @@ impl PlanningCenter {
         path: &str,
         deadline: Instant,
     ) -> Result<T, Refusal> {
-        self.call(credential, path, deadline, false)
+        self.call(credential, path, deadline, None)
     }
 
     fn post<T: serde::de::DeserializeOwned>(
@@ -486,7 +489,12 @@ impl PlanningCenter {
         path: &str,
         deadline: Instant,
     ) -> Result<T, Refusal> {
-        self.call(credential, path, deadline, true)
+        self.call(
+            credential,
+            path,
+            deadline,
+            Some("someone else is running Services LIVE, so it stays where they have it"),
+        )
     }
 
     fn call<T: serde::de::DeserializeOwned>(
@@ -494,7 +502,7 @@ impl PlanningCenter {
         credential: &Credential,
         path: &str,
         deadline: Instant,
-        post: bool,
+        post: Option<&str>,
     ) -> Result<T, Refusal> {
         let left = deadline.saturating_duration_since(Instant::now());
         if left.is_zero() {
@@ -529,7 +537,7 @@ impl PlanningCenter {
             })
         };
         let url = format!("{}{path}", self.host);
-        let sent = if post {
+        let sent = if post.is_some() {
             agent
                 .post(url)
                 .header("Authorization", credential.basic())
@@ -548,10 +556,8 @@ impl PlanningCenter {
         let code = response.status().as_u16();
         match code {
             200 | 201 => {}
-            403 | 422 if post => {
-                return Err(Refusal::Refused(
-                    "someone else is running Services LIVE, so it stays where they have it".into(),
-                ));
+            403 | 422 if post.is_some() => {
+                return Err(Refusal::Refused(post.unwrap_or_default().to_owned()));
             }
             401 | 403 => {
                 return Err(Refusal::Refused(
@@ -751,6 +757,8 @@ struct Items {
 
 #[derive(Deserialize)]
 struct RawItem {
+    #[serde(default)]
+    id: Option<String>,
     attributes: ItemAttributes,
     #[serde(default)]
     relationships: Option<ItemRelationships>,
@@ -837,7 +845,10 @@ impl Items {
                     lyrics,
                 }
             }
-            _ => Item::Other { title },
+            _ => Item::Other {
+                title,
+                id: item.id.clone(),
+            },
         }
     }
 }

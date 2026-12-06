@@ -299,7 +299,7 @@ pub(super) fn match_items(
                     });
                 (title, found, arrangement)
             }
-            Item::Other { title } => (title, None, None),
+            Item::Other { title, .. } => (title, None, None),
         };
         let Some(label) = label_or(&title, "Untitled item") else {
             continue;
