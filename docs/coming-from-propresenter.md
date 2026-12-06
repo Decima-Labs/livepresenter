@@ -6,7 +6,7 @@ LivePresenter works the way a ProPresenter operator expects. The clear keys F1 t
 
 1. In LivePresenter, click **Import**, then **Bring over from ProPresenter…**.
 2. Choose your ProPresenter folder. It opens at ProPresenter's usual place, the **ProPresenter** folder in your Documents.
-3. LivePresenter brings over every song, then every playlist, pointing them at the songs it just brought. Each line in the list says what came over and what was left behind, such as the slides' design. Songs you already have aren't brought twice.
+3. LivePresenter brings over every song, then every playlist, pointing them at the songs it just brought. A playlist's videos and pictures come into **Media** with it, from where ProPresenter saved them or, when the library has moved, from its Media folder. Each line in the list says what came over and what was left behind, such as the slides' design. Songs you already have aren't brought twice.
 4. Click **Done**. Your songs are on the **Songs** shelf and your playlists are on the **Playlists** shelf.
 
 To bring over only a few songs, click **Import**, then **Choose files…** beside **Songs from ProPresenter**, and pick the .pro files.
