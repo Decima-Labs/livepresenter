@@ -7,8 +7,9 @@
 # tie left for the operator. In Run, a long title still to fill keeps to one line with its Not in library badge clear of
 # it. Ticking the lyrics offer counts that song in, and Fill fills every match in one step,
 # closes the sheet, says how many are left, and keeps Fill from the library… for the one still to fill. Then, in Run
-# with a song of the playlist live, clicking the placeholder still to fill says so in a small hint in its row, while the
-# song stays open beside the live column and on the screens; with nothing live it opens as before.
+# with a song of the playlist live, clicking the placeholder still to fill opens it with what it needs, so it can be
+# filled mid-service, while the song stays on the screens; reaching it with the arrow keys instead says so in a small
+# hint in its row and keeps the song open beside the live column; with nothing live the arrow keys open it as before.
 # Owns: ^crates/app/ui/app\.js$
 # Paths: ^crates/app/
 # Paths: ^crates/app/ui/app\.css$
@@ -141,13 +142,17 @@ ask filled 'd.$("#fillAllGo").click();await d.until(s=>!s.sheet&&s.toast!=="");'
   && ok "it closes the sheet, says one is left, and keeps Fill from the library… for it" || fail "after Fill: $(cat "$evidence/filled.json")"
 
 row='d.$("#shelf .item[data-playlist=\"planning-center-9100\"][data-at=\"AT\"]").click()'
-ask hinted 'for(const x of d.$$("dialog[open]"))x.close();d.$(".modes [data-mode=run]").click();d.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.mode==="run"&&d.$$("#shelf .item[data-playlist=\"planning-center-9100\"]").length===9);'"${row/AT/2}"';await d.until(s=>s.kind==="song"&&s.slides>0);d.$("#cueSlides .card").click();await d.until(s=>s.live==="harbour");'"${row/AT/8}"';await d.until(s=>s.hint!=="");'"${dom}placeholder-hint${dom_end}"
+down='document.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowDown",bubbles:true,cancelable:true}))'
+ask clicked 'for(const x of d.$$("dialog[open]"))x.close();d.$(".modes [data-mode=run]").click();d.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.mode==="run"&&d.$$("#shelf .item[data-playlist=\"planning-center-9100\"]").length===9);'"${row/AT/2}"';await d.until(s=>s.kind==="song"&&s.slides>0);d.$("#cueSlides .card").click();await d.until(s=>s.live==="harbour");'"${row/AT/8}"';await d.until(s=>s.kind==="placeholder");'
+[ "$(ui clicked empty)" = "Not in the library" ] && [ "$(ui clicked at)" = 8 ] && [ "$(ui clicked live)" = harbour ] && [ -z "$(ui clicked hint)" ] \
+  && ok "clicking the placeholder with a song live opens it with what it needs, the song still on the screens" || fail "the placeholder clicked mid-service: $(cat "$evidence/clicked.json")"
+ask hinted "${row/AT/7}"';await d.until(s=>s.at===7&&s.slides>0);'"$down"';await d.until(s=>s.hint!=="");'"${dom}placeholder-hint${dom_end}"
 [ "$(ui hinted hint)" = "Nothing to show yet, so Next skips it. Fill it when nothing's live." ] \
-  && ok "clicking the placeholder with a song live says so in a hint in its row" || fail "the placeholder clicked mid-service: $(cat "$evidence/hinted.json")"
-[ "$(ui hinted kind)" = song ] && [ "$(ui hinted at)" = 2 ] && [ -z "$(ui hinted empty)" ] && [ "$(ui hinted live)" = harbour ] \
-  && ok "and the live song stays open and on the screens, with no Not in the library page" || fail "the placeholder clicked mid-service opened $(ui hinted kind) at $(ui hinted at), page '$(ui hinted empty)', live '$(ui hinted live)'"
-ask idle 'd.$("#clearAll").click();await d.until(s=>s.live==="");'"${row/AT/8}"';await d.until(s=>s.kind==="placeholder");'
+  && ok "the arrow keys reaching the placeholder with a song live say so in a hint in its row" || fail "the placeholder reached by key mid-service: $(cat "$evidence/hinted.json")"
+[ "$(ui hinted at)" = 7 ] && [ -z "$(ui hinted empty)" ] && [ "$(ui hinted live)" = harbour ] \
+  && ok "and the item open beside the live song stays open, with no Not in the library page" || fail "the placeholder reached by key mid-service opened at $(ui hinted at), page '$(ui hinted empty)', live '$(ui hinted live)'"
+ask idle 'd.$("#clearAll").click();await d.until(s=>s.live==="");'"${row/AT/7}"';await d.until(s=>s.at===7);'"$down"';await d.until(s=>s.kind==="placeholder");'
 [ "$(ui idle empty)" = "Not in the library" ] \
-  && ok "with nothing live, the placeholder opens with what it needs, as before" || fail "the placeholder clicked with nothing live: $(cat "$evidence/idle.json")"
+  && ok "with nothing live, the arrow keys open the placeholder with what it needs, as before" || fail "the placeholder reached by key with nothing live: $(cat "$evidence/idle.json")"
 
 finish

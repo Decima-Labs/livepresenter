@@ -523,7 +523,7 @@ function cueRow(cue, meta, from = null) {
   const button = row(key, cueLabel(cue), meta, {
     current: () => app.pick.kind === "cue" && cueKey(app.pick.cue) === key && here(app.pick.from),
     live: () => cueKey(liveCue()?.cue) === key && (!app.liveFrom || here(app.liveFrom)),
-    onPick: () => (hintsInstead(cue, from) ? hintRow(from) : pickCue(cue, from, null, !!from)),
+    onPick: () => pickCue(cue, from, null, !!from),
     warning: cueWarning(cue),
   });
   button.browse = () => (hintsInstead(cue, from) ? hintRow(from) : pickCue(cue, from));
@@ -541,8 +541,8 @@ function cueRow(cue, meta, from = null) {
   return button;
 }
 
-// A playlist's empty placeholder clicked while something is on the screens says so in its row, so the item open
-// beside what's live stays open.
+// A playlist's empty placeholder reached with the arrow keys while something is on the screens says so in its row,
+// so the item open beside what's live stays open. A click opens it, to fill it mid-service.
 function hintsInstead(cue, from) {
   return cue.kind === "placeholder" && Boolean(from) && describeLive(app.live) != null;
 }
