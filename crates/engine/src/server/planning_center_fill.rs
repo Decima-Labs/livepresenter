@@ -2,7 +2,8 @@
 //! matched as the plan it was pulled from has it: a song by CCLI number, then by title, or made
 //! from the plan's lyrics when asked; a Bible reading by the passage its title names; anything else
 //! by the name of a video, picture, sound, presentation or timer, taken only when one name is
-//! plainly closest. Only placeholders change, and a placeholder is never live.
+//! plainly closest; failing those, by the file attached to the plan's item. Only placeholders
+//! change, and a placeholder is never live.
 
 use std::collections::HashSet;
 
@@ -16,6 +17,7 @@ use livepresenter_api::planning_center::{
     PlanningCenterMatch,
 };
 
+use super::planning_center_files::{PlanItem, Wanted, attached, bring_in};
 use super::planning_center_routes::{match_items, off_thread};
 use super::{Shared, object_body, problem};
 use crate::planning_center::{Item, Refusal, label_or, title_key};
@@ -30,6 +32,8 @@ struct Found {
     cue: Option<Cue>,
     /// The plan's song item, for a song made from its lyrics once asked.
     lyrics: Option<Item>,
+    /// The file attached to the plan's item, brought in once asked.
+    file: Option<Wanted>,
 }
 
 pub(super) async fn fill(
@@ -51,7 +55,7 @@ pub(super) async fn fill(
             "there's no playlist with that id",
         );
     };
-    let items = plan_items(&shared, &id).await;
+    let (plan, items) = plan_items(&shared, &id).await;
     let mut found: Vec<(usize, Label, Option<Found>)> = playlist
         .items
         .iter()
@@ -65,6 +69,9 @@ pub(super) async fn fill(
             (at, title, found)
         })
         .collect();
+    if let Some(plan) = plan {
+        with_files(&shared, &plan, &items, &mut found).await;
+    }
     if !apply {
         return Json(answer(playlist, &found, false)).into_response();
     }
@@ -80,6 +87,16 @@ pub(super) async fn fill(
     });
     match saved {
         Ok(playlist) => {
+            for (_, title, slot) in &found {
+                if let Some(Found {
+                    cue: None,
+                    file: Some(file),
+                    ..
+                }) = slot
+                {
+                    bring_in(&shared, id.clone(), title.clone(), file.clone());
+                }
+            }
             let filled = found
                 .iter()
                 .filter(|(_, _, f)| f.as_ref().is_some_and(|f| f.cue.is_some()))
@@ -99,9 +116,60 @@ pub(super) async fn fill(
     }
 }
 
+/// Offers each placeholder nothing in the library fills the file attached to its plan item.
+async fn with_files(
+    shared: &Shared,
+    plan: &(String, String),
+    items: &[(Label, Item)],
+    found: &mut [(usize, Label, Option<Found>)],
+) {
+    let open: Vec<(usize, PlanItem)> = found
+        .iter()
+        .enumerate()
+        .filter(|(_, (_, _, slot))| slot.is_none())
+        .filter_map(|(at, (_, title, _))| {
+            let (_, Item::Other { id: Some(item), .. }) =
+                items.iter().find(|(name, _)| name == title)?
+            else {
+                return None;
+            };
+            Some((
+                at,
+                PlanItem {
+                    service_type: plan.0.clone(),
+                    plan: plan.1.clone(),
+                    item: item.clone(),
+                },
+            ))
+        })
+        .collect();
+    let (places, asked): (Vec<usize>, Vec<PlanItem>) = open.into_iter().unzip();
+    for (at, offered) in places.into_iter().zip(attached(shared, asked).await) {
+        let Some((wanted, cue)) = offered else {
+            continue;
+        };
+        let Ok(with) = Label::try_from(wanted.attachment.name.clone()) else {
+            continue;
+        };
+        if let Some((_, _, slot)) = found.get_mut(at) {
+            *slot = Some(Found {
+                by: PlanningCenterFillBy::Attachment,
+                with,
+                cue,
+                lyrics: None,
+                file: Some(wanted),
+            });
+        }
+    }
+}
+
 /// The plan's items, read again, when the playlist was pulled from one Planning Center can still
-/// give; empty otherwise, so the placeholders match by their titles alone.
-async fn plan_items(shared: &Shared, id: &PlaylistId) -> Vec<(Label, Item)> {
+/// give, with the plan's service type and id; empty otherwise, so the placeholders match by their
+/// titles alone.
+async fn plan_items(
+    shared: &Shared,
+    id: &PlaylistId,
+) -> (Option<(String, String)>, Vec<(Label, Item)>) {
     let Some(link) = shared
         .planning_center
         .linked()
@@ -109,28 +177,32 @@ async fn plan_items(shared: &Shared, id: &PlaylistId) -> Vec<(Label, Item)> {
         .find(|kept| kept.link.playlist == *id)
         .map(|kept| kept.link)
     else {
-        return Vec::new();
+        return (None, Vec::new());
     };
+    let plan = (link.service_type.clone(), link.plan.clone());
     let read = off_thread(shared.clone(), move |shared| {
         shared.planning_center.plan(&link.service_type, &link.plan)
     })
     .await;
     match read {
-        Ok((_, items)) => items
-            .into_iter()
-            .filter_map(|item| {
-                let title = match &item {
-                    Item::Song { title, .. } | Item::Other { title } => title.clone(),
-                    Item::Header { .. } => return None,
-                };
-                Some((label_or(&title, "Untitled item")?, item))
-            })
-            .collect(),
+        Ok((_, items)) => (
+            Some(plan),
+            items
+                .into_iter()
+                .filter_map(|item| {
+                    let title = match &item {
+                        Item::Song { title, .. } | Item::Other { title, .. } => title.clone(),
+                        Item::Header { .. } => return None,
+                    };
+                    Some((label_or(&title, "Untitled item")?, item))
+                })
+                .collect(),
+        ),
         Err(refusal) => {
             if !matches!(refusal, Refusal::Off) {
                 tracing::info!(playlist = %id, "filled placeholders by title alone: the plan couldn't be read");
             }
-            Vec::new()
+            (None, Vec::new())
         }
     }
 }
@@ -140,6 +212,7 @@ fn matched(shared: &Shared, title: &Label, items: &[(Label, Item)]) -> Option<Fo
     let item = items.iter().find(|(name, _)| name == title).map_or_else(
         || Item::Other {
             title: title.as_str().to_owned(),
+            id: None,
         },
         |(_, item)| item.clone(),
     );
@@ -150,6 +223,7 @@ fn matched(shared: &Shared, title: &Label, items: &[(Label, Item)]) -> Option<Fo
                 with: title.clone(),
                 cue: None,
                 lyrics: Some(item.clone()),
+                file: None,
             })
         });
     }
@@ -177,6 +251,7 @@ fn song(shared: &Shared, item: &Item) -> Option<Found> {
         with,
         cue: Some(cue),
         lyrics: None,
+        file: None,
     })
 }
 
@@ -203,6 +278,7 @@ fn passage(shared: &Shared, title: &Label) -> Option<Found> {
             advance_s: None,
         }),
         lyrics: None,
+        file: None,
     })
 }
 
@@ -245,6 +321,7 @@ fn named(shared: &Shared, title: &Label) -> Option<Found> {
         with,
         cue: Some(cue),
         lyrics: None,
+        file: None,
     })
 }
 
@@ -303,6 +380,7 @@ fn made_from_lyrics(shared: &Shared, slot: &mut Option<Found>) {
                 with: added.title,
                 cue,
                 lyrics: None,
+                file: None,
             });
         }
         Err(error) => {

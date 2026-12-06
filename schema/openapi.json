@@ -5583,6 +5583,11 @@
             "const": "lyrics",
             "description": "A new song made from the lyrics the plan has for it.",
             "type": "string"
+          },
+          {
+            "const": "attachment",
+            "description": "The file attached to the plan's item, brought into the library from Planning Center.",
+            "type": "string"
           }
         ]
       },

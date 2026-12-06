@@ -143,6 +143,8 @@ pub enum PlanningCenterFillBy {
     Passage,
     /// A new song made from the lyrics the plan has for it.
     Lyrics,
+    /// The file attached to the plan's item, brought into the library from Planning Center.
+    Attachment,
 }
 
 /// One placeholder, and what fills it or would.

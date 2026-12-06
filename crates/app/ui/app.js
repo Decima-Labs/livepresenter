@@ -6830,7 +6830,7 @@ function pcoDisconnect() {
 
 // What fills each of a pulled playlist's placeholders, asked of the engine and shown on one sheet, so the operator
 // fills them all with one press rather than one by one.
-const FILL_BY = { ccli: "same CCLI number", title: "same title", name: "closest name", passage: "Bible passage" };
+const FILL_BY = { ccli: "same CCLI number", title: "same title", name: "closest name", passage: "Bible passage", attachment: "file attached in Planning Center" };
 
 async function openFillAll(playlist) {
   if (locked() || app.link !== "up") return;
