@@ -58,6 +58,10 @@ pub enum Status {
         version: String,
         percent: Option<u8>,
     },
+    /// Downloaded, and being unpacked and checked for Decima's signature, which can take a while.
+    Verifying {
+        version: String,
+    },
     /// Downloaded and checked; it installs once nothing is on screen or playing.
     Waiting {
         version: String,
@@ -75,7 +79,10 @@ impl Status {
     fn busy(&self) -> bool {
         matches!(
             self,
-            Self::Downloading { .. } | Self::Waiting { .. } | Self::Installing { .. }
+            Self::Downloading { .. }
+                | Self::Verifying { .. }
+                | Self::Waiting { .. }
+                | Self::Installing { .. }
         )
     }
 }
@@ -265,7 +272,11 @@ async fn install(app: &AppHandle, update: Update) -> Result<(), String> {
                     percent,
                 });
             },
-            || {},
+            || {
+                updates.set(Status::Verifying {
+                    version: version.clone(),
+                });
+            },
         )
         .await
         .map_err(|error| {

@@ -3,7 +3,8 @@
 # packs them as updates with `scripts/update-sign.sh pack` and a throwaway key, and serves the update feed from this
 # Mac. It opens the apps headless through `app_drive.sh` and checks: a stable app isn't offered a beta, even from its
 # own feed; a beta isn't offered an older release; an update whose archive was changed after signing, or whose app
-# isn't signed with Decima's Developer ID, is refused and the app stays as it was; an update pressed while words are
+# isn't signed with Decima's Developer ID, is refused and the app stays as it was, the chip saying Verifying from the
+# end of the download until then; an update pressed while words are
 # live waits, changing nothing, until the screens are cleared; then it swaps the app in place and reopens it headless
 # as the new version, with a new engine from the new app, the same songs and settings, and no window or dialog.
 # A signed archive that won't unpack, or that holds anything beside one LivePresenter.app, is refused before anything
@@ -104,6 +105,9 @@ plist() { plutil -extract "$2" raw "$1/Contents/Info.plist" 2>/dev/null; }
 unchanged() { [ "$(plist "$installed" LivePresenterVersion)" = 0.9.0-beta.1 ] && [ ! -e "$installed/Contents/Resources/update-marker.txt" ] && kill -0 "$app_pid" 2>/dev/null; }
 engine_now() { field "$home/engine.json" pid 2>/dev/null; }
 check='window.__TAURI_INTERNALS__.invoke("update_check");'
+# Presses the chip and follows every state until the update is refused: unpacking and checking the
+# signature can take a minute on a busy Mac, longer than the driver's 30s wait for the chip
+refuse='d.$("#updateChip").click();const I=window.__TAURI_INTERNALS__,seen=[],end=Date.now()+100000;for(;;){const now=(await I.invoke("update_status")).state;if(seen[seen.length-1]!==now)seen.push(now);if(now==="failed")break;if(Date.now()>end)throw new Error("never refused: "+seen.join(" > "));await d.hold(25)}d.seen=seen.join(" > ");await d.until(s=>s.state==="failed")'
 
 # A release moves each feed only forward
 sign_tool="$root/scripts/update-sign.sh"
@@ -135,9 +139,9 @@ ask downgrade "$check"'await d.until(s=>s.state==="current"||s.state==="availabl
 [ "$(ui downgrade state)" = current ] && ok "a feed offering the older 0.8.0 offers nothing: $(ui downgrade text)" || fail "0.9.0-beta.1 was offered 0.8.0: $(cat "$evidence/downgrade.json")"
 
 offer beta.json new 0.9.0-beta.2
-ask unsigned "$check"'await d.until(s=>s.state==="available");d.$("#updateChip").click();await d.until(s=>s.state==="failed")'
+ask unsigned "$check"'await d.until(s=>s.state==="available");'"$refuse"';if(!d.seen.endsWith("verifying > failed"))throw new Error("the chip never said it was verifying the download: "+d.seen)'
 [[ "$(ui unsigned text)" == *"Developer ID"* ]] && unchanged \
-  && ok "an update not signed with Decima's Developer ID is refused, and the app is as it was: $(ui unsigned text)" \
+  && ok "an update not signed with Decima's Developer ID says Verifying once downloaded, then is refused, and the app is as it was: $(ui unsigned text)" \
   || fail "an ad hoc signed update: $(cat "$evidence/unsigned.json"), installed version $(plist "$installed" LivePresenterVersion)"
 exec 3>&-
 stop "$app_pid"
@@ -158,7 +162,7 @@ PY
 setup mv "$feed/beta.json" "$feed/good.json"
 setup mv "$feed/changed.json" "$feed/beta.json"
 start_app trusted "${update_env[@]}" && ok "0.9.0-beta.1 opened again" || { fail "the beta never ran the loop's script again: $(tail -3 "$evidence/app.log")"; exit 1; }
-ask changed "$check"'await d.until(s=>s.state==="available");d.$("#updateChip").click();await d.until(s=>s.state==="failed")'
+ask changed "$check"'await d.until(s=>s.state==="available");'"$refuse"
 [[ "$(ui changed text)" == *"isn't signed by LivePresenter"* ]] && unchanged \
   && ok "an update whose archive changed after it was signed is refused, and the app is as it was: $(ui changed text)" \
   || fail "a changed archive: $(cat "$evidence/changed.json"), installed version $(plist "$installed" LivePresenterVersion)"
@@ -180,7 +184,7 @@ entry["url"] = entry["url"].replace("LivePresenter-0.9.0-beta.2.app.tar.gz", "cu
 entry["signature"] = signature
 json.dump(manifest, open(out, "w"))
 PY
-ask cut "$check"'await d.until(s=>s.state==="available");d.$("#updateChip").click();await d.until(s=>s.state==="failed")'
+ask cut "$check"'await d.until(s=>s.state==="available");'"$refuse"
 [ "$(ui cut state)" = failed ] && unchanged && codesign --verify --deep --strict "$installed" 2>>"$log" \
   && ok "a signed update that won't unpack is refused, and the app is whole and as it was: $(ui cut text)" \
   || fail "a signed archive cut short: $(cat "$evidence/cut.json"), installed version $(plist "$installed" LivePresenterVersion)"
@@ -199,7 +203,7 @@ entry["url"] = entry["url"].replace("LivePresenter-0.9.0-beta.2.app.tar.gz", "tw
 entry["signature"] = signature
 json.dump(manifest, open(out, "w"))
 PY
-ask two "$check"'await d.until(s=>s.state==="available");d.$("#updateChip").click();await d.until(s=>s.state==="failed")'
+ask two "$check"'await d.until(s=>s.state==="available");'"$refuse"
 [[ "$(ui two text)" == *"isn't a LivePresenter app"* ]] && unchanged && [ ! -e "$installed/Contents/Resources/extra.txt" ] && codesign --verify --deep --strict "$installed" 2>>"$log" \
   && ok "a signed update holding a second folder beside LivePresenter.app is refused, and the app is whole and as it was: $(ui two text)" \
   || fail "a signed archive with a second folder: $(cat "$evidence/two.json"), installed version $(plist "$installed" LivePresenterVersion), extra $(ls "$installed/Contents/Resources/extra.txt" 2>&1)"
