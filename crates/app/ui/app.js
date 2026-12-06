@@ -9014,6 +9014,7 @@ const UPDATE_TEXT = {
   current: (status) => `LivePresenter ${status.version} is up to date`,
   available: (status) => `Update to ${status.version}`,
   downloading: (status) => `Downloading ${status.version}${status.percent == null ? "…" : ` · ${status.percent}%`}`,
+  verifying: (status) => `Verifying ${status.version}…`,
   waiting: (status) => `${status.version} installs once nothing is live`,
   installing: (status) => `Installing ${status.version}…`,
   failed: (status) => status.reason,
