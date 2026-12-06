@@ -223,6 +223,8 @@ pub mod home {
     pub const LOCK_FILE: &str = "engine.lock";
     /// What the screens show, kept as it changes until the engine stops on purpose so a crashed one puts it back.
     pub const LIVE_FILE: &str = "live.json";
+    /// The recording going, kept while it goes so an engine that crashes mid-service records on in a new file.
+    pub const RECORDING_FILE: &str = "recording.json";
 
     #[must_use]
     pub fn default_dir() -> Option<PathBuf> {

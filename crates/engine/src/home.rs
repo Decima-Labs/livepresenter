@@ -47,14 +47,19 @@ impl Home {
     }
 
     /// Tidies up as the engine stops with `result`. Stopped on purpose, it also forgets what was
-    /// live, so its next start begins with clear screens; a crashed engine's next start puts it back.
+    /// live and the recording that was going, so its next start begins with clear screens and
+    /// records nothing; a crashed engine's next start puts them back.
     pub fn stopped(&self, result: Result<()>) -> Result<()> {
         self.remove_engine_file();
-        if result.is_ok()
-            && let Err(error) =
-                remove_if_present(&self.dir.join(livepresenter_api::home::LIVE_FILE))
-        {
-            tracing::warn!(%error, "couldn't forget what was live");
+        if result.is_ok() {
+            for file in [
+                livepresenter_api::home::LIVE_FILE,
+                livepresenter_api::home::RECORDING_FILE,
+            ] {
+                if let Err(error) = remove_if_present(&self.dir.join(file)) {
+                    tracing::warn!(%error, file, "couldn't forget it as the engine stopped");
+                }
+            }
         }
         result
     }

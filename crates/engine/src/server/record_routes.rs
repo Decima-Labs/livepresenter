@@ -23,6 +23,18 @@ pub(super) fn routes() -> Router<Shared> {
     )
 }
 
+/// Records on in a new file when the engine last stopped mid-recording without meaning to.
+pub(super) async fn resume(shared: &Shared) {
+    let recorder = shared.bus.taps().record.clone();
+    let tools = shared.media.tools().ok();
+    let size = crate::render::canvas();
+    if let Ok(true) =
+        tokio::task::spawn_blocking(move || recorder.resume(tools.as_ref(), size)).await
+    {
+        let _ = shared.proxy.send_event(UserEvent::Record);
+    }
+}
+
 async fn status(State(shared): State<Shared>) -> Response {
     let recorder = shared.bus.taps().record.clone();
     match tokio::task::spawn_blocking(move || recorder.status()).await {

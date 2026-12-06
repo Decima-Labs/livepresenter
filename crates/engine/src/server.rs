@@ -369,6 +369,7 @@ async fn serve(
     }
     tracing::info!(port, "API listening on 127.0.0.1");
     kept::put_back(&shared).await;
+    record_routes::resume(&shared).await;
 
     let media = Arc::clone(&shared.media);
     let passes = tokio::spawn(sync_routes::every_pass(shared.clone()));

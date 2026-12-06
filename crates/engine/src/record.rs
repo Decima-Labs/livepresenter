@@ -1,7 +1,9 @@
 //! Recording a screen with the mixed sound ([`livepresenter_api::record`]). The renderer hands
 //! over each new frame of the recorded screen and the mix its sound; a paced thread gives FFmpeg
 //! the newest frame 30 times a second and the sound due by then, so picture and sound stay
-//! together however rarely the screen changes and however quiet the room is.
+//! together however rarely the screen changes and however quiet the room is. A recording to a
+//! file is kept in the engine's home while it goes, so an engine that crashes mid-service records
+//! on in a new file as it starts again, and names the one the crash ended.
 
 use std::io::{ErrorKind, Read as _, Seek as _, SeekFrom, Write as _};
 use std::os::unix::fs::DirBuilderExt as _;
@@ -54,6 +56,17 @@ struct Inner {
     state: Mutex<State>,
     ended: Condvar,
     folder: PathBuf,
+    /// Where the recording going to a file is kept while it goes.
+    kept: PathBuf,
+}
+
+/// The recording to a file that was going, as kept.
+#[derive(Debug, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Going {
+    feed: RecordFeed,
+    format: RecordFormat,
+    file: PathBuf,
 }
 
 #[derive(Debug, Default)]
@@ -98,6 +111,7 @@ impl Recorder {
             state: Mutex::default(),
             ended: Condvar::new(),
             folder,
+            kept: engine_home.join(livepresenter_api::home::RECORDING_FILE),
         };
         Self {
             inner: Arc::new(inner),
@@ -192,7 +206,66 @@ impl Recorder {
             tools.recorder(size, sound, Encode::File(format, &file), log)
         })?;
         tracing::info!(file = %file.display(), ?feed, ?format, "recording");
+        // Kept under the lock, and only while this recording still goes, so one whose FFmpeg ended
+        // at once, and was forgotten, isn't kept after it.
+        let state = self.inner.lock();
+        if state.job.as_ref().and_then(|job| job.file.as_ref()) == Some(&file) {
+            let going = Going { feed, format, file };
+            let kept = serde_json::to_vec(&going)
+                .map_err(anyhow::Error::from)
+                .and_then(|bytes| crate::home::write_private(&self.inner.kept, &bytes));
+            if let Err(error) = kept {
+                tracing::warn!(
+                    error = format!("{error:#}"),
+                    "couldn't keep the recording; a crash would end it"
+                );
+            }
+        }
+        drop(state);
         Ok(self.status())
+    }
+
+    /// Records on in a new file when a recording was going as the engine last stopped without
+    /// meaning to, as in a crash, naming the file the crash ended as the last one. Says whether
+    /// one started.
+    pub fn resume(&self, tools: Option<&Tools>, size: (u32, u32)) -> bool {
+        let kept = match std::fs::read(&self.inner.kept) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == ErrorKind::NotFound => return false,
+            Err(error) => {
+                tracing::warn!(%error, "couldn't read the recording that was going");
+                return false;
+            }
+        };
+        let Ok(going) = serde_json::from_slice::<Going>(&kept) else {
+            tracing::warn!("the recording that was going can't be read; it isn't started again");
+            self.inner.forget();
+            return false;
+        };
+        self.inner.lock().last_file = Some(going.file.clone());
+        let Some(tools) = tools else {
+            tracing::warn!(file = %going.file.display(), "the engine stopped mid-recording and has no FFmpeg to record on with");
+            self.inner.forget();
+            return false;
+        };
+        let start = RecordStart {
+            feed: Some(going.feed),
+            format: Some(going.format),
+        };
+        match self.start(tools, start, size) {
+            Ok(_) => {
+                tracing::warn!(ended = %going.file.display(), "the engine stopped mid-recording; recording on in a new file");
+                true
+            }
+            Err(refusal) => {
+                tracing::warn!(%refusal, ended = %going.file.display(), "the engine stopped mid-recording and couldn't record on");
+                self.inner.forget();
+                let mut state = self.inner.lock();
+                state.last_file = Some(going.file);
+                state.problem = Some(refusal.to_string());
+                false
+            }
+        }
     }
 
     /// Starts sending `feed` at `size` with the mix's sound to the FFmpeg `spawn` starts, given
@@ -279,6 +352,16 @@ impl Inner {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
     }
+
+    /// Forgets the recording kept as going, once it has ended in any way but a crash.
+    fn forget(&self) {
+        if let Err(error) = crate::home::remove_if_present(&self.kept) {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                "couldn't forget the recording that ended"
+            );
+        }
+    }
 }
 
 /// `LivePresenter 2026-12-05 10-30-00.mov`, with a number after it if that is taken.
@@ -358,6 +441,7 @@ fn pace(inner: &Inner, mut child: Child, listener: UnixListener, socket_dir: &Pa
     let mut state = inner.lock();
     if let Some(file) = state.job.take().and_then(|job| job.file) {
         tracing::info!(file = %file.display(), "recording finished");
+        inner.forget();
         state.last_file = Some(file);
     }
     state.problem = problem;
