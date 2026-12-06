@@ -175,7 +175,8 @@ if record_api POST '{"format":"h264"}' > "$evidence/start-crash.json" 2>> "$log"
   holds "$evidence/probe-crashed.json" '[(s["codec_type"],s["codec_name"]) for s in r["streams"]]==[("video","h264"),("audio","aac")] and int(r["streams"][0]["nb_read_frames"])>=60' \
     && ok "the movie the crash ended plays: $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["streams"][0]["nb_read_frames"])' "$evidence/probe-crashed.json") H.264 frames with AAC sound" \
     || fail "the movie the crash ended: $(cat "$evidence/probe-crashed.json")"
-  setup_to /dev/null record_api DELETE
+  # Stops the recording that went on, if one did; the check above already says if none did.
+  record_api DELETE > /dev/null 2>> "$log" || true
   # Stopped on purpose mid-recording, the engine finishes the file and records nothing as it starts again.
   setup_to /dev/null record_api POST '{}'
   stop_pid "$engine_pid"
