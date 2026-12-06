@@ -83,6 +83,9 @@ start_engine() {
   env "${as_mac_user[@]}" "$@" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
   engine_pid=$!
   wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started: $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+  # Whisper on the GPU can starve the display of the Mac a loop runs on, so a loop stops before any model loads.
+  grep -q "speech recognition starting gpu=false" "$evidence/engine.log" \
+    || { fail "the engine would run the speech model on the GPU, not the CPU: $(grep -m1 "speech recognition starting" "$evidence/engine.log")"; exit 1; }
 }
 
 report="$evidence/report.jsonl"

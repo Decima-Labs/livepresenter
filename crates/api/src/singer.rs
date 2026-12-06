@@ -55,6 +55,50 @@ pub struct SingerStatus {
     pub peak_db: Option<i8>,
     /// Why the chosen input can't be heard, while it can't.
     pub problem: Option<String>,
+    pub speech: SpeechState,
+    /// The words last heard, while they're fresh.
+    pub words: Option<HeardWords>,
+}
+
+/// The speech model that turns what the singer sings into words, on this Mac.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
+pub enum SpeechState {
+    /// Nothing is chosen to listen to, so the model isn't needed.
+    Off,
+    /// Coming down, once, before it's first used; it is checked against its pinned SHA-256.
+    Fetching {
+        /// 0 to 100.
+        percent: u8,
+    },
+    Loading,
+    Ready,
+    /// It couldn't be fetched or loaded; the engine tries again by itself.
+    Failed {
+        why: String,
+    },
+}
+
+/// The words the speech model heard in the last few seconds, and how sure it is of them.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct HeardWords {
+    pub text: String,
+    /// 0 to 100: the model's average certainty of each word.
+    pub sure: u8,
+}
+
+/// What the engine hears from the lead vocal now, without listing the Mac's inputs.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SingerHeard {
+    /// False while nothing is chosen to listen to.
+    pub listening: bool,
+    /// As in the singer's status.
+    pub peak_db: Option<i8>,
+    pub problem: Option<String>,
+    pub speech: SpeechState,
+    pub words: Option<HeardWords>,
 }
 
 pub(crate) fn add_paths(
@@ -84,6 +128,21 @@ pub(crate) fn add_paths(
                 "x-cli": "singer choose",
                 "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<SingerChoice>().to_value() } } },
                 "responses": ok,
+            },
+        }),
+    );
+    paths.insert(
+        routes::SINGER_HEARD.into(),
+        json!({
+            "get": {
+                "operationId": "singer_heard",
+                "summary": "The words heard from the lead vocal in the last few seconds and how sure the speech model is of them, its level, and the speech model's state",
+                "x-scope": "live:view",
+                "x-cli": "singer heard",
+                "responses": {
+                    "200": { "description": "What the engine hears from the lead vocal now", "content": { "application/json": { "schema": generator.subschema_for::<SingerHeard>().to_value() } } },
+                    "default": problems,
+                },
             },
         }),
     );

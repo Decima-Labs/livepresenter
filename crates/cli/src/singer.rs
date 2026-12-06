@@ -7,6 +7,9 @@ use livepresenter_api::singer::SingerChoice;
 pub enum SingerAction {
     /// List the Mac's sound inputs, the one listened to for the lead vocal, and how loud it is now
     Status,
+    /// The words heard from the lead vocal in the last few seconds and how sure the speech model
+    /// is of them
+    Heard,
     /// Choose the sound input and channel the lead vocal arrives on, such as a Dante Virtual
     /// Soundcard channel; kept across restarts
     Choose {
@@ -25,6 +28,7 @@ pub enum SingerAction {
 pub fn run(action: SingerAction, client: &Client) -> Result<String> {
     Ok(match action {
         SingerAction::Status => serde_json::to_string(&client.singer()?)?,
+        SingerAction::Heard => serde_json::to_string(&client.singer_heard()?)?,
         SingerAction::Choose {
             device, channel, ..
         } => serde_json::to_string(&client.singer_choose(&SingerChoice { device, channel })?)?,

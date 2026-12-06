@@ -70,6 +70,7 @@ macro_rules! handler {
             engine::midi,
             engine::singer,
             engine::singer_choose,
+            engine::singer_heard,
             engine::follow,
             engine::follow_set,
             engine::follow_stop,

@@ -38,6 +38,7 @@ mod shelf;
 mod singer;
 mod songs;
 mod sound_outputs;
+mod speech;
 mod stage_layouts;
 mod stream;
 mod sync;
@@ -74,7 +75,8 @@ struct Args {
     /// Show the audience screen in a window; without it the engine renders offscreen only
     #[arg(long, env = "LIVEPRESENTER_AUDIENCE_WINDOW", value_parser = clap::builder::BoolishValueParser::new())]
     audience_window: bool,
-    /// Never show a window or Dock icon, whatever else asks for one; every verify loop sets it
+    /// Never show a window or Dock icon, whatever else asks for one, and run the speech model on the
+    /// CPU, off the GPU that draws the screen; every verify loop sets it
     #[arg(long, env = livepresenter_api::HEADLESS_ENV, value_parser = clap::builder::BoolishValueParser::new())]
     headless: bool,
     /// Always cut between slides, whatever each screen's transition says; the verify loops set it
@@ -93,6 +95,15 @@ fn main() -> Result<ExitCode> {
     run().map(|()| ExitCode::SUCCESS)
 }
 
+fn log_to_stderr() -> Result<()> {
+    tracing_subscriber::fmt()
+        .with_env_filter(log_filter()?)
+        .with_writer(std::io::stderr)
+        .with_ansi(std::io::stderr().is_terminal())
+        .init();
+    Ok(())
+}
+
 fn log_filter() -> Result<tracing_subscriber::EnvFilter> {
     let filter = tracing_subscriber::EnvFilter::try_from_default_env().unwrap_or_else(|_| {
         tracing_subscriber::EnvFilter::new("info,wgpu_core=warn,wgpu_hal=warn,naga=warn")
@@ -106,11 +117,7 @@ fn run() -> Result<()> {
         return livepresenter_decklink_sys::serve(&shim)
             .map_err(|why| anyhow::anyhow!("{} {why}", livepresenter_decklink_sys::HOST_FLAG));
     }
-    tracing_subscriber::fmt()
-        .with_env_filter(log_filter()?)
-        .with_writer(std::io::stderr)
-        .with_ansi(std::io::stderr().is_terminal())
-        .init();
+    log_to_stderr()?;
     let args = Args::parse();
     let home_dir = match args.home {
         Some(dir) => dir,
@@ -177,6 +184,7 @@ fn run() -> Result<()> {
             taps: taps.clone(),
             player,
             walls: std::sync::Arc::clone(&walls),
+            speech_gpu: !args.headless,
         },
         event_loop.create_proxy(),
         ready_rx,

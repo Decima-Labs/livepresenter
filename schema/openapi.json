@@ -3544,6 +3544,27 @@
         ],
         "type": "object"
       },
+      "HeardWords": {
+        "additionalProperties": false,
+        "description": "The words the speech model heard in the last few seconds, and how sure it is of them.",
+        "properties": {
+          "sure": {
+            "description": "0 to 100: the model's average certainty of each word.",
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          },
+          "text": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "text",
+          "sure"
+        ],
+        "type": "object"
+      },
       "HideAfter": {
         "description": "Seconds the lower third stays up before it hides itself",
         "maximum": 300,
@@ -7593,6 +7614,50 @@
         },
         "type": "object"
       },
+      "SingerHeard": {
+        "additionalProperties": false,
+        "description": "What the engine hears from the lead vocal now, without listing the Mac's inputs.",
+        "properties": {
+          "listening": {
+            "description": "False while nothing is chosen to listen to.",
+            "type": "boolean"
+          },
+          "peak_db": {
+            "description": "As in the singer's status.",
+            "format": "int8",
+            "maximum": 127,
+            "minimum": -128,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "problem": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "speech": {
+            "$ref": "#/components/schemas/SpeechState"
+          },
+          "words": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HeardWords"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "listening",
+          "speech"
+        ],
+        "type": "object"
+      },
       "SingerInput": {
         "additionalProperties": false,
         "description": "A sound input on this Mac the lead vocal can arrive on.",
@@ -7656,10 +7721,25 @@
               "string",
               "null"
             ]
+          },
+          "speech": {
+            "$ref": "#/components/schemas/SpeechState"
+          },
+          "words": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HeardWords"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The words last heard, while they're fresh."
           }
         },
         "required": [
-          "inputs"
+          "inputs",
+          "speech"
         ],
         "type": "object"
       },
@@ -8407,6 +8487,91 @@
           "peak_db"
         ],
         "type": "object"
+      },
+      "SpeechState": {
+        "description": "The speech model that turns what the singer sings into words, on this Mac.",
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "description": "Nothing is chosen to listen to, so the model isn't needed.",
+            "properties": {
+              "state": {
+                "const": "off",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "Coming down, once, before it's first used; it is checked against its pinned SHA-256.",
+            "properties": {
+              "percent": {
+                "description": "0 to 100.",
+                "format": "uint8",
+                "maximum": 255,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "state": {
+                "const": "fetching",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "percent"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "state": {
+                "const": "loading",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "state": {
+                "const": "ready",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "It couldn't be fetched or loaded; the engine tries again by itself.",
+            "properties": {
+              "state": {
+                "const": "failed",
+                "type": "string"
+              },
+              "why": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "why"
+            ],
+            "type": "object"
+          }
+        ]
       },
       "StageBox": {
         "additionalProperties": false,
@@ -16547,6 +16712,36 @@
         "summary": "Choose the sound input and channel the lead vocal arrives on, such as a Dante Virtual Soundcard channel, or null to stop listening; kept across restarts",
         "x-cli": "singer choose",
         "x-scope": "outputs:admin"
+      }
+    },
+    "/v1/singer/heard": {
+      "get": {
+        "operationId": "singer_heard",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SingerHeard"
+                }
+              }
+            },
+            "description": "What the engine hears from the lead vocal now"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "The words heard from the lead vocal in the last few seconds and how sure the speech model is of them, its level, and the speech model's state",
+        "x-cli": "singer heard",
+        "x-scope": "live:view"
       }
     },
     "/v1/stream": {

@@ -15,3 +15,8 @@ crates/engine/fonts/.
 The DeckLink shim includes headers and DeckLinkAPIDispatch.cpp from the Blackmagic
 DeckLink SDK 16.6 (Copyright Blackmagic Design), under the licence at the top of
 each file; see crates/decklink-sys/shim/sdk/.
+
+The engine includes whisper.cpp and ggml (Copyright 2023-2024 The ggml authors),
+under the MIT License, through the whisper-rs crate. On first use it fetches
+OpenAI's Whisper large-v3-turbo model weights (Copyright 2022 OpenAI, MIT
+License) in whisper.cpp's quantised form, pinned by SHA-256.

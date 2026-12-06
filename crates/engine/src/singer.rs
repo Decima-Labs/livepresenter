@@ -10,7 +10,7 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use livepresenter_api::singer::{ChosenSinger, SingerInput, SingerStatus};
+use livepresenter_api::singer::{ChosenSinger, SingerHeard, SingerInput, SingerStatus};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -127,11 +127,27 @@ pub fn status(kept: &Kept, inputs: &[Listed], ear: &Ear) -> SingerStatus {
         }
     });
     let (peak_db, problem) = ear.heard();
+    let (speech, words) = ear.speech.heard();
     SingerStatus {
         chosen,
         inputs: inputs.iter().map(|l| l.input.clone()).collect(),
         peak_db,
         problem,
+        speech,
+        words,
+    }
+}
+
+/// What the engine hears from the lead vocal now.
+pub fn heard(kept: &Kept, ear: &Ear) -> SingerHeard {
+    let (peak_db, problem) = ear.heard();
+    let (speech, words) = ear.speech.heard();
+    SingerHeard {
+        listening: kept.chosen.is_some(),
+        peak_db,
+        problem,
+        speech,
+        words,
     }
 }
 
@@ -169,9 +185,11 @@ fn read(path: &Path) -> Result<String> {
 }
 
 /// Listens to the chosen input's channel on a thread of its own, starting again whenever another
-/// is chosen, and keeps how loud it is and why it can't be heard, while it can't.
+/// is chosen, and keeps how loud it is and why it can't be heard, while it can't, handing what it
+/// hears to `speech`.
 #[derive(Debug, Default)]
 pub struct Ear {
+    pub speech: Arc<crate::speech::Speech>,
     state: Mutex<Heard>,
     changed: Condvar,
     listed: Mutex<Option<(Instant, Vec<Listed>)>>,
@@ -204,16 +222,19 @@ impl Ear {
         Ok(inputs)
     }
 
-    /// Listens to `wanted`, or to nothing.
+    /// Listens to `wanted`, or to nothing. Choosing what is already chosen tries the speech
+    /// model again at once, if it failed.
     pub fn want(&self, wanted: Option<KeptSinger>) {
         let mut state = self.lock();
         if state.wanted == wanted {
+            self.speech.retry();
             return;
         }
         state.wanted = wanted;
         state.choice += 1;
         state.peak = None;
         state.problem = None;
+        self.speech.want(state.wanted.is_some());
         self.changed.notify_all();
     }
 
@@ -225,8 +246,15 @@ impl Ear {
         (peak, state.problem.clone())
     }
 
-    /// Starts the thread that listens, finding FFmpeg with `tools` each time it starts an input.
-    pub fn start(self: &Arc<Self>, tools: impl Fn() -> Option<Tools> + Send + 'static) {
+    /// Starts the thread that listens, finding FFmpeg with `tools` each time it starts an input,
+    /// and speech recognition, which keeps its model in `speech_dir`.
+    pub fn start(
+        self: &Arc<Self>,
+        tools: impl Fn() -> Option<Tools> + Send + 'static,
+        speech_dir: PathBuf,
+        gpu: bool,
+    ) {
+        self.speech.start(speech_dir, gpu);
         let ear = Arc::clone(self);
         let started = std::thread::Builder::new()
             .name("singer".into())
@@ -329,6 +357,8 @@ impl Ear {
                     }
                     state.peak = Some(peak_db(&samples));
                     state.problem = None;
+                    drop(state);
+                    self.speech.hear(&samples);
                     heard = true;
                 }
                 Err(mpsc::RecvTimeoutError::Timeout) => {}
