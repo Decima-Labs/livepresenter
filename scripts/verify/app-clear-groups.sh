@@ -1,10 +1,10 @@
 #!/bin/bash
 # Proves: A church makes its own clear buttons. The engine refuses clear groups that take nothing off, name a layer
 # twice, share a name or number more than twelve, and keeps the ones it had. In the operator app, run headless, the
-# Clear groups sheet makes "All but the logo" (words, message, props, lower third and music) and "Words and props",
+# Clear groups sheet makes "All but the logo" (words, message, props, lower third and music) and "Words and the prop",
 # keeps them in the engine's settings in the order the operator puts them, and shows the engine's reason when one is
-# refused. Each joins the live column as its own button: with the logo, a message, a prop, a lower third and walk-in
-# music up, All but the logo leaves the logo alone and takes the rest off, the music fading out; Words and props takes
+# refused. Each joins the live column as its own button, its whole name shown on up to two lines: with the logo, a message, a prop, a lower third and walk-in
+# music up, All but the logo leaves the logo alone and takes the rest off, the music fading out; Words and the prop takes
 # only the words and the prop. The buttons are there again when the app starts again, and `live clear --audio` fades
 # the music from the CLI.
 # Paths: ^crates/engine/
@@ -15,7 +15,7 @@
 export LIVEPRESENTER_HEADLESS=1
 loop=app-clear-groups
 usage="usage: scripts/verify/app-clear-groups.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, proves the engine refuses bad clear groups, makes two clear groups in the app's sheet and runs them over a logo, a message, a prop, a lower third and walk-in music, checking which layers each takes off and that they outlast an app restart"
-snap='const x=(s)=>($(s)||{}).textContent||"";const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",row:$$("#clearGroupRow button").map(b=>b.textContent),rowOff:$$("#clearGroupRow button").map(b=>b.disabled),rowTitles:$$("#clearGroupRow button").map(b=>b.title),hint:v("#clearGroupHint"),sheet:!!$("#sheetClearGroups")?.open,list:$$("#cgList .k").map(k=>k.textContent),save:$("#cgSave")?.disabled??null,formErr:v("#cgFormErr")?x("#cgFormErr"):"",toast:$("#toast")?.classList.contains("on")?x("#toastText"):"",clearOff:$("#clearAll").disabled}'
+snap='const x=(s)=>($(s)||{}).textContent||"";const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",row:$$("#clearGroupRow button").map(b=>b.textContent),rowOff:$$("#clearGroupRow button").map(b=>b.disabled),rowTitles:$$("#clearGroupRow button").map(b=>b.title),clipped:$$("#clearGroupRow button span").filter(e=>e.scrollWidth>e.clientWidth+1||e.scrollHeight>e.clientHeight+1).map(e=>e.textContent),hint:v("#clearGroupHint"),sheet:!!$("#sheetClearGroups")?.open,list:$$("#cgList .k").map(k=>k.textContent),save:$("#cgSave")?.disabled??null,formErr:v("#cgFormErr")?x("#cgFormErr"):"",toast:$("#toast")?.classList.contains("on")?x("#toastText"):"",clearOff:$("#clearAll").disabled}'
 read -r _ _ ffmpeg_cache < <("$(git rev-parse --show-toplevel)/scripts/lgpl-ffmpeg.sh") || { echo "$loop: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
 ffmpeg="$ffmpeg_cache/bin/ffmpeg"
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
@@ -61,17 +61,18 @@ make() {
 }
 ask opened 'd.$("#clearGroupsBtn").click();await d.until(s=>s.sheet)'
 [ "$(ui opened save)" = True ] && ok "the sheet opens with Save off until a group is named and takes something off" || fail "the sheet on opening: $(cat "$evidence/opened.json")"
-make made-words "Words and props" words '["slide","props"]'
+make made-words "Words and the prop" words '["slide","props"]'
 make made-logo "All but the logo" star '["slide","message","props","lower_third","audio"]'
-want='[["Words and props", "words", ["slide", "props"]], ["All but the logo", "star", ["slide", "message", "props", "lower_third", "audio"]]]'
+want='[["Words and the prop", "words", ["slide", "props"]], ["All but the logo", "star", ["slide", "message", "props", "lower_third", "audio"]]]'
 [ "$(groups_now)" = "$want" ] && ok "the sheet keeps both clear groups in the engine's settings, each with its icon and layers" || fail "the engine's clear groups after the sheet: $(groups_now)"
 ask moved 'd.$("#cgList [aria-label=\"Up All but the logo\"]").click();await d.until(s=>s.list[0]==="All but the logo"&&s.row[0]==="All but the logo")'
-[ "$(groups_now | python3 -I -c 'import json,sys; print([g[0] for g in json.load(sys.stdin)])')" = "['All but the logo', 'Words and props']" ] \
+[ "$(groups_now | python3 -I -c 'import json,sys; print([g[0] for g in json.load(sys.stdin)])')" = "['All but the logo', 'Words and the prop']" ] \
   && ok "Up puts All but the logo first, in the engine and the live column" || fail "after Up: $(groups_now) $(cat "$evidence/moved.json")"
-ask dup-said 'const n=d.$("#cgName");n.value="words and props";n.dispatchEvent(new Event("input"));d.$("#cgLayers [data-layer=media]").click();d.$("#cgSave").click();await d.until(s=>s.formErr!=="")'
-[[ "$(ui dup-said formErr)" == *"two clear groups are called"* ]] && [ "$(ui dup-said list)" = '["All but the logo", "Words and props"]' ] \
+ask dup-said 'const n=d.$("#cgName");n.value="words and the prop";n.dispatchEvent(new Event("input"));d.$("#cgLayers [data-layer=media]").click();d.$("#cgSave").click();await d.until(s=>s.formErr!=="")'
+[[ "$(ui dup-said formErr)" == *"two clear groups are called"* ]] && [ "$(ui dup-said list)" = '["All but the logo", "Words and the prop"]' ] \
   && ok "a second group with the same name shows the engine's reason and keeps the list: $(ui dup-said formErr)" || fail "a duplicate name in the sheet: $(cat "$evidence/dup-said.json")"
 ask closed 'd.$("#sheetClearGroups [data-close]").click();await d.until(s=>!s.sheet&&s.row.length===2)'
+[ "$(ui closed clipped)" = "[]" ] && ok "each button in the live column shows its whole name: $(ui closed row)" || fail "names cut off in the live column: $(ui closed clipped)"
 [ "$(ui closed hint)" = False ] && [ "$(ui closed rowOff)" = "[true, true]" ] && ok "the live column shows both buttons, off while nothing is up" || fail "the live column after the sheet: $(cat "$evidence/closed.json")"
 
 setup_to /dev/null "$cli" live cue '{"kind":"media","media":"logo"}'
@@ -98,11 +99,11 @@ ask words-up 'await d.until(s=>!s.rowOff[1]&&app.prop&&app.message&&app.live?.ty
 ask words-off 'd.$$("#clearGroupRow button")[1].click();await d.until(s=>s.toast.startsWith("Cleared"))'
 "$cli" live status > "$evidence/after-words.json" 2>> "$log"
 holds "$evidence/after-words.json" "r['live']['type'] == 'nothing' and 'prop' not in r and r['message']['message'] == 'parking'" \
-  && ok "Words and props takes the words and the prop off and leaves the message" || fail "after Words and props: $(head -c 500 "$evidence/after-words.json")"
+  && ok "Words and the prop takes the words and the prop off and leaves the message" || fail "after Words and the prop: $(head -c 500 "$evidence/after-words.json")"
 
 start_app again || { fail "the app never started again: $(tail -3 "$evidence/app.log")"; finish; }
 ask again-up 'await d.until(s=>s.link==="up"&&s.row.length===2)'
-[ "$(ui again-up row)" = '["All but the logo", "Words and props"]' ] && ok "the clear groups are in the live column again after the app starts again" || fail "after a restart: $(cat "$evidence/again-up.json")"
+[ "$(ui again-up row)" = '["All but the logo", "Words and the prop"]' ] && ok "the clear groups are in the live column again after the app starts again" || fail "after a restart: $(cat "$evidence/again-up.json")"
 
 setup_to /dev/null "$cli" audio play walk-in
 wait_for "the music to play" '"$cli" audio status 2>> "$log" | grep -q "\"media\":\"walk-in\""' || fail "the music never played again"
