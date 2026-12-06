@@ -1809,6 +1809,15 @@ pub fn bible_file_import(
 }
 
 #[tauri::command(async)]
+pub fn media_settings(
+    engine: tauri::State<'_, Engine>,
+    id: MediaId,
+    settings: livepresenter_api::library::MediaSettings,
+) -> Result<MediaSummary, Fault> {
+    Ok(engine.client()?.media_settings(&id, &settings)?)
+}
+
+#[tauri::command(async)]
 pub fn media_folder(
     engine: tauri::State<'_, Engine>,
     id: MediaId,

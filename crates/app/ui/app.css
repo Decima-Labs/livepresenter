@@ -522,6 +522,12 @@ input[type=range]::-webkit-slider-thumb { appearance: none; width: 16px; height:
 input[type=range]:disabled { opacity: .5; cursor: default; }
 input[type=range]:is(:focus-visible, :where(.keyed) :is(:focus, [data-ring])) { outline: 2px solid var(--focus); outline-offset: 2px; }
 .volrow output { width: 4ch; text-align: right; font-variant-numeric: tabular-nums; }
+.setrow { display: flex; flex-wrap: wrap; gap: var(--s-4) var(--s-5); align-items: center; margin-top: var(--s-6); font-size: var(--t-md); }
+.setrow .seg-ctl { flex: none; }
+.setrow .seg-ctl button { flex: none; padding: var(--s-2) var(--s-6); }
+.setrow .input { width: 8ch; font-variant-numeric: tabular-nums; }
+.setrow [hidden] { display: none; }
+.setlabel { color: var(--text-2); }
 .meter { display: flex; gap: var(--s-5); align-items: center; }
 .meter .rail { flex: 1; height: 6px; border-radius: var(--r); background: var(--line-2); overflow: hidden; }
 .meter .fill { height: 100%; width: 0%; background: var(--next); transition: width .12s linear; }

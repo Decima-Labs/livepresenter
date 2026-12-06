@@ -119,6 +119,7 @@ pub(super) async fn start(
                 source,
                 length,
                 from: Duration::ZERO,
+                until: None,
                 video: false,
                 hush: None,
             }),

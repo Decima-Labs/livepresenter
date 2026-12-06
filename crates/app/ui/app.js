@@ -980,7 +980,7 @@ function mediaTile(item) {
   if (mediaThumbs.has(item.id)) pic.show();
   else thumbsInView().observe(pic);
   if (item.duration_ms != null && item.kind === "video") {
-    pic.append(el("span", { className: "dur" }, clockText(Math.round(item.duration_ms / 1000))));
+    pic.append(el("span", { className: "dur" }, clockText(Math.round(playedMs(item) / 1000))));
   }
   return tile;
 }
@@ -1066,7 +1066,7 @@ function binCard(cue, meta, kind, item = null) {
   pic.show = () => mediaThumb(item.id).then((url) => url && pic.prepend(el("img", { src: url, alt: "", draggable: false })));
   if (mediaThumbs.has(item.id)) pic.show();
   else thumbsInView().observe(pic);
-  if (item.duration_ms != null && kind === "video") pic.append(el("span", { className: "dur" }, clockText(Math.round(item.duration_ms / 1000))));
+  if (item.duration_ms != null && kind === "video") pic.append(el("span", { className: "dur" }, clockText(Math.round(playedMs(item) / 1000))));
   return tile;
 }
 
@@ -1578,7 +1578,7 @@ function nowPlaying() {
   const live = liveCue();
   if (live?.slide.kind === "video" && app.video) {
     const item = named("media", live.cue.media);
-    const length = item?.duration_ms;
+    const length = item?.end_ms ?? item?.duration_ms;
     // A video that has run out stops a frame or so short of its length and holds there.
     const ended = !app.video.playing && length != null && length - app.video.position_ms < 250;
     const state = app.video.looping ? "Looping" : ended ? "Ended" : app.video.playing ? "" : "Paused";
@@ -5350,13 +5350,15 @@ function renderPlayer() {
   $("#scrubKnob").style.left = share;
   $("#tcE").textContent = clockText(Math.floor(at / 1000));
   $("#tcR").textContent = length ? `-${clockText(Math.ceil((length - at) / 1000))}` : "";
-  const looping = !!app.video?.looping;
+  // Loop or stop belongs to the video, as ProPresenter keeps it per media cue, so a picked video
+  // that isn't live shows its own setting rather than the one on screen.
+  const looping = live ? !!app.video?.looping : !!named("media", app.pick.cue?.media)?.loops;
   const from = app.pick.from;
   const next = !!from && !!named("playlists", from.playlist)?.items[from.at]?.then_next;
   const end = looping ? "1" : next ? "next" : "0";
   $$("#player [data-loop]").forEach((button) => {
     button.setAttribute("aria-pressed", String(button.dataset.loop === end));
-    button.disabled = !up || app.sending || (button.dataset.loop === "next" && !from);
+    button.disabled = !up || app.sending || app.setting || (button.dataset.loop === "next" && !from);
   });
   $("#vidState").textContent = !live ? "Not on screen. Play puts it on every screen."
     : playing ? "Playing on the audience screens" : "Paused on the audience screens";
@@ -5371,6 +5373,7 @@ function pickedSound() {
 // the item follows it.
 function renderSoundCue() {
   renderClears();
+  renderMediaSet();
   const sound = pickedSound();
   const video = pickedVideo();
   $("#soundCue").hidden = !sound;
@@ -5475,8 +5478,78 @@ function videoNow() {
 }
 
 function videoLength() {
+  const item = named("media", app.pick.cue?.media);
+  return item?.end_ms ?? item?.duration_ms ?? null;
+}
+
+// How long a video plays between its start and end, which is what a volunteer times a cue by.
+function playedMs(item) {
+  return (item.end_ms ?? item.duration_ms) - (item.start_ms ?? 0);
+}
+
+// "1:05", "1:05.5" or "65" seconds, as milliseconds; "" is no trim, and anything else is NaN.
+function clockMs(text) {
+  const t = text.trim();
+  if (!t) return null;
+  const m = /^(?:(\d+):)?(\d+(?:\.\d+)?)$/.exec(t);
+  return m ? Math.round(((Number(m[1] ?? 0) * 60) + Number(m[2])) * 1000) : NaN;
+}
+
+function trimText(ms) {
+  if (ms == null) return "";
+  const tenths = Math.round(ms / 100) % 10;
+  return clockText(Math.floor(ms / 1000)) + (tenths ? `.${tenths}` : "");
+}
+
+// Scaling, start and end belong to the media item, as volume does, so every cue of it follows.
+function renderMediaSet() {
+  const id = app.pick.kind === "cue" && app.pick.cue?.kind === "media" ? app.pick.cue.media : null;
+  const item = id ? named("media", id) : null;
+  const shown = item?.kind === "video" || item?.kind === "image";
+  $("#mediaSet").hidden = !shown;
+  if (!shown) return;
+  const up = app.link === "up" && !app.setting;
+  const scaling = item.scaling ?? "fit";
+  $$("#mediaSet [data-scale]").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.scale === scaling));
+    button.disabled = !up;
+  });
+  $$("#mediaSet [data-trim]").forEach((node) => { node.hidden = item.kind !== "video"; });
+  const start = $("#trimStart"), end = $("#trimEnd");
+  if (document.activeElement !== start) start.value = trimText(item.start_ms);
+  if (document.activeElement !== end) end.value = trimText(item.end_ms);
+  end.placeholder = trimText(item.duration_ms ?? 0);
+  start.disabled = end.disabled = !up;
+}
+
+async function sendMediaSet(change) {
   const id = app.pick.cue?.media;
-  return app.library.media?.list?.find((item) => item.id === id)?.duration_ms ?? null;
+  const item = named("media", id);
+  if (!item || app.setting) return;
+  const settings = { scaling: item.scaling ?? "fit", start_ms: item.start_ms ?? null, end_ms: item.end_ms ?? null, loops: !!item.loops, ...change };
+  if (Number.isNaN(settings.start_ms) || Number.isNaN(settings.end_ms)) {
+    $("#setErr").textContent = "Type a time such as 0:05 or 1:30.5";
+    $("#setErr").hidden = false;
+    return;
+  }
+  for (const key of ["start_ms", "end_ms"]) if (settings[key] == null) delete settings[key];
+  app.setting = true;
+  renderMediaSet();
+  try {
+    storeMedia(await invoke("media_settings", { id, settings }));
+    $("#setErr").hidden = true;
+  } catch (fault) {
+    $("#setErr").textContent = faultText(fault);
+    $("#setErr").hidden = false;
+    $("#trimStart").value = trimText(item.start_ms);
+    $("#trimEnd").value = trimText(item.end_ms);
+  }
+  app.setting = false;
+  app.drawn.shelf = app.drawn.bin = null;
+  if (app.shelf === "media") renderShelf();
+  renderBin();
+  renderMediaSet();
+  renderPlayer();
 }
 
 function seekTo(ms) {
@@ -8357,6 +8430,11 @@ $("#ppBtn").addEventListener("click", playPause);
 $("#soundPlay").addEventListener("click", () => playSound(app.pick.cue.media));
 $("#soundAll").addEventListener("click", () => soundCommand("audio_play", { play: { media: playlistSounds(), repeat: true } }));
 $("#soundFade").addEventListener("click", fadeSound);
+$$("#mediaSet [data-scale]").forEach((button) => button.addEventListener("click", () => {
+  if (!button.disabled) sendMediaSet({ scaling: button.dataset.scale });
+}));
+$("#trimStart").addEventListener("change", () => sendMediaSet({ start_ms: clockMs($("#trimStart").value) }));
+$("#trimEnd").addEventListener("change", () => sendMediaSet({ end_ms: clockMs($("#trimEnd").value) }));
 $("#volume").addEventListener("input", () => {
   $("#volOut").textContent = `${$("#volume").value}%`;
   sendVolume();
@@ -8381,12 +8459,15 @@ $("#scrub").addEventListener("pointerup", (event) => {
   seekTo(scrubAt(event));
 });
 $("#scrub").addEventListener("pointercancel", () => { scrubbing = null; renderPlayer(); });
-$$("#player [data-loop]").forEach((button) => button.addEventListener("click", () => {
+$$("#player [data-loop]").forEach((button) => button.addEventListener("click", async () => {
   if (button.disabled) return;
   const next = button.dataset.loop === "next";
+  const on = button.dataset.loop === "1";
   const from = app.pick.from;
+  const live = videoLive();
   if (from && next !== !!named("playlists", from.playlist)?.items[from.at]?.then_next) setItemEnd(next);
-  send({ area: "live", type: "set_loop", on: button.dataset.loop === "1" });
+  await sendMediaSet({ loops: on });
+  if (live) send({ area: "live", type: "set_loop", on });
 }));
 // Every key the app binds. The key handlers and the Keyboard shortcuts sheet both read this, so
 // the sheet can't drift from what the keys do. An `anywhere` key, or the keys `anywhere` lists, work while typing in a box; a

@@ -18,7 +18,8 @@ use axum::routing::{MethodRouter, get, post};
 use livepresenter_api::home::SINGER_FILE;
 use livepresenter_api::layouts::Items;
 use livepresenter_api::library::{
-    Cue, MEDIA_FILE_MAX_BYTES, MediaId, MediaImport, MediaKind, PlaylistPlace, Slide, SlideList,
+    Cue, MEDIA_FILE_MAX_BYTES, MediaId, MediaImport, MediaKind, PlaylistPlace, Scaling, Slide,
+    SlideList,
 };
 use livepresenter_api::lower_thirds::ShowLowerThird;
 use livepresenter_api::messages::{ShowMessage, ShownMessage};
@@ -2025,6 +2026,30 @@ async fn perform_beside(shared: &Shared, command: LiveCmd) -> Response {
     }
 }
 
+/// How the live picture or video fills the screen, and where a video starts, in milliseconds.
+fn framed(
+    shared: &Shared,
+    live: &Live,
+    look: Option<Theme>,
+    picture: Option<Picture>,
+    placed: Option<Placed>,
+) -> Scene {
+    let (scaling, start_ms) = match live {
+        Live::Cue {
+            slide: Slide::Video { media } | Slide::Page { media, .. },
+            ..
+        } => (shared.media.scaling(media), shared.media.start(media)),
+        _ => (Scaling::Fit, 0),
+    };
+    Scene {
+        look,
+        picture,
+        placed,
+        scaling,
+        start_ms,
+    }
+}
+
 async fn perform_now(
     shared: &Shared,
     command: Command,
@@ -2088,11 +2113,7 @@ async fn perform_now(
         shared.player.stop();
     }
     let ticket = Ticket::default();
-    let scene = Scene {
-        look,
-        picture,
-        placed,
-    };
+    let scene = framed(&shared, &live, look, picture, placed);
     let event = |reply| UserEvent::Show(live, scene, ticket.clone(), reply);
     match ask(&shared.proxy, Some(&ticket), event).await {
         Ok(mut state) => {
@@ -2131,8 +2152,8 @@ async fn perform_now(
     }
 }
 
-/// Sets whether videos loop, and keeps it on the live video, if any, for each time it goes live
-/// again, as ProPresenter keeps it per video.
+/// Sets whether the live video loops, and keeps it on that video for each time it goes live
+/// again, as ProPresenter keeps it per media cue.
 async fn set_loop(shared: &Shared, set: &SetLoop) -> Response {
     if let Ok((_, media)) = live_video(shared).await
         && let Err(error) = shared.media.set_looping(&media, set)
@@ -2434,10 +2455,8 @@ fn show_cue(shared: &Shared, show: ShowCue) -> Shown {
         ),
         Slide::Page { .. } | Slide::Video { .. } | Slide::Input { .. } => (None, None),
     };
-    if let Slide::Video { media } = slide
-        && let Some(set) = shared.media.looping(media)
-    {
-        loop_videos(shared, &set);
+    if let Slide::Video { media } = slide {
+        loop_videos(shared, &shared.media.looping(media).unwrap_or_default());
     }
     let from = show.from.and_then(|place| placed(shared, place, &show.cue));
     let cue = from
@@ -2583,13 +2602,14 @@ async fn pause(shared: &Shared) -> Response {
 }
 
 async fn stop(shared: &Shared) -> Response {
-    let live = match live_video(shared).await {
-        Ok((live, _)) => live,
+    let (live, media) = match live_video(shared).await {
+        Ok(live) => live,
         Err(response) => return response,
     };
     shared.player.stop();
     let first = picture(shared, &live).await.unwrap_or(None);
-    playback(shared, Some(false), Rewind::ToStart(first)).await
+    let start = shared.media.start(&media);
+    playback(shared, Some(false), Rewind::ToStart(first, start)).await
 }
 
 async fn playback(shared: &Shared, playing: Option<bool>, rewind: Rewind) -> Response {

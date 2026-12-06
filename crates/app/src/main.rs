@@ -51,6 +51,7 @@ macro_rules! handler {
             engine::media_folder,
             engine::media_rename,
             engine::media_delete,
+            engine::media_settings,
             engine::outputs,
             engine::decklink,
             engine::decklink_audience,

@@ -12,15 +12,15 @@ use axum::{Json, Router};
 use livepresenter_api::command::{Command, LiveCmd};
 use livepresenter_api::layouts::{Content, Items};
 use livepresenter_api::library::{
-    Cue, MediaFolder, MediaId, MediaName, MediaRelink, MediaRelinked, MediaUse, MediaVolume,
-    MissingMedia, MissingMediaList, Slide,
+    Cue, MediaFolder, MediaId, MediaName, MediaRelink, MediaRelinked, MediaSettings, MediaUse,
+    MediaVolume, MissingMedia, MissingMediaList, Slide,
 };
 use livepresenter_api::macros::MacroSteps;
 use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::song_routes::refused;
 use super::{Access, Shared, guarded, media_id, object_body, problem, unarmed_agent};
-use crate::media::VolumeError;
+use crate::media::{SettingsError, VolumeError};
 use crate::shelf::StoreError;
 use crate::tokens::Caller;
 
@@ -48,6 +48,51 @@ pub(super) fn routes() -> Router<Shared> {
             routes::MEDIA_NAME,
             guarded(Access::Scope(Scope::LibraryWrite), post(rename)),
         )
+        .route(
+            routes::MEDIA_SETTINGS,
+            guarded(Access::Scope(Scope::LibraryWrite), post(settings)),
+        )
+}
+
+async fn settings(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    id: Result<Path<String>, PathRejection>,
+    body: Body,
+) -> Response {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LibraryWrite) {
+        return refusal;
+    }
+    let id = match media_id(id) {
+        Ok(id) => id,
+        Err(response) => return *response,
+    };
+    let settings: MediaSettings = match object_body(body) {
+        Ok(request) => request,
+        Err(response) => return *response,
+    };
+    match shared.media.set_settings(&id, settings) {
+        Ok(item) => {
+            tracing::info!(by = caller.id, media = %id, ?settings, "set a media item's settings");
+            let _ = shared
+                .proxy
+                .send_event(crate::app::UserEvent::Rescale(id, settings.scaling));
+            Json(item).into_response()
+        }
+        Err(error @ SettingsError::Unknown(_)) => {
+            problem(ProblemCode::MediaNotFound, &error.to_string())
+        }
+        Err(
+            error @ (SettingsError::Unshown(_) | SettingsError::Still(_) | SettingsError::Span(_)),
+        ) => problem(ProblemCode::InvalidRequest, &error.to_string()),
+        Err(SettingsError::Save(error)) => {
+            tracing::error!(
+                error = format!("{error:#}"),
+                "couldn't save the media library"
+            );
+            problem(ProblemCode::MediaStoreFailed, "see the engine log")
+        }
+    }
 }
 
 async fn file(
