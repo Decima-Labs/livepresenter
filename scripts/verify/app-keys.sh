@@ -32,7 +32,7 @@ import json, sys
 seen = json.load(open(sys.argv[1]))["keys"]
 want = [
     "Clear", "Clear all = F1", "Clear all, pressed twice = Esc", "Clear slide = F2", "Clear media = F3", "Clear props = F4", "Clear audio = F5", "Clear message = F6", "Clear announcements = F7", "Clear lower third = F8", "Logo = F12", "Undo the last clear = Z",
-    "Slides", "Next slide, or the picked item's first when nothing is up = → or Space or Page Down", "Previous slide = ← or Page Up",
+    "Slides", "Next slide, or the picked item's first when nothing is up = → or Space or Page Down", "Previous slide = ← or Page Up", "Go to the slide with that number, counting from 1 = 0–9 then ↩",
     "Song groups", "Next group whose name starts with the letter, like C for Chorus = A–Z", "That verse = 1–9",
     "Library", "Pick the next item in the list = ↓", "Pick the item before = ↑", "Search the library = ⌘F", "Look up a Bible passage = ⌘B", "Bigger slides = ⌘+", "Smaller slides = ⌘-",
     "Backup Mac", "Take over from the main Mac = ⇧⌘T",

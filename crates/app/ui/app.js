@@ -3385,6 +3385,35 @@ function groupSlide(key) {
   return starts.find((i) => i > at) ?? starts[0] ?? -1;
 }
 
+// A slide's number typed in Run, such as 12, waiting for Return; dropped after a pause, as a
+// typo shouldn't linger to catch the next Return.
+const SLIDE_NUMBER_MS = 3000;
+function slideNumberKey(event) {
+  if (app.mode !== "run" || app.pick.kind !== "cue" || !(app.slides?.list?.length > 1)) return false;
+  if (event.key === "Enter") return Boolean(app.slideNo);
+  return /^[0-9]$/.test(event.key) && groupSlide(event.key) < 0;
+}
+
+function slideNumber(event) {
+  clearTimeout(app.slideNoTimer);
+  if (event.key !== "Enter") {
+    app.slideNo = `${app.slideNo ?? ""}${event.key}`.slice(-4);
+    app.slideNoTimer = setTimeout(() => { app.slideNo = null; renderSlideNo(); }, SLIDE_NUMBER_MS);
+    return renderSlideNo();
+  }
+  const number = Number(app.slideNo);
+  const count = app.slides?.list?.length ?? 0;
+  app.slideNo = null;
+  renderSlideNo();
+  if (number < 1 || number > count) return toast(`There's no slide ${number}. This item has ${count}.`);
+  if (app.link === "up" && !app.sending) showSlide(app.pick.cue, number - 1, app.pick.from);
+}
+
+function renderSlideNo() {
+  $("#slideNo").hidden = !app.slideNo;
+  put($("#slideNo"), app.slideNo ? `Slide ${app.slideNo} ↩` : "");
+}
+
 function showGroup(event) {
   const at = groupSlide(event.key.toLowerCase());
   if (at >= 0 && app.link === "up" && !app.sending) showSlide(app.pick.cue, at, app.pick.from);
@@ -8293,6 +8322,8 @@ const KEYS = [
   // presentation clicker sends Page Down and Page Up.
   { group: "Slides", keys: ["ArrowRight", " ", "PageDown"], label: "Next slide, or the picked item's first when nothing is up", run: () => step(1), live: ["PageDown"] },
   { group: "Slides", keys: ["ArrowLeft", "PageUp"], label: "Previous slide", run: () => step(-1), live: ["PageUp"] },
+  // ProPresenter's slide number. In a song, 1–9 go to a verse first, below.
+  { group: "Slides", caps: ["0–9 then ↩"], label: "Go to the slide with that number, counting from 1", match: slideNumberKey, run: slideNumber },
   // ProPresenter's group hot keys. Z stays Undo, as it comes first.
   { group: "Song groups", caps: ["A–Z"], label: "Next group whose name starts with the letter, like C for Chorus", match: (event) => /^[a-z]$/i.test(event.key) && groupSlide(event.key.toLowerCase()) >= 0, run: showGroup },
   { group: "Song groups", caps: ["1–9"], label: "That verse", match: (event) => /^[1-9]$/.test(event.key) && groupSlide(event.key) >= 0, run: showGroup },
