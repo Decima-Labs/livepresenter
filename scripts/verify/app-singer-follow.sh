@@ -6,7 +6,8 @@
 # then verse 1 again. With the song live at its first slide, it checks that the live slide moves through the song as
 # each line is sung, never back and never onto the switched-off tag; that the first verse sung again goes to its
 # second place in the song, not its first; and that another song live, sharing a few of its words, stays where it is
-# while the verse is sung.
+# while the verse is sung; and that the song editor's Follow the singer is on for a song until it is switched off, and
+# once it is off the song's live slide stays where it is while its lines are sung.
 # Owns: ^crates/engine/src/sung\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -15,7 +16,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-singer-follow
 usage="usage: scripts/verify/app-singer-follow.sh [--bin <dir>]: sings Amazing Grace on a made-up Dante input's channel 2 and proves the live song's slide follows the words sung"
-snap='return {tag,link:$("#link").dataset.state||""}'
+snap='return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),mode:app.mode,follow:($("#edFollow")||{}).checked??null,saved:($("#edSaved")||{}).textContent||""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -116,5 +117,14 @@ moves="$(follow again 40 amazing-grace@6)"
 cue open-fields 0
 moves="$(follow other 30 never)"
 [ "$moves" = "open-fields@0" ] && ok "another song live stays where it is while Amazing Grace is sung" || fail "another song live: $moves"
+
+ask editor 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=songs]").click();await d.until(s=>s.rows.includes("Amazing Grace"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Amazing Grace").click();await d.hold(300);d.$("#editBtn").click();await d.until(s=>s.mode==="edit"&&s.follow!==null)'
+[ "$(ui editor follow)" = True ] && ok "the song editor has Follow the singer on for a song that hasn't switched it off" || fail "the editor: $(cat "$evidence/editor.json")"
+ask unfollowed 'const b=d.$("#edFollow");b.click();await d.until(s=>s.saved==="Saved"&&s.follow===false)'
+unfollowed="$("$cli" song show amazing-grace 2>> "$log" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("unfollowed", False))')"
+[ "$unfollowed" = True ] && ok "switching Follow the singer off saves it with the song" || fail "after switching it off: unfollowed=$unfollowed, $(cat "$evidence/unfollowed.json")"
+cue amazing-grace 0
+moves="$(follow unfollowed 30 never)"
+[ "$moves" = "amazing-grace@0" ] && ok "with Follow the singer off, the song's live slide stays where it is while its lines are sung" || fail "with Follow the singer off: $moves"
 
 finish

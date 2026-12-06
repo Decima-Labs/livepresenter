@@ -207,13 +207,14 @@ impl Songs {
     }
 
     /// Each slide's words, as [`crate::words::folded`] gives them, and whether it is switched off,
-    /// in the order the song is sung; None when the library has no such song.
+    /// in the order the song is sung; None when the library has no such song, or the singer is never
+    /// to move its slides.
     pub fn sung_words(
         &self,
         id: &SongId,
         arrangement: Option<&Label>,
     ) -> Option<Vec<(Vec<String>, bool)>> {
-        let song = self.find(id)?;
+        let song = self.find(id).filter(|song| !song.unfollowed)?;
         Some(
             shown(&song, arrangement)
                 .map(|(text, .., off, _, _, _)| (crate::words::folded(text.as_str()), off))

@@ -508,6 +508,10 @@ pub struct Song {
     #[serde(default, skip_serializing_if = "is_zero")]
     #[schemars(range(min = -11, max = 11))]
     pub transpose: i8,
+    /// Set when the singer is never to move this song's slides, such as for a song sung too
+    /// freely to follow; the singer follows it when left out.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub unfollowed: bool,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -541,6 +545,8 @@ pub(crate) struct SongFields {
     #[serde(default)]
     #[schemars(range(min = -11, max = 11))]
     pub(crate) transpose: i8,
+    #[serde(default)]
+    pub(crate) unfollowed: bool,
 }
 
 impl TryFrom<SongFields> for Song {
@@ -631,6 +637,7 @@ impl TryFrom<SongFields> for Song {
             arrangement: fields.arrangement,
             arrangements: fields.arrangements,
             transpose: fields.transpose,
+            unfollowed: fields.unfollowed,
         })
     }
 }

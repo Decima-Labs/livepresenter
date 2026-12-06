@@ -3803,6 +3803,7 @@ function openEditor(shown) {
     theme: song.theme ?? null,
     background: song.background ?? null,
     transpose: song.transpose ?? 0,
+    follow: !song.unfollowed,
     sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()), translation: s.translation ?? "", looks: slideSlots(s, "looks", "items"), labels: slideSlots(s, "labels", "label"), notes: slideSlots(s, "notes", "note"), fires: slideSlots(s, "macros", "macro"), moves: slideSlots(s, "transitions", "transition"), offs: s.text.split("\n\n").filter((chunk) => chunk.trim()).map((_, i) => (s.off ?? []).includes(i) || null), color: s.color ?? null })),
     arrangement: song.arrangement ?? null,
     arrangements: (song.arrangements ?? []).map((named) => ({ name: named.name, order: [...named.order] })),
@@ -3878,7 +3879,7 @@ function editedSong() {
     });
   const kept = new Set(sections.map((s) => s.id));
   const look = e.svc?.on ? e.own : e;
-  const song = { ...e.song, sections, theme: look.theme ?? undefined, background: look.background ?? undefined, transpose: e.transpose || undefined };
+  const song = { ...e.song, sections, theme: look.theme ?? undefined, background: look.background ?? undefined, transpose: e.transpose || undefined, unfollowed: e.follow ? undefined : true };
   if (e.arrangement) song.arrangement = e.arrangement.filter((id) => kept.has(id));
   const arrangements = e.arrangements.map((named) => ({ ...named, order: named.order.filter((id) => kept.has(id)) })).filter((named) => named.order.length);
   song.arrangements = arrangements.length ? arrangements : undefined;
@@ -4162,6 +4163,7 @@ function renderEditor() {
   $("#edKey").textContent = e.transpose ? `${e.transpose > 0 ? "+" : "\u2212"}${Math.abs(e.transpose)} semitone${Math.abs(e.transpose) === 1 ? "" : "s"}` : "As written";
   $("#edKeyDown").disabled = e.transpose <= -11;
   $("#edKeyUp").disabled = e.transpose >= 11;
+  $("#edFollow").checked = e.follow;
   if (!e.arrangements.some((named) => named.name === e.arrEdit)) e.arrEdit = null;
   $("#edArrPick").replaceChildren(el("option", { value: "" }, "Song's order"), ...e.arrangements.map((named) => el("option", { value: named.name }, named.name)));
   $("#edArrPick").value = e.arrEdit ?? "";
@@ -9368,6 +9370,7 @@ $("#pptxImport").addEventListener("click", () => importNow(importDeck, "#sheetPp
 $("#themeImportBtn").addEventListener("click", () => { $("#themeFile").value = ""; $("#themeFile").click(); });
 $("#themeFile").addEventListener("change", () => { const file = $("#themeFile").files[0]; if (file) pickThemeFile(file); });
 $("#thName").addEventListener("input", () => themeInput((t) => { t.name = $("#thName").value; }));
+$("#edFollow").addEventListener("change", () => { app.edit.follow = $("#edFollow").checked; renderEditor(); saveEdit(); });
 for (const [id, by] of [["#edKeyDown", -1], ["#edKeyUp", 1]]) {
   $(id).addEventListener("click", () => { app.edit.transpose += by; renderEditor(); saveEdit(); });
 }

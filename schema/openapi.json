@@ -8188,6 +8188,10 @@
             "maximum": 11,
             "minimum": -11,
             "type": "integer"
+          },
+          "unfollowed": {
+            "default": false,
+            "type": "boolean"
           }
         },
         "required": [
