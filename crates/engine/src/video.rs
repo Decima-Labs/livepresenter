@@ -6,7 +6,7 @@
 use std::io::Read;
 use std::path::PathBuf;
 use std::process::{Child, ChildStdout};
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
 use std::thread::JoinHandle;
@@ -25,6 +25,37 @@ use crate::render::Picture;
 
 /// A decoder that goes this long without a frame while playing is stuck, and is stopped.
 const STALL: Duration = Duration::from_secs(10);
+/// The most frames a video hands the screen before the screen has taken them. The screen's queue
+/// has no bound, so a screen busy for a second while the video plays on would otherwise hold
+/// every frame decoded in that second, 8 MB each at 1080p. Past this the video skips frames.
+const WAITING: usize = 3;
+
+/// Frames a video has handed to the screen that the screen hasn't taken yet.
+#[derive(Debug, Default)]
+struct Waiting {
+    now: AtomicUsize,
+    most: AtomicUsize,
+    skipped: AtomicU64,
+}
+
+/// One frame on its way to the screen, counted as waiting until the screen lets go of it.
+#[derive(Debug)]
+pub struct Sent(Arc<Waiting>);
+
+impl Sent {
+    /// Counts a frame as sent, and says whether more are waiting than may be.
+    fn new(waiting: &Arc<Waiting>) -> (Self, bool) {
+        let now = waiting.now.fetch_add(1, Ordering::AcqRel) + 1;
+        waiting.most.fetch_max(now, Ordering::AcqRel);
+        (Self(Arc::clone(waiting)), now > WAITING)
+    }
+}
+
+impl Drop for Sent {
+    fn drop(&mut self) {
+        self.0.now.fetch_sub(1, Ordering::AcqRel);
+    }
+}
 
 /// Starts decoding the live video from a point in it; called again each time a looping video
 /// ends.
@@ -321,6 +352,7 @@ impl Player {
             live: stream.live,
             looped: false,
             shows: self.shows,
+            waiting: Arc::default(),
         };
         let behind = Arc::ptr_eq(&looping, &self.backdrop);
         let restart = Restart { start, looping };
@@ -428,6 +460,11 @@ impl Player {
                 if end == Ended::AtItsEnd {
                     ended.store(shown.session, Ordering::Release);
                 }
+                tracing::info!(
+                    most_waiting = shown.waiting.most.load(Ordering::Acquire),
+                    skipped = shown.waiting.skipped.load(Ordering::Acquire),
+                    "the video's frames on their way to the screen"
+                );
                 if shown.shows == Shows::Live {
                     let _ = proxy.send_event(UserEvent::VideoEnded(shown.session));
                 }
@@ -505,6 +542,7 @@ struct Shown {
     /// because a busy Mac can take longer to start the decoder again than the dissolve lasts.
     looped: bool,
     shows: Shows,
+    waiting: Arc<Waiting>,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -557,6 +595,13 @@ impl Shown {
                 Err(RecvTimeoutError::Disconnected) => return Ended::Otherwise,
                 Err(RecvTimeoutError::Timeout) => match frames.recv_timeout(STALL) {
                     Ok(rgba) => {
+                        let (sent, over) = Sent::new(&self.waiting);
+                        if over && shown > 0 {
+                            drop(sent);
+                            self.waiting.skipped.fetch_add(1, Ordering::AcqRel);
+                            shown = shown.saturating_add(1);
+                            continue;
+                        }
                         let position = self.offset + self.period * shown;
                         let picture = Picture {
                             width: self.width,
@@ -574,9 +619,9 @@ impl Shown {
                             return Ended::Otherwise;
                         }
                         let frame = match self.shows {
-                            Shows::Live => UserEvent::VideoFrame(self.session, picture, at),
+                            Shows::Live => UserEvent::VideoFrame(self.session, picture, at, sent),
                             Shows::Wall(output) => {
-                                UserEvent::WallFrame(output, self.session, picture)
+                                UserEvent::WallFrame(output, self.session, picture, sent)
                             }
                         };
                         if proxy.send_event(frame).is_err() {

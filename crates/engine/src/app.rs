@@ -36,7 +36,7 @@ use crate::displays::{Kept, Plan};
 use crate::ndi::Ndi;
 use crate::render::{Capture, Draw, OnWindow, Picture, Renderer, Scene, pattern_bgra};
 use crate::timers::{Clocks, Outcome};
-use crate::video::Looping;
+use crate::video::{Looping, Sent};
 use livepresenter_api::record::RecordFeed;
 
 #[derive(Debug)]
@@ -64,10 +64,10 @@ pub enum UserEvent {
     /// Starts, stops or resets a timer on the stage.
     Timer(TimerOp, Ticket, oneshot::Sender<(Outcome, State)>),
     /// A video session's frame and how far into the video it is, in milliseconds.
-    VideoFrame(u64, Picture, u64),
+    VideoFrame(u64, Picture, u64, Sent),
     VideoEnded(u64),
     /// A frame of the video playing on an output's back wall, from its session.
-    WallFrame(OutputName, u64, Picture),
+    WallFrame(OutputName, u64, Picture, Sent),
     /// A soft-looping video session went back to its first frame.
     VideoLooped(u64),
     /// Freezes or unfreezes the screens, changes what they show, or sets the stage's note.
@@ -133,6 +133,24 @@ const DISPLAY_LOOK: Duration = Duration::from_millis(500);
 
 /// How often a moving screen is drawn while it goes from one slide to the next.
 const TRANSITION_FRAME: Duration = Duration::from_millis(33);
+/// The verify loops make the screen this many milliseconds slow to take each video frame, up to a
+/// second, to see a video skip frames rather than pile them up while the screen is busy.
+const SLOW_SCREEN_ENV: &str = "LIVEPRESENTER_SLOW_SCREEN_MS";
+
+/// Waits as long as a verify loop asked the screen to on each video frame; no time otherwise.
+fn slow_screen() {
+    static SLOW: std::sync::OnceLock<Option<Duration>> = std::sync::OnceLock::new();
+    let slow = SLOW.get_or_init(|| {
+        std::env::var(SLOW_SCREEN_ENV)
+            .ok()
+            .and_then(|ms| ms.parse::<u64>().ok())
+            .filter(|ms| (1..=1000).contains(ms))
+            .map(Duration::from_millis)
+    });
+    if let Some(slow) = *slow {
+        std::thread::sleep(slow);
+    }
+}
 
 /// The screen to capture; the stage's comes with what it would show on its slides or notes.
 #[derive(Debug)]
@@ -909,6 +927,7 @@ impl App {
     }
 
     fn show_picture(&mut self, picture: Picture) {
+        slow_screen();
         if let Some(held) = &mut self.held {
             held.frame = Some(picture);
             return;
@@ -1339,7 +1358,7 @@ impl ApplicationHandler<UserEvent> for App {
                 let _ = reply.send(self.snapshot());
             }
             UserEvent::Playback(playing, rewind, reply) => self.playback(playing, rewind, reply),
-            UserEvent::VideoFrame(session, picture, position_ms) => {
+            UserEvent::VideoFrame(session, picture, position_ms, _sent) => {
                 if self.on_screen(session) {
                     if let Some(video) = &mut self.state.video {
                         video.position_ms = position_ms;
@@ -1396,7 +1415,7 @@ impl ApplicationHandler<UserEvent> for App {
                 }
                 self.redraw();
             }
-            UserEvent::WallFrame(output, session, picture) => {
+            UserEvent::WallFrame(output, session, picture, _sent) => {
                 self.wall_frame(output, session, &picture);
             }
             UserEvent::Outputs(fits) => self.set_outputs(&fits),
