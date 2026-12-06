@@ -70,14 +70,13 @@ fn sealed(url: &str, key: &str) -> Vec<u8> {
     format!("{url}\n{key}").into_bytes()
 }
 
-/// The address and key the Keychain item holds; an item kept before the address went in with it
-/// holds only the key, whose address is stream.json's.
-fn unsealed(secret: Vec<u8>, kept: Option<String>) -> Option<(String, String)> {
+/// The address and key the Keychain item holds. An item kept before the address went in with it
+/// holds only the key, which is never used: anything that can write the user's files can rewrite
+/// stream.json, so its address can't be trusted with the key.
+fn unsealed(secret: Vec<u8>) -> Option<(String, String)> {
     let secret = String::from_utf8(secret).ok()?;
-    match secret.split_once('\n') {
-        Some((url, key)) => Some((url.to_owned(), key.to_owned())),
-        None => Some((kept?, secret)),
-    }
+    let (url, key) = secret.split_once('\n')?;
+    Some((url.to_owned(), key.to_owned()))
 }
 
 impl Streamer {
@@ -99,10 +98,7 @@ impl Streamer {
 
     /// The address and key, read from the Keychain while holding the destination's lock.
     fn read(&self) -> anyhow::Result<Option<(String, String)>> {
-        Ok(self
-            .key
-            .find()?
-            .and_then(|secret| unsealed(secret, self.kept.get().url)))
+        Ok(self.key.find()?.and_then(unsealed))
     }
 
     fn destination(&self) -> Destination {
