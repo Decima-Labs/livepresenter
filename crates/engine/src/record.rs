@@ -462,10 +462,13 @@ fn feed(
     let size = inner.lock().job.as_ref().map_or((0, 0), |job| job.size);
     let black = Arc::new(vec![0; size.0 as usize * size.1 as usize * 4]);
     let mut frames: u64 = 0;
+    let mut due_frames: u64 = 0;
     let mut samples: u64 = 0;
     let mut pending: Vec<f32> = Vec::new();
     loop {
-        let next = started + tick(frames);
+        // The next tick by the clock, not by the frames sent, so a full queue waits for it
+        // rather than spinning.
+        let next = started + tick(due_frames);
         if let Some(wait) = next.checked_duration_since(Instant::now()) {
             std::thread::sleep(wait);
         }
@@ -479,7 +482,10 @@ fn feed(
         }
         pending.extend(sound);
         let elapsed = started.elapsed();
-        let due_samples = stereo_samples(elapsed.saturating_sub(SOUND_LAG));
+        // The sound goes only as far as the picture sent, never past it. FFmpeg reads whichever
+        // input is behind, so sound sent ahead of a picture it is short of fills the queue, the
+        // send waits, no picture is sent, and the recording stops for good while it says it goes.
+        let due_samples = stereo_samples(tick(frames).saturating_sub(SOUND_LAG));
         let need = usize::try_from(due_samples.saturating_sub(samples)).unwrap_or(usize::MAX);
         let mut chunk: Vec<f32> = pending.drain(..need.min(pending.len())).collect();
         chunk.resize(need, 0.0);
@@ -490,7 +496,7 @@ fn feed(
             return Some("FFmpeg stopped taking sound".to_owned());
         }
         let picture = frame.unwrap_or_else(|| Arc::clone(&black));
-        let due_frames = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX) * RATE / 1000 + 1;
+        due_frames = u64::try_from(elapsed.as_millis()).unwrap_or(u64::MAX) * RATE / 1000 + 1;
         let before = frames;
         while frames < due_frames {
             match picture_tx.try_send(Arc::clone(&picture)) {
