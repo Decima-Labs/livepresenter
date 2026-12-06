@@ -6942,10 +6942,14 @@ async function fillAllGo() {
   try {
     const filled = await invoke("planning_center_fill", { fill: { playlist: fill.playlist, apply: true, lyrics } });
     storePlaylist(filled.playlist);
-    const done = filled.placeholders.filter((row) => row.filled).length;
+    // A file attached in Planning Center is still downloading when the answer comes back.
+    const coming = filled.placeholders.filter((row) => !row.filled && row.by === "attachment").length;
+    const done = filled.placeholders.filter((row) => row.filled).length + coming;
     const left = filled.placeholders.length - done;
     $("#sheetFillAll").close();
-    toast(`Filled ${done} of ${filled.placeholders.length}` + (left ? `. ${left} still to fill from the playlist.` : "."));
+    toast(`Filled ${done} of ${filled.placeholders.length}`
+      + (coming ? ` (${coming} file${coming === 1 ? " is" : "s are"} still coming from Planning Center)` : "")
+      + (left ? `. ${left} still to fill from the playlist.` : "."));
     renderPco();
   } catch (fault) {
     fill.fault = fault;

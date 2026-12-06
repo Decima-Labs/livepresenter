@@ -4,9 +4,10 @@
 # against it, through `app_drive.sh`. In Setup › Planning Center, Pull into a playlist opens one Fill from the library
 # sheet without anything filled yet, sitting clear of the window's top: it says how many placeholders matched and how many need the operator, each row
 # saying what fills it and how it was found, the song the library hasn't got offered from the plan's lyrics and the
-# tie left for the operator. In Run, a long title still to fill keeps to one line with its Not in library badge clear of
+# file attached to the sermon in Planning Center. In Run, a long title still to fill keeps to one line with its Not in library badge clear of
 # it. Ticking the lyrics offer counts that song in, and Fill fills every match in one step,
-# closes the sheet, says how many are left, and keeps Fill from the library… for the one still to fill. Then, in Run
+# closes the sheet, counts the attached file as filled while it is still coming from Planning Center, and keeps
+# Fill from the library… for the sermon, whose file never arrives. Then, in Run
 # with a song of the playlist live, clicking the placeholder still to fill opens it with what it needs, so it can be
 # filled mid-service, while the song stays on the screens; reaching it with the arrow keys instead says so in a small
 # hint in its row and keeps the song open beside the live column; with nothing live the arrow keys open it as before.
@@ -31,7 +32,7 @@ setup mkdir -p "$home/bibles"
 setup python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
 
 # The stand-in Planning Center's plan: music, a countdown, three songs (one the library hasn't got, with lyrics), a
-# reading, the welcome, a video and the sermon.
+# reading, the welcome, a video and the sermon, with a file attached that the stand-in can't serve.
 setup_to "$scratch/pco.py" cat <<'PY'
 import base64, http.server, json, os, sys
 scratch, app_id, secret = sys.argv[1:4]
@@ -61,11 +62,27 @@ ROUTES = {
                      res("Song", "s3", title="Steady Ground", ccli_number=7000003),
                      res("Arrangement", "a3", name="Default", sequence=["Verse 1"], lyrics="VERSE 1\nMade-up steady words for the loop")],
     },
+    "/services/v2/service_types/111/plans/9100/items/9/attachments": {"data": [{"type": "Attachment", "id": "909", "attributes": {
+        "filename": "Sermon outline.png", "file_size": 2048, "content_type": "image/png", "downloadable": True, "linked_url": None}}]},
 }
 
 class Handler(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
+
+    def do_POST(self):
+        here = f"http://127.0.0.1:{self.server.server_address[1]}"
+        if self.headers.get("Authorization") != good or not self.path.endswith("/attachments/909/open"):
+            return self.json(404, {"errors": [{"status": "404"}]})
+        self.json(200, {"data": {"type": "AttachmentActivity", "id": "1", "attributes": {"attachment_url": f"{here}/files/909"}}})
+
+    def json(self, status, body):
+        data = json.dumps(body).encode()
+        self.send_response(status)
+        self.send_header("Content-Type", "application/json")
+        self.send_header("Content-Length", str(len(data)))
+        self.end_headers()
+        self.wfile.write(data)
 
     def do_GET(self):
         path = self.path.split("?")[0]
@@ -116,10 +133,10 @@ dom='for(const i of d.$$("input"))i.toggleAttribute("checked",i.checked);d.repor
 dom_end='",html:document.documentElement.outerHTML,w:innerWidth,h:innerHeight});'
 
 ask pulled 'await d.until(s=>s.link==="up");d.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=pco]").click();await d.until(s=>s.pane&&s.plans===1);d.$("#pcoPlans [data-plan=\"9100\"] button").click();await d.until(s=>s.sheet&&s.said.includes("matched"));'"${dom}fill-sheet${dom_end}"
-[ "$(ui pulled said)" = "5 matched, 2 need you" ] && [ "$(ui pulled go)" = "Fill 5" ] && [ "$(ui pulled goOff)" = False ] \
-  && ok "Pull into a playlist opens one sheet saying 5 matched, 2 need you, with one Fill 5" || fail "the sheet after pulling: $(cat "$evidence/pulled.json")"
-[ "$(ui pulled rows)" = '["matched|Walk-in music|Walk-in Mix.png · closest name", "matched|Countdown|Countdown · closest name", "lyrics|Steady Ground|Not in the library. The plan has its lyrics.", "matched|Scripture: John 3:16-17|John 3:16-17 · Bible passage", "matched|Welcome & announcements|Announcements.png · closest name", "matched|Mission moment video|Mission Moment.png · closest name", "needs|Sermon|Nothing in the library is close enough. Fill it from the playlist."]' ] \
-  && ok "each row says what fills it and how, the lyrics song and the tie left for the operator" || fail "the sheet's rows: $(ui pulled rows)"
+[ "$(ui pulled said)" = "6 matched, 1 needs you" ] && [ "$(ui pulled go)" = "Fill 6" ] && [ "$(ui pulled goOff)" = False ] \
+  && ok "Pull into a playlist opens one sheet saying 6 matched, 1 needs you, with one Fill 6" || fail "the sheet after pulling: $(cat "$evidence/pulled.json")"
+[ "$(ui pulled rows)" = '["matched|Walk-in music|Walk-in Mix.png · closest name", "matched|Countdown|Countdown · closest name", "lyrics|Steady Ground|Not in the library. The plan has its lyrics.", "matched|Scripture: John 3:16-17|John 3:16-17 · Bible passage", "matched|Welcome & announcements|Announcements.png · closest name", "matched|Mission moment video|Mission Moment.png · closest name", "matched|Sermon|Sermon outline.png · file attached in Planning Center"]' ] \
+  && ok "each row says what fills it and how, the lyrics song and the file attached to the sermon" || fail "the sheet's rows: $(ui pulled rows)"
 [ "$(ui pulled lyrics)" = True ] && [ "$(ui pulled offer)" = "Make the song the library hasn't got from the plan's lyrics" ] \
   && ok "it offers to make the song from the plan's lyrics" || fail "the lyrics offer: $(cat "$evidence/pulled.json")"
 [ "$(kinds)" = "placeholder placeholder song song placeholder placeholder placeholder placeholder placeholder" ] \
@@ -131,15 +148,15 @@ ask badged 'd.$("#sheetFillAll").close();d.$(".modes [data-mode=run]").click();d
   && ok "a long title waiting to be filled keeps to one line, the Not in library badge clear of it" || fail "the Welcome row: $(ui badged welcome)"
 ask refill 'd.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=pco]").click();await d.until(s=>s.pane);d.$("#pcoFill").click();await d.until(s=>s.sheet&&s.said.includes("matched"));'
 
-ask lyrics 'd.$("#fillAllLyrics").click();await d.until(s=>s.go==="Fill 6");'"${dom}fill-lyrics${dom_end}"
-[ "$(ui lyrics said)" = "6 matched, 1 needs you" ] \
-  && ok "ticking the lyrics offer counts that song in: 6 matched, 1 needs you" || fail "with the lyrics offer: $(cat "$evidence/lyrics.json")"
+ask lyrics 'd.$("#fillAllLyrics").click();await d.until(s=>s.go==="Fill 7");'"${dom}fill-lyrics${dom_end}"
+[ "$(ui lyrics said)" = "7 matched, 0 need you" ] \
+  && ok "ticking the lyrics offer counts that song in: 7 matched, 0 need you" || fail "with the lyrics offer: $(cat "$evidence/lyrics.json")"
 
 ask filled 'd.$("#fillAllGo").click();await d.until(s=>!s.sheet&&s.toast!=="");'"${dom}fill-done${dom_end}"
 [ "$(kinds)" = "media timer song song song scripture media media placeholder" ] \
   && ok "Fill fills every match in one step, the lyrics song too" || fail "after Fill: $(kinds)"
-[ "$(ui filled toast)" = "Filled 6 of 7. 1 still to fill from the playlist." ] && [ "$(ui filled again)" = True ] \
-  && ok "it closes the sheet, says one is left, and keeps Fill from the library… for it" || fail "after Fill: $(cat "$evidence/filled.json")"
+[ "$(ui filled toast)" = "Filled 7 of 7 (1 file is still coming from Planning Center)." ] && [ "$(ui filled again)" = True ] \
+  && ok "it closes the sheet, counts the sermon's file as filled while it comes, and keeps Fill from the library… for it" || fail "after Fill: $(cat "$evidence/filled.json")"
 
 row='d.$("#shelf .item[data-playlist=\"planning-center-9100\"][data-at=\"AT\"]").click()'
 down='document.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowDown",bubbles:true,cancelable:true}))'
