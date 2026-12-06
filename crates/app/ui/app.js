@@ -458,7 +458,7 @@ function cueWarning(cue) {
     return { label: "Arriving", head: "Still arriving", why: "Its file is on its way from the shared library and goes live once it's all here; the rest of the playlist goes live now.", relink: false, arriving: true };
   }
   if (cue?.kind === "media" && app.missingMedia?.has(cue.media)) {
-    return { label: "Missing", head: "File missing", why: "Its file isn't in the library any more. Open it and choose Relink… to pick the file again.", relink: true };
+    return { label: "Missing", head: "File missing", why: "Its file isn't in the library any more. Choose Relink… to pick the file again, or Find missing files… to pick the folder that holds it and every other missing file.", relink: true };
   }
   if (cue?.kind === "placeholder") {
     return { label: "Not in library", head: "Not in the library", why: "It keeps its place in the playlist, but nothing in the library goes with it yet. Choose Fill with… to put a song, presentation, video or music in its place.", relink: false };
@@ -1740,6 +1740,8 @@ function drawPick() {
   $("#cueEmpty").hidden = !empty;
   $("#relinkBtn").hidden = !cueWarning(cue)?.relink;
   $("#relinkBtn").disabled = !up;
+  $("#relinkAllBtn").hidden = $("#relinkBtn").hidden;
+  $("#relinkAllBtn").disabled = !up;
   const fillable = cue?.kind === "placeholder" && Boolean(app.pick.from);
   if (!fillable) $("#fillPick").hidden = true;
   $("#fillBtn").hidden = !fillable || !$("#fillPick").hidden;
@@ -1845,7 +1847,7 @@ function warnPlaylist(id) {
   app.warnedPlaylist = id;
   const relinks = playlist.items.every((cue) => !cueWarning(cue) || cueWarning(cue).relink);
   toast(relinks
-    ? `${playlist.name} has ${count} item${count === 1 ? "" : "s"} whose file is missing. Open ${count === 1 ? "it" : "each"} and choose Relink… to pick the file again.`
+    ? `${playlist.name} has ${count} item${count === 1 ? "" : "s"} whose file is missing. ${count === 1 ? "Open it to relink it." : "Open one to find them all in a folder."}`
     : `${playlist.name} has ${count} item${count === 1 ? "" : "s"} that can't be shown yet. Open ${count === 1 ? "it" : "each"} to see what it needs.`);
 }
 
@@ -4201,8 +4203,48 @@ async function relinkPicked(cue, file) {
   toast(`Relinked ${item.name}`);
 }
 
+// Every missing item a file in the picked folder, or a folder in it, is named for comes back under
+// its own id, as Relink… brings one back; after a move to another Mac or drive one folder usually
+// holds them all.
+async function relinkFolder(files) {
+  const takes = /\.(png|jpe?g|webp|bmp|tiff?|mp4|mov|m4v|pptx|pdf)$/i;
+  const arriving = new Set(arrivingIds());
+  const missing = [...(app.missingMedia ?? [])].filter((id) => !arriving.has(id));
+  if (!files.length || !missing.length) return;
+  const byId = new Map();
+  for (const file of files) {
+    if (!takes.test(file.name) || file.name.startsWith(".")) continue;
+    const id = mediaSlug(file.name.replace(/\.[^.]*$/, ""));
+    if (!byId.has(id)) byId.set(id, file);
+  }
+  $("#relinkAllBtn").disabled = true;
+  let found = 0;
+  const refused = [];
+  for (const id of missing) {
+    const file = byId.get(id);
+    if (!file) continue;
+    try {
+      const upload = await sendPicked(file);
+      await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": id, "x-name": encodeURIComponent(labelFor(file.name.replace(/\.[^.]*$/, ""))) } });
+      found += 1;
+    } catch (fault) {
+      refused.push(`${file.name}: ${faultText(fault)}`);
+    }
+  }
+  showError(refused.length ? refused.join(" ") : null);
+  await loadLibrary();
+  if (app.pick.cue) loadSlides(app.pick.cue);
+  const left = missing.length - found;
+  toast(`Relinked ${found} of ${missing.length} missing file${missing.length === 1 ? "" : "s"}${left ? `; ${left} still missing` : ""}.`);
+}
+
+// A file's name as a media id, the way the engine and Bring from ProPresenter make one.
+function mediaSlug(stem) {
+  return stem.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 56);
+}
+
 function mediaIdFor(stem) {
-  const base = stem.normalize("NFKD").toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-+|-+$/g, "").slice(0, 56) || "presentation";
+  const base = mediaSlug(stem) || "presentation";
   const taken = new Set((app.library.media?.list ?? []).map((item) => item.id));
   let id = base;
   for (let n = 2; taken.has(id); n += 1) id = `${base}-${n}`;
@@ -8814,6 +8856,11 @@ $("#relinkBtn").addEventListener("click", () => {
   $("#relinkFile").click();
 });
 $("#relinkFile").addEventListener("change", () => relinkPicked(app.pick.cue, $("#relinkFile").files[0]));
+$("#relinkAllBtn").addEventListener("click", () => {
+  $("#relinkFolder").value = "";
+  $("#relinkFolder").click();
+});
+$("#relinkFolder").addEventListener("change", () => relinkFolder([...$("#relinkFolder").files]));
 $("#songImport").addEventListener("click", () => importNow(
   (imp) => imp.preview?.exists ? invoke("song_replace", { song: imp.preview.song }) : invoke("song_file_import", imp.bytes, { headers: { "x-format": imp.kind } }),
   "#sheetSong", "#songErr", "songs", (song) => ({ kind: "song", song: song.id })));
