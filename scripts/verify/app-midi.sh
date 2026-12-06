@@ -5,7 +5,8 @@
 # added there for a note on one channel and a program change on any channel reach the engine; that the note and the
 # program change then run their macros; that a note off, a note on at velocity 0, another channel, another note and
 # another program run nothing; that a duplicate trigger, an unknown macro and channel 17 are refused; that Remove
-# takes a trigger out; and that the triggers survive an engine restart, which hears a device already plugged in.
+# takes a trigger out; and that the triggers survive an engine restart, which, started with no device named as the
+# app starts it, hears a device already plugged in.
 # Owns: ^crates/engine/src/(midi\.rs|server/midi_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -92,12 +93,14 @@ ask removed 'd.$("#midiList > [data-trigger=\"0\"] button").click();await d.unti
 [ "$(ui removed rows)" = "Program change 42, any channel|Runs Benediction" ] && [ "$(midi '[t["macro"] for t in s["triggers"]]')" = '["benediction"]' ] \
   && ok "Remove takes the note trigger out of the engine" || fail "removing a trigger: engine $(midi 's["triggers"]'), app $(cat "$evidence/removed.json")"
 
+# The app starts the engine with no device named, so the restarted engine hears every device, the pad among them.
 stop "$engine_pid"
-start_engine "LIVEPRESENTER_MIDI_DEVICE=$pad"
+unset LIVEPRESENTER_MIDI_DEVICE
+start_engine
 "$cli" live clear > /dev/null 2>> "$log" < /dev/null
 wait_for "the restarted engine to find the pad" '[[ "$(devices)" == *"$pad"* ]]'
 send "program 9 42"
 [ "$(midi '[t["macro"] for t in s["triggers"]]')" = '["benediction"]' ] && wait_for "the program change to run Benediction" '[ "$(live)" = "Go in peace" ]' \
-  && ok "the triggers survive a restart, and the engine hears a device plugged in before it started" || fail "after a restart: triggers $(midi 's["triggers"]'), live $(live)"
+  && ok "the triggers survive a restart, and the engine, started as the app starts it, hears a device plugged in before it started" || fail "after a restart: triggers $(midi 's["triggers"]'), live $(live)"
 
 finish
