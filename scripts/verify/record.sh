@@ -4,7 +4,9 @@
 # seconds, the bytes so far and the disk space left; a second start is refused while it goes; a DELETE finishes a
 # .mov file that ffprobe reads as H.264 video at 30 frames a second, navy, with AAC stereo sound at 48 kHz that holds the
 # 660 Hz tone; HEVC and ProRes recordings come out as HEVC and ProRes; a stop with nothing recording, an unknown format
-# and an unknown field are refused as problem JSON, and nothing is left running.
+# and an unknown field are refused as problem JSON. An engine killed mid-recording, as in a crash, records on in a new
+# file as it starts again and names the one the crash ended, which still plays; one stopped on purpose records nothing
+# as it starts again. Nothing is left running.
 # Paths: ^crates/engine/
 # Paths: ^crates/api/
 # Paths: ^crates/cli/
@@ -71,7 +73,9 @@ record_api() {
     ${2:+--data-binary "$2"} "http://127.0.0.1:$port/v1/record"
 }
 status() { record_api GET > "$evidence/status-$1.json" 2>> "$log"; }
-recorders() { pgrep -f "f32le -ac 2 -ar 48000 -i unix:" 2>/dev/null; }
+# Encoders this loop's engines started: those running now that weren't before the loop.
+others="$(pgrep -f "f32le -ac 2 -ar 48000 -i unix:" 2>/dev/null)"
+recorders() { comm -13 <(echo "$others" | sort) <(pgrep -f "f32le -ac 2 -ar 48000 -i unix:" 2>/dev/null | sort) | grep .; }
 # probe <name> <file>: ffprobe's reading of the movie's streams and frame count
 probe() {
   setup_to "$evidence/probe-$1.json" "$ffprobe" -v error -count_frames -show_entries \
@@ -89,10 +93,14 @@ refused() {
 make -f lavfi -i "color=c=navy:s=640x360" -frames:v 1 "$files/logo.png"
 make -f lavfi -i "sine=frequency=660:sample_rate=48000:duration=120,volume=2.5" -ac 2 -c:a flac "$files/walk.flac"
 
-HOME="$mac" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
-engine_pid=$!
-wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
-port="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$home/engine.json")"
+# start_engine [<log name>]: starts the engine on the scratch home and reads its port
+start_engine() {
+  HOME="$mac" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/${1:-engine}.log" 2>&1 &
+  engine_pid=$!
+  wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/${1:-engine}.log")"; exit 1; }
+  port="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$home/engine.json")"
+}
+start_engine
 setup_to /dev/null "$cli" media import "$files/logo.png" --id logo
 setup_to /dev/null "$cli" media import "$files/walk.flac" --id walk
 setup_to /dev/null "$cli" live cue '{"kind":"media","media":"logo"}'
@@ -151,6 +159,35 @@ for format in hevc prores; do
     && ok "a $format recording comes out as $want video with AAC sound, $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["streams"][0]["nb_read_frames"])' "$evidence/probe-$format.json") frames" \
     || fail "the $format movie: $(cat "$evidence/probe-$format.json")"
 done
+
+# A crash mid-service: the engine killed while it records starts again recording on, in a new file, and names the
+# file the crash ended, which FFmpeg finished as its input closed.
+if record_api POST '{"format":"h264"}' > "$evidence/start-crash.json" 2>> "$log" \
+  && wait_for --within 60 "3 s of the recording a crash will end" "status before-crash && holds '$evidence/status-before-crash.json' 'r[\"recording\"][\"seconds\"]>=3'" "cat '$evidence/status-before-crash.json'"; then
+  ended="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["recording"]["file"])' "$evidence/status-before-crash.json")"
+  stop_pid -KILL "$engine_pid"
+  start_engine engine-after-crash
+  wait_for --within 30 "the recording going on after the crash" "status after-crash && holds '$evidence/status-after-crash.json' 'r[\"recording\"] is not None'" "cat '$evidence/status-after-crash.json'"
+  holds "$evidence/status-after-crash.json" 'r["recording"] is not None and r["recording"]["format"]=="h264" and r["recording"]["feed"]=="audience" and r["recording"]["file"]!=sys.argv[3] and r["last_file"]==sys.argv[3]' "$ended" \
+    && ok "after a crash mid-recording the engine records on in $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["recording"]["file"])' "$evidence/status-after-crash.json") and names $ended as the last file" \
+    || fail "after a crash mid-recording: $(cat "$evidence/status-after-crash.json")"
+  probe crashed "$ended"
+  holds "$evidence/probe-crashed.json" '[(s["codec_type"],s["codec_name"]) for s in r["streams"]]==[("video","h264"),("audio","aac")] and int(r["streams"][0]["nb_read_frames"])>=60' \
+    && ok "the movie the crash ended plays: $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["streams"][0]["nb_read_frames"])' "$evidence/probe-crashed.json") H.264 frames with AAC sound" \
+    || fail "the movie the crash ended: $(cat "$evidence/probe-crashed.json")"
+  setup_to /dev/null record_api DELETE
+  # Stopped on purpose mid-recording, the engine finishes the file and records nothing as it starts again.
+  setup_to /dev/null record_api POST '{}'
+  stop_pid "$engine_pid"
+  start_engine engine-after-stop
+  hold 3
+  status after-stop
+  holds "$evidence/status-after-stop.json" 'r["recording"] is None' \
+    && ok "an engine stopped on purpose mid-recording records nothing as it starts again" \
+    || fail "an engine stopped on purpose started recording again: $(cat "$evidence/status-after-stop.json")"
+else
+  fail "couldn't start the recording a crash would end: $(cat "$evidence/start-crash.json")"
+fi
 
 status after
 holds "$evidence/status-after.json" 'r["recording"] is None and r["problem"] is None' && [ -z "$(recorders)" ] \
