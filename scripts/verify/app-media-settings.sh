@@ -73,7 +73,7 @@ ask refused 'const i=d.$("#trimEnd");i.focus();i.value="0:01";i.dispatchEvent(ne
 [ "$(media ramp start_ms end_ms)" = "2000 4000" ] && [ "$(ui refused end)" = "0:04" ] \
   && ok "an end before the start is refused with the reason shown, and End goes back to 0:04: $(ui refused err)" || fail "a backwards trim: engine $(media ramp start_ms end_ms), app $(cat "$evidence/refused.json")"
 
-ask looped 'd.$("#player [data-loop=\"1\"]").click();await d.until(s=>s.ends==="1"&&!s.ending)'
+ask looped 'await d.until(()=>!d.$("#player [data-loop=\"1\"]").disabled);d.$("#player [data-loop=\"1\"]").click();await d.until(s=>s.ends==="1"&&!s.ending)'
 status looped
 [ "$(media ramp loops)" = True ] && [ "$(video looped looping)" = True ] \
   && ok "Loop on the live video loops it and keeps it as that video's own" || fail "looping the live video: engine $(media ramp loops), status $(cat "$evidence/status-looped.json"), app $(cat "$evidence/looped.json")"
@@ -84,7 +84,7 @@ status spot
 [ "$(ui spot ends)" = 0 ] && [ "$(media spot loops)" = False ] && [ "$(video spot looping)" != True ] \
   && ok "a video never set shows Stop at end and stops at its end, though the one before it loops" || fail "the loop carried over: app $(cat "$evidence/spot.json"), engine $(media spot loops), status $(cat "$evidence/status-spot.json")"
 
-ask unlooped "$tile"'tile("ramp").click();await d.until(s=>s.max==="4000"&&s.ends==="1");d.$("#player [data-loop=\"0\"]").click();await d.until(s=>s.ends==="0"&&!s.ending)'
+ask unlooped "$tile"'tile("ramp").click();await d.until(s=>s.max==="4000"&&s.ends==="1"&&!d.$("#player [data-loop=\"0\"]").disabled);d.$("#player [data-loop=\"0\"]").click();await d.until(s=>s.ends==="0"&&!s.ending)'
 "$cli" live cue '{"kind":"media","media":"ramp"}' > /dev/null 2>> "$log" || fail "cueing ramp again"
 status unlooped
 [ "$(media ramp loops)" = False ] && [ "$(video unlooped looping)" != True ] \
