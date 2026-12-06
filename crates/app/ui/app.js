@@ -1646,7 +1646,7 @@ function drawPick() {
 // Which card is live and which is next, in the picked item or across the run sheet, and the cards
 // locked while the engine isn't there or a command is on its way.
 function markPick() {
-  if (app.pick.kind !== "cue" && app.pick.kind !== "sheet") return;
+  if (app.pick.kind !== "cue" && app.pick.kind !== "bible" && app.pick.kind !== "sheet") return;
   const live = liveCue();
   const locked = app.link !== "up" || app.sending;
   const sheet = app.pick.kind === "sheet";
