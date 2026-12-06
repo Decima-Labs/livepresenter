@@ -14,7 +14,7 @@ use livepresenter_api::playlists::{
 use livepresenter_api::screens::{NoteText, Transition};
 use livepresenter_api::settings::LicenceNumber;
 use livepresenter_api::song_find::{SongHit, SongHits};
-use livepresenter_api::songs::{SONGS_MAX, SectionId, Song, transposed};
+use livepresenter_api::songs::{SONGS_MAX, Section, SectionId, Song, transposed};
 use livepresenter_api::theme::CopyrightOn;
 use livepresenter_api::usage::{Day, SongUse, USAGE_MAX, UsageList};
 use livepresenter_api::{SlideText, ThemeId, home};
@@ -307,10 +307,12 @@ impl Songs {
                     song.ccli.map_or_default(|ccli| ccli.to_string()),
                     song.author.as_ref().map_or("", |author| author.as_str()),
                 ));
-                let slide = shown(&song, None)
+                let slide = song
+                    .sung_in(None)
+                    .flat_map(Section::slides)
                     .zip(0u32..)
-                    .find(|((text, ..), _)| wanted.in_text(text.as_str()))
-                    .map(|((text, ..), at)| (at, text.as_str().to_owned()));
+                    .find(|(text, _)| wanted.in_text(text))
+                    .map(|(text, at)| (at, text.to_owned()));
                 (named || slide.is_some()).then(|| {
                     let (slide, words) = slide.unzip();
                     let hit = SongHit {

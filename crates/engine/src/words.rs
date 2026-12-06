@@ -37,10 +37,40 @@ impl Wanted {
 
     /// Whether `text` has a word starting with each wanted word.
     pub fn in_text(&self, text: &str) -> bool {
+        if text.is_ascii() {
+            return self
+                .0
+                .iter()
+                .all(|want| ascii_has(text.as_bytes(), want.as_bytes()));
+        }
         self.0
             .iter()
             .all(|want| split(text).any(|word| starts_with(word, want)))
     }
+}
+
+/// `in_text` for one word in text that is all ASCII, read byte by byte in one pass: a search of
+/// a 2,000-song library reads every slide, and splitting and folding each word took most of it.
+fn ascii_has(text: &[u8], want: &[u8]) -> bool {
+    let in_word = |b: u8| b.is_ascii_alphanumeric() || b == b'\'';
+    let mut at = 0;
+    while at < text.len() {
+        let (mut matched, mut still) = (0, true);
+        while at < text.len() && in_word(text[at]) {
+            let b = text[at];
+            at += 1;
+            if b == b'\'' || !still || matched == want.len() {
+                continue;
+            }
+            still = b.to_ascii_lowercase() == want[matched];
+            matched += usize::from(still);
+        }
+        if still && matched == want.len() && matched > 0 {
+            return true;
+        }
+        at += 1;
+    }
+    false
 }
 
 /// Splits words at anything but a letter, digit, accent or apostrophe, so "Lord's" stays one word
@@ -68,6 +98,13 @@ fn is_apostrophe(c: char) -> bool {
 
 /// Whether `word`, folded, starts with `want`, which already is.
 fn starts_with(word: &str, want: &str) -> bool {
+    if word.is_ascii() {
+        let mut folded = word
+            .bytes()
+            .filter(|&b| b != b'\'')
+            .map(|b| b.to_ascii_lowercase());
+        return want.bytes().all(|c| folded.next() == Some(c));
+    }
     let mut folded = fold(word);
     want.chars().all(|c| folded.next() == Some(c))
 }
