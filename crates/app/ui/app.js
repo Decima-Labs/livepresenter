@@ -1631,8 +1631,39 @@ function renderOpNote() {
   put($("#opNoteText"), words);
 }
 
+// Next and Back only move the live and next marks and lock the cards while they send, so those are
+// set on the cards in place: rebuilding the slides on every press grew the web view by about 300 MB
+// an hour of a service.
 function drawPick() {
-  if (unchanged("pick", app.picked, app.pick.kind, app.pick.bible, app.pick.playlist, cueKey(app.pick.cue), app.pick.from, app.pick.at, app.liveFrom, app.sending, app.logo, app.props.join("|"), $("#ref").value.trim() !== "", faultText(app.refFault))) return;
+  const key = JSON.stringify([app.loaded, app.link === "up", app.picked, app.pick.kind, app.pick.bible, app.pick.playlist, cueKey(app.pick.cue), app.pick.from, app.pick.at, app.logo, app.props.join("|"), $("#ref").value.trim() !== "", faultText(app.refFault)]);
+  if (app.drawn.pick !== key) {
+    app.drawn.pick = key;
+    buildPick();
+  }
+  markPick();
+}
+
+// Which card is live and which is next, in the picked item or across the run sheet, and the cards
+// locked while the engine isn't there or a command is on its way.
+function markPick() {
+  if (app.pick.kind !== "cue" && app.pick.kind !== "sheet") return;
+  const live = liveCue();
+  const locked = app.link !== "up" || app.sending;
+  const sheet = app.pick.kind === "sheet";
+  for (const card of $("#cueSlides").querySelectorAll(".card")) {
+    const i = Number(card.dataset.index);
+    const at = sheet ? Number(card.dataset.at) : null;
+    const item = sheet ? app.sheet?.[at] : { cue: app.pick.cue, off: app.slides?.off };
+    const here = !!live && !!item?.cue && cueKey(live.cue) === cueKey(item.cue)
+      && (!sheet || !app.liveFrom || (app.liveFrom.playlist === app.pick.playlist && app.liveFrom.at === at));
+    card.classList.toggle("is-live", here && i === live.index);
+    card.classList.toggle("is-next", here && i !== live.index && i === nextOn(item.off ?? [], live.index));
+    card.disabled = locked;
+  }
+  for (const chip of $("#cueArr").children) chip.disabled = locked || chip.dataset.none === "1";
+}
+
+function buildPick() {
   const words = app.pick.kind === "words";
   $("#wordsPane").hidden = !words;
   $("#cuePane").hidden = words;
@@ -1652,8 +1683,6 @@ function drawPick() {
     $("#headColor").value = cue.color ?? "#8a8f98";
     $("#headName").disabled = $("#headColor").disabled = $("#headRemove").disabled = app.link !== "up";
   }
-  const live = liveCue();
-  const liveIndex = cue && live && cueKey(live.cue) === cueKey(cue) ? live.index : -1;
   const up = app.link === "up";
   const groups = slideGroups(app.slides?.song, list, cue);
   const labels = groups ? slideLabels(app.slides.song, cue) : [];
@@ -1708,15 +1737,15 @@ function drawPick() {
     const chip = groupChip(id, "", "button", app.slides.song.sections);
     chip.type = "button";
     const first = nextOn(off, at - 1);
-    chip.disabled = !up || app.sending || !(first < at + count);
+    if (!(first < at + count)) chip.dataset.none = "1";
     chip.addEventListener("click", () => showSlide(cue, first, app.pick.from));
     return chip;
   }));
   $("#cueSlides").replaceChildren(...(list ?? []).map((s, i) => {
     const face = slideFace(s);
-    const mark = (i === liveIndex ? " is-live" : liveIndex >= 0 && i === nextOn(off, liveIndex) ? " is-next" : "") + (i === app.pick.at ? " is-found" : "") + (off.includes(i) ? " is-off" : "");
+    const mark = (i === app.pick.at ? " is-found" : "") + (off.includes(i) ? " is-off" : "");
     const chip = groups ? groupChip(groups[i], "grp", "span", app.slides.song.sections) : null;
-    const card = el("button", { className: `card${mark}`, type: "button", disabled: !up || app.sending },
+    const card = el("button", { className: `card${mark}`, type: "button" },
       slideCard(s),
       el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), ...(chip ? [chip] : []), ...(labels[i] ? [el("span", { className: "lbl" }, labels[i])] : []), ...(fires[i] ? [macroMark(fires[i], "as the slide goes up")] : []), el("span", { className: "tx" }, (face.text ?? "").split("\n")[0])));
     if (chip) card.style.setProperty("--gc", chip.style.getPropertyValue("--gc"));
@@ -1886,10 +1915,7 @@ function renderSheet() {
   const slides = sheet?.reduce((n, item) => n + (item.list?.length ?? 0), 0) ?? 0;
   $("#cueTitle").textContent = $("#cueTitle").title = playlist?.name ?? "Playlist";
   $("#cueMeta").textContent = sheet ? `Run sheet · ${items.length} item${items.length === 1 ? "" : "s"} · ${slides} slide${slides === 1 ? "" : "s"}` : "Run sheet";
-  const live = liveCue();
-  const up = app.link === "up";
   $("#cueSlides").replaceChildren(...(sheet ?? []).flatMap(({ cue, list, off, fault }, at) => {
-    const here = !!live && cueKey(live.cue) === cueKey(cue) && (!app.liveFrom || (app.liveFrom.playlist === playlist.id && app.liveFrom.at === at));
     const header = cue.kind === "header";
     const head = el("button", { className: `sheethead${header ? " plhead" : ""}`, type: "button", title: "Open this item on its own" },
       el("span", { className: "t" }, cueLabel(cue)),
@@ -1899,8 +1925,7 @@ function renderSheet() {
     head.addEventListener("click", () => pickCue(cue, { playlist: playlist.id, at }));
     return [head, ...(list ?? []).map((s, i) => {
       const face = slideFace(s);
-      const mark = (here && i === live.index ? " is-live" : here && i === nextOn(off, live.index) ? " is-next" : "") + (off?.includes(i) ? " is-off" : "");
-      const card = el("button", { className: `card${mark}`, type: "button", disabled: !up || app.sending },
+      const card = el("button", { className: `card${off?.includes(i) ? " is-off" : ""}`, type: "button" },
         slideCard(s),
         el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), el("span", { className: "tx" }, (face.text ?? "").split("\n")[0])));
       card.dataset.at = String(at);
