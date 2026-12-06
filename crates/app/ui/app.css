@@ -545,7 +545,8 @@ svg[hidden] { display: none; }
 .cgroups .small { margin: 0; color: var(--text-3); }
 .cgrow { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); }
 .cgrow:empty { display: none; }
-.cgrow .layer span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; padding: 0 var(--s-3); }
+.cgrow .layer { height: auto; min-height: 50px; padding-block: var(--s-2); white-space: normal; }
+.cgrow .layer span { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; max-width: 100%; overflow: hidden; overflow-wrap: anywhere; padding: 0 var(--s-3); line-height: 1.2; text-align: center; }
 .cgicons { display: flex; gap: var(--s-3); flex-wrap: wrap; }
 .cgicons button { display: grid; place-items: center; width: 36px; height: 36px; border-radius: var(--r); border: 1px solid var(--line); color: var(--text-3); }
 .cgicons button[aria-pressed=true] { color: var(--text); border-color: var(--next); background: var(--raised); }
