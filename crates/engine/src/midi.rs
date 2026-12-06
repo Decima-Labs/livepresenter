@@ -78,13 +78,15 @@ impl Seen {
     }
 }
 
+/// The one MIDI device the engine lists and hears, by its name, in place of every device on the
+/// Mac: a loop names its made-up device, so a note from a real one never reaches it. Unset, as the
+/// app starts it, the engine hears every device.
+#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
+pub const DEVICE_ENV: &str = "LIVEPRESENTER_MIDI_DEVICE";
+
 /// A MIDI 1.0 channel voice message as one universal MIDI packet word: its kind, channel (1 to
 /// 16), number and velocity (0 for a program change), when it is a note on or a program change.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-/// The one MIDI device the engine lists and hears, by its name, in place of every device on the
-/// Mac: a loop names its made-up device, so a note from a real one never reaches it.
-pub const DEVICE_ENV: &str = "LIVEPRESENTER_MIDI_DEVICE";
-
 fn decoded(word: u32) -> Option<(MidiKind, u8, u8, u8)> {
     let [kind_group, status, first, second] = word.to_be_bytes();
     if kind_group >> 4 != 2 {
