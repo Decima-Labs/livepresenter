@@ -5,7 +5,9 @@
 # Center's API for each file's address and brings in only what is safe: a picture behind a redirect on Planning
 # Center's file hosts fills its placeholder, while a redirect off those hosts is refused before the other host hears
 # anything, a host on a link-local address is refused after it resolves, a file over the size cap or slower than the
-# time cap is refused, and a web page named as a picture is refused by its first bytes. The signed address's secret
+# time cap is refused, and a web page named as a picture is refused by its first bytes. A file on a regional S3 host,
+# bucket.s3.us-east-1.amazonaws.com, is brought in, while one on ec2.amazonaws.com is refused; with a stand-in every file
+# host name resolves to loopback. The signed address's secret
 # never reaches the engine's log
 # Owns: ^crates/engine/src/planning_center/files\.rs$
 # Owns: ^crates/engine/src/server/planning_center_files\.rs$
@@ -86,7 +88,7 @@ good = "Basic " + base64.b64encode(f"{app_id}:{secret}".encode()).decode()
 raw = b"".join(b"\x00" + b"\x20\x40\x80" * 64 for _ in range(36))
 chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 PNG = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 64, 36, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
-TITLES = ["Welcome", "Elsewhere", "Metadata", "Huge", "Drip", "Fake", "Linked"]
+TITLES = ["Welcome", "Elsewhere", "Metadata", "Huge", "Drip", "Fake", "Linked", "Regional", "Ec2"]
 
 def listen(handler):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -179,7 +181,10 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(404, {"errors": [{"status": "404"}]})
         title = TITLES[int(parts[-2]) - 501]
         here = f"http://127.0.0.1:{self.server.server_address[1]}"
-        url = {"Welcome": f"{here}/files/welcome?{signature}", "Metadata": "http://169.254.169.254/latest/meta-data/"}.get(title, f"{here}/files/{title.lower()}")
+        port = self.server.server_address[1]
+        url = {"Welcome": f"{here}/files/welcome?{signature}", "Metadata": "http://169.254.169.254/latest/meta-data/",
+               "Regional": f"http://bucket.s3.us-east-1.amazonaws.com:{port}/files/welcome.png",
+               "Ec2": f"http://ec2.amazonaws.com:{port}/files/welcome.png"}.get(title, f"{here}/files/{title.lower()}")
         self.answer(200, {"data": {"type": "AttachmentActivity", "id": "1", "attributes": {"attachment_url": url}}})
 
 import threading
@@ -205,16 +210,16 @@ stdin="$scratch/secret" expect connect 0 '"organization":"Grace Church"' "a good
 expect import 0 '"id":"planning-center-9200"' "the plan is pulled into a playlist of placeholders" planning-center import --service-type 111 --plan 9200
 
 fills='"; ".join(p["title"] + "=" + p.get("by", "-") + ":" + p.get("with", "-") for p in v["placeholders"])'
-offered="Welcome=attachment:welcome.png; Elsewhere=attachment:elsewhere.png; Metadata=attachment:metadata.png; Huge=attachment:huge.png; Drip=attachment:drip.png; Fake=attachment:fake.png; Linked=-:-"
+offered="Welcome=attachment:welcome.png; Elsewhere=attachment:elsewhere.png; Metadata=attachment:metadata.png; Huge=attachment:huge.png; Drip=attachment:drip.png; Fake=attachment:fake.png; Linked=-:-; Regional=attachment:regional.png; Ec2=attachment:ec2.png"
 expect offer 0 '"placeholders"' "fill without --apply answers" planning-center fill planning-center-9200
 [ "$(jq_ "$fills" < "$evidence/offer.out")" = "$offered" ] \
   && ok "it offers each placeholder its plan item's attached file, but not a linked one" \
   || fail "what fills each: $(jq_ "$fills" < "$evidence/offer.out" 2>&1)"
 
 expect apply 0 '"placeholders"' "fill --apply answers" planning-center fill planning-center-9200 --apply
-wait_for "the welcome picture to fill its placeholder" '[ "$(kinds)" = "['"'"'media'"'"', '"'"'placeholder'"'"', '"'"'placeholder'"'"', '"'"'placeholder'"'"', '"'"'placeholder'"'"', '"'"'placeholder'"'"', '"'"'placeholder'"'"']" ]' 'kinds' \
-  && ok "the picture behind a redirect on the file host fills Welcome" || fail "after --apply: $(kinds)"
-wait_for "the engine to refuse the five unsafe files" '[ "$(grep -cF "didn'"'"'t bring in" "$evidence/engine.log")" -ge 5 ]' 'grep -F "bring in" "$evidence/engine.log"'
+wait_for "the welcome and regional pictures to fill their placeholders" '[ "$(kinds)" = "['"'"'media'"'"', '"'"'placeholder'"'"', '"'"'placeholder'"'"', '"'"'placeholder'"'"', '"'"'placeholder'"'"', '"'"'placeholder'"'"', '"'"'placeholder'"'"', '"'"'media'"'"', '"'"'placeholder'"'"']" ]' 'kinds' \
+  && ok "the picture behind a redirect on the file host fills Welcome, and one on a regional S3 host fills Regional" || fail "after --apply: $(kinds)"
+wait_for "the engine to refuse the six unsafe files" '[ "$(grep -cF "didn'"'"'t bring in" "$evidence/engine.log")" -ge 6 ]' 'grep -F "bring in" "$evidence/engine.log"'
 refused pco-502 "isn't on Planning Center's file hosts (localhost)" \
   && ok "a redirect off the file hosts is refused" || fail "the redirect elsewhere: $(grep -F pco-502 "$evidence/engine.log")"
 [ ! -s "$scratch/away-hits" ] && ok "and the other host heard nothing" || fail "the other host was reached: $(cat "$scratch/away-hits")"
@@ -222,8 +227,10 @@ refused pco-503 "private address" && ok "a host that resolves to a link-local ad
 refused pco-504 "larger than" && ok "a file over the size cap is refused" || fail "the huge file: $(grep -F pco-504 "$evidence/engine.log")"
 refused pco-505 "took too long" && ok "a file slower than the time cap is refused" || fail "the slow file: $(grep -F pco-505 "$evidence/engine.log")"
 refused pco-506 "isn't a picture" && ok "a web page named as a picture is refused by its first bytes" || fail "the fake picture: $(grep -F pco-506 "$evidence/engine.log")"
-[ "$("$cli" media list < /dev/null 2>> "$log" | jq_ '[m["id"] for m in v["media"]]')" = "['pco-501']" ] \
-  && ok "only the welcome picture is in the library" || fail "the library: $("$cli" media list < /dev/null 2>&1 | head -c 300)"
+refused pco-509 "isn't on Planning Center's file hosts (ec2.amazonaws.com)" \
+  && ok "an Amazon host that isn't S3 is refused" || fail "the EC2 host: $(grep -F pco-509 "$evidence/engine.log")"
+[ "$("$cli" media list < /dev/null 2>> "$log" | jq_ 'sorted(m["id"] for m in v["media"])')" = "['pco-501', 'pco-508']" ] \
+  && ok "only the welcome and regional pictures are in the library" || fail "the library: $("$cli" media list < /dev/null 2>&1 | head -c 300)"
 ! grep -qF "$signature" "$evidence/engine.log" && ok "the signed address's secret isn't in the engine log" || fail "the engine logged the signed address"
 
 stop_pid "$engine_pid"

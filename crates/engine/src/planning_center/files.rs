@@ -20,13 +20,9 @@ use super::{CALL_LIMIT, HOST, List, One, PlanningCenter, Refusal, numeric};
 const FILE_HOSTS_ENV: &str = "LIVEPRESENTER_PLANNING_CENTER_FILE_HOSTS";
 /// Lets a verify loop cap a file at `bytes,seconds`; read only with a stand-in.
 const FILE_LIMITS_ENV: &str = "LIVEPRESENTER_PLANNING_CENTER_FILE_LIMITS";
-/// Planning Center's file hosts, each with its subdomains: its own, and the storage its signed
-/// file links point at.
-const FILE_HOSTS: [&str; 3] = [
-    "planningcenteronline.com",
-    "planningcenterusercontent.com",
-    "s3.amazonaws.com",
-];
+/// Planning Center's own file hosts, each with its subdomains. The S3 storage its signed file
+/// links point at is matched by `s3_host`.
+const FILE_HOSTS: [&str; 2] = ["planningcenteronline.com", "planningcenterusercontent.com"];
 const FILE_MAX_BYTES: u64 = 2 << 30;
 const FILE_WITHIN: Duration = Duration::from_mins(10);
 const REDIRECTS_MAX: usize = 3;
@@ -154,17 +150,20 @@ impl PlanningCenter {
             .unwrap_or((FILE_MAX_BYTES, FILE_WITHIN))
     }
 
-    /// The hosts a file may come from: Planning Center's, or with a stand-in, its own and the
-    /// loop's.
+    /// The hosts a file may come from: Planning Center's and S3's, and with a stand-in, its own
+    /// and the loop's too.
     fn allowed_host(&self, host: &str) -> bool {
-        if self.stand_in() {
-            return host == "127.0.0.1"
+        if self.stand_in()
+            && (host == "127.0.0.1"
                 || std::env::var(FILE_HOSTS_ENV)
-                    .is_ok_and(|hosts| hosts.split(',').any(|named| named == host));
+                    .is_ok_and(|hosts| hosts.split(',').any(|named| named == host)))
+        {
+            return true;
         }
-        FILE_HOSTS
-            .iter()
-            .any(|own| host == *own || host.strip_suffix(own).is_some_and(|sub| sub.ends_with('.')))
+        s3_host(host)
+            || FILE_HOSTS.iter().any(|own| {
+                host == *own || host.strip_suffix(own).is_some_and(|sub| sub.ends_with('.'))
+            })
     }
 
     fn fetch(
@@ -302,6 +301,38 @@ fn sniffed(head: &[u8]) -> bool {
         || head.get(4..8) == Some(b"ftyp")
 }
 
+/// Whether a host is an S3 endpoint, with or without a bucket in front: `s3`, `s3.<region>`,
+/// `s3-<region>` or `s3.dualstack.<region>` under amazonaws.com, and no other Amazon host.
+fn s3_host(host: &str) -> bool {
+    let Some(rest) = host.strip_suffix(".amazonaws.com") else {
+        return false;
+    };
+    let mut labels = rest.rsplit('.');
+    let last = labels.next().unwrap_or_default();
+    let bucket: Vec<&str> = if last == "s3" || last.strip_prefix("s3-").is_some_and(region) {
+        labels.collect()
+    } else if !region(last) {
+        return false;
+    } else {
+        match (labels.next(), labels.clone().next()) {
+            (Some("s3"), _) => labels.collect(),
+            (Some("dualstack"), Some("s3")) => labels.skip(1).collect(),
+            _ => return false,
+        }
+    };
+    bucket.iter().all(|label| !label.is_empty())
+}
+
+/// Whether a label is an AWS region's name, such as us-east-1 or us-gov-west-1.
+fn region(label: &str) -> bool {
+    label.contains('-')
+        && label.starts_with(|c: char| c.is_ascii_lowercase())
+        && label.ends_with(|c: char| c.is_ascii_digit())
+        && label
+            .chars()
+            .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-')
+}
+
 fn file_agent(left: Duration, stand_in: bool, blocked: Arc<AtomicBool>) -> ureq::Agent {
     let config = ureq::Agent::config_builder()
         .tls_config(
@@ -328,7 +359,8 @@ fn file_agent(left: Duration, stand_in: bool, blocked: Arc<AtomicBool>) -> ureq:
 }
 
 /// Resolves a host and keeps only its public addresses, so the connection goes only to an address
-/// that was checked; loopback too with a stand-in.
+/// that was checked. With a stand-in, loopback is kept too, and every host name resolves to it,
+/// so a loop serves Planning Center's and S3's host names itself.
 #[derive(Debug)]
 struct PublicOnly {
     stand_in: bool,
@@ -342,6 +374,15 @@ impl Resolver for PublicOnly {
         config: &ureq::config::Config,
         timeout: NextTimeout,
     ) -> Result<ResolvedSocketAddrs, ureq::Error> {
+        let named = uri
+            .host()
+            .is_some_and(|host| host.parse::<IpAddr>().is_err() && !host.starts_with('['));
+        if self.stand_in && named {
+            let port = uri.port_u16().unwrap_or(80);
+            let mut kept = self.empty();
+            kept.push(std::net::SocketAddr::from(([127, 0, 0, 1], port)));
+            return Ok(kept);
+        }
         let found = DefaultResolver::default().resolve(uri, config, timeout)?;
         let mut kept = self.empty();
         for address in found.iter().filter(|a| public(a.ip(), self.stand_in)) {
