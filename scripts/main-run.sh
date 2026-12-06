@@ -1,8 +1,14 @@
 #!/bin/bash
 set -euo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/main-run.sh: checks origin/main on this Mac in a throwaway worktree with scripts/pre-pr.sh --all (every lint, the whole build, cargo deny and audit, gitleaks over all history, every loop); run it after each merge, and nightly"
-[ "$#" -eq 0 ] || { echo "$usage" >&2; exit 2; }
+usage="usage: scripts/main-run.sh [--nightly]: checks origin/main on this Mac in a throwaway worktree with scripts/pre-pr.sh --all (every lint, the whole build, cargo deny and audit, gitleaks over all history, every loop); run it after each merge; --nightly also runs the loops in scripts/verify/nightly/, too slow for each merge, on a release build"
+nightly=false
+case "${1-}" in
+  "") ;;
+  --nightly) nightly=true ;;
+  *) echo "$usage" >&2; exit 2 ;;
+esac
+[ "$#" -le 1 ] || { echo "$usage" >&2; exit 2; }
 root="$(git rev-parse --path-format=absolute --git-common-dir)/.."
 root="$(cd "$root" && pwd)"
 
@@ -40,7 +46,17 @@ git -C "$root" worktree add -q --detach "$tree" "$sha"
 ln -s "$slot" "$tree/target"
 
 record() { printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$sha" "$1" >> "$results/history.log"; }
-run() { (cd "$tree" && scripts/pre-pr.sh --all) > "$results/$short/run-$1.log" 2>&1; }
+# The nightly loops time a service as a laptop runs it, so they take an optimised build that keeps the debug
+# assertions the app's drive needs, and run under the background policy that stands in for a laptop's cores.
+nightly_loops() {
+  local loop
+  (cd "$tree" && CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo build --locked --release -p livepresenter-engine -p livepresenter-cli -p livepresenter-app) || return 1
+  for loop in "$tree"/scripts/verify/nightly/*.sh; do
+    echo "main-run: nightly loop ${loop##*/}" >&2
+    (cd "$tree" && taskpolicy -c background "$loop" --bin target/release) || return 1
+  done
+}
+run() { (cd "$tree" && scripts/pre-pr.sh --all && { ! "$nightly" || nightly_loops; }) > "$results/$short/run-$1.log" 2>&1; }
 
 if run 1; then
   record green
