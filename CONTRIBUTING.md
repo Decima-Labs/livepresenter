@@ -107,6 +107,8 @@ scripts/main-run.sh
 
 It checks `origin/main` in a throwaway worktree with `pre-pr.sh --all`: every lint, the whole build, `cargo deny`, `cargo audit`, gitleaks over all history and every loop. It keeps logs in `evidence/main-run/<commit>/` and appends one line to `evidence/main-run/history.log`. A red run is retried once so a flake reverts nothing. If it's still red, the script prints the `git revert` for the merge that broke `main`: revert it at once through a PR, then re-land the change with its fix.
 
+Nightly, run it as `scripts/main-run.sh --nightly`. That also runs the loops in `scripts/verify/nightly/`, which are too slow to run after each merge and which `pre-pr.sh` never picks. They run on a release build that keeps debug assertions, under `taskpolicy -c background` to stand in for a laptop. `app-service-soak.sh` runs a 2-hour service and fails on the budgets in `service_soak_summary.py`. Run one alone with `--minutes N` against a build like that.
+
 ## Dependencies
 
 Only crates.io sources are allowed. Licences must be permissive or MPL-2.0; GPL and LGPL fail `cargo deny`. A new advisory that can't be fixed yet goes in `.cargo/audit.toml` with the reason and the condition for removing it.

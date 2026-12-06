@@ -22,6 +22,8 @@ from collections.abc import Callable
 from dataclasses import dataclass
 
 VERIFY = "scripts/verify/"
+# Loops too slow for each change, which only `main-run.sh --nightly` runs; pre-pr never picks them.
+NIGHTLY = "scripts/verify/nightly/"
 HELPERS = {"app_drive.sh", "setup_step.sh"}
 # The planter names helpers as data to plant, not as files it reads.
 PLANTER = "repo-rules.sh"
@@ -32,7 +34,7 @@ SHARED = re.compile(r"^scripts/pre-pr\.sh$|^scripts/check/loops\.py$|^scripts/ve
 # Docs and lint settings, which no loop drives; the lint and build steps still run in full.
 UNTESTED = re.compile(r"^(README|CONTRIBUTING|SECURITY|CODE_OF_CONDUCT)\.md$|^docs/|^schema/"
                       r"|^(\.gitignore|clippy\.toml|rustfmt\.toml|deny\.toml|\.cargo/audit\.toml)$"
-                      r"|^scripts/(apply-repo-settings|main-run|setup)\.sh$")
+                      r"|^scripts/(apply-repo-settings|main-run|setup)\.sh$|^scripts/verify/nightly/")
 GONE = "scripts/verify/map.tsv"
 HEADER = re.compile(r"^# (Paths|Owns):(.*)$")
 LINKS = {"120000", "160000"}
@@ -259,7 +261,7 @@ def check(files: list[str], read: Callable[[str], str]) -> list[str]:
                             "a regex for it to each loop that drives it, or to SHARED or UNTESTED in "
                             "scripts/check/loops.py")
             continue
-        if got == set() and path.startswith(("crates/", VERIFY)):
+        if got == set() and path.startswith(("crates/", VERIFY)) and not path.startswith(NIGHTLY):
             problems.append(f"{path}: it is code, so name it in the `# Paths:` of the loops that drive it")
         crate = re.match(r"crates/[^/]+/", path)
         if got is EVERY or not crate or not path.endswith(".rs"):
