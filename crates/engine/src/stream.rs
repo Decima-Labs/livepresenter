@@ -57,8 +57,9 @@ pub struct Streamer {
     tap: Recorder,
     kept: Store<Kept>,
     key: Item,
-    /// Every Keychain call for the key is made holding this, so forgetting can't race reading it,
-    /// and the status reads what it holds rather than the Keychain.
+    /// Every Keychain call for the key, and starting and ending a stream, is made holding this, so
+    /// forgetting can't race reading the key or a stream starting with it, and the status reads what
+    /// it holds rather than the Keychain.
     destination: Mutex<Option<Destination>>,
     going: Mutex<Option<(Arc<Health>, u32)>>,
 }
@@ -193,11 +194,11 @@ impl Streamer {
     /// # Errors
     /// The key couldn't be taken out of the Keychain, or stream.json couldn't be written.
     pub fn forget(&self) -> Result<StreamStatus, Refusal> {
-        self.end();
         let mut destination = self
             .destination
             .lock()
             .unwrap_or_else(PoisonError::into_inner);
+        self.end();
         *destination = None;
         self.key
             .forget()
@@ -249,13 +250,13 @@ impl Streamer {
                     .spawn(move || crate::rtmp::publish(&target, flv, &publishing))?;
                 Ok(child)
             });
-        drop(destination);
         match begun {
             Ok(()) => {}
             Err(crate::record::Refusal::Recording) => return Err(Refusal::Streaming),
             Err(refusal) => return Err(Refusal::Failed(refusal.to_string())),
         }
         *self.going.lock().unwrap_or_else(PoisonError::into_inner) = Some((health, kbps));
+        drop(destination);
         tracing::info!(url = %crate::rtmp::redacted(&url), ?feed, kbps, "streaming");
         Ok(self.status())
     }
