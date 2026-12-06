@@ -90,6 +90,7 @@
           <select class="input" id="bibleWith"><option value="">None</option></select>
           <div class="seg-ctl" role="group" aria-label="Where the second translation goes" id="bibleLayout" hidden><button type="button" data-layout="side_by_side" aria-pressed="true">Side by side</button><button type="button" data-layout="stacked" aria-pressed="false">Stacked</button></div>
         </div>
+        <div class="banner opnote" id="opNote" role="note" hidden><b>Note</b><span id="opNoteText"></span></div>
         <div class="vslides" id="cueSlides"></div>
         <div class="player" id="player" hidden>
           <div class="transport">
@@ -256,6 +257,7 @@
       <div><h3>Group</h3><div class="groups" id="edGroups"></div></div>
       <div><h3>Transition</h3><select class="input sm" id="edMove" aria-label="How the screens go to this slide"></select><p class="small">How the screens go to this slide, in place of the playlist item's or the screen's own.</p></div>
       <label class="small" id="edSvcBox" hidden><input type="checkbox" id="edSvc"> Theme and background in <b id="edSvcName"></b> only</label>
+      <div class="edlabel"><h3><label for="edOpNote">Operator notes</label></h3><textarea class="input" id="edOpNote" rows="3" maxlength="2000" spellcheck="true" placeholder="Such as Slower this week, or Pastor prays after the second chorus"></textarea><span class="small">Shown above this song's slides in Run each time it's picked, never on a screen.</span></div>
       <div><h3>Theme</h3><div class="themes" id="edThemes"></div><p class="small">Changing the theme changes every slide in this song.</p></div>
       <div><h3>Background</h3><div class="groups" id="edBgs"></div><input type="file" id="edBgFile" hidden><p class="small">A picture or video behind every slide in this song. One from a file goes into Media too.</p></div>
       <div id="edKeyBox" hidden><h3>Chords</h3><div class="groups"><button class="gbtn" type="button" id="edKeyDown" aria-label="Chords down a semitone">&minus;</button><span class="small" id="edKey" role="status"></span><button class="gbtn" type="button" id="edKeyUp" aria-label="Chords up a semitone">+</button></div><p class="small">Moves every chord on the stage screen up or down, keeping them as written.</p></div>

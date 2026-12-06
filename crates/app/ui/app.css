@@ -592,6 +592,8 @@ svg[hidden] { display: none; }
 .tog[aria-pressed=true] .lamp { background: var(--warn); }
 
 
+.banner.opnote { align-items: baseline; background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
+.banner.opnote span { white-space: pre-line; word-break: break-word; }
 .banner.file { background: var(--raised); border-color: var(--line); }
 .banner.toolong { background: var(--warn-soft); border-color: color-mix(in srgb, var(--warn) 45%, var(--line)); }
 .banner.toolong .warn-badge { margin: 0; flex: none; }
