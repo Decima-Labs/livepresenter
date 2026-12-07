@@ -8,9 +8,11 @@
 # is missing, refuses the shim once it is changed after signing and, when the engine is team-signed as a release is,
 # once it is re-signed ad hoc, and `livepresenter install` links the CLI onto a PATH, refusing a folder others can
 # change by its mode or its access list, a copy in a folder anyone can change, another program (linking neither name),
-# or the read-only image. A cached LGPL FFmpeg is refused when its binaries aren't the ones built here, when a
-# same-user forged built.sha256 matches planted scripts, or when its source isn't the pinned tarball.
-# `release.sh` runs it with `--dmg` on what it ships
+# or the read-only image. The app's Install Command-Line Tool asks for an administrator when the first install can't
+# write; a dry-run of that path proves the "you can't write to" trigger, then the elevated retry still refuses a
+# world-writable folder, one with an open access list, and a symlink into either, while linking into a private folder.
+# A cached LGPL FFmpeg is refused when its binaries aren't the ones built here, when a same-user forged built.sha256
+# matches planted scripts, or when its source isn't the pinned tarball. `release.sh` runs it with `--dmg` on what it ships
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/src/(ffmpeg|decklink)\.rs$
 # Paths: ^crates/cli/
@@ -24,7 +26,7 @@
 # Paths: ^scripts/(decklink-shim\.sh|(engine|ffmpeg)\.entitlements)$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/bundle.sh [--bin <dir> | --dmg <LivePresenter.dmg>]: on a scratch home, mounts a LivePresenter disk image and copies the app out of it as a user does, then opens the app headless and proves it starts the engine beside it with no window, that the API, CLI and MCP answer, that the engine outlives the app and runs the bundled LGPL FFmpeg, that the licences, source offer, fonts, Bibles and DeckLink shim are inside, that DeckLink says Desktop Video is missing, that install links the CLI and refuses unsafe folders and read-only volumes, and that a same-user forged FFmpeg cache checksum is refused. --bin (target/debug by default) builds the image from that build with scripts/assemble-app.sh, signed ad hoc as release.sh signs; --dmg checks a shipped image and also needs Gatekeeper to accept it and its app as notarized"
+usage="usage: scripts/verify/bundle.sh [--bin <dir> | --dmg <LivePresenter.dmg>]: on a scratch home, mounts a LivePresenter disk image and copies the app out of it as a user does, then opens the app headless and proves it starts the engine beside it with no window, that the API, CLI and MCP answer, that the engine outlives the app and runs the bundled LGPL FFmpeg, that the licences, source offer, fonts, Bibles and DeckLink shim are inside, that DeckLink says Desktop Video is missing, that install links the CLI and refuses unsafe folders and read-only volumes, and that the administrator install path's elevated retry refuses world-writable, ACL-open and symlink destinations while linking into a private folder, and that a same-user forged FFmpeg cache checksum is refused. --bin (target/debug by default) builds the image from that build with scripts/assemble-app.sh, signed ad hoc as release.sh signs; --dmg checks a shipped image and also needs Gatekeeper to accept it and its app as notarized"
 bin="target/debug"
 dmg=""
 while [ "$#" -gt 0 ]; do
@@ -282,6 +284,58 @@ setup cp "$macos/livepresenter" "$macos/lp" "$loose/"
 setup chmod 777 "$loose"
 "$loose/livepresenter" install --dir "$scratch/bin-loose" > /dev/null 2> "$evidence/install-loose.err"
 [ $? -ne 0 ] && grep -q "can be changed by other people" "$evidence/install-loose.err" && [ -z "$(ls -A "$scratch/bin-loose")" ] && ok "install refuses to link to a copy in a folder anyone can change" || fail "install from a folder anyone can change: $(cat "$evidence/install-loose.err")"
+
+# The app's Install Command-Line Tool runs `livepresenter install` into /usr/local/bin and, when that says
+# "you can't write to", re-runs the same install with administrator privileges (as_administrator). Dry-run that
+# path: prove the trigger, then the elevated retry (plain `install --dir`) still refuses unsafe destinations and
+# still links into a private folder — the hardening elevated install relies on, without a password dialog.
+setup mkdir -p "$scratch/admin-denied"
+setup chmod 555 "$scratch/admin-denied"
+"$cli" install --dir "$scratch/admin-denied" > /dev/null 2> "$evidence/admin-trigger.err"
+[ $? -ne 0 ] && grep -q "you can't write to" "$evidence/admin-trigger.err" && [ -z "$(ls -A "$scratch/admin-denied")" ] \
+  && ok "install into an unwritable folder says you can't write to it, which is when the app asks for an administrator" \
+  || fail "install into an unwritable folder: $(cat "$evidence/admin-trigger.err")"
+setup mkdir -p "$scratch/admin-world" && setup chmod 777 "$scratch/admin-world"
+"$cli" install --dir "$scratch/admin-world" > /dev/null 2> "$evidence/admin-world.err"
+[ $? -ne 0 ] && grep -q "can be changed by other people" "$evidence/admin-world.err" && [ -z "$(ls -A "$scratch/admin-world")" ] \
+  && ok "the administrator install path's retry refuses a world-writable folder" \
+  || fail "admin retry into a world-writable folder: $(cat "$evidence/admin-world.err")"
+setup mkdir -p "$scratch/admin-acl"
+setup chmod +a "everyone allow add_file,delete_child" "$scratch/admin-acl"
+"$cli" install --dir "$scratch/admin-acl" > /dev/null 2> "$evidence/admin-acl.err"
+[ $? -ne 0 ] && grep -q "can be changed by other people" "$evidence/admin-acl.err" && [ -z "$(ls -A "$scratch/admin-acl")" ] \
+  && ok "the administrator install path's retry refuses a folder whose access list lets anyone add to it" \
+  || fail "admin retry into an ACL-open folder: $(cat "$evidence/admin-acl.err")"
+setup mkdir -p "$scratch/admin-open-real" "$scratch/admin-link-parent"
+setup chmod 777 "$scratch/admin-open-real"
+setup ln -s "$scratch/admin-open-real" "$scratch/admin-link-parent/bin"
+"$cli" install --dir "$scratch/admin-link-parent/bin" > /dev/null 2> "$evidence/admin-symlink-world.err"
+[ $? -ne 0 ] && grep -q "can be changed by other people" "$evidence/admin-symlink-world.err" \
+  && [ -z "$(ls -A "$scratch/admin-open-real")" ] && [ -L "$scratch/admin-link-parent/bin" ] \
+  && ok "the administrator install path's retry refuses a symlink into a world-writable folder" \
+  || fail "admin retry through a symlink to a world-writable folder: $(cat "$evidence/admin-symlink-world.err")"
+setup mkdir -p "$scratch/admin-acl-real" "$scratch/admin-acl-link-parent"
+setup chmod +a "everyone allow add_file,delete_child" "$scratch/admin-acl-real"
+setup ln -s "$scratch/admin-acl-real" "$scratch/admin-acl-link-parent/bin"
+"$cli" install --dir "$scratch/admin-acl-link-parent/bin" > /dev/null 2> "$evidence/admin-symlink-acl.err"
+[ $? -ne 0 ] && grep -q "can be changed by other people" "$evidence/admin-symlink-acl.err" \
+  && [ -z "$(ls -A "$scratch/admin-acl-real")" ] && [ -L "$scratch/admin-acl-link-parent/bin" ] \
+  && ok "the administrator install path's retry refuses a symlink into a folder with an open access list" \
+  || fail "admin retry through a symlink to an ACL-open folder: $(cat "$evidence/admin-symlink-acl.err")"
+setup mkdir -p "$scratch/admin-taken"
+setup ln -s /usr/bin/true "$scratch/admin-taken/lp"
+"$cli" install --dir "$scratch/admin-taken" > /dev/null 2> "$evidence/admin-symlink-taken.err"
+[ $? -ne 0 ] && grep -q "another program" "$evidence/admin-symlink-taken.err" \
+  && [ -L "$scratch/admin-taken/lp" ] && [ "$(readlink "$scratch/admin-taken/lp")" = /usr/bin/true ] \
+  && [ ! -e "$scratch/admin-taken/livepresenter" ] \
+  && ok "the administrator install path's retry refuses a foreign symlink occupying lp and links neither name" \
+  || fail "admin retry over a foreign symlink: $(ls -lA "$scratch/admin-taken" | tr '\n' ' ') $(cat "$evidence/admin-symlink-taken.err")"
+setup mkdir -p "$scratch/admin-ok"
+"$cli" install --dir "$scratch/admin-ok" > "$evidence/admin-ok.json" 2> "$evidence/admin-ok.err"
+[ "$(readlink "$scratch/admin-ok/livepresenter")" = "$macos/livepresenter" ] \
+  && [ "$(readlink "$scratch/admin-ok/lp")" = "$macos/lp" ] \
+  && ok "the administrator install path's retry links into a private folder" \
+  || fail "admin retry into a private folder: $(cat "$evidence/admin-ok.json" "$evidence/admin-ok.err")"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh")
 planted_home="$scratch/planted-home"
