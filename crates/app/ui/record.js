@@ -51,7 +51,16 @@ function renderRecord() {
     $("#recFormat").value = going.format;
   }
   put($("#recTime"), recordClock(going ? going.seconds : 0));
-  put($("#recSize"), going ? `${recordBytes(going.bytes)} so far` : "");
+  put(
+    $("#recSize"),
+    going
+      ? [
+          `${recordBytes(going.bytes)} so far`,
+          going.encoder,
+          `${going.frames_held} held`,
+        ].join(" · ")
+      : "",
+  );
   const last = $("#recLast");
   last.hidden = !(rec.last_file || rec.problem);
   put(last, rec.problem ? `Stopped on its own: ${rec.problem}` : rec.last_file ? `Last recording: ${rec.last_file}` : "");

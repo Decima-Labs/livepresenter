@@ -200,7 +200,7 @@ impl Recorder {
         }
         let format = start.format.unwrap_or_default();
         let feed = start.feed.unwrap_or_default();
-        let encoder = record_encoder(format, tools.h264_encoder());
+        let encoder = record_encoder(format, tools.h264_encoder(), tools.hevc_encoder());
         let folder = &self.inner.folder;
         std::fs::create_dir_all(folder).map_err(|error| {
             Refusal::Failed(format!("{} couldn't be made: {error}", folder.display()))
