@@ -648,13 +648,42 @@ def loops_remove_their_temp_files(files: list[pathlib.Path], problems: list[str]
                                 "run leaves it behind; make it inside the loop's $scratch, or rm it in the loop's cleanup")
 
 
+HOOKS_SET = re.compile(r"git config(?: --local)? core\.hooksPath (\S+)")
+HOOKS_RELATIVE = ".githooks"
+
+
+def relative_hooks_path(files: list[pathlib.Path], problems: list[str]) -> None:
+    """core.hooksPath is shared across worktrees; only the relative .githooks value is safe."""
+    setup = ROOT / "scripts/setup.sh"
+    if setup not in files:
+        return
+    setup_text = setup.read_text()
+    sets = list(HOOKS_SET.finditer(setup_text))
+    if not sets:
+        problems.append("scripts/setup.sh: set core.hooksPath to the relative path .githooks so each worktree "
+                        "resolves its own hooks; an absolute path in the shared config breaks the others")
+    for found in sets:
+        value = found.group(1).strip("'\"")
+        number = setup_text.count("\n", 0, found.start()) + 1
+        if value != HOOKS_RELATIVE:
+            problems.append(f"scripts/setup.sh:{number}: core.hooksPath must be the relative path .githooks, not "
+                            f"{value}; an absolute or expanded path in the shared config breaks other worktrees")
+    # setup must put an absolute rewrite back before it refuses missing tools, or a half-run leaves the poison.
+    hooks_at = next((setup_text.count("\n", 0, found.start()) + 1 for found in sets if found.group(1).strip("'\"") == HOOKS_RELATIVE), 0)
+    tools_at = next((i for i, line in enumerate(setup_text.splitlines(), 1) if "cargo-deny" in line), 0)
+    if hooks_at and tools_at and hooks_at > tools_at:
+        problems.append(f"scripts/setup.sh:{hooks_at}: set the relative .githooks path before checking for tools, so an "
+                        "absolute worktree rewrite is repaired even when a tool is missing")
+
+
 def main() -> int:
     files = tracked()
     problems: list[str] = []
     for check in (unsafe_code, no_agent_files, one_way_to_merge, no_tests, no_workflows, clean_repo, executables, headless_loops, loops_hide_cameras, loops_name_their_build,
                   no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, loops_stop_on_setup, loops_wait_for_conditions, loops_stop_with_stop_pid, loops_remove_their_temp_files,
                   loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs,
-                  page_clipboard_only, counts_agree, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens):
+                  page_clipboard_only, counts_agree, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens,
+                  relative_hooks_path):
         check(files, problems)
     for problem in problems:
         print(f"repo-rules: {problem}", file=sys.stderr)

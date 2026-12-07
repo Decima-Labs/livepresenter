@@ -11,7 +11,7 @@ brew install rustup gitleaks cargo-deny cargo-audit sccache
 scripts/setup.sh        # turns on the commit and push hooks
 ```
 
-`rust-toolchain.toml` pins the compiler, so rustup installs the right one on the first build. Export `RUSTC_WRAPPER=sccache` to share compiled crates across worktrees.
+`scripts/setup.sh` sets `core.hooksPath` to the relative path `.githooks`, so each worktree resolves its own hooks. An absolute path in the shared git config (left by a worktree rewrite) breaks the others and pre-pr; run setup again to put the relative path back. `rust-toolchain.toml` pins the compiler, so rustup installs the right one on the first build. Export `RUSTC_WRAPPER=sccache` to share compiled crates across worktrees.
 
 ## Make a change
 
@@ -31,6 +31,7 @@ scripts/setup.sh        # turns on the commit and push hooks
 - An XML tree built anywhere but `livepresenter_api::xml::parse` in `crates/api/src/xml.rs`, which refuses DTDs and every external entity, and XML streamed through `quick_xml` anywhere but `crates/engine/src/bibles/xml.rs`, which refuses any DOCTYPE.
 - Anything in `.github/workflows/`. The repo has no CI jobs and no runners: every check runs on a Mac, in `scripts/pre-pr.sh`.
 - Scripts and hooks that aren't executable.
+- `scripts/setup.sh` setting `core.hooksPath` to anything but the relative path `.githooks`, or setting it only after the tools check. The path is shared across worktrees; an absolute rewrite breaks the others, so setup puts `.githooks` back first.
 - Scratch and generated output: logs, `.orig` and `.rej` files, `.env` files, editor backups, `evidence/`, `target/`.
 - Markdown outside `docs/` other than the README, CONTRIBUTING, SECURITY and CODE_OF_CONDUCT files. Plans and notes stay out of the repo; decisions go in the commit message.
 - A build, release or crate file that names the DeckLink or NDI fakes in `crates/decklink-sys/shim`. They are built only by the loops in `scripts/verify`, so a release can't ship one.

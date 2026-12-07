@@ -1,2 +1,8 @@
 [extend]
 useDefault = true
+
+# The Tauri updater minisign public key is not a secret; gitleaks' generic-api-key
+# rule matches its base64. Allow only that value, not the rest of the file.
+[allowlist]
+description = "Tauri updater minisign public key"
+regexes = ['''dW50cnVzdGVkIGNvbW1lbnQ6IExpdmVQcmVzZW50ZXIgdXBkYXRlcw''']
