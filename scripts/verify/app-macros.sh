@@ -1,17 +1,21 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home with a timer and two stored macros, and the operator app headless
 # against it, through `app_drive.sh`. It checks that the Macros sheet lists Freeze and All screens pinned above the
-# stored macros with their steps, named as the step picker names them, and ids; that Run on a stored macro runs its steps in the engine and closes the sheet; that
-# the pinned Freeze freezes and unfreezes the screens and shows it on; that a refused macro leaves the sheet open and
-# says why; and that a volunteer can make a macro in the sheet (Clear all then Freeze), run it, and delete it, with
-# no CLI; and that saving an edited macro keeps a step's theme, which the sheet doesn't show.
+# stored macros with their steps, named as the step picker names them, and ids; that the step picker offers Set loop
+# (hard / soft / stop) and Run macro; that Run on a stored macro runs its steps in the engine and closes the sheet;
+# that the pinned Freeze freezes and unfreezes the screens and shows it on; that a refused macro leaves the sheet open
+# and says why; that a volunteer can make a macro in the sheet (Clear all then Freeze), run it, and delete it, with no
+# CLI; that saving an edited macro keeps a step's theme, which the sheet doesn't show; that a volunteer can make a
+# Set loop macro (soft then stop) from the picker and run it; that editing a macro omits itself from the Run macro
+# picks so it can't nest itself; and that Save of a macro with a Run macro step is refused by the engine's existing
+# guard ("a macro can't run a macro"), leaving the sheet open saying why.
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/app/
 loop=app-macros
-usage="usage: scripts/verify/app-macros.sh [--bin <dir>]: starts the engine on a scratch home with stored macros and the operator app headless against it, then drives the Macros sheet: it lists Freeze and All screens pinned above the stored macros with their steps, Run runs a stored macro in the engine, a pinned Run flips its switch, a refused macro leaves the sheet open saying why, and Save macro / Delete make and remove a macro with no CLI"
-snap='const rows=[...document.querySelectorAll("#macroList > div")];const err=$("#macroErr");const neu=$("#macNewErr");return {tag,link:$("#link").dataset.state||"",onair:($("#onair")||{textContent:""}).textContent,btn:!!$("#macrosBtn"),open:!!($("#sheetMacros")||{}).open,ids:rows.map(r=>r.dataset.macro).join(","),tags:$$("#macroList .idtag").map(t=>t.textContent).join(","),rows:rows.map(r=>r.textContent).join(" | "),err:err&&!err.hidden?err.textContent:"",name:($("#macNewName")||{value:""}).value,steps:$$("#macSteps > div").map(r=>(r.querySelector(".k")||{textContent:""}).textContent),saveDisabled:!!($("#macSave")||{}).disabled,empty:($("#macroEmpty")&&!$("#macroEmpty").hidden)?(($("#macroEmptyHead")||{textContent:""}).textContent+"|"+(($("#macroEmptyWhy")||{textContent:""}).textContent)): "",newErr:neu&&!neu.hidden?neu.textContent:""}'
+usage="usage: scripts/verify/app-macros.sh [--bin <dir>]: starts the engine on a scratch home with stored macros and the operator app headless against it, then drives the Macros sheet: it lists Freeze and All screens pinned above the stored macros with their steps, the step picker offers Set loop and Run macro, Run runs a stored macro in the engine, a pinned Run flips its switch, a refused macro leaves the sheet open saying why, Save macro / Delete make and remove a macro with no CLI, Set loop soft then stop runs from the picker, and a Run macro step is refused by the engine's nested-macro guard"
+snap='const rows=[...document.querySelectorAll("#macroList > div")];const err=$("#macroErr");const neu=$("#macNewErr");const pick=$$("#macSteps select")[0];return {tag,link:$("#link").dataset.state||"",onair:($("#onair")||{textContent:""}).textContent,btn:!!$("#macrosBtn"),open:!!($("#sheetMacros")||{}).open,ids:rows.map(r=>r.dataset.macro).join(","),tags:$$("#macroList .idtag").map(t=>t.textContent).join(","),rows:rows.map(r=>r.textContent).join(" | "),err:err&&!err.hidden?err.textContent:"",name:($("#macNewName")||{value:""}).value,steps:$$("#macSteps > div").map(r=>(r.querySelector(".k")||{textContent:""}).textContent),kinds:[...($("#macStepKind")||{options:[]}).options].map(o=>o.value).join(","),picks:[...(pick||{options:[]}).options].map(o=>o.value).join(","),saveDisabled:!!($("#macSave")||{}).disabled,empty:($("#macroEmpty")&&!$("#macroEmpty").hidden)?(($("#macroEmptyHead")||{textContent:""}).textContent+"|"+(($("#macroEmptyWhy")||{textContent:""}).textContent)): "",newErr:neu&&!neu.hidden?neu.textContent:""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
@@ -28,6 +32,9 @@ run() { printf 'd.$("#macroList > [data-macro=\\"%s\\"] [data-act=\\"run\\"]").c
 ask listed "$open_sheet"
 [ "$(ui listed ids)" = "freeze,all-screens,broken,speaking" ] && [[ "$(ui listed rows)" == *"Freeze · pinned"* ]] && [[ "$(ui listed rows)" == *"show words The Good Shepherd, start timer speaking"* ]] && [ "$(ui listed tags)" = "broken,speaking" ] \
   && ok "the Macros sheet lists Freeze and All screens pinned above the stored macros, each with their steps, and each stored macro's id for Companion" || fail "the Macros sheet: $(cat "$evidence/listed.json")"
+kinds="$(ui listed kinds)"
+[[ "$kinds" == *set_loop* && "$kinds" == *run_macro* ]] \
+  && ok "the step picker offers Set loop and Run macro" || fail "the step picker kinds: $kinds"
 
 ask ran "$(run speaking)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
 [ "$(status '[s["live"].get("text"), [t["timer"] for t in s.get("timers", [])]]')" = '["The Good Shepherd", ["speaking"]]' ] \
@@ -80,6 +87,66 @@ import json, sys
 [made] = [m for m in json.load(open(sys.argv[1]))["macros"] if m["id"] == "welcome"]
 assert made["name"] == "Welcome all", made
 assert made["commands"][0].get("theme") == "lyrics", made
+PY
+
+# Homemade left the screens frozen; thaw so later Runs can close on LIVE.
+ask thaw-for-loop "$(run freeze)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
+[ "$(status 's.get("screens")')" = null ] && ok "screens follow again before the Set loop checks" \
+  || fail "thaw before Set loop: engine $(status 's.get("screens")'), app $(cat "$evidence/thaw-for-loop.json")"
+
+# Set loop: hard (Loop), soft, then stop — stored as on / on+soft / off.
+ask looped 'd.$("#macrosBtn").click();await d.until(s=>s.open);d.type("#macNewName","Loop soft stop");d.$("#macStepKind").value="set_loop";d.$("#macStepAdd").click();await d.until(s=>s.steps.length===1&&s.picks.includes("on")&&s.picks.includes("soft")&&s.picks.includes("off"));const modes=d.$$("#macSteps select");modes[0].value="on";modes[0].dispatchEvent(new Event("change"));d.$("#macStepKind").value="set_loop";d.$("#macStepAdd").click();await d.until(s=>s.steps.length===2);d.$$("#macSteps select")[1].value="soft";d.$$("#macSteps select")[1].dispatchEvent(new Event("change"));d.$("#macStepKind").value="set_loop";d.$("#macStepAdd").click();await d.until(s=>s.steps.length===3);d.$$("#macSteps select")[2].value="off";d.$$("#macSteps select")[2].dispatchEvent(new Event("change"));await d.until(s=>!s.saveDisabled&&s.steps.join("|")==="1. Set loop|2. Set loop|3. Set loop");d.$("#macSave").click();await d.until(s=>s.ids.split(",").includes("loop-soft-stop")&&s.name==="")'
+"$cli" macro list > "$evidence/after-loop.json" 2>> "$log"
+python3 -I - "$evidence/after-loop.json" <<'PY' && ok "Save macro stores Set loop as hard, soft, then stop from the picker" || fail "engine macros after loop: $(cat "$evidence/after-loop.json"), app $(cat "$evidence/looped.json")"
+import json, sys
+[made] = [m for m in json.load(open(sys.argv[1]))["macros"] if m["id"] == "loop-soft-stop"]
+assert made["name"] == "Loop soft stop", made
+assert made["commands"] == [
+    {"area": "live", "type": "set_loop", "on": True},
+    {"area": "live", "type": "set_loop", "on": True, "soft": True},
+    {"area": "live", "type": "set_loop", "on": False},
+], made
+PY
+[[ "$(ui looped rows)" == *"loop, soft loop, stop looping"* ]] \
+  && ok "the sheet lists Loop soft stop in the picker's words" \
+  || fail "Loop soft stop row words: $(ui looped rows)"
+
+ask ran-loop "$(run loop-soft-stop)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
+[ -z "$(ui ran-loop error)" ] && [ "$(ui ran-loop open)" = False ] \
+  && ok "Run on Loop soft stop runs its set_loop steps and closes the sheet" \
+  || fail "running Loop soft stop: app $(cat "$evidence/ran-loop.json")"
+
+# Soft alone: stored with soft:true so a live video would report soft_loop.
+ask soft-only 'd.$("#macrosBtn").click();await d.until(s=>s.open);d.type("#macNewName","Soft loop");d.$("#macStepKind").value="set_loop";d.$("#macStepAdd").click();await d.until(s=>s.steps.length===1);d.$$("#macSteps select")[0].value="soft";d.$$("#macSteps select")[0].dispatchEvent(new Event("change"));await d.until(s=>!s.saveDisabled);d.$("#macSave").click();await d.until(s=>s.ids.split(",").includes("soft-loop")&&s.name==="")'
+"$cli" macro list > "$evidence/after-soft.json" 2>> "$log"
+python3 -I - "$evidence/after-soft.json" <<'PY' && ok "Save macro stores Soft loop as set_loop on with soft" || fail "engine macros after soft: $(cat "$evidence/after-soft.json"), app $(cat "$evidence/soft-only.json")"
+import json, sys
+[made] = [m for m in json.load(open(sys.argv[1]))["macros"] if m["id"] == "soft-loop"]
+assert made["commands"] == [{"area": "live", "type": "set_loop", "on": True, "soft": True}], made
+PY
+ask ran-soft "$(run soft-loop)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
+[ -z "$(ui ran-soft error)" ] \
+  && ok "Run on Soft loop runs set_loop soft from the sheet" \
+  || fail "running Soft loop: app $(cat "$evidence/ran-soft.json")"
+
+# Editing a macro omits itself from Run macro picks (can't nest the same macro in the sheet).
+ask self-pick 'd.$("#macrosBtn").click();await d.until(s=>s.open&&s.ids.split(",").includes("speaking"));d.$("#macroList > [data-macro=\"speaking\"] [data-act=\"edit\"]").click();await d.until(s=>s.name==="Speaking"&&s.steps.length===2);d.$("#macStepKind").value="run_macro";d.$("#macStepAdd").click();await d.until(s=>s.steps.length===3&&s.steps[2]==="3. Run macro"&&s.picks.includes("broken")&&!s.picks.split(",").includes("speaking"))'
+picks="$(ui self-pick picks)"
+[[ "$picks" == *broken* && "$picks" == *welcome* && "$picks" != *speaking* ]] \
+  && ok "editing Speaking omits itself from the Run macro picks" \
+  || fail "Run macro picks while editing Speaking: $picks ($(cat "$evidence/self-pick.json"))"
+ask cancel-edit 'd.$("#macCancel").click();await d.until(s=>s.name===""&&s.steps.length===0)'
+
+# The engine refuses any nested run_macro in a stored macro; Save shows that guard.
+ask nested 'd.type("#macNewName","Calls speaking");d.$("#macStepKind").value="run_macro";d.$("#macStepAdd").click();await d.until(s=>s.steps.length===1&&s.picks.includes("speaking"));const pick=d.$$("#macSteps select")[0];pick.value="speaking";pick.dispatchEvent(new Event("change"));await d.until(s=>!s.saveDisabled);d.$("#macSave").click();await d.until(s=>s.newErr.includes("can'\''t run a macro")&&s.open&&s.name==="Calls speaking")'
+[[ "$(ui nested newErr)" == *"can't run a macro"* ]] && [ "$(ui nested open)" = True ] \
+  && ok "Save of a Run macro step is refused by the engine's nested-macro guard: $(ui nested newErr)" \
+  || fail "nested run_macro Save: $(cat "$evidence/nested.json")"
+"$cli" macro list > "$evidence/after-nested.json" 2>> "$log"
+python3 -I - "$evidence/after-nested.json" <<'PY' && ok "the engine stored no macro that runs a macro" || fail "engine macros after nested refusal: $(cat "$evidence/after-nested.json")"
+import json, sys
+ids = [m["id"] for m in json.load(open(sys.argv[1]))["macros"]]
+assert "calls-speaking" not in ids, ids
 PY
 
 finish
