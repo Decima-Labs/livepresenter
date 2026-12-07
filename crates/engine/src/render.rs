@@ -115,6 +115,8 @@ pub struct Renderer {
     instance: wgpu::Instance,
     adapter: wgpu::Adapter,
     window: Option<WindowTarget>,
+    /// The stream screen's window, while it's on a lobby or back-wall display.
+    stream_window: Option<WindowTarget>,
     /// Each stage screen's window, while it's on one of the Mac's displays.
     stages: PerStage<Option<WindowTarget>>,
     font_system: FontSystem,
@@ -220,6 +222,8 @@ struct PageDrawing {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum OnWindow {
     Audience,
+    /// The stream screen, when it fills a lobby or back-wall display.
+    Stream,
     Stage(StageScreen),
 }
 
@@ -274,6 +278,14 @@ fn live_words(
     }
 }
 
+fn overlay_text() -> Result<TextStyle> {
+    Ok(livepresenter_api::theme::starter_pack()
+        .into_iter()
+        .find(|theme| theme.id.as_str() == OVERLAY_THEME)
+        .ok_or_else(|| anyhow!("the starter pack has no {OVERLAY_THEME} theme"))?
+        .text)
+}
+
 impl Renderer {
     /// Draws into `window` when given; without one it renders only offscreen, for `frame`.
     pub async fn new(window: Option<Arc<Window>>) -> Result<Self> {
@@ -301,7 +313,6 @@ impl Renderer {
             .await
             .context("opening the GPU device")?;
         let (format, window) = target(surface, &adapter, &device)?;
-
         let mut font_system = bundled_fonts();
         let cache = Cache::new(&device);
         let viewport = Viewport::new(&device, &cache);
@@ -316,11 +327,7 @@ impl Renderer {
             TextRenderer::new(&mut atlas, &device, wgpu::MultisampleState::default(), None);
         let lower_text = Buffer::new(&mut font_system, Metrics::new(16.0, 20.0));
         let keyed = TextBox::new(&mut font_system);
-        let lower_third = livepresenter_api::theme::starter_pack()
-            .into_iter()
-            .find(|theme| theme.id.as_str() == OVERLAY_THEME)
-            .ok_or_else(|| anyhow!("the starter pack has no {OVERLAY_THEME} theme"))?
-            .text;
+        let lower_third = overlay_text()?;
         let pages = PageDrawing::new(&device, format);
         let naming =
             TextRenderer::new(&mut atlas, &device, wgpu::MultisampleState::default(), None);
@@ -345,6 +352,7 @@ impl Renderer {
             instance,
             adapter,
             window,
+            stream_window: None,
             stages: PerStage::default(),
             font_system,
             swash_cache: SwashCache::new(),
@@ -790,8 +798,31 @@ impl Renderer {
     fn target_of(&mut self, on: OnWindow) -> Option<&mut WindowTarget> {
         match on {
             OnWindow::Audience => self.window.as_mut(),
+            OnWindow::Stream => self.stream_window.as_mut(),
             OnWindow::Stage(screen) => self.stages.of_mut(screen).as_mut(),
         }
+    }
+
+    /// Draws the stream screen into `window` from now on, or into nothing with None.
+    ///
+    /// # Errors
+    /// The window's surface couldn't be made, or can't take the audience screen's colours.
+    pub fn attach_stream(&mut self, window: Option<Arc<Window>>) -> Result<()> {
+        let Some(window) = window else {
+            self.stream_window = None;
+            return Ok(());
+        };
+        let size = window.inner_size();
+        let surface = self
+            .instance
+            .create_surface(window)
+            .context("creating the stream window's surface")?;
+        let (format, stream) = target(Some((surface, size)), &self.adapter, &self.device)?;
+        if format != self.format {
+            bail!("the stream window can't show {:?}", self.format);
+        }
+        self.stream_window = stream;
+        Ok(())
     }
 
     /// Draws stage screen `screen` into `window` from now on, or into nothing with None.
@@ -840,13 +871,16 @@ impl Renderer {
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
         let (width, height) = (target.config.width, target.config.height);
+        // The stream window shows the stream look as drawn for NDI and recording, with no
+        // output fit of its own.
         let output = match on {
-            OnWindow::Audience => OutputName::Audience,
-            OnWindow::Stage(_) => OutputName::Stage,
+            OnWindow::Audience => Some(OutputName::Audience),
+            OnWindow::Stream => None,
+            OnWindow::Stage(_) => Some(OutputName::Stage),
         };
         match pattern {
             Some(pattern) => self.draw_pattern(&view, pattern, width, height),
-            None => self.draw_fitted(&view, (width, height), what, Some(output), name)?,
+            None => self.draw_fitted(&view, (width, height), what, output, name)?,
         }
         self.queue.present(frame);
         Ok(())

@@ -98,6 +98,32 @@ mod timer_routes;
 const RENDER_TIMEOUT: Duration = Duration::from_secs(5);
 /// A sender that stalls is cut off, so it can't hold the import queue.
 pub(super) const UPLOAD_WITHIN: Duration = Duration::from_secs(600);
+
+/// The live turn, shared so a camera start can let it go once under way without ending the
+/// command that holds it — a macro's steps, or a cue that fires one.
+pub(super) type Turn = Arc<Mutex<Option<OwnedMutexGuard<()>>>>;
+
+/// A turn held alone for one command.
+pub(super) fn holding(turn: OwnedMutexGuard<()>) -> Turn {
+    Arc::new(Mutex::new(Some(turn)))
+}
+
+/// No turn: the caller already holds it elsewhere, or the command doesn't need one.
+pub(super) fn no_turn() -> Turn {
+    Arc::new(Mutex::new(None))
+}
+
+/// Takes the turn again after a camera start let it go, so the next macro step still runs alone.
+async fn reclaim(shared: &Shared, turn: &Turn) {
+    let empty = turn
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .is_none();
+    if empty {
+        let guard = Arc::clone(&shared.live).lock_owned().await;
+        *turn.lock().unwrap_or_else(PoisonError::into_inner) = Some(guard);
+    }
+}
 pub(super) const UPLOADS_AT_ONCE: usize = 12;
 
 /// How many files are read at once: half the Mac's cores, so the show it is running keeps the
@@ -1611,7 +1637,7 @@ async fn run(
         Command::Live(LiveCmd::RunMacro(on)) => {
             macro_routes::run(shared, &caller, &on.r#macro, turn).await
         }
-        command @ Command::Live(_) => perform(&shared, command, Some(turn)).await,
+        command @ Command::Live(_) => perform(&shared, command, holding(turn)).await,
     }
 }
 
@@ -1940,8 +1966,9 @@ fn remember_cleared(shared: &Shared, live: &Live) {
         .unwrap_or_else(PoisonError::into_inner) = was;
 }
 
-/// Carries out one command with the turn held: passed in, or held by the caller for a macro's steps.
-async fn perform(shared: &Shared, command: Command, turn: Option<OwnedMutexGuard<()>>) -> Response {
+/// Carries out one command with the turn held: alone, or shared across a macro's steps so a
+/// camera start can let it go once under way.
+async fn perform(shared: &Shared, command: Command, turn: Turn) -> Response {
     if let Some(response) = following(shared) {
         return response;
     }
@@ -2043,11 +2070,7 @@ fn framed(
     }
 }
 
-async fn perform_now(
-    shared: &Shared,
-    command: Command,
-    turn: Option<OwnedMutexGuard<()>>,
-) -> Response {
+async fn perform_now(shared: &Shared, command: Command, turn: Turn) -> Response {
     let shared = shared.clone();
     let shown = match command {
         Command::Live(LiveCmd::ShowText(show)) => show_text(&shared, show),
@@ -2131,7 +2154,8 @@ async fn perform_now(
             if let Some(media) = backdrop.filter(|_| !carried) {
                 play_backdrop(&shared, media).await;
             }
-            if let Some(now) = cue_macros::fire(&shared, due).await {
+            // A slide's macros share this turn so a camera they show can let it go while starting.
+            if let Some(now) = cue_macros::fire(&shared, due, Arc::clone(&turn)).await {
                 state = now;
             }
             if autoplay {

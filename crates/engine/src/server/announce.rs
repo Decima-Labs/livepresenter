@@ -10,7 +10,7 @@ use livepresenter_api::command::{Command, LiveCmd, ShowCue};
 use livepresenter_api::library::{Cue, PlaylistPlace, Slide};
 
 use super::{
-    Shared, Step, UserEvent, ask, cue_slides, end_on, first_on, item_at, perform, placed,
+    Shared, Step, UserEvent, ask, cue_slides, end_on, first_on, holding, item_at, perform, placed,
     shown_after, switched_off,
 };
 
@@ -79,7 +79,7 @@ async fn step(shared: &Shared, was: &Live) {
     else {
         return;
     };
-    let response = perform(shared, Command::Live(LiveCmd::ShowCue(show)), Some(turn)).await;
+    let response = perform(shared, Command::Live(LiveCmd::ShowCue(show)), holding(turn)).await;
     if !response.status().is_success() {
         tracing::warn!(status = %response.status(), "the announcement loop's next slide didn't go up");
     }

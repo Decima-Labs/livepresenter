@@ -14,7 +14,7 @@ use livepresenter_api::timers::TimerKind;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Mutex, Notify};
 
-use super::{Shared, UserEvent, ask, follow_routes, perform_now};
+use super::{Shared, UserEvent, ask, follow_routes, no_turn, perform_now};
 
 /// How often the screens are read, for what changes without a live command, such as a timer
 /// reaching zero; a live command's change is kept before it answers.
@@ -160,7 +160,7 @@ pub(super) async fn put_back(shared: &Shared) {
         .into_iter()
         .chain(frozen.then_some(LiveCmd::Freeze(Freeze {})));
     for command in more {
-        let response = perform_now(shared, Command::Live(command), None).await;
+        let response = perform_now(shared, Command::Live(command), no_turn()).await;
         if !response.status().is_success() && missing.is_none() {
             missing = Some(format!("{}", response.status()));
         }

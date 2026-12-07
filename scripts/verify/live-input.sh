@@ -4,7 +4,8 @@
 # black at the sides; showing another input switches to it and ends the first one's FFmpeg; words shown over an input
 # end it; an input that isn't connected is refused with `input_not_connected` and the screens left as they were; one
 # that is listed but won't start is reported with `input_failed` and taken off the screens; words go out at once while a
-# camera that never sends is starting, and end its start, as stopping the engine does; a camera whose feed dies leaves the screens; a name that
+# camera that never sends is starting, and end its start, as stopping the engine does; a macro that shows a camera also
+# lets the turn go while that camera starts, so words go out at once over it; a camera whose feed dies leaves the screens; a name that
 # carries another camera's id, or an id with a bracket, lists the right id; an id with a control character is refused.
 # NDI sources a fake NDI runtime (`crates/decklink-sys/shim/fake_ndi.c`) finds are listed as `ndi:` and their name,
 # hostile and overlong names left out and a camera claiming an `ndi:` id skipped; an NDI cue shows the source live and
@@ -19,7 +20,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/live-input.sh [--bin <dir>]: lists two stand-in cameras on the built engine with a scratch home and proves from the audience frame, live status and FFmpeg's processes that an input cue shows one live, that another replaces it, that words end it, and that an input not connected, one that won't start and a malformed id are refused, and shows, ends and refuses NDI sources from a fake NDI runtime"
+usage="usage: scripts/verify/live-input.sh [--bin <dir>]: lists two stand-in cameras on the built engine with a scratch home and proves from the audience frame, live status and FFmpeg's processes that an input cue shows one live, that another replaces it, that words end it, and that an input not connected, one that won't start and a malformed id are refused, that a macro showing a stuck camera lets words out at once, and shows, ends and refuses NDI sources from a fake NDI runtime"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -162,6 +163,22 @@ status stuck
 perl -e "exit($took < 2 ? 0 : 1)" && perl -e "exit($gave_up < 3 ? 0 : 1)" && grep -qF "(input_failed)" "$evidence/cue-stuck.err" \
   && [ -z "$(feeding 4)" ] && grep -qF "Over the stuck camera" "$evidence/status-stuck.json" \
   && ok "words go out at once while a camera is starting, and its start gives up" || fail "stuck camera: words took ${took}s, the cue ended after ${gave_up}s, $(head -c 300 "$evidence/cue-stuck.err"), feed $(feeding 4), status $(head -c 300 "$evidence/status-stuck.json")"
+
+# A macro that shows a camera must let the turn go while that camera starts, as a plain cue does.
+printf '%s' '[{"area":"live","type":"show_cue","cue":{"kind":"input","input":"STUCK-4"}}]' \
+  | setup_to /dev/null "$cli" macro add cam "Camera"
+"$cli" live show "Before the camera macro" > /dev/null 2>> "$log"
+"$cli" macro run cam > "$evidence/macro-cam.json" 2> "$evidence/macro-cam.err" &
+macro_pid=$!
+wait_for "the macro's stuck camera's FFmpeg" '[ -n "$(feeding 4)" ]' 'feeding 4'
+started="$(perl -MTime::HiRes=time -e 'print time')"
+"$cli" live show "Over the camera macro" > /dev/null 2>> "$log"
+took="$(perl -MTime::HiRes=time -e "printf '%.1f', time - $started")"
+wait "$macro_pid"
+status macro-cam
+perl -e "exit($took < 2 ? 0 : 1)" && grep -qF "Over the camera macro" "$evidence/status-macro-cam.json" \
+  && [ -z "$(feeding 4)" ] \
+  && ok "words go out at once while a macro's camera is starting" || fail "camera macro: words took ${took}s, feed $(feeding 4), status $(head -c 300 "$evidence/status-macro-cam.json"), macro $(head -c 300 "$evidence/macro-cam.err")"
 
 show dying 0x1100000a1234
 wait_for "the camera's FFmpeg" '[ -n "$(feeding 0)" ]' 'feeding 0'

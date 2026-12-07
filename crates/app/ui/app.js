@@ -5713,6 +5713,7 @@ function renderPlayer() {
   // Loop or stop belongs to the video, as ProPresenter keeps it per media cue, so a picked video
   // that isn't live shows its own setting rather than the one on screen.
   const looping = live ? !!app.video?.looping : !!named("media", app.pick.cue?.media)?.loops;
+  const soft = live ? !!app.video?.soft_loop : !!named("media", app.pick.cue?.media)?.soft_loop;
   const from = app.pick.from;
   const next = !!from && !!named("playlists", from.playlist)?.items[from.at]?.then_next;
   const end = looping ? "1" : next ? "next" : "0";
@@ -5720,6 +5721,8 @@ function renderPlayer() {
     button.setAttribute("aria-pressed", String(button.dataset.loop === end));
     button.disabled = !up || app.sending || app.setting || (button.dataset.loop === "next" && !from);
   });
+  $("#softLoop").setAttribute("aria-pressed", String(soft));
+  $("#softLoop").disabled = !up || !looping || app.sending || app.setting;
   $("#vidState").textContent = !live ? "Not on screen. Play puts it on every screen."
     : playing ? "Playing on the audience screens" : "Paused on the audience screens";
 }
@@ -5886,7 +5889,7 @@ async function sendMediaSet(change) {
   const id = app.pick.cue?.media;
   const item = named("media", id);
   if (!item || app.setting) return;
-  const settings = { scaling: item.scaling ?? "fit", start_ms: item.start_ms ?? null, end_ms: item.end_ms ?? null, loops: !!item.loops, ...change };
+  const settings = { scaling: item.scaling ?? "fit", start_ms: item.start_ms ?? null, end_ms: item.end_ms ?? null, loops: !!item.loops, soft: !!item.soft_loop, ...change };
   if (Number.isNaN(settings.start_ms) || Number.isNaN(settings.end_ms)) {
     $("#setErr").textContent = "Type a time such as 0:05 or 1:30.5";
     $("#setErr").hidden = false;
@@ -6919,7 +6922,7 @@ async function displayChoose(screen, placement) {
 // Where a screen goes: a chosen display that is unplugged stays listed, and the screen goes nowhere until it's back,
 // so it never lands on the operator's own display.
 // Each screen as a sentence names it.
-const SCREEN_NAMES = { audience: "audience", stage: "stage", stage_two: "second stage" };
+const SCREEN_NAMES = { audience: "audience", stream: "stream", stage: "stage", stage_two: "second stage" };
 
 function displayPicker(screen, up) {
   const displays = app.displays;
@@ -8340,7 +8343,7 @@ function renderSetup() {
   stageTwoPick.addEventListener("change", () => send({ area: "live", type: "set_stage_layout", screen: "stage_two", ...(stageTwoPick.value ? { layout: stageTwoPick.value } : {}) }));
   $("#screenCards").replaceChildren(
     card("audience", "Audience", "The screens in the room", el("div", { className: "places" }, displayPicker("audience", up), layers("audience"), languages("audience"))),
-    card("stream", "Words overlay", "The stream's words, over a clear background for keying", el("div", { className: "places" }, streamPick, layers("stream"))),
+    card("stream", "Stream", "What the stream, a lobby TV or a back-wall display show; the words alone also go out keyed", el("div", { className: "places" }, displayPicker("stream", up), streamPick, layers("stream"))),
     card("stage", "Stage", "What the people on stage see", el("div", { className: "places" }, displayPicker("stage", up), stage, languages("stage"))),
     card("stage_two", "Stage 2", "A second stage screen with its own layout, such as a confidence monitor at the back", el("div", { className: "places" }, displayPicker("stage_two", up), stageTwoPick)),
   );
@@ -8860,12 +8863,20 @@ $$("#player [data-loop]").forEach((button) => button.addEventListener("click", a
   if (button.disabled) return;
   const next = button.dataset.loop === "next";
   const on = button.dataset.loop === "1";
+  const soft = on && $("#softLoop").getAttribute("aria-pressed") === "true";
   const from = app.pick.from;
   const live = videoLive();
   if (from && next !== !!named("playlists", from.playlist)?.items[from.at]?.then_next) setItemEnd(next);
-  await sendMediaSet({ loops: on });
-  if (live) send({ area: "live", type: "set_loop", on });
+  await sendMediaSet({ loops: on, soft });
+  if (live) send({ area: "live", type: "set_loop", on, soft });
 }));
+$("#softLoop").addEventListener("click", async () => {
+  if ($("#softLoop").disabled) return;
+  const soft = $("#softLoop").getAttribute("aria-pressed") !== "true";
+  const live = videoLive();
+  await sendMediaSet({ loops: true, soft });
+  if (live) send({ area: "live", type: "set_loop", on: true, soft });
+});
 // Every key the app binds. The key handlers and the Keyboard shortcuts sheet both read this, so
 // the sheet can't drift from what the keys do. An `anywhere` key, or the keys `anywhere` lists, work while typing in a box; a
 // `field` key works only in that box. The `live` keys of an entry are the ones a volunteer reaches
