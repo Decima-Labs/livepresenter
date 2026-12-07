@@ -1,16 +1,17 @@
 //! The sound input and channel the lead vocal arrives on ([`crate::singer`]): listing the Mac's
-//! inputs with the chosen one's level, and choosing one.
+//! inputs with the chosen one's level, choosing one, and whether Follow advances the live song
+//! from its words.
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Extension, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
 use axum::{Json, Router};
-use livepresenter_api::singer::SingerChoice;
+use livepresenter_api::singer::{SingerChoice, SingerFollowSet};
 use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::{Access, Shared, guarded, object_body, problem, unarmed_agent};
-use crate::singer::{self, KeptSinger, Listed};
+use crate::singer::{self, Kept, KeptSinger, Listed};
 use crate::tokens::Caller;
 
 pub(super) fn routes() -> Router<Shared> {
@@ -23,6 +24,11 @@ pub(super) fn routes() -> Router<Shared> {
         .route(
             routes::SINGER_HEARD,
             guarded(Access::Scope(Scope::LiveView), get(heard)),
+        )
+        .route(
+            routes::SINGER_FOLLOW,
+            guarded(Access::Scope(Scope::LiveView), get(follow_status))
+                .merge(guarded(Access::Scope(Scope::LiveControl), put(follow_set))),
         )
 }
 
@@ -38,6 +44,34 @@ pub(super) fn listen(shared: &Shared, speech_dir: std::path::PathBuf, gpu: bool)
 
 async fn heard(State(shared): State<Shared>) -> Response {
     Json(singer::heard(&shared.singer.get(), &shared.ear)).into_response()
+}
+
+async fn follow_status(State(shared): State<Shared>) -> Response {
+    Json(singer::follow(&shared.singer.get())).into_response()
+}
+
+async fn follow_set(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
+) -> Response {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LiveControl) {
+        return refusal;
+    }
+    let SingerFollowSet { follow } = match object_body(body) {
+        Ok(request) => request,
+        Err(response) => return *response,
+    };
+    let now = shared.singer.get();
+    let kept = match shared.singer.set(Kept {
+        chosen: now.chosen,
+        follow,
+    }) {
+        Ok(kept) => kept,
+        Err(error) => return problem(ProblemCode::SettingsStoreFailed, &format!("{error:#}")),
+    };
+    tracing::info!(by = caller.id, follow = kept.follow, "singer follow set");
+    Json(singer::follow(&kept)).into_response()
 }
 
 async fn inputs(shared: &Shared, fresh: bool) -> Result<Vec<Listed>, Response> {
@@ -119,7 +153,11 @@ async fn choose(
             })
         }
     };
-    let kept = match shared.singer.set(singer::Kept { chosen }) {
+    let now = shared.singer.get();
+    let kept = match shared.singer.set(Kept {
+        chosen,
+        follow: now.follow,
+    }) {
         Ok(kept) => kept,
         Err(error) => return problem(ProblemCode::SettingsStoreFailed, &format!("{error:#}")),
     };

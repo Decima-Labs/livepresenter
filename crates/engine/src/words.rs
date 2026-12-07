@@ -43,6 +43,29 @@ impl Wanted {
     }
 }
 
+/// The folded words of `text`, for comparing heard words to a slide without rebuilding the library.
+pub fn folded(text: &str) -> Vec<String> {
+    split(text).map(|word| fold(word).collect()).collect()
+}
+
+/// How many of `slide`'s words are covered by `heard`: a heard word matches when it starts with the
+/// slide word or the slide word starts with it, so a short whisper fragment still counts. Words
+/// shorter than three letters must match exactly, so "a" doesn't cover "amazing".
+pub fn covered(heard: &[String], slide: &[String]) -> usize {
+    slide
+        .iter()
+        .filter(|want| {
+            heard.iter().any(|word| {
+                if want.chars().count() < 3 || word.chars().count() < 3 {
+                    word == *want
+                } else {
+                    word.starts_with(want.as_str()) || want.starts_with(word.as_str())
+                }
+            })
+        })
+        .count()
+}
+
 /// Splits words at anything but a letter, digit, accent or apostrophe, so "Lord's" stays one word
 /// and so does an "Ezechîas" whose accent is a mark of its own.
 fn split(words: &str) -> impl Iterator<Item = &str> {

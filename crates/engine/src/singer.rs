@@ -10,7 +10,9 @@ use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
-use livepresenter_api::singer::{ChosenSinger, SingerHeard, SingerInput, SingerStatus};
+use livepresenter_api::singer::{
+    ChosenSinger, SingerFollow, SingerHeard, SingerInput, SingerStatus,
+};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
@@ -35,11 +37,15 @@ const CHECK_EVERY: Duration = Duration::from_millis(200);
 /// FFmpeg and macOS each time.
 const LISTED_FOR: Duration = Duration::from_secs(2);
 
-/// The input the lead vocal arrives on, none while the engine listens to nothing.
+/// The input the lead vocal arrives on, none while the engine listens to nothing, and whether
+/// Follow advances the live song from its words.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Kept {
     pub chosen: Option<KeptSinger>,
+    /// Advances the live song's slides as the lead vocal's words move on.
+    #[serde(default)]
+    pub follow: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,6 +141,7 @@ pub fn status(kept: &Kept, inputs: &[Listed], ear: &Ear) -> SingerStatus {
         problem,
         speech,
         words,
+        follow: kept.follow,
     }
 }
 
@@ -148,6 +155,14 @@ pub fn heard(kept: &Kept, ear: &Ear) -> SingerHeard {
         problem,
         speech,
         words,
+        follow: kept.follow,
+    }
+}
+
+/// Whether Follow is on.
+pub fn follow(kept: &Kept) -> SingerFollow {
+    SingerFollow {
+        follow: kept.follow,
     }
 }
 

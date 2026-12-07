@@ -6697,7 +6697,8 @@ function speechText(speech) {
   }
 }
 
-// What the lead vocal is singing, as the speech model hears it, and how sure it is.
+// What the lead vocal is singing, as the speech model hears it, and how sure it is; Follow
+// advances the live song when those words move on.
 function renderHeard() {
   const heard = app.link === "up" ? app.heard : null;
   $("#heard").hidden = !heard?.listening;
@@ -6708,6 +6709,27 @@ function renderHeard() {
   put($("#heardWords"), said);
   $("#heardWords").classList.toggle("quiet", !words);
   put($("#heardSure"), words ? `${words.sure}%` : "");
+  const follow = !!heard.follow;
+  const tog = $("#singerFollowTog");
+  tog.setAttribute("aria-pressed", String(follow));
+  tog.disabled = !!app.singerFollowBusy;
+  tog.title = follow
+    ? "Following the lead vocal: slides advance as the words move on"
+    : "Follow the lead vocal: advance slides as the words move on";
+}
+
+async function singerFollowToggle() {
+  if (!app.heard?.listening || app.singerFollowBusy) return;
+  app.singerFollowBusy = true;
+  renderHeard();
+  try {
+    const set = await invoke("singer_follow_set", { set: { follow: !app.heard.follow } });
+    if (app.heard) app.heard.follow = set.follow;
+  } catch (fault) {
+    toast(faultText(fault));
+  }
+  app.singerFollowBusy = false;
+  renderHeard();
 }
 
 // A new input starts on its channel 1; a new channel keeps the input.
@@ -9139,6 +9161,7 @@ $("#soundPair").addEventListener("change", soundChoose);
 $("#videoSoundPair").addEventListener("change", soundChoose);
 $("#singerInput").addEventListener("change", singerChoose);
 $("#singerChannel").addEventListener("change", singerChoose);
+$("#singerFollowTog").addEventListener("click", singerFollowToggle);
 setInterval(() => { if (app.link === "up" && app.mode === "setup" && app.pane === "sound" && !app.singerBusy) loadSinger(); }, 250);
 setInterval(() => { if (app.link === "up" && app.mode === "run") loadHeard(); else renderHeard(); }, 500);
 setInterval(() => { if (app.mode === "setup" && app.pane === "decklink") loadDecklink(false); }, 2000);

@@ -245,11 +245,12 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .np .prog { grid-column: 1 / -1; height: 4px; border-radius: var(--r-pill); background: var(--line-2); overflow: hidden; }
 .np .prog i { display: block; width: 0; height: 100%; background: var(--live); transition: width 1s linear; }
 .np.is-held .prog i { background: var(--text-3); }
-.heard { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: var(--s-4); padding: var(--s-4) var(--s-5); border: 1px solid var(--line); border-radius: var(--r); background: var(--raised); }
+.heard { display: grid; grid-template-columns: auto minmax(0, 1fr) auto auto; align-items: center; gap: var(--s-4); padding: var(--s-4) var(--s-5); border: 1px solid var(--line); border-radius: var(--r); background: var(--raised); }
 .heard .k { font-size: var(--t-xs); font-weight: var(--w-semi); color: var(--text-3); text-transform: uppercase; letter-spacing: .04em; }
 .heard .n { min-width: 0; font-size: var(--t-sm); font-weight: var(--w-medium); color: var(--text); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; }
 .heard .n.quiet { font-weight: var(--w-regular); color: var(--text-3); }
 .heard .sure { font: var(--w-medium) var(--t-sm)/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--text-2); }
+.heard .tog { justify-self: end; }
 .livecol .btn { height: 40px; }
 .nav { display: grid; grid-template-columns: 1fr 1.4fr; gap: var(--s-3); }
 .btn.sm { height: var(--h-sm); padding: 0 var(--s-6); font-size: var(--t-md); }

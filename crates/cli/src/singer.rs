@@ -1,7 +1,7 @@
 use anyhow::Result;
 use clap::Subcommand;
 use livepresenter_api::client::Client;
-use livepresenter_api::singer::SingerChoice;
+use livepresenter_api::singer::{SingerChoice, SingerFollowSet};
 
 #[derive(Debug, Subcommand)]
 pub enum SingerAction {
@@ -23,6 +23,16 @@ pub enum SingerAction {
         #[arg(long, requires = "device")]
         channel: Option<u16>,
     },
+    /// Whether the engine advances the live song as the lead vocal sings; turn it on or off, or
+    /// show whether it is on
+    Follow {
+        /// Advance slides to match the lead vocal's words
+        #[arg(long, conflicts_with = "off")]
+        on: bool,
+        /// Stop advancing from the lead vocal
+        #[arg(long)]
+        off: bool,
+    },
 }
 
 pub fn run(action: SingerAction, client: &Client) -> Result<String> {
@@ -32,5 +42,12 @@ pub fn run(action: SingerAction, client: &Client) -> Result<String> {
         SingerAction::Choose {
             device, channel, ..
         } => serde_json::to_string(&client.singer_choose(&SingerChoice { device, channel })?)?,
+        SingerAction::Follow { on, off } => {
+            if on || off {
+                serde_json::to_string(&client.singer_follow_set(&SingerFollowSet { follow: on })?)?
+            } else {
+                serde_json::to_string(&client.singer_follow()?)?
+            }
+        }
     })
 }

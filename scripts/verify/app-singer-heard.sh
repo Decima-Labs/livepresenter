@@ -66,7 +66,7 @@ holds() { python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.ex
 heard() { "$cli" singer heard > "$evidence/heard-$1.json" 2>> "$log" && holds "$evidence/heard-$1.json" "$2"; }
 sung="r['words'] is not None and 50 <= r['words']['sure'] <= 99 and len(set(__import__('re').findall('[a-z]+', r['words']['text'].lower())) & {'amazing','grace','sweet','sound','saved','wretch','lost','found','blind','see'}) >= 2"
 
-heard idle "r == {'listening': False, 'peak_db': None, 'problem': None, 'speech': {'state': 'off'}, 'words': None}" && hold 1 && [ "$(fetches)" = 0 ] \
+heard idle "r == {'listening': False, 'peak_db': None, 'problem': None, 'speech': {'state': 'off'}, 'words': None, 'follow': False}" && hold 1 && [ "$(fetches)" = 0 ] \
   && ok "with nothing chosen singer heard reports nothing and the model isn't fetched" || fail "nothing chosen: $(head -c 300 "$evidence/heard-idle.json"), $(fetches) fetches"
 
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }

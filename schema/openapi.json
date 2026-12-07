@@ -7614,10 +7614,40 @@
         },
         "type": "object"
       },
+      "SingerFollow": {
+        "additionalProperties": false,
+        "description": "Whether the engine advances the live song's slides to match the lead vocal's words.",
+        "properties": {
+          "follow": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "follow"
+        ],
+        "type": "object"
+      },
+      "SingerFollowSet": {
+        "additionalProperties": false,
+        "description": "Turn following the singer on or off; kept across restarts.",
+        "properties": {
+          "follow": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "follow"
+        ],
+        "type": "object"
+      },
       "SingerHeard": {
         "additionalProperties": false,
         "description": "What the engine hears from the lead vocal now, without listing the Mac's inputs.",
         "properties": {
+          "follow": {
+            "description": "Whether the engine advances the live song as the lead vocal's words move on.",
+            "type": "boolean"
+          },
           "listening": {
             "description": "False while nothing is chosen to listen to.",
             "type": "boolean"
@@ -7654,7 +7684,8 @@
         },
         "required": [
           "listening",
-          "speech"
+          "speech",
+          "follow"
         ],
         "type": "object"
       },
@@ -7699,6 +7730,10 @@
             ],
             "description": "Null while the engine listens to nothing."
           },
+          "follow": {
+            "description": "Whether the engine advances the live song as the lead vocal's words move on.",
+            "type": "boolean"
+          },
           "inputs": {
             "items": {
               "$ref": "#/components/schemas/SingerInput"
@@ -7739,7 +7774,8 @@
         },
         "required": [
           "inputs",
-          "speech"
+          "speech",
+          "follow"
         ],
         "type": "object"
       },
@@ -16712,6 +16748,74 @@
         "summary": "Choose the sound input and channel the lead vocal arrives on, such as a Dante Virtual Soundcard channel, or null to stop listening; kept across restarts",
         "x-cli": "singer choose",
         "x-scope": "outputs:admin"
+      }
+    },
+    "/v1/singer/follow": {
+      "get": {
+        "operationId": "singer_follow_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SingerFollow"
+                }
+              }
+            },
+            "description": "Whether the engine advances the live song as the lead vocal sings"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Whether the engine advances the live song's slides to match the lead vocal's words",
+        "x-cli": "singer follow",
+        "x-scope": "live:view"
+      },
+      "put": {
+        "operationId": "singer_follow_set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SingerFollowSet"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SingerFollow"
+                }
+              }
+            },
+            "description": "Whether the engine advances the live song as the lead vocal sings"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Turn following the singer on or off; kept across restarts. When on, the engine matches heard words to the live song's upcoming slides and advances as the singer moves on",
+        "x-cli": "singer follow",
+        "x-scope": "live:control"
       }
     },
     "/v1/singer/heard": {

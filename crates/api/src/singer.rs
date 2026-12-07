@@ -1,6 +1,7 @@
 //! Following the singer: the sound input and channel the lead vocal arrives on, such as a Dante
 //! Virtual Soundcard or Dante Via channel, which macOS lists as a sound input. The engine listens to
-//! that one channel on this Mac; nothing it hears leaves the Mac.
+//! that one channel on this Mac; nothing it hears leaves the Mac. With Follow on, it matches those
+//! words to the live song's upcoming slides and advances as the singer moves on.
 
 use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
@@ -58,6 +59,8 @@ pub struct SingerStatus {
     pub speech: SpeechState,
     /// The words last heard, while they're fresh.
     pub words: Option<HeardWords>,
+    /// Whether the engine advances the live song as the lead vocal's words move on.
+    pub follow: bool,
 }
 
 /// The speech model that turns what the singer sings into words, on this Mac.
@@ -99,6 +102,22 @@ pub struct SingerHeard {
     pub problem: Option<String>,
     pub speech: SpeechState,
     pub words: Option<HeardWords>,
+    /// Whether the engine advances the live song as the lead vocal's words move on.
+    pub follow: bool,
+}
+
+/// Whether the engine advances the live song's slides to match the lead vocal's words.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SingerFollow {
+    pub follow: bool,
+}
+
+/// Turn following the singer on or off; kept across restarts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SingerFollowSet {
+    pub follow: bool,
 }
 
 pub(crate) fn add_paths(
@@ -143,6 +162,31 @@ pub(crate) fn add_paths(
                     "200": { "description": "What the engine hears from the lead vocal now", "content": { "application/json": { "schema": generator.subschema_for::<SingerHeard>().to_value() } } },
                     "default": problems,
                 },
+            },
+        }),
+    );
+    let follow = generator.subschema_for::<SingerFollow>().to_value();
+    let follow_ok = json!({
+        "200": { "description": "Whether the engine advances the live song as the lead vocal sings", "content": { "application/json": { "schema": follow } } },
+        "default": problems,
+    });
+    paths.insert(
+        routes::SINGER_FOLLOW.into(),
+        json!({
+            "get": {
+                "operationId": "singer_follow_status",
+                "summary": "Whether the engine advances the live song's slides to match the lead vocal's words",
+                "x-scope": "live:view",
+                "x-cli": "singer follow",
+                "responses": follow_ok.clone(),
+            },
+            "put": {
+                "operationId": "singer_follow_set",
+                "summary": "Turn following the singer on or off; kept across restarts. When on, the engine matches heard words to the live song's upcoming slides and advances as the singer moves on",
+                "x-scope": "live:control",
+                "x-cli": "singer follow",
+                "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<SingerFollowSet>().to_value() } } },
+                "responses": follow_ok,
             },
         }),
     );

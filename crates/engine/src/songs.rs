@@ -212,6 +212,29 @@ impl Songs {
             .map_or(0, |song| shown(&song, arrangement).count())
     }
 
+    /// Each sung slide's plain words and section, from the song already in memory, for following
+    /// the singer without rebuilding theme slides.
+    pub fn sung_words(
+        &self,
+        id: &SongId,
+        arrangement: Option<&Label>,
+    ) -> Option<Vec<(u32, String, SectionId, bool)>> {
+        let song = self.find(id)?;
+        Some(
+            shown(&song, arrangement)
+                .enumerate()
+                .map(|(at, (text, _, _, _, _, _, off, section, _, _))| {
+                    (
+                        u32::try_from(at).unwrap_or(u32::MAX),
+                        text.as_str().to_owned(),
+                        section.clone(),
+                        off,
+                    )
+                })
+                .collect(),
+        )
+    }
+
     pub fn find(&self, id: &SongId) -> Option<Song> {
         self.library.find(id)
     }

@@ -436,6 +436,25 @@ impl Client {
         .read_json()?)
     }
 
+    pub fn singer_follow(&self) -> Result<crate::singer::SingerFollow, ClientError> {
+        self.get_json(routes::SINGER_FOLLOW)
+    }
+
+    pub fn singer_follow_set(
+        &self,
+        set: &crate::singer::SingerFollowSet,
+    ) -> Result<crate::singer::SingerFollow, ClientError> {
+        Ok(accept(
+            self.authorized(
+                self.agent
+                    .put(format!("{}{}", self.base, routes::SINGER_FOLLOW)),
+            )
+            .send_json(set)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
     pub fn midi(&self) -> Result<crate::midi::MidiStatus, ClientError> {
         self.get_json(routes::MIDI)
     }
