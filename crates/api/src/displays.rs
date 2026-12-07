@@ -38,16 +38,19 @@ pub enum DisplayScreen {
     /// A second stage screen, such as a confidence monitor at the back of the room, with its
     /// own stage layout.
     StageTwo,
+    /// The stream screen: the same look sent to NDI and recording, for a lobby or back-wall
+    /// display.
+    Stream,
 }
 
 impl DisplayScreen {
-    pub const ALL: [Self; 3] = [Self::Audience, Self::Stage, Self::StageTwo];
+    pub const ALL: [Self; 4] = [Self::Audience, Self::Stage, Self::StageTwo, Self::Stream];
 
-    /// The stage screen this is, or None for the audience screen.
+    /// The stage screen this is, or None for the audience or stream screen.
     #[must_use]
     pub const fn stage(self) -> Option<crate::stage::StageScreen> {
         match self {
-            Self::Audience => None,
+            Self::Audience | Self::Stream => None,
             Self::Stage => Some(crate::stage::StageScreen::Stage),
             Self::StageTwo => Some(crate::stage::StageScreen::StageTwo),
         }

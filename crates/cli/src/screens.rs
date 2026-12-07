@@ -129,6 +129,8 @@ pub enum DisplayScreenArg {
     Stage,
     /// The second stage screen, such as a confidence monitor at the back
     StageTwo,
+    /// The stream screen, for a lobby or back-wall display
+    Stream,
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -164,6 +166,7 @@ pub fn run(action: ScreensAction, client: &Client) -> Result<String> {
                     DisplayScreenArg::Audience => DisplayScreen::Audience,
                     DisplayScreenArg::Stage => DisplayScreen::Stage,
                     DisplayScreenArg::StageTwo => DisplayScreen::StageTwo,
+                    DisplayScreenArg::Stream => DisplayScreen::Stream,
                 },
                 placement: match display {
                     Some(display) => Placement::Display {

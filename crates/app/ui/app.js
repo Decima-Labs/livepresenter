@@ -6919,7 +6919,7 @@ async function displayChoose(screen, placement) {
 // Where a screen goes: a chosen display that is unplugged stays listed, and the screen goes nowhere until it's back,
 // so it never lands on the operator's own display.
 // Each screen as a sentence names it.
-const SCREEN_NAMES = { audience: "audience", stage: "stage", stage_two: "second stage" };
+const SCREEN_NAMES = { audience: "audience", stream: "stream", stage: "stage", stage_two: "second stage" };
 
 function displayPicker(screen, up) {
   const displays = app.displays;
@@ -8340,7 +8340,7 @@ function renderSetup() {
   stageTwoPick.addEventListener("change", () => send({ area: "live", type: "set_stage_layout", screen: "stage_two", ...(stageTwoPick.value ? { layout: stageTwoPick.value } : {}) }));
   $("#screenCards").replaceChildren(
     card("audience", "Audience", "The screens in the room", el("div", { className: "places" }, displayPicker("audience", up), layers("audience"), languages("audience"))),
-    card("stream", "Words overlay", "The stream's words, over a clear background for keying", el("div", { className: "places" }, streamPick, layers("stream"))),
+    card("stream", "Stream", "What the stream, a lobby TV or a back-wall display show; the words alone also go out keyed", el("div", { className: "places" }, displayPicker("stream", up), streamPick, layers("stream"))),
     card("stage", "Stage", "What the people on stage see", el("div", { className: "places" }, displayPicker("stage", up), stage, languages("stage"))),
     card("stage_two", "Stage 2", "A second stage screen with its own layout, such as a confidence monitor at the back", el("div", { className: "places" }, displayPicker("stage_two", up), stageTwoPick)),
   );

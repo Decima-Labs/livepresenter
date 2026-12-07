@@ -307,6 +307,8 @@ pub struct App {
     listed: Vec<(Display, Option<MonitorHandle>)>,
     /// Where the audience screen was last put.
     placed: Option<Plan>,
+    /// Where the stream screen was last put.
+    stream_placed: Option<Plan>,
     /// Where each stage screen was last put.
     stage_placed: PerStage<Option<Plan>>,
     /// What each stage screen shows, as last sent, for its window.
@@ -327,6 +329,8 @@ struct Held {
 #[derive(Debug)]
 struct Screen {
     window: Option<Arc<Window>>,
+    /// The stream screen's window, made the first time it's put on a display.
+    stream: Option<Arc<Window>>,
     /// Each stage screen's window, made the first time it's put on a display.
     stages: PerStage<Option<Arc<Window>>>,
     renderer: Renderer,
@@ -366,6 +370,7 @@ impl App {
             displays: None,
             listed: Vec::new(),
             placed: None,
+            stream_placed: None,
             stage_placed: PerStage::default(),
             stage_view: PerStage::default(),
             staging: Arc::default(),
@@ -421,6 +426,7 @@ impl App {
         let renderer = pollster::block_on(Renderer::new(window.clone()))?;
         self.screen = Some(Screen {
             window,
+            stream: None,
             stages: PerStage::default(),
             renderer,
             taps: self.taps.clone(),
@@ -451,6 +457,12 @@ impl App {
             }
             self.placed = Some(plan);
         }
+        let plan = kept.stream.plan(&displays);
+        if self.stream_placed.as_ref() != Some(&plan) {
+            tracing::info!(screen = "stream", plan = ?plan, "screen placed");
+            self.put_stream(event_loop, &plan);
+            self.stream_placed = Some(plan);
+        }
         for (stage, placement) in StageScreen::ALL
             .into_iter()
             .zip([&kept.stage, &kept.stage_two])
@@ -467,7 +479,7 @@ impl App {
             Some(Plan::Window) => self.audience_window,
             Some(Plan::Hidden) | None => false,
         };
-        let on = up(&self.placed) || self.stage_placed.iter().any(up);
+        let on = up(&self.placed) || up(&self.stream_placed) || self.stage_placed.iter().any(up);
         self.awake.hold(on);
     }
 
@@ -500,6 +512,36 @@ impl App {
             screen.renderer.set_message(text);
         }
         self.redraw();
+    }
+
+    /// Puts the stream screen's window where `plan` says, making it the first time it's shown.
+    /// An engine that opens no windows only notes the plan.
+    fn put_stream(&mut self, event_loop: &ActiveEventLoop, plan: &Plan) {
+        let Some(screen) = self.screen.as_mut().filter(|_| self.audience_window) else {
+            return;
+        };
+        if screen.stream.is_none() && *plan != Plan::Hidden {
+            let attributes = Window::default_attributes()
+                .with_title(format!("{} · {STREAM}", livepresenter_api::PRODUCT_NAME))
+                .with_inner_size(LogicalSize::new(1280.0, 720.0))
+                .with_visible(false);
+            let opened = event_loop
+                .create_window(attributes)
+                .map_err(anyhow::Error::from)
+                .map(Arc::new)
+                .and_then(|window| {
+                    screen.renderer.attach_stream(Some(Arc::clone(&window)))?;
+                    Ok(window)
+                });
+            match opened {
+                Ok(window) => screen.stream = Some(window),
+                Err(error) => tracing::error!("couldn't open the stream screen: {error:#}"),
+            }
+        }
+        if let Some(window) = &screen.stream {
+            put(window, plan, &self.listed);
+            window.request_redraw();
+        }
     }
 
     /// Puts a stage screen's window where `plan` says, making it the first time it's shown.
@@ -1084,6 +1126,44 @@ impl App {
         }
     }
 
+    /// The stream screen's window: closing it takes the stream screen off the displays.
+    fn stream_event(&mut self, event_loop: &ActiveEventLoop, event: &WindowEvent) {
+        let Some(screen) = &mut self.screen else {
+            return;
+        };
+        match event {
+            WindowEvent::CloseRequested => {
+                let off = DisplayChoice {
+                    screen: DisplayScreen::Stream,
+                    placement: Placement::Off,
+                };
+                if let Err((_, detail)) = self.choose_display(event_loop, Some(off)) {
+                    tracing::warn!("couldn't take the stream screen off: {detail}");
+                }
+            }
+            WindowEvent::Resized(size) => {
+                screen
+                    .renderer
+                    .resize(OnWindow::Stream, size.width, size.height);
+                if let Some(window) = &screen.stream {
+                    window.request_redraw();
+                }
+            }
+            WindowEvent::RedrawRequested => {
+                let named = self.naming.is_some().then_some(STREAM);
+                if let Err(error) = screen.renderer.present(
+                    OnWindow::Stream,
+                    Draw::Feed(self.state.screens.look.stream, Some(MovingScreen::Stream)),
+                    self.state.screens.patterns.stream,
+                    named,
+                ) {
+                    tracing::warn!(%error, "couldn't present a stream frame");
+                }
+            }
+            _ => {}
+        }
+    }
+
     /// A stage screen's window: closing it takes that stage screen off the displays.
     fn stage_event(
         &mut self,
@@ -1148,7 +1228,12 @@ impl Screen {
         patterns: Patterns,
         naming: Option<&Names>,
     ) {
-        for window in self.window.iter().chain(self.stages.iter().flatten()) {
+        for window in self
+            .window
+            .iter()
+            .chain(self.stream.iter())
+            .chain(self.stages.iter().flatten())
+        {
             window.request_redraw();
         }
         for role in Role::ALL {
@@ -1343,6 +1428,14 @@ impl ApplicationHandler<UserEvent> for App {
         let Some(screen) = &mut self.screen else {
             return;
         };
+        if screen
+            .stream
+            .as_ref()
+            .is_some_and(|window| window.id() == id)
+        {
+            self.stream_event(event_loop, &event);
+            return;
+        }
         let stage = StageScreen::ALL.into_iter().find(|stage| {
             screen
                 .stages
