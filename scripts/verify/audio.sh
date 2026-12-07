@@ -2,14 +2,16 @@
 # Proves: Imports a 440 Hz tone as AAC and a 1000 Hz tone as FLAC, which the library keeps as sound with their length,
 # while an mp4 with an AAC soundtrack imports as a video, never as sound, and plays them as walk-in music into a file in place of the speakers:
 # the first plays alone, then dissolves into the second over the crossfade asked for with both at equal power half
-# way, with no gap from first sound to last, and `--once` ends after the second; a stop fades the music out over the
-# time asked for and the decoders go; a pause holds the track where it is in silence and a resume plays on, with `live status`
-# carrying the track, how far in it is and whether it is held, and nothing once it stops; a one-track list starts again after its end with no gap; a stop with no fade ends it at
-# once; `media volume 50` turns a playing track to a quarter of its level at once, the meter in `live status` reads
-# the level and reads nothing in silence, and the volume shows in `media list` and
-# survives a restart; the sound items survive a restart; a sound item is refused as a cue, a thumbnail, a layout
-# picture and a relink target; play refuses an empty list, a fade over 10000 ms, a picture, an unknown id, a body that isn't a JSON
-# object, a `live:view` token and an unarmed assistant, while `live:view` may read what is playing
+# way, with no gap from first sound to last, and `--once` ends after the second; playing one track then another in its
+# place, as Next from one playlist sound to the next, cuts with no silent hole while FFmpeg starts; a stop fades the
+# music out over the time asked for and the decoders go; a pause holds the track where it is in silence and a resume
+# plays on, with `live status` carrying the track, how far in it is and whether it is held, and nothing once it stops;
+# a one-track list starts again after its end with no gap; a stop with no fade ends it at once; `media volume 50` turns
+# a playing track to a quarter of its level at once, the meter in `live status` reads the level and reads nothing in
+# silence, and the volume shows in `media list` and survives a restart; the sound items survive a restart; a sound item
+# is refused as a cue, a thumbnail, a layout picture and a relink target; play refuses an empty list, a fade over
+# 10000 ms, a picture, an unknown id, a body that isn't a JSON object, a `live:view` token and an unarmed assistant,
+# while `live:view` may read what is playing
 # Owns: ^crates/engine/src/server/media_routes\.rs$
 # Owns: ^crates/engine/src/(audio\.rs|server/audio_routes\.rs)$
 # Owns: ^crates/cli/src/audio\.rs$
@@ -18,7 +20,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/audio.sh [--bin <dir>]: imports generated tones into the built engine on a scratch home and plays them as walk-in music into a file instead of the speakers, then proves from the samples that they play in turn with an equal-power crossfade of the length asked for and no gaps, that stop fades out over its fade, that a pause holds the track in silence and a resume plays on with live status carrying both, that a one-track list repeats, that a volume turns a playing track down and the meter reads it, that sound items survive a restart, and that sound is refused where a picture is needed and play refuses what it can't play and callers without live:control"
+usage="usage: scripts/verify/audio.sh [--bin <dir>]: imports generated tones into the built engine on a scratch home and plays them as walk-in music into a file instead of the speakers, then proves from the samples that they play in turn with an equal-power crossfade of the length asked for and no gaps, that replacing a playing track with another leaves no silent hole, that stop fades out over its fade, that a pause holds the track in silence and a resume plays on with live status carrying both, that a one-track list repeats, that a volume turns a playing track down and the meter reads it, that sound items survive a restart, and that sound is refused where a picture is needed and play refuses what it can't play and callers without live:control"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -153,6 +155,40 @@ sys.exit(0 if 800 <= overlap <= 1150 and 2700 <= alone <= 3300 and 2700 <= after
 EOF
 [ $? = 0 ] && ok "the first tone plays alone, dissolves into the second over 1 s at equal power, and the second plays out, with no gap ($(cat "$evidence/once.txt"))" \
   || fail "the mix: $(cat "$evidence/once.txt")"
+
+# Replacing a playing track with another, as Next from one playlist sound to the next, leaves no silent hole.
+from="$(size)"
+"$cli" audio play low --crossfade-ms 0 > /dev/null 2>> "$log"
+wait_for "a second into the first track" "playing cut-from \"(r['playing'] or {}).get('media') == 'low' and (r['playing'] or {}).get('position_ms', 0) > 1000\"" 'cat "$evidence/status-cut-from.json"' \
+  || fail "the first track didn't play before the cut"
+"$cli" audio play high --crossfade-ms 0 > /dev/null 2>> "$log"
+wait_for "the second track to play" "playing cut-to \"(r['playing'] or {}).get('media') == 'high' and (r['playing'] or {}).get('position_ms', 0) > 500\"" 'cat "$evidence/status-cut-to.json"' \
+  || fail "the second track never played after the cut"
+"$cli" audio stop --fade-ms 0 > /dev/null 2>> "$log"
+wait_for "the decoders to go" '[ -z "$(decoders)" ]' decoders || fail "decoders left after the cut: $(decoders)"
+tones cut "$from"
+python3 -I - "$evidence/tones-cut.json" > "$evidence/cut-gap.txt" 2>> "$log" <<'EOF'
+import json, sys
+w = json.load(open(sys.argv[1]))["windows"]
+# Find where 440 Hz gives way to 1000 Hz, then refuse a silent hole around that cut.
+loud = [x for x in w if x["peak"] > 0.02]
+if len(loud) < 4:
+    print("too little sound to find the cut")
+    sys.exit(1)
+solo = sorted(x["peak"] for x in loud)[len(loud) // 2]
+low = [x for x in w if x["440"] > solo / 20]
+high = [x for x in w if x["1000"] > solo / 20]
+if not low or not high:
+    print(f"missing a tone after the cut: 440 until {low[-1]['ms'] if low else None}, 1000 from {high[0]['ms'] if high else None}")
+    sys.exit(1)
+cut = low[-1]["ms"]
+around = [x for x in w if cut - 100 <= x["ms"] <= cut + 400]
+gaps = [x["ms"] for x in around if x["peak"] < solo / 2]
+print(f"cut near {cut} ms, gaps at {gaps[:5]}, 1000 from {high[0]['ms']} ms")
+sys.exit(0 if not gaps and high[0]["ms"] <= cut + 150 else 1)
+EOF
+[ $? = 0 ] && ok "playing another track in place of one already playing leaves no silent hole ($(cat "$evidence/cut-gap.txt"))" \
+  || fail "the cut: $(cat "$evidence/cut-gap.txt")"
 
 # A stop fades the music out.
 from="$(size)"

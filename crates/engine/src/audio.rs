@@ -35,6 +35,9 @@ const WAITING: usize = 50;
 /// How long before its crossfade the next track's decoder starts, so its sound is waiting when the crossfade begins
 /// even when FFmpeg is slow to start on a busy Mac.
 const LEAD: Duration = Duration::from_secs(2);
+/// How long a new track may take to decode its first chunk before play gives up; longer than a
+/// busy Mac needs to start FFmpeg, shorter than an operator waits for Next.
+const READY: Duration = Duration::from_secs(5);
 /// How long the meter holds a peak before a quieter one takes its place.
 const PEAK_HOLD: Duration = Duration::from_millis(100);
 /// How long after the last sound the meter reads silence.
@@ -142,9 +145,17 @@ impl Audio {
             .map_or_default(|walk| lock(&walk.status).clone())
     }
 
+    /// Whether a mixer is still writing; a finished track is not.
+    pub fn active(&self) -> bool {
+        let now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
+        now.as_ref().is_some_and(|walk| !walk.thread.is_finished())
+    }
+
     /// Plays `tracks` in turn in place of anything playing, each dissolving into the next over
     /// `crossfade`, from the first again after the last when `repeat`, where `to`
-    /// says, each track at its volume in `levels`.
+    /// says, each track at its volume in `levels`. The first track's decoder is ready before
+    /// anything playing is cut, so Next from one sound to the next leaves no hole while FFmpeg
+    /// starts.
     pub fn play(
         &self,
         tools: &Tools,
@@ -154,10 +165,11 @@ impl Audio {
         to: Destination,
         levels: &Arc<Levels>,
     ) -> Result<AudioStatus> {
-        let mut now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
         let first = tracks.first().context("no tracks to play")?;
-        let current = Voice::start(tools, first, 0)?;
+        let mut current = Voice::start(tools, first, 0)?;
+        current.wait_ready()?;
         let out = Output::open(tools, to.device)?;
+        let mut now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
         if let Some(old) = now.take() {
             old.end();
         }
@@ -559,6 +571,8 @@ struct Voice {
     index: usize,
     decoder: Child,
     chunks: Receiver<[f32; SAMPLES]>,
+    /// The first chunk, held until mixed, so play can wait for it before cutting what was playing.
+    primed: Option<[f32; SAMPLES]>,
     played: u64,
     length: Option<u64>,
     ended: bool,
@@ -577,6 +591,7 @@ impl Voice {
                 tools.sound(&track.source, track.from)?
             },
             chunks,
+            primed: None,
             played: 0,
             length: track.length.map(frames),
             ended: false,
@@ -594,38 +609,59 @@ impl Voice {
         Ok(voice)
     }
 
+    /// Waits until the first chunk is decoded, so the mixer never starts in silence.
+    fn wait_ready(&mut self) -> Result<()> {
+        if self.primed.is_some() || self.ended {
+            return Ok(());
+        }
+        match self.chunks.recv_timeout(READY) {
+            Ok(chunk) => {
+                self.primed = Some(chunk);
+                Ok(())
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => {
+                bail!("the track's decoder never started")
+            }
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                self.ended = true;
+                bail!("the track's decoder ended before any sound")
+            }
+        }
+    }
+
     /// Adds the next chunk into `mix` at `level`, each frame scaled by `gain`; nothing while the
     /// decoder is still starting. Whether the track has ended.
     fn add(&mut self, mix: &mut [f32; SAMPLES], level: f32, gain: impl Fn(usize) -> f32) -> bool {
         if self.ended {
             return true;
         }
-        match self.chunks.try_recv() {
-            Ok(chunk) => {
-                // A new level is reached across the chunk, as a jump would click.
-                let from = self.level.unwrap_or(level);
-                self.level = Some(level);
-                let frames = mix
-                    .as_chunks_mut::<2>()
-                    .0
-                    .iter_mut()
-                    .zip(chunk.as_chunks::<2>().0);
-                for (frame, (out, sound)) in frames.enumerate() {
-                    let gain =
-                        gain(frame) * (from + (level - from) * ratio(frame as u64, CHUNK as u64));
-                    for (out, sound) in out.iter_mut().zip(sound) {
-                        *out += sound * gain;
-                    }
+        let chunk = match self.primed.take() {
+            Some(chunk) => chunk,
+            None => match self.chunks.try_recv() {
+                Ok(chunk) => chunk,
+                Err(TryRecvError::Empty) => return false,
+                Err(TryRecvError::Disconnected) => {
+                    self.ended = true;
+                    return true;
                 }
-                self.played += CHUNK as u64;
-                false
-            }
-            Err(TryRecvError::Empty) => false,
-            Err(TryRecvError::Disconnected) => {
-                self.ended = true;
-                true
+            },
+        };
+        // A new level is reached across the chunk, as a jump would click.
+        let from = self.level.unwrap_or(level);
+        self.level = Some(level);
+        let frames = mix
+            .as_chunks_mut::<2>()
+            .0
+            .iter_mut()
+            .zip(chunk.as_chunks::<2>().0);
+        for (frame, (out, sound)) in frames.enumerate() {
+            let gain = gain(frame) * (from + (level - from) * ratio(frame as u64, CHUNK as u64));
+            for (out, sound) in out.iter_mut().zip(sound) {
+                *out += sound * gain;
             }
         }
+        self.played += CHUNK as u64;
+        false
     }
 }
 

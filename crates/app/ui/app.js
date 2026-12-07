@@ -6212,7 +6212,8 @@ function neighbour(delta) {
   const from = app.liveFrom;
   if (!from || from.key !== cueKey(liveCue()?.cue)) return null;
   const items = named("playlists", from.playlist)?.items;
-  const at = (delta > 0 && app.soundAt !== null ? app.soundAt : from.at) + delta;
+  const ahead = app.soundAt !== null && (delta > 0 ? app.soundAt > from.at : app.soundAt < from.at);
+  const at = (ahead ? app.soundAt : from.at) + delta;
   if (!items || cueKey(items[from.at]) !== from.key || !items[at]) return null;
   return { cue: items[at], playlist: from.playlist, at };
 }
@@ -6227,9 +6228,8 @@ async function step(delta) {
   if (!was || $(delta > 0 ? "#nextBtn" : "#backBtn").disabled) return;
   $("#moves").open = false;
   const at = delta > 0 && app.record ? await trackTime() : null;
-  const sound = delta > 0 ? soundNext() : null;
+  const sound = soundStep(delta);
   if (await send({ area: "live", type: delta > 0 ? "next" : "back" })) return;
-  app.soundAt = sound?.at ?? null;
   if (sound) {
     soundCommand("audio_status");
     renderButtons();
@@ -6255,12 +6255,13 @@ function skippedBetween(was, now) {
     .map(cueLabel);
 }
 
-// The playlist's sound item Next lands on and plays, as ProPresenter plays a playlist's audio cue,
-// leaving the live slide up until the following Next.
-function soundNext() {
+// The playlist's sound item Next or Back lands on and plays, as ProPresenter plays a playlist's
+// audio cue, leaving the live slide up until the following step.
+function soundStep(delta) {
   const cue = liveCue();
-  const after = cue && cue.index >= (app.liveSlides?.length ?? 0) - 1 ? neighbour(1) : null;
-  return after?.cue.kind === "media" && named("media", after.cue.media)?.kind === "audio" ? after : null;
+  const edge = cue && (delta > 0 ? cue.index >= (app.liveSlides?.length ?? 0) - 1 : cue.index === 0);
+  const to = edge ? neighbour(delta) : null;
+  return to?.cue.kind === "media" && named("media", to.cue.media)?.kind === "audio" ? to : null;
 }
 
 // The church's logo: a picture from Media, chosen with Use as logo and kept in the engine's settings.
@@ -6386,6 +6387,7 @@ function took(state) {
   app.screens = { ...PLAIN_SCREENS, ...state?.screens };
   renderMoves();
   adoptLiveFrom();
+  if (state) app.soundAt = state.landed && state.landed.playlist === app.liveFrom?.playlist ? state.landed.at : null;
   if (app.cleared && app.live?.type !== "nothing") {
     app.cleared = null;
     hideToast();

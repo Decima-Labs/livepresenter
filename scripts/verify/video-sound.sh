@@ -3,9 +3,10 @@
 # cueing it makes no sound, play sends its 440 Hz first half through the chosen output by its place in FFmpeg's list,
 # pause silences it and ends its decoder, play carries the sound on, a seek to 4 s plays its 1000 Hz second half, the
 # meter in `live status` reads it, `media volume 50` turns it to a quarter at once, and stop ends it with the picture; set
-# to loop it falls silent under walk-in music and comes back when the music stops, while a video that doesn't loop
-# still plays over the music; `audio video-output` sends video sound to an output of its own while the music keeps its
-# own, and `--same-as-music` sends it back; `--pair 3` plays it on channels 3 and 4 with 1 and 2 silent, and a pair
+# to loop it keeps its soundtrack through the loop point with no silent hole while the picture's decoder starts again,
+# then falls silent under walk-in music and comes back when the music stops, while a video that doesn't loop still
+# plays over the music; `audio video-output` sends video sound to an output of its own while the music keeps its own,
+# and `--same-as-music` sends it back; `--pair 3` plays it on channels 3 and 4 with 1 and 2 silent, and a pair
 # starting on an even channel or past the output's channels is refused; with a fake NDI runtime, the sound goes out
 # with the audience and stream screens as 48 kHz stereo and not with the words overlay, and with a fake DeckLink card
 # it is embedded in the audience screen's SDI output; walk-in music goes out over NDI too, mixed with a video
@@ -170,6 +171,26 @@ cue talk
 "$cli" live loop on > /dev/null 2>> "$log" || fail "live loop on: $(tail -n 2 "$log")"
 "$cli" live play > /dev/null 2>> "$log" || fail "playing the loop: $(tail -n 2 "$log")"
 wait_for "the loop's sound" '[ "$(size)" -ge $((stopped + 192000)) ]' 'size'
+# Past one 6 s loop: the soundtrack must come round with no silent hole while the picture restarts.
+looped_from="$(size)"
+wait_for --within 20 "the soundtrack to pass one loop" '[ "$(size)" -ge $((looped_from + 384000 * 7)) ]' 'size' \
+  || fail "the looping soundtrack never reached past 6 s"
+tones looped "$looped_from"
+python3 -I - "$evidence/tones-looped.json" > "$evidence/looped.txt" 2>> "$log" <<'EOF'
+import json, sys
+w = json.load(open(sys.argv[1]))["windows"]
+heard = [x for x in w if x["peak"] > 0.02]
+if len(heard) < 20:
+    print(f"too little sound: {len(heard)} windows")
+    sys.exit(1)
+solo = sorted(x["peak"] for x in heard)[len(heard) // 2]
+inner = [x for x in w if heard[0]["ms"] + 100 <= x["ms"] <= heard[-1]["ms"] - 100]
+dips = [(x["ms"], round(x["peak"] / solo, 2)) for x in inner if x["peak"] < solo * 0.4]
+print(f"{(heard[-1]['ms'] - heard[0]['ms']) / 1000:.1f} s heard, dips {dips[:5]}")
+sys.exit(0 if heard[-1]["ms"] - heard[0]["ms"] > 6500 and not dips else 1)
+EOF
+[ $? = 0 ] && ok "a looping video's soundtrack comes round with no silent hole ($(cat "$evidence/looped.txt"))" \
+  || fail "the loop's soundtrack: $(cat "$evidence/looped.txt")"
 "$cli" audio play walk > /dev/null 2>> "$log" || fail "audio play walk: $(tail -n 2 "$log")"
 hold 0.3
 under="$(size)"
