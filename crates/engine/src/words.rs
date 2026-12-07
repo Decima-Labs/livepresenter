@@ -62,6 +62,11 @@ fn ascii_has(text: &[u8], want: &[u8]) -> bool {
         })
 }
 
+/// Each word of `text` as a search matches it: in lower case, without apostrophes or accents.
+pub fn folded(text: &str) -> Vec<String> {
+    split(text).map(|word| fold(word).collect()).collect()
+}
+
 /// Splits words at anything but a letter, digit, accent or apostrophe, so "Lord's" stays one word
 /// and so does an "Ezechîas" whose accent is a mark of its own.
 fn split(words: &str) -> impl Iterator<Item = &str> {

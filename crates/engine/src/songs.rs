@@ -206,6 +206,22 @@ impl Songs {
             .and_then(|(.., fired)| fired.cloned())
     }
 
+    /// Each slide's words, as [`crate::words::folded`] gives them, and whether it is switched off,
+    /// in the order the song is sung; None when the library has no such song, or the singer is never
+    /// to move its slides.
+    pub fn sung_words(
+        &self,
+        id: &SongId,
+        arrangement: Option<&Label>,
+    ) -> Option<Vec<(Vec<String>, bool)>> {
+        let song = self.find(id).filter(|song| !song.unfollowed)?;
+        Some(
+            shown(&song, arrangement)
+                .map(|(text, .., off, _, _, _)| (crate::words::folded(text.as_str()), off))
+                .collect(),
+        )
+    }
+
     /// How many slides the song has in the order it is sung.
     pub fn slide_count(&self, id: &SongId, arrangement: Option<&Label>) -> usize {
         self.find(id)

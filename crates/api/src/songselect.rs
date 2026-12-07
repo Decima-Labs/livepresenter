@@ -268,6 +268,7 @@ impl Draft {
             arrangement: if in_order { Vec::new() } else { arrangement },
             arrangements: Vec::new(),
             transpose: 0,
+            unfollowed: false,
         })?)
     }
 }

@@ -42,6 +42,7 @@ mod sound_outputs;
 mod speech;
 mod stage_layouts;
 mod stream;
+mod sung;
 mod sync;
 mod themes;
 mod timers;

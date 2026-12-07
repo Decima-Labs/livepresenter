@@ -309,7 +309,7 @@ pub fn spawn(
             runtime.spawn(run_on::run(shared.clone(), watches));
             crate::midi::listen(midi_heard, Arc::clone(&shared.midi_seen));
             runtime.spawn(midi_routes::run(shared.clone(), midi_messages));
-            singer_routes::listen(&shared, speech_dir, config.speech_gpu);
+            singer_routes::listen(&shared, speech_dir, config.speech_gpu, runtime.handle());
             runtime.block_on(serve(
                 listener,
                 shared,
