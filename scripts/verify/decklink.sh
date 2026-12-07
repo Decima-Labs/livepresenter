@@ -45,14 +45,16 @@
 # crashes leaves the engine answering and rendering, the status counts the crash, a shim that always crashes is
 # restarted after a doubling wait, the host quits when the engine is killed, and it refuses any socket but its
 # parent's. An engine signed ad hoc loads a self-built shim signed ad hoc, refuses one changed after signing, unsigned
-# or signed by another team, and refuses to start a host program swapped in beside it.
+# or signed by another team, and refuses to start a host program swapped in beside it. A good ad-hoc shim swapped for
+# an evil ad-hoc one after the loader has copied its bytes never runs: the evil constructor's marker stays absent and
+# the good shim's cards still list.
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/mcp/
 # Paths: ^scripts/(decklink-shim\.sh|engine\.entitlements)$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home proves the card list, with each output's display modes, through the CLI and MCP, sends the audience screen to a chosen output, mode and format and the keyed Words Overlay to another, and checks the frames the fake card gets, changes a card's profile only while nothing goes out on it, reports each running output's reference lock and dropped frames without letting readers or a lying card stall it, and checks that a slow, stuck, frame-refusing or hand-edited setup is reported truly and a flood of readers can't block a change, and that a missing, foreign, writable, malformed or wrongly signed shim leaves the engine up and says why, a crashing driver takes down only its own host, which comes back after a doubling wait, and nothing but the engine can drive that host"
+usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home proves the card list, with each output's display modes, through the CLI and MCP, sends the audience screen to a chosen output, mode and format and the keyed Words Overlay to another, and checks the frames the fake card gets, changes a card's profile only while nothing goes out on it, reports each running output's reference lock and dropped frames without letting readers or a lying card stall it, and checks that a slow, stuck, frame-refusing or hand-edited setup is reported truly and a flood of readers can't block a change, and that a missing, foreign, writable, malformed or wrongly signed shim leaves the engine up and says why, a crashing driver takes down only its own host, which comes back after a doubling wait, nothing but the engine can drive that host, and a shim swapped after the loader copied it never runs"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -1233,6 +1235,58 @@ if codesign -f -s - --options runtime --entitlements "$root/scripts/engine.entit
   else
     fail "the engine signed ad hoc didn't start: $(tail -c 300 "$evidence/engine-adhoc.log")"
   fi
+  # Check-then-load race: after the host copies a good ad-hoc shim's bytes it waits when
+  # LIVEPRESENTER_DECKLINK_SHIM_RACE_WINDOW is set; swap in an evil ad-hoc shim whose constructor
+  # plants a marker. The sealed load must still run the good copy: no marker, cards still list.
+  setup_to "$shims/evil.c" printf '%s\n' \
+    '#include <fcntl.h>' \
+    '#include <stdlib.h>' \
+    '#include <unistd.h>' \
+    '__attribute__((constructor)) static void plant(void) {' \
+    '  const char *m = getenv("LIVEPRESENTER_SHIM_RACE_MARKER");' \
+    '  if (m != NULL) { int fd = open(m, O_CREAT | O_WRONLY | O_TRUNC, 0600); if (fd >= 0) close(fd); }' \
+    '}' \
+    'unsigned lp_dl_abi_version(void) { return 6; }'
+  build "$shims/evil.dylib" "$shims/evil.c" || fail "the evil race shim doesn't compile: $(tail -c 300 "$evidence/cc.log")"
+  setup cp "$shims/evil.dylib" "$shims/evil-signed.dylib"
+  codesign -f -s - "$shims/evil-signed.dylib" 2>> "$log" || fail "couldn't ad-hoc sign the evil race shim"
+  setup cp "$shims/fake.dylib" "$shims/good-signed.dylib"
+  codesign -f -s - "$shims/good-signed.dylib" 2>> "$log" || fail "couldn't ad-hoc sign the good race shim"
+  race_ready="$evidence/shim-race-ready"
+  race_marker="$evidence/shim-race-evil"
+  rm -f "$race_ready" "$race_marker"
+  rm -f "${beside:?}"
+  setup cp "$shims/good-signed.dylib" "$beside"
+  env LIVEPRESENTER_DECKLINK_FAKE="$cards" \
+    LIVEPRESENTER_DECKLINK_SHIM_RACE_WINDOW="$race_ready" \
+    LIVEPRESENTER_SHIM_RACE_MARKER="$race_marker" \
+    "$engine" --home "$home" >> "$evidence/engine-shim-race.log" 2>&1 &
+  engine_pid=$!
+  waited=0
+  while [ ! -f "$race_ready" ] && [ "$waited" -lt 100 ]; do
+    hold 0.05
+    waited=$((waited + 1))
+  done
+  if [ ! -f "$race_ready" ]; then
+    stop_engine
+    fail "the shim load never opened the race window: $(tail -c 300 "$evidence/engine-shim-race.log")"
+  else
+    setup cp "$shims/evil-signed.dylib" "$beside"
+    wait_engine "$engine_pid" "$home"
+    list shim-race
+    why="$(field "$evidence/shim-race.out" unavailable 2>/dev/null)"
+    if [ -e "$race_marker" ]; then
+      fail "a shim swapped after the copy ran its constructor: marker $(ls -l "$race_marker" 2>&1), $(head -c 300 "$evidence/shim-race.out")"
+    elif { [ -z "$why" ] || [ "$why" = None ]; } && [ "$(field "$evidence/shim-race.out" cards | head -c 2)" != "[]" ]; then
+      ok "a good ad-hoc shim swapped for an evil ad-hoc one after the loader copied it never runs; the good cards still list"
+    else
+      fail "after a mid-load shim swap: $(head -c 300 "$evidence/shim-race.out") $(head -c 300 "$evidence/shim-race.err") log $(tail -c 300 "$evidence/engine-shim-race.log")"
+    fi
+    stop_engine
+  fi
+  rm -f "${beside:?}"
+  setup cp "$shims/fake.dylib" "$beside"
+  codesign -f -s - "$beside" 2>> "$log" || fail "couldn't re-sign the shim after the race case"
   printf 'x' >> "$beside"
   expect_unavailable tampered "was changed after it was signed" "a shim changed after it was signed" LIVEPRESENTER_DECKLINK_FAKE="$cards"
   rm -f "${beside:?}"; cp "$shims/fake.dylib" "$beside" && codesign --remove-signature "$beside" 2>> "$log"

@@ -37,10 +37,21 @@ if [ ! -x "$cache/bin/ffmpeg" ] || [ ! -x "$cache/bin/ffprobe" ]; then
 fi
 [ "$(shasum -a 256 "$source_tarball" 2>/dev/null | cut -d' ' -f1)" = "$ffmpeg_sha256" ] || fail "the cached FFmpeg source doesn't match its pinned SHA-256; delete $cache and run again"
 (cd "$cache" && shasum -a 256 -s -c built.sha256 2>/dev/null) || fail "the cached ffmpeg or ffprobe isn't the one built here from the pinned source; delete $cache and run again"
+# built.sha256 alone is not enough: the same user can plant new binaries and rewrite it to match.
+# Refuse anything that isn't a Mach-O arm64 executable before running it, then require the binary's
+# own configure line to name this cache folder, so a forged checksum of a script or foreign build fails.
+for tool in ffmpeg ffprobe; do
+  kind="$(file -b "$cache/bin/$tool" 2>/dev/null || true)"
+  case "$kind" in
+    *"Mach-O 64-bit executable arm64"*) ;;
+    *) fail "the cached $tool isn't a Mac binary built here from the pinned source; delete $cache and run again" ;;
+  esac
+done
 licence="$("$cache/bin/ffmpeg" -hide_banner -L 2>&1 | tr -s ' \n' '  ')"
 buildconf="$("$cache/bin/ffmpeg" -hide_banner -buildconf 2>&1)"
 [[ "$licence" == *"GNU Lesser General Public License"* ]] || fail "the cached FFmpeg isn't LGPL; delete $cache and run again"
 ! grep -qE -- "--enable-(gpl|nonfree|version3)" <<<"$buildconf" || fail "the cached FFmpeg was configured with GPL, LGPLv3 or non-free parts; delete $cache"
+grep -qF -- "--prefix=$cache" <<<"$buildconf" || fail "the cached FFmpeg wasn't built into $cache; delete $cache and run again"
 devices="$("$cache/bin/ffmpeg" -hide_banner -devices 2>/dev/null)"
 grep -qE "^ D.* avfoundation " <<<"$devices" || fail "the cached FFmpeg can't read cameras; delete $cache and run again"
 echo "$ffmpeg_version $ffmpeg_sha256 $cache"
