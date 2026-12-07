@@ -884,14 +884,11 @@ fn open_verified(path: &Path) -> Result<(Library, PathBuf), LoadError> {
         path: real.clone(),
         why,
     })?;
-    if hardened_runtime() {
-        if let Err(why) = signer::signed_like_this_process(&sealed.path) {
-            sealed.forget();
-            return Err(LoadError::Unsafe {
-                path: real,
-                why,
-            });
-        }
+    if hardened_runtime()
+        && let Err(why) = signer::signed_like_this_process(&sealed.path)
+    {
+        sealed.forget();
+        return Err(LoadError::Unsafe { path: real, why });
     }
     let loaded = open(&sealed.path);
     sealed.forget();
@@ -899,8 +896,12 @@ fn open_verified(path: &Path) -> Result<(Library, PathBuf), LoadError> {
 }
 
 /// When set to a path, writes that path once the shim bytes are copied and waits so a verify
-/// loop can swap the on-disk file before this process loads the sealed copy.
+/// loop can swap the on-disk file before this process loads the sealed copy. A team-signed
+/// engine, as a release is, ignores it.
 fn race_window() {
+    if signer::team_signed() {
+        return;
+    }
     let Ok(ready) = std::env::var("LIVEPRESENTER_DECKLINK_SHIM_RACE_WINDOW") else {
         return;
     };
@@ -1155,7 +1156,7 @@ pub fn close_inherited() {
 
 /// Ends this process at once when the process that started it is gone, checking every `every`,
 /// so a child nobody waits on can't run on unwatched.
-pub fn end_with_parent(every: std::time::Duration) -> std::io::Result<()> {
+pub fn end_with_parent(every: Duration) -> std::io::Result<()> {
     let parent = std::os::unix::process::parent_id();
     if parent == 1 {
         quit_now();

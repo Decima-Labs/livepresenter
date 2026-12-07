@@ -59,6 +59,11 @@ pub fn signed_like_this_process(path: &Path) -> Result<(), &'static str> {
     Ok(())
 }
 
+/// Whether a team signed this process, as a release is; false when signed ad hoc or unreadable.
+pub fn team_signed() -> bool {
+    own_code().is_some_and(|code| matches!(team(&code), Ok(Some(_))))
+}
+
 fn team_requirement(team: &str) -> Option<CFType> {
     if team.len() != 10
         || !team
