@@ -129,9 +129,12 @@ const app = {
   soundAt: null,
   // What the playlist sheet adds to a playlist: a cue, or null when it only makes a new playlist.
   plFor: null,
-  // What a new timer counts, and whether the Messages sheet shows its New message form.
+  // What a new timer counts, whether the Messages sheet shows its New message form, and the id
+  // being edited in each sheet (null when adding).
   timKind: "countdown",
+  timEdit: null,
   msgNew: false,
+  msgEdit: null,
   // The Macros sheet's draft: name, steps, and the id being edited (null when adding).
   macDraft: { name: "", steps: [], edit: null },
   // Timers and messages for the draft's step pickers, loaded with the macros list.
@@ -2859,11 +2862,11 @@ function renderTimers() {
   emptyInto("timer", !list ? ["Loading", ""] : list.fault ? ["Can't read the timers", faultText(list.fault)]
     : !timers.length ? ["No timers yet", "Make one below, like a countdown from 5:00 before the service starts."] : null);
   renderTimerNew();
-  $("#timStarter").hidden = !list || !!list.fault || !!timers.length;
+  $("#timStarter").hidden = !list || !!list.fault || !!timers.length || !!app.timEdit;
   $("#timStarter").disabled = app.link !== "up";
   const reading = (id) => app.timers.find((t) => t.timer === id);
   const busy = app.link !== "up" || app.sending;
-  const key = JSON.stringify([timers, timers.map((t) => reading(t.id)?.running ?? null), busy]);
+  const key = JSON.stringify([timers, timers.map((t) => reading(t.id)?.running ?? null), busy, locked(), app.timEdit]);
   if (app.drawn.timers !== key) {
     app.drawn.timers = key;
     $("#timerList").replaceChildren(...timers.map((timer) => {
@@ -2883,6 +2886,12 @@ function renderTimers() {
       const add = el("button", { className: "btn sm", type: "button", disabled: busy, title: "Put this countdown in a playlist, as an item that counts on the screens" }, "Add to playlist");
       add.dataset.to = "playlist";
       add.addEventListener("click", () => { $("#sheetTimers").close(); openPlaylistSheet({ kind: "timer", timer: timer.id }); });
+      const del = el("button", { className: "btn sm danger", type: "button", disabled: busy || locked(), title: "Take this timer out of the Timers list" }, "Delete");
+      del.dataset.act = "delete";
+      del.addEventListener("click", () => deleteTimer(timer.id));
+      const edit = el("button", { className: "btn sm", type: "button", disabled: busy || locked(), title: "Change this timer's name or setting" }, "Edit");
+      edit.dataset.act = "edit";
+      edit.addEventListener("click", () => editTimer(timer));
       const line = el("div", {},
         el("div", { className: "grow" }, el("div", { className: "k" }, timer.name), el("div", { className: "v" }, timerLine(timer))),
         idTag(timer.id),
@@ -2891,7 +2900,9 @@ function renderTimers() {
           act(r && !r.running ? "Carry on" : "Start", "start_timer", r?.running),
           act("Stop", "stop_timer", !r?.running),
           act("Reset", "reset_timer", !r),
-          ...(counts ? [el("span", { className: "spacer" }), add, show] : [])));
+          ...(counts ? [el("span", { className: "spacer" }), add, show] : []),
+          edit,
+          del));
       line.dataset.timer = timer.id;
       return line;
     }));
@@ -2905,6 +2916,10 @@ const TIMER_VALUE = { countdown: ["How long", "5:00"], time_of_day: ["What time"
 const NEXT_ITEM = "-next";
 
 function renderTimerNew() {
+  const editing = !!app.timEdit;
+  $("#timNewLab").textContent = editing ? "Edit timer" : "New timer";
+  $("#timCancel").hidden = !editing;
+  $("#timAdd").textContent = editing ? "Save changes" : "Add timer";
   for (const button of $$("#timKinds button")) button.setAttribute("aria-pressed", String(button.dataset.kind === app.timKind));
   const value = TIMER_VALUE[app.timKind];
   $("#timValueField").hidden = !value;
@@ -2953,10 +2968,7 @@ async function addTimer() {
   const go = kind.type === "count_up" ? "" : $("#timNewThen").value;
   const atZero = go === NEXT_ITEM ? { next: true } : go ? { go: { playlist: go, at: 0 }, fade_music_ms: 3000 } : null;
   const overrun = kind.type === "count_up" ? null : $("#timNewOverrun").value;
-  if (await storeTimer($("#timNewName").value.trim(), kind, atZero, overrun)) {
-    $("#timNewName").value = "";
-    $("#timNewValue").value = "";
-  }
+  await storeTimer($("#timNewName").value.trim(), kind, atZero, overrun);
 }
 
 // The timer most churches run first, so an empty Timers sheet is one click from a sermon clock.
@@ -2964,17 +2976,55 @@ function addSermonTimer() {
   storeTimer("Sermon", { type: "countdown", seconds: 30 * 60 });
 }
 
+function clearTimerForm() {
+  app.timEdit = null;
+  app.timKind = "countdown";
+  $("#timNewName").value = "";
+  $("#timNewValue").value = "";
+  $("#timNewOverrun").value = "count_on";
+  $("#timNewThen").value = "";
+  sheetError($("#timNewErr"), null);
+  app.drawn.timers = "";
+  renderTimers();
+}
+
+function editTimer(timer) {
+  if (locked() || app.link !== "up") return;
+  app.timEdit = timer.id;
+  app.timKind = timer.kind.type;
+  $("#timNewName").value = timer.name;
+  $("#timNewValue").value = timer.kind.type === "countdown" ? clockText(timer.kind.seconds)
+    : timer.kind.type === "time_of_day" ? timer.kind.at : "";
+  $("#timNewOverrun").value = timer.overrun === "stop" ? "stop" : "count_on";
+  const then = timer.at_zero?.next ? NEXT_ITEM : (timer.at_zero?.go?.playlist ?? "");
+  sheetError($("#timNewErr"), null);
+  app.drawn.timers = "";
+  renderTimers();
+  $("#timNewThen").value = then === NEXT_ITEM || shelfList("playlists").some((p) => p.id === then) ? then : "";
+  $("#timNewName").focus();
+}
+
 async function storeTimer(name, kind, atZero = null, overrun = null) {
   let made;
   try {
-    made = await invoke("timer_add", { name, kind, atZero, overrun });
+    made = app.timEdit
+      ? await invoke("timer_update", { id: app.timEdit, name, kind, atZero, overrun })
+      : await invoke("timer_add", { name, kind, atZero, overrun });
   } catch (fault) {
     sheetError($("#timNewErr"), fault);
     return false;
   }
   sheetError($("#timNewErr"), null);
-  app.timerList = { list: [...(app.timerList?.list ?? []), made] };
+  const rest = (app.timerList?.list ?? []).filter((timer) => timer.id !== made.id);
+  app.timerList = { list: [...rest, made].sort((a, b) => a.id.localeCompare(b.id)) };
   app.timerNames = new Map(app.timerNames ?? []).set(made.id, made.name);
+  app.timEdit = null;
+  app.timKind = "countdown";
+  $("#timNewName").value = "";
+  $("#timNewValue").value = "";
+  $("#timNewOverrun").value = "count_on";
+  $("#timNewThen").value = "";
+  app.drawn.timers = "";
   renderTimers();
   return true;
 }
@@ -2983,9 +3033,25 @@ async function timerSend(type, timer) {
   sheetError($("#timerErr"), await send({ area: "live", type, timer }));
 }
 
+async function deleteTimer(id) {
+  if (locked() || app.link !== "up") return;
+  sheetError($("#timerErr"), null);
+  try {
+    await invoke("timer_delete", { id });
+  } catch (fault) {
+    sheetError($("#timerErr"), fault);
+    return;
+  }
+  app.timerList = { list: (app.timerList?.list ?? []).filter((timer) => timer.id !== id) };
+  app.timerNames = new Map([...(app.timerNames ?? [])].filter(([kept]) => kept !== id));
+  app.drawn.timers = "";
+  renderTimers();
+}
+
 async function openTimers() {
   if (app.link !== "up") return;
   app.timerList = null;
+  app.timEdit = null;
   sheetError($("#timerErr"), null);
   sheetError($("#timNewErr"), null);
   $("#sheetTimers").showModal();
@@ -5276,13 +5342,21 @@ function renderPage() {
   const messages = list?.list ?? [];
   emptyInto("msg", !list ? ["Loading", ""] : list.fault ? ["Can't read the messages", faultText(list.fault)]
     : !messages.length ? ["No messages yet", "Write one below, like a nursery page: Parent of {Child}, please come to the nursery."] : null);
-  $("#msgNew").hidden = !(app.msgNew || (list && !list.fault && !messages.length));
-  $("#msgStarter").hidden = !list || !!list.fault || !!messages.length;
+  const editing = !!app.msgEdit;
+  $("#msgNew").hidden = !(app.msgNew || editing || (list && !list.fault && !messages.length));
+  $("#msgNewLab").textContent = editing ? "Edit message" : "New message";
+  $("#msgCancel").hidden = !editing;
+  $("#msgSave").textContent = editing ? "Save changes" : "Save message";
+  $("#msgStarter").hidden = !list || !!list.fault || !!messages.length || editing;
   $("#msgStarter").disabled = app.link !== "up";
   $("#msgNewBtn").hidden = !list || !!list.fault || !$("#msgNew").hidden;
   $("#msgSave").disabled = app.link !== "up" || !$("#msgNewName").value.trim() || !$("#msgNewText").value.trim();
   const msg = pickedMessage();
-  const key = JSON.stringify([messages, app.msgPick, app.msgTimers]);
+  $("#msgDelete").hidden = !msg || locked() || editing || app.msgNew;
+  $("#msgDelete").disabled = app.link !== "up" || locked();
+  $("#msgEdit").hidden = !msg || locked() || editing || app.msgNew;
+  $("#msgEdit").disabled = app.link !== "up" || locked();
+  const key = JSON.stringify([messages, app.msgPick, app.msgTimers, locked(), app.msgEdit, app.msgNew]);
   if (app.drawn.page !== key) {
     app.drawn.page = key;
     $("#msgKinds").hidden = !messages.length;
@@ -5291,7 +5365,8 @@ function renderPage() {
       button.addEventListener("click", () => {
         app.msgPick = m.id;
         app.msgValues = {};
-        renderPage();
+        if (app.msgEdit) clearMessageForm();
+        else renderPage();
         $("#msgFields input")?.focus();
       });
       return button;
@@ -5448,6 +5523,7 @@ async function keepSettings(change, what) {
 async function openPage() {
   if (app.link !== "up") return;
   app.msgNew = false;
+  app.msgEdit = null;
   sheetError($("#pageErr"), null);
   sheetError($("#msgNewErr"), null);
   $("#sheetPage").showModal();
@@ -5473,11 +5549,33 @@ async function openPage() {
 async function saveMessage() {
   if ($("#msgSave").disabled) return;
   const second = $("#msgNewLine2").value.trim();
-  if (await storeMessage($("#msgNewName").value.trim(), $("#msgNewText").value.trim() + (second ? `\n${second}` : ""))) {
-    $("#msgNewName").value = "";
-    $("#msgNewText").value = "";
-    $("#msgNewLine2").value = "";
-  }
+  await storeMessage($("#msgNewName").value.trim(), $("#msgNewText").value.trim() + (second ? `\n${second}` : ""));
+}
+
+function clearMessageForm() {
+  app.msgEdit = null;
+  app.msgNew = false;
+  $("#msgNewName").value = "";
+  $("#msgNewText").value = "";
+  $("#msgNewLine2").value = "";
+  sheetError($("#msgNewErr"), null);
+  app.drawn.page = "";
+  renderPage();
+}
+
+function editMessage() {
+  const msg = pickedMessage();
+  if (!msg || locked() || app.link !== "up") return;
+  const [first, ...rest] = msg.text.split("\n");
+  app.msgEdit = msg.id;
+  app.msgNew = false;
+  $("#msgNewName").value = msg.name;
+  $("#msgNewText").value = first;
+  $("#msgNewLine2").value = rest.join("\n");
+  sheetError($("#msgNewErr"), null);
+  app.drawn.page = "";
+  renderPage();
+  $("#msgNewName").focus();
 }
 
 // The page most churches send first, so an empty Messages sheet is one click from paging a parent.
@@ -5488,19 +5586,46 @@ function addNurseryMessage() {
 async function storeMessage(name, text) {
   let made;
   try {
-    made = await invoke("message_add", { name, text });
+    made = app.msgEdit
+      ? await invoke("message_update", { id: app.msgEdit, name, text })
+      : await invoke("message_add", { name, text });
   } catch (fault) {
     sheetError($("#msgNewErr"), fault);
     return false;
   }
   sheetError($("#msgNewErr"), null);
-  app.messages = { list: [...(app.messages?.list ?? []), made] };
+  const rest = (app.messages?.list ?? []).filter((kept) => kept.id !== made.id);
+  app.messages = { list: [...rest, made].sort((a, b) => a.id.localeCompare(b.id)) };
   app.msgPick = made.id;
   app.msgValues = {};
   app.msgNew = false;
+  app.msgEdit = null;
+  $("#msgNewName").value = "";
+  $("#msgNewText").value = "";
+  $("#msgNewLine2").value = "";
+  app.drawn.page = "";
   renderPage();
   $("#msgFields input")?.focus();
   return true;
+}
+
+async function deleteMessage() {
+  const msg = pickedMessage();
+  if (!msg || locked() || app.link !== "up") return;
+  sheetError($("#pageErr"), null);
+  try {
+    await invoke("message_delete", { id: msg.id });
+  } catch (fault) {
+    sheetError($("#pageErr"), fault);
+    return;
+  }
+  const rest = (app.messages?.list ?? []).filter((kept) => kept.id !== msg.id);
+  app.messages = { list: rest };
+  app.msgPick = rest[0]?.id ?? null;
+  app.msgValues = {};
+  app.drawn.page = "";
+  renderPage();
+  if (app.msgPick) $("#msgFields input")?.focus();
 }
 
 async function showPage() {
@@ -9298,10 +9423,13 @@ $("#bibleImportBtn").addEventListener("click", () => { $("#bibleFile").value = "
 $("#bibleFile").addEventListener("change", () => { const files = [...$("#bibleFile").files]; if (files.length) pickBibleFiles(files); });
 for (const field of ["#bibleName", "#bibleAbbr", "#bibleLicense"]) $(field).addEventListener("input", renderBibleSheet);
 $("#bibleImport").addEventListener("click", importBible);
-$("#msgNewBtn").addEventListener("click", () => { app.msgNew = true; renderPage(); $("#msgNewName").focus(); });
+$("#msgNewBtn").addEventListener("click", () => { app.msgEdit = null; app.msgNew = true; $("#msgNewName").value = ""; $("#msgNewText").value = ""; $("#msgNewLine2").value = ""; sheetError($("#msgNewErr"), null); renderPage(); $("#msgNewName").focus(); });
+$("#msgEdit").addEventListener("click", editMessage);
+$("#msgCancel").addEventListener("click", clearMessageForm);
 for (const id of ["#msgNewName", "#msgNewText"]) $(id).addEventListener("input", renderPage);
 $("#msgNewText").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); saveMessage(); } });
 $("#msgSave").addEventListener("click", saveMessage);
+$("#msgDelete").addEventListener("click", deleteMessage);
 $("#msgStarter").addEventListener("click", addNurseryMessage);
 for (const button of $$("#timKinds button")) button.addEventListener("click", () => { app.timKind = button.dataset.kind; renderTimerNew(); $("#timNewName").focus(); });
 for (const id of ["#timNewName", "#timNewValue"]) {
@@ -9309,6 +9437,7 @@ for (const id of ["#timNewName", "#timNewValue"]) {
   $(id).addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); addTimer(); } });
 }
 $("#timAdd").addEventListener("click", addTimer);
+$("#timCancel").addEventListener("click", clearTimerForm);
 $("#timStarter").addEventListener("click", addSermonTimer);
 $("#msgClear").addEventListener("click", () => send({ area: "live", type: "clear_message" }));
 for (const button of document.querySelectorAll("[data-close]")) button.addEventListener("click", () => button.closest("dialog").close());
