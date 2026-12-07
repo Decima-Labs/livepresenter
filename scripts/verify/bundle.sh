@@ -6,7 +6,9 @@
 # offer, fonts and every bundled Bible are inside, the
 # bundled engine lists each Bible and reads John 3:16 from it, the app says why it uses the local network, the hardened engine loads the DeckLink shim and says Desktop Video
 # is missing, refuses the shim once it is changed after signing and, when the engine is team-signed as a release is,
-# once it is re-signed ad hoc, and `livepresenter install` links the CLI onto a PATH, refusing a folder others can
+# once it is re-signed ad hoc, and with LIVEPRESENTER_DECKLINK_SIMULATE_TEAM_SIGN_POLICY the same team-signed
+# policy without a Developer ID cert (matching sidecar green; missing sidecar red; Mac pre-pr with real certs still
+# required for the full green), and `livepresenter install` links the CLI onto a PATH, refusing a folder others can
 # change by its mode or its access list, a copy in a folder anyone can change, another program (linking neither name),
 # or the read-only image. A cached LGPL FFmpeg is refused when its binaries aren't the ones built here or its source
 # isn't the pinned tarball. `release.sh` runs it with `--dmg` on what it ships
@@ -23,7 +25,7 @@
 # Paths: ^scripts/(decklink-shim\.sh|(engine|ffmpeg)\.entitlements)$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/bundle.sh [--bin <dir> | --dmg <LivePresenter.dmg>]: on a scratch home, mounts a LivePresenter disk image and copies the app out of it as a user does, then opens the app headless and proves it starts the engine beside it with no window, that the API, CLI and MCP answer, that the engine outlives the app and runs the bundled LGPL FFmpeg, that the licences, source offer, fonts, Bibles and DeckLink shim are inside, that DeckLink says Desktop Video is missing, and that install links the CLI and refuses unsafe folders and read-only volumes. --bin (target/debug by default) builds the image from that build with scripts/assemble-app.sh, signed ad hoc as release.sh signs; --dmg checks a shipped image and also needs Gatekeeper to accept it and its app as notarized"
+usage="usage: scripts/verify/bundle.sh [--bin <dir> | --dmg <LivePresenter.dmg>]: on a scratch home, mounts a LivePresenter disk image and copies the app out of it as a user does, then opens the app headless and proves it starts the engine beside it with no window, that the API, CLI and MCP answer, that the engine outlives the app and runs the bundled LGPL FFmpeg, that the licences, source offer, fonts, Bibles and DeckLink shim are inside, that DeckLink says Desktop Video is missing, that the simulated team-signed shim policy goes green with a matching team proof and red without it, and that install links the CLI and refuses unsafe folders and read-only volumes. --bin (target/debug by default) builds the image from that build with scripts/assemble-app.sh, signed ad hoc as release.sh signs; --dmg checks a shipped image and also needs Gatekeeper to accept it and its app as notarized"
 bin="target/debug"
 dmg=""
 while [ "$#" -gt 0 ]; do
@@ -111,7 +113,7 @@ if "$shipped"; then
 fi
 user="$scratch/home"
 setup mkdir -p "$user"
-unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_FFMPEG_DIR LIVEPRESENTER_DECKLINK_SHIM LIVEPRESENTER_BIBLES_DIR
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_FFMPEG_DIR LIVEPRESENTER_DECKLINK_SHIM LIVEPRESENTER_BIBLES_DIR LIVEPRESENTER_DECKLINK_SIMULATE_TEAM_SIGN_POLICY
 home="$user/Library/Application Support/LivePresenter"
 # Only LivePresenter sees the scratch home; tools such as python3 may need the real one.
 as_user() { HOME="$user" "$@"; }
@@ -220,9 +222,10 @@ setup mkdir -m 755 "$swapped"
 setup ditto "$macos/livepresenterd" "$swapped/livepresenterd"
 team="$(codesign -dv "$macos/livepresenterd" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
 shim_said() {
-  local name="$1" own="$scratch/$1-home" pid
+  local name="$1"; shift
+  local own="$scratch/$name-home" pid
   mkdir -p "$own"
-  HOME="$user" "$swapped/livepresenterd" --home "$own" > "$evidence/engine-$name.log" 2>&1 &
+  env "$@" HOME="$user" "$swapped/livepresenterd" --home "$own" > "$evidence/engine-$name.log" 2>&1 &
   pid=$!
   wait_engine "$pid" "$own"
   HOME="$user" LIVEPRESENTER_HOME="$own" "$cli" output decklink list > "$evidence/decklink-$name.json" 2>> "$log"
@@ -239,6 +242,23 @@ if [ -n "$team" ] && [ "$team" != "not set" ]; then
   adhoc="$(shim_said adhoc)"
   [[ "$adhoc" == *"isn't signed by the team that signed this engine"* ]] && ok "the engine signed by team $team refuses its shim re-signed ad hoc" || fail "a shim re-signed ad hoc beside the $team engine: $adhoc"
 fi
+# Without a Developer ID cert the assembled engine is only ad hoc; simulate the release team-sign policy so a
+# matching planted proof goes green and a missing proof goes red. Mac pre-pr with real Developer ID certs is still
+# required for the full green on a cert-signed, notarized app.
+team_id=262X2S8YKN
+rm -f "${swapped:?}/liblivepresenter_decklink.dylib" "$swapped/liblivepresenter_decklink.dylib.livepresenter-simulate-team"
+setup cp "$macos/liblivepresenter_decklink.dylib" "$swapped/"
+setup codesign -f -s - "$swapped/liblivepresenter_decklink.dylib"
+setup_to "$swapped/liblivepresenter_decklink.dylib.livepresenter-simulate-team" printf '%s\n' "$team_id"
+matched="$(shim_said team-sim-match LIVEPRESENTER_DECKLINK_SIMULATE_TEAM_SIGN_POLICY="$team_id")"
+{ [ -z "$matched" ] || [ "$matched" = None ] || [[ "$matched" == *"Desktop Video isn't installed"* ]]; } \
+  && ok "a simulated team-signed engine loads a shim planted with the same team id" \
+  || fail "a same-team simulated shim beside the bundle: $matched"
+rm -f "$swapped/liblivepresenter_decklink.dylib.livepresenter-simulate-team"
+missing="$(shim_said team-sim-missing LIVEPRESENTER_DECKLINK_SIMULATE_TEAM_SIGN_POLICY="$team_id")"
+[[ "$missing" == *"isn't signed by the team that signed this engine"* ]] \
+  && ok "a simulated team-signed engine refuses a shim with no team proof" \
+  || fail "a shim without a simulated team proof: $missing"
 
 stop_pid "$app_pid"
 hold 1

@@ -45,14 +45,18 @@
 # crashes leaves the engine answering and rendering, the status counts the crash, a shim that always crashes is
 # restarted after a doubling wait, the host quits when the engine is killed, and it refuses any socket but its
 # parent's. An engine signed ad hoc loads a self-built shim signed ad hoc, refuses one changed after signing, unsigned
-# or signed by another team, and refuses to start a host program swapped in beside it.
+# or signed by another team, and refuses to start a host program swapped in beside it. With
+# LIVEPRESENTER_DECKLINK_SIMULATE_TEAM_SIGN_POLICY (and a `<shim>.livepresenter-simulate-team` sidecar) it also
+# exercises the Developer ID / team-signed release policy without a signing cert: same-team green, missing or
+# other-team sidecar red. Mac pre-pr with real Developer ID certs is still required for the full green on a
+# team-signed engine.
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/mcp/
 # Paths: ^scripts/(decklink-shim\.sh|engine\.entitlements)$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home proves the card list, with each output's display modes, through the CLI and MCP, sends the audience screen to a chosen output, mode and format and the keyed Words Overlay to another, and checks the frames the fake card gets, changes a card's profile only while nothing goes out on it, reports each running output's reference lock and dropped frames without letting readers or a lying card stall it, and checks that a slow, stuck, frame-refusing or hand-edited setup is reported truly and a flood of readers can't block a change, and that a missing, foreign, writable, malformed or wrongly signed shim leaves the engine up and says why, a crashing driver takes down only its own host, which comes back after a doubling wait, and nothing but the engine can drive that host"
+usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home proves the card list, with each output's display modes, through the CLI and MCP, sends the audience screen to a chosen output, mode and format and the keyed Words Overlay to another, and checks the frames the fake card gets, changes a card's profile only while nothing goes out on it, reports each running output's reference lock and dropped frames without letting readers or a lying card stall it, and checks that a slow, stuck, frame-refusing or hand-edited setup is reported truly and a flood of readers can't block a change, and that a missing, foreign, writable, malformed or wrongly signed shim leaves the engine up and says why, a crashing driver takes down only its own host, which comes back after a doubling wait, nothing but the engine can drive that host, and the simulated team-signed shim policy goes green with a matching team proof and red without it"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -78,7 +82,7 @@ setup_into home mktemp -d "${scratch%/}/decklink-home.XXXXXX"
 setup_into shims mktemp -d "${scratch%/}/decklink-shims.XXXXXX"
 setup_into frames mktemp -d "${scratch%/}/decklink-frames.XXXXXX"
 chmod 755 "$shims"
-unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_DECKLINK_SHIM LIVEPRESENTER_DECKLINK_FAKE LIVEPRESENTER_DECKLINK_FAKE_FRAMES
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_DECKLINK_SHIM LIVEPRESENTER_DECKLINK_FAKE LIVEPRESENTER_DECKLINK_FAKE_FRAMES LIVEPRESENTER_DECKLINK_SIMULATE_TEAM_SIGN_POLICY
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
 failures=0
@@ -1244,6 +1248,34 @@ if codesign -f -s - --options runtime --entitlements "$root/scripts/engine.entit
   else
     note "skip the other-team case: no team-signed library under /Applications"
   fi
+  # Developer ID / team-signed path without a signing cert: LIVEPRESENTER_DECKLINK_SIMULATE_TEAM_SIGN_POLICY
+  # makes this hardened ad-hoc engine claim Decima's team, and `<shim>.livepresenter-simulate-team` plants the
+  # shim's team. Same-team green; no sidecar or another team red. Mac pre-pr with real Developer ID certs is
+  # still required for the full green on a cert-signed engine and Gatekeeper.
+  team_id=262X2S8YKN
+  other_team=ABCDE12345
+  simulate=(LIVEPRESENTER_DECKLINK_SIMULATE_TEAM_SIGN_POLICY="$team_id" LIVEPRESENTER_DECKLINK_FAKE="$cards")
+  rm -f "${beside:?}" "$beside.livepresenter-simulate-team"
+  setup cp "$shims/fake.dylib" "$beside"
+  setup codesign -f -s - "$beside"
+  setup_to "$beside.livepresenter-simulate-team" printf '%s\n' "$team_id"
+  if start_engine team-signed "${simulate[@]}"; then
+    list team-signed
+    why="$(field "$evidence/team-signed.out" unavailable 2>/dev/null)"
+    { [ -z "$why" ] || [ "$why" = None ]; } && [ "$(field "$evidence/team-signed.out" cards | head -c 2)" != "[]" ] \
+      && ok "a simulated team-signed engine loads a shim planted with the same team id" \
+      || fail "a same-team simulated shim: $(head -c 300 "$evidence/team-signed.out") $(head -c 300 "$evidence/team-signed.err")"
+    stop_engine
+  else
+    fail "the simulated team-signed engine didn't start: $(tail -c 300 "$evidence/engine-team-signed.log")"
+  fi
+  rm -f "$beside.livepresenter-simulate-team"
+  expect_unavailable team-signed-adhoc "isn't signed by the team that signed this engine" \
+    "a simulated team-signed engine refuses a shim with no team proof" "${simulate[@]}"
+  setup_to "$beside.livepresenter-simulate-team" printf '%s\n' "$other_team"
+  expect_unavailable team-signed-other "isn't signed by the team that signed this engine" \
+    "a simulated team-signed engine refuses a shim planted for another team" "${simulate[@]}"
+  rm -f "$beside.livepresenter-simulate-team"
   rm -f "${beside:?}"; cp "$shims/crash.dylib" "$beside" && codesign -f -s - "$beside" 2>> "$log"
   if start_engine swapped; then
     list swapped
