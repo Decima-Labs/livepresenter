@@ -3001,7 +3001,8 @@ async function openTimers() {
 // A saved macro's steps in the words the step picker uses for them.
 function stepWords(command) {
   const words = macroStepKind(String(command?.type ?? "step")).label.toLowerCase();
-  const what = command?.timer ?? command?.message ?? command?.look ?? command?.media ?? command?.text;
+  let what = command?.timer ?? command?.message ?? command?.look ?? command?.media ?? command?.text;
+  if (what == null && command?.type === "seek" && command.position_ms != null) what = `${command.position_ms} ms`;
   return typeof what === "string" ? `${words} ${what.length > 24 ? `${what.slice(0, 24)}…` : what}` : words;
 }
 
@@ -3019,11 +3020,13 @@ const MACRO_STEP_KINDS = [
   { type: "show_prop", label: "Show prop", needs: "prop" },
   { type: "freeze", label: "Freeze" },
   { type: "unfreeze", label: "Unfreeze" },
+  { type: "seek", label: "Seek", needs: "position" },
   { type: "start_timer", label: "Start timer", needs: "timer" },
   { type: "stop_timer", label: "Stop timer", needs: "timer" },
   { type: "show_message", label: "Show message", needs: "message" },
   { type: "show_text", label: "Show words", needs: "text" },
   { type: "use_look", label: "Use look", needs: "look" },
+  { type: "set_look", label: "Set look", needs: "layers" },
 ];
 
 function macroStepKind(type) {
@@ -3040,6 +3043,18 @@ function stepCommand(step) {
   if (step.look) command.look = step.look;
   if (step.text != null) command.text = step.text;
   const kind = macroStepKind(step.type);
+  if (kind.needs === "position") {
+    command.position_ms = Math.max(0, Math.round(Number(step.position_ms) || 0));
+    delete command.look;
+    delete command.audience;
+    delete command.stream;
+  }
+  if (kind.needs === "layers") {
+    command.audience = { ...(step.audience ?? ALL_LAYERS) };
+    command.stream = { ...(step.stream ?? ALL_LAYERS) };
+    delete command.look;
+    delete command.position_ms;
+  }
   if (kind.needs === "prop" && step.media !== step.stored?.media) Object.assign(command, propShow(step.media));
   else if (kind.may === "prop" && step.media) command.media = step.media;
   else if (kind.may === "prop") delete command.media;
@@ -3062,6 +3077,8 @@ function macroDraftReady() {
       if (needs === "look") return !!step.look;
       if (needs === "prop") return !!step.media;
       if (needs === "text") return !!(step.text && step.text.trim());
+      if (needs === "position") return Number.isFinite(step.position_ms) && step.position_ms >= 0;
+      if (needs === "layers") return !!step.audience && !!step.stream;
       return true;
     });
 }
@@ -3092,7 +3109,35 @@ function renderMacroDraft() {
       remove);
     row.dataset.step = String(index);
     const picks = kindInfo.needs ?? kindInfo.may;
-    if (picks) {
+    if (picks === "position") {
+      const field = el("input", { className: "input", type: "number", min: "0", step: "1",
+        value: step.position_ms ?? 0, placeholder: "Position (ms)", autocomplete: "off" });
+      field.dataset.position = "";
+      field.addEventListener("input", () => {
+        const ms = Number(field.value);
+        step.position_ms = Number.isFinite(ms) ? Math.max(0, Math.round(ms)) : undefined;
+        $("#macSave").disabled = app.link !== "up" || !macroDraftReady();
+      });
+      field.addEventListener("change", () => field.dispatchEvent(new Event("input")));
+      row.append(field);
+    } else if (picks === "layers") {
+      const layersFor = (screen) => el("div", { className: "checks", role: "group", ariaLabel: `${screen} shows` },
+        ...Object.entries(LAYER_NAMES).map(([layer, label]) => {
+          const button = el("button", { type: "button", className: "check", disabled: busy }, label);
+          button.dataset.screen = screen;
+          button.dataset.layer = layer;
+          button.setAttribute("aria-pressed", String(!!step[screen]?.[layer]));
+          button.addEventListener("click", () => {
+            step[screen] = { ...step[screen], [layer]: !step[screen][layer] };
+            app.drawn.macros = "";
+            renderMacros();
+          });
+          return button;
+        }));
+      row.append(
+        el("div", { className: "grow" }, el("div", { className: "small" }, "Audience"), layersFor("audience")),
+        el("div", { className: "grow" }, el("div", { className: "small" }, "Stream"), layersFor("stream")));
+    } else if (picks) {
       const field = picks === "text"
         ? el("input", { className: "input", type: "text", value: step.text ?? "", placeholder: "The words to show", autocomplete: "off", spellcheck: "false" })
         : el("select", { className: "input" },
@@ -3176,6 +3221,11 @@ function editMacro(stored) {
       if (command.look) step.look = command.look;
       if (command.media) step.media = command.media;
       if (command.text != null) step.text = command.text;
+      if (command.position_ms != null) step.position_ms = command.position_ms;
+      if (command.type === "set_look") {
+        step.audience = { ...(command.audience ?? ALL_LAYERS) };
+        step.stream = { ...(command.stream ?? ALL_LAYERS) };
+      }
       return step;
     }),
   };
@@ -3195,6 +3245,11 @@ async function addMacroStep() {
   if (kind.needs === "look") step.look = macroPicks("look")[0]?.id;
   if (kind.needs === "prop") step.media = macroPicks("prop")[0]?.id;
   if (kind.needs === "text") step.text = "";
+  if (kind.needs === "position") step.position_ms = 0;
+  if (kind.needs === "layers") {
+    step.audience = { ...ALL_LAYERS };
+    step.stream = { ...ALL_LAYERS };
+  }
   app.macDraft.steps = [...app.macDraft.steps, step];
   app.drawn.macros = "";
   renderMacros();
