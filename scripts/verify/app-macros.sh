@@ -1,33 +1,69 @@
 #!/bin/bash
-# Proves: Launches the engine on a scratch home with a timer and two stored macros, and the operator app headless
-# against it, through `app_drive.sh`. It checks that the Macros sheet lists Freeze and All screens pinned above the
-# stored macros with their steps, named as the step picker names them, and ids; that Run on a stored macro runs its steps in the engine and closes the sheet; that
-# the pinned Freeze freezes and unfreezes the screens and shows it on; that a refused macro leaves the sheet open and
-# says why; and that a volunteer can make a macro in the sheet (Clear all then Freeze), run it, and delete it, with
-# no CLI; and that saving an edited macro keeps a step's theme, which the sheet doesn't show.
+# Proves: Launches the engine on a scratch home with a timer, a message, a made-up video, a stage layout, a two-slide
+# song in a playlist and two stored macros, and the operator app headless against it, through `app_drive.sh`. It checks
+# that the Macros sheet lists Freeze and All screens pinned above the stored macros with their steps, named as the step
+# picker names them, and ids; that the step picker offers every step a volunteer stacks, Clear with its All / Slide /
+# Media / Audio layers; that Run on a stored macro runs its steps in the engine and closes the sheet; that the pinned
+# Freeze freezes and unfreezes the screens; that a refused macro leaves the sheet open and says why; that a volunteer
+# can make, run, edit and delete a macro in the sheet with no CLI, keeping a step's theme the sheet doesn't show; and
+# that sheet-made macros of Show cue / Next / Back, Show lower third / Reset timer, Play / Pause / Stop / Clear lower
+# third, Stage note / Set stage layout / Clear stage note, Set loop, Set look / Seek, Set transition and Clear layers
+# are stored as the engine's commands and do what they say when run.
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/app/
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-macros
-usage="usage: scripts/verify/app-macros.sh [--bin <dir>]: starts the engine on a scratch home with stored macros and the operator app headless against it, then drives the Macros sheet: it lists Freeze and All screens pinned above the stored macros with their steps, Run runs a stored macro in the engine, a pinned Run flips its switch, a refused macro leaves the sheet open saying why, and Save macro / Delete make and remove a macro with no CLI"
-snap='const rows=[...document.querySelectorAll("#macroList > div")];const err=$("#macroErr");const neu=$("#macNewErr");return {tag,link:$("#link").dataset.state||"",onair:($("#onair")||{textContent:""}).textContent,btn:!!$("#macrosBtn"),open:!!($("#sheetMacros")||{}).open,ids:rows.map(r=>r.dataset.macro).join(","),tags:$$("#macroList .idtag").map(t=>t.textContent).join(","),rows:rows.map(r=>r.textContent).join(" | "),err:err&&!err.hidden?err.textContent:"",name:($("#macNewName")||{value:""}).value,steps:$$("#macSteps > div").map(r=>(r.querySelector(".k")||{textContent:""}).textContent),saveDisabled:!!($("#macSave")||{}).disabled,empty:($("#macroEmpty")&&!$("#macroEmpty").hidden)?(($("#macroEmptyHead")||{textContent:""}).textContent+"|"+(($("#macroEmptyWhy")||{textContent:""}).textContent)): "",newErr:neu&&!neu.hidden?neu.textContent:""}'
+usage="usage: scripts/verify/app-macros.sh [--bin <dir>]: starts the engine on a scratch home with stored macros and the operator app headless against it, then drives the Macros sheet: it lists the pinned and stored macros with their steps, the step picker offers every step a volunteer stacks, Run runs a stored macro in the engine, a refused macro leaves the sheet open saying why, Save macro / Edit / Delete need no CLI, and each kind of sheet-made step is stored as the engine's command and runs"
+snap='const rows=[...document.querySelectorAll("#macroList > div")];const err=$("#macroErr");const neu=$("#macNewErr");const first=$$("#macSteps select")[0];const opts=(s)=>[...(s||{options:[]}).options].map(o=>o.value);return {tag,link:$("#link").dataset.state||"",onair:($("#onair")||{textContent:""}).textContent,btn:!!$("#macrosBtn"),open:!!($("#sheetMacros")||{}).open,ids:rows.map(r=>r.dataset.macro).join(","),tags:$$("#macroList .idtag").map(t=>t.textContent).join(","),rows:rows.map(r=>r.textContent).join(" | "),err:err&&!err.hidden?err.textContent:"",name:($("#macNewName")||{value:""}).value,steps:$$("#macSteps > div").map(r=>(r.querySelector(".k")||{textContent:""}).textContent),kinds:opts($("#macStepKind")).join(","),cues:opts(first).join(","),layouts:opts(first).join(","),picks:opts(first).join(","),clearLayers:opts(first).filter(Boolean).join(","),layers:$$("#macSteps [data-layer]").map(b=>`${b.dataset.screen}:${b.dataset.layer}=${b.getAttribute("aria-pressed")}`).join(","),position:($$("#macSteps input[data-position]")[0]||{value:""}).value,moves:$$("#macSteps select").map(s=>s.value).join(","),saveDisabled:!!($("#macSave")||{}).disabled,empty:($("#macroEmpty")&&!$("#macroEmpty").hidden)?(($("#macroEmptyHead")||{textContent:""}).textContent+"|"+(($("#macroEmptyWhy")||{textContent:""}).textContent)): "",newErr:neu&&!neu.hidden?neu.textContent:""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
-start_engine
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
+files="$scratch/files"
+setup mkdir -p "$files"
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "testsrc2=s=640x360:r=30:d=8" -c:v h264_videotoolbox -b:v 2M -pix_fmt yuv420p "$files/clip.mp4"
+start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin"
 "$cli" timer add speaking "Speaking" --countdown 30:00 > /dev/null 2>> "$log" < /dev/null
+"$cli" media import "$files/clip.mp4" --id clip --name "Harbour clip" > /dev/null 2>> "$log" || fail "importing the video"
+printf '%s' '{"id":"band","name":"Band","boxes":[{"part":"clock","frame":{"x":40,"y":40,"width":580,"height":160}}]}' \
+  | "$cli" stage-layout add > /dev/null 2>> "$log" || fail "storing the band stage layout"
+"$cli" message add parking "Parking" "The car park is full" > /dev/null 2>> "$log" < /dev/null
 printf '%s' '[{"area":"live","type":"show_text","text":"The Good Shepherd"},{"area":"live","type":"start_timer","timer":"speaking"}]' | "$cli" macro add speaking "Speaking" > /dev/null 2>> "$log"
 printf '%s' '[{"area":"live","type":"start_timer","timer":"gone"}]' | "$cli" macro add broken "Broken" > /dev/null 2>> "$log"
+setup python3 -I -c 'import json,sys; json.dump({"id":"harbour","title":"Harbour Song","sections":[{"id":"verse-1","text":"Harbour lights\n\nLift your eyes"}]}, open(sys.argv[1],"w"))' \
+  "$scratch/harbour.json"
+setup_to /dev/null "$cli" song add "$scratch/harbour.json"
+setup_to /dev/null "$cli" playlist create sunday "Sunday"
+setup_to /dev/null "$cli" playlist add sunday '{"kind":"song","song":"harbour"}'
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
 
 # status <expr>: evaluates a Python expression over the engine's live state, as `s`.
 status() { "$cli" live status | python3 -I -c 'import json,sys; s=json.load(sys.stdin); print(json.dumps(eval(sys.argv[1]), ensure_ascii=False))' "$1"; }
 open_sheet='await d.until(s=>s.link==="up"&&s.onair!=="");d.$("#macrosBtn").click();await d.until(s=>s.open&&s.ids.split(",").length===4)'
 run() { printf 'd.$("#macroList > [data-macro=\\"%s\\"] [data-act=\\"run\\"]").click();' "$1"; }
+# pick_layer <index> <id>: sets the Clear step's layer select at that step index.
+pick_layer() { printf '{const f=d.$$("#macSteps select")[%s];f.value="%s";f.dispatchEvent(new Event("change"))}' "$1" "$2"; }
 
 ask listed "$open_sheet"
 [ "$(ui listed ids)" = "freeze,all-screens,broken,speaking" ] && [[ "$(ui listed rows)" == *"Freeze · pinned"* ]] && [[ "$(ui listed rows)" == *"show words The Good Shepherd, start timer speaking"* ]] && [ "$(ui listed tags)" = "broken,speaking" ] \
   && ok "the Macros sheet lists Freeze and All screens pinned above the stored macros, each with their steps, and each stored macro's id for Companion" || fail "the Macros sheet: $(cat "$evidence/listed.json")"
+kinds="$(ui listed kinds)"
+[[ ",$kinds," == *",set_loop,"* && ",$kinds," != *",run_macro,"* ]] \
+  && ok "the step picker offers Set loop, and no Run macro step the engine would refuse to store" || fail "the step picker kinds: $kinds"
+[[ "$kinds" == *show_cue* && "$kinds" == *next* && "$kinds" == *back* ]] \
+  && ok "the step picker offers Show cue, Next and Back" || fail "the step picker kinds: $kinds"
+[[ ",$kinds," == *",play,"* && ",$kinds," == *",pause,"* && ",$kinds," == *",stop,"* && ",$kinds," == *",clear_lower_third,"* ]] \
+  && ok "the step picker offers Play, Pause, Stop and Clear lower third" || fail "the step picker kinds: $kinds"
+[[ "$kinds" == *stage_note* && "$kinds" == *clear_stage_note* && "$kinds" == *set_stage_layout* ]] \
+  && ok "the step picker offers Stage note, Clear stage note and Set stage layout" || fail "the step picker kinds: $kinds"
+[[ ",$kinds," == *",seek,"* && ",$kinds," == *",set_look,"* ]] \
+  && ok "the step picker offers Seek and Set look" || fail "the step picker kinds: $kinds"
+
+ask clear-kinds 'd.$("#macStepKind").value="clear";d.$("#macStepAdd").click();await d.until(s=>s.steps.length===1&&s.clearLayers==="all,slide,media,audio")'
+[[ ",$(ui clear-kinds kinds)," == *",clear,"* ]] && [ "$(ui clear-kinds clearLayers)" = "all,slide,media,audio" ] \
+  && ok "Clear's layer picker offers All, Slide, Media and Audio" || fail "Clear layer picker: kinds=$(ui clear-kinds kinds) layers=$(ui clear-kinds clearLayers) $(cat "$evidence/clear-kinds.json")"
+ask clear-kinds-drop 'd.$$("#macSteps > div")[0].querySelector("button").click();await d.until(s=>s.steps.length===0)'
 
 ask ran "$(run speaking)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
 [ "$(status '[s["live"].get("text"), [t["timer"] for t in s.get("timers", [])]]')" = '["The Good Shepherd", ["speaking"]]' ] \
@@ -49,12 +85,15 @@ ask made 'd.type("#macNewName","Clear freeze");d.$("#macStepKind").value="clear"
   && ok "Save macro stores Clear freeze from the sheet with no CLI" || fail "making a macro: $(cat "$evidence/made.json")"
 
 "$cli" macro list > "$evidence/after-add.json" 2>> "$log"
-python3 -I - "$evidence/after-add.json" <<'PY' && ok "the engine keeps Clear freeze as clear then freeze" || fail "engine macros after add: $(cat "$evidence/after-add.json")"
+python3 -I - "$evidence/after-add.json" <<'PY' && ok "the engine keeps Clear freeze as clear all then freeze" || fail "engine macros after add: $(cat "$evidence/after-add.json")"
 import json, sys
 macros = json.load(open(sys.argv[1]))["macros"]
 [made] = [m for m in macros if m["id"] == "clear-freeze"]
 assert made["name"] == "Clear freeze", made
-assert [c["type"] for c in made["commands"]] == ["clear", "freeze"], made
+assert made["commands"] == [
+    {"area": "live", "type": "clear", "layers": "all"},
+    {"area": "live", "type": "freeze"},
+], made
 PY
 
 ask homemade "$(run clear-freeze)"'await d.until(s=>!s.open&&s.onair==="FROZEN")'
@@ -81,5 +120,215 @@ import json, sys
 assert made["name"] == "Welcome all", made
 assert made["commands"][0].get("theme") == "lyrics", made
 PY
+
+# Show cue (playlist item), Next and Back from the sheet, as a clicker would step the service.
+ask nav 'd.$("#macrosBtn").click();await d.until(s=>s.open&&s.kinds.includes("show_cue")&&s.kinds.includes("next")&&s.kinds.includes("back"));d.type("#macNewName","Step through");d.$("#macStepKind").value="show_cue";d.$("#macStepAdd").click();await d.until(s=>s.steps.length===1&&s.cues.includes("sunday@0"));const cue=d.$$("#macSteps select")[0];cue.value="sunday@0";cue.dispatchEvent(new Event("change"));d.$("#macStepKind").value="next";d.$("#macStepAdd").click();d.$("#macStepKind").value="back";d.$("#macStepAdd").click();await d.until(s=>!s.saveDisabled&&s.steps.length===3&&s.steps.join("|")==="1. Show cue|2. Next|3. Back");d.$("#macSave").click();await d.until(s=>s.ids.split(",").includes("step-through")&&s.name==="")'
+[ "$(ui nav ids)" = "freeze,all-screens,broken,speaking,step-through,welcome" ] \
+  && ok "Save macro stores Step through as Show cue, Next and Back from the sheet" || fail "making Step through: $(cat "$evidence/nav.json")"
+
+"$cli" macro list > "$evidence/after-nav.json" 2>> "$log"
+python3 -I - "$evidence/after-nav.json" <<'PY' && ok "the engine keeps Step through as show_cue of Sunday's Harbour Song, then next, then back" || fail "engine macros after nav: $(cat "$evidence/after-nav.json")"
+import json, sys
+macros = json.load(open(sys.argv[1]))["macros"]
+[made] = [m for m in macros if m["id"] == "step-through"]
+assert made["name"] == "Step through", made
+assert [c["type"] for c in made["commands"]] == ["show_cue", "next", "back"], made
+cue = made["commands"][0]
+assert cue["cue"] == {"kind": "song", "song": "harbour"}, cue
+assert cue.get("slide", 0) == 0, cue
+assert cue["from"] == {"playlist": "sunday", "at": 0}, cue
+PY
+
+setup_to /dev/null "$cli" live unfreeze
+setup_to /dev/null "$cli" live clear
+ask stepped "$(run step-through)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
+[ "$(status '[s["live"].get("cue",{}).get("song"), s["live"].get("index"), (s["live"].get("from") or {}).get("playlist"), (s["live"].get("from") or {}).get("at")]')" = '["harbour", 0, "sunday", 0]' ] \
+  && ok "Run on Step through shows the playlist item, steps Next, then Back to its first slide" \
+  || fail "running Step through: engine $(status 's.get("live")'), app $(cat "$evidence/stepped.json")"
+"$cli" timer start speaking > /dev/null 2>> "$log" < /dev/null
+ask lower 'd.$("#macrosBtn").click();await d.until(s=>s.open);d.type("#macNewName","Pastor reset");d.$("#macStepKind").value="show_lower_third";d.$("#macStepAdd").click();d.$("#macStepKind").value="reset_timer";d.$("#macStepAdd").click();await d.until(s=>s.steps.length===2&&s.picks.includes("speaking"));const timer=d.$$("#macSteps select")[0];timer.value="speaking";timer.dispatchEvent(new Event("change"));const inputs=d.$$("#macSteps input");inputs[0].value="Pastor Dan";inputs[0].dispatchEvent(new Event("input",{bubbles:true}));inputs[1].value="Lead Pastor";inputs[1].dispatchEvent(new Event("input",{bubbles:true}));await d.until(s=>!s.saveDisabled);d.$("#macSave").click();await d.until(s=>s.ids.split(",").includes("pastor-reset")&&s.name==="")'
+"$cli" macro list > "$evidence/after-lower.json" 2>> "$log"
+python3 -I - "$evidence/after-lower.json" <<'PY' && ok "Save macro stores Show lower third then Reset timer from the picker" || fail "engine macros after lower: $(cat "$evidence/after-lower.json"), app $(cat "$evidence/lower.json")"
+import json, sys
+[made] = [m for m in json.load(open(sys.argv[1]))["macros"] if m["id"] == "pastor-reset"]
+assert made["name"] == "Pastor reset", made
+assert made["commands"] == [
+    {"area": "live", "type": "show_lower_third", "name": "Pastor Dan", "second": "Lead Pastor"},
+    {"area": "live", "type": "reset_timer", "timer": "speaking"},
+], made
+PY
+[ "$(status '[t["timer"] for t in s.get("timers", [])]')" = '["speaking"]' ] \
+  && ok "the speaking timer is running before Pastor reset" || fail "speaking before Pastor reset: $(status 's.get("timers")')"
+
+ask ran-lower "$(run pastor-reset)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
+[ "$(status '(s.get("lower_third") or {}).get("name"), (s.get("lower_third") or {}).get("second"), [t["timer"] for t in s.get("timers", [])]')" = '["Pastor Dan", "Lead Pastor", []]' ] \
+  && ok "Run on Pastor reset puts the lower third up and resets the timer" \
+  || fail "running Pastor reset: engine $(status 's.get("lower_third"), s.get("timers")'), app $(cat "$evidence/ran-lower.json")"
+# forget <id>...: deletes macros an earlier check made, so the next check's list is the stored ones and its own.
+forget() { for id in "$@"; do setup_to /dev/null "$cli" macro delete "$id"; done; }
+
+forget step-through pastor-reset
+# Play, Pause, Stop and Clear lower third from the sheet: hold a live video, then rewind it and clear a name.
+ask media 'd.$("#macrosBtn").click();await d.until(s=>s.open&&s.kinds.includes("play,pause,stop")&&s.kinds.includes("clear_lower_third"));d.type("#macNewName","Clip hold");d.$("#macStepKind").value="play";d.$("#macStepAdd").click();d.$("#macStepKind").value="pause";d.$("#macStepAdd").click();d.$("#macStepKind").value="stop";d.$("#macStepAdd").click();d.$("#macStepKind").value="clear_lower_third";d.$("#macStepAdd").click();await d.until(s=>!s.saveDisabled&&s.steps.length===4&&s.steps.join("|")==="1. Play|2. Pause|3. Stop|4. Clear lower third");d.$("#macSave").click();await d.until(s=>s.ids.split(",").includes("clip-hold")&&s.name==="")'
+[ "$(ui media ids)" = "freeze,all-screens,broken,clip-hold,speaking,welcome" ] \
+  && ok "Save macro stores Clip hold as Play, Pause, Stop and Clear lower third from the sheet" || fail "making Clip hold: $(cat "$evidence/media.json")"
+
+"$cli" macro list > "$evidence/after-media.json" 2>> "$log"
+python3 -I - "$evidence/after-media.json" <<'PY' && ok "the engine keeps Clip hold as play, pause, stop, then clear_lower_third" || fail "engine macros after media: $(cat "$evidence/after-media.json")"
+import json, sys
+macros = json.load(open(sys.argv[1]))["macros"]
+[made] = [m for m in macros if m["id"] == "clip-hold"]
+assert made["name"] == "Clip hold", made
+assert [c["type"] for c in made["commands"]] == ["play", "pause", "stop", "clear_lower_third"], made
+assert all(c.get("area") == "live" for c in made["commands"]), made
+PY
+
+"$cli" live cue '{"kind":"media","media":"clip"}' > /dev/null 2>> "$log" || fail "cueing the video: $(tail -n 2 "$log")"
+"$cli" lower-third show "Pastor Dan" --second "Lead Pastor" > /dev/null 2>> "$log" < /dev/null || fail "showing the lower third: $(tail -n 2 "$log")"
+[ "$(status '(s.get("video") or {}).get("playing"), (s.get("video") or {}).get("position_ms"), (s.get("lower_third") or {}).get("name")')" = '[false, 0, "Pastor Dan"]' ] \
+  && ok "the video waits on its first frame with the lower third up before Clip hold" \
+  || fail "before Clip hold: $(status 's.get("video"), s.get("lower_third")')"
+
+ask held "$(run clip-hold)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
+[ "$(status '(s.get("video") or {}).get("playing"), (s.get("video") or {}).get("position_ms"), s.get("lower_third")')" = '[false, 0, null]' ] \
+  && ok "Run on Clip hold plays then holds then rewinds the video and clears the lower third" \
+  || fail "running Clip hold: engine $(status 's.get("video"), s.get("lower_third")'), app $(cat "$evidence/held.json")"
+forget clip-hold
+# Stage note, Set stage layout and Clear stage note from the sheet, as a volunteer would cue the band.
+ask stage 'd.$("#macrosBtn").click();await d.until(s=>s.open&&s.kinds.includes("stage_note")&&s.kinds.includes("clear_stage_note")&&s.kinds.includes("set_stage_layout"));d.type("#macNewName","Stage wrap");d.$("#macStepKind").value="stage_note";d.$("#macStepAdd").click();d.$("#macStepKind").value="set_stage_layout";d.$("#macStepAdd").click();d.$("#macStepKind").value="clear_stage_note";d.$("#macStepAdd").click();await d.until(s=>s.steps.length===3&&s.layouts.includes("band"));const note=d.$$("#macSteps input")[0];note.value="Wrap up in 5";note.dispatchEvent(new Event("input",{bubbles:true}));const layout=d.$$("#macSteps select")[0];layout.value="band";layout.dispatchEvent(new Event("change"));await d.until(s=>!s.saveDisabled&&s.steps.join("|")==="1. Stage note|2. Set stage layout|3. Clear stage note");d.$("#macSave").click();await d.until(s=>s.ids.split(",").includes("stage-wrap")&&s.name==="")'
+[ "$(ui stage ids)" = "freeze,all-screens,broken,speaking,stage-wrap,welcome" ] \
+  && ok "Save macro stores Stage wrap as Stage note, Set stage layout and Clear stage note from the sheet" || fail "making Stage wrap: $(cat "$evidence/stage.json")"
+
+"$cli" macro list > "$evidence/after-stage.json" 2>> "$log"
+python3 -I - "$evidence/after-stage.json" <<'PY' && ok "the engine keeps Stage wrap as stage_note, set_stage_layout of band, then clear_stage_note" || fail "engine macros after stage: $(cat "$evidence/after-stage.json")"
+import json, sys
+macros = json.load(open(sys.argv[1]))["macros"]
+[made] = [m for m in macros if m["id"] == "stage-wrap"]
+assert made["name"] == "Stage wrap", made
+assert made["commands"] == [
+    {"area": "live", "type": "stage_note", "text": "Wrap up in 5"},
+    {"area": "live", "type": "set_stage_layout", "layout": "band"},
+    {"area": "live", "type": "clear_stage_note"},
+], made
+PY
+
+"$cli" live unfreeze > /dev/null 2>> "$log"
+ask ran-stage "$(run stage-wrap)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
+[ "$(status '(s.get("screens") or {}).get("note"), (s.get("screens") or {}).get("stage_layout")')" = '[null, "band"]' ] \
+  && ok "Run on Stage wrap puts the Band layout on the stage and clears the note after setting it" \
+  || fail "running Stage wrap: engine $(status 's.get("screens")'), app $(cat "$evidence/ran-stage.json")"
+
+# Set loop: hard (Loop), soft, then stop — stored as on / on+soft / off.
+ask looped 'd.$("#macrosBtn").click();await d.until(s=>s.open);d.type("#macNewName","Loop soft stop");d.$("#macStepKind").value="set_loop";d.$("#macStepAdd").click();await d.until(s=>s.steps.length===1&&s.picks.includes("on")&&s.picks.includes("soft")&&s.picks.includes("off"));const modes=d.$$("#macSteps select");modes[0].value="on";modes[0].dispatchEvent(new Event("change"));d.$("#macStepKind").value="set_loop";d.$("#macStepAdd").click();await d.until(s=>s.steps.length===2);d.$$("#macSteps select")[1].value="soft";d.$$("#macSteps select")[1].dispatchEvent(new Event("change"));d.$("#macStepKind").value="set_loop";d.$("#macStepAdd").click();await d.until(s=>s.steps.length===3);d.$$("#macSteps select")[2].value="off";d.$$("#macSteps select")[2].dispatchEvent(new Event("change"));await d.until(s=>!s.saveDisabled&&s.steps.join("|")==="1. Set loop|2. Set loop|3. Set loop");d.$("#macSave").click();await d.until(s=>s.ids.split(",").includes("loop-soft-stop")&&s.name==="")'
+"$cli" macro list > "$evidence/after-loop.json" 2>> "$log"
+python3 -I - "$evidence/after-loop.json" <<'PY' && ok "Save macro stores Set loop as hard, soft, then stop from the picker" || fail "engine macros after loop: $(cat "$evidence/after-loop.json"), app $(cat "$evidence/looped.json")"
+import json, sys
+[made] = [m for m in json.load(open(sys.argv[1]))["macros"] if m["id"] == "loop-soft-stop"]
+assert made["name"] == "Loop soft stop", made
+assert made["commands"] == [
+    {"area": "live", "type": "set_loop", "on": True},
+    {"area": "live", "type": "set_loop", "on": True, "soft": True},
+    {"area": "live", "type": "set_loop", "on": False},
+], made
+PY
+[[ "$(ui looped rows)" == *"loop, soft loop, stop looping"* ]] \
+  && ok "the sheet lists Loop soft stop in the picker's words" \
+  || fail "Loop soft stop row words: $(ui looped rows)"
+
+ask ran-loop "$(run loop-soft-stop)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
+[ -z "$(ui ran-loop error)" ] && [ "$(ui ran-loop open)" = False ] \
+  && ok "Run on Loop soft stop runs its set_loop steps and closes the sheet" \
+  || fail "running Loop soft stop: app $(cat "$evidence/ran-loop.json")"
+
+# Soft alone: stored with soft:true so a live video would report soft_loop.
+ask soft-only 'd.$("#macrosBtn").click();await d.until(s=>s.open);d.type("#macNewName","Soft loop");d.$("#macStepKind").value="set_loop";d.$("#macStepAdd").click();await d.until(s=>s.steps.length===1);d.$$("#macSteps select")[0].value="soft";d.$$("#macSteps select")[0].dispatchEvent(new Event("change"));await d.until(s=>!s.saveDisabled);d.$("#macSave").click();await d.until(s=>s.ids.split(",").includes("soft-loop")&&s.name==="")'
+"$cli" macro list > "$evidence/after-soft.json" 2>> "$log"
+python3 -I - "$evidence/after-soft.json" <<'PY' && ok "Save macro stores Soft loop as set_loop on with soft" || fail "engine macros after soft: $(cat "$evidence/after-soft.json"), app $(cat "$evidence/soft-only.json")"
+import json, sys
+[made] = [m for m in json.load(open(sys.argv[1]))["macros"] if m["id"] == "soft-loop"]
+assert made["commands"] == [{"area": "live", "type": "set_loop", "on": True, "soft": True}], made
+PY
+ask ran-soft "$(run soft-loop)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
+[ -z "$(ui ran-soft error)" ] \
+  && ok "Run on Soft loop runs set_loop soft from the sheet" \
+  || fail "running Soft loop: app $(cat "$evidence/ran-soft.json")"
+
+forget stage-wrap loop-soft-stop soft-loop
+# Set look (layer toggles, not Use look) then Seek (position_ms) from the sheet.
+ask seeklook 'd.$("#macrosBtn").click();await d.until(s=>s.open&&s.kinds.includes("seek")&&s.kinds.includes("set_look"));d.type("#macNewName","Words rewind");d.$("#macStepKind").value="set_look";d.$("#macStepAdd").click();await d.until(s=>s.steps.length===1&&s.layers.includes("audience:media=true"));for (const layer of ["media","props"]) { for (const screen of ["audience","stream"]) { d.$(`#macSteps [data-screen="${screen}"][data-layer="${layer}"]`).click(); } }await d.until(s=>s.layers.includes("audience:media=false")&&s.layers.includes("stream:props=false"));d.$("#macStepKind").value="seek";d.$("#macStepAdd").click();await d.until(s=>s.steps.length===2&&s.position==="0");const pos=d.$$("#macSteps input[data-position]")[0];pos.value="1500";pos.dispatchEvent(new Event("input",{bubbles:true}));await d.until(s=>!s.saveDisabled&&s.position==="1500"&&s.steps.join("|")==="1. Set look|2. Seek");d.$("#macSave").click();await d.until(s=>s.ids.split(",").includes("words-rewind")&&s.name==="")'
+[ "$(ui seeklook ids)" = "freeze,all-screens,broken,speaking,welcome,words-rewind" ] \
+  && ok "Save macro stores Words rewind as Set look then Seek from the sheet" || fail "making Words rewind: $(cat "$evidence/seeklook.json")"
+
+"$cli" macro list > "$evidence/after-seeklook.json" 2>> "$log"
+python3 -I - "$evidence/after-seeklook.json" <<'PY' && ok "the engine keeps Words rewind as set_look of words layers, then seek to 1500 ms" || fail "engine macros after seeklook: $(cat "$evidence/after-seeklook.json")"
+import json, sys
+macros = json.load(open(sys.argv[1]))["macros"]
+[made] = [m for m in macros if m["id"] == "words-rewind"]
+assert made["name"] == "Words rewind", made
+assert [c["type"] for c in made["commands"]] == ["set_look", "seek"], made
+look, seek = made["commands"]
+words = {"slide": True, "media": False, "message": True, "props": False, "lower_third": True}
+assert look["audience"] == words, look
+assert look["stream"] == words, look
+assert "look" not in look, look
+assert seek == {"area": "live", "type": "seek", "position_ms": 1500}, seek
+PY
+
+"$cli" live unfreeze > /dev/null 2>> "$log"
+setup_to /dev/null "$cli" live clear
+"$cli" live look --audience slide,media,message,props,lower-third --stream slide,media,message,props,lower-third > /dev/null 2>> "$log" < /dev/null
+[ "$(status '[sorted(k for k, v in s["screens"]["look"][screen].items() if v) for screen in ("audience", "stream")]')" = '[["lower_third", "media", "message", "props", "slide"], ["lower_third", "media", "message", "props", "slide"]]' ] \
+  && ok "every layer is on before Words rewind" || fail "before Words rewind: $(status 's.get("screens")')"
+
+ask ran-seeklook "$(run words-rewind)"'await d.until(s=>s.err!=="")'
+[ "$(status '[sorted(k for k, v in s["screens"]["look"][screen].items() if v) for screen in ("audience", "stream")]')" = '[["lower_third", "message", "slide"], ["lower_third", "message", "slide"]]' ] \
+  && [ "$(ui ran-seeklook open)" = True ] && [[ "$(ui ran-seeklook err)" == *"cue a video"* ]] \
+  && ok "Run on Words rewind sets the words layers, then stops on Seek with no video live" \
+  || fail "running Words rewind: engine $(status 's.get("screens")'), app $(cat "$evidence/ran-seeklook.json")"
+# Set transition: screen + cut/dissolve, matching the Live column's { area, type, screen, kind, ms }.
+ask transition 'await d.until(s=>s.open&&s.kinds.includes("set_transition"));d.type("#macNewName","Audience cut");d.$("#macStepKind").value="set_transition";d.$("#macStepAdd").click();await d.until(s=>s.steps.length===1&&s.moves==="audience,dissolve:500");const style=d.$$("#macSteps select")[1];style.value="cut";style.dispatchEvent(new Event("change"));d.$("#macStepKind").value="set_transition";d.$("#macStepAdd").click();await d.until(s=>s.steps.length===2);const screen=d.$$("#macSteps select")[2];screen.value="stream";screen.dispatchEvent(new Event("change"));await d.until(s=>s.moves.split(",").slice(2).join(",")==="stream,dissolve:500");const dissolve=d.$$("#macSteps select")[3];dissolve.value="dissolve:1000";dissolve.dispatchEvent(new Event("change"));await d.until(s=>!s.saveDisabled&&s.moves==="audience,cut,stream,dissolve:1000");d.$("#macSave").click();await d.until(s=>s.ids.split(",").includes("audience-cut")&&s.name==="")'
+"$cli" macro list > "$evidence/after-transition.json" 2>> "$log"
+python3 -I - "$evidence/after-transition.json" <<'PY' && ok "Save macro stores Set transition as audience cut then stream dissolve 1 s" || fail "engine macros after transition: $(cat "$evidence/after-transition.json"), app $(cat "$evidence/transition.json")"
+import json, sys
+[made] = [m for m in json.load(open(sys.argv[1]))["macros"] if m["id"] == "audience-cut"]
+assert made["name"] == "Audience cut", made
+assert made["commands"] == [
+    {"area": "live", "type": "set_transition", "screen": "audience", "kind": "cut", "ms": 500},
+    {"area": "live", "type": "set_transition", "screen": "stream", "kind": "dissolve", "ms": 1000},
+], made
+PY
+
+ask ran-transition "$(run audience-cut)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
+[ "$(status 's.get("screens", {}).get("transitions")')" = '{"audience": {"kind": "cut", "ms": 500}, "stream": {"kind": "dissolve", "ms": 1000}, "clear": {"kind": "dissolve", "ms": 500}}' ] \
+  && ok "Run on Audience cut sets the audience screen to cut and the stream screen to a 1 s dissolve" \
+  || fail "running Audience cut: engine $(status 's.get("screens")'), app $(cat "$evidence/ran-transition.json")"
+forget words-rewind audience-cut
+# Clear slide / media / audio via Clear.layers, as F2 / F3 / F5 and LiveCmd ClearLayers.
+ask layers 'd.$("#macrosBtn").click();await d.until(s=>s.open&&s.kinds.includes("clear"));d.type("#macNewName","Layer clears");d.$("#macStepKind").value="clear";d.$("#macStepAdd").click();await d.until(s=>s.steps.length===1&&s.clearLayers==="all,slide,media,audio");'"$(pick_layer 0 slide)"'d.$("#macStepKind").value="clear";d.$("#macStepAdd").click();await d.until(s=>s.steps.length===2);'"$(pick_layer 1 media)"'d.$("#macStepKind").value="clear";d.$("#macStepAdd").click();await d.until(s=>s.steps.length===3);'"$(pick_layer 2 audio)"'await d.until(s=>!s.saveDisabled&&s.steps.join("|")==="1. Clear|2. Clear|3. Clear");d.$("#macSave").click();await d.until(s=>s.ids.split(",").includes("layer-clears")&&s.name==="")'
+[ "$(ui layers ids)" = "freeze,all-screens,broken,layer-clears,speaking,welcome" ] \
+  && ok "Save macro stores Layer clears as Clear slide, media and audio from the sheet" || fail "making Layer clears: $(cat "$evidence/layers.json")"
+
+"$cli" macro list > "$evidence/after-layers.json" 2>> "$log"
+python3 -I - "$evidence/after-layers.json" <<'PY' && ok "the engine keeps Layer clears as clear with ClearLayers slide, media and audio" || fail "engine macros after layers: $(cat "$evidence/after-layers.json")"
+import json, sys
+macros = json.load(open(sys.argv[1]))["macros"]
+[made] = [m for m in macros if m["id"] == "layer-clears"]
+assert made["name"] == "Layer clears", made
+assert made["commands"] == [
+    {"area": "live", "type": "clear", "layers": ["slide"]},
+    {"area": "live", "type": "clear", "layers": ["media"]},
+    {"area": "live", "type": "clear", "layers": ["audio"]},
+], made
+PY
+
+"$cli" live show "Amazing grace" > /dev/null 2>> "$log" < /dev/null || fail "showing words before Layer clears"
+"$cli" message show parking > /dev/null 2>> "$log" < /dev/null || fail "showing the message before Layer clears"
+[ "$(status '[s["live"].get("text"), (s.get("message") or {}).get("message")]')" = '["Amazing grace", "parking"]' ] \
+  && ok "words and the parking message are up before Layer clears" || fail "before Layer clears: $(status 's.get("live"), s.get("message")')"
+
+ask cleared "$(run layer-clears)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
+[ "$(status '[s["live"]["type"], (s.get("message") or {}).get("message")]')" = '["nothing", "parking"]' ] \
+  && ok "Run on Layer clears takes only the words off and leaves the message" \
+  || fail "running Layer clears: engine $(status 's.get("live"), s.get("message")'), app $(cat "$evidence/cleared.json")"
 
 finish
