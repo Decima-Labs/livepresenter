@@ -234,7 +234,8 @@ enum MediaAction {
     Rename { id: String, name: String },
     /// Set how a picture or video fills the screen (fit, fill or stretch), where a video starts
     /// and ends, in milliseconds, and whether it loops; a start or end left out plays from the
-    /// start or to the end, and a video without --loops stops at its end
+    /// start or to the end, and a video without --loops stops at its end. --soft dissolves across
+    /// the loop point and is ignored without --loops
     Settings {
         id: String,
         #[arg(long, default_value = "fit")]
@@ -245,6 +246,9 @@ enum MediaAction {
         end_ms: Option<u64>,
         #[arg(long)]
         loops: bool,
+        /// Dissolve from the last frame into the first when the video loops
+        #[arg(long)]
+        soft: bool,
     },
     /// Put a media item in a folder on its shelf, or take it out of the one it's in with no folder
     Folder {
@@ -875,6 +879,7 @@ fn media_settings(
     start_ms: Option<u64>,
     end_ms: Option<u64>,
     loops: bool,
+    soft: bool,
     client: &Client,
 ) -> Result<String> {
     let settings = livepresenter_api::library::MediaSettings {
@@ -883,6 +888,7 @@ fn media_settings(
         start_ms,
         end_ms,
         loops,
+        soft,
     };
     Ok(serde_json::to_string(
         &client.media_settings(&MediaId::try_from(id)?, &settings)?,
@@ -940,7 +946,8 @@ fn media(action: MediaAction, client: &Client) -> Result<String> {
             start_ms,
             end_ms,
             loops,
-        } => media_settings(id, &scaling, start_ms, end_ms, loops, client)?,
+            soft,
+        } => media_settings(id, &scaling, start_ms, end_ms, loops, soft, client)?,
         MediaAction::Delete { id } => {
             serde_json::to_string(&client.media_delete(&MediaId::try_from(id)?)?)?
         }

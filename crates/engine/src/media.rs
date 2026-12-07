@@ -308,10 +308,9 @@ impl Media {
         item.start_ms = settings.start_ms.filter(|&start| start > 0);
         item.end_ms = settings.end_ms.filter(|&end| end < length);
         if item.kind == MediaKind::Video {
-            let soft = item.looping.as_ref().is_some_and(|set| set.soft);
             item.looping = Some(SetLoop {
                 on: settings.loops,
-                soft: soft && settings.loops,
+                soft: settings.soft && settings.loops,
             });
         }
         let kept = summary(item);
@@ -1178,6 +1177,8 @@ fn summary(item: &Item) -> MediaSummary {
         end_ms: item.end_ms,
         loops: (item.kind == MediaKind::Video)
             .then(|| item.looping.as_ref().is_some_and(|set| set.on)),
+        soft_loop: (item.kind == MediaKind::Video)
+            .then(|| item.looping.as_ref().is_some_and(|set| set.soft)),
     }
 }
 
