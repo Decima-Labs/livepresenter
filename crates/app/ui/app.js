@@ -3001,7 +3001,8 @@ async function openTimers() {
 // A saved macro's steps in the words the step picker uses for them.
 function stepWords(command) {
   const words = macroStepKind(String(command?.type ?? "step")).label.toLowerCase();
-  const what = command?.timer ?? command?.message ?? command?.look ?? command?.media ?? command?.text;
+  const what = command?.timer ?? command?.message ?? command?.look ?? command?.media ?? command?.text
+    ?? command?.name;
   return typeof what === "string" ? `${words} ${what.length > 24 ? `${what.slice(0, 24)}…` : what}` : words;
 }
 
@@ -3021,8 +3022,10 @@ const MACRO_STEP_KINDS = [
   { type: "unfreeze", label: "Unfreeze" },
   { type: "start_timer", label: "Start timer", needs: "timer" },
   { type: "stop_timer", label: "Stop timer", needs: "timer" },
+  { type: "reset_timer", label: "Reset timer", needs: "timer" },
   { type: "show_message", label: "Show message", needs: "message" },
   { type: "show_text", label: "Show words", needs: "text" },
+  { type: "show_lower_third", label: "Show lower third", needs: "name" },
   { type: "use_look", label: "Use look", needs: "look" },
 ];
 
@@ -3040,6 +3043,12 @@ function stepCommand(step) {
   if (step.look) command.look = step.look;
   if (step.text != null) command.text = step.text;
   const kind = macroStepKind(step.type);
+  if (kind.needs === "name") {
+    command.name = (step.name ?? "").trim();
+    const second = (step.second ?? "").trim();
+    if (second) command.second = second;
+    else delete command.second;
+  }
   if (kind.needs === "prop" && step.media !== step.stored?.media) Object.assign(command, propShow(step.media));
   else if (kind.may === "prop" && step.media) command.media = step.media;
   else if (kind.may === "prop") delete command.media;
@@ -3062,6 +3071,7 @@ function macroDraftReady() {
       if (needs === "look") return !!step.look;
       if (needs === "prop") return !!step.media;
       if (needs === "text") return !!(step.text && step.text.trim());
+      if (needs === "name") return !!(step.name && step.name.trim());
       return true;
     });
 }
@@ -3093,8 +3103,9 @@ function renderMacroDraft() {
     row.dataset.step = String(index);
     const picks = kindInfo.needs ?? kindInfo.may;
     if (picks) {
-      const field = picks === "text"
-        ? el("input", { className: "input", type: "text", value: step.text ?? "", placeholder: "The words to show", autocomplete: "off", spellcheck: "false" })
+      const field = picks === "text" || picks === "name"
+        ? el("input", { className: "input", type: "text", value: picks === "name" ? (step.name ?? "") : (step.text ?? ""),
+          placeholder: picks === "name" ? "Name" : "The words to show", autocomplete: "off", spellcheck: "false" })
         : el("select", { className: "input" },
           el("option", { value: "" }, kindInfo.may ? `Every ${picks}` : `Pick a ${picks}`),
           ...macroPicks(picks).map((item) => {
@@ -3104,6 +3115,7 @@ function renderMacroDraft() {
           }));
       field.addEventListener("input", () => {
         if (picks === "text") step.text = field.value;
+        else if (picks === "name") step.name = field.value;
         else if (picks === "timer") step.timer = field.value || undefined;
         else if (picks === "look") step.look = field.value || undefined;
         else if (picks === "prop") step.media = field.value || undefined;
@@ -3112,6 +3124,15 @@ function renderMacroDraft() {
       });
       field.addEventListener("change", () => field.dispatchEvent(new Event("input")));
       row.append(field);
+      if (picks === "name") {
+        const second = el("input", { className: "input", type: "text", value: step.second ?? "",
+          placeholder: "Second line (optional)", autocomplete: "off", spellcheck: "false" });
+        second.addEventListener("input", () => {
+          step.second = second.value;
+          $("#macSave").disabled = app.link !== "up" || !macroDraftReady();
+        });
+        row.append(second);
+      }
     }
     return row;
   }));
@@ -3176,6 +3197,8 @@ function editMacro(stored) {
       if (command.look) step.look = command.look;
       if (command.media) step.media = command.media;
       if (command.text != null) step.text = command.text;
+      if (command.name != null) step.name = command.name;
+      if (command.second != null) step.second = command.second;
       return step;
     }),
   };
@@ -3195,6 +3218,7 @@ async function addMacroStep() {
   if (kind.needs === "look") step.look = macroPicks("look")[0]?.id;
   if (kind.needs === "prop") step.media = macroPicks("prop")[0]?.id;
   if (kind.needs === "text") step.text = "";
+  if (kind.needs === "name") step.name = "";
   app.macDraft.steps = [...app.macDraft.steps, step];
   app.drawn.macros = "";
   renderMacros();

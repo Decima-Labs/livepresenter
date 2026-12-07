@@ -4,13 +4,14 @@
 # stored macros with their steps, named as the step picker names them, and ids; that Run on a stored macro runs its steps in the engine and closes the sheet; that
 # the pinned Freeze freezes and unfreezes the screens and shows it on; that a refused macro leaves the sheet open and
 # says why; and that a volunteer can make a macro in the sheet (Clear all then Freeze), run it, and delete it, with
-# no CLI; and that saving an edited macro keeps a step's theme, which the sheet doesn't show.
+# no CLI; that saving an edited macro keeps a step's theme, which the sheet doesn't show; and that the step picker
+# offers Show lower third and Reset timer, which a sheet-made macro runs in the engine.
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/app/
 loop=app-macros
-usage="usage: scripts/verify/app-macros.sh [--bin <dir>]: starts the engine on a scratch home with stored macros and the operator app headless against it, then drives the Macros sheet: it lists Freeze and All screens pinned above the stored macros with their steps, Run runs a stored macro in the engine, a pinned Run flips its switch, a refused macro leaves the sheet open saying why, and Save macro / Delete make and remove a macro with no CLI"
+usage="usage: scripts/verify/app-macros.sh [--bin <dir>]: starts the engine on a scratch home with stored macros and the operator app headless against it, then drives the Macros sheet: it lists Freeze and All screens pinned above the stored macros with their steps, Run runs a stored macro in the engine, a pinned Run flips its switch, a refused macro leaves the sheet open saying why, Save macro / Delete make and remove a macro with no CLI, and Show lower third plus Reset timer run from the picker"
 snap='const rows=[...document.querySelectorAll("#macroList > div")];const err=$("#macroErr");const neu=$("#macNewErr");return {tag,link:$("#link").dataset.state||"",onair:($("#onair")||{textContent:""}).textContent,btn:!!$("#macrosBtn"),open:!!($("#sheetMacros")||{}).open,ids:rows.map(r=>r.dataset.macro).join(","),tags:$$("#macroList .idtag").map(t=>t.textContent).join(","),rows:rows.map(r=>r.textContent).join(" | "),err:err&&!err.hidden?err.textContent:"",name:($("#macNewName")||{value:""}).value,steps:$$("#macSteps > div").map(r=>(r.querySelector(".k")||{textContent:""}).textContent),saveDisabled:!!($("#macSave")||{}).disabled,empty:($("#macroEmpty")&&!$("#macroEmpty").hidden)?(($("#macroEmptyHead")||{textContent:""}).textContent+"|"+(($("#macroEmptyWhy")||{textContent:""}).textContent)): "",newErr:neu&&!neu.hidden?neu.textContent:""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
@@ -81,5 +82,25 @@ import json, sys
 assert made["name"] == "Welcome all", made
 assert made["commands"][0].get("theme") == "lyrics", made
 PY
+
+"$cli" timer start speaking > /dev/null 2>> "$log" < /dev/null
+ask lower 'd.type("#macNewName","Pastor reset");d.$("#macStepKind").value="show_lower_third";d.$("#macStepAdd").click();d.$("#macStepKind").value="reset_timer";d.$("#macStepAdd").click();await d.until(s=>s.steps.length===2);const inputs=d.$$("#macSteps input");inputs[0].value="Pastor Dan";inputs[0].dispatchEvent(new Event("input",{bubbles:true}));inputs[1].value="Lead Pastor";inputs[1].dispatchEvent(new Event("input",{bubbles:true}));await d.until(s=>!s.saveDisabled);d.$("#macSave").click();await d.until(s=>s.ids.split(",").includes("pastor-reset")&&s.name==="")'
+"$cli" macro list > "$evidence/after-lower.json" 2>> "$log"
+python3 -I - "$evidence/after-lower.json" <<'PY' && ok "Save macro stores Show lower third then Reset timer from the picker" || fail "engine macros after lower: $(cat "$evidence/after-lower.json"), app $(cat "$evidence/lower.json")"
+import json, sys
+[made] = [m for m in json.load(open(sys.argv[1]))["macros"] if m["id"] == "pastor-reset"]
+assert made["name"] == "Pastor reset", made
+assert made["commands"] == [
+    {"area": "live", "type": "show_lower_third", "name": "Pastor Dan", "second": "Lead Pastor"},
+    {"area": "live", "type": "reset_timer", "timer": "speaking"},
+], made
+PY
+[ "$(status '[t["timer"] for t in s.get("timers", [])]')" = '["speaking"]' ] \
+  && ok "the speaking timer is running before Pastor reset" || fail "speaking before Pastor reset: $(status 's.get("timers")')"
+
+ask ran-lower "$(run pastor-reset)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
+[ "$(status '(s.get("lower_third") or {}).get("name"), (s.get("lower_third") or {}).get("second"), [t["timer"] for t in s.get("timers", [])]')" = '["Pastor Dan", "Lead Pastor", []]' ] \
+  && ok "Run on Pastor reset puts the lower third up and resets the timer" \
+  || fail "running Pastor reset: engine $(status 's.get("lower_third"), s.get("timers")'), app $(cat "$evidence/ran-lower.json")"
 
 finish
