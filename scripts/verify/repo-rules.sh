@@ -9,12 +9,15 @@
 # naming what it last saw. Then it proves `pre-pr.sh --plan` picks only the loops that own a layouts change, none for
 # docs, the loops that read a helper when it changes, the old header's loops beside a narrowed one, the loop that
 # expects a message word for word when the message changes, the loops that read a list when a row goes into it, the loops
-# that read an element by its id when a line naming it changes, and every loop for a path nothing names, a shared crate and a symlink. Last it starts
+# that read an element by its id when a line naming it changes, and every loop for a path nothing names, a shared crate and a symlink. It proves an
+# absolute core.hooksPath (as a worktree rewrite leaves it) is refused in setup.sh by the repo rules, that pre-pr refuses
+# until setup runs, that setup.sh puts the relative .githooks path back, and then the relative value is accepted. Last it starts
 # two `main-run.sh` runs at once and checks each builds into a target folder of its own, and that `merge.sh` refuses
 # an unformatted head, merging nothing, and merges a clean head by its exact commit
 # Paths: ^scripts/merge\.sh$
 # Paths: ^scripts/main-run\.sh$
 # Paths: ^scripts/check/repo_rules\.py$
+# Paths: ^scripts/setup\.sh$
 # Paths: ^\.githooks/
 # Paths: ^\.gitleaks\.toml$
 # Paths: ^\.github/
@@ -133,6 +136,7 @@ plant "unchecked mktemp in a loop" "a mktemp that fails" "scripts/verify/text-sl
 plant "loop that doesn't say what it proves" "comment under its #! line saying what it drives" "scripts/verify/planted-proves.sh" $'#!/bin/bash\nexit 0'
 plant "loop listed in CONTRIBUTING" "edits its own file, not a list" "CONTRIBUTING.md" '| `songs.sh` | Adds a made-up song |'
 plant "setup step with no helper sourced" "source scripts/verify/setup_step.sh" "scripts/verify/planted-setup.sh" $'#!/bin/bash\nsetup mkdir -p planted'
+plant "absolute hooksPath in setup" "relative path .githooks" "scripts/setup.sh" 'git config --local core.hooksPath "$(pwd)/.githooks"'
 plant "fixed sleep in a loop" "a fixed sleep is too short" "scripts/verify/text-slide.sh" 'for _ in $(seq 1 50); do [ -f "$home/engine.json" ] && break; sleep 0.1; done'
 plant "hand-rolled stop in a loop" "stop it with \`stop_pid <pid>\`" "scripts/verify/text-slide.sh" 'kill "$engine_pid" 2>/dev/null; wait "$engine_pid" 2>/dev/null'
 plant "hand-rolled stop over two lines" "stop it with \`stop_pid <pid>\`" "scripts/verify/sync.sh" $'kill -TERM "$pid_a"\nwait "$pid_a"'
@@ -158,7 +162,7 @@ stops "a write into a missing folder" "No such file or directory" setup_to missi
 stops "a write past what the disk holds" "File too large" setup python3 -I -c 'open("big.lpsync", "w").write("junk" * 100000)'
 stops "a helper's write past what the disk holds" "File too large" eval 'as() { setup python3 -I -c "open(\"big.json\", \"w\").write(\"x\" * 100000)"; }; as'
 stops "an append past what the disk holds" "killed by SIGXFSZ" setup_append big.json head -c 100000 /dev/zero
-stops "a mktemp in a missing folder" "mkdtemp failed" setup_into made mktemp -d missing/home.XXXXXX
+stops "a mktemp in a missing folder" "No such file or directory" setup_into made mktemp -d missing/home.XXXXXX
 
 # A wait outlasts a slow step on a loaded Mac, and one that runs out says what it last saw.
 waits() {
@@ -191,6 +195,35 @@ subject "vague subject" "wip"
 subject "lower-case subject" "fix the thing in the engine"
 subject "fixup commit" "fixup! Show a text slide"
 subject "long subject" "Make the engine render the audience frame with a lot more words than anyone needs to read"
+
+# An absolute hooksPath (what a worktree rewrite leaves in the shared config) must go back to relative.
+git -C "$scratch" config core.hooksPath "$scratch/.githooks"
+if [ "$(git -C "$scratch" config --get core.hooksPath)" = "$scratch/.githooks" ]; then
+  note "ok   planted an absolute hooksPath (red until setup puts relative back)"
+else
+  note "FAIL could not plant an absolute hooksPath"
+  failures=$((failures + 1))
+fi
+(cd "$scratch" && scripts/pre-pr.sh) > "$evidence/hooks-abs-pre-pr.log" 2>&1 || true
+if grep -q "run scripts/setup.sh first" "$evidence/hooks-abs-pre-pr.log"; then
+  note "ok   pre-pr refuses an absolute hooksPath and names setup.sh"
+else
+  note "FAIL pre-pr did not name setup for absolute hooksPath: $(tail -5 "$evidence/hooks-abs-pre-pr.log")"
+  failures=$((failures + 1))
+fi
+(cd "$scratch" && scripts/setup.sh) > "$evidence/hooks-abs-setup.log" 2>&1 || true
+if [ "$(git -C "$scratch" config --get core.hooksPath)" = ".githooks" ] && grep -q "core.hooksPath was" "$evidence/hooks-abs-setup.log"; then
+  note "ok   setup.sh puts relative .githooks back after an absolute rewrite"
+else
+  note "FAIL setup.sh left hooksPath=$(git -C "$scratch" config --get core.hooksPath): $(tail -3 "$evidence/hooks-abs-setup.log")"
+  failures=$((failures + 1))
+fi
+if [ "$(git -C "$scratch" config --get core.hooksPath)" = ".githooks" ]; then
+  note "ok   relative hooksPath stays after the absolute rewrite was repaired (green)"
+else
+  note "FAIL hooksPath is $(git -C "$scratch" config --get core.hooksPath) after repair"
+  failures=$((failures + 1))
+fi
 
 remote="$scratch/.remote.git"
 git init -q --bare "$remote"
@@ -342,10 +375,10 @@ picks "a loop owning the CLI's layouts commands beside the others" "app-layouts.
 picks "an engine file newly owned by one loop beside its change" "$render_loops" 'owns themes.sh "$render_rs" && echo "// planted" >> crates/engine/src/render.rs'
 picks "a helper the loops that read it" "app-import.sh app-library.sh media-pptx.sh sermon-notes.sh " 'echo "# planted" >> scripts/verify/make_pptx.py'
 picks "an engine file renamed onto the layouts files" "$( { loops_for crates/engine/src/home.rs; tr ' ' '\n' <<<"$layouts_only"; } | grep . | LC_ALL=C sort -u | tr '\n' ' ')" 'git rm -q crates/engine/src/layouts.rs && git mv crates/engine/src/home.rs crates/engine/src/layouts.rs'
-picks "a message a loop expects word for word" "app-fit.sh app-follow.sh app-library.sh app-planning-center-fill.sh " 'sed -i "" "s/goes into Media or Audio; this takes/goes into Media or onto Audio; this takes/" crates/app/ui/app.js'
+picks "a message a loop expects word for word" "app-fit.sh app-follow.sh app-library.sh app-planning-center-fill.sh " 'sed -i.bak "s/goes into Media or Audio; this takes/goes into Media or onto Audio; this takes/" crates/app/ui/app.js && rm -f crates/app/ui/app.js.bak'
 row='import pathlib; p = pathlib.Path("crates/app/ui/index.html"); lines = p.read_text().splitlines(keepends=True); at = next(i for i, l in enumerate(lines) if "<span class=\"k\">Pictures and video</span>" in l); lines.insert(at + 1, "        <div><span class=\"grow\"><span class=\"k\">Planted kind</span></span></div>\n"); p.write_text("".join(lines))'
 picks "a row added to a list a loop reads" "app-audio-import.sh app-fit.sh app-follow.sh app-import.sh " 'python3 -I -c "$row"'
-picks "a value a loop reads by its id swapped for fixed text" "app-decklink.sh app-fit.sh app-follow.sh app-planning-center-fill.sh app-setup.sh bundle.sh decklink.sh ndi.sh phone-stage.sh " 'sed -i "" "s/ndi.runtime.version ?? \"Installed\"/\"Installed\"/" crates/app/ui/app.js'
+picks "a value a loop reads by its id swapped for fixed text" "app-decklink.sh app-fit.sh app-follow.sh app-planning-center-fill.sh app-setup.sh bundle.sh decklink.sh ndi.sh phone-stage.sh " 'sed -i.bak "s/ndi.runtime.version ?? \"Installed\"/\"Installed\"/" crates/app/ui/app.js && rm -f crates/app/ui/app.js.bak'
 picks "a symlink among the layouts files" every 'rm crates/cli/src/layouts.rs && ln -s ../../engine/src/server.rs crates/cli/src/layouts.rs'
 picks "a name ending in a line break" every 'echo planted > "crates/cli/src/layouts.rs"$'"'"'\n'"'"
 
