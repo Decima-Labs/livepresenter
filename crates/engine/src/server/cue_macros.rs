@@ -2,10 +2,12 @@
 //! another item, and a slide's as it goes up from another slide. A macro's own steps set off
 //! neither, so a macro that moves the slides can't run another, or itself, in a loop.
 
+use std::sync::Arc;
+
 use livepresenter_api::library::{Cue, MacroId};
 use livepresenter_api::{Live, State};
 
-use super::{Shared, UserEvent, ask, macro_routes};
+use super::{Shared, Turn, UserEvent, ask, macro_routes};
 
 tokio::task_local! {
     /// Set on the task while a macro's steps run.
@@ -55,8 +57,9 @@ pub(super) async fn due(shared: &Shared, live: &Live) -> Vec<MacroId> {
 }
 
 /// Runs each macro in turn, as a stored macro runs, logging one that is gone or stops at a step,
-/// and answers with what is live after them; nothing when there were none.
-pub(super) async fn fire(shared: &Shared, due: Vec<MacroId>) -> Option<State> {
+/// and answers with what is live after them; nothing when there were none. `turn` is shared so a
+/// camera a macro shows can let the show go while it starts.
+pub(super) async fn fire(shared: &Shared, due: Vec<MacroId>, turn: Turn) -> Option<State> {
     if due.is_empty() {
         return None;
     }
@@ -66,7 +69,13 @@ pub(super) async fn fire(shared: &Shared, due: Vec<MacroId>) -> Option<State> {
             continue;
         };
         tracing::info!(r#macro = %id, "a slide went live and runs its macro");
-        let response = Box::pin(macro_routes::steps(shared, &stored, "cue")).await;
+        let response = Box::pin(macro_routes::steps(
+            shared,
+            &stored,
+            "cue",
+            Arc::clone(&turn),
+        ))
+        .await;
         if !response.status().is_success() {
             tracing::warn!(r#macro = %id, status = %response.status(), "a slide's macro stopped at a step");
         }

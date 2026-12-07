@@ -2,7 +2,7 @@
 //! live and started once it has.
 
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, PoisonError};
 
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
@@ -11,9 +11,8 @@ use axum::{Json, Router};
 use livepresenter_api::inputs::{InputId, VideoInputs};
 use livepresenter_api::library::Slide;
 use livepresenter_api::{Live, ProblemCode, Scope, routes};
-use tokio::sync::OwnedMutexGuard;
 
-use super::{Access, Shared, ask, guarded, problem};
+use super::{Access, Shared, Turn, ask, guarded, problem, reclaim};
 use crate::app::{Ticket, UserEvent};
 use crate::ffmpeg::Tools;
 use crate::inputs;
@@ -68,12 +67,8 @@ pub(super) async fn check(shared: &Shared, live: &Live) -> Result<Option<InputId
 
 /// Starts the live input on the screens, the problem if it didn't. A camera may take a minute to
 /// refuse every rate, so the turn is let go once its start is under way: Clear or words go out at once and end the
-/// start. One that fails with nothing shown since takes the input off the screens.
-pub(super) async fn start(
-    shared: &Shared,
-    input: Option<InputId>,
-    turn: Option<OwnedMutexGuard<()>>,
-) -> Option<Response> {
+/// start, including when a macro showed the camera. One that fails with nothing shown since takes the input off the screens.
+pub(super) async fn start(shared: &Shared, input: Option<InputId>, turn: Turn) -> Option<Response> {
     let input = input?;
     let tools = match tools(shared) {
         Ok(tools) => tools,
@@ -83,12 +78,11 @@ pub(super) async fn start(
     let ndi = Arc::clone(&shared.ndi);
     let mine = Arc::new(AtomicU64::new(0));
     let session = Arc::clone(&mine);
-    let held_by_caller = turn.is_none();
-    let turn = Mutex::new(turn);
+    let slot = Arc::clone(&turn);
     let start: crate::video::Starter = Arc::new(move |_| {
         let at = sessions.load(Ordering::Acquire);
         session.store(at, Ordering::Release);
-        drop(turn.lock().map(|mut turn| turn.take()));
+        drop(slot.lock().unwrap_or_else(PoisonError::into_inner).take());
         let sessions = Arc::clone(&sessions);
         let wanted: inputs::Wanted = Arc::new(move || sessions.load(Ordering::Acquire) == at);
         inputs::start(&tools, &ndi, &input, &wanted)
@@ -101,11 +95,7 @@ pub(super) async fn start(
         Err(_) => "starting the input stopped".to_owned(),
     };
     tracing::warn!(%detail, "the input didn't start");
-    let _turn = if held_by_caller {
-        None
-    } else {
-        Some(Arc::clone(&shared.live).lock_owned().await)
-    };
+    reclaim(shared, &turn).await;
     if shared.player.sessions().load(Ordering::Acquire) == mine.load(Ordering::Acquire) {
         let ticket = Ticket::default();
         let event = |reply| UserEvent::Show(Live::Nothing, Scene::default(), ticket.clone(), reply);

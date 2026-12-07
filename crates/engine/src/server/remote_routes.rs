@@ -33,7 +33,7 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio::time::{Instant, Sleep};
 
 use super::{
-    Access, Reached, Shared, Step, Stepless, ask, cue_slides, end_on, guarded, landed_on,
+    Access, Reached, Shared, Step, Stepless, ask, cue_slides, end_on, guarded, holding, landed_on,
     look_routes, object_body, perform, problem, stage_routes, stepped,
 };
 use crate::app::UserEvent;
@@ -689,7 +689,12 @@ async fn step(shared: Shared, peer: SocketAddr, step: Step) -> Response {
         Err(stepless) => return refused(StatusCode::CONFLICT, stepless.why()),
     };
     tracing::info!(peer = %peer.ip(), slide = show.slide, "the phone remote stepped the live cue");
-    let shown = perform(&shared, Command::Live(LiveCmd::ShowCue(show)), Some(turn)).await;
+    let shown = perform(
+        &shared,
+        Command::Live(LiveCmd::ShowCue(show)),
+        holding(turn),
+    )
+    .await;
     answered(&shared, shown).await
 }
 
@@ -706,7 +711,7 @@ async fn clear(
     };
     let turn = Arc::clone(&shared.live).lock_owned().await;
     tracing::info!(peer = %peer.ip(), layers = ?clear.layers, "the phone remote cleared the screens");
-    let shown = perform(&shared, Command::Live(LiveCmd::Clear(clear)), Some(turn)).await;
+    let shown = perform(&shared, Command::Live(LiveCmd::Clear(clear)), holding(turn)).await;
     answered(&shared, shown).await
 }
 
@@ -824,7 +829,12 @@ async fn go(
         cue,
         from: Some(PlaylistPlace { playlist, at }),
     };
-    let shown = perform(&shared, Command::Live(LiveCmd::ShowCue(show)), Some(turn)).await;
+    let shown = perform(
+        &shared,
+        Command::Live(LiveCmd::ShowCue(show)),
+        holding(turn),
+    )
+    .await;
     answered(&shared, shown).await
 }
 
@@ -849,7 +859,12 @@ async fn use_look(
     };
     let turn = Arc::clone(&shared.live).lock_owned().await;
     tracing::info!(peer = %peer.ip(), look = %chosen.look, "the phone remote switched the look");
-    let shown = perform(&shared, Command::Live(LiveCmd::UseLook(chosen)), Some(turn)).await;
+    let shown = perform(
+        &shared,
+        Command::Live(LiveCmd::UseLook(chosen)),
+        holding(turn),
+    )
+    .await;
     answered(&shared, shown).await
 }
 
@@ -904,7 +919,7 @@ async fn toggle_prop(
     };
     let turn = Arc::clone(&shared.live).lock_owned().await;
     tracing::info!(peer = %peer.ip(), prop = %chosen.media, up = !up, "the phone remote changed a prop");
-    let shown = perform(&shared, Command::Live(command), Some(turn)).await;
+    let shown = perform(&shared, Command::Live(command), holding(turn)).await;
     answered(&shared, shown).await
 }
 
