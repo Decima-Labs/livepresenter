@@ -4,7 +4,10 @@
 //! `unsafe` block carries a `SAFETY:` line and its own `#[allow(unsafe_code)]`.
 
 use std::ffi::OsStr;
+use std::io::Write;
+use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
+use std::time::Duration;
 
 use libloading::Library;
 
@@ -438,9 +441,8 @@ impl Shim {
 
     /// Loads the shim into this process.
     pub fn load(path: &Path) -> Result<Self, LoadError> {
-        let real = checked(path)?;
+        let (library, real) = open_verified(path)?;
         let path = real.as_path();
-        let library = open(path)?;
         let abi_version: AbiVersionFn = symbol(&library, path, "lp_dl_abi_version")?;
         let found = call_abi_version(abi_version);
         if found != ABI_VERSION {
@@ -860,6 +862,95 @@ fn checked(path: &Path) -> Result<PathBuf, LoadError> {
     Ok(real)
 }
 
+/// Reads the shim, then loads a private copy of those bytes so a file swapped at the path after
+/// this read can't run. A release also checks the copy is signed the way this engine is.
+/// `LIVEPRESENTER_DECKLINK_SHIM_RACE_WINDOW` is only for `decklink.sh`: after the copy it writes
+/// that path and waits, so the loop can swap the on-disk shim and prove the sealed load still
+/// runs the copy.
+fn open_verified(path: &Path) -> Result<(Library, PathBuf), LoadError> {
+    let real = trusted_path(path)?;
+    let bytes = std::fs::read(&real).map_err(|error| {
+        if error.kind() == std::io::ErrorKind::NotFound {
+            LoadError::Missing(real.clone())
+        } else {
+            LoadError::Unsafe {
+                path: real.clone(),
+                why: "it couldn't be read",
+            }
+        }
+    })?;
+    race_window();
+    let sealed = sealed_dylib(&bytes).map_err(|why| LoadError::Host {
+        path: real.clone(),
+        why,
+    })?;
+    if hardened_runtime() {
+        if let Err(why) = signer::signed_like_this_process(&sealed.path) {
+            sealed.forget();
+            return Err(LoadError::Unsafe {
+                path: real,
+                why,
+            });
+        }
+    }
+    let loaded = open(&sealed.path);
+    sealed.forget();
+    Ok((loaded?, real))
+}
+
+/// When set to a path, writes that path once the shim bytes are copied and waits so a verify
+/// loop can swap the on-disk file before this process loads the sealed copy.
+fn race_window() {
+    let Ok(ready) = std::env::var("LIVEPRESENTER_DECKLINK_SHIM_RACE_WINDOW") else {
+        return;
+    };
+    if ready.is_empty() {
+        return;
+    }
+    let _ = std::fs::write(&ready, b"ready\n");
+    std::thread::sleep(Duration::from_millis(500));
+}
+
+/// A private copy of the shim under a 0700 folder, removed once loaded (or if load fails).
+#[derive(Debug)]
+struct SealedShim {
+    path: PathBuf,
+    dir: PathBuf,
+}
+
+impl SealedShim {
+    fn forget(self) {
+        let _ = std::fs::remove_file(&self.path);
+        let _ = std::fs::remove_dir(&self.dir);
+    }
+}
+
+/// Writes `bytes` into a new file in a new 0700 folder only this process creates.
+fn sealed_dylib(bytes: &[u8]) -> Result<SealedShim, String> {
+    let mut dir = std::env::temp_dir();
+    dir.push(format!(
+        "lp-dl-shim-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.subsec_nanos())
+    ));
+    std::fs::create_dir(&dir).map_err(|e| format!("couldn't seal the shim: {e}"))?;
+    std::fs::set_permissions(&dir, std::fs::Permissions::from_mode(0o700))
+        .map_err(|e| format!("couldn't seal the shim: {e}"))?;
+    let path = dir.join("shim.dylib");
+    let mut file = std::fs::OpenOptions::new()
+        .write(true)
+        .create_new(true)
+        .mode(0o600)
+        .open(&path)
+        .map_err(|e| format!("couldn't seal the shim: {e}"))?;
+    file.write_all(bytes)
+        .and_then(|()| file.sync_all())
+        .map_err(|e| format!("couldn't seal the shim: {e}"))?;
+    Ok(SealedShim { path, dir })
+}
+
 impl From<Crash> for EnumerateError {
     fn from(crash: Crash) -> Self {
         Self::Crashed(crash)
@@ -890,8 +981,8 @@ const fn outcome(code: i32) -> Result<(), OutputError> {
 }
 
 /// Resolves the path and refuses the shim unless only this user, root or an administrator could
-/// have changed the file or any folder above it. The resolved path is what gets loaded, so a
-/// symlink can't be repointed between this check and the load.
+/// have changed the file or any folder above it. [`open_verified`] then copies those bytes and
+/// loads the copy, so a symlink or a swapped file after this check can't run.
 pub(crate) fn trusted_path(path: &Path) -> Result<PathBuf, LoadError> {
     let refuse = |why| {
         Err(LoadError::Unsafe {
@@ -1088,8 +1179,9 @@ fn quit_now() -> ! {
 
 #[allow(unsafe_code)]
 fn open(path: &Path) -> Result<Library, LoadError> {
-    // SAFETY: loading runs the library's initialisers. The path is the shim the release bundles
-    // or one an operator named, and trusted_path refused it if other users could have changed it.
+    // SAFETY: loading runs the library's initialisers. `open_verified` only passes a private
+    // copy of bytes it already read from a path `trusted_path` accepted, and a release has
+    // checked that copy is signed like this process.
     unsafe { Library::new(OsStr::new(path)) }.map_err(|source| LoadError::Open {
         path: path.to_path_buf(),
         source,
