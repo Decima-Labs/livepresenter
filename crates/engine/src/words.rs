@@ -37,60 +37,14 @@ impl Wanted {
 
     /// Whether `text` has a word starting with each wanted word.
     pub fn in_text(&self, text: &str) -> bool {
-        // A church's library is almost all ASCII English. Scanning those bytes once, without
-        // splitting into strings or folding through NFD, keeps library search under the budget.
+        // Folded wants are ASCII for Latin searches; one byte pass skips NFD and split allocs.
         if text.is_ascii() && self.0.iter().all(|want| want.is_ascii()) {
-            return self
-                .0
-                .iter()
-                .all(|want| ascii_has_prefix(text.as_bytes(), want.as_bytes()));
+            return ascii_in_text(text.as_bytes(), &self.0);
         }
         self.0
             .iter()
             .all(|want| split(text).any(|word| starts_with(word, want)))
     }
-}
-
-/// Whether an ASCII `text` has a word whose letters, lowercased and without apostrophes, start
-/// with `want`, which is already folded that way.
-fn ascii_has_prefix(text: &[u8], want: &[u8]) -> bool {
-    let mut i = 0;
-    while i < text.len() {
-        while i < text.len() && !ascii_word_byte(text[i]) {
-            i += 1;
-        }
-        if i >= text.len() {
-            break;
-        }
-        let start = i;
-        while i < text.len() && ascii_word_byte(text[i]) {
-            i += 1;
-        }
-        if ascii_folded_starts_with(&text[start..i], want) {
-            return true;
-        }
-    }
-    false
-}
-
-fn ascii_word_byte(b: u8) -> bool {
-    b.is_ascii_alphanumeric() || b == b'\''
-}
-
-fn ascii_folded_starts_with(word: &[u8], want: &[u8]) -> bool {
-    let mut w = want.iter().copied();
-    for &b in word {
-        if b == b'\'' {
-            continue;
-        }
-        let Some(need) = w.next() else {
-            return true;
-        };
-        if b.to_ascii_lowercase() != need {
-            return false;
-        }
-    }
-    w.next().is_none()
 }
 
 /// Splits words at anything but a letter, digit, accent or apostrophe, so "Lord's" stays one word
@@ -120,4 +74,64 @@ fn is_apostrophe(c: char) -> bool {
 fn starts_with(word: &str, want: &str) -> bool {
     let mut folded = fold(word);
     want.chars().all(|c| folded.next() == Some(c))
+}
+
+/// ASCII text: one forward pass over the bytes, matching each folded word against the wants.
+fn ascii_in_text(text: &[u8], wanted: &[String]) -> bool {
+    let mut found = [false; SEARCH_WORDS_MAX];
+    let mut left = wanted.len();
+    let mut rest = text;
+    while !rest.is_empty() {
+        let Some(start) = rest.iter().position(|&b| is_ascii_word_byte(b)) else {
+            break;
+        };
+        rest = rest.get(start..).unwrap_or_default();
+        let end = rest
+            .iter()
+            .position(|&b| !is_ascii_word_byte(b))
+            .unwrap_or(rest.len());
+        let (word, after) = rest.split_at(end);
+        rest = after;
+        if !word.iter().any(u8::is_ascii_alphanumeric) {
+            continue;
+        }
+        for (at, want) in wanted.iter().enumerate() {
+            let Some(slot) = found.get_mut(at) else {
+                continue;
+            };
+            if *slot {
+                continue;
+            }
+            if ascii_starts_with(word, want.as_bytes()) {
+                *slot = true;
+                left = left.saturating_sub(1);
+                if left == 0 {
+                    return true;
+                }
+            }
+        }
+    }
+    left == 0
+}
+
+fn is_ascii_word_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'\''
+}
+
+/// Whether the ASCII `word`, lowercased and with apostrophes dropped, starts with `want`.
+fn ascii_starts_with(word: &[u8], want: &[u8]) -> bool {
+    let mut at = 0usize;
+    for &b in word {
+        if b == b'\'' {
+            continue;
+        }
+        let Some(&need) = want.get(at) else {
+            return true;
+        };
+        if b.to_ascii_lowercase() != need {
+            return false;
+        }
+        at += 1;
+    }
+    at == want.len()
 }

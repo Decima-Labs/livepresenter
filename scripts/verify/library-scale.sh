@@ -1,19 +1,19 @@
 #!/bin/bash
 # Proves: A big, long-lived church's library works within its time budgets: on a scratch home holding 3,000
 # made-up songs, 200 playlists (a year of Sunday services) and their usage log, the engine opens within 3 s,
-# `song list` holds all 3,000 and a word search answers within 1 s, a 3,001st song adds and an edit saves each
+# `song list` holds all 3,000 and a word search answers within 100 ms, a 3,001st song adds and an edit saves each
 # within 1 s and both survive a restart, the first sync into an empty folder writes all 3,201 items within the
 # CLI's 10 s answer, a pass that can write only one of its two records exits non-zero naming the one it couldn't
 # write and the next pass writes it, and a second engine on an empty home joins and takes them all within 10 s, even after a pass
 # that couldn't save what it took was refused and the engine restarted; and on a home holding the most songs a library can, 10,000, the engine
-# still opens within 5 s and the next song is refused with a fix
-# Paths: ^crates/engine/src/(shelf|songs|tokens|home)\.rs$
+# still opens within 5 s, a word search still answers within 100 ms, and the next song is refused with a fix
+# Paths: ^crates/engine/src/(shelf|songs|tokens|home|words)\.rs$
 # Paths: ^crates/engine/src/songs/
 # Paths: ^crates/engine/src/sync(\.rs|/)
 # Paths: ^crates/cli/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/library-scale.sh [--bin <dir>]: launches the built engine on scratch homes holding 3,000 and then 10,000 made-up songs with a year of services, and proves it opens, lists, searches, adds and edits within its time budgets, and refuses a song past the most a library holds"
+usage="usage: scripts/verify/library-scale.sh [--bin <dir>]: launches the built engine on scratch homes holding 3,000 and then 10,000 made-up songs with a year of services, and proves it opens, lists, searches, adds and edits within its time budgets (word search within 100 ms), and refuses a song past the most a library holds"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -105,7 +105,7 @@ setup_to "$evidence/edited-song.json" python3 -I -c 'import json,sys; s=json.loa
 open_home "$home" 3000 3,000-song
 within 1000 "song list answers" "$cli" song list
 [ "$(count songs)" = 3000 ] && ok "song list holds all 3,000 songs" || fail "song list holds $(count songs) songs, not 3,000"
-within 1000 "a word search across 3,000 songs answers" "$cli" song find "lantern shore"
+within 100 "a word search across 3,000 songs answers" "$cli" song find "lantern shore"
 [ "$(count hits)" -gt 0 ] && ok "the search finds $(count hits) songs" || fail "the search found nothing: $(head -c 300 "$evidence/out.json")"
 within 1000 "a 3,001st song adds" "$cli" song add "$evidence/new-song.json"
 within 1000 "an edit to it saves" "$cli" song update "$evidence/edited-song.json"
@@ -163,6 +163,8 @@ stop_pid "$joiner_pid"
 setup python3 -I "$root/scripts/verify/make_library.py" "$full" 10000
 note "made a library of 10,000 songs: songs.json is $(( $(wc -c < "$full/songs.json") / 1024 )) KiB"
 open_home "$full" 5000 10,000-song
+within 100 "a word search across 10,000 songs answers" "$cli" song find "lantern shore"
+[ "$(count hits)" -gt 0 ] && ok "the 10,000-song search finds $(count hits) songs" || fail "the 10,000-song search found nothing: $(head -c 300 "$evidence/out.json")"
 "$cli" song add "$evidence/new-song.json" > "$evidence/over.out" 2> "$evidence/over.err"
 code=$?
 [ "$code" != 0 ] && grep -qF "already holds 10000 songs" "$evidence/over.err" && grep -qF "delete one first" "$evidence/over.err" \

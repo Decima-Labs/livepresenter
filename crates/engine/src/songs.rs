@@ -14,7 +14,7 @@ use livepresenter_api::playlists::{
 use livepresenter_api::screens::{NoteText, Transition};
 use livepresenter_api::settings::LicenceNumber;
 use livepresenter_api::song_find::{SongHit, SongHits};
-use livepresenter_api::songs::{SONGS_MAX, SectionId, Song, transposed};
+use livepresenter_api::songs::{SONGS_MAX, Section, SectionId, Song, transposed};
 use livepresenter_api::theme::CopyrightOn;
 use livepresenter_api::usage::{Day, SongUse, USAGE_MAX, UsageList};
 use livepresenter_api::{SlideText, ThemeId, home};
@@ -307,11 +307,11 @@ impl Songs {
                     song.ccli.map_or_default(|ccli| ccli.to_string()),
                     song.author.as_ref().map_or("", |author| author.as_str()),
                 ));
-                // Search each section's slides as stored, instead of rebuilding every slide as
-                // SlideText through shown(). The sung order and slide numbers stay the same.
+                // Walk sung sections' slides as stored text: same order as `shown`, without
+                // rebuilding each one as SlideText.
                 let slide = song
-                    .sung_in(None)
-                    .flat_map(|section| section.slides())
+                    .sung()
+                    .flat_map(Section::slides)
                     .zip(0u32..)
                     .find(|(text, _)| wanted.in_text(text))
                     .map(|(text, at)| (at, text.to_owned()));
