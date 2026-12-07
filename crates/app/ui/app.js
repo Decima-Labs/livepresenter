@@ -3001,7 +3001,7 @@ async function openTimers() {
 // A saved macro's steps in the words the step picker uses for them.
 function stepWords(command) {
   const words = macroStepKind(String(command?.type ?? "step")).label.toLowerCase();
-  const what = command?.timer ?? command?.message ?? command?.look ?? command?.media ?? command?.text;
+  const what = command?.timer ?? command?.message ?? command?.look ?? command?.layout ?? command?.media ?? command?.text;
   return typeof what === "string" ? `${words} ${what.length > 24 ? `${what.slice(0, 24)}…` : what}` : words;
 }
 
@@ -3015,6 +3015,7 @@ const PINNED_MACROS = [
 const MACRO_STEP_KINDS = [
   { type: "clear", label: "Clear all" },
   { type: "clear_message", label: "Clear message" },
+  { type: "clear_stage_note", label: "Clear stage note" },
   { type: "clear_prop", label: "Clear prop", may: "prop" },
   { type: "show_prop", label: "Show prop", needs: "prop" },
   { type: "freeze", label: "Freeze" },
@@ -3023,7 +3024,9 @@ const MACRO_STEP_KINDS = [
   { type: "stop_timer", label: "Stop timer", needs: "timer" },
   { type: "show_message", label: "Show message", needs: "message" },
   { type: "show_text", label: "Show words", needs: "text" },
+  { type: "stage_note", label: "Stage note", needs: "text" },
   { type: "use_look", label: "Use look", needs: "look" },
+  { type: "set_stage_layout", label: "Set stage layout", needs: "layout" },
 ];
 
 function macroStepKind(type) {
@@ -3038,6 +3041,7 @@ function stepCommand(step) {
   if (step.timer) command.timer = step.timer;
   if (step.message) command.message = step.message;
   if (step.look) command.look = step.look;
+  if (step.layout) command.layout = step.layout;
   if (step.text != null) command.text = step.text;
   const kind = macroStepKind(step.type);
   if (kind.needs === "prop" && step.media !== step.stored?.media) Object.assign(command, propShow(step.media));
@@ -3060,6 +3064,7 @@ function macroDraftReady() {
       if (needs === "timer") return !!step.timer;
       if (needs === "message") return !!step.message;
       if (needs === "look") return !!step.look;
+      if (needs === "layout") return !!step.layout;
       if (needs === "prop") return !!step.media;
       if (needs === "text") return !!(step.text && step.text.trim());
       return true;
@@ -3094,18 +3099,20 @@ function renderMacroDraft() {
     const picks = kindInfo.needs ?? kindInfo.may;
     if (picks) {
       const field = picks === "text"
-        ? el("input", { className: "input", type: "text", value: step.text ?? "", placeholder: "The words to show", autocomplete: "off", spellcheck: "false" })
+        ? el("input", { className: "input", type: "text", value: step.text ?? "",
+          placeholder: step.type === "stage_note" ? "Wrap up in 5" : "The words to show", autocomplete: "off", spellcheck: "false" })
         : el("select", { className: "input" },
           el("option", { value: "" }, kindInfo.may ? `Every ${picks}` : `Pick a ${picks}`),
           ...macroPicks(picks).map((item) => {
             const option = el("option", { value: item.id }, item.name);
-            if (item.id === (step.timer ?? step.message ?? step.look ?? step.media)) option.selected = true;
+            if (item.id === (step.timer ?? step.message ?? step.look ?? step.layout ?? step.media)) option.selected = true;
             return option;
           }));
       field.addEventListener("input", () => {
         if (picks === "text") step.text = field.value;
         else if (picks === "timer") step.timer = field.value || undefined;
         else if (picks === "look") step.look = field.value || undefined;
+        else if (picks === "layout") step.layout = field.value || undefined;
         else if (picks === "prop") step.media = field.value || undefined;
         else step.message = field.value || undefined;
         $("#macSave").disabled = app.link !== "up" || !macroDraftReady();
@@ -3117,10 +3124,11 @@ function renderMacroDraft() {
   }));
 }
 
-// What a step that needs a timer, a message or a look can pick from.
+// What a step that needs a timer, a message, a look or a stage layout can pick from.
 function macroPicks(needs) {
   if (needs === "timer") return app.macTimers;
   if (needs === "look") return typeof everyLook === "function" ? everyLook() : LOOKS;
+  if (needs === "layout") return (typeof stl !== "undefined" && stl.stored?.list ? stl.stored.list : []).map(({ id, name }) => ({ id, name }));
   if (needs === "prop") return [...new Set([...app.props, ...app.upProps.map((prop) => prop.media)])].map((id) => named("media", id)).filter(Boolean);
   return app.macMessages;
 }
@@ -3132,7 +3140,7 @@ function renderMacros() {
   emptyInto("macro", !list ? ["Loading", ""] : list.fault ? ["Can't read the macros", faultText(list.fault)]
     : !macros.length ? ["No macros of your own yet", "Make one below, like Clear all then start the sermon timer."] : null);
   const busy = app.link !== "up" || app.sending || app.live === null;
-  const draftKey = JSON.stringify([app.macDraft, ...["timer", "message", "look", "prop"].map((needs) => macroPicks(needs).map((one) => one.id))]);
+  const draftKey = JSON.stringify([app.macDraft, ...["timer", "message", "look", "layout", "prop"].map((needs) => macroPicks(needs).map((one) => one.id))]);
   const key = JSON.stringify([macros, PINNED_MACROS.map((m) => m.on()), busy, draftKey]);
   if (app.drawn.macros === key) return;
   app.drawn.macros = key;
@@ -3174,6 +3182,7 @@ function editMacro(stored) {
       if (command.timer) step.timer = command.timer;
       if (command.message) step.message = command.message;
       if (command.look) step.look = command.look;
+      if (command.layout) step.layout = command.layout;
       if (command.media) step.media = command.media;
       if (command.text != null) step.text = command.text;
       return step;
@@ -3193,6 +3202,7 @@ async function addMacroStep() {
   if (kind.needs === "timer") step.timer = app.macTimers[0]?.id;
   if (kind.needs === "message") step.message = app.macMessages[0]?.id;
   if (kind.needs === "look") step.look = macroPicks("look")[0]?.id;
+  if (kind.needs === "layout") step.layout = macroPicks("layout")[0]?.id;
   if (kind.needs === "prop") step.media = macroPicks("prop")[0]?.id;
   if (kind.needs === "text") step.text = "";
   app.macDraft.steps = [...app.macDraft.steps, step];
@@ -3268,6 +3278,7 @@ async function openMacros() {
   } catch {
     app.macMessages = [];
   }
+  if (typeof loadStageLayouts === "function") await loadStageLayouts();
   renderMacros();
 }
 
