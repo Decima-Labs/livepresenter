@@ -1,6 +1,7 @@
 //! The stored macros' routes, and running one, which is a live command; see `run` in the server.
 
 use std::pin::Pin;
+use std::sync::Arc;
 
 use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::extract::{Extension, Path, State};
@@ -14,7 +15,10 @@ use livepresenter_api::{Problem, ProblemCode, Scope, routes};
 use tokio::sync::OwnedMutexGuard;
 
 use super::song_routes::refused;
-use super::{Access, Shared, cue_macros, forbidden, guarded, object_body, perform, problem};
+use super::{
+    Access, Shared, Turn, cue_macros, forbidden, guarded, holding, object_body, perform, problem,
+    reclaim,
+};
 use crate::shelf::StoreError;
 use crate::tokens::Caller;
 
@@ -36,7 +40,8 @@ pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
 
 /// Runs a stored macro's commands in order with the turn held throughout, so no other command
 /// lands between them, stopping at the first that is refused. Every step is checked against the
-/// caller's token before the first runs, so a missing scope runs none of them.
+/// caller's token before the first runs, so a missing scope runs none of them. A step that shows
+/// a camera lets the turn go while that camera starts, then takes it again for any steps after.
 pub(super) async fn run(
     shared: Shared,
     caller: &Caller,
@@ -52,10 +57,8 @@ pub(super) async fn run(
         }
     }
     let token = caller.id.clone();
-    let task = tokio::spawn(async move {
-        let _turn = turn;
-        steps(&shared, &stored, &token).await
-    });
+    let turn = holding(turn);
+    let task = tokio::spawn(async move { steps(&shared, &stored, &token, turn).await });
     task.await.unwrap_or_else(|error| {
         tracing::error!(%error, "a macro stopped");
         problem(ProblemCode::MacroStopped, "see the engine log")
@@ -63,11 +66,12 @@ pub(super) async fn run(
 }
 
 /// Runs a macro's commands in order, for `by`, stopping at the first that is refused. The slides
-/// they put up run no macros of their own.
+/// they put up run no macros of their own. `turn` is shared so a camera start can let it go.
 pub(super) fn steps<'a>(
     shared: &'a Shared,
     stored: &'a Macro,
     by: &'a str,
+    turn: Turn,
 ) -> Pin<Box<dyn Future<Output = Response> + Send + 'a>> {
     Box::pin(cue_macros::stepping(async move {
         let steps = stored.commands.commands();
@@ -75,10 +79,11 @@ pub(super) fn steps<'a>(
         for (index, command) in steps.iter().enumerate() {
             let operation = command.kind().operation().id;
             tracing::info!(r#macro = %stored.id, step = index + 1, command = operation, token = by, "macro step");
-            let response = perform(shared, command.clone(), None).await;
+            let response = perform(shared, command.clone(), Arc::clone(&turn)).await;
             if !response.status().is_success() {
                 return step_refused(response, index + 1, steps.len(), operation).await;
             }
+            reclaim(shared, &turn).await;
             last = Some(response);
         }
         last.unwrap_or_else(|| problem(ProblemCode::MacroStopped, "the macro has no commands"))

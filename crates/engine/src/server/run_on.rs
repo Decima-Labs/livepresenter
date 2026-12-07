@@ -14,7 +14,7 @@ use livepresenter_api::command::{Command, LiveCmd, Next};
 use livepresenter_api::library::{Cue, PlaylistPlace, Slide};
 
 use super::announce::onward;
-use super::{Shared, UserEvent, ask, item_at, perform, placed, play_now};
+use super::{Shared, UserEvent, ask, holding, item_at, perform, placed, play_now};
 
 /// How often a running video is checked for its end.
 const LOOK: Duration = Duration::from_millis(25);
@@ -123,7 +123,7 @@ async fn run_on(shared: &Shared, watch: &Watch) {
     } else {
         LiveCmd::Next(Next {})
     };
-    let response = perform(shared, Command::Live(command), Some(turn)).await;
+    let response = perform(shared, Command::Live(command), holding(turn)).await;
     if !response.status().is_success() {
         tracing::warn!(status = %response.status(), "the playlist's next item didn't follow the video");
         return;

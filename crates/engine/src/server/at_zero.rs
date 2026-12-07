@@ -12,7 +12,7 @@ use livepresenter_api::library::{Cue, TimerId};
 use livepresenter_api::messages::ClearMessage;
 use livepresenter_api::timers::AtZero;
 
-use super::{Shared, Step, UserEvent, ask, end_on, perform};
+use super::{Shared, Step, UserEvent, ask, end_on, holding, no_turn, perform};
 
 /// How often the timers are read, so zero is acted on at most this long after it shows.
 const LOOK: Duration = Duration::from_millis(100);
@@ -70,7 +70,7 @@ async fn reached(shared: &Shared, timer: &TimerId, at_zero: AtZero) {
         let cleared = perform(
             shared,
             Command::Live(LiveCmd::ClearMessage(ClearMessage {})),
-            None,
+            no_turn(),
         )
         .await;
         if !cleared.status().is_success() {
@@ -89,7 +89,7 @@ async fn reached(shared: &Shared, timer: &TimerId, at_zero: AtZero) {
     }
     if at_zero.next && its_item_live(shared, timer).await {
         let turn = Arc::clone(&shared.live).lock_owned().await;
-        let response = perform(shared, Command::Live(LiveCmd::Next(Next {})), Some(turn)).await;
+        let response = perform(shared, Command::Live(LiveCmd::Next(Next {})), holding(turn)).await;
         if !response.status().is_success() {
             tracing::warn!(status = %response.status(), "the playlist's next item didn't go up at zero");
         }
@@ -112,7 +112,7 @@ async fn reached(shared: &Shared, timer: &TimerId, at_zero: AtZero) {
         cue,
         from: Some(place),
     };
-    let response = perform(shared, Command::Live(LiveCmd::ShowCue(show)), Some(turn)).await;
+    let response = perform(shared, Command::Live(LiveCmd::ShowCue(show)), holding(turn)).await;
     if !response.status().is_success() {
         tracing::warn!(status = %response.status(), "the service's first item didn't go up at zero");
     }
