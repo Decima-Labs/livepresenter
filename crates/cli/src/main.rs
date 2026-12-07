@@ -326,6 +326,13 @@ enum LiveAction {
         /// Which slide, counting from 0; see `livepresenter library slides`
         #[arg(long, default_value_t = 0)]
         slide: u32,
+        /// The playlist it went up from, so Next and Back run on through that playlist, and Switch
+        /// can match other items in it
+        #[arg(long, requires = "at")]
+        from: Option<String>,
+        /// That item's place in the playlist, counting from 0; needs `--from`
+        #[arg(long, requires = "from")]
+        at: Option<u32>,
     },
     /// Put the live item's next slide on every audience screen
     Next,
@@ -795,14 +802,22 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
             serde_json::to_string(&client.send(&command)?)?
         }
         LiveAction::Status => serde_json::to_string(&client.state()?)?,
-        LiveAction::Cue { cue, slide } => {
+        LiveAction::Cue {
+            cue,
+            slide,
+            from,
+            at,
+        } => {
             let cue =
                 serde_json::from_str(&cue).context("the cue isn't one LivePresenter knows")?;
-            let command = Command::Live(LiveCmd::ShowCue(ShowCue {
-                cue,
-                slide,
-                from: None,
-            }));
+            let from = match (from, at) {
+                (Some(playlist), Some(at)) => Some(livepresenter_api::library::PlaylistPlace {
+                    playlist: livepresenter_api::library::PlaylistId::try_from(playlist)?,
+                    at,
+                }),
+                _ => None,
+            };
+            let command = Command::Live(LiveCmd::ShowCue(ShowCue { cue, slide, from }));
             serde_json::to_string(&client.send(&command)?)?
         }
         LiveAction::Look(args) => screens::look(&args, client)?,

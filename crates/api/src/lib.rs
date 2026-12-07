@@ -168,6 +168,7 @@ pub mod routes {
     pub const MIDI: &str = "/v1/midi";
     pub const SINGER: &str = "/v1/singer";
     pub const SINGER_HEARD: &str = "/v1/singer/heard";
+    pub const SINGER_SWITCH: &str = "/v1/singer/switch";
     pub const FOLLOW: &str = "/v1/follow";
     pub const FOLLOW_TAKE_OVER: &str = "/v1/follow/take-over";
     pub const FOLLOW_RESUME: &str = "/v1/follow/resume";

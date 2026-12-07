@@ -88,6 +88,7 @@ mod remote_routes;
 mod run_on;
 mod settings_routes;
 mod singer_routes;
+mod singer_switch;
 mod song_routes;
 mod stage_layout_routes;
 mod stage_routes;
@@ -310,6 +311,7 @@ pub fn spawn(
             crate::midi::listen(midi_heard, Arc::clone(&shared.midi_seen));
             runtime.spawn(midi_routes::run(shared.clone(), midi_messages));
             singer_routes::listen(&shared, speech_dir, config.speech_gpu);
+            runtime.spawn(singer_switch::run(shared.clone()));
             runtime.block_on(serve(
                 listener,
                 shared,

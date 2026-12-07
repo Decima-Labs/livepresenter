@@ -45,7 +45,7 @@ use livepresenter_api::playlists::{
 use livepresenter_api::propresenter::{self, ProImport};
 use livepresenter_api::remote::{PairPhone, PairingPin, PhoneRole, RemoteOn, RemoteStatus};
 use livepresenter_api::settings::Settings;
-use livepresenter_api::singer::{SingerChoice, SingerHeard, SingerStatus};
+use livepresenter_api::singer::{SingerChoice, SingerHeard, SingerStatus, SingerSwitch};
 use livepresenter_api::song_find::{SongFind, SongHits};
 use livepresenter_api::songs::Song;
 use livepresenter_api::songselect::{self, SongImport};
@@ -371,6 +371,14 @@ pub fn singer_choose(
     choice: SingerChoice,
 ) -> Result<SingerStatus, Fault> {
     Ok(engine.client()?.singer_choose(&choice)?)
+}
+
+#[tauri::command(async)]
+pub fn singer_switch(
+    engine: tauri::State<'_, Engine>,
+    switch: SingerSwitch,
+) -> Result<SingerStatus, Fault> {
+    Ok(engine.client()?.singer_switch(&switch)?)
 }
 
 #[tauri::command(async)]

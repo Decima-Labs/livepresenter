@@ -6708,6 +6708,28 @@ function renderHeard() {
   put($("#heardWords"), said);
   $("#heardWords").classList.toggle("quiet", !words);
   put($("#heardSure"), words ? `${words.sure}%` : "");
+  const on = !!(heard.switch ?? app.singer?.switch);
+  const toggle = $("#singerSwitch");
+  toggle.hidden = false;
+  toggle.setAttribute("aria-pressed", String(on));
+  toggle.disabled = !!app.singerBusy;
+}
+
+async function singerSwitch() {
+  if (app.singerBusy) return;
+  const on = !(app.heard?.switch ?? app.singer?.switch);
+  app.singerBusy = true;
+  renderHeard();
+  renderSinger();
+  try {
+    app.singer = await invoke("singer_switch", { switch: { on } });
+    if (app.heard) app.heard = { ...app.heard, switch: on };
+  } catch (fault) {
+    toast(faultText(fault));
+  }
+  app.singerBusy = false;
+  renderHeard();
+  renderSinger();
 }
 
 // A new input starts on its channel 1; a new channel keeps the input.
@@ -9139,6 +9161,7 @@ $("#soundPair").addEventListener("change", soundChoose);
 $("#videoSoundPair").addEventListener("change", soundChoose);
 $("#singerInput").addEventListener("change", singerChoose);
 $("#singerChannel").addEventListener("change", singerChoose);
+$("#singerSwitch").addEventListener("click", singerSwitch);
 setInterval(() => { if (app.link === "up" && app.mode === "setup" && app.pane === "sound" && !app.singerBusy) loadSinger(); }, 250);
 setInterval(() => { if (app.link === "up" && app.mode === "run") loadHeard(); else renderHeard(); }, 500);
 setInterval(() => { if (app.mode === "setup" && app.pane === "decklink") loadDecklink(false); }, 2000);

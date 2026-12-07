@@ -436,6 +436,21 @@ impl Client {
         .read_json()?)
     }
 
+    pub fn singer_switch(
+        &self,
+        switch: &crate::singer::SingerSwitch,
+    ) -> Result<crate::singer::SingerStatus, ClientError> {
+        Ok(accept(
+            self.authorized(
+                self.agent
+                    .put(format!("{}{}", self.base, routes::SINGER_SWITCH)),
+            )
+            .send_json(switch)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
     pub fn midi(&self) -> Result<crate::midi::MidiStatus, ClientError> {
         self.get_json(routes::MIDI)
     }

@@ -3250,7 +3250,7 @@
             "type": "string"
           },
           "key": {
-            "description": "A key made on the main that only watches: `livepresenter tokens new --kind device --scope\nlive:view \"Backup Mac\"`, or Setup › Remote there. A key that can do more is refused.",
+            "description": "A key made on the main that only watches: `livepresenter tokens new --kind device --scope\nlive:view \"Backup Mac\"`, or Setup \u203a Remote there. A key that can do more is refused.",
             "type": "string"
           }
         },
@@ -3576,7 +3576,7 @@
         "description": "The outputs now showing their own names, and when the names come off.",
         "properties": {
           "outputs": {
-            "description": "The name each output shows, such as Audience, Stage or Audience · NDI Sanctuary.",
+            "description": "The name each output shows, such as Audience, Stage or Audience \u00b7 NDI Sanctuary.",
             "items": {
               "type": "string"
             },
@@ -7017,7 +7017,7 @@
             "$ref": "#/components/schemas/SectionId"
           },
           "labels": {
-            "description": "Slides with a label of their own, such as \"Bridge ×2\" or \"Key change\", shown on the\noperator's slide and never on a screen.",
+            "description": "Slides with a label of their own, such as \"Bridge \u00d72\" or \"Key change\", shown on the\noperator's slide and never on a screen.",
             "items": {
               "$ref": "#/components/schemas/SlideLabel"
             },
@@ -7650,11 +7650,16 @@
                 "type": "null"
               }
             ]
+          },
+          "switch": {
+            "description": "As in the singer's status: Switch is on.",
+            "type": "boolean"
           }
         },
         "required": [
           "listening",
-          "speech"
+          "speech",
+          "switch"
         ],
         "type": "object"
       },
@@ -7735,11 +7740,16 @@
               }
             ],
             "description": "The words last heard, while they're fresh."
+          },
+          "switch": {
+            "description": "When true, heard words that clearly match another song in the live playlist put that item up, or jump to another group of the live song; kept across restarts.",
+            "type": "boolean"
           }
         },
         "required": [
           "inputs",
-          "speech"
+          "speech",
+          "switch"
         ],
         "type": "object"
       },
@@ -9651,7 +9661,7 @@
         "description": "A theme's name as people see it: letters, digits, spaces and punctuation, with at most 2 marks on one letter",
         "maxLength": 80,
         "minLength": 1,
-        "pattern": "^(?! )(?!.*[\\u115F\\u1160\\u3164\\uFFA0])(?!.*\\p{M}{3})[\\p{Alphabetic}\\p{N} !-/:-@\\[-`{-~‘’“”–—…]+(?<! )$",
+        "pattern": "^(?! )(?!.*[\\u115F\\u1160\\u3164\\uFFA0])(?!.*\\p{M}{3})[\\p{Alphabetic}\\p{N} !-/:-@\\[-`{-~\u2018\u2019\u201c\u201d\u2013\u2014\u2026]+(?<! )$",
         "type": "string"
       },
       "Timer": {
@@ -10106,6 +10116,20 @@
             "type": "object"
           }
         ]
+      },
+      "SingerSwitch": {
+        "additionalProperties": false,
+        "description": "Whether the engine should switch the live playlist item, or jump to another group, from what the lead vocal sings.",
+        "properties": {
+          "on": {
+            "description": "When true, a clearer match in the live playlist's songs goes live from the words heard, or another group of the live song when the singer skips.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -17112,6 +17136,46 @@
         "summary": "Sync the library with the folder now, rather than at the next pass; engines pass every 30 seconds",
         "x-cli": "sync now",
         "x-scope": "library:write"
+      }
+    },
+    "/v1/singer/switch": {
+      "put": {
+        "operationId": "singer_switch",
+        "summary": "Turn on or off switching the live playlist item, or jumping to another group of the live song, from the lead vocal's heard words; kept across restarts",
+        "x-scope": "live:control",
+        "x-cli": "singer switch",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SingerSwitch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SingerStatus"
+                }
+              }
+            },
+            "description": "The Mac's sound inputs, the one listened to for the lead vocal, and its level"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        }
       }
     }
   },

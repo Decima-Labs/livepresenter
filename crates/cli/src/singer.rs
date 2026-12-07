@@ -1,7 +1,7 @@
 use anyhow::Result;
-use clap::Subcommand;
+use clap::{Subcommand, ValueEnum};
 use livepresenter_api::client::Client;
-use livepresenter_api::singer::SingerChoice;
+use livepresenter_api::singer::{SingerChoice, SingerSwitch};
 
 #[derive(Debug, Subcommand)]
 pub enum SingerAction {
@@ -23,6 +23,19 @@ pub enum SingerAction {
         #[arg(long, requires = "device")]
         channel: Option<u16>,
     },
+    /// Turn on or off switching the live playlist item, or jumping to another group, from heard
+    /// words; kept across restarts
+    Switch {
+        /// `on` puts matching playlist songs and groups up from what is heard; `off` leaves the
+        /// live item alone
+        state: SwitchState,
+    },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+pub enum SwitchState {
+    On,
+    Off,
 }
 
 pub fn run(action: SingerAction, client: &Client) -> Result<String> {
@@ -32,5 +45,10 @@ pub fn run(action: SingerAction, client: &Client) -> Result<String> {
         SingerAction::Choose {
             device, channel, ..
         } => serde_json::to_string(&client.singer_choose(&SingerChoice { device, channel })?)?,
+        SingerAction::Switch { state } => {
+            serde_json::to_string(&client.singer_switch(&SingerSwitch {
+                on: matches!(state, SwitchState::On),
+            })?)?
+        }
     })
 }
