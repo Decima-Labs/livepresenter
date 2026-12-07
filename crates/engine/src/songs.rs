@@ -79,6 +79,23 @@ fn shown<'a>(song: &'a Song, arrangement: Option<&Label>) -> impl Iterator<Item 
         )
 }
 
+/// The first sung slide whose words hold every wanted word, counting from 0, with those words.
+///
+/// `shown` builds each slide into `SlideText` again. The section text already passed those
+/// checks, and doing it for every slide was about a third of a library search.
+fn matching_slide(song: &Song, wanted: &Wanted) -> Option<(u32, String)> {
+    let mut at = 0u32;
+    for section in song.sung() {
+        for slide in section.slides() {
+            if wanted.in_text(slide) {
+                return Some((at, slide.to_owned()));
+            }
+            at += 1;
+        }
+    }
+    None
+}
+
 /// The line CCLI licensing asks for: "Title · Author · © Holder · CCLI Song # · CCLI Licence #",
 /// leaving out what the song or the church doesn't have.
 fn copyright_line(song: &Song, licence: Option<LicenceNumber>) -> Option<SlideText> {
@@ -307,10 +324,7 @@ impl Songs {
                     song.ccli.map_or_default(|ccli| ccli.to_string()),
                     song.author.as_ref().map_or("", |author| author.as_str()),
                 ));
-                let slide = shown(&song, None)
-                    .zip(0u32..)
-                    .find(|((text, ..), _)| wanted.in_text(text.as_str()))
-                    .map(|((text, ..), at)| (at, text.as_str().to_owned()));
+                let slide = matching_slide(&song, wanted);
                 (named || slide.is_some()).then(|| {
                     let (slide, words) = slide.unzip();
                     let hit = SongHit {
