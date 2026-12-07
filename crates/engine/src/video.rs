@@ -93,6 +93,9 @@ pub struct Soundtrack {
     pub source: PathBuf,
     /// Where the video stops, when before its end.
     pub until: Option<Duration>,
+    /// How long the soundtrack is from the start of the file, for a looping video to repeat it
+    /// without a hole.
+    pub length: Option<Duration>,
     /// The output and its channels, or None for the Mac's default.
     pub device: Option<crate::sound_outputs::Route>,
     pub levels: Arc<Levels>,
@@ -104,13 +107,23 @@ pub struct Soundtrack {
 
 impl Soundtrack {
     /// Plays the soundtrack `from` a point in it; None, logged, if it won't start, as the picture
-    /// plays on without it.
+    /// plays on without it. A looping video repeats from `from` for its remaining length, with the
+    /// next pass decoding ahead so the loop has no hole.
     fn play(&self, from: Duration) -> Option<Audio> {
         let audio = Audio::default();
+        let looping = self
+            .looping
+            .as_ref()
+            .is_some_and(|looping| looping.on.load(Ordering::Acquire));
+        // Only a start from the top repeats: a resume mid-way plays out once so the picture's
+        // loop can start the soundtrack from the top again.
+        let remaining = self.length.and_then(|length| length.checked_sub(from));
+        let repeats = looping
+            && matches!((self.length, remaining), (Some(total), Some(left)) if left == total);
         let track = Track {
             media: self.media.clone(),
             source: self.source.clone(),
-            length: None,
+            length: if repeats { remaining } else { None },
             from,
             until: self.until,
             video: true,
@@ -120,7 +133,7 @@ impl Soundtrack {
             &self.tools,
             vec![track],
             Duration::ZERO,
-            false,
+            repeats,
             crate::audio::Destination {
                 device: self.device,
                 bus: self.bus.clone(),
@@ -354,6 +367,7 @@ impl Player {
             offset: stream.from,
             hold,
             sound: stream.sound.take(),
+            voice: None,
             live: stream.live,
             looped: false,
             shows: self.shows,
@@ -449,6 +463,11 @@ impl Player {
                     if end != Ended::AtItsEnd || !restart.looping.on.load(Ordering::Acquire) {
                         break end;
                     }
+                    // A repeating soundtrack keeps playing across the picture's restart; one that
+                    // ended with the file is dropped so the next pass starts it again.
+                    if shown.voice.as_ref().is_some_and(|voice| !voice.active()) {
+                        shown.voice = None;
+                    }
                     match restart.again(&decoder, &mut shown) {
                         Ok(next) => {
                             frames = next;
@@ -541,6 +560,9 @@ struct Shown {
     /// Holds the first frame rather than playing on.
     hold: bool,
     sound: Option<Soundtrack>,
+    /// The soundtrack playing with this pass; kept across a loop so the next pass can start it
+    /// before the picture's decoder is ready again.
+    voice: Option<Audio>,
     /// Shows each frame as it comes rather than at its time.
     live: bool,
     /// Dissolves into its first frame as a soft loop goes round. The dissolve waits for that frame
@@ -565,7 +587,7 @@ impl Shown {
     /// Hands each frame to the screen when it's due, until the video ends, its decoder stalls,
     /// or the player lets go of it.
     fn play_out(
-        &self,
+        &mut self,
         frames: &Receiver<Vec<u8>>,
         controls: &Receiver<Control>,
         proxy: &EventLoopProxy<UserEvent>,
@@ -574,7 +596,9 @@ impl Shown {
         let mut playing = true;
         let mut hold = self.hold;
         let (mut since, mut from) = (Instant::now(), 0);
-        let mut voice = if hold { None } else { self.sound_at(0) };
+        if !hold && self.voice.is_none() {
+            self.voice = self.sound_at(0);
+        }
         loop {
             let control = if playing {
                 let due = if self.live {
@@ -589,12 +613,12 @@ impl Shown {
             match control {
                 Ok(Control::Pause) => {
                     playing = false;
-                    drop(voice.take());
+                    drop(self.voice.take());
                 }
                 Ok(Control::Play) if !playing => {
                     playing = true;
                     (since, from) = (Instant::now(), shown);
-                    drop(std::mem::replace(&mut voice, self.sound_at(shown)));
+                    drop(std::mem::replace(&mut self.voice, self.sound_at(shown)));
                 }
                 Ok(Control::Play) => {}
                 Err(RecvTimeoutError::Disconnected) => return Ended::Otherwise,

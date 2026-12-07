@@ -605,15 +605,21 @@ impl Media {
             height,
             from,
             period: Duration::from_secs_f64(f64::from(rate.1) / f64::from(rate.0)),
-            sound: probe.sound.then(|| Soundtrack {
-                until,
-                tools,
-                media: id.clone(),
-                source,
-                device: None,
-                levels: self.levels(),
-                looping: None,
-                bus: None,
+            sound: probe.sound.then(|| {
+                let file_length = probe
+                    .seconds
+                    .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
+                Soundtrack {
+                    until,
+                    length: until.or(file_length),
+                    tools,
+                    media: id.clone(),
+                    source,
+                    device: None,
+                    levels: self.levels(),
+                    looping: None,
+                    bus: None,
+                }
             }),
             first: None,
             live: false,
