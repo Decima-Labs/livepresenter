@@ -8,23 +8,24 @@
 # service's conflicted copies of a record are taken once, and unfinished `.partial` and `.icloud` files are ignored.
 # `sync status`, on the CLI and through MCP's `sync_status`, lists no conflict for edits made one side at a time or
 # for the same edit made on both; after a concurrent edit, and after two edits that each went out before the other was
-# seen, both engines list the song with the engine whose edit was kept. Both list two conflicts in a row alike, each
-# under the kept edit's title; the same edit sent unseen from both, then a one-sided edit, lists none; an engine
-# joining later lists none of the conflicts settled before it came, and one leaving and joining again starts with
-# none. The state file is 0600, a restart pushes nothing again, `sync now` on an engine that shares nothing exits 4,
-# and no log, evidence or record holds the key or the code. Against a folder anyone can write to: files planted at an
-# engine's next record names don't stop it pushing; 10,000 junk files hold a change back one pass and are not read
-# again; 25 copies of a losing record under other names list its conflict once; 22,000 long-named copies of real
-# records are read once and leave the state file under 1 MiB; a pass that finds nothing leaves the state file
-# untouched; an engine whose state file is damaged starts, moves it aside and takes the other engine's newer edit
-# rather than writing its old copy over it; an unsent edit matching a record taken sends its next edit with no
-# conflict; and two engines started from one copied home settle on one edit
+# seen, both engines list the song with the engine whose edit was kept. The same concurrent edit of a playlist and of
+# an imported theme is listed the same way, as playlist and theme. Both list two conflicts in a row alike, each under
+# the kept edit's title; the same edit sent unseen from both, then a one-sided edit, lists none; an engine joining
+# later lists none of the conflicts settled before it came, and one leaving and joining again starts with none. The
+# state file is 0600, a restart pushes nothing again, `sync now` on an engine that shares nothing exits 4, and no log,
+# evidence or record holds the key or the code. Against a folder anyone can write to: files planted at an engine's
+# next record names don't stop it pushing; 10,000 junk files hold a change back one pass and are not read again; 25
+# copies of a losing record under other names list its conflict once; 22,000 long-named copies of real records are
+# read once and leave the state file under 1 MiB; a pass that finds nothing leaves the state file untouched; an
+# engine whose state file is damaged starts, moves it aside and takes the other engine's newer edit rather than
+# writing its old copy over it; an unsent edit matching a record taken sends its next edit with no conflict; and two
+# engines started from one copied home settle on one edit
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/mcp/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/sync-records.sh [--bin <dir>]: launches two built engines on two scratch homes sharing one library in a scratch folder, and proves songs, playlists and imported themes reach the other engine with sync now, encrypted under hashed names, that edits and deletions go both ways, that an engine that missed two edits takes both, that when two engines edit one song at once the edit synced last wins on both, that a tampered record, a record moved to another item and unfinished files change nothing, that a service's conflicted copy is taken once, that a restart pushes nothing again, and that sync status, on the CLI and through MCP, names each item two engines changed at once with whose edit was kept, and no conflict for one-sided or identical edits; and against a folder anyone can write to: that files planted at an engine's next record names don't block it, that 10,000 junk files can't keep a change out, that 22,000 copies of real records are read once and keep the state small, that an engine whose sync state is damaged starts and takes newer edits rather than writing its old copies over them, that two engines started from one copied home settle on one edit, that copies of a losing record list its conflict once, that the same edit sent unseen from both engines is no conflict, that both engines list conflicts alike under the kept edit's title, and that an engine joining later, or joining again, lists no old conflict"
+usage="usage: scripts/verify/sync-records.sh [--bin <dir>]: launches two built engines on two scratch homes sharing one library in a scratch folder, and proves songs, playlists and imported themes reach the other engine with sync now, encrypted under hashed names, that edits and deletions go both ways, that an engine that missed two edits takes both, that when two engines edit one song, playlist or imported theme at once the edit synced last wins on both and sync status lists each kind with whose edit was kept, that a tampered record, a record moved to another item and unfinished files change nothing, that a service's conflicted copy is taken once, that a restart pushes nothing again, and that sync status, on the CLI and through MCP, names each item two engines changed at once with whose edit was kept, and no conflict for one-sided or identical edits; and against a folder anyone can write to: that files planted at an engine's next record names don't block it, that 10,000 junk files can't keep a change out, that 22,000 copies of real records are read once and keep the state small, that an engine whose sync state is damaged starts and takes newer edits rather than writing its old copies over them, that two engines started from one copied home settle on one edit, that copies of a losing record list its conflict once, that the same edit sent unseen from both engines is no conflict, that both engines list conflicts alike under the kept edit's title, and that an engine joining later, or joining again, lists no old conflict"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -109,6 +110,8 @@ records() { find "$items" -type f -name '*.lpsync' 2>/dev/null | sort; }
 # The records written since the list in $1.
 written_since() { records | comm -13 "$1" -; }
 title() { LIVEPRESENTER_HOME="$1" "$cli" song show "${2:-harbour-lights}" 2>/dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["title"])' 2>/dev/null; }
+playlist_name() { LIVEPRESENTER_HOME="$1" "$cli" playlist show "${2:-sunday}" 2>/dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["name"])' 2>/dev/null; }
+theme_name() { LIVEPRESENTER_HOME="$1" "$cli" theme show "${2:-harbour-theme}" 2>/dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["name"])' 2>/dev/null; }
 mode() { stat -f %Lp "$1" 2>/dev/null || echo none; }
 # conflicts <home>: how many conflicts sync status lists, then the newest's kind, title, kept and dropped.
 conflicts() { LIVEPRESENTER_HOME="$1" "$cli" sync status 2>> "$log" | python3 -I -c 'import json,sys; c=json.load(sys.stdin)["conflicts"]; print(len(c), *([c[0][k] for k in ("kind","title","kept","dropped")] if c else []))'; }
@@ -116,6 +119,7 @@ conflicts() { LIVEPRESENTER_HOME="$1" "$cli" sync status 2>> "$log" | python3 -I
 newest() { LIVEPRESENTER_HOME="$1" "$cli" sync status 2>> "$log" | python3 -I -c 'import json,sys; print(*[" ".join((c["title"], c["kept"], c["dropped"])) for c in json.load(sys.stdin)["conflicts"][:2]], sep="; ")'; }
 song_as() { setup python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["title"]=sys.argv[2]; json.dump(v, open(sys.argv[3],"w"))' "$files/song.json" "$2" "$files/song-$1.json"; }
 tide_as() { setup python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v.update(id="tide", title=sys.argv[2]); json.dump(v, open(sys.argv[3],"w"))' "$files/song.json" "$2" "$files/tide-$1.json"; }
+theme_as() { setup python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["theme"]["name"]=sys.argv[2]; json.dump(v, open(sys.argv[3],"w"))' "$files/theme.json" "$2" "$files/theme-$1.json"; }
 
 start_engine pid_a a "$home_a" && ok "engine A ready" || { fail "engine A never started; $(tail -c 300 "$evidence/engine-a.log")"; exit 1; }
 start_engine pid_b b "$home_b" && ok "engine B ready" || { fail "engine B never started; $(tail -c 300 "$evidence/engine-b.log")"; exit 1; }
@@ -283,6 +287,41 @@ for home in "$home_a" "$home_b" "$home_a" "$home_b"; do on "$home" sync now; don
 want="Harbour Lights (A twice) $device_a $device_b; Harbour Lights (B) $device_b $device_a"
 [ "$(newest "$home_a")" = "$want" ] && [ "$(newest "$home_b")" = "$want" ] && ok "two conflicts in a row are listed alike on both engines, each under the title of the edit kept" \
   || fail "after two conflicts in a row A lists '$(newest "$home_a")', B '$(newest "$home_b")', want '$want'"
+
+listed="$(conflicts "$home_a" | cut -d' ' -f1)"
+on "$home_a" playlist rename sunday "Sunday (a)"
+on "$home_b" playlist rename sunday "Sunday (b)"
+on "$home_a" sync now
+on "$home_b" sync now
+on "$home_a" sync now
+on "$home_b" sync now
+want="$((listed + 1)) playlist Sunday (b) $device_b $device_a"
+[ "$(playlist_name "$home_a")" = "Sunday (b)" ] && [ "$(playlist_name "$home_b")" = "Sunday (b)" ] \
+  && [ "$(conflicts "$home_a")" = "$want" ] && [ "$(conflicts "$home_b")" = "$want" ] \
+  && ok "both engines' sync status names the playlist, keeping B's edit over A's" \
+  || fail "after concurrent playlist edits A has '$(playlist_name "$home_a")' and lists '$(conflicts "$home_a")', B '$(playlist_name "$home_b")' and '$(conflicts "$home_b")', want '$want'"
+
+# A second imported theme (the first was deleted earlier) so a concurrent theme conflict can be listed
+# without bringing the deleted theme back for the moved-record check below.
+setup python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["theme"].update(id="dusk-theme", name="Dusk"); json.dump(v, open(sys.argv[2],"w"))' "$files/theme.json" "$files/dusk.json"
+on "$home_a" theme import "$files/dusk.json"
+expect "$home_a" push-dusk 0 "$(passed 1 0 0)" "engine A writes the second imported theme" sync now
+expect "$home_b" pull-dusk 0 "$(passed 0 1 0)" "engine B takes the second imported theme" sync now
+setup cp "$files/dusk.json" "$files/theme.json"
+listed="$(conflicts "$home_a" | cut -d' ' -f1)"
+theme_as a "Dusk (a)"
+theme_as b "Dusk (b)"
+on "$home_a" theme update "$files/theme-a.json"
+on "$home_b" theme update "$files/theme-b.json"
+on "$home_a" sync now
+on "$home_b" sync now
+on "$home_a" sync now
+on "$home_b" sync now
+want="$((listed + 1)) theme Dusk (b) $device_b $device_a"
+[ "$(theme_name "$home_a" dusk-theme)" = "Dusk (b)" ] && [ "$(theme_name "$home_b" dusk-theme)" = "Dusk (b)" ] \
+  && [ "$(conflicts "$home_a")" = "$want" ] && [ "$(conflicts "$home_b")" = "$want" ] \
+  && ok "both engines' sync status names the theme, keeping B's edit over A's" \
+  || fail "after concurrent theme edits A has '$(theme_name "$home_a" dusk-theme)' and lists '$(conflicts "$home_a")', B '$(theme_name "$home_b" dusk-theme)' and '$(conflicts "$home_b")', want '$want'"
 
 latest="$(records | grep -F "$song_dir/" | tail -1)"
 title_b="$(title "$home_b")"
