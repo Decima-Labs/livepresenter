@@ -381,10 +381,10 @@ fn new_file(folder: &Path) -> PathBuf {
 
 /// A folder only this user can reach, for the socket the sound passes through.
 fn private_dir() -> std::io::Result<PathBuf> {
-    let mut salt = [0u8; 8];
+    let mut salt = [0u8; 4];
     getrandom::fill(&mut salt).map_err(|error| std::io::Error::other(error.to_string()))?;
-    let name = u64::from_le_bytes(salt);
-    let dir = std::env::temp_dir().join(format!("livepresenter-record-{name:016x}"));
+    let salt = u32::from_le_bytes(salt);
+    let dir = std::env::temp_dir().join(crate::leftovers::name("record", &format!("{salt:08x}")));
     std::fs::DirBuilder::new().mode(0o700).create(&dir)?;
     Ok(dir)
 }

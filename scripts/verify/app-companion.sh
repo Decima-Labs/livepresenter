@@ -63,7 +63,7 @@ ask turnoff 'd.$("#netOn").click();await d.until(s=>s.port===""&&!s.busy)'
   && [[ "$(python3 -I "$root/scripts/verify/propresenter_client.py" 1026 '{"action":"authenticate"}' 2>&1)" != *authenticate* ]] \
   && ok "turned off, the switch closes the port and hides the host and port" || fail "turning the switch off: engine $(network), app $(cat "$evidence/turnoff.json")"
 
-setup_into taken mktemp "${TMPDIR:-/tmp}/companion-taken.XXXXXX"
+taken="$scratch/port-taken"
 python3 -I -c 'import socket,sys,time; s=socket.socket(); s.setsockopt(socket.SOL_SOCKET,socket.SO_REUSEADDR,1); s.bind(("0.0.0.0",1026)); s.listen(); open(sys.argv[1],"w").write("up"); time.sleep(120)' "$taken" 2>> "$log" &
 holder=$!
 wait_for --within 10 "something else to hold port 1026" '[ -s "$taken" ]'
