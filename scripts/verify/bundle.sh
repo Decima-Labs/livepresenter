@@ -8,8 +8,9 @@
 # is missing, refuses the shim once it is changed after signing and, when the engine is team-signed as a release is,
 # once it is re-signed ad hoc, and `livepresenter install` links the CLI onto a PATH, refusing a folder others can
 # change by its mode or its access list, a copy in a folder anyone can change, another program (linking neither name),
-# or the read-only image. A cached LGPL FFmpeg is refused when its binaries aren't the ones built here or its source
-# isn't the pinned tarball. `release.sh` runs it with `--dmg` on what it ships
+# or the read-only image. A cached LGPL FFmpeg is refused when its binaries aren't the ones built here, when a
+# same-user forged built.sha256 matches planted scripts, or when its source isn't the pinned tarball.
+# `release.sh` runs it with `--dmg` on what it ships
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/src/(ffmpeg|decklink)\.rs$
 # Paths: ^crates/cli/
@@ -23,7 +24,7 @@
 # Paths: ^scripts/(decklink-shim\.sh|(engine|ffmpeg)\.entitlements)$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/bundle.sh [--bin <dir> | --dmg <LivePresenter.dmg>]: on a scratch home, mounts a LivePresenter disk image and copies the app out of it as a user does, then opens the app headless and proves it starts the engine beside it with no window, that the API, CLI and MCP answer, that the engine outlives the app and runs the bundled LGPL FFmpeg, that the licences, source offer, fonts, Bibles and DeckLink shim are inside, that DeckLink says Desktop Video is missing, and that install links the CLI and refuses unsafe folders and read-only volumes. --bin (target/debug by default) builds the image from that build with scripts/assemble-app.sh, signed ad hoc as release.sh signs; --dmg checks a shipped image and also needs Gatekeeper to accept it and its app as notarized"
+usage="usage: scripts/verify/bundle.sh [--bin <dir> | --dmg <LivePresenter.dmg>]: on a scratch home, mounts a LivePresenter disk image and copies the app out of it as a user does, then opens the app headless and proves it starts the engine beside it with no window, that the API, CLI and MCP answer, that the engine outlives the app and runs the bundled LGPL FFmpeg, that the licences, source offer, fonts, Bibles and DeckLink shim are inside, that DeckLink says Desktop Video is missing, that install links the CLI and refuses unsafe folders and read-only volumes, and that a same-user forged FFmpeg cache checksum is refused. --bin (target/debug by default) builds the image from that build with scripts/assemble-app.sh, signed ad hoc as release.sh signs; --dmg checks a shipped image and also needs Gatekeeper to accept it and its app as notarized"
 bin="target/debug"
 dmg=""
 while [ "$#" -gt 0 ]; do
@@ -293,6 +294,26 @@ for tool in ffmpeg ffprobe; do
 done
 HOME="$planted_home" "$root/scripts/lgpl-ffmpeg.sh" > "$evidence/planted-ffmpeg.out" 2> "$evidence/planted-ffmpeg.err"
 [ $? -ne 0 ] && grep -qF "isn't the one built here" "$evidence/planted-ffmpeg.err" && ok "a cached ffmpeg that wasn't built here from the pinned source is refused, though it claims the LGPL" || fail "a planted cached ffmpeg: $(cat "$evidence/planted-ffmpeg.out" "$evidence/planted-ffmpeg.err")"
+# Same user rewrites built.sha256 to match planted scripts that echo the LGPL, this cache's --prefix and
+# avfoundation: the checksum matches, but they aren't Mach-O arm64 binaries built into this cache.
+setup rm -rf "${planted:?}"
+setup mkdir -p "$planted/bin"
+setup cp "$ffmpeg_cache"/*.tar.xz "$planted/"
+for tool in ffmpeg ffprobe; do
+  setup_to "$planted/bin/$tool" printf '%s\n' \
+    '#!/bin/sh' \
+    'case " $* " in' \
+    '  *" -L "*) echo "This is the GNU Lesser General Public License";;' \
+    "  *\" -buildconf \"*) printf '  --prefix=%s\\n  --enable-videotoolbox\\n' \"$planted\";;" \
+    '  *" -devices "*) printf " D  avfoundation    AVFoundation input/output\\n";;' \
+    'esac'
+  setup chmod +x "$planted/bin/$tool"
+done
+setup_to "$planted/built.sha256" bash -c 'cd "$1" && shasum -a 256 bin/ffmpeg bin/ffprobe' bash "$planted"
+HOME="$planted_home" "$root/scripts/lgpl-ffmpeg.sh" > "$evidence/forged-sha.out" 2> "$evidence/forged-sha.err"
+[ $? -ne 0 ] && grep -qF "isn't a Mac binary built here" "$evidence/forged-sha.err" \
+  && ok "a same-user forged built.sha256 that matches planted scripts is refused" \
+  || fail "a forged built.sha256 still passed: $(cat "$evidence/forged-sha.out" "$evidence/forged-sha.err")"
 setup rm -rf "${planted:?}"
 setup mkdir -p "$planted"
 setup ditto "$ffmpeg_cache/bin" "$planted/bin"
