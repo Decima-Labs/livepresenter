@@ -4,13 +4,14 @@
 # seconds, the bytes so far, the disk space left and names the FFmpeg video encoder; a second start is refused while it
 # goes; a DELETE finishes a .mov file that ffprobe reads as H.264 video at 30 frames a second, navy, with AAC stereo
 # sound at 48 kHz that holds the 660 Hz tone; with LIVEPRESENTER_NO_VIDEOTOOLBOX set, as when VideoToolbox won't encode,
-# status names libopenh264 and ffprobe still reads H.264; HEVC and ProRes recordings come out as HEVC and ProRes; a stop
-# with nothing recording, an unknown format and an unknown field are refused as problem JSON. An encoder that stops
-# reading for 12 seconds, as on a Mac too busy to run it, picks up again and finishes a movie as long as the recording.
-# An engine killed mid-recording, as in a crash, records on in a new file as it starts again and names the one the crash
-# ended, which still plays; one stopped on purpose records nothing as it starts again. Starting again removes the sound
-# folder the killed engine left, named for it, and the picked files and update checks a killed run of LivePresenter
-# left, keeping a running one's. Nothing is left running.
+# status names libopenh264 for H.264 and libkvazaar for HEVC and ffprobe still reads each codec; HEVC and ProRes
+# recordings come out as HEVC and ProRes and name their encoders; a stop with nothing recording, an unknown format and
+# an unknown field are refused as problem JSON. An encoder that stops reading for 12 seconds, as on a Mac too busy to
+# run it, picks up again and finishes a movie as long as the recording. An engine killed mid-recording, as in a crash,
+# records on in a new file as it starts again and names the one the crash ended, which still plays; one stopped on
+# purpose records nothing as it starts again. Starting again removes the sound folder the killed engine left, named
+# for it, and the picked files and update checks a killed run of LivePresenter left, keeping a running one's. Nothing
+# is left running.
 # Paths: ^crates/engine/
 # Paths: ^crates/api/
 # Paths: ^crates/cli/
@@ -152,8 +153,8 @@ print(json.dumps({"samples":len(a),"peak":round(max(map(abs,a),default=0),3),"hz
     && ok "the sound is the walk-in music's 660 Hz tone: $(cat "$evidence/sound.json")" || fail "the recorded sound: $(cat "$evidence/sound.json")"
 fi
 
-# VideoToolbox won't encode: the engine falls back to software H.264 (libopenh264). Planted by
-# LIVEPRESENTER_NO_VIDEOTOOLBOX so the loop doesn't need a broken encoder on this Mac.
+# VideoToolbox won't encode: the engine falls back to software H.264 (libopenh264) and HEVC
+# (libkvazaar). Planted by LIVEPRESENTER_NO_VIDEOTOOLBOX so the loop doesn't need a broken encoder.
 stop_pid "$engine_pid"
 export LIVEPRESENTER_NO_VIDEOTOOLBOX=1
 start_engine engine-sw-h264
@@ -176,6 +177,24 @@ if record_api POST '{"format":"h264"}' > "$evidence/start-sw-h264.json" 2>> "$lo
   fi
 else
   fail "couldn't start software H.264: $(cat "$evidence/start-sw-h264.json")"
+fi
+if record_api POST '{"format":"hevc"}' > "$evidence/start-sw-hevc.json" 2>> "$log" \
+  && wait_for --within 60 "2 s of software HEVC" "status going-sw-hevc && holds '$evidence/status-going-sw-hevc.json' 'r[\"recording\"][\"seconds\"]>=2'" "cat '$evidence/status-going-sw-hevc.json'"; then
+  holds "$evidence/status-going-sw-hevc.json" 'r["recording"]["format"]=="hevc" and r["recording"]["encoder"]=="libkvazaar"' \
+    && ok "with VideoToolbox skipped the status names libkvazaar for HEVC" \
+    || fail "software HEVC status: $(cat "$evidence/status-going-sw-hevc.json")"
+  record_api DELETE > "$evidence/stop-sw-hevc.json" 2>> "$log" || fail "stopping software HEVC: $(cat "$evidence/stop-sw-hevc.json")"
+  file="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["last_file"] or "")' "$evidence/stop-sw-hevc.json")"
+  if [ -s "$file" ]; then
+    probe sw-hevc "$file"
+    holds "$evidence/probe-sw-hevc.json" '[(s["codec_type"],s["codec_name"]) for s in r["streams"]]==[("video","hevc"),("audio","aac")] and int(r["streams"][0]["nb_read_frames"])>=45' \
+      && ok "ffprobe reads software HEVC as hevc with AAC, $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["streams"][0]["nb_read_frames"])' "$evidence/probe-sw-hevc.json") frames" \
+      || fail "the software HEVC movie: $(cat "$evidence/probe-sw-hevc.json")"
+  else
+    fail "no software HEVC movie after stop: $(cat "$evidence/stop-sw-hevc.json")"
+  fi
+else
+  fail "couldn't start software HEVC: $(cat "$evidence/start-sw-hevc.json")"
 fi
 unset LIVEPRESENTER_NO_VIDEOTOOLBOX
 stop_pid "$engine_pid"
@@ -214,6 +233,13 @@ record_api POST '{}' > /dev/null 2>> "$log" && {
 
 for format in hevc prores; do
   record "$format" 2 || continue
+  case "$format" in
+    hevc) want_encoder='("hevc_videotoolbox","libkvazaar")' ;;
+    prores) want_encoder='("prores_videotoolbox",)' ;;
+  esac
+  holds "$evidence/status-going-$format.json" "r[\"recording\"][\"format\"]==\"$format\" and r[\"recording\"][\"encoder\"] in $want_encoder" \
+    && ok "a $format recording names $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["recording"]["encoder"])' "$evidence/status-going-$format.json")" \
+    || fail "the $format status encoder: $(cat "$evidence/status-going-$format.json")"
   probe "$format" "$file"
   want="$format"
   holds "$evidence/probe-$format.json" '[(s["codec_type"],s["codec_name"]) for s in r["streams"]]==[("video",sys.argv[3]),("audio","aac")] and int(r["streams"][0]["nb_read_frames"])>=45' "$want" \
