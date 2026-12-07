@@ -49,6 +49,8 @@ files="$scratch/files"
 mac="$scratch/mac"
 movies="$mac/Movies/LivePresenter"
 setup mkdir -p "$files" "$mac"
+# The engine's sound socket goes in its temp folder; one under /tmp keeps the path inside a socket's 104 bytes.
+setup_into sockets mktemp -d /tmp/record.XXXXXX
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_FFMPEG_DIR
 export LIVEPRESENTER_HOME="$home"
 export LIVEPRESENTER_AUDIO_SINK="$scratch/sink.f32"
@@ -62,7 +64,7 @@ ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 cleanup() {
   stop_pid "$engine_pid"
-  rm -rf "${scratch:?}" "${tmp:?}/livepresenter-upload-$$-loop"
+  rm -rf "${scratch:?}" "${sockets:?}"
 }
 trap cleanup EXIT
 
@@ -80,9 +82,9 @@ record_api() {
     ${2:+--data-binary "$2"} "http://127.0.0.1:$port/v1/record"
 }
 status() { record_api GET > "$evidence/status-$1.json" 2>> "$log"; }
-# Encoders this loop's engines started: those running now that weren't before the loop.
-others="$(pgrep -f "f32le -ac 2 -ar 48000 -i unix:" 2>/dev/null)"
-recorders() { comm -13 <(echo "$others" | sort) <(pgrep -f "f32le -ac 2 -ar 48000 -i unix:" 2>/dev/null | sort) | grep .; }
+# Encoders this loop's engines started, by the socket in their own temp folder, so another run's encoder or an
+# engine's started since don't count, and one a killed engine left behind still does.
+recorders() { pgrep -f "f32le -ac 2 -ar 48000 -i unix:$sockets/" 2>/dev/null; }
 # probe <name> <file>: ffprobe's reading of the movie's streams and frame count
 probe() {
   setup_to "$evidence/probe-$1.json" "$ffprobe" -v error -count_frames -show_entries \
@@ -102,7 +104,7 @@ make -f lavfi -i "sine=frequency=660:sample_rate=48000:duration=120,volume=2.5" 
 
 # start_engine [<log name>]: starts the engine on the scratch home and reads its port
 start_engine() {
-  HOME="$mac" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/${1:-engine}.log" 2>&1 &
+  HOME="$mac" TMPDIR="$sockets/" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/${1:-engine}.log" 2>&1 &
   engine_pid=$!
   wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/${1:-engine}.log")"; exit 1; }
   port="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$home/engine.json")"
@@ -254,14 +256,14 @@ if record_api POST '{"format":"h264"}' > "$evidence/start-crash.json" 2>> "$log"
   ended="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["recording"]["file"])' "$evidence/status-before-crash.json")"
   crashed="$engine_pid"
   stop_pid -KILL "$engine_pid"
-  left="$(ls -d "$tmp/livepresenter-record-$crashed-"* 2> /dev/null)"
-  [ -n "$left" ] && ok "the killed engine's sound folder is named for it: ${left##*/}" || fail "no sound folder named for the killed engine $crashed in $tmp"
-  setup touch "$tmp/livepresenter-upload-$crashed-loop" "$tmp/livepresenter-upload-$$-loop"
-  setup mkdir -p "$tmp/livepresenter-update-$crashed-loop/LivePresenter.app"
+  left="$(ls -d "$sockets/livepresenter-record-$crashed-"* 2> /dev/null)"
+  [ -n "$left" ] && ok "the killed engine's sound folder is named for it: ${left##*/}" || fail "no sound folder named for the killed engine $crashed in $sockets"
+  setup touch "$sockets/livepresenter-upload-$crashed-loop" "$sockets/livepresenter-upload-$$-loop"
+  setup mkdir -p "$sockets/livepresenter-update-$crashed-loop/LivePresenter.app"
   start_engine engine-after-crash
-  [ -z "$(ls -d "$tmp/livepresenter-"*"-$crashed-"* 2> /dev/null)" ] && [ -e "$tmp/livepresenter-upload-$$-loop" ] \
+  [ -z "$(ls -d "$sockets/livepresenter-"*"-$crashed-"* 2> /dev/null)" ] && [ -e "$sockets/livepresenter-upload-$$-loop" ] \
     && ok "starting again removes the temporary files the killed engine and app left, and keeps a running one's" \
-    || fail "temporary files after the restart: $(ls -d "$tmp/livepresenter-"*"-$crashed-"* "$tmp/livepresenter-upload-$$-loop" 2>&1 | tr '\n' ' ')"
+    || fail "temporary files after the restart: $(ls -d "$sockets/livepresenter-"*"-$crashed-"* "$sockets/livepresenter-upload-$$-loop" 2>&1 | tr '\n' ' ')"
   wait_for --within 30 "the recording going on after the crash" "status after-crash && holds '$evidence/status-after-crash.json' 'r[\"recording\"] is not None'" "cat '$evidence/status-after-crash.json'"
   holds "$evidence/status-after-crash.json" 'r["recording"] is not None and r["recording"]["format"]=="h264" and r["recording"]["feed"]=="audience" and r["recording"]["file"]!=sys.argv[3] and r["last_file"]==sys.argv[3]' "$ended" \
     && ok "after a crash mid-recording the engine records on in $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["recording"]["file"])' "$evidence/status-after-crash.json") and names $ended as the last file" \

@@ -348,7 +348,7 @@ read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh")
 planted_home="$scratch/planted-home"
 planted="$planted_home${ffmpeg_cache#"$HOME"}"
 setup mkdir -p "$planted/bin"
-setup cp "$ffmpeg_cache"/*.tar.xz "$planted/"
+setup cp "$ffmpeg_cache"/*.tar.xz "$ffmpeg_cache"/*.tar.gz "$planted/"
 for tool in ffmpeg ffprobe; do
   setup_to "$planted/bin/$tool" printf '#!/bin/sh\necho "GNU Lesser General Public License"\n'
   setup chmod +x "$planted/bin/$tool"
@@ -359,7 +359,7 @@ HOME="$planted_home" "$root/scripts/lgpl-ffmpeg.sh" > "$evidence/planted-ffmpeg.
 # avfoundation: the checksum matches, but they aren't Mach-O arm64 binaries built into this cache.
 setup rm -rf "${planted:?}"
 setup mkdir -p "$planted/bin"
-setup cp "$ffmpeg_cache"/*.tar.xz "$planted/"
+setup cp "$ffmpeg_cache"/*.tar.xz "$ffmpeg_cache"/*.tar.gz "$planted/"
 for tool in ffmpeg ffprobe; do
   setup_to "$planted/bin/$tool" printf '%s\n' \
     '#!/bin/sh' \

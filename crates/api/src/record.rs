@@ -1,5 +1,5 @@
 //! Recording a screen with the mixed sound to a movie file on this Mac. Picture is encoded by
-//! VideoToolbox when it will, else by software H.264 (`libopenh264`) or HEVC (`libkvazaar`).
+//! `VideoToolbox` when it will, else by software H.264 (`libopenh264`) or HEVC (`libkvazaar`).
 
 use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};

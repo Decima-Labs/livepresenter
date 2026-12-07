@@ -51,7 +51,7 @@ if [ ! -x "$cache/bin/ffmpeg" ] || [ ! -x "$cache/bin/ffprobe" ]; then
       STATIC_LDFLAGS=-lc++ PREFIX="$openh264_prefix" libraries &&
     make OS=darwin ARCH="$(uname -m)" BUILDTYPE=Release ENABLE_SHARED=No \
       STATIC_LDFLAGS=-lc++ PREFIX="$openh264_prefix" install-static
-  ) || fail "OpenH264 didn't build; delete $cache and run again"
+  ) >&2 || fail "OpenH264 didn't build; delete $cache and run again"
   [ -f "$openh264_prefix/lib/libopenh264.a" ] || fail "OpenH264 left no static library in $openh264_prefix"
   tar -xf "$kvazaar_tarball" -C "$work"
   (
@@ -60,7 +60,7 @@ if [ ! -x "$cache/bin/ffmpeg" ] || [ ! -x "$cache/bin/ffprobe" ]; then
       CFLAGS="-mmacosx-version-min=$minimum_macos" LDFLAGS="-mmacosx-version-min=$minimum_macos" &&
     make -j"$(sysctl -n hw.ncpu)" &&
     make install
-  ) || fail "Kvazaar didn't build; delete $cache and run again"
+  ) >&2 || fail "Kvazaar didn't build; delete $cache and run again"
   [ -f "$kvazaar_prefix/lib/libkvazaar.a" ] || fail "Kvazaar left no static library in $kvazaar_prefix"
   tar -xf "$source_tarball" -C "$work"
   (

@@ -18,7 +18,7 @@ macro_rules! sound_codecs {
 }
 
 pub const DIR_ENV: &str = "LIVEPRESENTER_FFMPEG_DIR";
-/// When set, H.264 and HEVC recording (and H.264 streaming) skip VideoToolbox and use software
+/// When set, H.264 and HEVC recording (and H.264 streaming) skip `VideoToolbox` and use software
 /// encoders (`libopenh264` / `libkvazaar`), as when the Mac's encoder won't start.
 pub const NO_VIDEOTOOLBOX_ENV: &str = "LIVEPRESENTER_NO_VIDEOTOOLBOX";
 pub const VIDEO_DEVICES: &str = "AVFoundation video devices:";
@@ -72,9 +72,9 @@ pub enum Encode<'a> {
 pub struct Tools {
     ffmpeg: PathBuf,
     ffprobe: PathBuf,
-    /// FFmpeg `-c:v` name for H.264 record and stream: VideoToolbox when it encodes, else software.
+    /// FFmpeg `-c:v` name for H.264 record and stream: `VideoToolbox` when it encodes, else software.
     h264: String,
-    /// FFmpeg `-c:v` name for HEVC record: VideoToolbox when it encodes, else software.
+    /// FFmpeg `-c:v` name for HEVC record: `VideoToolbox` when it encodes, else software.
     hevc: String,
 }
 
@@ -347,8 +347,8 @@ impl Tools {
     }
 
     /// Encodes `width` x `height` BGRA frames, 30 a second on standard input, with stereo `f32`
-    /// sound at [`SOUND_RATE`] from the Unix socket at `sound`, as H.264 or HEVC (VideoToolbox or
-    /// software) or ProRes with AAC sound, as `encode` says. FFmpeg's errors go to `log`.
+    /// sound at [`SOUND_RATE`] from the Unix socket at `sound`, as H.264 or HEVC (`VideoToolbox` or
+    /// software) or `ProRes` with AAC sound, as `encode` says. FFmpeg's errors go to `log`.
     pub fn recorder(
         &self,
         (width, height): (u32, u32),
@@ -419,7 +419,7 @@ impl Tools {
                     "nv16",
                 ]);
             }
-        };
+        }
         command
             .args(["-c:a", "aac_at", "-b:a", "192k", "-f", "mov", "-y"])
             .arg(file);
@@ -617,27 +617,17 @@ fn sound_options() -> [&'static str; 6] {
     ]
 }
 
-/// Whether H.264 goes through VideoToolbox or software (`libopenh264`).
+/// Whether H.264 goes through `VideoToolbox` or software (`libopenh264`).
 fn choose_h264(ffmpeg: &Path) -> Result<String, String> {
-    choose_codec(
-        ffmpeg,
-        "H.264",
-        H264_VIDEOTOOLBOX,
-        H264_SOFTWARE,
-    )
+    choose_codec(ffmpeg, "H.264", H264_VIDEOTOOLBOX, H264_SOFTWARE)
 }
 
-/// Whether HEVC goes through VideoToolbox or software (`libkvazaar`).
+/// Whether HEVC goes through `VideoToolbox` or software (`libkvazaar`).
 fn choose_hevc(ffmpeg: &Path) -> Result<String, String> {
-    choose_codec(
-        ffmpeg,
-        "HEVC",
-        HEVC_VIDEOTOOLBOX,
-        HEVC_SOFTWARE,
-    )
+    choose_codec(ffmpeg, "HEVC", HEVC_VIDEOTOOLBOX, HEVC_SOFTWARE)
 }
 
-/// Prefer VideoToolbox for `kind`, else the LGPL software encoder; names both when neither works.
+/// Prefer `VideoToolbox` for `kind`, else the LGPL software encoder; names both when neither works.
 fn choose_codec(
     ffmpeg: &Path,
     kind: &str,
@@ -694,9 +684,7 @@ fn encoder_works(ffmpeg: &Path, encoder: &str) -> bool {
         "null",
         "-",
     ]);
-    finish(command, ENCODER_PROBE_WITHIN, 0)
-        .map(|(status, _, _)| status.success())
-        .unwrap_or(false)
+    finish(command, ENCODER_PROBE_WITHIN, 0).is_ok_and(|(status, _, _)| status.success())
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -705,7 +693,7 @@ enum StreamKind {
     Flv,
 }
 
-/// `-c:v` and picture options for H.264: VideoToolbox keeps realtime NV12; software uses yuv420p.
+/// `-c:v` and picture options for H.264: `VideoToolbox` keeps realtime NV12; software uses yuv420p.
 fn h264_video(command: &mut Command, encoder: &str, bitrate: &str, kind: StreamKind) {
     command.args(["-c:v", encoder]);
     match kind {
@@ -724,7 +712,7 @@ fn h264_video(command: &mut Command, encoder: &str, bitrate: &str, kind: StreamK
     }
 }
 
-/// `-c:v` and picture options for HEVC: VideoToolbox keeps realtime NV12; software uses yuv420p
+/// `-c:v` and picture options for HEVC: `VideoToolbox` keeps realtime NV12; software uses yuv420p
 /// with a fast Kvazaar preset so the Mac keeps up at 30 frames a second.
 fn hevc_video(command: &mut Command, encoder: &str, bitrate: &str) {
     command.args(["-c:v", encoder, "-b:v", bitrate, "-tag:v", "hvc1"]);
