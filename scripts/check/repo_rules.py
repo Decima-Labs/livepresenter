@@ -463,6 +463,7 @@ KEYCHAIN_LOCKED = re.compile(r"(^|\s)lock-keychain\b")
 KEYCHAIN_LOCKERS = {
     "scripts/release.sh": "locks the real signing keychain in finish, after its last signing step",
     "scripts/verify/signing.sh": "locks its scratch keychain before release.sh, which unlocks it from a password file, ever reads it",
+    "scripts/verify/planning-center-keychain.sh": "locks its scratch keychain under no_keychain_dialogs only while proving Planning Center connect and plans fail at once with Keychain dialogs off",
 }
 KEYCHAIN_HELPER_DEFINED = re.compile(r"\b(no_keychain_dialogs|scratch_keychain|keychain_item)\s*\(\s*\)")
 
