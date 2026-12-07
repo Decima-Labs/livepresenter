@@ -1143,6 +1143,23 @@ pub fn message_add(
     Ok(client.message_add(&Message { id, name, text })?)
 }
 
+/// Replaces a stored message's name and words.
+#[tauri::command(async)]
+pub fn message_update(
+    engine: tauri::State<'_, Engine>,
+    id: MessageId,
+    name: String,
+    text: String,
+) -> Result<Message, Fault> {
+    let name = label(name, "a message's name")?;
+    let text = MessageText::try_from(text.trim().to_owned()).map_err(|error| Fault::BadName {
+        detail: format!("the message: {error}"),
+    })?;
+    Ok(engine
+        .client()?
+        .message_update(&Message { id, name, text })?)
+}
+
 /// Stores a timer the operator made, under an id made from its name.
 #[tauri::command(async)]
 pub fn timer_add(
@@ -1166,6 +1183,26 @@ pub fn timer_add(
         }
     })?;
     Ok(client.timer_add(&Timer {
+        id,
+        name,
+        kind,
+        at_zero,
+        overrun: overrun.unwrap_or_default(),
+    })?)
+}
+
+/// Replaces a stored timer's name and setting; a started one keeps its old setting until reset.
+#[tauri::command(async)]
+pub fn timer_update(
+    engine: tauri::State<'_, Engine>,
+    id: TimerId,
+    name: String,
+    kind: TimerKind,
+    at_zero: Option<AtZero>,
+    overrun: Option<Overrun>,
+) -> Result<Timer, Fault> {
+    let name = label(name, "a timer's name")?;
+    Ok(engine.client()?.timer_update(&Timer {
         id,
         name,
         kind,
