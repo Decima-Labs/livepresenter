@@ -9,7 +9,8 @@
 # once it is re-signed ad hoc, and `livepresenter install` links the CLI onto a PATH, refusing a folder others can
 # change by its mode or its access list, a copy in a folder anyone can change, another program (linking neither name),
 # or the read-only image. A cached LGPL FFmpeg is refused when its binaries aren't the ones built here or its source
-# isn't the pinned tarball. `release.sh` runs it with `--dmg` on what it ships
+# isn't the pinned tarball. `release.sh` runs it with `--dmg` on what it ships; that path keeps Gatekeeper's
+# `spctl -a -vv` verdicts in evidence and refuses an image that isn't notarized
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/src/(ffmpeg|decklink)\.rs$
 # Paths: ^crates/cli/
@@ -23,7 +24,7 @@
 # Paths: ^scripts/(decklink-shim\.sh|(engine|ffmpeg)\.entitlements)$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/bundle.sh [--bin <dir> | --dmg <LivePresenter.dmg>]: on a scratch home, mounts a LivePresenter disk image and copies the app out of it as a user does, then opens the app headless and proves it starts the engine beside it with no window, that the API, CLI and MCP answer, that the engine outlives the app and runs the bundled LGPL FFmpeg, that the licences, source offer, fonts, Bibles and DeckLink shim are inside, that DeckLink says Desktop Video is missing, and that install links the CLI and refuses unsafe folders and read-only volumes. --bin (target/debug by default) builds the image from that build with scripts/assemble-app.sh, signed ad hoc as release.sh signs; --dmg checks a shipped image and also needs Gatekeeper to accept it and its app as notarized"
+usage="usage: scripts/verify/bundle.sh [--bin <dir> | --dmg <LivePresenter.dmg>]: on a scratch home, mounts a LivePresenter disk image and copies the app out of it as a user does, then opens the app headless and proves it starts the engine beside it with no window, that the API, CLI and MCP answer, that the engine outlives the app and runs the bundled LGPL FFmpeg, that the licences, source offer, fonts, Bibles and DeckLink shim are inside, that DeckLink says Desktop Video is missing, and that install links the CLI and refuses unsafe folders and read-only volumes. --bin (target/debug by default) builds the image from that build with scripts/assemble-app.sh, signed ad hoc as release.sh signs; --dmg checks a shipped image and also needs Gatekeeper to accept it and its app as notarized via spctl -a -vv"
 bin="target/debug"
 dmg=""
 while [ "$#" -gt 0 ]; do
@@ -35,6 +36,7 @@ while [ "$#" -gt 0 ]; do
   esac
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
+[ "$(uname -s)" = Darwin ] || { echo "bundle: needs a Mac (hdiutil, codesign, Gatekeeper)" >&2; exit 2; }
 source "$root/scripts/verify/setup_step.sh"
 if [ -n "$dmg" ]; then
   dmg="$(cd "$(dirname "$dmg")" 2>/dev/null && pwd)/$(basename "$dmg")"
@@ -99,15 +101,20 @@ fi
 mounted="$scratch/mnt"
 setup mkdir -p "$mounted"
 hdiutil attach -quiet -readonly -nobrowse -noautoopen -mountpoint "$mounted" "$dmg" 2>>"$log" || { mounted=""; note "FAIL hdiutil couldn't mount $dmg"; exit 1; }
+[ -d "$mounted/LivePresenter.app" ] && [ -L "$mounted/Applications" ] && [ "$(readlink "$mounted/Applications")" = /Applications ] \
+  && ok "the disk image holds LivePresenter.app and an Applications shortcut" \
+  || fail "disk image layout: $(ls -la "$mounted" 2>&1 | head -c 300)"
 apps="$scratch/Applications"
 setup mkdir -p "$apps"
 setup ditto "$mounted/LivePresenter.app" "$apps/LivePresenter.app"
 macos="$apps/LivePresenter.app/Contents/MacOS"
 resources="$apps/LivePresenter.app/Contents/Resources"
 if "$shipped"; then
-  "$root/scripts/notarized.sh" "$dmg" 2>>"$log" && "$root/scripts/notarized.sh" "$apps/LivePresenter.app" 2>>"$log" \
+  # Keep spctl -a -vv / stapler verdicts beside the smoke evidence; release.sh only ships when both pass.
+  "$root/scripts/notarized.sh" "$dmg" > "$evidence/spctl-dmg.log" 2>&1 \
+    && "$root/scripts/notarized.sh" "$apps/LivePresenter.app" > "$evidence/spctl-app.log" 2>&1 \
     && ok "Gatekeeper accepts the disk image and the app copied out of it as notarized by Decima, stapled for offline use" \
-    || fail "Gatekeeper doesn't accept the disk image or its app as notarized; spctl's verdict is in steps.log"
+    || fail "Gatekeeper doesn't accept the disk image or its app as notarized; spctl's verdict is in spctl-dmg.log and spctl-app.log"
 fi
 user="$scratch/home"
 setup mkdir -p "$user"

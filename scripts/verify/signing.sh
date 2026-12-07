@@ -2,15 +2,17 @@
 # Proves: Runs `scripts/release.sh` against a scratch keychain until it fails after unlocking it, and again quit with
 # Ctrl-\ mid-build, and checks the keychain is locked again each time; checks it builds into the target folder it
 # packages whatever `CARGO_TARGET_DIR` says, and refuses a commit whose latest main run went red after an earlier
-# green. Checks `scripts/notarized.sh` refuses a path that spells out Gatekeeper's verdict and another team's
-# notarized app, and accepts Decima's
+# green. Checks `scripts/notarized.sh` calls `spctl -a -vv` with the app and disk-image assessment flags a user's Mac
+# uses, refuses a path that spells out Gatekeeper's verdict, another team's notarized app or disk image, and an
+# accepted app with no stapled ticket, and accepts Decima's notarized app and disk image
 # Paths: ^scripts/release\.sh$
 # Paths: ^scripts/notarized\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/signing.sh: proves scripts/release.sh locks the signing keychain again when it fails or is quit after unlocking it, builds into the folder it packages, and refuses a commit whose latest main run went red, and that scripts/notarized.sh accepts only Decima's notarized app, whatever its path says"
+usage="usage: scripts/verify/signing.sh: proves scripts/release.sh locks the signing keychain again when it fails or is quit after unlocking it, builds into the folder it packages, and refuses a commit whose latest main run went red, and that scripts/notarized.sh accepts only Decima's notarized app and disk image after spctl -a -vv and a stapled ticket, whatever its path says"
 [ "$#" -eq 0 ] || { echo "$usage" >&2; exit 2; }
 root="$(git rev-parse --show-toplevel)" || exit 2
+[ "$(uname -s)" = Darwin ] || { echo "signing: needs a Mac (Keychain, Gatekeeper stand-ins)" >&2; exit 2; }
 source "$root/scripts/verify/setup_step.sh"
 evidence="$root/evidence/signing/$(date +%Y%m%d-%H%M%S)-$$"
 setup mkdir -p "$evidence"
@@ -60,12 +62,45 @@ app="$scratch/Fake.app"
 setup mkdir -p "$app/Contents/MacOS"
 setup_to "$app/Contents/MacOS/Fake" printf '#!/bin/sh\n'
 chmod +x "$app/Contents/MacOS/Fake"
+setup_to "$scratch/Fake.dmg" printf 'planted disk image\n'
 stapled="$scratch/stapled"
+unstapled="$scratch/unstapled"
 gatekeeper="$scratch/gatekeeper"
-setup mkdir -p "$stapled" "$gatekeeper"
-setup_to "$stapled/xcrun" printf '#!/bin/bash\nexit 0\n'
-setup_to "$gatekeeper/spctl" printf '#!/bin/bash\nprintf "%%s: accepted\\nsource=Notarized Developer ID\\norigin=%%s\\n" "${!#}" "$GATEKEEPER_ORIGIN"\n'
-chmod +x "$stapled/xcrun" "$gatekeeper/spctl"
+setup mkdir -p "$stapled" "$unstapled" "$gatekeeper"
+# Stapler stand-in: notarized.sh must ask for validate, nothing else.
+setup_to "$stapled/xcrun" printf '%s\n' '#!/bin/bash' \
+  'case "$1 $2" in' \
+  '  "stapler validate") exit 0 ;;' \
+  '  *) echo "xcrun: unexpected $*" >&2; exit 1 ;;' \
+  'esac'
+setup_to "$unstapled/xcrun" printf '%s\n' '#!/bin/bash' \
+  'case "$1 $2" in' \
+  '  "stapler validate") echo "stapler: $(basename "$3") has no ticket" >&2; exit 1 ;;' \
+  '  *) echo "xcrun: unexpected $*" >&2; exit 1 ;;' \
+  'esac'
+# Gatekeeper stand-in: Done-when needs spctl -a -vv, with execute for .app and open/primary-signature for .dmg.
+setup_to "$gatekeeper/spctl" printf '%s\n' '#!/bin/bash' \
+  'target="${!#}"' \
+  'has_a=0 has_vv=0 type="" context=""' \
+  'i=1' \
+  'while [ "$i" -lt "$#" ]; do' \
+  '  eval "arg=\${$i}"' \
+  '  case "$arg" in' \
+  '    -a) has_a=1 ;;' \
+  '    -vv) has_vv=1 ;;' \
+  '    --type) i=$((i + 1)); eval "type=\${$i}" ;;' \
+  '    --context) i=$((i + 1)); eval "context=\${$i}" ;;' \
+  '  esac' \
+  '  i=$((i + 1))' \
+  'done' \
+  '[ "$has_a" = 1 ] && [ "$has_vv" = 1 ] || { echo "spctl: need -a -vv" >&2; exit 1; }' \
+  'case "$target" in' \
+  '  *.app) [ "$type" = execute ] || { echo "spctl: need --type execute for an app" >&2; exit 1; } ;;' \
+  '  *.dmg) [ "$type" = open ] && [ "$context" = context:primary-signature ] || { echo "spctl: need --type open --context context:primary-signature for a disk image" >&2; exit 1; } ;;' \
+  '  *) echo "spctl: unexpected target $target" >&2; exit 1 ;;' \
+  'esac' \
+  'printf "%s: accepted\nsource=Notarized Developer ID\norigin=%s\n" "$target" "$GATEKEEPER_ORIGIN"'
+chmod +x "$stapled/xcrun" "$unstapled/xcrun" "$gatekeeper/spctl"
 
 notarized() {
   local label="$1" want="$2" expect="$3" bins="$4" origin="$5" target="$6"
@@ -86,9 +121,13 @@ y"
 setup mkdir -p "$spoof"
 setup cp -R "$app" "$spoof/"
 decima="Developer ID Application: Decima LLC (262X2S8YKN)"
+other="Developer ID Application: Someone Else (ABCDE12345)"
 notarized "an unsigned app under a path that spells out a pass" fail "a newline" "$stapled" "$decima" "$spoof/Fake.app"
-notarized "another team's notarized app" fail "262X2S8YKN" "$gatekeeper:$stapled" "Developer ID Application: Someone Else (ABCDE12345)" "$app"
+notarized "another team's notarized app" fail "262X2S8YKN" "$gatekeeper:$stapled" "$other" "$app"
 notarized "Decima's notarized app" pass "" "$gatekeeper:$stapled" "$decima" "$app"
+notarized "another team's notarized disk image" fail "262X2S8YKN" "$gatekeeper:$stapled" "$other" "$scratch/Fake.dmg"
+notarized "Decima's notarized disk image" pass "" "$gatekeeper:$stapled" "$decima" "$scratch/Fake.dmg"
+notarized "an accepted app with no stapled ticket" fail "stapled ticket" "$gatekeeper:$unstapled" "$decima" "$app"
 
 fake_cargo="$scratch/fake-cargo"
 setup mkdir -p "$fake_cargo"
