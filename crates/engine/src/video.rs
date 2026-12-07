@@ -618,7 +618,8 @@ impl Shown {
                 Ok(Control::Play) if !playing => {
                     playing = true;
                     (since, from) = (Instant::now(), shown);
-                    drop(std::mem::replace(&mut self.voice, self.sound_at(shown)));
+                    let voice = self.sound_at(shown);
+                    drop(std::mem::replace(&mut self.voice, voice));
                 }
                 Ok(Control::Play) => {}
                 Err(RecvTimeoutError::Disconnected) => return Ended::Otherwise,

@@ -1273,6 +1273,23 @@ impl Screen {
     }
 }
 
+impl App {
+    fn video_ended(&mut self) {
+        if let Some(video) = &mut self.state.video {
+            video.playing = false;
+        } else if matches!(
+            self.state.live,
+            Live::Cue {
+                slide: Slide::Input { .. },
+                ..
+            }
+        ) {
+            tracing::warn!("the live input stopped sending, so it's taken off the screens");
+            self.apply(Live::Nothing, Scene::default());
+        }
+    }
+}
+
 impl ApplicationHandler<UserEvent> for App {
     fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
         let watching = self.screen.is_some() && self.watches_displays();
@@ -1419,20 +1436,7 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::VideoEnded(session) if !self.on_screen(session) => {}
-            UserEvent::VideoEnded(_) => {
-                if let Some(video) = &mut self.state.video {
-                    video.playing = false;
-                } else if matches!(
-                    self.state.live,
-                    Live::Cue {
-                        slide: Slide::Input { .. },
-                        ..
-                    }
-                ) {
-                    tracing::warn!("the live input stopped sending, so it's taken off the screens");
-                    self.apply(Live::Nothing, Scene::default());
-                }
-            }
+            UserEvent::VideoEnded(_) => self.video_ended(),
             UserEvent::Preview(live, scene, ticket, reply) => {
                 if ticket.take() {
                     let _ = reply.send(self.preview(&live, &scene));
