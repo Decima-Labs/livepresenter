@@ -10,7 +10,7 @@ use livepresenter_api::SlideText;
 use livepresenter_api::displays::{
     Canvas, Display, DisplayChoice, DisplayScreen, Displays, Placement,
 };
-use livepresenter_api::library::{MediaId, Scaling, Slide, StageLayoutId, TimerId};
+use livepresenter_api::library::{MediaId, PlaylistPlace, Scaling, Slide, StageLayoutId, TimerId};
 use livepresenter_api::lower_thirds::ShowLowerThird;
 use livepresenter_api::messages::ShownMessage;
 use livepresenter_api::props::{PROPS_MAX, ShownProp};
@@ -68,6 +68,8 @@ pub enum UserEvent {
     VideoEnded(u64),
     /// A frame of the video playing on an output's back wall, from its session.
     WallFrame(OutputName, u64, Picture, Sent),
+    /// A step landed on a playlist's sound item and played it, with what is live left up.
+    Landed(PlaylistPlace),
     /// A soft-looping video session went back to its first frame.
     VideoLooped(u64),
     /// A picture or video's scaling changed, which the screens take at once if it is live.
@@ -622,6 +624,7 @@ impl App {
             ..Playback::default()
         });
         self.state.live = live;
+        self.state.landed = None;
         if let Some(held) = &mut self.held {
             held.shown = Some(scene);
             held.frame = None;
@@ -1392,6 +1395,7 @@ impl ApplicationHandler<UserEvent> for App {
                     let _ = reply.send((outcome, self.snapshot()));
                 }
             }
+            UserEvent::Landed(place) => self.state.landed = Some(place),
             UserEvent::State(reply) => {
                 let _ = reply.send(self.snapshot());
             }

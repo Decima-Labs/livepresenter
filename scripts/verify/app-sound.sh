@@ -13,7 +13,9 @@
 # track playing or paused with the same time left and a progress bar and drops it when it ends, that Play plays the
 # picked track when nothing is playing, that a picked video's
 # slider starts at 100% and sets the video's volume, and that the Live column shows the video playing with its time left, and that Next
-# in a playlist lands on a sound item and plays it with the picture before it still up, then goes on to the next picture
+# in a playlist lands on a sound item and plays it with the picture before it still up, then goes on to the next picture,
+# that Back lands on the sound the same way and the following Back goes on to the picture before it, and that Next from
+# a paired phone lands on the sound and the app's Next line moves past it with no press in the app
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/app/
@@ -134,6 +136,31 @@ ask landed 'await d.until(s=>s.nextUp.startsWith("Next: walk-in")&&!s.nextOff);d
 ask onward 'd.$("#nextBtn").click();await d.until(s=>s.nextUp==="Last slide of this item")'
 [ "$(shown)" = cross ] && [ "$(playing)" = walk-in ] \
   && ok "the following Next goes on to the next picture as the sound plays on" || fail "Next past the sound: engine shows $(shown) and plays $(playing), app $(cat "$evidence/onward.json")"
+
+setup_to /dev/null "$cli" audio stop
+ask back 'await d.until(s=>s.np.length===0&&!d.$("#backBtn").disabled);d.$("#backBtn").click();await d.until(s=>s.np.some(n=>n.startsWith("audio|walk-in")))'
+[ "$(shown)" = cross ] && [ "$(playing)" = walk-in ] \
+  && ok "Back on a picture lands on the playlist's sound before it, playing it with the picture still up" || fail "Back onto the sound: engine shows $(shown) and plays $(playing), app $(cat "$evidence/back.json")"
+ask backon 'd.$("#backBtn").click();await d.until(s=>s.nextUp.startsWith("Next: walk-in"))'
+[ "$(shown)" = logo ] && [ "$(playing)" = walk-in ] \
+  && ok "the following Back goes on to the picture before the sound as it plays on" || fail "Back past the sound: engine shows $(shown) and plays $(playing), app $(cat "$evidence/backon.json")"
+
+setup_to /dev/null "$cli" audio stop
+port="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+setup_to /dev/null "$cli" remote on --port "$port"
+wait_for "the phone remote to listen on $port" 'curl -s -o /dev/null -m 2 "http://127.0.0.1:$port/"' || fail "the phone remote never listened on $port"
+pin="$("$cli" remote pair --label Booth 2>> "$log" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["pin"])')"
+phone="$(curl -s -o /dev/null -D - -X POST -H 'Content-Type: application/json' --data-binary "{\"pin\":\"$pin\"}" "http://127.0.0.1:$port/login" | sed -n 's/^[Ss]et-[Cc]ookie: lp_remote=\([0-9a-f]*\);.*/\1/p')"
+# phone_next: Next from the paired phone, as its page sends it; prints the status
+phone_next() { curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "Cookie: lp_remote=$phone" --data-binary '{}' "http://127.0.0.1:$port/next"; }
+ask phone-ready 'await d.until(s=>s.np.length===0&&s.nextUp.startsWith("Next: walk-in"))'
+code="$(phone_next)"
+ask phone 'await d.until(s=>s.nextUp.startsWith("Next: cross"))'
+[ "$code" = 200 ] && [ "$(shown)" = logo ] && [ "$(playing)" = walk-in ] && case "$(ui phone nextUp)" in "Next: cross"*) true ;; *) false ;; esac \
+  && ok "Next from the phone lands on the sound, and the app's Next line moves on to cross with no press in the app" || fail "the phone's Next onto the sound: $code, engine shows $(shown) and plays $(playing), app $(cat "$evidence/phone.json")"
+code="$(phone_next)"
+wait_for "the phone's second Next to show cross" '[ "$(shown)" = cross ]' '"$cli" live status' && [ "$code" = 200 ] \
+  && ok "the phone's following Next goes on to cross" || fail "the phone's Next past the sound: $code, engine shows $(shown)"
 
 for tone in 3:330 4:550 5:770 6:880; do
   setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=${tone#*:}:sample_rate=48000:duration=6" -ac 2 -c:a aac -b:a 192k "$files/tone-${tone%%:*}.m4a"

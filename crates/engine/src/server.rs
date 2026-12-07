@@ -171,9 +171,6 @@ struct Shared {
     proxy: EventLoopProxy<UserEvent>,
     tokens: Arc<Tokens>,
     arm: Arc<Mutex<Option<Arm>>>,
-    /// The playlist's sound item Next last landed on and played, so the following Next goes on from
-    /// it while the slide before it stays up.
-    landed: Arc<Mutex<Option<PlaylistPlace>>>,
     /// The slide a clear took off, so Next with nothing live goes on from it, as in ProPresenter.
     cleared: Arc<Mutex<Option<ShowCue>>>,
     allowed_hosts: Arc<[String]>,
@@ -249,7 +246,6 @@ pub fn spawn(
         proxy: proxy.clone(),
         tokens: Arc::new(config.tokens),
         arm: Arc::default(),
-        landed: Arc::default(),
         cleared: Arc::default(),
         allowed_hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")].into(),
         openapi: livepresenter_api::openapi::document().to_string().into(),
@@ -1708,9 +1704,14 @@ async fn stepped(shared: &Shared, step: Step) -> Result<Reached, Stepless> {
         .map(|slides| slides.len())
         .map_err(|_| Stepless::Gone)?;
     let from = from.and_then(|place| placed(shared, place, &cue));
-    if let (Step::Next, Some(place)) = (step, &from)
-        && let Some(sound) =
-            landed(shared).filter(|sound| sound.playlist == place.playlist && sound.at > place.at)
+    if let Some(place) = &from
+        && let Some(sound) = state.landed.filter(|sound| {
+            sound.playlist == place.playlist
+                && match step {
+                    Step::Next => sound.at > place.at,
+                    Step::Back => sound.at < place.at,
+                }
+        })
     {
         return beyond(shared, &sound, step).ok_or(Stepless::PlaylistEdge(step));
     }
@@ -1760,8 +1761,8 @@ enum Reached {
 }
 
 /// The first slide of the playlist's item after the place, or the last slide of the one before,
-/// stepping over headers, switched-off slides and items whose every slide is off. Next lands on a
-/// sound item, as ProPresenter plays a playlist's audio cue; Back passes over it.
+/// stepping over headers, switched-off slides and items whose every slide is off. Either way lands
+/// on a sound item, as ProPresenter plays a playlist's audio cue when the cue reaches it.
 fn beyond(shared: &Shared, place: &PlaylistPlace, step: Step) -> Option<Reached> {
     let items = shared.songs.playlist(&place.playlist)?.items;
     let mut at = place.at;
@@ -1778,10 +1779,7 @@ fn beyond(shared: &Shared, place: &PlaylistPlace, step: Step) -> Option<Reached>
                 .slides(media)
                 .is_some_and(|slides| slides.is_empty())
         {
-            match step {
-                Step::Next => return Some(Reached::Sound(from, media.clone())),
-                Step::Back => continue,
-            }
+            return Some(Reached::Sound(from, media.clone()));
         }
         if let Some(slide) = end_on(shared, &cue, step) {
             return Some(Reached::Slide(ShowCue {
@@ -1833,25 +1831,13 @@ fn shown_after(items: &[Cue], at: u32, step: Step) -> Option<u32> {
     }
 }
 
-fn landed(shared: &Shared) -> Option<PlaylistPlace> {
-    shared
-        .landed
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .clone()
-}
-
-fn land(shared: &Shared, place: Option<PlaylistPlace>) {
-    *shared.landed.lock().unwrap_or_else(PoisonError::into_inner) = place;
-}
-
-/// Plays the sound item Next landed on, through the music player as Play on the Audio shelf does,
+/// Plays the sound item a step landed on, through the music player as Play on the Audio shelf does,
 /// and answers with what is live, which stays up.
 async fn landed_on(shared: &Shared, place: PlaylistPlace, media: MediaId) -> Response {
     if let Err(response) = audio_routes::start(shared, vec![media], Duration::ZERO, false).await {
         return *response;
     }
-    land(shared, Some(place));
+    let _ = shared.proxy.send_event(UserEvent::Landed(place));
     match ask(&shared.proxy, None, UserEvent::State).await {
         Ok(state) => Json::<State>(state).into_response(),
         Err(response) => response,
@@ -1965,12 +1951,6 @@ async fn perform(shared: &Shared, command: Command, turn: Option<OwnedMutexGuard
     };
     let Command::Live(given) = &command;
     let given = given.clone();
-    if matches!(
-        given,
-        LiveCmd::ShowText(_) | LiveCmd::ShowCue(_) | LiveCmd::Clear(_)
-    ) {
-        land(shared, None);
-    }
     if matches!(given, LiveCmd::ShowText(_) | LiveCmd::ShowCue(_)) {
         *shared
             .cleared

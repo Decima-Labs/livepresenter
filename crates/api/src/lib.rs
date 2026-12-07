@@ -424,6 +424,10 @@ pub struct State {
     /// The walk-in music and where it is; present only while a track is playing or held.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio: Option<audio::AudioStatus>,
+    /// The playlist's sound item that Next or Back last landed on and played, with the slide before
+    /// it still up, so the following step goes on from it; absent once something else goes live.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub landed: Option<library::PlaylistPlace>,
 }
 
 /// The sound going out, for a level meter.
