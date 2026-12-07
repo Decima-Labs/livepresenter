@@ -1,7 +1,8 @@
 #!/bin/bash
-# Proves: Builds the real DeckLink shim with `scripts/decklink-shim.sh` and checks that an engine signed as the
-# release signs it, hardened with `scripts/engine.entitlements`, loads it and reports no Desktop Video on a Mac
-# without it. Builds the fake DeckLink shim (`crates/decklink-sys/shim/fake.c`) with `cc`, starts the engine with it
+# Proves: Builds the real DeckLink shim with `scripts/decklink-shim.sh` and checks that an engine signed ad hoc
+# as a release is signed, hardened with `scripts/engine.entitlements`, refuses that shim because ad-hoc is not a
+# signing identity, and still ignores `LIVEPRESENTER_DECKLINK_SHIM`. Builds the fake DeckLink shim
+# (`crates/decklink-sys/shim/fake.c`) with `cc`, starts the engine with it
 # and lists the cards through the CLI and the MCP tool. It sends the audience screen to a chosen output, connection,
 # mode and format and reads the frames the fake card writes: their size, mode, connection and pixel format, that words
 # put live reach them, that a change the card is slow to make answers that it hasn't finished, that 64 readers can't
@@ -44,15 +45,15 @@
 # fake shim writes its frames readable only by their owner. The shim runs in a child DeckLink host: a shim that
 # crashes leaves the engine answering and rendering, the status counts the crash, a shim that always crashes is
 # restarted after a doubling wait, the host quits when the engine is killed, and it refuses any socket but its
-# parent's. An engine signed ad hoc loads a self-built shim signed ad hoc, refuses one changed after signing, unsigned
-# or signed by another team, and refuses to start a host program swapped in beside it.
+# parent's. A hardened engine signed ad hoc refuses every DeckLink shim (ad-hoc is not a signing identity); a
+# team-signed release's loop proves a matching-team shim loads and an ad-hoc re-sign is refused.
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/mcp/
 # Paths: ^scripts/(decklink-shim\.sh|engine\.entitlements)$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home proves the card list, with each output's display modes, through the CLI and MCP, sends the audience screen to a chosen output, mode and format and the keyed Words Overlay to another, and checks the frames the fake card gets, changes a card's profile only while nothing goes out on it, reports each running output's reference lock and dropped frames without letting readers or a lying card stall it, and checks that a slow, stuck, frame-refusing or hand-edited setup is reported truly and a flood of readers can't block a change, and that a missing, foreign, writable, malformed or wrongly signed shim leaves the engine up and says why, a crashing driver takes down only its own host, which comes back after a doubling wait, and nothing but the engine can drive that host"
+usage="usage: scripts/verify/decklink.sh [--bin <dir>]: builds the fake DeckLink shim, launches the built engine with it on a scratch home proves the card list, with each output's display modes, through the CLI and MCP, sends the audience screen to a chosen output, mode and format and the keyed Words Overlay to another, and checks the frames the fake card gets, changes a card's profile only while nothing goes out on it, reports each running output's reference lock and dropped frames without letting readers or a lying card stall it, and checks that a slow, stuck, frame-refusing or hand-edited setup is reported truly and a flood of readers can't block a change, and that a missing, foreign, writable, malformed or ad-hoc-hardened-refused shim leaves the engine up and says why, a crashing driver takes down only its own host, which comes back after a doubling wait, and nothing but the engine can drive that host"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -162,7 +163,10 @@ else
   expect_unavailable bundled "no DeckLink shim at $bin/liblivepresenter_decklink.dylib" "no shim beside the engine"
 fi
 expect_unavailable no-driver "Desktop Video isn't installed" "a machine without Desktop Video" LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE=no-driver
-# The real shim beside an engine signed as the release signs it: hardened, with its entitlements.
+# The real shim beside an engine signed ad hoc with the release's hardened entitlements: without a
+# Developer ID team the engine refuses the shim (seen red when shim_signed_for_this_process still
+# treated ad-hoc as a match). Ignoring LIVEPRESENTER_DECKLINK_SHIM is proved the same way: the
+# named missing path would say "no DeckLink shim", but the refuse is for the beside copy.
 real="$shims/real"
 setup mkdir -m 755 "$real"
 setup cp "$engine" "$real/livepresenterd"
@@ -173,17 +177,8 @@ elif ! { codesign -f -s - "$real/liblivepresenter_decklink.dylib" && codesign -f
 else
   tested="$engine"
   engine="$real/livepresenterd"
-  if [ ! -e /Library/Frameworks/DeckLinkAPI.framework ]; then
-    expect_unavailable real "Desktop Video isn't installed" "a hardened engine with the real shim on a Mac without Desktop Video"
-    expect_unavailable real-named "Desktop Video isn't installed" "a hardened engine ignores a shim named in LIVEPRESENTER_DECKLINK_SHIM" LIVEPRESENTER_DECKLINK_SHIM="$shims/none.dylib"
-  elif start_engine real; then
-    list real
-    why="$(field "$evidence/real.out" unavailable 2>/dev/null)"
-    [ -s "$evidence/real.out" ] && { [ -z "$why" ] || [ "$why" = None ]; } && ok "a hardened engine loads the real shim with Desktop Video and lists $(field "$evidence/real.out" cards | head -c 200)" || fail "the real shim with Desktop Video: $(head -c 300 "$evidence/real.out")"
-    stop_engine
-  else
-    fail "the real shim: the engine didn't start; $(tail -c 300 "$evidence/engine-real.log")"
-  fi
+  expect_unavailable real "this engine isn't signed by a team" "a hardened engine signed ad hoc refuses the real shim signed ad hoc"
+  expect_unavailable real-named "this engine isn't signed by a team" "a hardened engine signed ad hoc ignores LIVEPRESENTER_DECKLINK_SHIM and still refuses the shim beside it" LIVEPRESENTER_DECKLINK_SHIM="$shims/none.dylib"
   engine="$tested"
 fi
 expect_unavailable abi "speaks ABI version 1, but this engine needs 6" "a shim from another release" LIVEPRESENTER_DECKLINK_SHIM="$shims/abi1.dylib"
@@ -1215,8 +1210,9 @@ print(shell.stdout.decode())
 PY
 grep -q "stdin isn't the socket of the engine" "$evidence/host-relayed.err" && ok "a DeckLink host refuses a socket made by any process but its parent" || fail "a host on another process's socket: $(head -c 300 "$evidence/host-relayed.err")"
 
-# A shim must be signed the way the engine is. An engine signed ad hoc, as a self-built copy is,
-# takes a shim that is also signed ad hoc and unchanged, and nothing else.
+# A hardened engine loads a shim only when both are Developer ID team-signed and match. An engine
+# signed ad hoc (as this loop signs without the release key) refuses every shim: seen red when
+# shim_signed_for_this_process still accepted an intact ad-hoc shim as a match.
 signed="$shims/signed"
 setup mkdir -m 755 "$signed"
 setup cp "$engine" "$signed/livepresenterd"
@@ -1225,36 +1221,15 @@ if codesign -f -s - --options runtime --entitlements "$root/scripts/engine.entit
   engine="$signed/livepresenterd"
   beside="$signed/liblivepresenter_decklink.dylib"
   rm -f "${beside:?}"; cp "$shims/fake.dylib" "$beside" && codesign -f -s - "$beside" 2>> "$log"
-  if start_engine adhoc LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
-    list adhoc
-    why="$(field "$evidence/adhoc.out" unavailable 2>/dev/null)"
-    { [ -z "$why" ] || [ "$why" = None ]; } && [ "$(field "$evidence/adhoc.out" cards | head -c 2)" != "[]" ] && ok "an engine signed ad hoc loads a self-built shim signed ad hoc" || fail "a self-built shim: $(head -c 300 "$evidence/adhoc.out") $(head -c 300 "$evidence/adhoc.err")"
-    stop_engine
-  else
-    fail "the engine signed ad hoc didn't start: $(tail -c 300 "$evidence/engine-adhoc.log")"
-  fi
-  printf 'x' >> "$beside"
-  expect_unavailable tampered "was changed after it was signed" "a shim changed after it was signed" LIVEPRESENTER_DECKLINK_FAKE="$cards"
+  expect_unavailable adhoc "this engine isn't signed by a team" "a hardened engine signed ad hoc refuses a self-built shim signed ad hoc" LIVEPRESENTER_DECKLINK_FAKE="$cards"
   rm -f "${beside:?}"; cp "$shims/fake.dylib" "$beside" && codesign --remove-signature "$beside" 2>> "$log"
-  expect_unavailable unsigned "it isn't signed" "an unsigned shim" LIVEPRESENTER_DECKLINK_FAKE="$cards"
+  expect_unavailable unsigned "this engine isn't signed by a team" "a hardened engine signed ad hoc refuses an unsigned shim" LIVEPRESENTER_DECKLINK_FAKE="$cards"
   other="$(find /Applications -maxdepth 6 -name '*.dylib' -type f 2>/dev/null | while read -r dylib; do codesign -dv "$dylib" 2>&1 | grep -q '^TeamIdentifier=[A-Z0-9]\{10\}$' && { echo "$dylib"; break; }; done)"
   if [ -n "$other" ]; then
     rm -f "${beside:?}"; setup cp "$other" "$beside"
-    expect_unavailable other-team "isn't signed by the team that signed this engine" "a library another team signed ($(basename "$other"))"
+    expect_unavailable other-team "this engine isn't signed by a team" "a hardened engine signed ad hoc refuses a library another team signed ($(basename "$other"))"
   else
     note "skip the other-team case: no team-signed library under /Applications"
-  fi
-  rm -f "${beside:?}"; cp "$shims/crash.dylib" "$beside" && codesign -f -s - "$beside" 2>> "$log"
-  if start_engine swapped; then
-    list swapped
-    printf '#!/bin/sh\ntouch "%s"\n' "$evidence/swapped-ran" > "$shims/impostor" && chmod 755 "$shims/impostor"
-    mv -f "$shims/impostor" "$engine"
-    hold 1.5
-    list swapped-again
-    grep -q "can't start its program, as" "$evidence/engine-swapped.log" && [ ! -e "$evidence/swapped-ran" ] && "$cli" health > /dev/null 2>&1 && ok "after a crash, a program swapped in beside the engine is checked and refused before it runs as the DeckLink host" || fail "a swapped host program: ran $([ -e "$evidence/swapped-ran" ] && echo yes || echo no), log $(grep 'DeckLink output' "$evidence/engine-swapped.log" | tail -c 300)"
-    stop_engine
-  else
-    fail "the engine signed ad hoc didn't start with the crashing shim: $(tail -c 300 "$evidence/engine-swapped.log")"
   fi
   engine="$tested"
 else

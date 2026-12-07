@@ -4,9 +4,11 @@
 # copies the app to a scratch home as a user does, and checks the app starts the engine beside it with no window, the
 # API, CLI and MCP answer, the engine outlives the app and runs the bundled LGPL FFmpeg, the licences, FFmpeg source
 # offer, fonts and every bundled Bible are inside, the
-# bundled engine lists each Bible and reads John 3:16 from it, the app says why it uses the local network, the hardened engine loads the DeckLink shim and says Desktop Video
-# is missing, refuses the shim once it is changed after signing and, when the engine is team-signed as a release is,
-# once it is re-signed ad hoc, and `livepresenter install` links the CLI onto a PATH, refusing a folder others can
+# bundled engine lists each Bible and reads John 3:16 from it, the app says why it uses the local network, the hardened
+# engine with a Developer ID team loads the DeckLink shim and says Desktop Video is missing (or, when signed ad hoc as
+# `--bin` does, refuses the shim because ad-hoc is not a signing identity), refuses the shim once it is changed after
+# signing and, when the engine is team-signed as a release is, once it is re-signed ad hoc, and `livepresenter install`
+# links the CLI onto a PATH, refusing a folder others can
 # change by its mode or its access list, a copy in a folder anyone can change, another program (linking neither name),
 # or the read-only image. A cached LGPL FFmpeg is refused when its binaries aren't the ones built here or its source
 # isn't the pinned tarball. `release.sh` runs it with `--dmg` on what it ships
@@ -23,7 +25,7 @@
 # Paths: ^scripts/(decklink-shim\.sh|(engine|ffmpeg)\.entitlements)$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/bundle.sh [--bin <dir> | --dmg <LivePresenter.dmg>]: on a scratch home, mounts a LivePresenter disk image and copies the app out of it as a user does, then opens the app headless and proves it starts the engine beside it with no window, that the API, CLI and MCP answer, that the engine outlives the app and runs the bundled LGPL FFmpeg, that the licences, source offer, fonts, Bibles and DeckLink shim are inside, that DeckLink says Desktop Video is missing, and that install links the CLI and refuses unsafe folders and read-only volumes. --bin (target/debug by default) builds the image from that build with scripts/assemble-app.sh, signed ad hoc as release.sh signs; --dmg checks a shipped image and also needs Gatekeeper to accept it and its app as notarized"
+usage="usage: scripts/verify/bundle.sh [--bin <dir> | --dmg <LivePresenter.dmg>]: on a scratch home, mounts a LivePresenter disk image and copies the app out of it as a user does, then opens the app headless and proves it starts the engine beside it with no window, that the API, CLI and MCP answer, that the engine outlives the app and runs the bundled LGPL FFmpeg, that the licences, source offer, fonts, Bibles and DeckLink shim are inside, that a team-signed engine's DeckLink says Desktop Video is missing (or an ad-hoc hardened engine refuses its shim), and that install links the CLI and refuses unsafe folders and read-only volumes. --bin (target/debug by default) builds the image from that build with scripts/assemble-app.sh, signed ad hoc as release.sh signs; --dmg checks a shipped image and also needs Gatekeeper to accept it and its app as notarized"
 bin="target/debug"
 dmg=""
 while [ "$#" -gt 0 ]; do
@@ -207,18 +209,30 @@ as_user "$cli" output decklink list > "$evidence/decklink.json" 2> "$evidence/de
 code=$?
 signature="$(codesign -d --entitlements - --xml "$macos/livepresenterd" 2>/dev/null)"
 flags="$(codesign -dv "$macos/livepresenterd" 2>&1 | grep -o 'flags=[^ ]*')"
-if [ -f "$macos/liblivepresenter_decklink.dylib" ] && [ "$code" = 0 ] && { { [ -d /Library/Frameworks/DeckLinkAPI.framework ] && [ "$(field "$evidence/decklink.json" unavailable 2>/dev/null)" = None ]; } \
-  || { [[ "$(field "$evidence/decklink.json" unavailable 2>/dev/null)" == *"Desktop Video isn't installed"* ]] && [ "$(field "$evidence/decklink.json" cards 2>/dev/null)" = "[]" ]; }; } && [[ "$flags" == *runtime* ]] && [[ "$signature" == *disable-library-validation* ]]; then
-  ok "the hardened engine loads the bundled DeckLink shim, which says Desktop Video isn't installed on a Mac without it"
+team="$(codesign -dv "$macos/livepresenterd" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+why="$(field "$evidence/decklink.json" unavailable 2>/dev/null)"
+cards="$(field "$evidence/decklink.json" cards 2>/dev/null)"
+if [ -f "$macos/liblivepresenter_decklink.dylib" ] && [ "$code" = 0 ] && [[ "$flags" == *runtime* ]] && [[ "$signature" == *disable-library-validation* ]]; then
+  if [ -n "$team" ] && [ "$team" != "not set" ]; then
+    if { [ -d /Library/Frameworks/DeckLinkAPI.framework ] && [ "$why" = None ]; } \
+      || { [[ "$why" == *"Desktop Video isn't installed"* ]] && [ "$cards" = "[]" ]; }; then
+      ok "the hardened engine signed by team $team loads the bundled DeckLink shim, which says Desktop Video isn't installed on a Mac without it"
+    else
+      fail "DeckLink from the team-signed bundle: exit $code, $(head -c 300 "$evidence/decklink.json") $(head -c 300 "$evidence/decklink.err"), engine $flags"
+    fi
+  elif [[ "$why" == *"this engine isn't signed by a team"* ]] && [ "$cards" = "[]" ]; then
+    ok "the hardened engine signed ad hoc refuses the bundled shim: ad-hoc is not a signing identity"
+  else
+    fail "DeckLink from the ad-hoc bundle: exit $code, $(head -c 300 "$evidence/decklink.json") $(head -c 300 "$evidence/decklink.err"), engine $flags"
+  fi
 else
   fail "DeckLink from the bundle: exit $code, $(head -c 300 "$evidence/decklink.json") $(head -c 300 "$evidence/decklink.err"), engine $flags"
 fi
 
-# The engine loads only a shim signed the way it is, so a swapped library never runs in it.
+# The engine loads only a shim signed by its Developer ID team, so a swapped library never runs in it.
 swapped="$scratch/swapped"
 setup mkdir -m 755 "$swapped"
 setup ditto "$macos/livepresenterd" "$swapped/livepresenterd"
-team="$(codesign -dv "$macos/livepresenterd" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
 shim_said() {
   local name="$1" own="$scratch/$1-home" pid
   mkdir -p "$own"
@@ -232,12 +246,14 @@ shim_said() {
 setup cp "$macos/liblivepresenter_decklink.dylib" "$swapped/"
 setup_append "$swapped/liblivepresenter_decklink.dylib" printf 'x'
 tampered="$(shim_said tampered)"
-[[ "$tampered" == *"was changed after it was signed"* ]] && ok "the bundled engine refuses its shim once it is changed after signing" || fail "a changed shim: $tampered"
 if [ -n "$team" ] && [ "$team" != "not set" ]; then
+  [[ "$tampered" == *"was changed after it was signed"* ]] && ok "the bundled engine refuses its shim once it is changed after signing" || fail "a changed shim: $tampered"
   rm -f "${swapped:?}/liblivepresenter_decklink.dylib"
   cp "$macos/liblivepresenter_decklink.dylib" "$swapped/" && codesign -f -s - "$swapped/liblivepresenter_decklink.dylib" 2>> "$log"
   adhoc="$(shim_said adhoc)"
   [[ "$adhoc" == *"isn't signed by the team that signed this engine"* ]] && ok "the engine signed by team $team refuses its shim re-signed ad hoc" || fail "a shim re-signed ad hoc beside the $team engine: $adhoc"
+else
+  [[ "$tampered" == *"this engine isn't signed by a team"* ]] && ok "the bundled ad-hoc engine refuses a changed shim, still saying it isn't signed by a team" || fail "a changed shim beside the ad-hoc engine: $tampered"
 fi
 
 stop_pid "$app_pid"

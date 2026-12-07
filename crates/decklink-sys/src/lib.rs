@@ -848,11 +848,12 @@ fn frame_bytes(width: u32, height: u32, row_bytes: u32) -> Option<usize> {
 }
 
 /// The shim's path once it is safe to load: nobody else can change it, and in a release it is
-/// signed the way this engine is.
+/// signed by the same Developer ID team as this engine. A hardened engine signed ad hoc refuses
+/// every shim: ad-hoc is not a signing identity.
 fn checked(path: &Path) -> Result<PathBuf, LoadError> {
     let real = trusted_path(path)?;
     if hardened_runtime() {
-        signer::signed_like_this_process(&real).map_err(|why| LoadError::Unsafe {
+        signer::shim_signed_for_this_process(&real).map_err(|why| LoadError::Unsafe {
             path: real.clone(),
             why,
         })?;
@@ -1008,8 +1009,8 @@ fn consistent(endpoints: &[Endpoint]) -> Result<(), EnumerateError> {
 }
 
 /// Whether this process runs under the hardened runtime. A release does, with library validation
-/// off so Blackmagic's framework loads, so only the shim signed into its own bundle may load. A
-/// failed query counts as hardened.
+/// off so Blackmagic's framework loads, so only a shim signed by this engine's Developer ID team
+/// may load. A failed query counts as hardened.
 #[must_use]
 #[allow(unsafe_code)]
 pub fn hardened_runtime() -> bool {

@@ -34,10 +34,34 @@ unsafe extern "C" {
     static kSecCodeInfoTeamIdentifier: CFStringRef;
 }
 
+/// Refuses a DeckLink shim unless this hardened engine is team-signed (Developer ID) and `path`
+/// is signed by that same team, anchored at Apple. Ad-hoc is not a signing identity: anyone can
+/// `codesign -s -`, so a hardened engine signed ad hoc refuses every shim rather than treating
+/// ad-hoc as a match.
+pub fn shim_signed_for_this_process(path: &Path) -> Result<(), &'static str> {
+    let mine = team(&own_code().ok_or("this engine's own signature can't be read")?)
+        .map_err(|()| "this engine's own signature can't be read")?;
+    let Some(my_team) = mine else {
+        return Err("this engine isn't signed by a team");
+    };
+    let theirs = static_code(path).ok_or("its signature can't be read")?;
+    let requirement =
+        team_requirement(&my_team).ok_or("this engine's team isn't a team id")?;
+    if !valid(&theirs, Some(&requirement)) {
+        return Err(
+            "it isn't signed by the team that signed this engine, or was changed after it was signed",
+        );
+    }
+    if team(&theirs).map_err(|()| "its signature can't be read")? != Some(my_team) {
+        return Err("it isn't signed by the team that signed this engine");
+    }
+    Ok(())
+}
+
 /// Refuses `path` unless its signature is intact and comes from the team that signed this
 /// process, anchored at Apple. A build signed ad hoc has no team to match, so it accepts only
-/// code that is also intact and has no team: a self-built copy runs, a tampered or other-team
-/// library doesn't.
+/// code that is also intact and has no team. Used for the DeckLink host program beside the
+/// engine; shims use [`shim_signed_for_this_process`], which never treats ad-hoc as a match.
 pub fn signed_like_this_process(path: &Path) -> Result<(), &'static str> {
     let mine = team(&own_code().ok_or("this engine's own signature can't be read")?)
         .map_err(|()| "this engine's own signature can't be read")?;
