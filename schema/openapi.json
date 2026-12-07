@@ -4263,7 +4263,7 @@
       },
       "MediaSettings": {
         "additionalProperties": false,
-        "description": "A picture or video's settings, all set at once: how it fills the screen and, for a video, the\npart of it that plays and whether it loops. A start or end left out plays from the start or to\nthe end, and a video left without `loops` stops at its end.",
+        "description": "A picture or video's settings, all set at once: how it fills the screen and, for a video, the\npart of it that plays and whether it loops. A start or end left out plays from the start or to\nthe end, and a video left without `loops` stops at its end. `soft` dissolves across the loop\npoint and is ignored when the video doesn't loop.",
         "properties": {
           "end_ms": {
             "format": "uint64",
@@ -4279,6 +4279,10 @@
           "scaling": {
             "$ref": "#/components/schemas/Scaling",
             "default": "fit"
+          },
+          "soft": {
+            "description": "Dissolves from the last frame into the first when the video loops.",
+            "type": "boolean"
           },
           "start_ms": {
             "format": "uint64",
@@ -4349,6 +4353,13 @@
               }
             ],
             "description": "How a picture or video fills a screen of another shape; absent for sound and presentations."
+          },
+          "soft_loop": {
+            "description": "Whether a looping video dissolves from its last frame into its first; absent for anything\nelse.",
+            "type": [
+              "boolean",
+              "null"
+            ]
           },
           "start_ms": {
             "description": "Where a video starts playing, in milliseconds from its start, when it skips some.",

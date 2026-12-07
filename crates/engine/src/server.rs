@@ -114,7 +114,7 @@ pub(super) fn no_turn() -> Turn {
 }
 
 /// Takes the turn again after a camera start let it go, so the next macro step still runs alone.
-pub(super) async fn reclaim(shared: &Shared, turn: &Turn) {
+async fn reclaim(shared: &Shared, turn: &Turn) {
     let empty = turn
         .lock()
         .unwrap_or_else(PoisonError::into_inner)

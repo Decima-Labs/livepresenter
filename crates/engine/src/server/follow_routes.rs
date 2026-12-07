@@ -22,7 +22,9 @@ use livepresenter_api::stage_layouts::SetStageLayout;
 use livepresenter_api::timers::TimerReading;
 use livepresenter_api::{Live, ProblemCode, Scope, State as LiveState, routes};
 
-use super::{Access, Door, Shared, UserEvent, ask, guarded, object_body, perform_now, problem};
+use super::{
+    Access, Door, Shared, UserEvent, ask, guarded, no_turn, object_body, perform_now, problem,
+};
 use crate::app::{Ticket, TimerOp};
 use crate::follow::{Mode, Refusal};
 use crate::tokens::Caller;
@@ -227,7 +229,7 @@ async fn mirror(shared: &Shared, want: &LiveState) {
 pub(super) async fn show_as(shared: &Shared, have: &LiveState, want: &LiveState) -> Option<String> {
     let mut missing = None;
     for (what, command) in steps(have, want) {
-        let response = perform_now(shared, Command::Live(command), None).await;
+        let response = perform_now(shared, Command::Live(command), no_turn()).await;
         if !response.status().is_success() && missing.is_none() {
             missing = Some(format!("{what}: {}", detail(response).await));
         }

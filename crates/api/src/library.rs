@@ -855,6 +855,10 @@ pub struct MediaSummary {
     /// Whether a video starts again when it ends, rather than stopping; absent for anything else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub loops: Option<bool>,
+    /// Whether a looping video dissolves from its last frame into its first; absent for anything
+    /// else.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub soft_loop: Option<bool>,
 }
 
 /// How a picture or video fills a screen of another shape.
@@ -879,7 +883,8 @@ impl Scaling {
 
 /// A picture or video's settings, all set at once: how it fills the screen and, for a video, the
 /// part of it that plays and whether it loops. A start or end left out plays from the start or to
-/// the end, and a video left without `loops` stops at its end.
+/// the end, and a video left without `loops` stops at its end. `soft` dissolves across the loop
+/// point and is ignored when the video doesn't loop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MediaSettings {
@@ -891,6 +896,9 @@ pub struct MediaSettings {
     pub end_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub loops: bool,
+    /// Dissolves from the last frame into the first when the video loops.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub soft: bool,
 }
 
 /// The shortest part of a video that start and end can leave playing.

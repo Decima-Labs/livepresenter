@@ -278,6 +278,14 @@ fn live_words(
     }
 }
 
+fn overlay_text() -> Result<TextStyle> {
+    Ok(livepresenter_api::theme::starter_pack()
+        .into_iter()
+        .find(|theme| theme.id.as_str() == OVERLAY_THEME)
+        .ok_or_else(|| anyhow!("the starter pack has no {OVERLAY_THEME} theme"))?
+        .text)
+}
+
 impl Renderer {
     /// Draws into `window` when given; without one it renders only offscreen, for `frame`.
     pub async fn new(window: Option<Arc<Window>>) -> Result<Self> {
@@ -305,7 +313,6 @@ impl Renderer {
             .await
             .context("opening the GPU device")?;
         let (format, window) = target(surface, &adapter, &device)?;
-
         let mut font_system = bundled_fonts();
         let cache = Cache::new(&device);
         let viewport = Viewport::new(&device, &cache);
@@ -320,11 +327,7 @@ impl Renderer {
             TextRenderer::new(&mut atlas, &device, wgpu::MultisampleState::default(), None);
         let lower_text = Buffer::new(&mut font_system, Metrics::new(16.0, 20.0));
         let keyed = TextBox::new(&mut font_system);
-        let lower_third = livepresenter_api::theme::starter_pack()
-            .into_iter()
-            .find(|theme| theme.id.as_str() == OVERLAY_THEME)
-            .ok_or_else(|| anyhow!("the starter pack has no {OVERLAY_THEME} theme"))?
-            .text;
+        let lower_third = overlay_text()?;
         let pages = PageDrawing::new(&device, format);
         let naming =
             TextRenderer::new(&mut atlas, &device, wgpu::MultisampleState::default(), None);
