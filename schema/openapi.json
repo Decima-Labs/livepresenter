@@ -3048,6 +3048,11 @@
             "const": "stage_two",
             "description": "A second stage screen, such as a confidence monitor at the back of the room, with its\nown stage layout.",
             "type": "string"
+          },
+          {
+            "const": "stream",
+            "description": "The stream screen: the same look sent to NDI and recording, for a lobby or back-wall\ndisplay.",
+            "type": "string"
           }
         ]
       },
