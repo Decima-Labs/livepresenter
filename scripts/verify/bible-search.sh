@@ -7,10 +7,11 @@
 # and an unknown book is refused. A missing passage or translation exits 3, naming the passage written out. An unknown
 # book, a range backwards, chapter 0, verse 999999, no chapter or `3::16` are refused with a fixed
 # message quoting none of it. `bible search` finds verses with every word, in any case or order, each matching words
-# that start with it, in canon order, with `more` past the limit, and `lord's` matches `LORD’S` and `Lords`, `amo
-# dios` and `AMÓ ASÍ` match `Así amó Dios`, `ezechías` matches `Ezechîas` written with a combining accent, and Korean
-# words match by their start; punctuation alone, nine words, limit 0 or 201, unknown or repeated keys, a bidi control,
-# words over 200 characters, or a path-climbing id answer 422; a token without `library:read` answers 403. Over MCP,
+# that start with it, in canon order, with `more` past the limit, and `lord's` matches `LORD’S`, `Lords` and `Lord's`
+# while `ords` matches none of them, `amo dios` and `AMÓ ASÍ` match `Así amó Dios`, `ezechías` matches `Ezechîas`
+# written with a combining accent, and Korean words match by their start; punctuation alone, nine words, limit 0 or
+# 201, unknown or repeated keys, a bidi control, words over 200 characters, or a path-climbing id answer 422; a token
+# without `library:read` answers 403. Over MCP,
 # `bibles`, `bible_lookup` and `bible_search` are read-only tools with inline schemas that answer the same and refuse
 # an unknown book or argument. `bible_show` changes the screens: it is refused until a person lets AI run them,
 # leaving them clear, and once armed puts Ps 23:1-2 up labelled `Psalm 23:1-2 LOOP`, refusing an unknown book or a
@@ -69,7 +70,7 @@ setup python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
 "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
 wait_engine "$engine_pid" "$home" && ok "engine ready with a made-up translation (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
-setup_to "$home/marks.usfm" printf '\\id GEN\n\\c 1\n\\v 1 It is the LORD\xe2\x80\x99S day.\n\\v 2 Lords of all lands.\n\\v 3 Nothing to find here.\n\\v 4 Así amó Dios al mundo.\n\\v 5 Ezechi\xcc\x82as oyó.\n\\v 6 하나님이 세상을 사랑하사.\n'
+setup_to "$home/marks.usfm" printf '\\id GEN\n\\c 1\n\\v 1 It is the LORD\xe2\x80\x99S day.\n\\v 2 Lords of all lands.\n\\v 3 Nothing to find here.\n\\v 4 Así amó Dios al mundo.\n\\v 5 Ezechi\xcc\x82as oyó.\n\\v 6 하나님이 세상을 사랑하사.\n\\v 7 The Lord\x27s own word.\n'
 "$cli" bible import --id marks --name "Loop marks" --license "Made up for this loop" "$home/marks.usfm" > /dev/null 2>> "$log"
 
 expect() {
@@ -131,7 +132,8 @@ expect search-all 0 "len(r['hits']) == 6 and r['more'] is False" "with room for 
 expect search-prefix 0 "[h['reference'] for h in r['hits']] == ['John 3:5']" "a word matches words starting with it" bible search loop long10
 expect search-canon 0 "[h['reference'] for h in r['hits']][:2] == ['Psalm 1:1', 'Psalm 2:1'] and r['hits'][-1]['reference'] == 'John 3:36' and r['more'] is False" "hits come in canon order, Psalms before John" bible search loop made-up --limit 200
 expect search-none 0 "r['hits'] == [] and r['more'] is False" "words no verse has find nothing" bible search loop grace
-expect search-apostrophe 0 "[h['reference'] for h in r['hits']] == ['Genesis 1:1', 'Genesis 1:2']" "Lord's matches LORD’S and Lords" bible search marks "lord's"
+expect search-apostrophe 0 "[h['reference'] for h in r['hits']] == ['Genesis 1:1', 'Genesis 1:2', 'Genesis 1:7']" "Lord's matches LORD’S, Lords and Lord's" bible search marks "lord's"
+expect search-word-start 0 "r['hits'] == [] and r['more'] is False" "a word matches only the start of a word, so ords finds no Lords" bible search marks ords
 expect search-accents 0 "[h['reference'] for h in r['hits']] == ['Genesis 1:4']" "amo dios finds Así amó Dios, accents ignored" bible search marks amo dios
 expect search-accented 0 "[h['reference'] for h in r['hits']] == ['Genesis 1:4']" "AMÓ ASÍ finds it too, in capitals with accents" bible search marks "AMÓ ASÍ"
 expect search-combining 0 "[h['reference'] for h in r['hits']] == ['Genesis 1:5']" "ezechías finds Ezechîas written with a combining accent" bible search marks ezechías
