@@ -18,7 +18,13 @@ macro_rules! sound_codecs {
 }
 
 pub const DIR_ENV: &str = "LIVEPRESENTER_FFMPEG_DIR";
+/// When set, H.264 recording and streaming skip VideoToolbox and use software H.264
+/// (`libopenh264`), as when the Mac's encoder won't start.
+pub const NO_VIDEOTOOLBOX_ENV: &str = "LIVEPRESENTER_NO_VIDEOTOOLBOX";
 pub const VIDEO_DEVICES: &str = "AVFoundation video devices:";
+const H264_VIDEOTOOLBOX: &str = "h264_videotoolbox";
+const H264_SOFTWARE: &str = "libopenh264";
+const ENCODER_PROBE_WITHIN: Duration = Duration::from_secs(15);
 const FORMATS: &str =
     "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,png_pipe,jpeg_pipe,webp_pipe,bmp_pipe,tiff_pipe";
 /// A video's soundtrack is among them: FFmpeg won't open a file holding a stream it may not decode.
@@ -64,6 +70,8 @@ pub enum Encode<'a> {
 pub struct Tools {
     ffmpeg: PathBuf,
     ffprobe: PathBuf,
+    /// FFmpeg `-c:v` name for H.264 record and stream: VideoToolbox when it encodes, else software.
+    h264: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -97,11 +105,9 @@ impl Tools {
                 .and_then(|exe| exe.parent().map(Path::to_path_buf))
                 .ok_or("the engine can't find its own folder to look for FFmpeg in")?,
         };
-        let tools = Self {
-            ffmpeg: dir.join("ffmpeg"),
-            ffprobe: dir.join("ffprobe"),
-        };
-        for program in [&tools.ffmpeg, &tools.ffprobe] {
+        let ffmpeg = dir.join("ffmpeg");
+        let ffprobe = dir.join("ffprobe");
+        for program in [&ffmpeg, &ffprobe] {
             if !program.is_file() {
                 return Err(format!(
                     "{} is missing; put LivePresenter's LGPL FFmpeg there or set {DIR_ENV} to its folder",
@@ -109,16 +115,20 @@ impl Tools {
                 ));
             }
         }
-        tools.lgpl_only().map_err(|error| format!("{error:#}"))?;
-        Ok(tools)
+        lgpl_program(&ffmpeg).map_err(|error| format!("{error:#}"))?;
+        lgpl_program(&ffprobe).map_err(|error| format!("{error:#}"))?;
+        let h264 = choose_h264(&ffmpeg)?;
+        Ok(Self {
+            ffmpeg,
+            ffprobe,
+            h264,
+        })
     }
 
-    /// Refuses a build with GPL, LGPL 3 or non-free parts: LivePresenter may ship only LGPL 2.1.
-    fn lgpl_only(&self) -> Result<()> {
-        for program in [&self.ffmpeg, &self.ffprobe] {
-            lgpl_program(program)?;
-        }
-        Ok(())
+    /// FFmpeg's H.264 video encoder for recording and streaming.
+    #[must_use]
+    pub fn h264_encoder(&self) -> &str {
+        &self.h264
     }
 
     /// What `file` holds: its container, the codec of its first video stream and its size as
@@ -325,8 +335,8 @@ impl Tools {
     }
 
     /// Encodes `width` x `height` BGRA frames, 30 a second on standard input, with stereo `f32`
-    /// sound at [`SOUND_RATE`] from the Unix socket at `sound`, by the Mac's video hardware with
-    /// AAC sound, as `encode` says. FFmpeg's errors go to `log`.
+    /// sound at [`SOUND_RATE`] from the Unix socket at `sound`, as H.264 (VideoToolbox or software),
+    /// HEVC or ProRes with AAC sound, as `encode` says. FFmpeg's errors go to `log`.
     pub fn recorder(
         &self,
         (width, height): (u32, u32),
@@ -363,16 +373,17 @@ impl Tools {
                 "-vf",
                 "scale=trunc(iw/2)*2:trunc(ih/2)*2",
             ]);
-        let realtime = ["-realtime", "1", "-pix_fmt", "nv12"];
         let (format, file) = match encode {
             Encode::File(format, file) => (format, file),
             Encode::Flv { kbps } => {
+                command.stdout(Stdio::piped());
+                h264_video(
+                    &mut command,
+                    &self.h264,
+                    &format!("{kbps}k"),
+                    StreamKind::Flv,
+                );
                 command
-                    .stdout(Stdio::piped())
-                    .args(["-c:v", "h264_videotoolbox", "-profile:v", "high"])
-                    .args(["-g", "60"])
-                    .args(["-b:v", &format!("{kbps}k"), "-maxrate", &format!("{kbps}k")])
-                    .args(realtime)
                     .args(["-c:a", "aac_at", "-b:a", "160k", "-f", "flv"])
                     .args(["-flvflags", "no_duration_filesize", "pipe:1"]);
                 return command.spawn().context("starting FFmpeg to stream");
@@ -380,20 +391,24 @@ impl Tools {
         };
         command.stdout(Stdio::null());
         match format {
-            RecordFormat::H264 => command
-                .args(["-c:v", "h264_videotoolbox", "-b:v", "8M"])
-                .args(realtime),
-            RecordFormat::Hevc => command
-                .args(["-c:v", "hevc_videotoolbox", "-b:v", "4M", "-tag:v", "hvc1"])
-                .args(realtime),
-            RecordFormat::Prores => command.args([
-                "-c:v",
-                "prores_videotoolbox",
-                "-profile:v",
-                "hq",
-                "-pix_fmt",
-                "nv16",
-            ]),
+            RecordFormat::H264 => {
+                h264_video(&mut command, &self.h264, "8M", StreamKind::File);
+            }
+            RecordFormat::Hevc => {
+                command
+                    .args(["-c:v", "hevc_videotoolbox", "-b:v", "4M", "-tag:v", "hvc1"])
+                    .args(["-realtime", "1", "-pix_fmt", "nv12"]);
+            }
+            RecordFormat::Prores => {
+                command.args([
+                    "-c:v",
+                    "prores_videotoolbox",
+                    "-profile:v",
+                    "hq",
+                    "-pix_fmt",
+                    "nv16",
+                ]);
+            }
         };
         command
             .args(["-c:a", "aac_at", "-b:a", "192k", "-f", "mov", "-y"])
@@ -590,6 +605,102 @@ fn sound_options() -> [&'static str; 6] {
         "-codec_whitelist",
         SOUND_CODECS,
     ]
+}
+
+/// Whether H.264 goes through VideoToolbox or software (`libopenh264`).
+fn choose_h264(ffmpeg: &Path) -> Result<String, String> {
+    let skip_vt = std::env::var_os(NO_VIDEOTOOLBOX_ENV).is_some();
+    if !skip_vt && encoder_works(ffmpeg, H264_VIDEOTOOLBOX) {
+        return Ok(H264_VIDEOTOOLBOX.to_owned());
+    }
+    if encoder_works(ffmpeg, H264_SOFTWARE) {
+        if skip_vt {
+            tracing::info!(
+                encoder = H264_SOFTWARE,
+                "{NO_VIDEOTOOLBOX_ENV} is set; encoding H.264 in software"
+            );
+        } else {
+            tracing::warn!(
+                encoder = H264_SOFTWARE,
+                "VideoToolbox won't encode; falling back to software H.264"
+            );
+        }
+        return Ok(H264_SOFTWARE.to_owned());
+    }
+    if skip_vt {
+        return Err(format!(
+            "VideoToolbox is skipped ({NO_VIDEOTOOLBOX_ENV}) and {H264_SOFTWARE} isn't available in {}",
+            ffmpeg.display()
+        ));
+    }
+    Err(format!(
+        "neither {H264_VIDEOTOOLBOX} nor {H264_SOFTWARE} can encode with {}",
+        ffmpeg.display()
+    ))
+}
+
+/// Whether `encoder` can write one black frame; used to pick H.264 before a recording starts.
+fn encoder_works(ffmpeg: &Path, encoder: &str) -> bool {
+    let mut command = quiet(ffmpeg);
+    command.args([
+        "-nostdin",
+        "-hide_banner",
+        "-loglevel",
+        "error",
+        "-f",
+        "lavfi",
+        "-i",
+        "color=c=black:s=128x72:r=30:d=0.1",
+        "-frames:v",
+        "1",
+        "-c:v",
+        encoder,
+        "-f",
+        "null",
+        "-",
+    ]);
+    finish(command, ENCODER_PROBE_WITHIN, 0)
+        .map(|(status, _, _)| status.success())
+        .unwrap_or(false)
+}
+
+#[derive(Debug, Clone, Copy)]
+enum StreamKind {
+    File,
+    Flv,
+}
+
+/// `-c:v` and picture options for H.264: VideoToolbox keeps realtime NV12; software uses yuv420p.
+fn h264_video(command: &mut Command, encoder: &str, bitrate: &str, kind: StreamKind) {
+    command.args(["-c:v", encoder]);
+    match kind {
+        StreamKind::Flv => {
+            command.args(["-profile:v", "high", "-g", "60"]);
+            command.args(["-b:v", bitrate, "-maxrate", bitrate]);
+        }
+        StreamKind::File => {
+            command.args(["-b:v", bitrate]);
+        }
+    }
+    if encoder == H264_VIDEOTOOLBOX {
+        command.args(["-realtime", "1", "-pix_fmt", "nv12"]);
+    } else {
+        command.args(["-pix_fmt", "yuv420p"]);
+    }
+}
+
+/// The FFmpeg `-c:v` name status reports for a recording in `format`, given the H.264 encoder in use.
+#[must_use]
+pub fn record_encoder(
+    format: livepresenter_api::record::RecordFormat,
+    h264: &str,
+) -> String {
+    use livepresenter_api::record::RecordFormat;
+    match format {
+        RecordFormat::H264 => h264.to_owned(),
+        RecordFormat::Hevc => "hevc_videotoolbox".to_owned(),
+        RecordFormat::Prores => "prores_videotoolbox".to_owned(),
+    }
 }
 
 /// Refuses a program with GPL, LGPL 3 or non-free parts: LivePresenter may ship only LGPL 2.1.

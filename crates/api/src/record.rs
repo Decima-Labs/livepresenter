@@ -1,5 +1,5 @@
-//! Recording a screen with the mixed sound to a movie file on this Mac, encoded by the Mac's own
-//! video hardware.
+//! Recording a screen with the mixed sound to a movie file on this Mac. Picture is encoded by
+//! VideoToolbox when it will, else by software H.264 (`libopenh264`).
 
 use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
@@ -47,6 +47,8 @@ pub struct RecordStart {
 pub struct Recording {
     pub feed: RecordFeed,
     pub format: RecordFormat,
+    /// FFmpeg's video encoder for this recording, such as `h264_videotoolbox` or `libopenh264`.
+    pub encoder: String,
     /// The movie file's full path.
     pub file: String,
     /// How long it has been recording, in whole seconds.
