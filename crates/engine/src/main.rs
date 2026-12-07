@@ -15,6 +15,7 @@ mod home;
 mod inputs;
 mod keychain;
 mod layouts;
+mod leftovers;
 mod macros;
 mod media;
 mod merge;
@@ -119,6 +120,7 @@ fn run() -> Result<()> {
     }
     log_to_stderr()?;
     let args = Args::parse();
+    leftovers::sweep(&std::env::temp_dir());
     let home_dir = match args.home {
         Some(dir) => dir,
         None => livepresenter_api::home::default_dir()

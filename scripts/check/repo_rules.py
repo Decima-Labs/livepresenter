@@ -631,11 +631,28 @@ def ui_design_tokens(files: list[pathlib.Path], problems: list[str]) -> None:
                                     f"{kind} tokens in app.css :root, or add a token there")
 
 
+SHARED_TEMP = re.compile(r'(?:setup_into\s+(\w+)\s+mktemp|(\w+)="?\$\(mktemp)[^\n]*TMPDIR')
+
+
+def loops_remove_their_temp_files(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        name = rel(path)
+        if path.suffix != ".sh" or not name.startswith("scripts/verify/"):
+            continue
+        text = path.read_text()
+        for made in SHARED_TEMP.finditer(text):
+            var = made.group(1) or made.group(2)
+            if not re.search(r"rm -[rf]+[^\n]*\$\{?" + var + r"\b", text):
+                line = text.count("\n", 0, made.start()) + 1
+                problems.append(f"{name}:{line}: ${var} is made in the shared temporary folder and never removed, so each "
+                                "run leaves it behind; make it inside the loop's $scratch, or rm it in the loop's cleanup")
+
+
 def main() -> int:
     files = tracked()
     problems: list[str] = []
     for check in (unsafe_code, no_agent_files, one_way_to_merge, no_tests, no_workflows, clean_repo, executables, headless_loops, loops_hide_cameras, loops_name_their_build,
-                  no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, loops_stop_on_setup, loops_wait_for_conditions, loops_stop_with_stop_pid,
+                  no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, loops_stop_on_setup, loops_wait_for_conditions, loops_stop_with_stop_pid, loops_remove_their_temp_files,
                   loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs,
                   page_clipboard_only, counts_agree, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens):
         check(files, problems)

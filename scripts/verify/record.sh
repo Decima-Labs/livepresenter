@@ -7,7 +7,8 @@
 # and an unknown field are refused as problem JSON. An encoder that stops reading for 12 seconds, as on a Mac too
 # busy to run it, picks up again and finishes a movie as long as the recording. An engine killed mid-recording, as in a crash, records on in a new
 # file as it starts again and names the one the crash ended, which still plays; one stopped on purpose records nothing
-# as it starts again. Nothing is left running.
+# as it starts again. Starting again removes the sound folder the killed engine left, named for it, and the picked
+# files and update checks a killed run of LivePresenter left, keeping a running one's. Nothing is left running.
 # Paths: ^crates/engine/
 # Paths: ^crates/api/
 # Paths: ^crates/cli/
@@ -37,7 +38,9 @@ ffprobe="$ffmpeg_cache/bin/ffprobe"
 
 evidence="$root/evidence/record/$(date +%Y%m%d-%H%M%S)-$$"
 setup mkdir -p "$evidence"
-setup_into scratch mktemp -d "${TMPDIR:-/tmp}/record.XXXXXX"
+tmp="${TMPDIR:-/tmp}"
+tmp="${tmp%/}"
+setup_into scratch mktemp -d "$tmp/record.XXXXXX"
 home="$scratch/home"
 files="$scratch/files"
 mac="$scratch/mac"
@@ -56,7 +59,7 @@ ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 cleanup() {
   stop_pid "$engine_pid"
-  rm -rf "${scratch:?}"
+  rm -rf "${scratch:?}" "${tmp:?}/livepresenter-upload-$$-loop"
 }
 trap cleanup EXIT
 
@@ -190,8 +193,16 @@ done
 if record_api POST '{"format":"h264"}' > "$evidence/start-crash.json" 2>> "$log" \
   && wait_for --within 60 "3 s of the recording a crash will end" "status before-crash && holds '$evidence/status-before-crash.json' 'r[\"recording\"][\"seconds\"]>=3'" "cat '$evidence/status-before-crash.json'"; then
   ended="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["recording"]["file"])' "$evidence/status-before-crash.json")"
+  crashed="$engine_pid"
   stop_pid -KILL "$engine_pid"
+  left="$(ls -d "$tmp/livepresenter-record-$crashed-"* 2> /dev/null)"
+  [ -n "$left" ] && ok "the killed engine's sound folder is named for it: ${left##*/}" || fail "no sound folder named for the killed engine $crashed in $tmp"
+  setup touch "$tmp/livepresenter-upload-$crashed-loop" "$tmp/livepresenter-upload-$$-loop"
+  setup mkdir -p "$tmp/livepresenter-update-$crashed-loop/LivePresenter.app"
   start_engine engine-after-crash
+  [ -z "$(ls -d "$tmp/livepresenter-"*"-$crashed-"* 2> /dev/null)" ] && [ -e "$tmp/livepresenter-upload-$$-loop" ] \
+    && ok "starting again removes the temporary files the killed engine and app left, and keeps a running one's" \
+    || fail "temporary files after the restart: $(ls -d "$tmp/livepresenter-"*"-$crashed-"* "$tmp/livepresenter-upload-$$-loop" 2>&1 | tr '\n' ' ')"
   wait_for --within 30 "the recording going on after the crash" "status after-crash && holds '$evidence/status-after-crash.json' 'r[\"recording\"] is not None'" "cat '$evidence/status-after-crash.json'"
   holds "$evidence/status-after-crash.json" 'r["recording"] is not None and r["recording"]["format"]=="h264" and r["recording"]["feed"]=="audience" and r["recording"]["file"]!=sys.argv[3] and r["last_file"]==sys.argv[3]' "$ended" \
     && ok "after a crash mid-recording the engine records on in $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["recording"]["file"])' "$evidence/status-after-crash.json") and names $ended as the last file" \
