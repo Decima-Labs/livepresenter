@@ -3001,7 +3001,11 @@ async function openTimers() {
 // A saved macro's steps in the words the step picker uses for them.
 function stepWords(command) {
   const words = macroStepKind(String(command?.type ?? "step")).label.toLowerCase();
-  const what = command?.timer ?? command?.message ?? command?.look ?? command?.media ?? command?.text;
+  let what = command?.timer ?? command?.message ?? command?.look ?? command?.media ?? command?.text;
+  if (what == null && command?.type === "show_cue") {
+    const pick = macroPicks("playlist item").find((one) => one.id === cuePlaceId(command));
+    what = pick?.name ?? (command.cue ? cueLabel(command.cue) : null);
+  }
   return typeof what === "string" ? `${words} ${what.length > 24 ? `${what.slice(0, 24)}…` : what}` : words;
 }
 
@@ -3017,6 +3021,9 @@ const MACRO_STEP_KINDS = [
   { type: "clear_message", label: "Clear message" },
   { type: "clear_prop", label: "Clear prop", may: "prop" },
   { type: "show_prop", label: "Show prop", needs: "prop" },
+  { type: "show_cue", label: "Show cue", needs: "playlist item" },
+  { type: "next", label: "Next" },
+  { type: "back", label: "Back" },
   { type: "freeze", label: "Freeze" },
   { type: "unfreeze", label: "Unfreeze" },
   { type: "start_timer", label: "Start timer", needs: "timer" },
@@ -3028,6 +3035,12 @@ const MACRO_STEP_KINDS = [
 
 function macroStepKind(type) {
   return MACRO_STEP_KINDS.find((kind) => kind.type === type) ?? { type, label: type.replaceAll("_", " ") };
+}
+
+// A show_cue step's playlist place, as the step picker's option value.
+function cuePlaceId(command) {
+  const from = command?.from;
+  return from ? `${from.playlist}@${from.at}` : "";
 }
 
 function stepCommand(step) {
@@ -3043,6 +3056,14 @@ function stepCommand(step) {
   if (kind.needs === "prop" && step.media !== step.stored?.media) Object.assign(command, propShow(step.media));
   else if (kind.may === "prop" && step.media) command.media = step.media;
   else if (kind.may === "prop") delete command.media;
+  else if (kind.needs === "playlist item") {
+    const pick = macroPicks("playlist item").find((one) => one.id === step.item);
+    if (pick && step.item !== cuePlaceId(step.stored)) {
+      command.cue = pick.cue;
+      command.slide = 0;
+      command.from = { playlist: pick.playlist, at: pick.at };
+    }
+  }
   return command;
 }
 
@@ -3062,6 +3083,7 @@ function macroDraftReady() {
       if (needs === "look") return !!step.look;
       if (needs === "prop") return !!step.media;
       if (needs === "text") return !!(step.text && step.text.trim());
+      if (needs === "playlist item") return !!step.item;
       return true;
     });
 }
@@ -3099,7 +3121,7 @@ function renderMacroDraft() {
           el("option", { value: "" }, kindInfo.may ? `Every ${picks}` : `Pick a ${picks}`),
           ...macroPicks(picks).map((item) => {
             const option = el("option", { value: item.id }, item.name);
-            if (item.id === (step.timer ?? step.message ?? step.look ?? step.media)) option.selected = true;
+            if (item.id === (step.timer ?? step.message ?? step.look ?? step.media ?? step.item)) option.selected = true;
             return option;
           }));
       field.addEventListener("input", () => {
@@ -3107,6 +3129,7 @@ function renderMacroDraft() {
         else if (picks === "timer") step.timer = field.value || undefined;
         else if (picks === "look") step.look = field.value || undefined;
         else if (picks === "prop") step.media = field.value || undefined;
+        else if (picks === "playlist item") step.item = field.value || undefined;
         else step.message = field.value || undefined;
         $("#macSave").disabled = app.link !== "up" || !macroDraftReady();
       });
@@ -3117,11 +3140,23 @@ function renderMacroDraft() {
   }));
 }
 
-// What a step that needs a timer, a message or a look can pick from.
+// What a step that needs a timer, a message, a look or a playlist item can pick from.
 function macroPicks(needs) {
   if (needs === "timer") return app.macTimers;
   if (needs === "look") return typeof everyLook === "function" ? everyLook() : LOOKS;
   if (needs === "prop") return [...new Set([...app.props, ...app.upProps.map((prop) => prop.media)])].map((id) => named("media", id)).filter(Boolean);
+  if (needs === "playlist item") {
+    return shelfList("playlists").flatMap((playlist) => playlist.items
+      .map((cue, at) => ({ cue, at }))
+      .filter(({ cue }) => cue.kind !== "header" && cue.kind !== "placeholder")
+      .map(({ cue, at }) => ({
+        id: `${playlist.id}@${at}`,
+        name: `${playlist.name} · ${cueLabel(cue)}`,
+        playlist: playlist.id,
+        at,
+        cue,
+      })));
+  }
   return app.macMessages;
 }
 
@@ -3132,7 +3167,7 @@ function renderMacros() {
   emptyInto("macro", !list ? ["Loading", ""] : list.fault ? ["Can't read the macros", faultText(list.fault)]
     : !macros.length ? ["No macros of your own yet", "Make one below, like Clear all then start the sermon timer."] : null);
   const busy = app.link !== "up" || app.sending || app.live === null;
-  const draftKey = JSON.stringify([app.macDraft, ...["timer", "message", "look", "prop"].map((needs) => macroPicks(needs).map((one) => one.id))]);
+  const draftKey = JSON.stringify([app.macDraft, ...["timer", "message", "look", "prop", "playlist item"].map((needs) => macroPicks(needs).map((one) => one.id))]);
   const key = JSON.stringify([macros, PINNED_MACROS.map((m) => m.on()), busy, draftKey]);
   if (app.drawn.macros === key) return;
   app.drawn.macros = key;
@@ -3176,6 +3211,7 @@ function editMacro(stored) {
       if (command.look) step.look = command.look;
       if (command.media) step.media = command.media;
       if (command.text != null) step.text = command.text;
+      if (command.type === "show_cue" && command.from) step.item = cuePlaceId(command);
       return step;
     }),
   };
@@ -3194,6 +3230,7 @@ async function addMacroStep() {
   if (kind.needs === "message") step.message = app.macMessages[0]?.id;
   if (kind.needs === "look") step.look = macroPicks("look")[0]?.id;
   if (kind.needs === "prop") step.media = macroPicks("prop")[0]?.id;
+  if (kind.needs === "playlist item") step.item = macroPicks("playlist item")[0]?.id;
   if (kind.needs === "text") step.text = "";
   app.macDraft.steps = [...app.macDraft.steps, step];
   app.drawn.macros = "";

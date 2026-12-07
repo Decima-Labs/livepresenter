@@ -1,23 +1,31 @@
 #!/bin/bash
-# Proves: Launches the engine on a scratch home with a timer and two stored macros, and the operator app headless
-# against it, through `app_drive.sh`. It checks that the Macros sheet lists Freeze and All screens pinned above the
-# stored macros with their steps, named as the step picker names them, and ids; that Run on a stored macro runs its steps in the engine and closes the sheet; that
-# the pinned Freeze freezes and unfreezes the screens and shows it on; that a refused macro leaves the sheet open and
-# says why; and that a volunteer can make a macro in the sheet (Clear all then Freeze), run it, and delete it, with
-# no CLI; and that saving an edited macro keeps a step's theme, which the sheet doesn't show.
+# Proves: Launches the engine on a scratch home with a timer, a two-slide song in a playlist, and two stored macros,
+# and the operator app headless against it, through `app_drive.sh`. It checks that the Macros sheet lists Freeze and
+# All screens pinned above the stored macros with their steps, named as the step picker names them, and ids; that the
+# step picker offers Next, Back and Show cue; that Run on a stored macro runs its steps in the engine and closes the
+# sheet; that the pinned Freeze freezes and unfreezes the screens and shows it on; that a refused macro leaves the
+# sheet open and says why; that a volunteer can make a macro in the sheet (Clear all then Freeze), run it, and delete
+# it, with no CLI; that saving an edited macro keeps a step's theme, which the sheet doesn't show; and that a volunteer
+# can make a macro of Show cue (a playlist item), Next and Back, which puts the item's first slide up, steps on, then
+# back, from the sheet with no CLI.
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/app/
 loop=app-macros
-usage="usage: scripts/verify/app-macros.sh [--bin <dir>]: starts the engine on a scratch home with stored macros and the operator app headless against it, then drives the Macros sheet: it lists Freeze and All screens pinned above the stored macros with their steps, Run runs a stored macro in the engine, a pinned Run flips its switch, a refused macro leaves the sheet open saying why, and Save macro / Delete make and remove a macro with no CLI"
-snap='const rows=[...document.querySelectorAll("#macroList > div")];const err=$("#macroErr");const neu=$("#macNewErr");return {tag,link:$("#link").dataset.state||"",onair:($("#onair")||{textContent:""}).textContent,btn:!!$("#macrosBtn"),open:!!($("#sheetMacros")||{}).open,ids:rows.map(r=>r.dataset.macro).join(","),tags:$$("#macroList .idtag").map(t=>t.textContent).join(","),rows:rows.map(r=>r.textContent).join(" | "),err:err&&!err.hidden?err.textContent:"",name:($("#macNewName")||{value:""}).value,steps:$$("#macSteps > div").map(r=>(r.querySelector(".k")||{textContent:""}).textContent),saveDisabled:!!($("#macSave")||{}).disabled,empty:($("#macroEmpty")&&!$("#macroEmpty").hidden)?(($("#macroEmptyHead")||{textContent:""}).textContent+"|"+(($("#macroEmptyWhy")||{textContent:""}).textContent)): "",newErr:neu&&!neu.hidden?neu.textContent:""}'
+usage="usage: scripts/verify/app-macros.sh [--bin <dir>]: starts the engine on a scratch home with stored macros and the operator app headless against it, then drives the Macros sheet: it lists Freeze and All screens pinned above the stored macros with their steps, the step picker offers Next, Back and Show cue, Run runs a stored macro in the engine, a pinned Run flips its switch, a refused macro leaves the sheet open saying why, Save macro / Delete make and remove a macro with no CLI, and a Show cue then Next then Back macro steps a playlist item"
+snap='const rows=[...document.querySelectorAll("#macroList > div")];const err=$("#macroErr");const neu=$("#macNewErr");return {tag,link:$("#link").dataset.state||"",onair:($("#onair")||{textContent:""}).textContent,btn:!!$("#macrosBtn"),open:!!($("#sheetMacros")||{}).open,ids:rows.map(r=>r.dataset.macro).join(","),tags:$$("#macroList .idtag").map(t=>t.textContent).join(","),rows:rows.map(r=>r.textContent).join(" | "),err:err&&!err.hidden?err.textContent:"",name:($("#macNewName")||{value:""}).value,steps:$$("#macSteps > div").map(r=>(r.querySelector(".k")||{textContent:""}).textContent),kinds:[...($("#macStepKind")||{options:[]}).options].map(o=>o.value).join(","),cues:[...($$("#macSteps select")[0]||{options:[]}).options].map(o=>o.value).join(","),saveDisabled:!!($("#macSave")||{}).disabled,empty:($("#macroEmpty")&&!$("#macroEmpty").hidden)?(($("#macroEmptyHead")||{textContent:""}).textContent+"|"+(($("#macroEmptyWhy")||{textContent:""}).textContent)): "",newErr:neu&&!neu.hidden?neu.textContent:""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
 "$cli" timer add speaking "Speaking" --countdown 30:00 > /dev/null 2>> "$log" < /dev/null
 printf '%s' '[{"area":"live","type":"show_text","text":"The Good Shepherd"},{"area":"live","type":"start_timer","timer":"speaking"}]' | "$cli" macro add speaking "Speaking" > /dev/null 2>> "$log"
 printf '%s' '[{"area":"live","type":"start_timer","timer":"gone"}]' | "$cli" macro add broken "Broken" > /dev/null 2>> "$log"
+setup python3 -I -c 'import json,sys; json.dump({"id":"harbour","title":"Harbour Song","sections":[{"id":"verse-1","text":"Harbour lights\n\nLift your eyes"}]}, open(sys.argv[1],"w"))' \
+  "$scratch/harbour.json"
+setup_to /dev/null "$cli" song add "$scratch/harbour.json"
+setup_to /dev/null "$cli" playlist create sunday "Sunday"
+setup_to /dev/null "$cli" playlist add sunday '{"kind":"song","song":"harbour"}'
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
 
 # status <expr>: evaluates a Python expression over the engine's live state, as `s`.
@@ -28,6 +36,10 @@ run() { printf 'd.$("#macroList > [data-macro=\\"%s\\"] [data-act=\\"run\\"]").c
 ask listed "$open_sheet"
 [ "$(ui listed ids)" = "freeze,all-screens,broken,speaking" ] && [[ "$(ui listed rows)" == *"Freeze · pinned"* ]] && [[ "$(ui listed rows)" == *"show words The Good Shepherd, start timer speaking"* ]] && [ "$(ui listed tags)" = "broken,speaking" ] \
   && ok "the Macros sheet lists Freeze and All screens pinned above the stored macros, each with their steps, and each stored macro's id for Companion" || fail "the Macros sheet: $(cat "$evidence/listed.json")"
+
+kinds="$(ui listed kinds)"
+[[ "$kinds" == *show_cue* && "$kinds" == *next* && "$kinds" == *back* ]] \
+  && ok "the step picker offers Show cue, Next and Back" || fail "the step picker kinds: $kinds"
 
 ask ran "$(run speaking)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
 [ "$(status '[s["live"].get("text"), [t["timer"] for t in s.get("timers", [])]]')" = '["The Good Shepherd", ["speaking"]]' ] \
@@ -81,5 +93,29 @@ import json, sys
 assert made["name"] == "Welcome all", made
 assert made["commands"][0].get("theme") == "lyrics", made
 PY
+
+# Show cue (playlist item), Next and Back from the sheet, as a clicker would step the service.
+ask nav 'd.$("#macrosBtn").click();await d.until(s=>s.open&&s.kinds.includes("show_cue")&&s.kinds.includes("next")&&s.kinds.includes("back"));d.type("#macNewName","Step through");d.$("#macStepKind").value="show_cue";d.$("#macStepAdd").click();await d.until(s=>s.steps.length===1&&s.cues.includes("sunday@0"));const cue=d.$$("#macSteps select")[0];cue.value="sunday@0";cue.dispatchEvent(new Event("change"));d.$("#macStepKind").value="next";d.$("#macStepAdd").click();d.$("#macStepKind").value="back";d.$("#macStepAdd").click();await d.until(s=>!s.saveDisabled&&s.steps.length===3&&s.steps.join("|")==="1. Show cue|2. Next|3. Back");d.$("#macSave").click();await d.until(s=>s.ids.split(",").includes("step-through")&&s.name==="")'
+[ "$(ui nav ids)" = "freeze,all-screens,broken,speaking,step-through,welcome" ] \
+  && ok "Save macro stores Step through as Show cue, Next and Back from the sheet" || fail "making Step through: $(cat "$evidence/nav.json")"
+
+"$cli" macro list > "$evidence/after-nav.json" 2>> "$log"
+python3 -I - "$evidence/after-nav.json" <<'PY' && ok "the engine keeps Step through as show_cue of Sunday's Harbour Song, then next, then back" || fail "engine macros after nav: $(cat "$evidence/after-nav.json")"
+import json, sys
+macros = json.load(open(sys.argv[1]))["macros"]
+[made] = [m for m in macros if m["id"] == "step-through"]
+assert made["name"] == "Step through", made
+assert [c["type"] for c in made["commands"]] == ["show_cue", "next", "back"], made
+cue = made["commands"][0]
+assert cue["cue"] == {"kind": "song", "song": "harbour"}, cue
+assert cue.get("slide", 0) == 0, cue
+assert cue["from"] == {"playlist": "sunday", "at": 0}, cue
+PY
+
+setup_to /dev/null "$cli" live clear
+ask stepped "$(run step-through)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
+[ "$(status '[s["live"].get("cue",{}).get("song"), s["live"].get("index"), (s["live"].get("from") or {}).get("playlist"), (s["live"].get("from") or {}).get("at")]')" = '["harbour", 0, "sunday", 0]' ] \
+  && ok "Run on Step through shows the playlist item, steps Next, then Back to its first slide" \
+  || fail "running Step through: engine $(status 's.get("live")'), app $(cat "$evidence/stepped.json")"
 
 finish
