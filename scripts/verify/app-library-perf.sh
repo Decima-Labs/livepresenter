@@ -10,7 +10,7 @@
 # first open and after scrolling.
 # Each figure is in perf.json in the evidence
 # Paths: ^crates/app/
-# Paths: ^crates/engine/src/(shelf|songs|media|tokens|home|slides)\.rs$
+# Paths: ^crates/engine/src/(shelf|songs|media|tokens|home|slides|words)\.rs$
 # Paths: ^crates/engine/src/(songs|media|import)/
 # Paths: ^scripts/verify/make_library\.py$
 loop=app-library-perf

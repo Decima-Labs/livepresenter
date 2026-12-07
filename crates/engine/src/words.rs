@@ -37,10 +37,60 @@ impl Wanted {
 
     /// Whether `text` has a word starting with each wanted word.
     pub fn in_text(&self, text: &str) -> bool {
+        // A church's library is almost all ASCII English. Scanning those bytes once, without
+        // splitting into strings or folding through NFD, keeps library search under the budget.
+        if text.is_ascii() && self.0.iter().all(|want| want.is_ascii()) {
+            return self
+                .0
+                .iter()
+                .all(|want| ascii_has_prefix(text.as_bytes(), want.as_bytes()));
+        }
         self.0
             .iter()
             .all(|want| split(text).any(|word| starts_with(word, want)))
     }
+}
+
+/// Whether an ASCII `text` has a word whose letters, lowercased and without apostrophes, start
+/// with `want`, which is already folded that way.
+fn ascii_has_prefix(text: &[u8], want: &[u8]) -> bool {
+    let mut i = 0;
+    while i < text.len() {
+        while i < text.len() && !ascii_word_byte(text[i]) {
+            i += 1;
+        }
+        if i >= text.len() {
+            break;
+        }
+        let start = i;
+        while i < text.len() && ascii_word_byte(text[i]) {
+            i += 1;
+        }
+        if ascii_folded_starts_with(&text[start..i], want) {
+            return true;
+        }
+    }
+    false
+}
+
+fn ascii_word_byte(b: u8) -> bool {
+    b.is_ascii_alphanumeric() || b == b'\''
+}
+
+fn ascii_folded_starts_with(word: &[u8], want: &[u8]) -> bool {
+    let mut w = want.iter().copied();
+    for &b in word {
+        if b == b'\'' {
+            continue;
+        }
+        let Some(need) = w.next() else {
+            return true;
+        };
+        if b.to_ascii_lowercase() != need {
+            return false;
+        }
+    }
+    w.next().is_none()
 }
 
 /// Splits words at anything but a letter, digit, accent or apostrophe, so "Lord's" stays one word

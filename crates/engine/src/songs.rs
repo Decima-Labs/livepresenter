@@ -307,10 +307,14 @@ impl Songs {
                     song.ccli.map_or_default(|ccli| ccli.to_string()),
                     song.author.as_ref().map_or("", |author| author.as_str()),
                 ));
-                let slide = shown(&song, None)
+                // Search each section's slides as stored, instead of rebuilding every slide as
+                // SlideText through shown(). The sung order and slide numbers stay the same.
+                let slide = song
+                    .sung_in(None)
+                    .flat_map(|section| section.slides())
                     .zip(0u32..)
-                    .find(|((text, ..), _)| wanted.in_text(text.as_str()))
-                    .map(|((text, ..), at)| (at, text.as_str().to_owned()));
+                    .find(|(text, _)| wanted.in_text(text))
+                    .map(|(text, at)| (at, text.to_owned()));
                 (named || slide.is_some()).then(|| {
                     let (slide, words) = slide.unzip();
                     let hit = SongHit {
