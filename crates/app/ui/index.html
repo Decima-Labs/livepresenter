@@ -599,12 +599,12 @@
       <div id="msgPrevWrap"><div class="lab">On the audience screen</div><div id="msgPrev"></div></div>
       <div class="empty-state" id="msgEmpty" hidden><b id="msgEmptyHead"></b><span id="msgEmptyWhy"></span><button class="btn sm" type="button" id="msgStarter" hidden>Add the Nursery message</button></div>
       <div id="msgNew" hidden>
-        <div class="lab">New message</div>
+        <div class="lab" id="msgNewLab">New message</div>
         <div class="field"><label for="msgNewName">Name</label><input class="input" id="msgNewName" autocomplete="off" spellcheck="false" placeholder="Nursery"></div>
         <div class="field"><label for="msgNewText">Words</label><input class="input" id="msgNewText" autocomplete="off" spellcheck="false" placeholder="Parent of {Child}, please come to the nursery"></div>
         <div class="field"><label for="msgNewLine2">Second line</label><input class="input" id="msgNewLine2" autocomplete="off" spellcheck="false" placeholder="Optional, smaller, such as {Title} under {Name}"></div>
         <p class="small">Put anything you'll type in each time between braces, like {Child}. A timer's name in braces, like "Service starts in {Countdown}", counts on the screens with that timer.</p>
-        <div class="row"><span class="err" id="msgNewErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" id="msgSave" disabled>Save message</button></div>
+        <div class="row"><span class="err" id="msgNewErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" id="msgCancel" hidden>Cancel</button><button class="btn" type="button" id="msgSave" disabled>Save message</button></div>
       </div>
       <div id="stageNote">
         <div class="lab">To the stage</div>
@@ -612,7 +612,7 @@
         <div class="row"><input class="input grow" id="stageNoteText" autocomplete="off" spellcheck="false" maxlength="120" placeholder="Wrap up in 5" aria-label="A message for the people on stage"><button class="btn" type="button" id="stageNoteSend" disabled>Send to stage</button><button class="btn" type="button" id="stageNoteClear" hidden>Take off stage</button></div>
       </div>
     </div>
-    <footer><span class="err" id="pageErr" role="alert" hidden></span><button class="btn danger" type="button" id="msgDelete" hidden>Delete</button><button class="btn" type="button" id="msgNewBtn" hidden>New message</button><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="pageShow" disabled>Show message</button></footer>
+    <footer><span class="err" id="pageErr" role="alert" hidden></span><button class="btn" type="button" id="msgEdit" hidden>Edit</button><button class="btn danger" type="button" id="msgDelete" hidden>Delete</button><button class="btn" type="button" id="msgNewBtn" hidden>New message</button><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="pageShow" disabled>Show message</button></footer>
   </dialog>
 
   <dialog class="sheet" autofocus id="sheetLower" aria-labelledby="lowerH">
@@ -716,13 +716,13 @@
       <div class="empty-state" id="timerEmpty" hidden><b id="timerEmptyHead"></b><span id="timerEmptyWhy"></span><button class="btn sm" type="button" id="timStarter" hidden>Add a 30-minute Sermon timer</button></div>
       <p class="small">Started timers show on the stage screen and in the Live column. Show on screens puts one on the audience screens as a countdown, such as before the service.</p>
       <div id="timNew">
-        <h3 class="lab">New timer</h3>
+        <h3 class="lab" id="timNewLab">New timer</h3>
         <div class="field"><span class="lab" id="timKindsHead">What it counts</span><div class="seg-ctl" role="group" aria-labelledby="timKindsHead" id="timKinds"><button type="button" data-kind="countdown">Counts down from</button><button type="button" data-kind="time_of_day">Counts down to</button><button type="button" data-kind="count_up">Counts up</button></div></div>
         <div class="row"><label class="field grow"><span class="lab">Name</span><input class="input" id="timNewName" placeholder="Service starts" autocomplete="off" spellcheck="false"></label>
           <label class="field" id="timValueField"><span class="lab" id="timValueLab">How long</span><input class="input" id="timNewValue" placeholder="5:00" size="7" autocomplete="off" spellcheck="false"></label></div>
         <div class="row" id="timZeroRow"><label class="field grow"><span class="lab">Past zero</span><select class="input" id="timNewOverrun"><option value="count_on">Counts on in red</option><option value="stop">Stops at 0:00</option></select></label>
           <label class="field grow"><span class="lab">At zero</span><select class="input" id="timNewThen"><option value="">Nothing else happens</option></select></label></div>
-        <div class="row"><span class="err grow" id="timNewErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" id="timAdd" disabled>Add timer</button></div>
+        <div class="row"><span class="err grow" id="timNewErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" id="timCancel" hidden>Cancel</button><button class="btn" type="button" id="timAdd" disabled>Add timer</button></div>
       </div>
     </div>
     <footer><span class="err" id="timerErr" role="alert" hidden></span><span class="spacer"></span><button class="btn primary" type="button" data-close>Done</button></footer>
