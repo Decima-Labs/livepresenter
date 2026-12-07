@@ -322,6 +322,7 @@ const MOVES = [["cut", "Cut"], ["dissolve:500", "Dissolve 0.5 s"], ["dissolve:10
 const PROP_MOVES = [["cut", "Cut"], ["dissolve:500", "Dissolve 0.5 s"], ["dissolve:1000", "Dissolve 1 s"], ["wipe:500", "Wipe 0.5 s"], ["wipe:1000", "Wipe 1 s"]];
 const CLEAR_MOVES = [["cut", "Cut"], ["dissolve:500", "Fade 0.5 s"], ["dissolve:1000", "Fade 1 s"], ["dissolve:2000", "Fade 2 s"]];
 const MOVE_NAMES = { cut: "Cut", dissolve: "Dissolve", fade_through_black: "Through black", push: "Push", wipe: "Wipe" };
+const MOVE_SCREENS = { audience: "Audience", stream: "Stream", clear: "Clear" };
 
 function moveValue(move) {
   return move ? (move.kind === "cut" ? "cut" : `${move.kind}:${move.ms}`) : "";
@@ -3001,7 +3002,11 @@ async function openTimers() {
 // A saved macro's steps in the words the step picker uses for them.
 function stepWords(command) {
   const words = macroStepKind(String(command?.type ?? "step")).label.toLowerCase();
-  const what = command?.timer ?? command?.message ?? command?.look ?? command?.media ?? command?.text;
+  let what = command?.timer ?? command?.message ?? command?.look ?? command?.media ?? command?.text;
+  if (what == null && command?.type === "set_transition" && command.screen) {
+    const move = command.kind ? { kind: command.kind, ms: command.ms ?? 500 } : null;
+    what = move ? `${command.screen} ${moveText(move)}` : command.screen;
+  }
   return typeof what === "string" ? `${words} ${what.length > 24 ? `${what.slice(0, 24)}…` : what}` : words;
 }
 
@@ -3024,6 +3029,8 @@ const MACRO_STEP_KINDS = [
   { type: "show_message", label: "Show message", needs: "message" },
   { type: "show_text", label: "Show words", needs: "text" },
   { type: "use_look", label: "Use look", needs: "look" },
+  // Screen + cut/dissolve (and the other Live column styles), as Screens' Transition popover sends.
+  { type: "set_transition", label: "Set transition", needs: "screen" },
 ];
 
 function macroStepKind(type) {
@@ -3040,6 +3047,11 @@ function stepCommand(step) {
   if (step.look) command.look = step.look;
   if (step.text != null) command.text = step.text;
   const kind = macroStepKind(step.type);
+  // Same shape as the Live column: { area, type, screen, ...moveOf(style) }.
+  if (kind.needs === "screen") {
+    command.screen = step.screen;
+    Object.assign(command, moveOf(step.move) ?? {});
+  }
   if (kind.needs === "prop" && step.media !== step.stored?.media) Object.assign(command, propShow(step.media));
   else if (kind.may === "prop" && step.media) command.media = step.media;
   else if (kind.may === "prop") delete command.media;
@@ -3062,6 +3074,7 @@ function macroDraftReady() {
       if (needs === "look") return !!step.look;
       if (needs === "prop") return !!step.media;
       if (needs === "text") return !!(step.text && step.text.trim());
+      if (needs === "screen") return !!step.screen && !!step.move;
       return true;
     });
 }
@@ -3099,7 +3112,7 @@ function renderMacroDraft() {
           el("option", { value: "" }, kindInfo.may ? `Every ${picks}` : `Pick a ${picks}`),
           ...macroPicks(picks).map((item) => {
             const option = el("option", { value: item.id }, item.name);
-            if (item.id === (step.timer ?? step.message ?? step.look ?? step.media)) option.selected = true;
+            if (item.id === (step.timer ?? step.message ?? step.look ?? step.media ?? step.screen)) option.selected = true;
             return option;
           }));
       field.addEventListener("input", () => {
@@ -3107,11 +3120,35 @@ function renderMacroDraft() {
         else if (picks === "timer") step.timer = field.value || undefined;
         else if (picks === "look") step.look = field.value || undefined;
         else if (picks === "prop") step.media = field.value || undefined;
+        else if (picks === "screen") {
+          step.screen = field.value || undefined;
+          const styles = step.screen === "clear" ? CLEAR_MOVES : MOVES;
+          if (!styles.some(([value]) => value === step.move)) step.move = styles[0]?.[0];
+          app.drawn.macros = "";
+          renderMacros();
+          return;
+        }
         else step.message = field.value || undefined;
         $("#macSave").disabled = app.link !== "up" || !macroDraftReady();
       });
       field.addEventListener("change", () => field.dispatchEvent(new Event("input")));
       row.append(field);
+      // Style beside the screen, as the Live column's Transition popover pairs them.
+      if (picks === "screen") {
+        const styles = step.screen === "clear" ? CLEAR_MOVES : MOVES;
+        const style = el("select", { className: "input", "aria-label": "Transition style" },
+          ...styles.map(([value, label]) => {
+            const option = el("option", { value }, label);
+            if (value === step.move) option.selected = true;
+            return option;
+          }));
+        style.addEventListener("input", () => {
+          step.move = style.value || undefined;
+          $("#macSave").disabled = app.link !== "up" || !macroDraftReady();
+        });
+        style.addEventListener("change", () => style.dispatchEvent(new Event("input")));
+        row.append(style);
+      }
     }
     return row;
   }));
@@ -3122,6 +3159,7 @@ function macroPicks(needs) {
   if (needs === "timer") return app.macTimers;
   if (needs === "look") return typeof everyLook === "function" ? everyLook() : LOOKS;
   if (needs === "prop") return [...new Set([...app.props, ...app.upProps.map((prop) => prop.media)])].map((id) => named("media", id)).filter(Boolean);
+  if (needs === "screen") return Object.entries(MOVE_SCREENS).map(([id, name]) => ({ id, name }));
   return app.macMessages;
 }
 
@@ -3176,6 +3214,10 @@ function editMacro(stored) {
       if (command.look) step.look = command.look;
       if (command.media) step.media = command.media;
       if (command.text != null) step.text = command.text;
+      if (command.type === "set_transition") {
+        step.screen = command.screen;
+        step.move = moveValue({ kind: command.kind, ms: command.ms ?? 500 });
+      }
       return step;
     }),
   };
@@ -3195,6 +3237,11 @@ async function addMacroStep() {
   if (kind.needs === "look") step.look = macroPicks("look")[0]?.id;
   if (kind.needs === "prop") step.media = macroPicks("prop")[0]?.id;
   if (kind.needs === "text") step.text = "";
+  // Audience dissolve 0.5 s, as the engine starts each moving screen.
+  if (kind.needs === "screen") {
+    step.screen = "audience";
+    step.move = "dissolve:500";
+  }
   app.macDraft.steps = [...app.macDraft.steps, step];
   app.drawn.macros = "";
   renderMacros();
@@ -8283,7 +8330,6 @@ function saveBrightness() {
 $("#brightness").addEventListener("toggle", renderBrightness);
 document.addEventListener("pointerdown", (event) => { if ($("#brightness").open && !$("#brightness").contains(event.target)) $("#brightness").open = false; });
 
-const MOVE_SCREENS = { audience: "Audience", stream: "Stream", clear: "Clear" };
 const MOVE_SHORT = { ...MOVE_NAMES, fade_through_black: "Black" };
 // The engine leaves the screens out while they are as it starts them, each moving in a 0.5 s dissolve.
 const PLAIN_MOVES = { audience: { kind: "dissolve", ms: 500 }, stream: { kind: "dissolve", ms: 500 }, clear: { kind: "dissolve", ms: 500 } };

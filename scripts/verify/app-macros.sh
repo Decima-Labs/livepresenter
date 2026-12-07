@@ -4,14 +4,15 @@
 # stored macros with their steps, named as the step picker names them, and ids; that Run on a stored macro runs its steps in the engine and closes the sheet; that
 # the pinned Freeze freezes and unfreezes the screens and shows it on; that a refused macro leaves the sheet open and
 # says why; and that a volunteer can make a macro in the sheet (Clear all then Freeze), run it, and delete it, with
-# no CLI; and that saving an edited macro keeps a step's theme, which the sheet doesn't show.
+# no CLI; that saving an edited macro keeps a step's theme, which the sheet doesn't show; and that the step picker
+# offers Set transition (screen + cut/dissolve style), which a sheet-made macro runs in the engine as Screens sends it.
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/app/
 loop=app-macros
-usage="usage: scripts/verify/app-macros.sh [--bin <dir>]: starts the engine on a scratch home with stored macros and the operator app headless against it, then drives the Macros sheet: it lists Freeze and All screens pinned above the stored macros with their steps, Run runs a stored macro in the engine, a pinned Run flips its switch, a refused macro leaves the sheet open saying why, and Save macro / Delete make and remove a macro with no CLI"
-snap='const rows=[...document.querySelectorAll("#macroList > div")];const err=$("#macroErr");const neu=$("#macNewErr");return {tag,link:$("#link").dataset.state||"",onair:($("#onair")||{textContent:""}).textContent,btn:!!$("#macrosBtn"),open:!!($("#sheetMacros")||{}).open,ids:rows.map(r=>r.dataset.macro).join(","),tags:$$("#macroList .idtag").map(t=>t.textContent).join(","),rows:rows.map(r=>r.textContent).join(" | "),err:err&&!err.hidden?err.textContent:"",name:($("#macNewName")||{value:""}).value,steps:$$("#macSteps > div").map(r=>(r.querySelector(".k")||{textContent:""}).textContent),saveDisabled:!!($("#macSave")||{}).disabled,empty:($("#macroEmpty")&&!$("#macroEmpty").hidden)?(($("#macroEmptyHead")||{textContent:""}).textContent+"|"+(($("#macroEmptyWhy")||{textContent:""}).textContent)): "",newErr:neu&&!neu.hidden?neu.textContent:""}'
+usage="usage: scripts/verify/app-macros.sh [--bin <dir>]: starts the engine on a scratch home with stored macros and the operator app headless against it, then drives the Macros sheet: it lists Freeze and All screens pinned above the stored macros with their steps, Run runs a stored macro in the engine, a pinned Run flips its switch, a refused macro leaves the sheet open saying why, Save macro / Delete make and remove a macro with no CLI, and Set transition sets a screen's cut or dissolve from the picker"
+snap='const rows=[...document.querySelectorAll("#macroList > div")];const err=$("#macroErr");const neu=$("#macNewErr");return {tag,link:$("#link").dataset.state||"",onair:($("#onair")||{textContent:""}).textContent,btn:!!$("#macrosBtn"),open:!!($("#sheetMacros")||{}).open,ids:rows.map(r=>r.dataset.macro).join(","),tags:$$("#macroList .idtag").map(t=>t.textContent).join(","),rows:rows.map(r=>r.textContent).join(" | "),err:err&&!err.hidden?err.textContent:"",name:($("#macNewName")||{value:""}).value,steps:$$("#macSteps > div").map(r=>(r.querySelector(".k")||{textContent:""}).textContent),kinds:[...($("#macStepKind")||{options:[]}).options].map(o=>o.value).join(","),moves:$$("#macSteps select").map(s=>s.value).join(","),saveDisabled:!!($("#macSave")||{}).disabled,empty:($("#macroEmpty")&&!$("#macroEmpty").hidden)?(($("#macroEmptyHead")||{textContent:""}).textContent+"|"+(($("#macroEmptyWhy")||{textContent:""}).textContent)): "",newErr:neu&&!neu.hidden?neu.textContent:""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
@@ -81,5 +82,23 @@ import json, sys
 assert made["name"] == "Welcome all", made
 assert made["commands"][0].get("theme") == "lyrics", made
 PY
+
+# Set transition: screen + cut/dissolve, matching the Live column's { area, type, screen, kind, ms }.
+ask transition 'await d.until(s=>s.open&&s.kinds.includes("set_transition"));d.type("#macNewName","Audience cut");d.$("#macStepKind").value="set_transition";d.$("#macStepAdd").click();await d.until(s=>s.steps.length===1&&s.moves==="audience,dissolve:500");const style=d.$$("#macSteps select")[1];style.value="cut";style.dispatchEvent(new Event("change"));d.$("#macStepKind").value="set_transition";d.$("#macStepAdd").click();await d.until(s=>s.steps.length===2);const screen=d.$$("#macSteps select")[2];screen.value="stream";screen.dispatchEvent(new Event("change"));await d.until(s=>s.moves.split(",").slice(2).join(",")==="stream,dissolve:500");const dissolve=d.$$("#macSteps select")[3];dissolve.value="dissolve:1000";dissolve.dispatchEvent(new Event("change"));await d.until(s=>!s.saveDisabled&&s.moves==="audience,cut,stream,dissolve:1000");d.$("#macSave").click();await d.until(s=>s.ids.split(",").includes("audience-cut")&&s.name==="")'
+"$cli" macro list > "$evidence/after-transition.json" 2>> "$log"
+python3 -I - "$evidence/after-transition.json" <<'PY' && ok "Save macro stores Set transition as audience cut then stream dissolve 1 s" || fail "engine macros after transition: $(cat "$evidence/after-transition.json"), app $(cat "$evidence/transition.json")"
+import json, sys
+[made] = [m for m in json.load(open(sys.argv[1]))["macros"] if m["id"] == "audience-cut"]
+assert made["name"] == "Audience cut", made
+assert made["commands"] == [
+    {"area": "live", "type": "set_transition", "screen": "audience", "kind": "cut", "ms": 500},
+    {"area": "live", "type": "set_transition", "screen": "stream", "kind": "dissolve", "ms": 1000},
+], made
+PY
+
+ask ran-transition "$(run audience-cut)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
+[ "$(status 's.get("screens", {}).get("transitions")')" = '{"audience": {"kind": "cut", "ms": 500}, "stream": {"kind": "dissolve", "ms": 1000}, "clear": {"kind": "dissolve", "ms": 500}}' ] \
+  && ok "Run on Audience cut sets the audience screen to cut and the stream screen to a 1 s dissolve" \
+  || fail "running Audience cut: engine $(status 's.get("screens")'), app $(cat "$evidence/ran-transition.json")"
 
 finish
