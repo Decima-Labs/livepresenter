@@ -2862,7 +2862,7 @@ function renderTimers() {
   $("#timStarter").disabled = app.link !== "up";
   const reading = (id) => app.timers.find((t) => t.timer === id);
   const busy = app.link !== "up" || app.sending;
-  const key = JSON.stringify([timers, timers.map((t) => reading(t.id)?.running ?? null), busy]);
+  const key = JSON.stringify([timers, timers.map((t) => reading(t.id)?.running ?? null), busy, locked()]);
   if (app.drawn.timers !== key) {
     app.drawn.timers = key;
     $("#timerList").replaceChildren(...timers.map((timer) => {
@@ -2882,6 +2882,9 @@ function renderTimers() {
       const add = el("button", { className: "btn sm", type: "button", disabled: busy, title: "Put this countdown in a playlist, as an item that counts on the screens" }, "Add to playlist");
       add.dataset.to = "playlist";
       add.addEventListener("click", () => { $("#sheetTimers").close(); openPlaylistSheet({ kind: "timer", timer: timer.id }); });
+      const del = el("button", { className: "btn sm danger", type: "button", disabled: busy || locked(), title: "Take this timer out of the Timers list" }, "Delete");
+      del.dataset.act = "delete";
+      del.addEventListener("click", () => deleteTimer(timer.id));
       const line = el("div", {},
         el("div", { className: "grow" }, el("div", { className: "k" }, timer.name), el("div", { className: "v" }, timerLine(timer))),
         idTag(timer.id),
@@ -2890,7 +2893,8 @@ function renderTimers() {
           act(r && !r.running ? "Carry on" : "Start", "start_timer", r?.running),
           act("Stop", "stop_timer", !r?.running),
           act("Reset", "reset_timer", !r),
-          ...(counts ? [el("span", { className: "spacer" }), add, show] : [])));
+          ...(counts ? [el("span", { className: "spacer" }), add, show] : []),
+          del));
       line.dataset.timer = timer.id;
       return line;
     }));
@@ -2980,6 +2984,21 @@ async function storeTimer(name, kind, atZero = null, overrun = null) {
 
 async function timerSend(type, timer) {
   sheetError($("#timerErr"), await send({ area: "live", type, timer }));
+}
+
+async function deleteTimer(id) {
+  if (locked() || app.link !== "up") return;
+  sheetError($("#timerErr"), null);
+  try {
+    await invoke("timer_delete", { id });
+  } catch (fault) {
+    sheetError($("#timerErr"), fault);
+    return;
+  }
+  app.timerList = { list: (app.timerList?.list ?? []).filter((timer) => timer.id !== id) };
+  app.timerNames = new Map([...(app.timerNames ?? [])].filter(([kept]) => kept !== id));
+  app.drawn.timers = "";
+  renderTimers();
 }
 
 async function openTimers() {
@@ -5049,7 +5068,9 @@ function renderPage() {
   $("#msgNewBtn").hidden = !list || !!list.fault || !$("#msgNew").hidden;
   $("#msgSave").disabled = app.link !== "up" || !$("#msgNewName").value.trim() || !$("#msgNewText").value.trim();
   const msg = pickedMessage();
-  const key = JSON.stringify([messages, app.msgPick, app.msgTimers]);
+  $("#msgDelete").hidden = !msg || locked();
+  $("#msgDelete").disabled = app.link !== "up" || locked();
+  const key = JSON.stringify([messages, app.msgPick, app.msgTimers, locked()]);
   if (app.drawn.page !== key) {
     app.drawn.page = key;
     $("#msgKinds").hidden = !messages.length;
@@ -5268,6 +5289,25 @@ async function storeMessage(name, text) {
   renderPage();
   $("#msgFields input")?.focus();
   return true;
+}
+
+async function deleteMessage() {
+  const msg = pickedMessage();
+  if (!msg || locked() || app.link !== "up") return;
+  sheetError($("#pageErr"), null);
+  try {
+    await invoke("message_delete", { id: msg.id });
+  } catch (fault) {
+    sheetError($("#pageErr"), fault);
+    return;
+  }
+  const rest = (app.messages?.list ?? []).filter((kept) => kept.id !== msg.id);
+  app.messages = { list: rest };
+  app.msgPick = rest[0]?.id ?? null;
+  app.msgValues = {};
+  app.drawn.page = "";
+  renderPage();
+  if (app.msgPick) $("#msgFields input")?.focus();
 }
 
 async function showPage() {
@@ -9070,6 +9110,7 @@ $("#msgNewBtn").addEventListener("click", () => { app.msgNew = true; renderPage(
 for (const id of ["#msgNewName", "#msgNewText"]) $(id).addEventListener("input", renderPage);
 $("#msgNewText").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); saveMessage(); } });
 $("#msgSave").addEventListener("click", saveMessage);
+$("#msgDelete").addEventListener("click", deleteMessage);
 $("#msgStarter").addEventListener("click", addNurseryMessage);
 for (const button of $$("#timKinds button")) button.addEventListener("click", () => { app.timKind = button.dataset.kind; renderTimerNew(); $("#timNewName").focus(); });
 for (const id of ["#timNewName", "#timNewValue"]) {
