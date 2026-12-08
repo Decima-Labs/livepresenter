@@ -354,7 +354,7 @@ logo_kept="$("$cli" settings show 2>> "$log" | python3 -I -c 'import json,sys; p
 ask logo-on "$(key F12)"'await d.until(s=>s.logoOn==="true")'
 logo_up="$(live_is) $("$cli" live status | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["live"].get("cue",{}).get("media",""))')"
 ask logo-off "$(key F12)"'await d.until(s=>s.onair==="CLEAR"&&s.logoOn==="false");'"$(shelf playlists)"
-[ "$no_logo" = "$before_none" ] && [ "$(ui logo-none logoOff)" = True ] && [ "$(ui logo-none logoSet)" = "" ] && [ "$(ui logo-pick logoSet)" = "Use as logo" ] && [ "$(ui logo-set logoSetOff)" = True ] \
+[ "$no_logo" = "$before_none" ] && [ "$(ui logo-none logoOff)" = False ] && [ "$(ui logo-none logoSet)" = "" ] && [ "$(ui logo-pick logoSet)" = "Use as logo" ] && [ "$(ui logo-set logoSetOff)" = True ] \
   && [ "$logo_kept" = red ] && [ "$logo_up" = "media 0 red" ] && [ "$(live_is)" = "nothing " ] \
   && ok "Use as logo makes a picture the logo, kept in the engine's settings; F12 puts it on every screen and F12 again takes it off, and with none chosen F12 does nothing" \
   || fail "Logo: kept as ${logo_kept:-nothing}, with none $no_logo (was $before_none), up $logo_up, after F12 again $(live_is); app $(cat "$evidence/logo-none.json") $(cat "$evidence/logo-set.json") $(cat "$evidence/logo-off.json")"
@@ -535,7 +535,7 @@ ask missing-open "$(pick red)"'await d.until(s=>s.toast!=="")'
   && [ "$(ui missing-open toast)" = "Sunday Morning has 1 item whose file is missing. Open it to relink it." ] \
   && ok "opening it says the file is missing, offers Relink…, and warns once about the playlist" || fail "opening the missing picture: $(cat "$evidence/missing-open.json")"
 red64="$(base64 < "$files/red.png" | tr -d '\n')"
-ask relinked 'const b=Uint8Array.from(atob("'"$red64"'"),c=>c.charCodeAt(0)),t=new DataTransfer();t.items.add(new File([b],"red.png"));const i=d.$("#relinkFile");i.files=t.files;i.dispatchEvent(new Event("change"));await d.until(s=>s.cueEmpty===""&&s.slides.length===1&&!s.relink&&s.segBadges.length===0)'
+ask relinked 'const b=Uint8Array.from(atob("'"$red64"'"),c=>c.charCodeAt(0)),t=new DataTransfer();t.items.add(new File([b],"red.png"));const i=d.$("#relinkFile");i.click=()=>{};d.$("#relinkBtn").click();i.files=t.files;i.dispatchEvent(new Event("change"));await d.until(s=>s.cueEmpty===""&&s.slides.length===1&&!s.relink&&s.segBadges.length===0)'
 "$cli" media missing > "$evidence/relinked-missing.json" 2>> "$log"
 [ "$(field "$evidence/relinked-missing.json" missing)" = "[]" ] && [ "$(ui relinked badges)" = '["", "", "", ""]' ] && [ "$(ui relinked title)" = red ] \
   && ok "Relink… with the picked file brings it back under its own id: nothing is missing and its slide shows" \

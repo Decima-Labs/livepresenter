@@ -531,16 +531,21 @@ function cueRow(cue, meta, from = null) {
     warning: cueWarning(cue),
   });
   button.browse = () => (hintsInstead(cue, from) ? hintRow(from) : pickCue(cue, from));
-  if (cue.kind === "song") button.addEventListener("contextmenu", (event) => {
+  button.addEventListener("contextmenu", (event) => {
+    const lead = cueItems(cue, 0, from);
+    if (cue.kind !== "song") {
+      if (lead.length) openMenu(menuAt(event, button), lead);
+      return event.preventDefault();
+    }
     event.preventDefault();
     const playlist = from ? named("playlists", from.playlist) : null;
     const targets = [
       { where: "song", song: cue.song, label: cueLabel(cue) },
       ...(playlist ? [playlistTarget(playlist)] : []),
     ];
-    if (from || !named("songs", cue.song)) return targetMenu(menuAt(event, button), targets);
+    if (from || !named("songs", cue.song)) return targetMenu(menuAt(event, button), targets, lead);
     const at = menuAt(event, button);
-    libraryMenu(at, "songs", cue.song, themeItems(at, targets));
+    libraryMenu(at, "songs", cue.song, [...lead, ...themeItems(at, targets)]);
   });
   return button;
 }
@@ -763,6 +768,102 @@ function libraryMenu(at, shelf, id, lead = []) {
   ]);
 }
 
+// What an item or one of its slides offers on a right-click, wherever its tile or row is: the words
+// to edit where it has any, in the song editor, the layout or the timer that holds them, and what can
+// be done with a picture, video or sound where it has none.
+function cueItems(cue, at, from, list = null) {
+  if (cue.kind === "song") return [{ label: "Edit words…", run: () => editSong(cue, at, from) }];
+  if (cue.kind === "scripture") return libraryReady() ? [{ label: "Edit words…", run: () => editPassage(cue, at, from, list) }] : [];
+  if (cue.kind === "layout") return [{ label: "Edit words…", run: () => openLayouts(cue.layout) }];
+  if (cue.kind === "timer") return [{ label: "Edit timer…", run: () => editTimerOf(cue.timer) }];
+  if (cue.kind === "header") return from ? [{ label: "Edit header…", run: () => editHeader(cue, from) }] : [];
+  if (cue.kind === "placeholder") return from ? [{ label: "Fill with…", run: () => pickCue(cue, from).then(() => $("#fillBtn").click()) }] : [];
+  if (cue.kind === "media") return mediaItems(cue.media);
+  return [{ label: "Show", run: () => app.link === "up" && !app.sending && !locked() && showSlide(cue, at, from) }];
+}
+
+async function editSong(cue, at, from) {
+  if (!(app.pick.kind === "cue" && cueKey(app.pick.cue) === cueKey(cue) && slideEditable(cue))) await pickCue(cue, from);
+  if (slideEditable(cue)) openEditor(at);
+}
+
+async function editHeader(cue, from) {
+  await pickCue(cue, from);
+  $("#headName").focus();
+  $("#headName").select();
+}
+
+async function editTimerOf(id) {
+  await openTimers();
+  const timer = app.timerList?.list?.find((t) => t.id === id);
+  if (timer) editTimer(timer);
+}
+
+// A passage's words are the Bible's, so editing them makes the passage a song of its own, as
+// ProPresenter does: the playlist item becomes that song and the Bible stays as it was.
+async function editPassage(cue, at, from, list) {
+  const slides = (list ?? (await invoke("slides", { cue }).catch(() => null))?.slides ?? []).filter((s) => s.kind === "text");
+  if (!slides.length || !libraryReady()) return;
+  const title = cueLabel(cue);
+  const sections = [];
+  for (const s of slides) {
+    const words = s.text.replace(/\n\s*\n/g, "\n").trim();
+    const last = sections.at(-1);
+    if (last && last.text.length + words.length + 2 <= 2000) last.text += `\n\n${words}`;
+    else sections.push({ id: sections.length ? `passage-${sections.length + 1}` : "passage", text: words });
+  }
+  const id = freeId(title, new Set(shelfList("songs").map((song) => song.id)), 64, "passage");
+  let made;
+  try {
+    made = await invoke("song_restore", { song: { id, title, theme: slides[0].theme ?? cue.theme ?? "bible-verse", sections } });
+  } catch (fault) {
+    showError(faultText(fault));
+    return;
+  }
+  const song = { kind: "song", song: made.id };
+  for (const key of ["transition", "macro", "advance_s"]) if (cue[key] != null) song[key] = cue[key];
+  await loadLibrary();
+  if (from) await changeItem(() => song, from);
+  await pickCue(song, from);
+  if (slideEditable(song)) openEditor(at);
+  toast(`${title} is now a song of its own to edit; the Bible stays as it was`);
+}
+
+// What can be done with a picture, video or sound from any of its tiles: the logo and props for a
+// picture, its name, its file and the library.
+function mediaItems(id) {
+  if (!libraryReady()) return [];
+  const cue = { kind: "media", media: id };
+  const relink = cueWarning(cue)?.relink ? [{ label: "Relink…", run: () => pickRelink(cue) }] : [];
+  const item = named("media", id);
+  if (!item) return relink;
+  const picture = item.kind === "image";
+  return [
+    { head: item.name },
+    ...(picture && id !== app.logo ? [{ label: "Use as logo", run: () => setLogo(id) }] : []),
+    ...(picture ? [{ label: app.props.includes(id) ? "Remove from props" : "Add to props", run: () => shelveProp(id) }] : []),
+    { label: "Rename…", run: () => renameMedia(id) },
+    ...relink,
+    { label: "Delete", run: () => deleteFromLibrary("media", id) },
+  ];
+}
+
+// The name is typed where the item is listed, so a tile outside the Media shelf opens the shelf first.
+function renameMedia(id) {
+  const item = named("media", id);
+  if (!item) return;
+  $("#find").value = "";
+  app.shelf = item.kind === "audio" ? "audio" : "media";
+  if (item.folder) app.folded.delete(`media:${item.folder}`);
+  startRename("media", id);
+}
+
+function pickRelink(cue) {
+  app.relinkFor = cue;
+  $("#relinkFile").value = "";
+  $("#relinkFile").click();
+}
+
 // The ids of a shelf's items the engine's live state says the audience screens show now: the
 // cue's song or media item, the slide's theme, its page or video, and the picture behind its words.
 function onScreen(shelf) {
@@ -967,10 +1068,6 @@ function mediaTile(item) {
   const cue = { kind: "media", media: item.id };
   const tile = binTile(cueRow(cue, item.kind[0].toUpperCase() + item.kind.slice(1)), item.kind);
   tile.dataset.media = item.id;
-  tile.addEventListener("contextmenu", (event) => {
-    event.preventDefault();
-    libraryMenu(menuAt(event, tile), "media", item.id);
-  });
   tile.draggable = true;
   tile.addEventListener("dragstart", (event) => {
     if (locked() || app.link !== "up") return event.preventDefault();
@@ -1518,7 +1615,8 @@ function trackRow(item) {
   button.addEventListener("dblclick", () => { if (app.link === "up" && app.audio !== undefined) playFrom(item.id); });
   button.addEventListener("contextmenu", (event) => {
     event.preventDefault();
-    libraryMenu(menuAt(event, button), "media", item.id);
+    const items = mediaItems(item.id);
+    if (items.length) openMenu(menuAt(event, button), items);
   });
   return button;
 }
@@ -1758,7 +1856,7 @@ function buildPick() {
     card.addEventListener("click", () => off.includes(i) || showSlide(cue, i, app.pick.from));
     card.addEventListener("contextmenu", (event) => {
       event.preventDefault();
-      const edit = slideEditable(cue) ? [{ label: "Edit slide…", run: () => openEditor(i) }, ...(groups ? [{ label: off.includes(i) ? "Enable slide" : "Disable slide", run: () => switchSlide(cue, i) }] : [])] : [];
+      const edit = [...cueItems(cue, i, app.pick.from, list), ...(slideEditable(cue) && groups ? [{ label: off.includes(i) ? "Enable slide" : "Disable slide", run: () => switchSlide(cue, i) }] : [])];
       targetMenu(menuAt(event, card), slideTargets(cue, groups?.[i]), edit);
     });
     return card;
@@ -1865,7 +1963,7 @@ function pickCue(cue, from = null, at = null, plays = false) {
   else if (pickedSound()) soundCommand("audio_status");
   warnPlaylist(from?.playlist ?? null);
   renderShelf();
-  loadSlides(cue);
+  return loadSlides(cue);
 }
 
 // Opening a playlist with missing media says so once, before the service reaches the gap.
@@ -1927,6 +2025,7 @@ function renderSheet() {
     if (header && cue.color) head.style.setProperty("--hc", cue.color);
     head.dataset.at = String(at);
     head.addEventListener("click", () => pickCue(cue, { playlist: playlist.id, at }));
+    sheetMenu(head, cue, 0, { playlist: playlist.id, at }, list);
     return [head, ...(list ?? []).map((s, i) => {
       const face = slideFace(s);
       const card = el("button", { className: `card${off?.includes(i) ? " is-off" : ""}`, type: "button" },
@@ -1936,6 +2035,7 @@ function renderSheet() {
       card.dataset.index = String(i);
       offCard(card, off?.includes(i));
       card.addEventListener("click", () => off?.includes(i) || showSlide(cue, i, { playlist: playlist.id, at }));
+      sheetMenu(card, cue, i, { playlist: playlist.id, at }, list);
       return card;
     })];
   }));
@@ -1944,6 +2044,14 @@ function renderSheet() {
     : !sheet ? ["Opening", ""] : null;
   $("#cueEmpty").hidden = !empty;
   if (empty) { $("#cueEmptyHead").textContent = empty[0]; $("#cueEmptyWhy").textContent = empty[1]; }
+}
+
+function sheetMenu(button, cue, at, from, list) {
+  button.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    const items = cueItems(cue, at, from, list);
+    if (items.length) openMenu(menuAt(event, button), items);
+  });
 }
 
 function pickBible(bible) {
@@ -2519,10 +2627,9 @@ function moveProp() {
   if (up) showProp(up.media);
 }
 
-function shelveProp() {
-  const cue = app.pick.cue;
-  if (cue?.kind !== "media") return;
-  app.props = app.props.includes(cue.media) ? app.props.filter((id) => id !== cue.media) : [...app.props, cue.media];
+function shelveProp(media) {
+  if (!media) return;
+  app.props = app.props.includes(media) ? app.props.filter((id) => id !== media) : [...app.props, media];
   localStorage.setItem("props", JSON.stringify(app.props));
   renderPick();
   renderButtons();
@@ -5646,9 +5753,9 @@ function renderButtons() {
   const up = app.link === "up";
   $("#showBtn").disabled = !up || app.sending || $("#words").value.trim() === "";
   const logo = app.logo && named("media", app.logo);
-  $("#logoBtn").disabled = !up || app.sending || !logo;
+  $("#logoBtn").disabled = !up || app.sending;
   $("#logoBtn").setAttribute("aria-pressed", String(logoLive()));
-  $("#logoBtn").title = logo ? `${logoLive() ? "Take" : "Put"} ${logo.name} ${logoLive() ? "off" : "on"} every screen` : "Pick a picture in Media and choose Use as logo; then F12 shows it";
+  $("#logoBtn").title = logo ? `${logoLive() ? "Take" : "Put"} ${logo.name} ${logoLive() ? "off" : "on"} every screen; right-click to change it` : "Choose a picture to be the logo; then F12 shows it";
   renderScreenControls();
   renderClears();
   renderStageNote();
@@ -6273,9 +6380,13 @@ function logoLive() {
   return !!app.logo && cue?.kind === "media" && cue.media === app.logo;
 }
 
+function logoReady() {
+  return !$("#logoBtn").disabled && !!app.logo && !!named("media", app.logo);
+}
+
 // F12 puts the logo on every screen, and takes it off again if it's already up.
 function toggleLogo() {
-  if ($("#logoBtn").disabled) return;
+  if (!logoReady()) return;
   if (logoLive()) clearAll(null);
   else send({ area: "live", type: "show_cue", cue: { kind: "media", media: app.logo }, slide: 0 });
 }
@@ -6284,6 +6395,29 @@ async function useAsLogo() {
   const cue = app.pick.cue;
   if (cue?.kind !== "media") return;
   await setLogo(cue.media);
+}
+
+// The logo's own menu, from its button or the logo up on the program monitor: another picture
+// from Media or a file, or no logo at all.
+function logoMenu(at) {
+  if (!libraryReady()) return;
+  const pictures = shelfList("media").filter((item) => item.kind === "image" && item.id !== app.logo && !app.missingMedia?.has(item.id));
+  const change = () => openMenu(at, [
+    { head: "Use as logo" },
+    ...pictures.map((item) => ({ label: item.name, run: () => setLogo(item.id) })),
+    { label: "From a file…", run: () => { $("#logoFile").value = ""; $("#logoFile").click(); } },
+  ]);
+  if (!app.logo) return change();
+  openMenu(at, [{ label: "Change logo…", run: change }, { label: "Clear logo", run: () => setLogo(null) }]);
+}
+
+async function logoFromFile(file) {
+  if (!file) return;
+  try {
+    await setLogo((await importPictureFile(file)).id);
+  } catch (fault) {
+    toast(`The logo wasn't changed: ${faultText(fault)}`);
+  }
 }
 
 async function setLogo(media) {
@@ -8790,9 +8924,12 @@ for (const group of ["#perSlide", "#bibleLook", "#bibleLayout"]) $$(`${group} bu
   invoke("settings_set", { settings }).then((kept) => { app.settings = kept; }, (fault) => console.warn("Per slide wasn't kept", fault));
 }));
 $("#clearAll").addEventListener("click", () => clearAll());
-$("#logoBtn").addEventListener("click", toggleLogo);
+$("#logoBtn").addEventListener("click", (event) => (logoReady() ? toggleLogo() : logoMenu(menuAt(event, $("#logoBtn")))));
+$("#logoBtn").addEventListener("contextmenu", (event) => { event.preventDefault(); logoMenu(menuAt(event, $("#logoBtn"))); });
+$("#program").addEventListener("contextmenu", (event) => { if (!logoLive()) return; event.preventDefault(); logoMenu(menuAt(event, $("#program"))); });
+$("#logoFile").addEventListener("change", () => logoFromFile($("#logoFile").files[0]));
 $("#logoSet").addEventListener("click", useAsLogo);
-$("#propSet").addEventListener("click", shelveProp);
+$("#propSet").addEventListener("click", () => shelveProp(app.pick.cue?.kind === "media" ? app.pick.cue.media : null));
 $("#propShelf").addEventListener("click", pressProp);
 $("#propCorner").addEventListener("change", moveProp);
 $("#propMove").addEventListener("change", setPropMove);
@@ -9388,11 +9525,8 @@ $("#fillBtn").addEventListener("click", () => {
   $("#fillFind").focus();
 });
 $("#fillFind").addEventListener("input", renderFill);
-$("#relinkBtn").addEventListener("click", () => {
-  $("#relinkFile").value = "";
-  $("#relinkFile").click();
-});
-$("#relinkFile").addEventListener("change", () => relinkPicked(app.pick.cue, $("#relinkFile").files[0]));
+$("#relinkBtn").addEventListener("click", () => pickRelink(app.pick.cue));
+$("#relinkFile").addEventListener("change", () => relinkPicked(app.relinkFor, $("#relinkFile").files[0]));
 $("#relinkAllBtn").addEventListener("click", () => {
   $("#relinkFolder").value = "";
   $("#relinkFolder").click();
