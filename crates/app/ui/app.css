@@ -315,7 +315,7 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .heard .sure { font: var(--w-medium) var(--t-sm)/1 var(--mono); font-variant-numeric: tabular-nums; color: var(--text-2); }
 .heard .check { justify-self: end; }
 .livecol .btn { height: 40px; }
-.nav { display: grid; grid-template-rows: 1.6fr 1fr; gap: var(--s-3); min-width: 0; }
+.nav { display: grid; grid-template-rows: 1.6fr 1fr 1fr; gap: var(--s-3); min-width: 0; }
 .livecol .nav .btn { min-width: 0; height: auto; min-height: 40px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: var(--s-2); text-align: left; }
 .nav .say { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav .caps { display: flex; gap: var(--s-2); }
@@ -685,7 +685,8 @@ svg[hidden] { display: none; }
   .clearall { height: 32px; }
   .layer { height: 36px; }
   .nextrow { grid-template-columns: 40% minmax(0, 1fr); }
-  .nav { grid-template-rows: auto auto; align-content: start; }
+  .nav { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto; align-content: start; }
+  .nav > .primary { grid-column: 1 / -1; }
   .livecol .nav .btn { min-height: 34px; }
   .nav .caps { display: none; }
 }
