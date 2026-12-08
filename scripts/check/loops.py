@@ -48,6 +48,8 @@ GATED = re.compile(r'^#\[cfg\(feature = "([\w-]+)"\)\]\n(?:pub(?:\([\w:]+\))? )?
 # Each is matched on its own, since in markup `"><span class="` reads as a quoted string around the words.
 TEXT = tuple(re.compile(p) for p in (r'"((?:[^"\\\n]|\\.){12,})"', r"'((?:[^'\\\n]|\\.){12,})'", r"`([^`$\n]{12,})",
                                      r">([^<>\n]{12,})<"))
+# How far a changed line of text looks for the nearest line of text beside it, past short labels, comments and blanks.
+BESIDE = 4
 # An element a line names by its id, as the UI reads and writes it.
 IDS = re.compile(r"""\$\(\s*["'`]#([\w-]+)|getElementById\(\s*["'`]([\w-]+)""")
 # A file only some loops drive would change what the other loops prove if it reached every route.
@@ -186,22 +188,26 @@ def words(line: str) -> set[str]:
 
 
 def changed_text(base: str, sha: str, path: str) -> set[str]:
-    """The on-screen text a change takes out of a file, and the text on the lines beside each line of text it adds or
-    takes out, as an item added to a list changes what a loop that reads the whole list sees."""
+    """The on-screen text a change takes out of a file, and the nearest text above and below each line of text it adds
+    or takes out, as an item added to a list changes what a loop that reads the whole list sees. A short label or a
+    comment beside the change holds no text a loop can be found by, so the search goes on past it."""
     try:
         now = git("show", f"{sha}:{path}").decode(errors="replace")
     except subprocess.CalledProcessError:
         now = ""
-    lines = git("diff", "-U1", "--no-renames", base, sha, "--", path).decode(errors="replace").splitlines()
+    lines = git("diff", f"-U{BESIDE}", "--no-renames", base, sha, "--", path).decode(errors="replace").splitlines()
     found: set[str] = set()
     for at, line in enumerate(lines):
         if line.startswith(("---", "+++")) or not line.startswith(("-", "+")) or not words(line[1:]):
             continue
         if line.startswith("-"):
             found |= {text for text in words(line[1:]) if text not in now}
-        for beside in (lines[at - 1] if at else "", lines[at + 1] if at + 1 < len(lines) else ""):
-            if beside.startswith(" "):
-                found |= words(beside[1:])
+        for step in (-1, 1):
+            near = at + step
+            while 0 <= near < len(lines) and lines[near].startswith(" ") and not words(lines[near][1:]):
+                near += step
+            if 0 <= near < len(lines) and lines[near].startswith(" "):
+                found |= words(lines[near][1:])
     return found
 
 
