@@ -850,10 +850,15 @@ function mediaItems(id) {
   ];
 }
 
-// The name is typed where the item is listed, so a tile outside the Media shelf opens the shelf first.
+// The name is typed in the tile or row the menu came from. From anywhere else, such as a slide, the shelf the
+// item is listed on opens with its name ready to type.
 function renameMedia(id) {
   const item = named("media", id);
   if (!item) return;
+  const from = app.menuFrom?.isConnected ? app.menuFrom : null;
+  if (from?.closest("#binTiles")) return startRename("media", id, "bin");
+  if (from?.closest("#shelf") && from.dataset.at != null) return startRename("media", id, `item:${from.dataset.playlist}:${from.dataset.at}`);
+  if (from?.closest("#shelf")) return startRename("media", id);
   $("#find").value = "";
   app.shelf = item.kind === "audio" ? "audio" : "media";
   if (item.folder) app.folded.delete(`media:${item.folder}`);
@@ -888,33 +893,43 @@ function heldBy(shelf, id, name) {
   return holder ? `${name} is in ${holder.name}, so it can't be deleted. Take it out of ${holder.name} first.` : null;
 }
 
-function startRename(shelf, id) {
+// `where` is the one place the name is typed: "shelf", the media "bin", or a playlist's row as "item:<playlist>:<at>".
+function startRename(shelf, id, where = "shelf", placeholder = "") {
   const item = named(shelf, id);
   if (!item || !libraryReady()) return;
-  const input = el("input", { className: "input binname renamer", type: "text", value: LIBRARY_KINDS[shelf].name(item), maxLength: 80, "aria-label": `New name for ${LIBRARY_KINDS[shelf].name(item)}` });
-  app.renaming = { shelf, id, input };
+  const input = el("input", { className: "input binname renamer", type: "text", value: LIBRARY_KINDS[shelf].name(item), placeholder, maxLength: 80, "aria-label": `New name for ${LIBRARY_KINDS[shelf].name(item)}` });
+  app.renaming = { shelf, id, input, where };
+  const redraw = () => {
+    app.drawn.shelf = null;
+    app.drawn.bin = null;
+    renderShelf();
+    renderBin();
+  };
   const done = async (keep) => {
     if (app.renaming?.input !== input) return;
     app.renaming = null;
     const name = input.value.trim();
     if (keep && name && name !== LIBRARY_KINDS[shelf].name(named(shelf, id) ?? item)) await renameInLibrary(shelf, id, name);
-    app.drawn.shelf = null;
-    renderShelf();
+    redraw();
   };
   input.addEventListener("keydown", (event) => {
     if (event.key === "Enter") { event.preventDefault(); done(true); }
     if (event.key === "Escape") { event.preventDefault(); done(false); }
   });
   input.addEventListener("blur", () => input.isConnected && done(true));
-  app.drawn.shelf = null;
-  renderShelf();
+  redraw();
+  if (!input.isConnected) {
+    app.renaming = null;
+    return;
+  }
   input.focus();
   input.select();
 }
 
-// The input a row being renamed is drawn as, or null when it isn't being renamed.
-function renamer(shelf, id) {
-  const input = app.renaming?.shelf === shelf && app.renaming.id === id ? app.renaming.input : null;
+// The input a row being renamed is drawn as, or null when it isn't being renamed there.
+function renamer(shelf, id, where = "shelf") {
+  const on = app.renaming;
+  const input = on?.shelf === shelf && on.id === id && on.where === where ? on.input : null;
   if (input) queueMicrotask(() => input.isConnected && document.activeElement !== input && input.focus());
   return input;
 }
@@ -1058,17 +1073,43 @@ async function mediaDropped(event) {
   toast(folder ? `Moved ${stored.name} into ${folder}` : `Took ${stored.name} out of ${item.folder}`);
 }
 
+function renamingTile(item, input) {
+  const box = el("div", { className: "item tile renaming" }, el("span", { className: "pic" }), input);
+  box.dataset.kind = item.kind;
+  box.dataset.media = item.id;
+  if (item.kind !== "audio") mediaThumb(item.id).then((url) => url && box.firstChild.prepend(el("img", { src: url, alt: "", draggable: false })));
+  return box;
+}
+
+const MEDIA_WORD = { image: "picture", video: "video", audio: "sound" };
+const NAME_HINT = "Name it, like Welcome loop";
+const UUID_NAME = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
+
+// A name a machine gave, such as a UUID brought over from another app, reads as Untitled until someone names it.
+function readableMedia(item) {
+  return UUID_NAME.test(item.name?.trim() ?? "") ? { ...item, name: `Untitled ${MEDIA_WORD[item.kind] ?? "media"}` } : item;
+}
+
+// "Welcome loop · video · 0:42", the tooltip a media tile shows.
+function mediaTip(item) {
+  const length = item.duration_ms == null ? [] : [clockText(Math.round(playedMs(item) / 1000))];
+  return [item.name, MEDIA_WORD[item.kind] ?? item.kind, ...length].join(" · ");
+}
+
+// A tile's name, double-clicked, is typed over in place.
+function renameOnName(tile, id, where) {
+  tile.title = mediaTip(named("media", id));
+  tile.addEventListener("dblclick", (event) => {
+    if (event.target.closest(".t")) startRename("media", id, where);
+  });
+}
+
 function mediaTile(item) {
   const input = renamer("media", item.id);
-  if (input) {
-    const box = el("div", { className: "item tile renaming" }, el("span", { className: "pic" }), input);
-    box.dataset.kind = item.kind;
-    box.dataset.media = item.id;
-    mediaThumb(item.id).then((url) => url && box.firstChild.prepend(el("img", { src: url, alt: "", draggable: false })));
-    return box;
-  }
+  if (input) return renamingTile(item, input);
   const cue = { kind: "media", media: item.id };
   const tile = binTile(cueRow(cue, item.kind[0].toUpperCase() + item.kind.slice(1)), item.kind);
+  renameOnName(tile, item.id, "shelf");
   tile.dataset.media = item.id;
   tile.draggable = true;
   tile.addEventListener("dragstart", (event) => {
@@ -1093,13 +1134,15 @@ function tileName(name) {
   return el("span", { className: "tn", title: name }, name);
 }
 
-// One click puts a picture, video or camera live, as a media bin does in a service.
+// One click on its picture puts a picture, video or camera live, as a media bin does in a service. A click on its
+// name only picks it, as its name is where a double-click renames it.
 function binTile(button, kind) {
   button.classList.add("tile");
   button.title = button.querySelector(".t")?.textContent ?? "";
   button.dataset.kind = kind;
   button.prepend(el("span", { className: "pic" }));
-  button.addEventListener("click", () => {
+  button.addEventListener("click", (event) => {
+    if (event.target.closest?.(".t")) return;
     if (app.link === "up" && !app.sending && !locked()) showSlide(app.pick.cue, 0, null);
   });
   return button;
@@ -1134,6 +1177,8 @@ function renderBin() {
 }
 
 function binCard(cue, meta, kind, item = null) {
+  const input = item && renamer("media", item.id, "bin");
+  if (input) return renamingTile(item, input);
   const row = cueRow(cue, meta);
   const tile = kind === "audio" ? row : binTile(row, kind);
   if (kind === "audio") {
@@ -1164,6 +1209,7 @@ function binCard(cue, meta, kind, item = null) {
   });
   tile.addEventListener("dragend", endBinDrag);
   if (!item) return tile;
+  renameOnName(tile, item.id, "bin");
   const pic = tile.querySelector(".pic");
   if (kind === "audio") return tile;
   pic.show = () => mediaThumb(item.id).then((url) => url && pic.prepend(el("img", { src: url, alt: "", draggable: false })));
@@ -1394,6 +1440,8 @@ function shutPlaylist(id) {
 }
 
 function itemRow(playlist, cue, at) {
+  const input = cue.kind === "media" && renamer("media", cue.media, `item:${playlist.id}:${at}`);
+  if (input) return input;
   const item = cueRow(cue, cue.kind === "scripture" ? "Scripture" : cue.kind === "song" || cue.kind === "header" ? "" : cue.kind === "input" ? "Live input" : cue.kind === "placeholder" ? "Placeholder" : cue.kind === "layout" ? "Layout" : cue.kind === "timer" ? "Timer" : named("media", cue.media)?.kind === "audio" ? "Audio" : "Media", { playlist: playlist.id, at });
   if (cue.kind === "header") {
     item.classList.add("plhead");
@@ -2145,7 +2193,7 @@ async function loadLibrary() {
   app.libraryLoading = true;
   const edits = app.libraryEdits;
   const [answers, missing] = await Promise.all([
-    Promise.all(SHELVES.map((shelf) => invoke(shelf).then((body) => ({ list: body[shelf]?.filter((item) => !app.leaving.has(item.id)) }), (fault) => ({ fault })))),
+    Promise.all(SHELVES.map((shelf) => invoke(shelf).then((body) => ({ list: body[shelf]?.filter((item) => !app.leaving.has(item.id)).map(shelf === "media" ? readableMedia : (item) => item) }), (fault) => ({ fault })))),
     invoke("missing_media").then((body) => new Set(body.missing.map((item) => item.media)), () => null),
   ]);
   const settings = await invoke("settings").catch(() => null);
@@ -4832,8 +4880,10 @@ async function importNow(store, sheet, err, shelf, cueFor) {
     const stored = await store(imp);
     $(sheet).close();
     app.shelf = shelf;
+    if (store === importDeck) $("#find").value = "";
     await loadLibrary();
     pickCue(cueFor(stored));
+    if (store === importDeck) startRename("media", stored.id, "shelf", NAME_HINT);
   } catch (fault) {
     sheetError($(err), fault);
   } finally {
@@ -5967,7 +6017,7 @@ function storeMedia(item) {
   const list = app.library.media?.list;
   if (!list) return;
   const at = list.findIndex((m) => m.id === item.id);
-  if (at >= 0) list[at] = item;
+  if (at >= 0) list[at] = readableMedia(item);
 }
 
 function renderMeter() {
@@ -9515,7 +9565,11 @@ document.addEventListener("drop", (event) => {
   const target = binTarget(event, cues);
   endBinDrag();
   if (target) return binDropped(target.into, cues, files);
-  if (files && event.target.closest?.("#mediaBin")) return importDropped(files).then((got) => got.length && toast(`Brought ${got.length === 1 ? cueLabel(got[0]) : `${got.length} file${got.length === 1 ? "" : "s"}`} into the library`));
+  if (files && event.target.closest?.("#mediaBin")) return importDropped(files).then((got) => {
+    if (!got.length) return;
+    toast(`Brought ${got.length === 1 ? cueLabel(got[0]) : `${got.length} file${got.length === 1 ? "" : "s"}`} into the library`);
+    if (got.length === 1) startRename("media", got[0].media, "bin", NAME_HINT);
+  });
   if (files) importFiles(files);
 });
 document.addEventListener("dragover", (event) => {
