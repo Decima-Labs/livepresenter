@@ -7,7 +7,7 @@ use std::path::{Path, PathBuf};
 
 use serde::Serialize;
 
-use super::playlists::{ProItem, is_media, playlists};
+use super::playlists::{ProItem, ProPlaylist, is_media, playlists};
 use super::{PRO_FILE_MAX_BYTES, ProImport, read_with};
 use crate::client::{Client, ClientError};
 use crate::library::{Cue, Label, MediaId, Playlist, PlaylistId, SongId};
@@ -63,9 +63,8 @@ pub fn usual_folders() -> Vec<PathBuf> {
 /// # Errors
 /// The folder can't be read or holds too much, or the engine can't list what it has.
 pub fn bring(client: &Client, folder: &Path) -> Result<Vec<Brought>, BringError> {
-    let shown = folder.display().to_string();
     if !std::fs::symlink_metadata(folder).is_ok_and(|meta| meta.is_dir()) {
-        return Err(BringError::NoFolder(shown));
+        return Err(BringError::NoFolder(folder.display().to_string()));
     }
     let mut found = Found::default();
     let mut entries = 0;
@@ -73,86 +72,118 @@ pub fn bring(client: &Client, folder: &Path) -> Result<Vec<Brought>, BringError>
     found.songs.sort();
     found.playlists.sort();
 
-    let mut stored: HashSet<SongId> = client
-        .songs()?
-        .songs
-        .into_iter()
-        .map(|song| song.id)
-        .collect();
-    let mut by_file: HashMap<String, FromFile> = HashMap::new();
-    let mut said = Vec::new();
+    let mut run = Run::new(client, std::mem::take(&mut found.media))?;
     for path in &found.songs {
-        let file = relative(folder, path);
-        let row = match song(client, path, &mut stored) {
-            Ok((from_file, text)) => {
-                if let Some(stem) = path.file_stem().and_then(|stem| stem.to_str()) {
-                    by_file.insert(stem.to_lowercase(), from_file);
+        let name = path.file_stem().and_then(|stem| stem.to_str());
+        run.song(relative(folder, path), name, file_bytes(path));
+    }
+    for path in &found.playlists {
+        let lists =
+            file_bytes(path).and_then(|bytes| playlists(&bytes).map_err(|error| error.to_string()));
+        run.playlists(relative(folder, path), lists);
+    }
+    Ok(run.said)
+}
+
+/// One bring under way: what the library holds, what this run brought, and each row said.
+struct Run<'a> {
+    client: &'a Client,
+    stored: HashSet<SongId>,
+    /// Each song brought, by the lowercased name of the file it came from.
+    by_file: HashMap<String, FromFile>,
+    media: MediaFiles,
+    taken: HashSet<PlaylistId>,
+    said: Vec<Brought>,
+}
+
+impl<'a> Run<'a> {
+    fn new(client: &'a Client, media: HashMap<String, PathBuf>) -> Result<Self, ClientError> {
+        Ok(Self {
+            client,
+            stored: client
+                .songs()?
+                .songs
+                .into_iter()
+                .map(|song| song.id)
+                .collect(),
+            by_file: HashMap::new(),
+            media: MediaFiles {
+                by_name: media,
+                stored: client
+                    .media()?
+                    .media
+                    .into_iter()
+                    .map(|media| media.id)
+                    .collect(),
+                brought: HashMap::new(),
+            },
+            taken: client
+                .playlists()?
+                .playlists
+                .into_iter()
+                .map(|playlist| playlist.id)
+                .collect(),
+            said: Vec::new(),
+        })
+    }
+
+    /// One song's `.pro` bytes, or why there are none, from the file `file` named `name`.
+    fn song(&mut self, file: String, name: Option<&str>, bytes: Result<Vec<u8>, String>) {
+        let read = bytes.and_then(|bytes| song(self.client, &bytes, name, &mut self.stored));
+        let row = match read {
+            Ok((from_file, said)) => {
+                if let Some(name) = name {
+                    self.by_file.insert(name.to_lowercase(), from_file);
                 }
                 Brought {
                     file,
                     ok: true,
-                    said: text,
+                    said,
                 }
             }
-            Err(text) => Brought {
+            Err(said) => Brought {
                 file,
                 ok: false,
-                said: text,
+                said,
             },
         };
-        said.push(row);
+        self.said.push(row);
     }
 
-    let mut media = MediaFiles {
-        by_name: std::mem::take(&mut found.media),
-        stored: client
-            .media()?
-            .media
-            .into_iter()
-            .map(|media| media.id)
-            .collect(),
-        brought: HashMap::new(),
-    };
-    let mut taken: HashSet<PlaylistId> = client
-        .playlists()?
-        .playlists
-        .into_iter()
-        .map(|playlist| playlist.id)
-        .collect();
-    for path in &found.playlists {
-        let file = relative(folder, path);
-        let lists = match file_bytes(path)
-            .and_then(|bytes| playlists(&bytes).map_err(|error| error.to_string()))
-        {
-            Ok(lists) => lists,
-            Err(text) => {
-                said.push(Brought {
+    /// The playlists one document holds, or why they couldn't be read.
+    fn playlists(&mut self, file: String, lists: Result<Vec<ProPlaylist>, String>) {
+        let lists = match lists {
+            Ok(lists) if !lists.is_empty() => lists,
+            Ok(_) => {
+                let said = "it holds no playlists".to_owned();
+                self.said.push(Brought {
+                    file,
+                    ok: true,
+                    said,
+                });
+                return;
+            }
+            Err(said) => {
+                self.said.push(Brought {
                     file,
                     ok: false,
-                    said: text,
+                    said,
                 });
-                continue;
+                return;
             }
         };
-        if lists.is_empty() {
-            said.push(Brought {
-                file,
-                ok: true,
-                said: "it holds no playlists".to_owned(),
-            });
-            continue;
-        }
         for list in lists {
             let file = format!("{file} › {}", list.name.trim());
-            let (ok, text) = playlist(client, list, &by_file, &mut media, &mut taken);
-            said.push(Brought {
-                file,
-                ok,
-                said: text,
-            });
+            let (ok, said) = playlist(
+                self.client,
+                list,
+                &self.by_file,
+                &mut self.media,
+                &mut self.taken,
+            );
+            self.said.push(Brought { file, ok, said });
         }
     }
-    Ok(said)
 }
 
 #[derive(Default)]
@@ -331,21 +362,19 @@ fn file_bytes(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// Imports one song file unless a song with its id is stored, giving the id it is kept under.
+/// Imports one song's `.pro` bytes unless a song with its id is stored, giving the id it is kept
+/// under. A song with no title of its own takes `name`.
 fn song(
     client: &Client,
-    path: &Path,
+    bytes: &[u8],
+    name: Option<&str>,
     stored: &mut HashSet<SongId>,
 ) -> Result<(FromFile, String), String> {
-    let bytes = file_bytes(path)?;
     let about = ProImport {
         id: None,
-        title: path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .map(str::to_owned),
+        title: name.map(str::to_owned),
     };
-    let read = read_with(&bytes, &about).map_err(|error| error.to_string())?;
+    let read = read_with(bytes, &about).map_err(|error| error.to_string())?;
     let title = read.song.title.as_str().to_owned();
     let from_file = FromFile {
         song: read.song.id.clone(),
@@ -358,7 +387,7 @@ fn song(
         ));
     }
     let song = client
-        .song_import_pro(&about, &bytes)
+        .song_import_pro(&about, bytes)
         .map_err(|error| error.to_string())?;
     stored.insert(song.id.clone());
     let added = format!("Added {} to Songs", song.title.as_str());
@@ -386,7 +415,7 @@ struct FromFile {
 /// brought from its file, or a placeholder holding its place when there is none.
 fn playlist(
     client: &Client,
-    list: super::playlists::ProPlaylist,
+    list: ProPlaylist,
     by_file: &HashMap<String, FromFile>,
     media: &mut MediaFiles,
     taken: &mut HashSet<PlaylistId>,
