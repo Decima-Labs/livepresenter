@@ -233,9 +233,14 @@ impl Streamer {
         let health = Arc::new(Health::default());
         let publishing = Arc::clone(&health);
         let feed = start.feed.unwrap_or(RecordFeed::Stream);
-        let begun = self
-            .tap
-            .begin(feed, RecordFormat::H264, None, size, move |sound, log| {
+        let encoder = tools.h264_encoder().to_owned();
+        let begun = self.tap.begin(
+            feed,
+            RecordFormat::H264,
+            encoder,
+            None,
+            size,
+            move |sound, log| {
                 let mut child = tools.recorder(size, sound, Encode::Flv { kbps }, log)?;
                 let flv = child
                     .stdout
@@ -245,7 +250,8 @@ impl Streamer {
                     .name("stream-publish".into())
                     .spawn(move || crate::rtmp::publish(&target, flv, &publishing))?;
                 Ok(child)
-            });
+            },
+        );
         match begun {
             Ok(()) => {}
             Err(crate::record::Refusal::Recording) => return Err(Refusal::Streaming),

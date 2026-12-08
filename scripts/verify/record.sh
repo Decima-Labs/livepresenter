@@ -1,14 +1,17 @@
 #!/bin/bash
 # Proves: The engine records the audience screen with the room's sound mix to a movie in the Movies folder. With a
 # navy logo up and 660 Hz walk-in music playing, a POST to /v1/record starts an H.264 recording whose status counts the
-# seconds, the bytes so far and the disk space left; a second start is refused while it goes; a DELETE finishes a
-# .mov file that ffprobe reads as H.264 video at 30 frames a second, navy, with AAC stereo sound at 48 kHz that holds the
-# 660 Hz tone; HEVC and ProRes recordings come out as HEVC and ProRes; a stop with nothing recording, an unknown format
-# and an unknown field are refused as problem JSON. An encoder that stops reading for 12 seconds, as on a Mac too
-# busy to run it, picks up again and finishes a movie as long as the recording. An engine killed mid-recording, as in a crash, records on in a new
-# file as it starts again and names the one the crash ended, which still plays; one stopped on purpose records nothing
-# as it starts again. Starting again removes the sound folder the killed engine left, named for it, and the picked
-# files and update checks a killed run of LivePresenter left, keeping a running one's. Nothing is left running.
+# seconds, the bytes so far, the disk space left and names the FFmpeg video encoder; a second start is refused while it
+# goes; a DELETE finishes a .mov file that ffprobe reads as H.264 video at 30 frames a second, navy, with AAC stereo
+# sound at 48 kHz that holds the 660 Hz tone; with LIVEPRESENTER_NO_VIDEOTOOLBOX set, as when VideoToolbox won't encode,
+# status names libopenh264 for H.264 and libkvazaar for HEVC and ffprobe still reads each codec; HEVC and ProRes
+# recordings come out as HEVC and ProRes and name their encoders; a stop with nothing recording, an unknown format and
+# an unknown field are refused as problem JSON. An encoder that stops reading for 12 seconds, as on a Mac too busy to
+# run it, picks up again and finishes a movie as long as the recording. An engine killed mid-recording, as in a crash,
+# records on in a new file as it starts again and names the one the crash ended, which still plays; one stopped on
+# purpose records nothing as it starts again. Starting again removes the sound folder the killed engine left, named
+# for it, and the picked files and update checks a killed run of LivePresenter left, keeping a running one's. Nothing
+# is left running.
 # Paths: ^crates/engine/
 # Paths: ^crates/api/
 # Paths: ^crates/cli/
@@ -46,6 +49,8 @@ files="$scratch/files"
 mac="$scratch/mac"
 movies="$mac/Movies/LivePresenter"
 setup mkdir -p "$files" "$mac"
+# The engine's sound socket goes in its temp folder; one under /tmp keeps the path inside a socket's 104 bytes.
+setup_into sockets mktemp -d /tmp/record.XXXXXX
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_FFMPEG_DIR
 export LIVEPRESENTER_HOME="$home"
 export LIVEPRESENTER_AUDIO_SINK="$scratch/sink.f32"
@@ -59,7 +64,7 @@ ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 cleanup() {
   stop_pid "$engine_pid"
-  rm -rf "${scratch:?}" "${tmp:?}/livepresenter-upload-$$-loop"
+  rm -rf "${scratch:?}" "${sockets:?}"
 }
 trap cleanup EXIT
 
@@ -77,9 +82,9 @@ record_api() {
     ${2:+--data-binary "$2"} "http://127.0.0.1:$port/v1/record"
 }
 status() { record_api GET > "$evidence/status-$1.json" 2>> "$log"; }
-# Encoders this loop's engines started: those running now that weren't before the loop.
-others="$(pgrep -f "f32le -ac 2 -ar 48000 -i unix:" 2>/dev/null)"
-recorders() { comm -13 <(echo "$others" | sort) <(pgrep -f "f32le -ac 2 -ar 48000 -i unix:" 2>/dev/null | sort) | grep .; }
+# Encoders this loop's engines started, by the socket in their own temp folder, so another run's encoder or an
+# engine's started since don't count, and one a killed engine left behind still does.
+recorders() { pgrep -f "f32le -ac 2 -ar 48000 -i unix:$sockets/" 2>/dev/null; }
 # probe <name> <file>: ffprobe's reading of the movie's streams and frame count
 probe() {
   setup_to "$evidence/probe-$1.json" "$ffprobe" -v error -count_frames -show_entries \
@@ -99,7 +104,7 @@ make -f lavfi -i "sine=frequency=660:sample_rate=48000:duration=120,volume=2.5" 
 
 # start_engine [<log name>]: starts the engine on the scratch home and reads its port
 start_engine() {
-  HOME="$mac" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/${1:-engine}.log" 2>&1 &
+  HOME="$mac" TMPDIR="$sockets/" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/${1:-engine}.log" 2>&1 &
   engine_pid=$!
   wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/${1:-engine}.log")"; exit 1; }
   port="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$home/engine.json")"
@@ -129,8 +134,8 @@ record() {
 }
 
 if record h264 3; then
-  holds "$evidence/status-going-h264.json" 'r["recording"]["feed"]=="audience" and r["recording"]["format"]=="h264" and r["recording"]["bytes"]>0 and r["recording"]["file"].endswith(".mov") and r["disk_free_bytes"]>0' \
-    && ok "while it records the status counts $(python3 -I -c 'import json,sys; g=json.load(open(sys.argv[1]))["recording"]; print(g["seconds"], "s and", g["bytes"], "bytes")' "$evidence/status-going-h264.json") and the space left" \
+  holds "$evidence/status-going-h264.json" 'r["recording"]["feed"]=="audience" and r["recording"]["format"]=="h264" and r["recording"]["encoder"] in ("h264_videotoolbox","libopenh264") and r["recording"]["bytes"]>0 and r["recording"]["file"].endswith(".mov") and r["disk_free_bytes"]>0' \
+    && ok "while it records the status counts $(python3 -I -c 'import json,sys; g=json.load(open(sys.argv[1]))["recording"]; print(g["seconds"], "s and", g["bytes"], "bytes on", g["encoder"])' "$evidence/status-going-h264.json") and the space left" \
     || fail "the status while recording: $(cat "$evidence/status-going-h264.json")"
   [[ "$file" == "$movies/LivePresenter "*.mov ]] && ok "the movie is $file" || fail "the movie went to $file, not $movies"
   probe h264 "$file"
@@ -149,6 +154,55 @@ print(json.dumps({"samples":len(a),"peak":round(max(map(abs,a),default=0),3),"hz
   holds "$evidence/sound.json" 'r["samples"]>=60000 and r["hz660"]>0.1 and r["hz660"]>10*r["hz440"]' \
     && ok "the sound is the walk-in music's 660 Hz tone: $(cat "$evidence/sound.json")" || fail "the recorded sound: $(cat "$evidence/sound.json")"
 fi
+
+# VideoToolbox won't encode: the engine falls back to software H.264 (libopenh264) and HEVC
+# (libkvazaar). Planted by LIVEPRESENTER_NO_VIDEOTOOLBOX so the loop doesn't need a broken encoder.
+stop_pid "$engine_pid"
+export LIVEPRESENTER_NO_VIDEOTOOLBOX=1
+start_engine engine-sw-h264
+setup_to /dev/null "$cli" live cue '{"kind":"media","media":"logo"}'
+setup_to /dev/null "$cli" audio play walk
+if record_api POST '{"format":"h264"}' > "$evidence/start-sw-h264.json" 2>> "$log" \
+  && wait_for --within 60 "2 s of software H.264" "status going-sw-h264 && holds '$evidence/status-going-sw-h264.json' 'r[\"recording\"][\"seconds\"]>=2'" "cat '$evidence/status-going-sw-h264.json'"; then
+  holds "$evidence/status-going-sw-h264.json" 'r["recording"]["format"]=="h264" and r["recording"]["encoder"]=="libopenh264"' \
+    && ok "with VideoToolbox skipped the status names libopenh264" \
+    || fail "software H.264 status: $(cat "$evidence/status-going-sw-h264.json")"
+  record_api DELETE > "$evidence/stop-sw-h264.json" 2>> "$log" || fail "stopping software H.264: $(cat "$evidence/stop-sw-h264.json")"
+  file="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["last_file"] or "")' "$evidence/stop-sw-h264.json")"
+  if [ -s "$file" ]; then
+    probe sw-h264 "$file"
+    holds "$evidence/probe-sw-h264.json" '[(s["codec_type"],s["codec_name"]) for s in r["streams"]]==[("video","h264"),("audio","aac")] and int(r["streams"][0]["nb_read_frames"])>=45' \
+      && ok "ffprobe reads software H.264 as h264 with AAC, $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["streams"][0]["nb_read_frames"])' "$evidence/probe-sw-h264.json") frames" \
+      || fail "the software H.264 movie: $(cat "$evidence/probe-sw-h264.json")"
+  else
+    fail "no software H.264 movie after stop: $(cat "$evidence/stop-sw-h264.json")"
+  fi
+else
+  fail "couldn't start software H.264: $(cat "$evidence/start-sw-h264.json")"
+fi
+if record_api POST '{"format":"hevc"}' > "$evidence/start-sw-hevc.json" 2>> "$log" \
+  && wait_for --within 60 "2 s of software HEVC" "status going-sw-hevc && holds '$evidence/status-going-sw-hevc.json' 'r[\"recording\"][\"seconds\"]>=2'" "cat '$evidence/status-going-sw-hevc.json'"; then
+  holds "$evidence/status-going-sw-hevc.json" 'r["recording"]["format"]=="hevc" and r["recording"]["encoder"]=="libkvazaar"' \
+    && ok "with VideoToolbox skipped the status names libkvazaar for HEVC" \
+    || fail "software HEVC status: $(cat "$evidence/status-going-sw-hevc.json")"
+  record_api DELETE > "$evidence/stop-sw-hevc.json" 2>> "$log" || fail "stopping software HEVC: $(cat "$evidence/stop-sw-hevc.json")"
+  file="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["last_file"] or "")' "$evidence/stop-sw-hevc.json")"
+  if [ -s "$file" ]; then
+    probe sw-hevc "$file"
+    holds "$evidence/probe-sw-hevc.json" '[(s["codec_type"],s["codec_name"]) for s in r["streams"]]==[("video","hevc"),("audio","aac")] and int(r["streams"][0]["nb_read_frames"])>=45' \
+      && ok "ffprobe reads software HEVC as hevc with AAC, $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["streams"][0]["nb_read_frames"])' "$evidence/probe-sw-hevc.json") frames" \
+      || fail "the software HEVC movie: $(cat "$evidence/probe-sw-hevc.json")"
+  else
+    fail "no software HEVC movie after stop: $(cat "$evidence/stop-sw-hevc.json")"
+  fi
+else
+  fail "couldn't start software HEVC: $(cat "$evidence/start-sw-hevc.json")"
+fi
+unset LIVEPRESENTER_NO_VIDEOTOOLBOX
+stop_pid "$engine_pid"
+start_engine engine-after-sw
+setup_to /dev/null "$cli" live cue '{"kind":"media","media":"logo"}'
+setup_to /dev/null "$cli" audio play walk
 
 # A stalled encoder: FFmpeg paused for 12 seconds reads nothing, as on a Mac too busy to run it, and then goes on.
 # Sound sent ahead of the picture it was short of left it waiting on a picture that never came, and the recording
@@ -181,6 +235,13 @@ record_api POST '{}' > /dev/null 2>> "$log" && {
 
 for format in hevc prores; do
   record "$format" 2 || continue
+  case "$format" in
+    hevc) want_encoder='("hevc_videotoolbox","libkvazaar")' ;;
+    prores) want_encoder='("prores_videotoolbox",)' ;;
+  esac
+  holds "$evidence/status-going-$format.json" "r[\"recording\"][\"format\"]==\"$format\" and r[\"recording\"][\"encoder\"] in $want_encoder" \
+    && ok "a $format recording names $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["recording"]["encoder"])' "$evidence/status-going-$format.json")" \
+    || fail "the $format status encoder: $(cat "$evidence/status-going-$format.json")"
   probe "$format" "$file"
   want="$format"
   holds "$evidence/probe-$format.json" '[(s["codec_type"],s["codec_name"]) for s in r["streams"]]==[("video",sys.argv[3]),("audio","aac")] and int(r["streams"][0]["nb_read_frames"])>=45' "$want" \
@@ -195,14 +256,14 @@ if record_api POST '{"format":"h264"}' > "$evidence/start-crash.json" 2>> "$log"
   ended="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["recording"]["file"])' "$evidence/status-before-crash.json")"
   crashed="$engine_pid"
   stop_pid -KILL "$engine_pid"
-  left="$(ls -d "$tmp/livepresenter-record-$crashed-"* 2> /dev/null)"
-  [ -n "$left" ] && ok "the killed engine's sound folder is named for it: ${left##*/}" || fail "no sound folder named for the killed engine $crashed in $tmp"
-  setup touch "$tmp/livepresenter-upload-$crashed-loop" "$tmp/livepresenter-upload-$$-loop"
-  setup mkdir -p "$tmp/livepresenter-update-$crashed-loop/LivePresenter.app"
+  left="$(ls -d "$sockets/livepresenter-record-$crashed-"* 2> /dev/null)"
+  [ -n "$left" ] && ok "the killed engine's sound folder is named for it: ${left##*/}" || fail "no sound folder named for the killed engine $crashed in $sockets"
+  setup touch "$sockets/livepresenter-upload-$crashed-loop" "$sockets/livepresenter-upload-$$-loop"
+  setup mkdir -p "$sockets/livepresenter-update-$crashed-loop/LivePresenter.app"
   start_engine engine-after-crash
-  [ -z "$(ls -d "$tmp/livepresenter-"*"-$crashed-"* 2> /dev/null)" ] && [ -e "$tmp/livepresenter-upload-$$-loop" ] \
+  [ -z "$(ls -d "$sockets/livepresenter-"*"-$crashed-"* 2> /dev/null)" ] && [ -e "$sockets/livepresenter-upload-$$-loop" ] \
     && ok "starting again removes the temporary files the killed engine and app left, and keeps a running one's" \
-    || fail "temporary files after the restart: $(ls -d "$tmp/livepresenter-"*"-$crashed-"* "$tmp/livepresenter-upload-$$-loop" 2>&1 | tr '\n' ' ')"
+    || fail "temporary files after the restart: $(ls -d "$sockets/livepresenter-"*"-$crashed-"* "$sockets/livepresenter-upload-$$-loop" 2>&1 | tr '\n' ' ')"
   wait_for --within 30 "the recording going on after the crash" "status after-crash && holds '$evidence/status-after-crash.json' 'r[\"recording\"] is not None'" "cat '$evidence/status-after-crash.json'"
   holds "$evidence/status-after-crash.json" 'r["recording"] is not None and r["recording"]["format"]=="h264" and r["recording"]["feed"]=="audience" and r["recording"]["file"]!=sys.argv[3] and r["last_file"]==sys.argv[3]' "$ended" \
     && ok "after a crash mid-recording the engine records on in $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["recording"]["file"])' "$evidence/status-after-crash.json") and names $ended as the last file" \

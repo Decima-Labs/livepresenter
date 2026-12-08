@@ -1,9 +1,10 @@
 #!/bin/bash
 # Proves: In the operator app, run headless, Setup › Record shows where recordings go, in the Movies folder, and the
 # disk space left there. Record starts an HEVC recording of the audience screen: the button turns to Stop, the time
-# counts up there and in a REC pill by On Air that stays when the operator goes back to the show, and the feed and
-# quality can't change while it records. Stop finishes the movie, names it as the last recording and hides the pill,
-# and the movie holds HEVC video and AAC sound. A recording started from the CLI shows in the app too.
+# counts up there and in a REC pill by On Air that stays when the operator goes back to the show, the size line names
+# the FFmpeg encoder and frames held, and the feed and quality can't change while it records. Stop finishes the movie,
+# names it as the last recording and hides the pill, and the movie holds HEVC video and AAC sound. A recording started
+# from the CLI shows in the app too.
 # Paths: ^crates/engine/
 # Paths: ^crates/api/
 # Paths: ^crates/cli/
@@ -25,11 +26,13 @@ ask opened 'await d.until(s=>s.link==="up"&&s.setupBtn);d.$(".modes [data-mode=s
 [ "$(ui opened folder)" = "$movies" ] && [[ "$(ui opened disk)" =~ ^[0-9.]+\ (MB|GB|TB)\ free$ ]] && [ "$(ui opened btn)" = Record ] && [ "$(ui opened pill)" = "" ] \
   && ok "Setup › Record shows the Movies folder and $(ui opened disk), with Record ready" || fail "the Record pane: $(cat "$evidence/opened.json")"
 
-ask going 'd.$("#recFormat").value="hevc";d.$("#recBtn").click();await d.until(s=>s.btn==="Stop"&&s.time>="0:00:02")'
+ask going 'd.$("#recFormat").value="hevc";d.$("#recBtn").click();await d.until(s=>s.btn==="Stop"&&s.time>="0:00:02"&&/hevc_videotoolbox|libkvazaar/.test(s.size)&&/\d+ held/.test(s.size))'
 "$cli" record status > "$evidence/status-going.json" 2>> "$log"
-holds "$evidence/status-going.json" 'r["recording"]["format"]=="hevc" and r["recording"]["feed"]=="audience"' \
+holds "$evidence/status-going.json" 'r["recording"]["format"]=="hevc" and r["recording"]["feed"]=="audience" and r["recording"]["encoder"] in ("hevc_videotoolbox","libkvazaar") and "frames_held" in r["recording"]' \
   && [ "$(ui going pressed)" = true ] && [[ "$(ui going pill)" == "REC 0:00:0"* ]] && [ "$(ui going locked)" = True ] \
-  && ok "Record starts an HEVC recording: the button says Stop, the time reads $(ui going time) and the pill $(ui going pill), with feed and quality locked" \
+  && [[ "$(ui going size)" == *"$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["recording"]["encoder"])' "$evidence/status-going.json")"* ]] \
+  && [[ "$(ui going size)" == *" held"* ]] \
+  && ok "Record starts an HEVC recording: the button says Stop, the time reads $(ui going time), the size $(ui going size), the pill $(ui going pill), with feed and quality locked" \
   || fail "while recording: $(cat "$evidence/going.json") $(cat "$evidence/status-going.json")"
 
 ask show 'd.$(".modes [data-mode=run]").click();await d.until(s=>s.run&&s.pill>="REC 0:00:03")'

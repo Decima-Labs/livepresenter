@@ -6636,6 +6636,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "encoder": {
+            "description": "FFmpeg's video encoder for this recording, such as `h264_videotoolbox`, `libopenh264`,\n`hevc_videotoolbox` or `libkvazaar`.",
+            "type": "string"
+          },
           "feed": {
             "$ref": "#/components/schemas/RecordFeed"
           },
@@ -6662,6 +6666,7 @@
         "required": [
           "feed",
           "format",
+          "encoder",
           "file",
           "seconds",
           "bytes",

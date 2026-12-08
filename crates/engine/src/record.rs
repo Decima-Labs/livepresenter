@@ -16,7 +16,7 @@ use std::time::{Duration, Instant};
 
 use livepresenter_api::record::{RecordFeed, RecordFormat, RecordStart, RecordStatus, Recording};
 
-use crate::ffmpeg::{Encode, SOUND_RATE, Tools};
+use crate::ffmpeg::{Encode, SOUND_RATE, Tools, record_encoder};
 
 const RATE: u64 = 30;
 /// The sound sent lags the picture by this much, so the mix's next batch has usually arrived
@@ -80,6 +80,8 @@ struct State {
 struct Job {
     feed: RecordFeed,
     format: RecordFormat,
+    /// FFmpeg's `-c:v` name for this recording.
+    encoder: String,
     /// The movie file; none for a stream.
     file: Option<PathBuf>,
     size: (u32, u32),
@@ -126,6 +128,7 @@ impl Recorder {
                 Some(Recording {
                     feed: job.feed,
                     format: job.format,
+                    encoder: job.encoder.clone(),
                     file: file.display().to_string(),
                     seconds: job.started.elapsed().as_secs(),
                     bytes: std::fs::metadata(file).map_or(0, |meta| meta.len()),
@@ -197,15 +200,21 @@ impl Recorder {
         }
         let format = start.format.unwrap_or_default();
         let feed = start.feed.unwrap_or_default();
+        let encoder = record_encoder(format, tools.h264_encoder(), tools.hevc_encoder());
         let folder = &self.inner.folder;
         std::fs::create_dir_all(folder).map_err(|error| {
             Refusal::Failed(format!("{} couldn't be made: {error}", folder.display()))
         })?;
         let file = new_file(folder);
-        self.begin(feed, format, Some(file.clone()), size, |sound, log| {
-            tools.recorder(size, sound, Encode::File(format, &file), log)
-        })?;
-        tracing::info!(file = %file.display(), ?feed, ?format, "recording");
+        self.begin(
+            feed,
+            format,
+            encoder.clone(),
+            Some(file.clone()),
+            size,
+            |sound, log| tools.recorder(size, sound, Encode::File(format, &file), log),
+        )?;
+        tracing::info!(file = %file.display(), ?feed, ?format, encoder = %encoder, "recording");
         // Kept under the lock, and only while this recording still goes, so one whose FFmpeg ended
         // at once, and was forgotten, isn't kept after it.
         let state = self.inner.lock();
@@ -269,7 +278,7 @@ impl Recorder {
     }
 
     /// Starts sending `feed` at `size` with the mix's sound to the FFmpeg `spawn` starts, given
-    /// the sound's socket and FFmpeg's log.
+    /// the sound's socket and FFmpeg's log. `encoder` is the `-c:v` name status reports.
     ///
     /// # Errors
     /// One is already going, or FFmpeg or its socket couldn't be started.
@@ -277,6 +286,7 @@ impl Recorder {
         &self,
         feed: RecordFeed,
         format: RecordFormat,
+        encoder: String,
         file: Option<PathBuf>,
         size: (u32, u32),
         spawn: impl FnOnce(&Path, std::fs::File) -> anyhow::Result<Child>,
@@ -300,6 +310,7 @@ impl Recorder {
         state.job = Some(Job {
             feed,
             format,
+            encoder,
             file,
             size,
             started: Instant::now(),
