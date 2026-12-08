@@ -5,9 +5,11 @@
 # arrangement becomes one of the song's, bringing the groups only it sings, that slides and text boxes keep their breaks
 # and RTF quotes and Unicode escapes are read, and that unused groups are left out and named on stderr with
 # the arrangements whose name is used already or that name a missing group, and the stray and wordless slides.
+# ProPresenter's own habits import: the zero-width spaces it puts in slides are dropped, a group whose slides run past
+# one section comes in as Verse 1 and Verse 1 (2) sung in turn wherever it was, and CCLI credits a line per name join.
 # A file with no arrangement keeps its groups' order and one with no groups imports each slide as a part. It refuses
-# truncated files, lengths past the end, wrong or deprecated wire types, long varints, RTF nested 100 deep, bidi and
-# zero-width characters, a name that isn't UTF-8, ProPresenter 6 XML, an arrangement naming a missing group, 1001
+# truncated files, lengths past the end, wrong or deprecated wire types, long varints, RTF nested 100 deep, bidi
+# characters, a zero-width space in a title, a name that isn't UTF-8, ProPresenter 6 XML, an arrangement naming a missing group, 1001
 # slides, empty slides, no title, twin slide ids, broken hex escapes, a CCLI number out of range, an over-long
 # section, noise and files over 4 MiB, folders and FIFOs, each without quoting the file, and over HTTP a body over 4
 # MiB, a bad id and an unknown query field. From its security pass: a small file naming one big slide 1000 times is
@@ -166,6 +168,11 @@ put("lamplit.pro", lamplit)
 put("plain.pro", ld(3, "Plain Order") + group("G-1", "Verse 1", "C-1") + group("G-2", "Chorus", "C-2")
     + cue("C-1", "First made-up line") + cue("C-2", "A made-up refrain"))
 put("loose.pro", ld(3, "Loose Slides") + cue("C-1", "One loose line") + cue("C-2", "Another loose line"))
+verse = [cue(f"C-{n}", f"Slide {n} " + "lantern light on the harbour wall " * 12) for n in range(1, 7)]
+put("habits.pro", ld(3, "Long Harbour") + uuid(10, "A-1") + arrangement("A-1", "Sunday", "G-1", "G-2", "G-1")
+    + group("G-1", "Verse 1", *[f"C-{n}" for n in range(1, 7)]) + group("G-2", "Chorus", "C-7")
+    + b"".join(verse) + cue("C-7", "Shine\\u8203? on, shine\\uc0\\u8203  on")
+    + ccli("Ada Example\nBo Sample", "Long Harbour", "Loop Test Music\r\nTide Songs\n", 2026))
 
 put("truncated.pro", lamplit[: len(lamplit) // 2])
 put("overlong.pro", ld(3, "MARKER") + varint(13 << 3 | 2) + varint(1 << 40) + b"MARKER")
@@ -355,6 +362,26 @@ took=$(( ($(python3 -I -c 'import time; print(time.monotonic_ns())') - start_ns)
 [ "$code" = 422 ] && [ "$took" -lt 600 ] && ok "200 groups naming 200,000 missing slides are refused in ${took} ms" || fail "the slide-scan file: $code in ${took} ms"
 expect import-hidden 0 '"title":"Hidden Text"' "slides with hidden RTF text import" song import-pro "$files/hidden.pro"
 python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); t=s["sections"][0]["text"]; sys.exit(0 if "MARKER" not in t and "4d41" not in t and t.count("Shown") == 8 and t.endswith("Shown words") else 1)' "$evidence/import-hidden.out" && ok "hidden text, headers, footnotes, revision tables, binary, objects, index entries and \\v text stay out of the words" || fail "hidden RTF text reached the words: $(head -c 400 "$evidence/import-hidden.out")"
+expect import-habits 0 '"title":"Long Harbour"' "a .pro with ProPresenter's own zero-width spaces, a group too long for one section and CCLI credits a line per name imports" song import-pro "$files/habits.pro"
+python3 -I - "$evidence/import-habits.out" > "$evidence/habits-check.txt" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+text = {x["id"]: x["text"] for x in s["sections"]}
+order = ["verse-1", "verse-1-2", "chorus", "verse-1", "verse-1-2"]
+checks = {
+    "credits": (s.get("author"), s.get("copyright")) == ("Ada Example, Bo Sample", "2026 Loop Test Music, Tide Songs"),
+    "sections": [x["id"] for x in s["sections"]] == ["verse-1", "verse-1-2", "chorus"],
+    "split": [text["verse-1"].count("Slide "), text.get("verse-1-2", "").count("Slide ")] == [4, 2]
+             and text["verse-1"].startswith("Slide 1 ") and text["verse-1-2"].startswith("Slide 5 "),
+    "arrangement": s.get("arrangement") == order and s.get("arrangements") == [{"name": "Sunday", "order": order}],
+    "zero-width": text.get("chorus") == "Shine on, shine on" and "​" not in json.dumps(s, ensure_ascii=False),
+}
+bad = [k for k, v in checks.items() if not v]
+print("ok" if not bad else "wrong: " + " ".join(bad) + " " + json.dumps(s))
+PY
+[ "$(head -c 2 "$evidence/habits-check.txt")" = ok ] \
+  && ok "its zero-width spaces are dropped, the long verse comes in as Verse 1 and Verse 1 (2) sung in turn wherever the verse was, and the credits join on one line" \
+  || fail "the ProPresenter habits import: $(cat "$evidence/habits-check.txt")"
 expect refuse-format-chars 1 "control or invisible character" "slides holding any of 33 more invisible format characters or U+FFFC are refused" song import-pro "$files/format-chars.pro"
 marker_free refuse-format-chars "refusing invisible format characters"
 python3 -I - "$files" "$cli" > "$evidence/format-each.txt" 2>&1 <<'PY'

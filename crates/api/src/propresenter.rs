@@ -130,11 +130,11 @@ pub fn read_with(bytes: &[u8], about: &ProImport) -> Result<ProRead, ProError> {
     if bytes.len() > PRO_FILE_MAX_BYTES {
         return Err(ProError::TooBig);
     }
-    let file = if bytes.trim_ascii_start().starts_with(b"<") {
+    let file = Presentation::tidy(if bytes.trim_ascii_start().starts_with(b"<") {
         pro6::presentation(bytes)?
     } else {
         Presentation::read(bytes)?
-    };
+    })?;
     let chosen = file
         .selected
         .as_ref()
@@ -197,11 +197,11 @@ pub fn read_with(bytes: &[u8], about: &ProImport) -> Result<ProRead, ProError> {
             .number
             .filter(|&number| number != 0)
             .map(|number| number.to_string()),
-        author: file.ccli.author.clone(),
+        author: file.ccli.author.as_deref().map(one_line),
         copyright: Some(format!(
             "{} {}",
             year.unwrap_or_default(),
-            file.ccli.publisher.clone().unwrap_or_default()
+            one_line(file.ccli.publisher.as_deref().unwrap_or_default())
         )),
         sections,
         chorded: false,
@@ -702,6 +702,15 @@ fn notes(file: &Presentation, placed: &HashSet<&str>) -> (Option<SlideText>, boo
     (kept, false)
 }
 
+/// A CCLI credit `ProPresenter` keeps a line per name in, on one line: "A Music, B Music".
+fn one_line(text: &str) -> String {
+    text.split(['\n', '\r'])
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect::<Vec<_>>()
+        .join(", ")
+}
+
 /// A group's slides, a blank line between each, refused as soon as it passes what one section
 /// may hold so a file naming one slide many times can't grow it without bound.
 fn group_words(group: &Group, cues: &HashMap<&str, &str>) -> Result<String, ProError> {
@@ -770,6 +779,75 @@ struct Ccli {
 }
 
 impl Presentation {
+    /// Drops the zero-width spaces `ProPresenter` puts in its own words, then splits each group
+    /// whose slides run past what one section holds into parts that fit, named "Chorus",
+    /// "Chorus (2)" and on, each arrangement singing the parts in turn where it sang the group.
+    /// More parts than a file may hold groups is refused; a slide past the limit alone fills a
+    /// part of its own, which `group_words` refuses.
+    fn tidy(mut self) -> Result<Self, ProError> {
+        let drop = |text: &mut String| text.retain(|c| c != '\u{200B}');
+        self.cues.iter_mut().for_each(|(_, words)| drop(words));
+        self.slide_notes.iter_mut().for_each(|(_, note)| drop(note));
+        drop(&mut self.notes);
+        let length: HashMap<&str, usize> = self
+            .cues
+            .iter()
+            .map(|(id, words)| (id.as_str(), words.chars().count()))
+            .collect();
+        let mut groups = Vec::with_capacity(self.groups.len());
+        let mut parts_of: HashMap<String, Vec<String>> = HashMap::new();
+        for group in std::mem::take(&mut self.groups) {
+            let mut parts: Vec<Vec<String>> = Vec::new();
+            let mut part: Vec<String> = Vec::new();
+            let mut held = 0_usize;
+            for cue in group.cues {
+                let count = length.get(cue.as_str()).copied().unwrap_or_default();
+                if count > 0 && held > 0 && held + 2 + count > SLIDE_TEXT_MAX_CHARS {
+                    parts.push(std::mem::take(&mut part));
+                    held = 0;
+                }
+                if count > 0 {
+                    held += if held > 0 { 2 + count } else { count };
+                }
+                part.push(cue);
+            }
+            parts.push(part);
+            let ids: Vec<String> = (1..=parts.len())
+                .map(|n| match n {
+                    1 => group.id.clone(),
+                    n => format!("{}#{n}", group.id),
+                })
+                .collect();
+            for (n, (id, cues)) in ids.iter().zip(parts).enumerate() {
+                if groups.len() >= GROUPS_MAX {
+                    return Err(ProError::Song(ImportError::Words));
+                }
+                groups.push(Group {
+                    id: id.clone(),
+                    name: match n {
+                        0 => group.name.clone(),
+                        n => format!("{} ({})", group.name.trim(), n + 1),
+                    },
+                    cues,
+                    color: group.color,
+                });
+            }
+            if ids.len() > 1 {
+                parts_of.insert(group.id, ids);
+            }
+        }
+        self.groups = groups;
+        if !parts_of.is_empty() {
+            for arrangement in &mut self.arrangements {
+                arrangement.groups = std::mem::take(&mut arrangement.groups)
+                    .into_iter()
+                    .flat_map(|id| parts_of.get(&id).cloned().unwrap_or_else(|| vec![id]))
+                    .collect();
+            }
+        }
+        Ok(self)
+    }
+
     fn read(bytes: &[u8]) -> Result<Self, ProError> {
         let mut file = Self {
             designed: true,
