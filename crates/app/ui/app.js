@@ -69,6 +69,7 @@ const app = {
   renaming: null,
   toastUndo: null,
   plUndo: null,
+  plSwapOpen: false,
   toastDone: null,
   // Media items deleted while their Undo is still on offer, kept off the shelf until the engine deletes them.
   leaving: new Set(),
@@ -2073,7 +2074,10 @@ async function loadSlides(cue) {
 // A sound cued from a playlist plays at once, as a playlist's audio cue does in ProPresenter.
 function pickCue(cue, from = null, at = null, plays = false) {
   app.pick = { kind: "cue", cue, from, at };
-  if (from) app.held = from;
+  if (from) {
+    app.held = from;
+    playlistOpened(from.playlist);
+  }
   if (pickedSound() && plays && app.link === "up") playSound(cue.media);
   else if (pickedSound()) soundCommand("audio_status");
   warnPlaylist(from?.playlist ?? null);
@@ -2900,11 +2904,36 @@ function newPlaylistFolder() {
   return folders.size === 1 ? [...folders][0] : "";
 }
 
+// The playlists the operator opened an item from lately, latest first, for Add to playlist to lead with.
+const RECENT_PLAYLISTS = 5;
+function recentPlaylists() {
+  try {
+    const ids = JSON.parse(localStorage.getItem("plOpened") ?? "[]");
+    return Array.isArray(ids) ? ids.filter((id) => typeof id === "string") : [];
+  } catch {
+    return [];
+  }
+}
+
+function playlistOpened(id) {
+  localStorage.setItem("plOpened", JSON.stringify([id, ...recentPlaylists().filter((each) => each !== id)].slice(0, 20)));
+}
+
+// Add to playlist leads with the playlists opened lately, then the rest, narrowed by the words typed.
+function playlistChoices() {
+  const lists = shelfList("playlists");
+  const recent = recentPlaylists().map((id) => lists.find((playlist) => playlist.id === id)).filter(Boolean).slice(0, RECENT_PLAYLISTS);
+  const words = $("#plFind").value.trim().toLowerCase();
+  return [...recent, ...lists.filter((playlist) => !recent.includes(playlist))].filter((playlist) => playlist.name.toLowerCase().includes(words));
+}
+
 // Add to playlist offers every playlist and a new one; New playlist only makes one.
 function openPlaylistSheet(cue) {
   if (locked()) return;
   if (app.link !== "up") return;
   app.plFor = cue;
+  app.plSwapOpen = false;
+  $("#plFind").value = "";
   $("#plH").textContent = cue ? `Add ${cueLabel(cue)} to a playlist` : "New playlist";
   $("#plNameLab").textContent = cue ? "Or make a new playlist with it" : "Name";
   $("#plName").value = cue ? "" : nextSundayName();
@@ -2913,22 +2942,27 @@ function openPlaylistSheet(cue) {
   sheetError($("#plErr"), null);
   $("#sheetPlaylist").showModal();
   renderPlaylistSheet();
-  if (!cue) $("#plName").select();
+  if (cue) $("#plFind").focus();
+  else $("#plName").select();
 }
 
 function renderPlaylistSheet() {
   if (!$("#sheetPlaylist").open) return;
   const cue = app.plFor;
   renderPlaylistBackground(cue);
-  const lists = cue ? shelfList("playlists") : [];
+  const lists = cue ? playlistChoices() : [];
   const up = app.link === "up";
+  const swappable = (playlist) => heldAt(playlist) >= 0 && playlist.items[heldAt(playlist)].kind !== "header";
+  $("#plFind").hidden = !cue || !shelfList("playlists").length;
   $("#plList").hidden = !lists.length;
+  $("#plSwapRow").hidden = !lists.some(swappable);
+  $("#plSwapShow").setAttribute("aria-expanded", String(app.plSwapOpen));
   $("#plList").replaceChildren(...lists.map((playlist) => {
     const has = playlist.items.some((item) => cueKey(item) === cueKey(cue));
     const add = el("button", { className: "btn sm", type: "button", disabled: !up }, has ? "Add again" : "Add");
     add.addEventListener("click", () => addToPlaylist(playlist, false));
     const held = heldAt(playlist);
-    const swap = held < 0 || playlist.items[held].kind === "header" ? [] : [el("button", { className: "btn sm", type: "button", disabled: !up, "data-replace": "" }, `Replace ${cueLabel(playlist.items[held])}`)];
+    const swap = app.plSwapOpen && swappable(playlist) ? [el("button", { className: "btn sm", type: "button", disabled: !up, "data-replace": "" }, `Replace ${cueLabel(playlist.items[held])}`)] : [];
     swap[0]?.addEventListener("click", () => addToPlaylist(playlist, true));
     const n = playlist.items.length;
     const line = el("div", {},
@@ -2980,6 +3014,9 @@ async function addToPlaylist(playlist, replace) {
   const held = heldAt(playlist);
   const old = held < 0 ? null : cueLabel(playlist.items[held]);
   const at = held < 0 ? null : replace ? held : held + 1;
+  const cue = app.plFor;
+  const landed = at ?? playlist.items.length;
+  const before = playlist.items[landed - 1];
   let stored;
   try {
     stored = await invoke("playlist_add", { id: playlist.id, cue: app.plFor, at });
@@ -2992,7 +3029,32 @@ async function addToPlaylist(playlist, replace) {
   if (at !== null) app.held = { playlist: playlist.id, at };
   $("#sheetPlaylist").close();
   storePlaylist(stored);
-  toast(replace ? `Put ${cueLabel(app.plFor)} in place of ${old} in ${stored.name}` : `Added to ${stored.name}`);
+  if (replace) {
+    toast(`Put ${cueLabel(cue)} in place of ${old} in ${stored.name}`);
+    return;
+  }
+  const back = () => {
+    app.plUndo = null;
+    if (cueKey(named("playlists", playlist.id)?.items[landed]) === cueKey(cue)) takeOut(playlist.id, landed);
+  };
+  app.plUndo = back;
+  toast(`Added ${cueLabel(cue)}${before ? ` after ${cueLabel(before)}` : ""} in ${stored.name}. ⌘Z removes it.`, back);
+}
+
+// Undo of an add takes the item out again, leaving the open and live places where they were.
+async function takeOut(playlist, at) {
+  let stored;
+  try {
+    stored = await invoke("playlist_remove", { id: playlist, at });
+  } catch (fault) {
+    showError(faultText(fault));
+    return;
+  }
+  const shifted = (place) => (place?.playlist === playlist && place.at > at ? { ...place, at: place.at - 1 } : place?.playlist === playlist && place.at === at ? null : place);
+  app.pick = { ...app.pick, from: shifted(app.pick.from) };
+  keepLiveFrom(shifted(app.liveFrom));
+  app.held = shifted(app.held);
+  storePlaylist(stored);
 }
 
 async function createPlaylist() {
@@ -9193,7 +9255,7 @@ const KEYS = [
   { group: "Song groups", caps: ["1–9"], label: "That verse", match: (event) => /^[1-9]$/.test(event.key) && groupSlide(event.key) >= 0, run: showGroup },
   { group: "Playlist", keys: ["Alt+ArrowUp"], label: "Move the open playlist item up", run: () => stepItem(-1), when: () => app.mode === "run" && !!app.pick.from },
   { group: "Playlist", keys: ["Alt+ArrowDown"], label: "Move the open playlist item down", run: () => stepItem(1), when: () => app.mode === "run" && !!app.pick.from },
-  { group: "Playlist", keys: ["Mod+z"], label: "Put back the last playlist move", run: undoMove, when: () => app.mode === "run" && !!app.plUndo },
+  { group: "Playlist", keys: ["Mod+z"], label: "Undo the last playlist add or move", run: undoMove, when: () => app.mode === "run" && !!app.plUndo },
   // ProPresenter's up and down arrows move through the playlist.
   { group: "Library", keys: ["ArrowDown"], label: "Pick the next item in the list", run: () => stepRow(1), when: () => app.mode === "run" },
   { group: "Library", keys: ["ArrowUp"], label: "Pick the item before", run: () => stepRow(-1), when: () => app.mode === "run" },
@@ -9511,6 +9573,17 @@ $("#cueSlides").addEventListener("dblclick", (event) => {
   if (card && card.dataset.at === undefined && slideEditable(app.pick.cue)) openEditor(Number(card.dataset.index));
 });
 $("#plName").addEventListener("input", renderPlaylistSheet);
+$("#plFind").addEventListener("input", renderPlaylistSheet);
+$("#plFind").addEventListener("keydown", (event) => {
+  const first = playlistChoices()[0];
+  if (event.key !== "Enter" || !first || app.link !== "up") return;
+  event.preventDefault();
+  addToPlaylist(first, false);
+});
+$("#plSwapShow").addEventListener("click", () => {
+  app.plSwapOpen = !app.plSwapOpen;
+  renderPlaylistSheet();
+});
 $("#plName").addEventListener("keydown", (event) => { if (event.key === "Enter") { event.preventDefault(); createPlaylist(); } });
 $("#plCreate").addEventListener("click", createPlaylist);
 $("#plDone").addEventListener("click", () => (app.plFor ? $("#sheetPlaylist").close() : createPlaylist()));

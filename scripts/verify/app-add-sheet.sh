@@ -1,0 +1,51 @@
+#!/bin/bash
+# Proves: Launches the engine on a scratch home with four playlists and the operator app headless against it, through
+# `app_drive.sh`. It checks that Add to playlist opens with its search field focused and the playlists opened lately
+# first, latest first, then the rest; that Replace stays behind "Replace an item instead" until that is pressed; that
+# typing narrows the list and Return adds to the first match, straight after the item open in it, saying "Added Candle
+# Hymn after Gather Us In in Sunday 9 AM. ⌘Z removes it."; and that Command-Z takes it out of the playlist again.
+# Paths: ^crates/app/
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+loop=app-add-sheet
+usage="usage: scripts/verify/app-add-sheet.sh [--bin <dir>]: starts the engine with four playlists and the operator app headless against it, then checks Add to playlist leads with recent playlists and a focused search, hides Replace behind a disclosure, adds the first match on Return after the open item with an undoable toast, and Command-Z takes it out"
+snap='return {tag,link:$("#link").dataset.state||"",open:!!$("#sheetPlaylist").open,focus:document.activeElement?.id||"",rows:$$("#plList > div").map(r=>r.dataset.playlist),swapRow:!$("#plSwapRow").hidden,swap:$$("#plList [data-replace]").map(b=>b.textContent),toast:$("#toast").classList.contains("on")?$("#toastText").textContent:"",title:($("#cueTitle")||{textContent:""}).textContent,addTo:!$("#addToBtn").hidden,shelf:$$("#shelf .item .t").map(e=>e.textContent)}'
+source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
+
+start_engine
+for song in gather:"Gather Us In" harbour:"Harbour Song" candle:"Candle Hymn"; do
+  setup python3 -I -c 'import json,sys; json.dump({"id":sys.argv[1],"title":sys.argv[2],"sections":[{"id":"verse-1","text":"One line"}]},open(sys.argv[3],"w"))' "${song%%:*}" "${song#*:}" "$scratch/${song%%:*}.json"
+  setup_to /dev/null "$cli" song add "$scratch/${song%%:*}.json"
+done
+for list in advent:"Advent Carols":candle easter:"Easter":candle sunday-9-am:"Sunday 9 AM":"gather harbour" youth-night:"Youth Night":gather; do
+  IFS=: read -r id name songs <<< "$list"
+  setup_to /dev/null "$cli" playlist create "$id" "$name"
+  for song in $songs; do setup_to /dev/null "$cli" playlist add "$id" "{\"kind\":\"song\",\"song\":\"$song\"}"; done
+done
+start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
+
+items() { "$cli" playlist show "$1" 2>> "$log" | python3 -I -c 'import json,sys; print(" ".join(i.get("song") or "?" for i in json.load(sys.stdin)["items"]))'; }
+# open_item <playlist> <n>: opens the playlist's nth item from the Playlists shelf.
+open_item() { printf 'd.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.shelf.length>0);d.$$("#shelf .item[data-playlist=%s]")[%s].click();await d.until(s=>s.title!=="");' "$1" "$2"; }
+song='d.$("#shelves [data-shelf=songs]").click();await d.until(s=>s.shelf.includes("Candle Hymn"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Candle Hymn").click();await d.until(s=>s.title==="Candle Hymn"&&s.addTo);'
+
+ask sheet 'await d.until(s=>s.link==="up");'"$(open_item youth-night 0)$(open_item sunday-9-am 0)$song"'d.$("#addToBtn").click();await d.until(s=>s.open&&s.rows.length===4&&s.focus==="plFind")'
+[ "$(ui sheet rows)" = '["sunday-9-am", "youth-night", "advent", "easter"]' ] && [ "$(ui sheet focus)" = plFind ] \
+  && [ "$(ui sheet swapRow)" = True ] && [ "$(ui sheet swap)" = "[]" ] \
+  && ok "Add to playlist opens on its search with the playlists opened lately first, latest first, and Replace tucked away" \
+  || fail "the add sheet: $(cat "$evidence/sheet.json")"
+
+ask disclose 'd.$("#plSwapShow").click();await d.until(s=>s.swap.length===1)'
+[ "$(ui disclose swap)" = '["Replace Gather Us In"]' ] \
+  && ok "Replace an item instead shows Replace for the item open in Sunday 9 AM" || fail "the Replace disclosure: $(cat "$evidence/disclose.json")"
+
+ask added 'd.type("#plFind","sun");await d.until(s=>s.rows.length===1);d.$("#plFind").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));await d.until(s=>!s.open&&s.toast.startsWith("Added"))'
+[ "$(items sunday-9-am)" = "gather candle harbour" ] && [ "$(ui added toast)" = "Added Candle Hymn after Gather Us In in Sunday 9 AM. ⌘Z removes it." ] \
+  && ok "typing narrows the list to Sunday 9 AM and Return adds Candle Hymn straight after the open Gather Us In, saying how to undo it" \
+  || fail "adding from the search: engine $(items sunday-9-am), app $(cat "$evidence/added.json")"
+
+ask undone 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"z",metaKey:true,bubbles:true,cancelable:true}));await d.until(s=>!s.toast.startsWith("Added"))'
+wait_for "Command-Z to take Candle Hymn out" '[ "$(items sunday-9-am)" = "gather harbour" ]' \
+  && ok "Command-Z takes Candle Hymn out of Sunday 9 AM again" || fail "Command-Z: engine $(items sunday-9-am), app $(cat "$evidence/undone.json")"
+
+finish
