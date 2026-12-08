@@ -1,5 +1,5 @@
 #!/bin/bash
-# Proves: The Run screen has a media bin under the item, shown at first, that folds away, keeps a height the keyboard
+# Proves: The Run screen has a media bin under the item, shown at first with each picture's thumbnail, that folds away, keeps a height the keyboard
 # sets and shows sound on its Audio tab. Tiles dragged from it land where they are dropped. Two chosen with
 # Command-click go in on the line between two playlist items, and one fills a placeholder dropped onto it. A
 # picture dropped onto a song item goes behind its words in that playlist only. One dropped on a playlist's heading
@@ -48,6 +48,12 @@ drive='const tile=(n)=>d.$$("#binTiles .tile").find(b=>b.querySelector(".t").tex
 ask bin 'await d.until(s=>s.link==="up"&&s.tiles.length===2);d.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.rows.length===3)'
 [ "$(ui bin tiles)" = '["Dawn", "Ember"]' ] && [ "$(ui bin shut)" = False ] && [ "$(ui bin rows)" = '["Harbour Song", "Sermon", "Gather Us In"]' ] \
   && ok "the media bin shows its pictures under the item at first, beside the playlist" || fail "the bin at first: $(cat "$evidence/bin.json")"
+# The bin draws each picture's own thumbnail, though the Media shelf beside it was never opened to fetch them.
+ask thumbs 'const shown=()=>d.$$("#binTiles .tile .pic img").filter(i=>i.complete&&i.naturalWidth>0);await d.until(()=>shown().length===2);const c=document.createElement("canvas");c.width=c.height=1;const g=c.getContext("2d");const want=[[231,111,81],[178,58,72]];const off=shown().map((i,n)=>{g.drawImage(i,i.naturalWidth/2,i.naturalHeight/2,1,1,0,0,1,1);const p=g.getImageData(0,0,1,1).data;return Math.max(...want[n].map((v,k)=>Math.abs(v-p[k])))});d.report({tag:"thumbs-px",off:Math.max(...off)})'
+grep -m1 '"tag":"thumbs-px"' "$report" > "$evidence/thumbs-px.json"
+off=$(ui thumbs-px off)
+[ "${off:-x}" -le 12 ] 2>/dev/null \
+  && ok "the bin shows each picture's own thumbnail without the Media shelf open ($off off in colour)" || fail "the bin's thumbnails never drew: $(cat "$evidence/thumbs.json")"
 ask folded 'd.$("#binFold").click();await d.until(s=>s.shut&&!s.tilesShown)'
 ask unfolded 'd.$("#binFold").click();await d.until(s=>!s.shut&&s.tilesShown);const h=d.$("#binSize");for(let i=0;i<3;i++)h.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowUp",bubbles:true}));await d.hold(200)'
 [ "$(ui folded shut)" = True ] && [ "$(ui unfolded height)" -ge "$(( $(ui bin height) + 40 ))" ] \

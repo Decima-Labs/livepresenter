@@ -98,6 +98,7 @@ const app = {
   liveSlides: null,
   frameFor: "",
   frameLoading: false,
+  frameMoving: false,
   frame: null,
   stageFor: "",
   stage: null,
@@ -982,7 +983,7 @@ function mediaTile(item) {
   const pic = tile.querySelector(".pic");
   pic.show = () => mediaThumb(item.id).then((url) => url && pic.prepend(el("img", { src: url, alt: "", draggable: false })));
   if (mediaThumbs.has(item.id)) pic.show();
-  else thumbsInView().observe(pic);
+  else thumbsInView($("#shelf").parentElement).observe(pic);
   if (item.duration_ms != null && item.kind === "video") {
     pic.append(el("span", { className: "dur" }, clockText(Math.round(playedMs(item) / 1000))));
   }
@@ -1069,7 +1070,7 @@ function binCard(cue, meta, kind, item = null) {
   if (kind === "audio") return tile;
   pic.show = () => mediaThumb(item.id).then((url) => url && pic.prepend(el("img", { src: url, alt: "", draggable: false })));
   if (mediaThumbs.has(item.id)) pic.show();
-  else thumbsInView().observe(pic);
+  else thumbsInView($("#binTiles")).observe(pic);
   if (item.duration_ms != null && kind === "video") pic.append(el("span", { className: "dur" }, clockText(Math.round(playedMs(item) / 1000))));
   return tile;
 }
@@ -2258,8 +2259,12 @@ function renderLive() {
   $("#onair").className = `onair${shown || frozen ? "" : " off"}`;
   $("#program").className = `program${shown ? "" : " clear"}`;
   const frame = shown && app.frame?.key === liveKey() ? app.frame.url : null;
-  if (!unchanged("program", liveKey(), frame)) {
-    const picture = slide(shown?.text, shown ? themeById(shown.theme) : null, known ? "Nothing on screen\nClick a slide to put it up" : "Not connected\nThe engine isn't answering");
+  // Until the engine's picture of the new slide is decoded, the monitor keeps the one before, as the
+  // screens do. A picture's name is never drawn in its place: the screens never show it.
+  const held = shown && !frame && $("#program canvas.frame");
+  if (!held && !unchanged("program", liveKey(), frame)) {
+    const words = shown && (app.live.type === "text" || app.live.slide?.kind === "text") ? shown.text : "";
+    const picture = slide(words, shown ? themeById(shown.theme) : null, shown ? "" : known ? "Nothing on screen\nClick a slide to put it up" : "Not connected\nThe engine isn't answering");
     if (frame) picture.append(frameCanvas(frame));
     $("#program").replaceChildren(picture);
   }
@@ -5981,17 +5986,18 @@ function frameCanvas(id) {
 // The editor redraws on every click, so each picture is fetched once per run rather than per redraw.
 const mediaThumbs = new Map();
 // A shelf of hundreds of pictures asks only for those within a screen of view, so the ones on screen
-// don't wait behind the rest: with 500 they took half a second to appear.
-let thumbsSeen = null;
-function thumbsInView() {
-  thumbsSeen ??= new IntersectionObserver((seen) => {
+// don't wait behind the rest: with 500 they took half a second to appear. Each list is watched within
+// its own scroller, since one watching the shelf never sees a tile in the media bin.
+const thumbsSeen = new Map();
+function thumbsInView(root) {
+  if (!thumbsSeen.has(root)) thumbsSeen.set(root, new IntersectionObserver((seen, watcher) => {
     for (const { target, isIntersecting } of seen) {
       if (!isIntersecting) continue;
-      thumbsSeen.unobserve(target);
+      watcher.unobserve(target);
       target.show();
     }
-  }, { root: $("#shelf").parentElement, rootMargin: "100% 0px" });
-  return thumbsSeen;
+  }, { root, rootMargin: "100% 0px" }));
+  return thumbsSeen.get(root);
 }
 function mediaThumb(id) {
   if (!mediaThumbs.has(id)) mediaThumbs.set(id, pngUrl("media_thumbnail", { id }).catch(() => null));
@@ -6001,18 +6007,21 @@ function mediaThumb(id) {
 // A playing video moves on while its picture is drawn, so any picture of what is still live will do.
 async function loadFrame(key, shows, settled) {
   let url;
+  let moving = false;
   app.frameLoading = true;
   try {
     url = await pngFrame("frame", { settled });
   } catch (fault) {
-    // A picture a busy engine didn't answer for is asked for again on the next poll, and one of a
-    // screen still moving as soon as it may have settled.
+    // A picture a busy engine didn't answer for is asked for again on the next poll.
     if (app.frameFor === key) app.frameFor = "";
-    if (fault?.code === "still_moving") setTimeout(followLive, SETTLE_RETRY_MS);
-    return;
+    moving = fault?.code === "still_moving";
   } finally {
     app.frameLoading = false;
   }
+  // While the screen still dissolves to the new slide, the monitor shows each step of it as the
+  // screen draws it, then asks again whether it has settled, so it fades as the screens do.
+  app.frameMoving = moving;
+  if (url === undefined) return moving && followLive();
   // A picture that comes back after live moved on is dropped, and asked for again if live
   // returns before the next poll, rather than leaving the monitor blank.
   if (liveKey() !== shows) {
@@ -6023,7 +6032,9 @@ async function loadFrame(key, shows, settled) {
   app.frame = { key: shows, url };
   renderLive();
   dropFrame(old);
-  if (!settled) followLive();
+  if (settled) return;
+  if (app.frameFor === key) app.frameFor = "";
+  followLive();
 }
 
 // The stage changes with what's live, the first started timer and the minute on its clock.
@@ -6159,7 +6170,7 @@ function followLive() {
   const key = frameKey(app.frame?.key);
   if (describeLive(app.live) && app.frameFor !== key && !app.frameLoading) {
     app.frameFor = key;
-    loadFrame(key, liveKey(), app.frame?.key === liveKey());
+    loadFrame(key, liveKey(), app.frame?.key === liveKey() && !app.frameMoving);
   }
   const cue = liveCue()?.cue;
   if (app.liveSlidesFor !== cueKey(cue)) {
