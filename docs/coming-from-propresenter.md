@@ -72,6 +72,10 @@ Press **?** in the app to see these keys at any time. This list is the same one 
 | **Song groups** | |
 | Next group whose name starts with the letter, like C for Chorus | A–Z |
 | That verse | 1–9 |
+| **Playlist** | |
+| Move the open playlist item up | ⌥↑ |
+| Move the open playlist item down | ⌥↓ |
+| Put back the last playlist move | ⌘Z |
 | **Library** | |
 | Pick the next item in the list | ↓ |
 | Pick the item before | ↑ |
