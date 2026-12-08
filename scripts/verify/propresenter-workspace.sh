@@ -5,6 +5,8 @@
 # playlist with its folder, its songs pointing at the songs just brought in the arrangement its item picks, its
 # header with its colour, its placeholder, its media cue as a media item from the workspace's Media folder, and a
 # song not on this Mac, a gone media file and a path that climbs out of the workspace as placeholders or left out.
+# A presentation with no words, as a walk-in loop, sends the picture or video each cue puts up to Media, and a
+# playlist naming it plays them in its order, its gone video as a placeholder; one with no media either is refused.
 # A presentation whose slides aren't on this Mac and a damaged one get a refusal that quotes nothing, while themes
 # and scope-1 rows are passed over. Naming the workspace's own folder brings the same. ProPresenter's database,
 # log and shared memory are byte for byte as they were, nothing is added beside them, and a second run leaves
@@ -65,12 +67,13 @@ setup mkdir -p "$store" "$workspace/Media/Assets" "$support/Workspaces/not-a-wor
 setup cp "$root/scripts/verify/propresenter-workspace.sqlite3" "$store/workspace-v1.sqlite3"
 # The made-up workspace's one picture, and a row ProPresenter has saved to its write-ahead log but not yet into the
 # database, as while it's open: Python leaves without closing, so nothing folds the log back in.
-setup python3 -I - "$store/workspace-v1.sqlite3" "$workspace/Media/Assets/Walk In.png" <<'PY'
+setup python3 -I - "$store/workspace-v1.sqlite3" "$workspace/Media/Assets/Walk In.png" "$workspace/Media/Assets/Deck Still.png" <<'PY'
 import os, sqlite3, struct, sys, zlib
-raw = b"".join(b"\x00" + bytes([40, 40, 200]) * 4 for _ in range(4))
 chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
-with open(sys.argv[2], "wb") as f:
-    f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+for path, rgb in ((sys.argv[2], [40, 40, 200]), (sys.argv[3], [200, 120, 40])):
+    raw = b"".join(b"\x00" + bytes(rgb) * 4 for _ in range(4))
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 db = sqlite3.connect(sys.argv[1], isolation_level=None)
 db.execute("PRAGMA journal_mode = WAL")
 db.execute("PRAGMA wal_autocheckpoint = 0")
@@ -101,9 +104,11 @@ want = {
     "All Songs/Late Addition": (True, "Added Late Addition to Songs. Left out 1 font shown in the nearest of ours: Helvetica."),
     "Hymns/Plain Order": (True, "Added Plain Order to Songs. Left out 1 font shown in the nearest of ours: Helvetica."),
     "Playlists › Easter Morning": (True, "Added playlist Easter Morning with 6 items, 1 media cue in Media. Left out 2 media or other cues; 1 song not brought over, so a placeholder keeps its place; 1 media file not found on this Mac, so a placeholder keeps its place."),
-    "Playlists › Midweek": (True, "Added playlist Midweek with 1 item."),
+    "Playlists › Midweek": (True, "Added playlist Midweek with 5 items, 2 media cues in Media. Left out 1 song not brought over, so a placeholder keeps its place; 1 media file not found on this Mac, so a placeholder keeps its place."),
+    "Events/Walk-In Loop": (True, "Added 2 media files to Media for the playlists that play it. Left out 1 media file not found on this Mac, so a placeholder keeps its place."),
 }
 refused = {
+    "Events/Blank Deck": "it holds no slides with words",
     "Hymns/Not Downloaded": "ProPresenter lists it but hasn't got its slides on this Mac",
     "All Songs/Damaged": "it's damaged",
 }
@@ -154,11 +159,11 @@ PY
 python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1])); sys.exit(0 if p.get("folder") == "Sundays" and p["items"] == [{"kind": "header", "title": "Welcome", "color": "#0080ff"}, {"kind": "song", "song": "lamplit-shore", "arrangement": "Twice"}, {"kind": "placeholder", "title": "Not Downloaded"}, {"kind": "placeholder", "title": "Sermon"}, {"kind": "media", "media": "walk-in"}, {"kind": "placeholder", "title": "Bumper"}] else 1)' "$evidence/easter.out" \
   && ok "Easter Morning sits in the Sundays folder with its blue header, the song in the arrangement its item picks, the song not on this Mac and the sermon as placeholders, the walk-in as a media item and the gone bumper as a placeholder" || fail "Easter Morning: $(head -c 400 "$evidence/easter.out")"
 "$cli" playlist show midweek > "$evidence/midweek.out" 2>&1
-python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1])); sys.exit(0 if "folder" not in p and p["items"] == [{"kind": "song", "song": "plain-order"}] else 1)' "$evidence/midweek.out" \
-  && ok "Midweek, outside any folder, plays Plain Order" || fail "Midweek: $(head -c 400 "$evidence/midweek.out")"
+python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1])); sys.exit(0 if "folder" not in p and p["items"] == [{"kind": "song", "song": "plain-order"}, {"kind": "media", "media": "deck-still"}, {"kind": "media", "media": "walk-in"}, {"kind": "placeholder", "title": "Gone Loop"}, {"kind": "placeholder", "title": "Blank Deck"}] else 1)' "$evidence/midweek.out" \
+  && ok "Midweek, outside any folder, plays Plain Order, then the walk-in loop's still and walk-in in its order with its gone video as a placeholder, and the empty deck as a placeholder" || fail "Midweek: $(head -c 400 "$evidence/midweek.out")"
 "$cli" media list > "$evidence/media.out" 2>&1
-python3 -I -c 'import json,sys; m=sorted((x["id"], x["name"]) for x in json.load(open(sys.argv[1]))["media"]); sys.exit(0 if m == [("walk-in", "Walk In")] else 1)' "$evidence/media.out" \
-  && ok "Media holds the walk-in from the workspace's Media folder, and nothing from outside it" || fail "Media: $(head -c 400 "$evidence/media.out")"
+python3 -I -c 'import json,sys; m=sorted((x["id"], x["name"]) for x in json.load(open(sys.argv[1]))["media"]); sys.exit(0 if m == [("deck-still", "Deck Still"), ("walk-in", "Walk In")] else 1)' "$evidence/media.out" \
+  && ok "Media holds the walk-in and the loop's still from the workspace's Media folder, each once, and nothing from outside it" || fail "Media: $(head -c 400 "$evidence/media.out")"
 
 HOME="$mac" "$cli" propresenter bring "$workspace" > "$evidence/again.out" 2> "$evidence/again.err"
 python3 -I -c '
@@ -168,7 +173,7 @@ sys.exit(0 if rows.get("All Songs/Lamplit Shore") == "Lamplit Shore is already i
          and rows.get("Playlists › Midweek") == "Midweek is already in Playlists, so it was left as it is" else 1)' "$evidence/again.out" \
   && ok "naming the workspace's folder brings the same library, and a second run leaves what was brought as it is" || fail "the second run: $(head -c 400 "$evidence/again.out")"
 "$cli" media list > "$evidence/media-again.out" 2>&1
-python3 -I -c 'import json,sys; sys.exit(0 if len(json.load(open(sys.argv[1]))["media"]) == 1 else 1)' "$evidence/media-again.out" \
+python3 -I -c 'import json,sys; sys.exit(0 if len(json.load(open(sys.argv[1]))["media"]) == 2 else 1)' "$evidence/media-again.out" \
   && ok "the second run brings no media file twice" || fail "Media after the second run: $(head -c 400 "$evidence/media-again.out")"
 
 setup_to "$evidence/after.txt" snapshot

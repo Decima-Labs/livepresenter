@@ -65,8 +65,17 @@ def cue(cid, words):
     return {"uuid": cid, "name": "", "isEnabled": True, "actions": [action]}
 
 
+def deck_cue(cid, label, path):
+    """A cue with no words that puts up a picture or video, as a walk-in loop's do; path None puts up nothing."""
+    slide = {"base_slide": {"elements": [], "size": {"width": 1920.0, "height": 1080.0}, "draws_background_color": False}}
+    actions = [{"label": {"text": label}, "ActionTypeData": {"__tag": "slide", "slide": {"Slide": {"__tag": "presentation", "presentation": slide}}}}]
+    if path:
+        actions.append(media_action(path))
+    return {"uuid": cid, "name": "", "isEnabled": True, "actions": actions}
+
+
 def presentation(name, groups, arrangements=(), selected=None):
-    """groups: (uuid, name, colour or None, [(cue uuid, words)])"""
+    """groups: (uuid, name, colour or None, [(cue uuid, words, or a deck_cue)])"""
     doc = loro.LoroDoc()
     doc.peer_id = 1
     root = doc.get_map("root")
@@ -77,7 +86,7 @@ def presentation(name, groups, arrangements=(), selected=None):
     root.insert("background", {"Fill": {"__tag": None}, "is_enabled": False})
     root.insert("selected_arrangement", selected)
     root.insert("arrangements", [{"uuid": a, "name": n, "group_identifiers_v2": list(g)} for a, n, g in arrangements])
-    root.insert("cues", {cid: cue(cid, words) for _, _, _, cues in groups for cid, words in cues})
+    root.insert("cues", {cid: words if isinstance(words, dict) else cue(cid, words) for _, _, _, cues in groups for cid, words in cues})
     tree = root.insert_container("cue_group_placements", loro.LoroTree())
     tree.enable_fractional_index(0)
     for gid, gname, gcolor, cues in groups:
@@ -141,6 +150,10 @@ def library():
     name, kind = item("Plain Order", "presentation", {"document_path": local("Libraries/Hymns/Plain Order.pro"),
                                                       "arrangement": None, "arrangement_name": "", "content_destination": 0})
     node(midweek, name, kind)
+    for title in ("Walk-In Loop", "Blank Deck"):
+        name, kind = item(title, "presentation", {"document_path": local(f"Libraries/Events/{title}.pro"),
+                                                  "arrangement": None, "arrangement_name": "", "content_destination": 0})
+        node(midweek, name, kind)
     doc.commit()
     return doc.export(loro.ExportMode.Snapshot())
 
@@ -169,6 +182,14 @@ lamplit = presentation(
 row(db, "Lamplit Shore", "Presentation", "All Songs/Lamplit Shore", lamplit)
 row(db, "Plain Order", "Presentation", "Hymns/Plain Order",
     presentation("Plain Order", [("G-1", "Verse 1", None, [("C-1", "A made-up line")])]))
+row(db, "Walk-In Loop", "Presentation", "Events/Walk-In Loop",
+    presentation("Walk-In Loop", [("G-1", "Loop", None, [
+        ("D-1", deck_cue("D-1", "Still", "Media/Assets/Deck Still.png")),
+        ("D-2", deck_cue("D-2", "Title Card", None)),
+        ("D-3", deck_cue("D-3", "", "Media/Assets/Walk In.png")),
+        ("D-4", deck_cue("D-4", "Gone Loop", "Media/Assets/Gone Loop.mp4"))])]))
+row(db, "Blank Deck", "Presentation", "Events/Blank Deck",
+    presentation("Blank Deck", [("G-1", "Empty", None, [("E-1", deck_cue("E-1", "Nothing", None))])]))
 row(db, "Not Downloaded", "Presentation", "Hymns/Not Downloaded", None, available=False)
 row(db, "Damaged", "Presentation", "All Songs/Damaged", b"MARKER not a Loro snapshot MARKER")
 row(db, "Plain Theme", "Theme", "Themes/Plain Theme",
