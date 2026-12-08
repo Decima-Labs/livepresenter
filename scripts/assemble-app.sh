@@ -42,17 +42,19 @@ fi
 
 app="$out/LivePresenter.app"
 licenses="$app/Contents/Resources/licenses"
-mkdir -p "$app/Contents/MacOS" "$app/Contents/Resources/fonts" "$licenses" "$app/Contents/Resources/bibles"
-cp "$bin/livepresenter-app" "$bin/livepresenterd" "$bin/livepresenter" "$bin/lp" "$app/Contents/MacOS/"
-cp "$cache/bin/ffmpeg" "$cache/bin/ffprobe" "$app/Contents/MacOS/"
-scripts/decklink-shim.sh "$app/Contents/MacOS/liblivepresenter_decklink.dylib" || fail "the DeckLink shim doesn't build"
+# The engine is a helper, with the FFmpeg and DeckLink shim it runs beside it: in Contents/MacOS macOS would list it as
+# this regular app and flash a second LivePresenter in the Dock each time it starts.
+mkdir -p "$app/Contents/MacOS" "$app/Contents/Helpers" "$app/Contents/Resources/fonts" "$licenses" "$app/Contents/Resources/bibles"
+cp "$bin/livepresenter-app" "$bin/livepresenter" "$bin/lp" "$app/Contents/MacOS/"
+cp "$bin/livepresenterd" "$cache/bin/ffmpeg" "$cache/bin/ffprobe" "$app/Contents/Helpers/"
+scripts/decklink-shim.sh "$app/Contents/Helpers/liblivepresenter_decklink.dylib" || fail "the DeckLink shim doesn't build"
 cp crates/app/ui/fonts/*.woff2 crates/app/ui/fonts/OFL-*.txt "$app/Contents/Resources/fonts/"
 cp LICENSE NOTICE "$licenses/"
 cp "$bibles"/*.lpb "$bibles"/*.txt "$app/Contents/Resources/bibles/"
 for ofl in crates/engine/fonts/OFL-*.txt; do cp "$ofl" "$licenses/engine-$(basename "$ofl")"; done
 tar -xOf "$cache/ffmpeg-$ffmpeg_version.tar.xz" "ffmpeg-$ffmpeg_version/COPYING.LGPLv2.1" > "$licenses/FFmpeg-COPYING.LGPLv2.1"
 cat > "$licenses/FFmpeg-SOURCE.txt" <<SOURCE
-LivePresenter runs FFmpeg $ffmpeg_version (ffmpeg and ffprobe in LivePresenter.app/Contents/MacOS) under the GNU Lesser General Public License 2.1, in FFmpeg-COPYING.LGPLv2.1 beside this file.
+LivePresenter runs FFmpeg $ffmpeg_version (ffmpeg and ffprobe in LivePresenter.app/Contents/Helpers) under the GNU Lesser General Public License 2.1, in FFmpeg-COPYING.LGPLv2.1 beside this file.
 
 Source: FFmpeg's complete source for this build is https://ffmpeg.org/releases/ffmpeg-$ffmpeg_version.tar.xz (SHA-256 $ffmpeg_sha256). The same file is attached to every LivePresenter release that ships this build, as ffmpeg-$ffmpeg_version.tar.xz, at https://github.com/Decima-Labs/livepresenter/releases, for as long as that release is offered. LivePresenter's own source is https://github.com/Decima-Labs/livepresenter.
 
@@ -86,7 +88,7 @@ cat > "$app/Contents/Info.plist" <<PLIST
 </dict>
 </plist>
 PLIST
-for binary in "$app/Contents/MacOS/"*; do
+for binary in "$app/Contents/MacOS/"* "$app/Contents/Helpers/"*; do
   outside="$(otool -L "$binary" | tail -n +2 | grep -vE '^\s+(/usr/lib/|/System/Library/|@rpath/liblivepresenter_decklink\.dylib )' | head -1)" || true
   [ -z "$outside" ] || fail "$(basename "$binary") links a library outside macOS:$outside"
 done

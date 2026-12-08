@@ -141,7 +141,7 @@ minimum_macos="$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.
 
 step "signing with $identity"
 unlock
-for binary in "$app/Contents/MacOS/"*; do
+for binary in "$app/Contents/MacOS/"* "$app/Contents/Helpers/"*; do
   [ "$(basename "$binary")" = livepresenter-app ] && continue
   entitlements=()
   [ "$(basename "$binary")" = livepresenterd ] && entitlements=(--entitlements scripts/engine.entitlements)

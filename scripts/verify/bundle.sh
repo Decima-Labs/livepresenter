@@ -1,7 +1,7 @@
 #!/bin/bash
 # Proves: Builds the release disk image from the build with `scripts/assemble-app.sh`, signed ad hoc as `release.sh`
 # signs, or takes a shipped one with `--dmg`, which must also pass Gatekeeper as notarized. It mounts the image,
-# copies the app to a scratch home as a user does, and checks the app starts the engine beside it with no window, the
+# copies the app to a scratch home as a user does, and checks the app starts the engine from Contents/Helpers with no window, the
 # API, CLI and MCP answer, the engine outlives the app and runs the bundled LGPL FFmpeg, the licences, FFmpeg source
 # offer, fonts and every bundled Bible are inside, the
 # bundled engine lists each Bible and reads John 3:16 from it, the app says why it uses the local network, the hardened engine loads the DeckLink shim and says Desktop Video
@@ -79,7 +79,7 @@ no_windows() { swift "$root/scripts/verify/windows.swift" "$1" > "$evidence/wind
 if [ -z "$dmg" ]; then
   version="$(cd "$root" && cargo metadata --format-version 1 --no-deps --offline | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["packages"][0]["version"])')"
   built="$("$root/scripts/assemble-app.sh" --bin "$bin" --version "$version" --out "$scratch/assembly" 2>>"$log")" || { note "FAIL scripts/assemble-app.sh couldn't lay out the app: $(tail -c 400 "$log")"; exit 1; }
-  for binary in "$built/Contents/MacOS/"*; do
+  for binary in "$built/Contents/MacOS/"* "$built/Contents/Helpers/"*; do
     [ "$(basename "$binary")" = livepresenter-app ] && continue
     entitlements=()
     [ "$(basename "$binary")" = livepresenterd ] && entitlements=(--entitlements "$root/scripts/engine.entitlements")
@@ -111,6 +111,7 @@ apps="$scratch/Applications"
 setup mkdir -p "$apps"
 setup ditto "$mounted/LivePresenter.app" "$apps/LivePresenter.app"
 macos="$apps/LivePresenter.app/Contents/MacOS"
+helpers="$apps/LivePresenter.app/Contents/Helpers"
 resources="$apps/LivePresenter.app/Contents/Resources"
 if "$shipped"; then
   # Keep spctl -a -vv / stapler verdicts beside the smoke evidence; release.sh only ships when both pass.
@@ -132,9 +133,9 @@ app_pid=$!
 wait_for --within 60 "the app to start an engine" '[ -n "$(field "$home/engine.json" pid 2>/dev/null)" ]' 'ls "$home"'
 engine_pid="$(field "$home/engine.json" pid 2>/dev/null)"
 started="$(ps -o comm= -p "${engine_pid:-0}" 2>/dev/null)"
-[ "$started" = "$macos/livepresenterd" ] && ok "opening the app with no engine running starts the engine beside it on the default home (pid $engine_pid)" || fail "no engine from the bundle answered on $home within 60 s: engine.json $(cat "$home/engine.json" 2>/dev/null), process '$started'"
+[ "$started" = "$helpers/livepresenterd" ] && ok "opening the app with no engine running starts the engine in Contents/Helpers on the default home (pid $engine_pid)" || fail "no engine from the bundle answered on $home within 60 s: engine.json $(cat "$home/engine.json" 2>/dev/null), process '$started'"
 if [ -z "$started" ]; then
-  HOME="$user" "$macos/livepresenterd" --home "$home" >> "$evidence/engine.log" 2>&1 &
+  HOME="$user" "$helpers/livepresenterd" --home "$home" >> "$evidence/engine.log" 2>&1 &
   engine_pid=$!
   wait_engine "$engine_pid" "$home"
   note "the loop started the engine itself (pid $engine_pid) so the steps after this one still run"
@@ -154,16 +155,16 @@ grep -q "Bundle words" "$evidence/mcp.out" && ok "the bundled MCP server reads t
 
 lgpl=yes
 for tool in ffmpeg ffprobe; do
-  "$macos/$tool" -hide_banner -buildconf > "$evidence/$tool-buildconf.txt" 2>&1 || lgpl=no
+  "$helpers/$tool" -hide_banner -buildconf > "$evidence/$tool-buildconf.txt" 2>&1 || lgpl=no
   grep -qE -- '--enable-(gpl|nonfree|version3)' "$evidence/$tool-buildconf.txt" && lgpl=no
 done
-"$macos/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "testsrc2=s=320x180:r=30:d=1" -c:v mpeg4 "$scratch/clip.mov" 2>>"$log" || lgpl=no
+"$helpers/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "testsrc2=s=320x180:r=30:d=1" -c:v mpeg4 "$scratch/clip.mov" 2>>"$log" || lgpl=no
 as_user "$cli" media import "$scratch/clip.mov" --id bundle-clip > "$evidence/media-import.json" 2>"$evidence/media-import.err"
 [ "$lgpl" = yes ] && grep -q bundle-clip "$evidence/media-import.json" \
   && ok "the bundled ffmpeg and ffprobe are LGPL 2.1 builds, and the engine probes an imported video with them" \
   || fail "bundled FFmpeg: lgpl=$lgpl, import $(head -c 300 "$evidence/media-import.json") $(head -c 300 "$evidence/media-import.err")"
 
-camera_grant="$(codesign -d --entitlements - --xml "$macos/ffmpeg" 2>/dev/null)"
+camera_grant="$(codesign -d --entitlements - --xml "$helpers/ffmpeg" 2>/dev/null)"
 camera_reason="$(plutil -extract NSCameraUsageDescription raw "$apps/LivePresenter.app/Contents/Info.plist" 2>/dev/null)"
 [[ "$camera_grant" == *com.apple.security.device.camera* ]] && [ -n "$camera_reason" ] \
   && ok "the hardened ffmpeg may open a camera, and the app says why it asks" \
@@ -215,9 +216,9 @@ done
 
 as_user "$cli" output decklink list > "$evidence/decklink.json" 2> "$evidence/decklink.err"
 code=$?
-signature="$(codesign -d --entitlements - --xml "$macos/livepresenterd" 2>/dev/null)"
-flags="$(codesign -dv "$macos/livepresenterd" 2>&1 | grep -o 'flags=[^ ]*')"
-if [ -f "$macos/liblivepresenter_decklink.dylib" ] && [ "$code" = 0 ] && { { [ -d /Library/Frameworks/DeckLinkAPI.framework ] && [ "$(field "$evidence/decklink.json" unavailable 2>/dev/null)" = None ]; } \
+signature="$(codesign -d --entitlements - --xml "$helpers/livepresenterd" 2>/dev/null)"
+flags="$(codesign -dv "$helpers/livepresenterd" 2>&1 | grep -o 'flags=[^ ]*')"
+if [ -f "$helpers/liblivepresenter_decklink.dylib" ] && [ "$code" = 0 ] && { { [ -d /Library/Frameworks/DeckLinkAPI.framework ] && [ "$(field "$evidence/decklink.json" unavailable 2>/dev/null)" = None ]; } \
   || { [[ "$(field "$evidence/decklink.json" unavailable 2>/dev/null)" == *"Desktop Video isn't installed"* ]] && [ "$(field "$evidence/decklink.json" cards 2>/dev/null)" = "[]" ]; }; } && [[ "$flags" == *runtime* ]] && [[ "$signature" == *disable-library-validation* ]]; then
   ok "the hardened engine loads the bundled DeckLink shim, which says Desktop Video isn't installed on a Mac without it"
 else
@@ -227,8 +228,8 @@ fi
 # The engine loads only a shim signed the way it is, so a swapped library never runs in it.
 swapped="$scratch/swapped"
 setup mkdir -m 755 "$swapped"
-setup ditto "$macos/livepresenterd" "$swapped/livepresenterd"
-team="$(codesign -dv "$macos/livepresenterd" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
+setup ditto "$helpers/livepresenterd" "$swapped/livepresenterd"
+team="$(codesign -dv "$helpers/livepresenterd" 2>&1 | sed -n 's/^TeamIdentifier=//p')"
 shim_said() {
   local name="$1" own="$scratch/$1-home" pid
   mkdir -p "$own"
@@ -239,13 +240,13 @@ shim_said() {
   stop_pid "$pid"
   field "$evidence/decklink-$name.json" unavailable 2>/dev/null
 }
-setup cp "$macos/liblivepresenter_decklink.dylib" "$swapped/"
+setup cp "$helpers/liblivepresenter_decklink.dylib" "$swapped/"
 setup_append "$swapped/liblivepresenter_decklink.dylib" printf 'x'
 tampered="$(shim_said tampered)"
 [[ "$tampered" == *"was changed after it was signed"* ]] && ok "the bundled engine refuses its shim once it is changed after signing" || fail "a changed shim: $tampered"
 if [ -n "$team" ] && [ "$team" != "not set" ]; then
   rm -f "${swapped:?}/liblivepresenter_decklink.dylib"
-  cp "$macos/liblivepresenter_decklink.dylib" "$swapped/" && codesign -f -s - "$swapped/liblivepresenter_decklink.dylib" 2>> "$log"
+  cp "$helpers/liblivepresenter_decklink.dylib" "$swapped/" && codesign -f -s - "$swapped/liblivepresenter_decklink.dylib" 2>> "$log"
   adhoc="$(shim_said adhoc)"
   [[ "$adhoc" == *"isn't signed by the team that signed this engine"* ]] && ok "the engine signed by team $team refuses its shim re-signed ad hoc" || fail "a shim re-signed ad hoc beside the $team engine: $adhoc"
 fi
@@ -256,7 +257,7 @@ as_user "$cli" health > /dev/null 2>>"$log" && ok "the engine keeps running afte
 HOME="$user" RUST_BACKTRACE=1 "$macos/livepresenter-app" > "$evidence/app-again.log" 2>&1 &
 app_pid=$!
 hold 4
-count="$(pgrep -f "^$macos/livepresenterd( |$)" | while read -r pid; do ps -o command= -p "$pid"; done | grep -vc -- " --decklink-host")"
+count="$(pgrep -f "^$helpers/livepresenterd( |$)" | while read -r pid; do ps -o command= -p "$pid"; done | grep -vc -- " --decklink-host")"
 [ "$count" = 1 ] && [ "$(field "$home/engine.json" pid)" = "$engine_pid" ] && ok "opening the app again uses the running engine and starts no second one" || fail "$count engines run after reopening the app"
 stop_pid "$app_pid"
 

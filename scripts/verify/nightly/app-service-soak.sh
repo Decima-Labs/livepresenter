@@ -25,13 +25,15 @@ read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL 
 ffmpeg="$ffmpeg_cache/bin/ffmpeg"
 
 macos="$scratch/LivePresenter.app/Contents/MacOS"
+helpers="$scratch/LivePresenter.app/Contents/Helpers"
 no_cameras "$scratch/bundle-cameras"
-setup mkdir -p "$macos" "$scratch/user" "$home/bibles"
-setup cp "$app" "$engine" "$macos/"
+setup mkdir -p "$macos" "$helpers" "$scratch/user" "$home/bibles"
+setup cp "$app" "$macos/"
+setup cp "$engine" "$helpers/"
 app="$macos/livepresenter-app"
 # The app starts the engine from the bundle's real path, under /private, which pkill must match.
-real_macos="$(cd "$macos" && pwd -P)"
-trap 'pkill -KILL -f "^$real_macos/livepresenterd " 2>/dev/null; cleanup' EXIT
+real_helpers="$(cd "$helpers" && pwd -P)"
+trap 'pkill -KILL -f "^$real_helpers/livepresenterd " 2>/dev/null; cleanup' EXIT
 keychain="$scratch/soak.keychain-db"
 export LIVEPRESENTER_KEYCHAIN="$keychain"
 scratch_keychain "$keychain"
@@ -168,7 +170,7 @@ phone &
 phone_pid=$!
 sampler &
 sampler_pid=$!
-trap 'kill "$phone_pid" "$sampler_pid" 2>/dev/null; pkill -KILL -f "^$real_macos/livepresenterd " 2>/dev/null; cleanup' EXIT
+trap 'kill "$phone_pid" "$sampler_pid" 2>/dev/null; pkill -KILL -f "^$real_helpers/livepresenterd " 2>/dev/null; cleanup' EXIT
 
 # Steps for 50 seconds in the page: Next every 4 to 8 seconds, 20 on a video, as a service runs; round to the first
 # item at the playlist's end. Each Next keeps when it went, what went up, how long the engine took to take it and how

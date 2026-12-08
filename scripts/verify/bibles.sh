@@ -452,10 +452,10 @@ broken bundled "a translation with the id of one that comes with LivePresenter" 
 
 rm -f "${home:?}/bibles/"*.lpb
 app="$home/LivePresenter.app/Contents"
-mkdir -p "$app/MacOS" "$app/Resources"
-cp "$engine" "$app/MacOS/livepresenterd"
+mkdir -p "$app/Helpers" "$app/Resources"
+cp "$engine" "$app/Helpers/livepresenterd"
 cp -R "$bundled_dir" "$app/Resources/bibles"
-env -u LIVEPRESENTER_BIBLES_DIR "$app/MacOS/livepresenterd" --home "$home" > "$evidence/in-app.log" 2>&1 &
+env -u LIVEPRESENTER_BIBLES_DIR "$app/Helpers/livepresenterd" --home "$home" > "$evidence/in-app.log" 2>&1 &
 engine_pid=$!
 wait_engine "$engine_pid" "$home"
 [ "$("$cli" bible list 2>> "$log" | python3 -I -c 'import json,sys; print(" ".join(b["id"] for b in json.load(sys.stdin)["bibles"]))' 2>> "$log")" = "asv bsb kjv kor1910 lsv rv1909 web webbe ylt" ] \
@@ -463,7 +463,7 @@ wait_engine "$engine_pid" "$home"
 [ "$("$cli" settings show 2>> "$log")" = '{"verses_per_slide":2}' ] && ok "a restarted engine still has 2 verses per slide in its settings" || fail "after a restart the settings are $("$cli" settings show 2>&1)"
 stop_engine
 printf 'LPBIBLE1 not really' > "$app/Resources/bibles/kjv.lpb"
-env -u LIVEPRESENTER_BIBLES_DIR "$app/MacOS/livepresenterd" --home "$home" > "$evidence/broken-bundled.log" 2>&1 &
+env -u LIVEPRESENTER_BIBLES_DIR "$app/Helpers/livepresenterd" --home "$home" > "$evidence/broken-bundled.log" 2>&1 &
 engine_pid=$!
 wait_gone "$engine_pid"
 kill -0 "$engine_pid" 2>/dev/null && { stop_engine; code=running; } || { wait "$engine_pid"; code=$?; engine_pid=""; }
