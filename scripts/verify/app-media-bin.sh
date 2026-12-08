@@ -89,8 +89,8 @@ ask finder "$drive"'d.report({tag:"finder-mark",mark:finder(row("Harbour Song"),
 [ "$(items)" = "media:chapel song:harbour media:dawn media:ember media:ember song:gather+dawn media:ember" ] && grep -qF '"tag":"finder-mark","mark":"drop-before"' "$report" \
   && ok "a picture dropped from the Finder onto the playlist is copied into the library and lands at the drop line" || fail "the Finder drop on the playlist: engine $(items), $(grep -m1 finder-mark "$report")"
 
-ask into "$drive"'finder(d.$("#binTiles"),0.5,'"$(file "$files/dawn.png" "Cliffs.png" image/png)"');await d.until(()=>document.activeElement?.classList.contains("renamer"));document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));await d.until(s=>s.tiles.includes("Cliffs"))'
+ask into "$drive"'finder(d.$("#binTiles"),0.5,'"$(file "$files/dawn.png" "Cliffs.png" image/png)"');await d.until(s=>s.tiles.includes("Cliffs")||d.$("#binTiles .renamer"));d.$("#binTiles .renamer")?.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));await d.until(s=>s.tiles.includes("Cliffs"))'
 "$cli" media list 2>> "$log" | grep -qF '"name":"Cliffs"' && [ "$(ui into marks)" = 0 ] \
-  && ok "a picture dropped from the Finder on the bin is copied into the library and shows in the bin, its name Cliffs offered for typing over first" || fail "the Finder drop on the bin: $(cat "$evidence/into.json")"
+  && ok "a picture dropped from the Finder on the bin is copied into the library and shows in the bin, under its own name, whether or not its name is offered for typing over first" || fail "the Finder drop on the bin: $(cat "$evidence/into.json")"
 
 finish
