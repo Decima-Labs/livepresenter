@@ -376,6 +376,8 @@ button.seg:hover { background: var(--hover); }
 .item .t { font-weight: var(--w-medium); line-height: 1.25; overflow-wrap: anywhere; }
 .item:not(.is-live) .m:empty { display: none; }
 .item:not(.tile, .track, .plhead):not(:has(.m:not(:empty))) { min-height: 36px; padding-block: var(--s-3); }
+.item[data-run] { padding-left: var(--s-16); }
+.item[data-run]::before { content: attr(data-run); position: absolute; left: var(--s-3); top: 50%; translate: 0 -50%; width: 20px; text-align: right; font-size: var(--t-xs); font-variant-numeric: tabular-nums; color: var(--text-3); }
 .item.plhead { min-height: 0; padding-block: var(--s-4) var(--s-3); margin-top: var(--s-4); border-radius: 0; box-shadow: inset 3px 0 0 var(--hc, var(--line-2)); padding-left: var(--s-6); }
 .item.plhead .t { font: var(--w-bold) var(--t-2xs) var(--font); letter-spacing: .06em; text-transform: uppercase; color: var(--text-2); }
 .item.plhead[aria-current=true] { box-shadow: inset 3px 0 0 var(--hc, var(--line-2)), inset 0 0 0 1px var(--line-2); }

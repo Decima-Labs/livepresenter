@@ -68,6 +68,7 @@ const app = {
   namingBin: false,
   renaming: null,
   toastUndo: null,
+  plUndo: null,
   toastDone: null,
   // Media items deleted while their Undo is still on offer, kept off the shelf until the engine deletes them.
   leaving: new Set(),
@@ -1447,6 +1448,7 @@ function itemRow(playlist, cue, at) {
     item.classList.add("plhead");
     if (cue.color) item.style.setProperty("--hc", cue.color);
   }
+  else item.dataset.run = String(playlist.items.slice(0, at + 1).filter((each) => each.kind !== "header").length);
   Object.assign(item, { draggable: true, title: `${cueLabel(cue)} · drag to move it in the playlist` });
   item.dataset.playlist = playlist.id;
   item.dataset.at = String(at);
@@ -1468,14 +1470,27 @@ function itemTarget(event) {
   return over?.dataset.playlist === app.draggingItem?.playlist ? over : null;
 }
 
-// The open, live and last-opened places follow their items to where the move leaves them.
 async function itemDropped(event) {
   const { playlist, at: from } = app.draggingItem;
   const over = itemTarget(event);
   event.preventDefault();
   endPlaylistDrag();
   const to = over ? Number(over.dataset.at) : from;
-  if (to === from) return;
+  if (to !== from) await moveItem(playlist, from, to);
+}
+
+// Up and down a step, from the arrows or Option-arrow, act on the playlist item that's open.
+function stepItem(delta) {
+  const from = app.pick.from;
+  const items = from && named("playlists", from.playlist)?.items;
+  if (!items || app.link !== "up" || from.at + delta < 0 || from.at + delta >= items.length) return;
+  moveItem(from.playlist, from.at, from.at + delta);
+}
+
+// The open, live and last-opened places follow their items to where the move leaves them, and
+// the toast's Undo or Command-Z puts the item back while it's still where the move left it.
+async function moveItem(playlist, from, to, undoable = true) {
+  const cue = named("playlists", playlist)?.items[from];
   let stored;
   try {
     stored = await invoke("playlist_move", { id: playlist, from, to });
@@ -1493,6 +1508,20 @@ async function itemDropped(event) {
   keepLiveFrom(moved(app.liveFrom));
   app.held = moved(app.held);
   storePlaylist(stored);
+  if (!cue || !undoable) return;
+  const key = cueKey(cue);
+  const back = () => {
+    app.plUndo = null;
+    if (cueKey(named("playlists", playlist)?.items[to]) === key) moveItem(playlist, to, from, false);
+  };
+  app.plUndo = back;
+  toast(`Moved ${cueLabel(cue)} ${to < from ? "up" : "down"}. ⌘Z moves it back.`, back);
+}
+
+function undoMove() {
+  const back = app.plUndo;
+  hideToast();
+  back?.();
 }
 
 // Folders come first, by name, each a heading that folds its playlists away; the playlists in
@@ -2982,22 +3011,22 @@ async function createPlaylist() {
   toast(cue ? `Made ${made.name} with ${cueLabel(cue)} in it` : `Made ${made.name}`);
 }
 
-// Move up, Move down and Remove act on the playlist item that's open, which keeps its new place.
-async function playlistEdit(command, args, to) {
+// Remove acts on the playlist item that's open.
+async function removeItem() {
   const from = app.pick.from;
   if (!from || app.link !== "up") return;
   let stored;
   try {
-    stored = await invoke(command, { id: from.playlist, ...args });
+    stored = await invoke("playlist_remove", { id: from.playlist, at: from.at });
   } catch (fault) {
     showError(faultText(fault));
     return;
   }
   showError(null);
   const was = app.liveFrom;
-  if (was?.playlist === from.playlist && was.at === from.at) keepLiveFrom(to === null ? null : { ...was, at: to });
-  app.pick = { ...app.pick, from: to === null ? null : { ...from, at: to } };
-  app.held = app.pick.from;
+  if (was?.playlist === from.playlist && was.at === from.at) keepLiveFrom(null);
+  app.pick = { ...app.pick, from: null };
+  app.held = null;
   storePlaylist(stored);
 }
 
@@ -9162,6 +9191,9 @@ const KEYS = [
   // ProPresenter's group hot keys. Z stays Undo, as it comes first.
   { group: "Song groups", caps: ["A–Z"], label: "Next group whose name starts with the letter, like C for Chorus", match: (event) => /^[a-z]$/i.test(event.key) && groupSlide(event.key.toLowerCase()) >= 0, run: showGroup },
   { group: "Song groups", caps: ["1–9"], label: "That verse", match: (event) => /^[1-9]$/.test(event.key) && groupSlide(event.key) >= 0, run: showGroup },
+  { group: "Playlist", keys: ["Alt+ArrowUp"], label: "Move the open playlist item up", run: () => stepItem(-1), when: () => app.mode === "run" && !!app.pick.from },
+  { group: "Playlist", keys: ["Alt+ArrowDown"], label: "Move the open playlist item down", run: () => stepItem(1), when: () => app.mode === "run" && !!app.pick.from },
+  { group: "Playlist", keys: ["Mod+z"], label: "Put back the last playlist move", run: undoMove, when: () => app.mode === "run" && !!app.plUndo },
   // ProPresenter's up and down arrows move through the playlist.
   { group: "Library", keys: ["ArrowDown"], label: "Pick the next item in the list", run: () => stepRow(1), when: () => app.mode === "run" },
   { group: "Library", keys: ["ArrowUp"], label: "Pick the item before", run: () => stepRow(-1), when: () => app.mode === "run" },
@@ -9265,6 +9297,7 @@ function openFocusedMenu() {
 
 function keyMatches(event, spec) {
   if (spec.startsWith("Shift+")) return event.shiftKey && keyMatches(event, spec.slice(6));
+  if (spec.startsWith("Alt+")) return event.altKey && keyMatches(event, spec.slice(4));
   const mod = spec.startsWith("Mod+");
   const key = mod ? spec.slice(4) : spec;
   if (mod !== (event.metaKey || event.ctrlKey)) return false;
@@ -9286,6 +9319,7 @@ function keyFor(event, field, typing, sheet = false) {
 const KEY_CAPS = { " ": "Space", ArrowRight: "→", ArrowLeft: "←", ArrowDown: "↓", ArrowUp: "↑", Tab: "⇥", PageDown: "Page Down", PageUp: "Page Up", Escape: "Esc", Enter: "↩", Backspace: "⌫", Delete: "⌦" };
 function keyCap(spec) {
   if (spec.startsWith("Shift+")) return `⇧${keyCap(spec.slice(6))}`;
+  if (spec.startsWith("Alt+")) return `⌥${keyCap(spec.slice(4))}`;
   const mod = spec.startsWith("Mod+");
   const key = mod ? spec.slice(4) : spec;
   return (mod ? "⌘" : "") + (KEY_CAPS[key] ?? key.toUpperCase());
@@ -9494,8 +9528,8 @@ $("#newBinBtn").addEventListener("click", () => {
   app.drawn.shelf = null;
   renderShelf();
 });
-$("#plUp").addEventListener("click", () => { const at = app.pick.from?.at; if (at > 0) playlistEdit("playlist_move", { from: at, to: at - 1 }, at - 1); });
-$("#plDown").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_move", { from: at, to: at + 1 }, at + 1); });
+$("#plUp").addEventListener("click", () => stepItem(-1));
+$("#plDown").addEventListener("click", () => stepItem(1));
 $("#plHeadAdd").addEventListener("click", addHeader);
 $("#headName").addEventListener("change", () => {
   const title = $("#headName").value.trim();
@@ -9503,8 +9537,8 @@ $("#headName").addEventListener("change", () => {
 });
 $("#headName").addEventListener("keydown", (event) => { if (event.key === "Enter") $("#headName").blur(); });
 $("#headColor").addEventListener("change", () => changeItem((cue) => ({ ...cue, color: $("#headColor").value })));
-$("#headRemove").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_remove", { at }, null); });
-$("#plRemove").addEventListener("click", () => { const at = app.pick.from?.at; if (at !== undefined) playlistEdit("playlist_remove", { at }, null); });
+$("#headRemove").addEventListener("click", removeItem);
+$("#plRemove").addEventListener("click", removeItem);
 $("#plTransition").addEventListener("change", setItemTransition);
 $("#edMove").addEventListener("change", () => {
   const e = app.edit;
