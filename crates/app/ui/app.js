@@ -333,7 +333,7 @@ function describeLive(live) {
 
 // The frame changes with what's live and with the message over it.
 function liveKey() {
-  return JSON.stringify([app.live, app.message?.text ?? null, app.screens]);
+  return JSON.stringify([app.live, app.message?.text ?? null, app.screens, app.upProps.map((prop) => prop.media)]);
 }
 
 function wordsCleared() {
@@ -3010,13 +3010,15 @@ function livePicture(shown, frame) {
 }
 
 function renderLive() {
-  const shown = describeLive(app.live);
+  const logo = logoLive();
+  const under = describeLive(app.live);
+  const shown = under ? { ...under, what: logo ? `Logo over ${under.what}` : under.what } : logo ? { what: "Logo" } : null;
   const known = app.live !== null;
   // Once a slide goes live the service has started, so the card tucks into a corner, off the slides.
   if (shown && !app.wasShown && app.welcome) tuckWelcome(true);
   app.wasShown = Boolean(shown);
   const frozen = known && app.screens.frozen;
-  put($("#onair"), !known ? "UNKNOWN" : frozen ? "FROZEN" : shown ? "LIVE" : "CLEAR");
+  put($("#onair"), !known ? "UNKNOWN" : frozen ? "FROZEN" : logo ? "LOGO" : shown ? "LIVE" : "CLEAR");
   $("#onair").className = `onair${shown || frozen ? "" : " off"}`;
   $("#program").className = `program${shown ? "" : " clear"}`;
   const frame = shown && app.frame?.key === liveKey() ? app.frame.url : null;
@@ -6931,7 +6933,7 @@ function renderButtons() {
   const logo = app.logo && named("media", app.logo);
   $("#logoBtn").disabled = !up || app.sending;
   $("#logoBtn").setAttribute("aria-pressed", String(logoLive()));
-  $("#logoBtn").title = logo ? `${logoLive() ? "Take" : "Put"} ${logo.name} ${logoLive() ? "off" : "on"} every screen; right-click to change it` : "Choose a picture to be the logo; then F12 shows it";
+  $("#logoBtn").title = logo ? "Show logo (F12). Puts your logo over everything; press again to go back." : "Choose a picture to be the logo; then F12 shows it";
   renderScreenControls();
   renderClears();
   renderStageNote();
@@ -6948,12 +6950,15 @@ function renderButtons() {
 // A slide picked with Jump to is what Next shows, so the Next monitor shows it too.
 function renderNext(cue, aim) {
   const items = named("playlists", app.liveFrom?.playlist)?.items;
+  const logo = !!cue && logoLive();
   const key = JSON.stringify(aim >= 0 ? ["aim", cueKey(app.pick.cue), aim, app.slides?.list?.length]
-    : cue ? [cueKey(cue.cue), cue.index, app.liveSlides && app.liveSlidesRead, app.liveFrom, app.soundAt, items] : [cueKey(app.resume?.cue)]);
+    : cue ? [cueKey(cue.cue), cue.index, app.liveSlides && app.liveSlidesRead, app.liveFrom, app.soundAt, items, logo] : [cueKey(app.resume?.cue)]);
   if (app.aheadFor !== key) {
     app.aheadFor = key;
-    app.ahead = aim >= 0 ? aimedAhead(aim) : !cue && app.resume ? { say: `carries on from ${cueLabel(app.resume.cue)}`, slide: null } : null;
-    if (aim < 0 && cue && app.liveSlides) aheadOf(cue).then((ahead) => {
+    app.ahead = aim >= 0 ? aimedAhead(aim)
+      : logo ? { say: "Take down logo", slide: app.liveSlides?.[cue.index] ?? null, logo: `Logo is up. Next takes it down and returns to ${slideName(cue)}.` }
+      : !cue && app.resume ? { say: `carries on from ${cueLabel(app.resume.cue)}`, slide: null } : null;
+    if (aim < 0 && cue && app.liveSlides && !logo) aheadOf(cue).then((ahead) => {
       if (app.aheadFor !== key) return;
       app.ahead = ahead;
       drawNext();
@@ -6994,8 +6999,8 @@ function drawNext() {
   const crossing = !!ahead?.crossing;
   const say = !ahead ? "Next" : ahead.end ? ahead.say : `Next · ${ahead.say}${ahead.skips ? ` (skips ${ahead.skips} empty)` : ""}`;
   put($("#nextSay"), say);
-  $("#nextBtn").title = `${say}. ${$("#nextBtn").dataset.keys}`;
-  put($("#nextLab"), crossing ? "NEXT ITEM" : "NEXT");
+  $("#nextBtn").title = `${ahead?.logo ?? `${say}.`} ${$("#nextBtn").dataset.keys}`;
+  put($("#nextLab"), ahead?.logo ? "UNDER THE LOGO" : crossing ? "NEXT ITEM" : "NEXT");
   $("#nextBtn").classList.toggle("crossing", crossing);
   $("#nextMon").classList.toggle("crossing", crossing);
   if (app.aheadDrawn === ahead) return;
@@ -7536,7 +7541,7 @@ function followLive() {
     loadWords(words, liveKey(), app.wordsShow === liveKey());
   }
   const key = frameKey(app.frame?.key);
-  if (describeLive(app.live) && app.frameFor !== key && !app.frameLoading) {
+  if ((describeLive(app.live) || logoLive()) && app.frameFor !== key && !app.frameLoading) {
     app.frameFor = key;
     loadFrame(key, liveKey(), app.frame?.key === liveKey() && !app.frameMoving);
   }
@@ -7653,9 +7658,16 @@ function skippedBetween(was, now) {
 }
 
 // The church's logo: a picture from Media, chosen with Use as logo and kept in the engine's settings.
+// It goes up as a prop over the whole screen, so the slide under it stays live and comes back when
+// it comes down.
 function logoLive() {
-  const cue = liveCue()?.cue;
-  return !!app.logo && cue?.kind === "media" && cue.media === app.logo;
+  return !!app.logo && app.upProps.some((prop) => prop.media === app.logo && !prop.place);
+}
+
+// The live slide by its group and place, as "Verse 2, slide 4".
+function slideName(cue) {
+  const groups = app.liveSlides && slideGroups(app.liveSong, app.liveSlides, cue.cue);
+  return groups ? `${sectionLabel(groups[cue.index])}, slide ${cue.index + 1}` : `slide ${cue.index + 1}`;
 }
 
 function logoReady() {
@@ -7665,8 +7677,8 @@ function logoReady() {
 // F12 puts the logo on every screen, and takes it off again if it's already up.
 function toggleLogo() {
   if (!logoReady()) return;
-  if (logoLive()) clearAll(null);
-  else send({ area: "live", type: "show_cue", cue: { kind: "media", media: app.logo }, slide: 0 });
+  if (logoLive()) send({ area: "live", type: "clear_prop", media: app.logo });
+  else send({ area: "live", type: "show_prop", media: app.logo });
 }
 
 async function useAsLogo() {
@@ -7686,7 +7698,11 @@ function logoMenu(at) {
     { label: "From a file…", run: () => { $("#logoFile").value = ""; $("#logoFile").click(); } },
   ]);
   if (!app.logo) return change();
-  openMenu(at, [{ label: "Change logo…", run: change }, { label: "Clear logo", run: () => setLogo(null) }]);
+  openMenu(at, [
+    ...(logoLive() ? [{ label: "Take the logo off the screens (F12)", run: toggleLogo }] : []),
+    { label: "Change logo…", run: change },
+    { label: "Stop using as logo", run: () => setLogo(null) },
+  ]);
 }
 
 async function logoFromFile(file) {
@@ -7698,10 +7714,16 @@ async function logoFromFile(file) {
   }
 }
 
+// A logo changed while it is up changes on the screens too, and one no longer used comes down.
 async function setLogo(media) {
+  const up = logoLive() ? app.logo : null;
   try {
     app.settings = await invoke("settings_set", { settings: { ...app.settings, logo: media } });
     app.logo = media;
+    if (up && up !== media) {
+      if (media) await send({ area: "live", type: "show_prop", media });
+      await send({ area: "live", type: "clear_prop", media: up });
+    }
   } catch (fault) {
     toast(`The logo wasn't changed: ${faultText(fault)}`);
   }
