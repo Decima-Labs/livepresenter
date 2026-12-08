@@ -3056,9 +3056,6 @@ function renderLive() {
 
 function renderScreenControls() {
   const ready = app.link === "up" && !app.sending && app.live !== null;
-  put($("#clearWordsText"), wordsCleared() ? "Slide back" : "Slide");
-  $("#clearWords").setAttribute("aria-pressed", String(wordsCleared()));
-  $("#clearWords").disabled = !ready;
   $("#freezeTog").setAttribute("aria-pressed", String(app.screens.frozen));
   $("#freezeTog").disabled = !ready;
   for (const id of ["#frozenChip", "#frozenBanner"]) $(id).hidden = !app.screens.frozen;
@@ -3301,11 +3298,19 @@ function shelveProp(media) {
   renderButtons();
 }
 
-function toggleWords() {
+// Words live: what F2 would take off the screens.
+function wordsLive() {
+  const live = app.live;
+  return live?.type === "text" || (live?.type === "cue" && ["text", "layout"].includes(live.slide?.kind));
+}
+
+// F2 only clears, so a nervous second press leaves the words off; Z is what brings them back.
+async function clearWords() {
   if ($("#clearWords").disabled) return;
-  const slide = wordsCleared();
+  if (wordsCleared()) return toast("Words cleared. Z brings them back.", true);
+  if (!wordsLive()) return toast("No words are up.");
   const { audience, stream } = app.screens.look;
-  send({ area: "live", type: "set_look", audience: { ...audience, slide }, stream: { ...stream, slide } });
+  if (!await send({ area: "live", type: "set_look", audience: { ...audience, slide: false }, stream: { ...stream, slide: false } })) toast("Words cleared. Z brings them back.", true);
 }
 
 function renderMessage() {
@@ -7022,15 +7027,25 @@ function drawNext() {
   $("#nextPic").replaceChildren(ahead?.slide ? slideCard(ahead.slide) : slide(null, null, empty));
 }
 
+// Every clear stays pressable while the engine is there; each shows full contrast only while
+// its layer is up, so the operator can read what is on the screens from the buttons.
 function renderClears() {
   const idle = app.link !== "up" || app.sending;
-  const s = liveCue()?.slide;
-  $("#clearAll").disabled = idle || (!describeLive(app.live) && !app.message && !app.prop && !app.lowerThird && !musicOn());
-  $("#clearMediaBtn").disabled = idle || !s || s.kind === "text";
-  $("#clearPropBtn").disabled = idle || !app.prop;
-  $("#clearMsgBtn").disabled = idle || !app.message;
-  $("#clearAudioBtn").disabled = idle || !app.audio?.playing || !!app.audio.fading_out;
-  if (typeof renderClearGroupRow === "function") renderClearGroupRow($("#clearAll").disabled);
+  const screensUp = !!describeLive(app.live) || !!app.message || !!app.prop || !!app.lowerThird;
+  const up = {
+    clearAll: screensUp || (clearFadesMusic() && musicOn()),
+    clearWords: wordsLive() && !wordsCleared(),
+    clearMediaBtn: !!mediaLive(),
+    clearPropBtn: !!app.prop,
+    clearAudioBtn: musicOn(),
+    clearMsgBtn: !!app.message,
+  };
+  for (const [id, on] of Object.entries(up)) {
+    $(`#${id}`).disabled = idle || (id === "clearWords" && app.live === null);
+    $(`#${id}`).dataset.up = String(on);
+  }
+  $("#clearAllMusic").hidden = !clearFadesMusic();
+  if (typeof renderClearGroupRow === "function") renderClearGroupRow(idle || !(screensUp || musicOn()));
 }
 
 function pickedVideo() {
@@ -7757,9 +7772,29 @@ function clearAnnouncements() {
 }
 
 // F3 takes a video or picture off; words and Bible passages stay up.
-function clearMedia() {
+function mediaLive() {
   const s = liveCue()?.slide;
-  if (s && s.kind !== "text") clearAll(["media"]);
+  return s && s.kind !== "text" ? s : null;
+}
+
+function clearMedia() {
+  if (mediaLive()) clearAll(["media"]);
+  else toast("No picture or video is up.");
+}
+
+function clearProps() {
+  if (app.prop) send({ area: "live", type: "clear_prop" });
+  else toast("No props are up.");
+}
+
+function clearMessage() {
+  if (app.message && app.link === "up" && !app.sending) send({ area: "live", type: "clear_message" });
+  else if (!app.message) toast("No message is up.");
+}
+
+function fadeAudio() {
+  if (musicOn()) fadeSound();
+  else toast("No music is playing.");
 }
 
 function showError(message) {
@@ -8027,7 +8062,7 @@ function showWords() {
 // A clicker's Esc is easy to hit by accident, so it clears everything only when pressed again soon after; F1 clears at once.
 let escArmed = 0;
 function escClear() {
-  if ($("#clearAll").disabled) return;
+  if ($("#clearAll").disabled || $("#clearAll").dataset.up !== "true") return;
   if (Date.now() - escArmed < 1500) {
     escArmed = 0;
     clearAll();
@@ -8041,16 +8076,22 @@ function musicOn() {
   return !!app.audio?.playing && !app.audio.fading_out;
 }
 
+function clearFadesMusic() {
+  return localStorage.getItem("clearFadesMusic") === "1";
+}
+
 // Clear all fades the music out too, as ProPresenter's Clear All stops its audio, so the walk-in
 // ends when the service starts.
 async function clearAll(layers = "all") {
   if ($("#clearAll").disabled) return;
   const was = { live: app.live };
-  const said = clearedText(layers);
-  if (layers === "all" && musicOn()) fadeSound();
+  const fadesAll = layers === "all" && clearFadesMusic() && musicOn();
+  const screensUp = !!describeLive(app.live) || !!app.message || !!app.prop || !!app.lowerThird;
+  const said = fadesAll && screensUp ? "Cleared everything and faded the music. Z puts the screens back." : clearedText(layers);
+  if (fadesAll) fadeSound();
   const fades = Array.isArray(layers) && layers.includes("audio") && musicOn();
   if (!describeLive(app.live) && !app.message && !app.prop && !app.lowerThird && !fades) {
-    if (said) toast(said);
+    toast(said || "Nothing is up to clear.");
     return;
   }
   if (await send({ area: "live", type: "clear", ...(layers ? { layers } : {}) })) return;
@@ -8070,7 +8111,7 @@ function clearedText(layers) {
     app.message && has("message") && "the message",
     app.prop && has("props") && (app.upProps.length > 1 ? "the props" : "the prop"),
     app.lowerThird && has("lower_third") && "the lower third",
-    has("audio") && musicOn() && "the music",
+    (Array.isArray(layers) ? layers.includes("audio") : clearFadesMusic()) && musicOn() && "the music",
   ].filter(Boolean);
   if (!gone.length) return "";
   const running = app.timers.filter((timer) => timer.running).length;
@@ -10448,11 +10489,16 @@ $("#syncLeave").addEventListener("click", () => { app.sync.leaving = true; rende
 $("#leaveNo").addEventListener("click", () => { app.sync.leaving = false; renderSync(); });
 $("#leaveYes").addEventListener("click", syncLeave);
 $("#codeDone").addEventListener("click", hideCode);
-$("#clearWords").addEventListener("click", toggleWords);
+$("#clearWords").addEventListener("click", clearWords);
 $("#clearMediaBtn").addEventListener("click", clearMedia);
-$("#clearPropBtn").addEventListener("click", () => { if (app.prop) send({ area: "live", type: "clear_prop" }); });
-$("#clearMsgBtn").addEventListener("click", () => { if (app.message) send({ area: "live", type: "clear_message" }); });
-$("#clearAudioBtn").addEventListener("click", fadeSound);
+$("#clearPropBtn").addEventListener("click", clearProps);
+$("#clearMsgBtn").addEventListener("click", clearMessage);
+$("#clearAudioBtn").addEventListener("click", fadeAudio);
+$("#clearFadesMusic").checked = clearFadesMusic();
+$("#clearFadesMusic").addEventListener("change", (event) => {
+  localStorage.setItem("clearFadesMusic", event.target.checked ? "1" : "0");
+  renderClears();
+});
 $("#freezeTog").addEventListener("click", () => {
   if (!$("#freezeTog").disabled) send({ area: "live", type: app.screens.frozen ? "unfreeze" : "freeze" });
 });
@@ -10523,11 +10569,11 @@ const KEYS = [
   // ProPresenter's clear keys.
   { group: "Clear", keys: ["F1"], label: "Clear all", run: () => clearAll(), anywhere: true, live: ["F1"] },
   { group: "Clear", keys: ["Escape"], label: "Clear all, pressed twice", run: escClear, anywhere: true },
-  { group: "Clear", keys: ["F2"], label: "Clear slide", run: toggleWords, anywhere: true, live: ["F2"] },
+  { group: "Clear", keys: ["F2"], label: "Clear words", run: clearWords, anywhere: true, live: ["F2"] },
   { group: "Clear", keys: ["F3"], label: "Clear media", run: clearMedia, anywhere: true, live: ["F3"] },
-  { group: "Clear", keys: ["F4"], label: "Clear props", run: () => { if (app.prop) send({ area: "live", type: "clear_prop" }); }, anywhere: true, live: ["F4"] },
-  { group: "Clear", keys: ["F5"], label: "Clear audio", run: fadeSound, anywhere: true, live: ["F5"] },
-  { group: "Clear", keys: ["F6"], label: "Clear message", run: () => { if (app.message && app.link === "up" && !app.sending) send({ area: "live", type: "clear_message" }); }, anywhere: true, live: ["F6"] },
+  { group: "Clear", keys: ["F4"], label: "Clear props", run: clearProps, anywhere: true, live: ["F4"] },
+  { group: "Clear", keys: ["F5"], label: "Fade audio", run: fadeAudio, anywhere: true, live: ["F5"] },
+  { group: "Clear", keys: ["F6"], label: "Clear message", run: clearMessage, anywhere: true, live: ["F6"] },
   { group: "Clear", keys: ["F7"], label: "Clear announcements", run: clearAnnouncements, anywhere: true, live: ["F7"] },
   { group: "Clear", keys: ["F8"], label: "Clear lower third", run: clearLower, anywhere: true, live: ["F8"] },
   { group: "Clear", keys: ["F12"], label: "Logo", run: toggleLogo, anywhere: true, live: ["F12"] },
