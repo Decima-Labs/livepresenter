@@ -6,6 +6,8 @@ const invoke = (command, args, options) =>
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 const POLL_MS = 1000;
+const PUT_BACK_DEPTH = 5;
+const PUT_BACK_TOAST_MS = 6000;
 const SETTLE_RETRY_MS = 100;
 const LIBRARY_EVERY_POLLS = 15;
 const FONTS = { sans: '"Mona Sans", system-ui, sans-serif', serif: '"Source Serif 4", Georgia, serif', monospace: '"DM Mono", ui-monospace, monospace' };
@@ -72,6 +74,12 @@ const app = {
   plSwapOpen: false,
   proFolders: undefined,
   toastDone: null,
+  // What the screens show, and what they showed before each of the last changes to them, newest
+  // last, for Put back; and what Put back took down, for Shift-Z.
+  shown: null,
+  history: [],
+  future: [],
+  restoring: false,
   // Media items deleted while their Undo is still on offer, kept off the shelf until the engine deletes them.
   leaving: new Set(),
   draggingMedia: null,
@@ -6944,6 +6952,8 @@ function renderButtons() {
   $("#backBtn").disabled = !up || app.sending || !cue || (cue.index === 0 && !neighbour(-1));
   const aim = aimedSlide();
   $("#nextBtn").disabled = !up || app.sending || (aim < 0 && !cue && !app.resume);
+  $("#putBackBtn").disabled = !up || app.sending || app.restoring || !app.history.length;
+  $("#putBackBtn").title = app.history.length ? `Put back what was showing before (Z): ${pictureName(app.history.at(-1))}` : "Put back what was showing before (Z)";
   renderNext(cue, aim);
   renderPick();
   renderQuick();
@@ -7645,9 +7655,7 @@ async function step(delta) {
 // Past an item's last slide with nowhere to go on to, Next clears to the background: the slide or
 // media goes, a message, prop or lower third stays, and Z puts the slide back.
 async function endClear() {
-  const was = { live: app.live, video: app.video };
   if (await send({ area: "live", type: "clear" })) return;
-  app.cleared = was;
   toast("That was the last slide. Screens cleared to the background.", true);
 }
 
@@ -7846,10 +7854,7 @@ function took(state) {
   renderMoves();
   adoptLiveFrom();
   if (state) app.soundAt = state.landed && state.landed.playlist === app.liveFrom?.playlist ? state.landed.at : null;
-  if (app.cleared && app.live?.type !== "nothing") {
-    app.cleared = null;
-    hideToast();
-  }
+  if (state) keepShown(screensNow(), state);
   renderEditLive();
 }
 
@@ -8040,7 +8045,7 @@ function musicOn() {
 // ends when the service starts.
 async function clearAll(layers = "all") {
   if ($("#clearAll").disabled) return;
-  const was = { live: app.live, video: app.video };
+  const was = { live: app.live };
   const said = clearedText(layers);
   if (layers === "all" && musicOn()) fadeSound();
   const fades = Array.isArray(layers) && layers.includes("audio") && musicOn();
@@ -8050,9 +8055,7 @@ async function clearAll(layers = "all") {
   }
   if (await send({ area: "live", type: "clear", ...(layers ? { layers } : {}) })) return;
   if (fades) setTimeout(() => soundCommand("audio_status"), 2300);
-  const undoable = !!was.live && was.live.type !== "nothing";
-  if (undoable) app.cleared = was;
-  if (said) toast(said, undoable);
+  if (said) toast(said, !!was.live && was.live.type !== "nothing");
 }
 
 // Clear leaves the stage note and the timers up, so the toast names what went and what stayed
@@ -8080,18 +8083,108 @@ function unfreeze() {
   if (app.screens?.frozen && !$("#unfreezeBtn").disabled) send({ area: "live", type: "unfreeze" });
 }
 
-async function undoClear() {
-  const was = app.cleared;
-  if (!was || app.sending) return;
-  app.cleared = null;
+// What the screens show, as Put back keeps and restores it: the slide, the words on or off, the
+// message, the props and the lower third. A video's place is kept to seek back to, but moving
+// through a video isn't a change of its own.
+function screensNow() {
+  const live = app.live?.type === "text" || app.live?.type === "cue" ? app.live : { type: "nothing" };
+  return {
+    live,
+    words: !wordsCleared(),
+    message: app.message ? { message: app.message.message, values: app.message.values ?? {} } : null,
+    props: app.upProps.map((prop) => ({ media: prop.media, ...(prop.place ? { place: prop.place } : {}) })),
+    lowerThird: app.lowerThird,
+    video: app.video,
+  };
+}
+
+function liveOf(live) {
+  return JSON.stringify(live.type === "text" ? ["text", live.text, live.theme ?? null, live.layout ?? null]
+    : live.type === "cue" ? ["cue", cueKey(live.cue), live.index, live.from?.playlist ?? null, live.from?.at ?? null] : ["nothing"]);
+}
+
+function pictureKey(shown) {
+  return JSON.stringify([liveOf(shown.live), shown.words, shown.message, shown.props, shown.lowerThird]);
+}
+
+function pictureName(shown) {
+  const live = shown.live;
+  if (live.type === "cue") return `${cueLabel(live.cue)}, slide ${live.index + 1}`;
+  if (live.type === "text") return "the typed words";
+  return "a clear screen";
+}
+
+// Every change to the screens, from this app or anywhere else, keeps what they showed before, five deep.
+function keepShown(now, state) {
+  if (app.restoring) return;
+  const was = app.shown;
+  app.shown = now;
+  if (!was || pictureKey(was) === pictureKey(now)) return;
+  app.history = [...app.history, was].slice(-PUT_BACK_DEPTH);
+  app.future = [];
+  const before = was.live.type === "cue" ? cueKey(was.live.cue) : null;
+  const after = now.live.type === "cue" ? cueKey(now.live.cue) : null;
+  if (before && after && before !== after && state.live?.type === "cue") {
+    toast(`Showing ${pictureName(now)}. Z puts back ${pictureName(was)}.`, true, null, "Undo", PUT_BACK_TOAST_MS);
+  }
+}
+
+// The commands that take the screens from what they show now to `want`, layer by layer.
+function picturesTo(now, want) {
+  const same = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+  const commands = [];
+  const live = want.live;
+  if (liveOf(now.live) !== liveOf(live)) {
+    if (live.type === "text") commands.push({ area: "live", type: "show_text", text: live.text, ...(live.theme ? { theme: live.theme } : {}), ...(live.layout ? { layout: live.layout } : {}) });
+    else if (live.type === "cue") commands.push({ area: "live", type: "show_cue", cue: live.cue, slide: live.index, ...fromPart(live.from) });
+    else commands.push({ area: "live", type: "clear" });
+    if (live.type === "cue" && live.slide?.kind === "video" && want.video) {
+      commands.push({ area: "live", type: "seek", position_ms: want.video.position_ms }, { area: "live", type: want.video.playing ? "play" : "pause" });
+    }
+  }
+  if (now.words !== want.words) {
+    const { audience, stream } = app.screens.look;
+    commands.push({ area: "live", type: "set_look", audience: { ...audience, slide: want.words }, stream: { ...stream, slide: want.words } });
+  }
+  if (!same(now.message, want.message)) {
+    commands.push(want.message ? { area: "live", type: "show_message", ...want.message } : { area: "live", type: "clear_message" });
+  }
+  for (const prop of now.props) if (!want.props.some((kept) => same(kept, prop))) commands.push({ area: "live", type: "clear_prop", media: prop.media });
+  for (const prop of want.props) if (!now.props.some((up) => same(up, prop))) commands.push({ area: "live", type: "show_prop", ...prop });
+  if (!same(now.lowerThird, want.lowerThird)) {
+    commands.push(want.lowerThird ? { area: "live", type: "show_lower_third", ...want.lowerThird } : { area: "live", type: "clear_lower_third" });
+  }
+  return commands;
+}
+
+// Put back shows what the screens showed before the last change; Shift-Z shows again what it took down.
+async function putBack(back = true) {
+  const from = back ? "history" : "future";
+  const to = back ? "future" : "history";
+  const want = app[from].at(-1);
+  if (!want || app.sending || app.restoring || app.link !== "up") return;
+  const was = screensNow();
+  app.restoring = true;
   hideToast();
-  const live = was.live;
-  const shown = live.type === "text"
-    ? { area: "live", type: "show_text", text: live.text, theme: live.theme, ...(live.layout ? { layout: live.layout } : {}) }
-    : { area: "live", type: "show_cue", cue: live.cue, slide: live.index, ...fromPart(live.from) };
-  if (await send(shown) || !was.video) return;
-  if (await send({ area: "live", type: "seek", position_ms: was.video.position_ms })) return;
-  send({ area: "live", type: was.video.playing ? "play" : "pause" });
+  let fault = null;
+  try {
+    for (const command of picturesTo(was, want)) {
+      fault = await send(command);
+      if (fault) break;
+    }
+  } finally {
+    app.restoring = false;
+  }
+  app.shown = screensNow();
+  if (!fault) {
+    app[from] = app[from].slice(0, -1);
+    app[to] = [...app[to], was].slice(-PUT_BACK_DEPTH);
+    const next = app[from].at(-1);
+    toast(back
+      ? `Put back ${pictureName(want)}. ${next ? `Z puts back ${pictureName(next)}; ` : ""}⇧Z shows ${pictureName(was)} again.`
+      : `Showing ${pictureName(want)} again. Z puts back ${pictureName(was)}.`, false, null, "Undo", PUT_BACK_TOAST_MS);
+  }
+  renderButtons();
 }
 
 let toastTimer;
@@ -10438,7 +10531,8 @@ const KEYS = [
   { group: "Clear", keys: ["F7"], label: "Clear announcements", run: clearAnnouncements, anywhere: true, live: ["F7"] },
   { group: "Clear", keys: ["F8"], label: "Clear lower third", run: clearLower, anywhere: true, live: ["F8"] },
   { group: "Clear", keys: ["F12"], label: "Logo", run: toggleLogo, anywhere: true, live: ["F12"] },
-  { group: "Clear", keys: ["z"], label: "Undo the last clear, or look change", run: () => (app.plUndo?.z ? undoMove() : undoClear()) },
+  { group: "Clear", keys: ["Shift+z"], label: "Show again what Put back took down", run: () => putBack(false), when: () => app.mode === "run" },
+  { group: "Clear", keys: ["z", "Mod+z"], label: "Put back what was showing before, up to five changes back, or a look its toast offers", run: () => (app.plUndo?.z ? undoMove() : putBack()), when: () => app.mode === "run", button: "#putBackBtn" },
   // Before the group letters, so U unfreezes while frozen and finds a group otherwise.
   { group: "Clear", keys: ["u"], label: "Unfreeze the screens", run: unfreeze, when: () => !!app.screens?.frozen },
   // Space is Next even on a focused slide, so it never re-sends the slide just clicked. A
@@ -10642,7 +10736,7 @@ $("#toast").addEventListener("focusout", () => releaseToast("focus"));
 for (const id of ["#frozenChipX", "#unfreezeBtn"]) $(id).addEventListener("click", unfreeze);
 $("#toastUndo").addEventListener("click", () => {
   const undo = app.toastUndo;
-  if (!undo) return undoClear();
+  if (!undo) return putBack();
   app.toastUndo = app.toastDone = null;
   hideToast();
   undo();
@@ -11113,6 +11207,7 @@ $("#timCancel").addEventListener("click", clearTimerForm);
 $("#timStarter").addEventListener("click", addSermonTimer);
 for (const button of document.querySelectorAll("[data-close]")) button.addEventListener("click", () => button.closest("dialog").close());
 $("#backBtn").addEventListener("click", () => step(-1));
+$("#putBackBtn").addEventListener("click", () => putBack());
 $("#themeBtn").addEventListener("click", () => chooseAppearance(getComputedStyle(document.documentElement).colorScheme === "dark" ? "light" : "dark"));
 for (const button of document.querySelectorAll("#lookSeg [data-appearance]")) button.addEventListener("click", () => chooseAppearance(button.dataset.appearance));
 for (const button of document.querySelectorAll(".modes [data-mode]")) button.addEventListener("click", () => setMode(button.dataset.mode));

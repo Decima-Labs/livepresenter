@@ -31,7 +31,7 @@ python3 -I - "$evidence/sheet.json" <<'PY' && ok "⌘/ opens Keyboard shortcuts 
 import json, sys
 seen = json.load(open(sys.argv[1]))["keys"]
 want = [
-    "Clear", "Clear all = F1", "Clear all, pressed twice = Esc", "Clear slide = F2", "Clear media = F3", "Clear props = F4", "Clear audio = F5", "Clear message = F6", "Clear announcements = F7", "Clear lower third = F8", "Logo = F12", "Undo the last clear, or look change = Z", "Unfreeze the screens = U",
+    "Clear", "Clear all = F1", "Clear all, pressed twice = Esc", "Clear slide = F2", "Clear media = F3", "Clear props = F4", "Clear audio = F5", "Clear message = F6", "Clear announcements = F7", "Clear lower third = F8", "Logo = F12", "Show again what Put back took down = ⇧Z", "Put back what was showing before, up to five changes back, or a look its toast offers = Z or ⌘Z", "Unfreeze the screens = U",
     "Slides", "Next slide, or the picked item's first when nothing is up; after the last, the next item or the background = → or Space or Page Down", "Previous slide = ← or Page Up", "Go to the slide with that number, counting from 1 = 0–9 then ↩", "Show the slide picked with Jump to, or the picture picked with a click = ↩",
     "Song groups", "Next group whose name starts with the letter, like C for Chorus = A–Z", "That verse = 1–9",
     "Playlist", "Move the open playlist item up = ⌥↑", "Move the open playlist item down = ⌥↓", "Add the picked song to the playlist beside the library, after its live item, to run next = ⇧↩", "Add the picked song to the playlist beside the library, after its open item = ↩", "Undo the last playlist add, replace or move, group transition, or turn of what's on screen = ⌘Z",
