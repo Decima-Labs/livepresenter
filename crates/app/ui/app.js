@@ -2062,6 +2062,10 @@ function buildPick() {
     const first = nextOn(off, at - 1);
     if (!(first < at + count)) chip.dataset.none = "1";
     chip.addEventListener("click", () => showSlide(cue, first, app.pick.from));
+    chip.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      if (slideEditable(cue)) cueGroupMenu(menuAt(event, chip), cue, id);
+    });
     return chip;
   }));
   $("#cueSlides").replaceChildren(...(list ?? []).map((s, i) => {
@@ -2077,8 +2081,12 @@ function buildPick() {
     card.addEventListener("click", () => off.includes(i) || showSlide(cue, i, app.pick.from));
     card.addEventListener("contextmenu", (event) => {
       event.preventDefault();
-      const edit = [...cueItems(cue, i, app.pick.from, list), ...(slideEditable(cue) && groups ? [{ label: off.includes(i) ? "Enable slide" : "Disable slide", run: () => switchSlide(cue, i) }] : [])];
-      targetMenu(menuAt(event, card), slideTargets(cue, groups?.[i]), edit);
+      const at = menuAt(event, card);
+      const own = slideEditable(cue) && groups ? [
+        { label: off.includes(i) ? "Enable slide" : "Disable slide", run: () => switchSlide(cue, i) },
+        { label: "Transition for this group…", run: () => cueGroupMenu(at, cue, groups[i]) },
+      ] : [];
+      targetMenu(at, slideTargets(cue, groups?.[i]), [...cueItems(cue, i, app.pick.from, list), ...own]);
     });
     return card;
   }));
@@ -4121,6 +4129,44 @@ async function switchSlide(cue, i) {
   if (app.pick.kind === "cue") loadSlides(app.pick.cue);
 }
 
+function groupMoveMenu(at, id, moves, apply) {
+  const shared = moves.every((move) => moveValue(move) === moveValue(moves[0])) ? moveValue(moves[0]) : null;
+  openMenu(at, [
+    { head: `Transition for ${sectionLabel(id)}` },
+    ...[["", "Screen's transition"], ...MOVES].map(([value, label]) => ({ label, checked: value === shared, run: () => apply(moveOf(value)) })),
+  ]);
+}
+
+function cueGroupMenu(at, cue, id) {
+  const section = app.slides?.song?.sections.find((s) => s.id === id);
+  if (section && !locked()) groupMoveMenu(at, id, slideSlots(section, "transitions", "transition"), (move) => setGroupMove(cue, id, move));
+}
+
+async function setGroupMove(cue, id, move) {
+  try {
+    const fresh = await invoke("song", { id: cue.song });
+    const sections = fresh.sections.map((s) => s.id !== id ? s : { ...s, transitions: move ? slideSlots(s, "transitions", "transition").map((_, slide) => ({ slide, transition: move })) : undefined });
+    await invoke("song_replace", { song: { ...fresh, sections } });
+  } catch (fault) {
+    toast(`The group's transition wasn't set: ${faultText(fault)}`);
+    return;
+  }
+  if (app.pick.kind === "cue") loadSlides(app.pick.cue);
+  toast(`Every ${sectionLabel(id)} slide: ${move ? moveText(move) : "the screen's transition"}`);
+}
+
+function editGroupMenu(at, id) {
+  const e = app.edit;
+  const section = e?.sections.find((s) => s.id === id);
+  if (!section) return;
+  groupMoveMenu(at, id, section.slides.map((_, i) => section.moves?.[i] ?? null), (move) => {
+    remember(e);
+    section.moves = section.slides.map(() => move);
+    renderEditor();
+    saveEdit();
+  });
+}
+
 function sectionSlides(song, id) {
   const text = song.sections.find((s) => s.id === id)?.text ?? "";
   return text.split("\n\n").filter((chunk) => chunk.trim()).length;
@@ -4535,6 +4581,11 @@ function renderEditor() {
     row.addEventListener("dragend", () => { slideDrag = null; });
     row.addEventListener("dragover", (event) => { if (slideDrag) event.preventDefault(); });
     row.addEventListener("drop", (event) => { event.preventDefault(); dropSlides(r.at); });
+    row.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      const at = menuAt(event, row);
+      openMenu(at, [{ label: "Transition for this group…", run: () => editGroupMenu(at, r.id) }]);
+    });
     return row;
   }));
   const here = rows[cur];
@@ -4546,6 +4597,10 @@ function renderEditor() {
     const button = el("button", { className: "gbtn", type: "button", "aria-pressed": String(here?.id === id) }, sectionLabel(id));
     button.style.setProperty("--gc", groupChip(id, "", "span", e.sections).style.getPropertyValue("--gc"));
     button.addEventListener("click", () => moveSlides(id));
+    button.addEventListener("contextmenu", (event) => {
+      event.preventDefault();
+      editGroupMenu(menuAt(event, button), id);
+    });
     return button;
   }), ...(here ? groupColour(e, here.id) : []));
   $("#edUndo").disabled = !e.undo.length;
@@ -5474,7 +5529,7 @@ function openMenu(at, items) {
   const menu = $("#themeMenu");
   menu.replaceChildren(...items.map((item) => {
     if (item.head) return el("div", { className: "menu-head", role: "presentation" }, item.head);
-    const button = el("button", { className: "menu-item", type: "button", role: "menuitem" },
+    const button = el("button", { className: "menu-item", type: "button", role: "checked" in item ? "menuitemradio" : "menuitem", ...("checked" in item ? { "aria-checked": String(item.checked) } : {}) },
       ...(item.theme ? [slide(THEME_SAMPLE, item.theme)] : []), el("span", { title: item.label }, item.label));
     button.addEventListener("click", () => { closeMenu(false); item.run(); });
     return button;

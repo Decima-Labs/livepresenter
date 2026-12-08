@@ -213,6 +213,8 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .menu-item:hover, .menu-item:is(:focus-visible, :where(.keyed) :is(:focus, [data-ring])) { background: var(--hover); outline: none; }
 .menu-item:disabled { color: var(--text-3); }
 .menu-item > span { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
+.menu-item[aria-checked]::before { content: ""; width: 1em; flex: none; text-align: center; }
+.menu-item[aria-checked="true"]::before { content: "✓"; }
 .menu-item .slide { width: 72px; flex: none; border-radius: var(--r-xs); box-shadow: 0 0 0 1px var(--line); }
 .theme[aria-pressed=true] { color: var(--text); font-weight: var(--w-semi); }
 
