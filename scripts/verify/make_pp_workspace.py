@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Writes the made-up ProPresenter workspace propresenter-workspace.sh brings over: the SQLite
 database ProPresenter keeps its library in, whose rows are Loro documents with the .pro format's
-field names. Every song in it is invented here. It needs the loro package
+field names. Every song and playlist in it is invented here. It needs the loro package
 (pip install loro), so the database is committed beside this script rather than built by the loop.
 Usage: make_pp_workspace.py <database to write>"""
 
@@ -35,6 +35,10 @@ def color(r, g, b):
 
 def rtf(words):
     return b"{\\rtf1\\ansi{\\fonttbl\\f0\\fswiss Helvetica;}\\pard\\f0 " + words.encode() + b"}"
+
+
+def local(path, root=10):
+    return {"RelativeFilePath": {"__tag": "local", "local": {"root": root, "path": path}}, "Storage": None, "platform": 1}
 
 
 def cue(cid, words):
@@ -90,6 +94,57 @@ def presentation(name, groups, arrangements=(), selected=None):
     return doc.export(loro.ExportMode.Snapshot())
 
 
+def item(name, kind, body):
+    return name, {"__tag": "item", "item": {"is_hidden": False, "ItemType": {"__tag": kind, kind: body}}}
+
+
+def media_action(path):
+    image = {"file": {"local_url": local(path)}}
+    return {"ActionTypeData": {"__tag": "media", "media": {"element": {"TypeProperties": {"__tag": "image", "image": image}}}}}
+
+
+def library():
+    doc = loro.LoroDoc()
+    doc.peer_id = 2
+    root = doc.get_map("root")
+    root.insert("type", 0)
+    tree = root.insert_container("playlists", loro.LoroTree())
+    tree.enable_fractional_index(0)
+
+    def node(parent, name, kind):
+        made = tree.create(parent)
+        meta = tree.get_meta(made)
+        meta.insert("name", name)
+        meta.insert("uuid", str(uuid.uuid5(uuid.NAMESPACE_URL, "node " + name)))
+        meta.insert("Kind", kind)
+        return made
+
+    group = {"__tag": "group", "group": {}}
+    playlist = {"__tag": "playlist", "playlist": {"LinkData": {"__tag": None}}}
+    top = node(None, "PLAYLIST", group)
+    sundays = node(top, "Sundays", group)
+    easter = node(sundays, "Easter Morning", playlist)
+    for name, kind in [
+        item("Welcome", "header", {"actions": [], "color": color(0.0, 0.5, 1.0)}),
+        item("Lamplit Shore", "presentation", {"document_path": local("Libraries/All Songs/Lamplit Shore.pro"),
+                                               "arrangement": "A-2", "arrangement_name": "", "content_destination": 0}),
+        item("Not Downloaded", "presentation", {"document_path": local("Libraries/Hymns/Not Downloaded.pro"),
+                                                "arrangement": None, "arrangement_name": "", "content_destination": 0}),
+        item("Sermon", "placeholder", {}),
+        item("Walk In", "cue", {"uuid": "Q-1", "actions": [media_action("Media/Assets/Walk In.png")]}),
+        item("Bumper", "cue", {"uuid": "Q-2", "actions": [media_action("Media/Assets/Gone Bumper.mp4")]}),
+        item("Escape", "cue", {"uuid": "Q-3", "actions": [media_action("../../Outside.png")]}),
+        item("Announcements", "cue", {"uuid": "Q-4", "actions": []}),
+    ]:
+        node(easter, name, kind)
+    midweek = node(top, "Midweek", playlist)
+    name, kind = item("Plain Order", "presentation", {"document_path": local("Libraries/Hymns/Plain Order.pro"),
+                                                      "arrangement": None, "arrangement_name": "", "content_destination": 0})
+    node(midweek, name, kind)
+    doc.commit()
+    return doc.export(loro.ExportMode.Snapshot())
+
+
 def row(db, name, kind, path, snapshot, scope=0, available=True):
     document = uuid.uuid5(uuid.NAMESPACE_URL, f"{kind} {name}").bytes
     if available:
@@ -120,6 +175,7 @@ row(db, "Plain Theme", "Theme", "Themes/Plain Theme",
     presentation("Plain Theme", [("G-1", "Look", None, [("C-1", "Theme text")])]))
 row(db, "Late Addition", "Presentation", None,
     presentation("Late Addition", [("G-1", "Verse 1", None, [("C-1", "Saved while it was open")])]), scope=1)
+row(db, "Library", "PlaylistLibrary", None, library())
 db.commit()
 db.execute("VACUUM")
 db.close()

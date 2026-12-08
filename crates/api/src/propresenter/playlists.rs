@@ -309,7 +309,7 @@ fn file_of(bytes: &[u8]) -> Result<String, ProError> {
 }
 
 /// A URL's path with its percent escapes undone.
-fn decoded(bytes: &[u8]) -> Result<Vec<u8>, ProError> {
+pub(super) fn decoded(bytes: &[u8]) -> Result<Vec<u8>, ProError> {
     if bytes.len() > URL_MAX_BYTES {
         return Err(ProError::Malformed);
     }

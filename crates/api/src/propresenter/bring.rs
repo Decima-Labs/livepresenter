@@ -1,7 +1,6 @@
 //! Brings a `ProPresenter` library over in one go: every song, then the playlists, whose songs
 //! point at the songs just brought. What each song left out is said beside it. The library is
-//! either the workspace `ProPresenter` keeps in Application Support, whose songs alone come over
-//! for now, or a folder of files.
+//! either the workspace `ProPresenter` keeps in Application Support or a folder of files.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -104,7 +103,7 @@ pub fn bring(client: &Client, folder: &Path) -> Result<Vec<Brought>, BringError>
     Ok(run.said)
 }
 
-/// Each presentation the workspace lists, by its library and name.
+/// Each presentation the workspace lists by its library and name, then its playlists.
 fn from_workspace(client: &Client, database: &Path) -> Result<Vec<Brought>, BringError> {
     let workspace = Workspace::open(database).map_err(BringError::Workspace)?;
     let presentations = workspace
@@ -121,6 +120,7 @@ fn from_workspace(client: &Client, database: &Path) -> Result<Vec<Brought>, Brin
             workspace.pro(presentation),
         );
     }
+    run.playlists("Playlists".to_owned(), workspace.playlists());
     Ok(run.said)
 }
 
