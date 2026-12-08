@@ -426,6 +426,11 @@ body.filedrag .dropzone { border-color: var(--accent); color: var(--text); }
 #audioShuffle[aria-pressed=true] .lamp { background: var(--warn); }
 .item.track { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; column-gap: var(--s-6); min-height: 40px; }
 .track .m { font-family: var(--mono); font-variant-numeric: tabular-nums; }
+.item[data-sound] { padding-right: calc(var(--s-5) + var(--s-16)); }
+.item[data-sound] .warn-badge { right: var(--s-20); }
+.rowplay { position: absolute; right: var(--s-4); top: 50%; translate: 0 -50%; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--text-2); font-size: var(--t-2xs); cursor: pointer; }
+.rowplay:hover { background: var(--hover); color: var(--text); }
+.item.is-playing .rowplay { background: var(--live); color: var(--live-ink); box-shadow: none; }
 .track.is-playing .t { color: var(--live); }
 .track.is-playing .t::before { content: "\25B6\FE0E"; margin-right: var(--s-3); font-size: var(--t-2xs); vertical-align: 1px; }
 .tile .m { font-size: var(--t-xs); }

@@ -528,9 +528,10 @@ function cueRow(cue, meta, from = null) {
   const button = row(key, cueLabel(cue), meta, {
     current: () => app.pick.kind === "cue" && cueKey(app.pick.cue) === key && here(app.pick.from),
     live: () => cueKey(liveCue()?.cue) === key && (!app.liveFrom || here(app.liveFrom)),
-    onPick: () => pickCue(cue, from, null, !!from),
+    onPick: () => pickCue(cue, from),
     warning: cueWarning(cue),
   });
+  if (from && cue.kind === "media" && named("media", cue.media)?.kind === "audio") soundRow(button, cue.media, () => pickCue(cue, from, null, true));
   button.browse = () => (hintsInstead(cue, from) ? hintRow(from) : pickCue(cue, from));
   button.addEventListener("contextmenu", (event) => {
     const lead = cueItems(cue, 0, from);
@@ -1593,27 +1594,63 @@ function playSound(media) {
   soundCommand("audio_play", { play: { media: [media], repeat: true, crossfade_ms: 0 } });
 }
 
-// A click picks a track for Play and Add to playlist; a double-click plays it, so a stray click
-// never cuts into the music that's on.
+// A sound plays the same way wherever it sits: a click only picks it, and its row's play button, or Return on the
+// row, plays it, so a stray click never cuts into the music that's on. The button stops it while it plays.
+function soundRow(button, media, play) {
+  button.dataset.sound = media;
+  const glyph = el("span", { className: "rowplay", role: "button" });
+  glyph.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (app.link !== "up" || app.audio === undefined) return;
+    if (soundOn(media)) fadeSound();
+    else play();
+  });
+  button.append(glyph);
+  button.addEventListener("keydown", (event) => {
+    if (event.key !== "Enter" || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
+    event.preventDefault();
+    if (app.link === "up" && app.audio !== undefined && !soundOn(media)) play();
+  });
+  markSound(button);
+}
+
+function soundOn(media) {
+  return app.audio?.playing?.media === media && !app.audio.fading_out;
+}
+
+function markSound(button) {
+  const on = soundOn(button.dataset.sound);
+  button.classList.toggle("is-playing", on);
+  const glyph = button.querySelector(".rowplay");
+  const label = on ? "Stop" : "Play";
+  if (glyph.ariaLabel === label) return;
+  glyph.ariaLabel = label;
+  glyph.title = on ? "Fade it out" : "Play it (Return)";
+  glyph.textContent = on ? "■︎" : "▶︎";
+}
+
+function markSounds() {
+  for (const button of document.querySelectorAll("#shelf [data-sound]")) markSound(button);
+}
+
 function trackRow(item) {
   const input = renamer("media", item.id);
   if (input) return input;
-  const on = app.audio?.playing?.media === item.id;
-  const button = el("button", { className: `item track${on ? " is-playing" : ""}`, type: "button", "aria-current": String(app.track === item.id), title: item.name },
+  const button = el("button", { className: "item track", type: "button", "aria-current": String(app.track === item.id), title: item.name },
     el("span", { className: "t" }, item.name),
     el("span", { className: "m" }, item.duration_ms == null ? "" : clockText(Math.round(item.duration_ms / 1000))));
   button.dataset.media = item.id;
   // A picked track opens as the cue too, so the header's Add to playlist adds it, not the cue open before.
-  // The shelf isn't redrawn and the music isn't asked for again, so a double-click still plays from the row.
-  button.addEventListener("click", () => {
+  const pick = () => {
     app.track = item.id;
     for (const row of $$("#shelf .track")) row.setAttribute("aria-current", String(row.dataset.media === item.id));
     renderAudioBar();
     const cue = { kind: "media", media: item.id };
     app.pick = { kind: "cue", cue, from: null, at: null };
     loadSlides(cue);
-  });
-  button.addEventListener("dblclick", () => { if (app.link === "up" && app.audio !== undefined) playFrom(item.id); });
+  };
+  button.addEventListener("click", pick);
+  soundRow(button, item.id, () => { pick(); playFrom(item.id); });
   button.addEventListener("contextmenu", (event) => {
     event.preventDefault();
     const items = mediaItems(item.id);
@@ -5900,6 +5937,7 @@ async function soundCommand(command, args) {
   renderSoundCue();
   renderNowPlaying();
   if (app.shelf === "audio") renderShelf();
+  markSounds();
 }
 
 // A drag sends each new value as the last one lands, so the sound follows the slider without

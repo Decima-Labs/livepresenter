@@ -1,15 +1,15 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home with a sound item and a video with a soundtrack, playing into a file
 # in place of the speakers, and the operator app headless against it, through `app_drive.sh`. It checks that the Sound
-# meter in the live column reads Silent, that the playlist and the header call a sound item Audio, that clicking the sound in a playlist plays it at once with Play, Fade out and a
+# meter in the live column reads Silent, that the playlist and the header call a sound item Audio, that clicking the sound in a playlist only picks it and Return on its row plays it, with Play, Fade out and a
 # Volume slider at 100% and the meter reading its level, that dragging the slider to 50 reaches the engine and the
 # meter drops by about 12 dB, that Fade out ends the music and the meter goes back to Silent, that Clear all (F1) fades the music
 # out as ProPresenter's Clear All stops its audio, and says so, that a sound picked in a
 # playlist plays the playlist's sounds in turn from it, round to the first, that F5 (ProPresenter's Clear audio) fades it out, that the
 # Audio shelf lists the sound items with their lengths and the Media shelf doesn't, that clicking a track there picks
-# it without playing and opens it in the header, whose Add to playlist then adds it, that Add to playlist adds the picked track to a playlist, that double-clicking a track plays the
+# it without playing and opens it in the header, whose Add to playlist then adds it, that Add to playlist adds the picked track to a playlist, that double-clicking a track plays nothing and its play button plays the
 # shelf through from it, round to the top, with its name, place and a time-left countdown, that Pause holds it with
-# the countdown still and Play plays on into the next track, that Fade out ends it, that with Shuffle on a double-clicked track plays first and the rest of the bin follows in a random order, that the Live column shows the
+# the countdown still and Play plays on into the next track, that Fade out ends it, that with Shuffle on a track played from its button plays first and the rest of the bin follows in a random order, that the Live column shows the
 # track playing or paused with the same time left and a progress bar and drops it when it ends, that Play plays the
 # picked track when nothing is playing, that a picked video's
 # slider starts at 100% and sets the video's volume, and that the Live column shows the video playing with its time left, and that Next
@@ -22,7 +22,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-sound
 usage="usage: scripts/verify/app-sound.sh [--bin <dir>]: starts the engine with a sound item and a video and the operator app headless against it, then plays the sound, turns it down and fades it out from the app while reading the Sound meter, plays, pauses and fades the Audio shelf while reading the Live column, and sets the video's volume"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const t=(s)=>($(s)||{}).textContent||"";return {tag,walkMeta:($$("#shelf .item").find(b=>b.querySelector(".t")?.textContent==="walk-in")?.querySelector(".m")||{}).textContent||"",nextUp:t("#nextUp"),nextOff:!!($("#nextBtn")||{}).disabled,cue:t("#cueTitle"),addTo:v("#addToBtn"),picked:t("#shelf .track[aria-current=true] .t"),plsheet:!!($("#sheetPlaylist")||{}).open,plh:t("#plH"),link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),meta:t("#cueMeta"),sound:v("#soundCue"),vol:v("#volRow"),volume:($("#volume")||{}).value,out:t("#volOut"),now:t("#soundNow"),meter:t("#meterDb"),empty:v("#cueEmpty"),head:t("#cueEmptyHead"),all:v("#soundAll")?t("#soundAll"):"",err:(v("#cueErr")?t("#cueErr"):"")+(v("#volErr")?t("#volErr"):""),tracks:$$("#shelf .track").map(b=>b.querySelector(".t").textContent+"|"+b.querySelector(".m").textContent),bar:t("#audioNow"),left:t("#audioLeft"),pp:t("#audioPlay"),on:t("#shelf .track.is-playing .t"),np:$$("#nowPlaying .np").map(r=>r.dataset.kind+"|"+r.querySelector(".n").textContent),npleft:t("#nowPlaying .np .left"),npw:(($("#nowPlaying .np .prog i")||{}).style||{}).width||"",toast:$("#toast").classList.contains("on")?t("#toastText"):"",clearAll:!$("#clearAll").disabled,shuffle:($("#audioShuffle")||{getAttribute:()=>""}).getAttribute("aria-pressed")||"",inOrder:window.inOrder||""}'
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const t=(s)=>($(s)||{}).textContent||"";return {tag,rowplay:(($$("#shelf .item").find(b=>b.querySelector(".t")?.textContent==="walk-in")||{querySelector:()=>null}).querySelector(".rowplay")||{}).ariaLabel||"",walkMeta:($$("#shelf .item").find(b=>b.querySelector(".t")?.textContent==="walk-in")?.querySelector(".m")||{}).textContent||"",nextUp:t("#nextUp"),nextOff:!!($("#nextBtn")||{}).disabled,cue:t("#cueTitle"),addTo:v("#addToBtn"),picked:t("#shelf .track[aria-current=true] .t"),plsheet:!!($("#sheetPlaylist")||{}).open,plh:t("#plH"),link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),meta:t("#cueMeta"),sound:v("#soundCue"),vol:v("#volRow"),volume:($("#volume")||{}).value,out:t("#volOut"),now:t("#soundNow"),meter:t("#meterDb"),empty:v("#cueEmpty"),head:t("#cueEmptyHead"),all:v("#soundAll")?t("#soundAll"):"",err:(v("#cueErr")?t("#cueErr"):"")+(v("#volErr")?t("#volErr"):""),tracks:$$("#shelf .track").map(b=>b.querySelector(".t").textContent+"|"+b.querySelector(".m").textContent),bar:t("#audioNow"),left:t("#audioLeft"),pp:t("#audioPlay"),on:t("#shelf .track.is-playing .t"),np:$$("#nowPlaying .np").map(r=>r.dataset.kind+"|"+r.querySelector(".n").textContent),npleft:t("#nowPlaying .np .left"),npw:(($("#nowPlaying .np .prog i")||{}).style||{}).width||"",toast:$("#toast").classList.contains("on")?t("#toastText"):"",clearAll:!$("#clearAll").disabled,shuffle:($("#audioShuffle")||{getAttribute:()=>""}).getAttribute("aria-pressed")||"",inOrder:window.inOrder||""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -55,10 +55,12 @@ ask silent 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=playlists]
 [ "$(ui silent meter)" = Silent ] && [ "$(playing)" = None ] && ok "the meter reads Silent with nothing playing" || fail "before playing: engine $(playing), app $(cat "$evidence/silent.json")"
 [ "$(ui silent walkMeta)" = Audio ] && ok "the playlist calls the walk-in music Audio, as ProPresenter does" || fail "the walk-in row is labelled $(ui silent walkMeta)"
 
-ask play 'd.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="walk-in").click();await d.until(s=>s.sound&&s.meta==="Audio"&&s.now.startsWith("Playing")&&s.meter.endsWith(" dB"))'
+ask picked 'd.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="walk-in").click();await d.until(s=>s.sound&&s.meta==="Audio"&&s.rowplay==="Play");await d.hold(1000)'
+[ "$(playing)" = None ] && [ "$(ui picked now)" = "Not playing" ] && ok "clicking the sound in the playlist picks it and plays nothing, as a click on the Audio shelf does" || fail "clicking the sound: engine $(playing), app $(cat "$evidence/picked.json")"
+ask play 'd.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="walk-in").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));await d.until(s=>s.sound&&s.now.startsWith("Playing")&&s.meter.endsWith(" dB")&&s.rowplay==="Stop")'
 loud="$(db play)"
 [ "$(playing)" = walk-in ] && [ "$(ui play vol)" = True ] && [ "$(ui play out)" = "100%" ] && [ "$(ui play empty)" = False ] && [ "$loud" -ge -12 ] && [ "$loud" -le -6 ] \
-  && ok "clicking the sound in the playlist plays it at once, with Fade out and a Volume slider at 100%, and the meter reads $loud dB" || fail "cueing the sound: engine $(playing), app $(cat "$evidence/play.json")"
+  && ok "Return on the picked sound plays it and its row's button turns to Stop, with Fade out and a Volume slider at 100%, and the meter reads $loud dB" || fail "cueing the sound: engine $(playing), app $(cat "$evidence/play.json")"
 
 ask turned '{const v=d.$("#volume");v.value="50";v.dispatchEvent(new Event("input"));}await d.until(s=>s.out==="50%");await d.hold(2500)'
 quiet="$(db turned)"
@@ -68,7 +70,7 @@ quiet="$(db turned)"
 ask faded 'd.$("#soundFade").click();await d.until(s=>s.now==="Not playing"&&s.meter==="Silent")'
 [ "$(playing)" = None ] && ok "Fade out ends the music and the meter goes back to Silent" || fail "fading out: engine $(playing), app $(cat "$evidence/faded.json")"
 
-ask walk-in 'await d.until(s=>!s.clearAll);d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="walk-in").click();await d.until(s=>s.now.startsWith("Playing")&&s.clearAll)'
+ask walk-in 'await d.until(s=>!s.clearAll);d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="walk-in").querySelector(".rowplay").click();await d.until(s=>s.now.startsWith("Playing")&&s.clearAll)'
 ask cleared 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"F1",bubbles:true,cancelable:true}));await d.until(s=>s.toast!=="");await d.until(s=>s.now==="Not playing")'
 wait_for "the engine to finish the fade" '[ "$(playing)" = None ]' '"$cli" audio status' && [ "$(ui cleared toast)" = "Cleared the music" ] \
   && ok "with only the walk-in playing, Clear all is ready, and F1 fades the music out and says \"$(ui cleared toast)\"" || fail "F1 with music playing: engine $(playing), app $(cat "$evidence/cleared.json")"
@@ -91,11 +93,13 @@ before="$("$cli" playlist list 2>> "$log" | python3 -I -c 'import json,sys; prin
 ask binadd 'd.$("#audioAdd").click();await d.until(s=>s.plsheet);d.$("#plList [data-playlist=before] .btn:not([data-replace])").click();await d.until(s=>!s.plsheet)'
 after="$("$cli" playlist list 2>> "$log" | python3 -I -c 'import json,sys; print(sum(c.get("media")=="hymn" for p in json.load(sys.stdin)["playlists"] if p["id"]=="before" for c in p["items"]))')"
 [ "$((after - before))" = 1 ] && [ "$(ui binadd plh)" = "Add hymn to a playlist" ] && ok "Add to playlist adds the picked track to Before service" || fail "adding the track: hymn in it $before then $after times, app $(cat "$evidence/binadd.json")"
-ask binplay 'd.$$("#shelf .track").find(b=>b.querySelector(".t").textContent==="hymn").dispatchEvent(new MouseEvent("dblclick",{bubbles:true}));await d.until(s=>s.bar==="hymn \u00b7 1 of 2"&&s.on==="hymn"&&s.pp==="Pause"&&s.left!=="")'
+ask bindbl 'd.$$("#shelf .track").find(b=>b.querySelector(".t").textContent==="hymn").dispatchEvent(new MouseEvent("dblclick",{bubbles:true}));await d.hold(1500)'
+[ "$(playing)" = None ] && ok "double-clicking a track plays nothing" || fail "double-clicking a track: engine $(playing), app $(cat "$evidence/bindbl.json")"
+ask binplay 'd.$$("#shelf .track").find(b=>b.querySelector(".t").textContent==="hymn").querySelector(".rowplay").click();await d.until(s=>s.bar==="hymn \u00b7 1 of 2"&&s.on==="hymn"&&s.pp==="Pause"&&s.left!=="")'
 ask counted 'const from=d.snap("").left;await d.hold(1000);await d.until(s=>s.left!==""&&s.left!==from)'
 started="$(secs "$(ui binplay left)")"; counted="$(secs "$(ui counted left)")"
 [ "$(queued)" = hymn,walk-in ] && [ "$started" -ge 4 ] && [ "$started" -le 6 ] && [ "$counted" -lt "$started" ] \
-  && ok "double-clicking a track plays the shelf through from it, round to the top, with a countdown from $(ui binplay left) to $(ui counted left)" || fail "playing from the Audio shelf: engine $(queued), app $(cat "$evidence/binplay.json") then $(cat "$evidence/counted.json")"
+  && ok "a track's play button plays the shelf through from it, round to the top, with a countdown from $(ui binplay left) to $(ui counted left)" || fail "playing from the Audio shelf: engine $(queued), app $(cat "$evidence/binplay.json") then $(cat "$evidence/counted.json")"
 width="$(ui counted npw)"
 [ "$(ui counted np)" = '["audio|hymn"]' ] && [ "$(ui counted npleft)" = "$(ui counted left)" ] && [ -n "$width" ] && [ "$width" != 0% ] \
   && ok "the Live column shows hymn playing, $(ui counted npleft) left and its bar at $width" || fail "the Live column's audio: $(cat "$evidence/counted.json")"
@@ -166,11 +170,11 @@ for tone in 3:330 4:550 5:770 6:880; do
   setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=${tone#*:}:sample_rate=48000:duration=6" -ac 2 -c:a aac -b:a 192k "$files/tone-${tone%%:*}.m4a"
   setup "$cli" media import "$files/tone-${tone%%:*}.m4a" --id "tone-${tone%%:*}"
 done
-ask shuffled 'd.$("#shelves [data-shelf=audio]").click();await d.until(s=>s.tracks.length===6&&s.shuffle==="false");d.$("#audioShuffle").click();await d.until(s=>s.shuffle==="true");const o=audioOrder(),at=o.indexOf("hymn");window.inOrder=[...o.slice(at),...o.slice(0,at)].join(",");for(let i=0;i<8;i++){d.$$("#shelf .track").find(b=>b.querySelector(".t").textContent==="hymn").dispatchEvent(new MouseEvent("dblclick",{bubbles:true}));await d.hold(800);await d.until(s=>s.bar==="hymn \u00b7 1 of 6");if(app.audio.media.join(",")!==window.inOrder)break;}'
+ask shuffled 'd.$("#shelves [data-shelf=audio]").click();await d.until(s=>s.tracks.length===6&&s.shuffle==="false");d.$("#audioShuffle").click();await d.until(s=>s.shuffle==="true");const o=audioOrder(),at=o.indexOf("hymn");window.inOrder=[...o.slice(at),...o.slice(0,at)].join(",");for(let i=0;i<8;i++){d.$$("#shelf .track").find(b=>b.querySelector(".t").textContent==="hymn").querySelector(".rowplay").click();await d.hold(800);await d.until(s=>s.bar==="hymn \u00b7 1 of 6");if(app.audio.media.join(",")!==window.inOrder)break;}'
 order="$(queued)"
 [ "$(ui shuffled shuffle)" = true ] && [ "${order%%,*}" = hymn ] && [ "$order" != "$(ui shuffled inOrder)" ] \
   && [ "$(tr , '\n' <<< "$order" | sort | tr '\n' ,)" = "$(ui shuffled inOrder | tr , '\n' | sort | tr '\n' ,)" ] \
-  && ok "with Shuffle on, a double-clicked track plays first and the rest of the bin follows in a random order" || fail "shuffle: engine plays $order, the bin from hymn is $(ui shuffled inOrder), app $(cat "$evidence/shuffled.json")"
+  && ok "with Shuffle on, a track played from its button plays first and the rest of the bin follows in a random order" || fail "shuffle: engine plays $order, the bin from hymn is $(ui shuffled inOrder), app $(cat "$evidence/shuffled.json")"
 "$cli" audio stop --fade-ms 0 > /dev/null 2>> "$log"
 
 finish
