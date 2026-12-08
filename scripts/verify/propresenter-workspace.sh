@@ -1,0 +1,160 @@
+#!/bin/bash
+# Proves: `propresenter bring` with no folder finds the library current ProPresenter keeps in Application Support,
+# a SQLite workspace of Loro documents, and brings it over: each presentation it lists as a song with its words,
+# groups, arrangements, colours and design, including one saved only to the write-ahead log while ProPresenter is
+# open. A presentation whose slides aren't on this Mac and a damaged one get a refusal that quotes nothing, while themes
+# and scope-1 rows are passed over. Naming the workspace's own folder brings the same. ProPresenter's database,
+# log and shared memory are byte for byte as they were, nothing is added beside them, and a second run leaves
+# everything as it is.
+# Paths: ^crates/api/src/propresenter/(workspace|bring)\.rs$
+# Paths: ^scripts/verify/(propresenter-workspace\.sqlite3|make_pp_workspace\.py)$
+# Paths: ^\.cargo/audit\.toml$
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
+set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
+usage="usage: scripts/verify/propresenter-workspace.sh [--bin <dir>]: launches the built engine on a scratch home and brings a made-up ProPresenter workspace over through the CLI"
+bin="target/debug"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --bin) bin="${2:?--bin needs a folder}"; shift 2 ;;
+    -h|--help) echo "$usage"; exit 0 ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { echo "propresenter-workspace: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
+bin="$(cd "$bin" && pwd)" || { echo "propresenter-workspace: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+engine="$bin/livepresenterd"
+cli="$bin/livepresenter"
+for binary in "$engine" "$cli"; do
+  [ -x "$binary" ] || { echo "propresenter-workspace: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+done
+
+evidence="$root/evidence/propresenter-workspace/$(date +%Y%m%d-%H%M%S)-$$"
+setup mkdir -p "$evidence"
+setup_into home mktemp -d "${TMPDIR:-/tmp}/workspace-home.XXXXXX"
+setup_into mac mktemp -d "${TMPDIR:-/tmp}/workspace-mac.XXXXXX"
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_FFMPEG_DIR
+export LIVEPRESENTER_HOME="$home"
+log="$evidence/steps.log"
+failures=0
+engine_pid=""
+
+note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
+ok() { note "ok   $*"; }
+fail() { note "FAIL $*"; failures=$((failures + 1)); }
+cleanup() {
+  stop_pid "$engine_pid"
+  rm -rf "${home:?}" "${mac:?}"
+}
+trap cleanup EXIT
+
+{
+  echo "revision $(git -C "$root" rev-parse HEAD 2>/dev/null || echo none)$(git -C "$root" diff --quiet HEAD 2>/dev/null || echo ' dirty')"
+  shasum -a 256 "$engine" "$cli"
+} > "$evidence/revision.txt"
+
+support="$mac/Library/Application Support/RenewedVision/ProPresenter"
+workspace="$support/Workspaces/8F14E45F-CEEA-4E67-9F4A-5D3C2B1A0E9D"
+store="$workspace/DocumentStore"
+setup mkdir -p "$store" "$support/Workspaces/not-a-workspace"
+setup cp "$root/scripts/verify/propresenter-workspace.sqlite3" "$store/workspace-v1.sqlite3"
+# A row ProPresenter has saved to its write-ahead log but not yet into the database, as while it's open: Python
+# leaves without closing, so nothing folds the log back in.
+setup python3 -I - "$store/workspace-v1.sqlite3" <<'PY'
+import os, sqlite3, sys
+db = sqlite3.connect(sys.argv[1], isolation_level=None)
+db.execute("PRAGMA journal_mode = WAL")
+db.execute("PRAGMA wal_autocheckpoint = 0")
+db.execute("INSERT INTO workspace_streams SELECT randomblob(16), 0, 1, kind, 'All Songs/Late Addition', availability, snapshot,"
+           " version_vector, sha256, byte_count, updated_at_ms FROM workspace_streams WHERE scope = 1")
+sys.stdout.flush()
+os._exit(0)
+PY
+[ -s "$store/workspace-v1.sqlite3-wal" ] || { fail "the write-ahead log wasn't left behind to read"; exit 1; }
+snapshot() { (cd "$support" && find . -print0 | sort -z | xargs -0 ls -ldT && shasum -a 256 Workspaces/*/DocumentStore/*); }
+setup_to "$evidence/before.txt" snapshot
+
+LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
+engine_pid=$!
+wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+
+HOME="$mac" "$cli" propresenter bring > "$evidence/bring.out" 2> "$evidence/bring.err"
+code=$?
+[ "$code" = 0 ] && ok "propresenter bring with no folder runs over the workspace" || fail "propresenter bring: exit $code; $(head -c 300 "$evidence/bring.err")"
+python3 -I - "$evidence/bring.out" > "$evidence/bring-check.txt" <<'PY'
+import json, sys
+try:
+    rows = {r["file"]: (r["ok"], r["said"]) for r in json.load(open(sys.argv[1]))}
+except Exception as e:
+    print("unreadable:", e); sys.exit()
+want = {
+    "All Songs/Lamplit Shore": (True, "Added Lamplit Shore to Songs. Left out 1 font shown in the nearest of ours: Helvetica; 1 group no arrangement uses: Tag."),
+    "All Songs/Late Addition": (True, "Added Late Addition to Songs. Left out 1 font shown in the nearest of ours: Helvetica."),
+    "Hymns/Plain Order": (True, "Added Plain Order to Songs. Left out 1 font shown in the nearest of ours: Helvetica."),
+}
+refused = {
+    "Hymns/Not Downloaded": "ProPresenter lists it but hasn't got its slides on this Mac",
+    "All Songs/Damaged": "it's damaged",
+}
+bad = [f"{k}: {rows.get(k)}" for k, v in want.items() if rows.get(k) != v]
+for name, starts in refused.items():
+    if name not in rows or rows[name][0] or not rows[name][1].startswith(starts):
+        bad.append(f"{name} wasn't refused as it should be: {rows.get(name)}")
+if any("MARKER" in said for _, said in rows.values()):
+    bad.append("a row quoted a file")
+extra = set(rows) - set(want) - set(refused)
+if extra:
+    bad.append(f"rows it should pass over: {sorted(extra)}")
+print("ok" if not bad else "; ".join(bad))
+PY
+[ "$(cat "$evidence/bring-check.txt")" = ok ] && ok "each presentation gets a row saying what was added and left out, the row only in the write-ahead log among them; one not on this Mac and a damaged one are refused quoting nothing; the theme and scope-1 rows are passed over" || fail "the rows: $(cat "$evidence/bring-check.txt")"
+
+"$cli" song show lamplit-shore > "$evidence/lamplit.out" 2>&1
+python3 -I - "$evidence/lamplit.out" > "$evidence/lamplit-check.txt" <<'PY'
+import json, sys
+try:
+    s = json.load(open(sys.argv[1]))
+except Exception as e:
+    print("unreadable:", e); sys.exit()
+text = json.dumps(s)
+bad = []
+for words in ("Lanterns low along the quay", "Made-up harbour, made-up light", "A second chorus slide"):
+    if words not in text:
+        bad.append(f"no {words!r}")
+if s.get("author") != "A. Example":
+    bad.append(f"author {s.get('author')!r}")
+names = sorted(a.get("name") for a in s.get("arrangements", []))
+if names != ["Main", "Twice"]:
+    bad.append(f"arrangements {names}")
+verse = s["sections"][0]
+if verse.get("color") != "#cc1a1a":
+    bad.append(f"verse colour {verse.get('color')!r}")
+items = verse["looks"][0]["items"]
+if [i["content"].get("fill") for i in items if i["content"]["kind"] == "shape"] != ["#1a1a4d"]:
+    bad.append("the slide's background didn't come over")
+style = [i["content"]["style"] for i in items if i["content"]["kind"] == "words"]
+if [(x["color"], x["size"], x["bold"], x["align"], x["position"]) for x in style] != [("#ffe533", 72, True, "center", "middle")]:
+    bad.append(f"the words' look {style}")
+print("ok" if not bad else "; ".join(bad))
+PY
+[ "$(cat "$evidence/lamplit-check.txt")" = ok ] && ok "Lamplit Shore holds its words, author, both arrangements, its group colour and its slides' background and words' look" || fail "Lamplit Shore: $(cat "$evidence/lamplit-check.txt"); $(head -c 400 "$evidence/lamplit.out")"
+
+HOME="$mac" "$cli" propresenter bring "$workspace" > "$evidence/again.out" 2> "$evidence/again.err"
+python3 -I -c '
+import json, sys
+rows = {r["file"]: r["said"] for r in json.load(open(sys.argv[1]))}
+sys.exit(0 if rows.get("All Songs/Lamplit Shore") == "Lamplit Shore is already in Songs, so it was left as it is"
+         and rows.get("Hymns/Plain Order") == "Plain Order is already in Songs, so it was left as it is" else 1)' "$evidence/again.out" \
+  && ok "naming the workspace's folder brings the same library, and a second run leaves what was brought as it is" || fail "the second run: $(head -c 400 "$evidence/again.out")"
+setup_to "$evidence/after.txt" snapshot
+cmp -s "$evidence/before.txt" "$evidence/after.txt" \
+  && ok "ProPresenter's database, write-ahead log and shared memory are byte for byte as they were, with nothing added beside them" || fail "ProPresenter's files changed: $(diff "$evidence/before.txt" "$evidence/after.txt" | head -c 400)"
+
+if [ "$failures" -eq 0 ]; then
+  note "propresenter-workspace: passed; evidence in ${evidence#"$root"/}"
+else
+  note "propresenter-workspace: $failures step(s) failed; evidence in ${evidence#"$root"/}"
+  exit 1
+fi
