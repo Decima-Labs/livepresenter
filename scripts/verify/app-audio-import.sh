@@ -37,9 +37,9 @@ ask picked 'const i=d.$("#importFile");const t=new DataTransfer();t.items.add('"
 [ "$(ui picked pptx)" = True ] && [ "$(ui picked song)" = False ] && [ "$(ui picked pptxH)" = "Import audio" ] && [ "$(ui picked pptxBtn)" = "Add to Audio" ] \
   && ok "a picked .m4a opens Import's sheet as a sound, with Add to Audio" || fail "the picked .m4a: $(cat "$evidence/picked.json")"
 
-ask added 'd.$("#pptxImport").click();await d.until(s=>!s.pptx&&s.tracks.includes("Walk-in"))'
+ask added 'd.$("#pptxImport").click();await d.until(s=>!s.pptx&&document.activeElement?.classList.contains("renamer"));document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));await d.until(s=>s.tracks.includes("Walk-in"))'
 [ "$(kind walk-in)" = audio ] && [ "$(ui added tracks)" = '["Walk-in"]' ] \
-  && ok "Add to Audio puts it on the Audio shelf as a sound" || fail "adding the sound: engine $(kind walk-in), app $(cat "$evidence/added.json")"
+  && ok "Add to Audio puts it on the Audio shelf as a sound, its name Walk-in offered for typing over first" || fail "adding the sound: engine $(kind walk-in), app $(cat "$evidence/added.json")"
 
 ask dropped 'const t=new DataTransfer();for(const f of ['"$(file "$files/bell.wav" "Bell.wav"),$(file "$files/bell.wav" "Chime.wav")"'])t.items.add(f);const e=new Event("drop",{bubbles:true,cancelable:true});Object.defineProperty(e,"dataTransfer",{value:t});const o=new Event("dragover",{bubbles:true,cancelable:true});Object.defineProperty(o,"dataTransfer",{value:t});d.$("#shelf").dispatchEvent(o);d.$("#shelf").dispatchEvent(e);await d.until(s=>s.batch&&!s.batchDoneOff)'
 rows="$(ui dropped batchRows)"
