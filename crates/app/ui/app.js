@@ -560,6 +560,7 @@ function renderDock() {
   if (app.drawn.dock === drawn) return markShelf();
   app.drawn.dock = drawn;
   $("#plDockTitle").textContent = playlist.name;
+  $("#plDockTitle").title = playlist.name;
   $("#plDockRows").replaceChildren(...(playlist.items.length ? playlist.items.map((cue, at) => itemRow(playlist, cue, at))
     : [el("div", { className: "empty-state", id: "plDockEmpty" }, "Drag songs and media here, or press Return on a song.")]));
 }
