@@ -240,6 +240,12 @@ enum MediaAction {
         id: String,
         #[arg(long, default_value = "fit")]
         scaling: String,
+        /// Turn it clockwise on the screens: none, right, half or left
+        #[arg(long, default_value = "none")]
+        rotation: String,
+        /// Mirror it left to right, before any turn
+        #[arg(long)]
+        flip: bool,
         #[arg(long)]
         start_ms: Option<u64>,
         #[arg(long)]
@@ -888,28 +894,6 @@ fn media_volume(id: String, volume: u8, client: &Client) -> Result<String> {
     )?)
 }
 
-fn media_settings(
-    id: String,
-    scaling: &str,
-    start_ms: Option<u64>,
-    end_ms: Option<u64>,
-    loops: bool,
-    soft: bool,
-    client: &Client,
-) -> Result<String> {
-    let settings = livepresenter_api::library::MediaSettings {
-        scaling: serde_json::from_value(serde_json::Value::from(scaling))
-            .context("scaling is fit, fill or stretch")?,
-        start_ms,
-        end_ms,
-        loops,
-        soft,
-    };
-    Ok(serde_json::to_string(
-        &client.media_settings(&MediaId::try_from(id)?, &settings)?,
-    )?)
-}
-
 fn media_folder(id: String, folder: Option<String>, client: &Client) -> Result<String> {
     let folder = livepresenter_api::library::MediaFolder {
         folder: folder.map(Label::try_from).transpose()?,
@@ -958,11 +942,26 @@ fn media(action: MediaAction, client: &Client) -> Result<String> {
         MediaAction::Settings {
             id,
             scaling,
+            rotation,
+            flip,
             start_ms,
             end_ms,
             loops,
             soft,
-        } => media_settings(id, &scaling, start_ms, end_ms, loops, soft, client)?,
+        } => {
+            let settings = livepresenter_api::library::MediaSettings {
+                scaling: serde_json::from_value(serde_json::Value::from(scaling))
+                    .context("scaling is fit, fill or stretch")?,
+                rotation: serde_json::from_value(serde_json::Value::from(rotation))
+                    .context("rotation is none, right, half or left")?,
+                flip,
+                start_ms,
+                end_ms,
+                loops,
+                soft,
+            };
+            serde_json::to_string(&client.media_settings(&MediaId::try_from(id)?, &settings)?)?
+        }
         MediaAction::Delete { id } => {
             serde_json::to_string(&client.media_delete(&MediaId::try_from(id)?)?)?
         }

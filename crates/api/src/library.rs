@@ -846,6 +846,13 @@ pub struct MediaSummary {
     /// How a picture or video fills a screen of another shape; absent for sound and presentations.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub scaling: Option<Scaling>,
+    /// How a picture or video is turned on the screens; absent for sound and presentations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub rotation: Option<Rotation>,
+    /// Whether a picture or video is mirrored left to right before it's turned; absent for sound
+    /// and presentations.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub flip: Option<bool>,
     /// Where a video starts playing, in milliseconds from its start, when it skips some.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_ms: Option<u64>,
@@ -881,15 +888,47 @@ impl Scaling {
     }
 }
 
-/// A picture or video's settings, all set at once: how it fills the screen and, for a video, the
-/// part of it that plays and whether it loops. A start or end left out plays from the start or to
-/// the end, and a video left without `loops` stops at its end. `soft` dissolves across the loop
-/// point and is ignored when the video doesn't loop.
+/// How far a picture or video is turned clockwise on the screens.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Rotation {
+    #[default]
+    None,
+    /// A quarter turn clockwise.
+    Right,
+    Half,
+    /// A quarter turn anticlockwise.
+    Left,
+}
+
+impl Rotation {
+    #[must_use]
+    pub fn is_none(&self) -> bool {
+        *self == Self::None
+    }
+
+    /// Whether it stands the picture on its side, so its width and height swap.
+    #[must_use]
+    pub fn sideways(self) -> bool {
+        matches!(self, Self::Right | Self::Left)
+    }
+}
+
+/// A picture or video's settings, all set at once: how it fills the screen and is turned and,
+/// for a video, the part of it that plays and whether it loops. A start or end left out plays from
+/// the start or to the end, and a video left without `loops` stops at its end. `soft` dissolves
+/// across the loop point and is ignored when the video doesn't loop.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MediaSettings {
     #[serde(default)]
     pub scaling: Scaling,
+    /// Turns the picture or video on the screens, after any flip.
+    #[serde(default, skip_serializing_if = "Rotation::is_none")]
+    pub rotation: Rotation,
+    /// Mirrors the picture or video left to right.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flip: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub start_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
