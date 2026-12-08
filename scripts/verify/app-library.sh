@@ -269,8 +269,8 @@ ask pl-new 'd.$("#newPlBtn").click();await d.until(s=>s.plOpen);d.type("#plName"
   && ok "New playlist on the Playlists shelf makes Youth Night from just a name, with its one Make playlist button" || fail "New playlist: $(cat "$evidence/pl-new.json") engine $(pl_items youth-night 2>&1)"
 ask pl-song "$(shelf songs)$(pick "Harbour Lights")"'d.$("#addToBtn").click();await d.until(s=>s.plOpen&&s.plRows.length===3);d.report(d.snap("pl-sheet"));d.$("#plList [data-playlist=youth-night] button").click();await d.until(s=>!s.plOpen)'
 grep -m1 '"tag":"pl-sheet"' "$report" > "$evidence/pl-sheet.json"
-[ "$(ui pl-sheet plH)" = "Add Harbour Lights to a playlist" ] && [ "$(ui pl-sheet plRows)" = '["empty-one: 0 items", "sunday: 3 items, already has it", "youth-night: 0 items"]' ] && [ "$(pl_items youth-night)" = '["harbour-lights"]' ] \
-  && ok "Add to playlist on an open song lists every playlist, says which already has it, and adds it to the one picked" \
+[ "$(ui pl-sheet plH)" = "Add Harbour Lights to a playlist" ] && [ "$(ui pl-sheet plRows)" = '["sunday: 3 items, already has it", "empty-one: 0 items", "youth-night: 0 items"]' ] && [ "$(pl_items youth-night)" = '["harbour-lights"]' ] \
+  && ok "Add to playlist on an open song lists every playlist, the one opened lately first, says which already has it, and adds it to the one picked" \
   || fail "adding a song: sheet $(ui pl-sheet plH) $(ui pl-sheet plRows), engine $(pl_items youth-night)"
 ask pl-bible "$(shelf bibles)$(pick "Loop Made-Up Translation")"'d.type("#ref","John 3:16");await d.until(s=>s.slides.length>0&&s.addTo);d.$("#addToBtn").click();await d.until(s=>s.plOpen);d.$("#plList [data-playlist=youth-night] button").click();await d.until(s=>!s.plOpen)'
 [ "$(pl_items youth-night)" = '["harbour-lights", "John"]' ] \
@@ -295,10 +295,10 @@ ask pl-remove 'd.$("#plRemove").click();await d.until(s=>!s.plCtl)'
   || fail "Move up then Remove: after Move up $up_order, after Remove $(pl_items youth-night); app $(cat "$evidence/pl-pick.json")"
 "$cli" playlist add youth-night '{"kind":"media","media":"red"}' > /dev/null 2>> "$log"
 ask pl-held "$(shelf playlists)"'await d.until(s=>s.rows.length===5);d.$$("#shelf .item")[3].click();await d.until(s=>s.title==="Harbour Lights"&&s.plCtl)'
-ask pl-after "$(shelf bibles)$(pick "Loop Made-Up Translation")"'d.type("#ref","John 3:16");await d.until(s=>s.slides.length>0&&s.addTo);d.$("#addToBtn").click();await d.until(s=>s.plOpen&&s.plSwap.length===1);d.report(d.snap("pl-swap-offer"));d.$("#plList [data-playlist=youth-night] button:not([data-replace])").click();await d.until(s=>!s.plOpen)'
+ask pl-after "$(shelf bibles)$(pick "Loop Made-Up Translation")"'d.type("#ref","John 3:16");await d.until(s=>s.slides.length>0&&s.addTo);d.$("#addToBtn").click();await d.until(s=>s.plOpen&&s.plSwap.length===0);d.$("#plSwapShow").click();await d.until(s=>s.plSwap.length===1);d.report(d.snap("pl-swap-offer"));d.$("#plList [data-playlist=youth-night] button:not([data-replace])").click();await d.until(s=>!s.plOpen)'
 grep -m1 '"tag":"pl-swap-offer"' "$report" > "$evidence/pl-swap-offer.json"
 after_order="$(pl_items youth-night)"
-ask pl-swap "$(shelf media)$(pick "Red card")"'d.$("#addToBtn").click();await d.until(s=>s.plOpen&&s.plSwap.length===1);d.report(d.snap("pl-swap-sheet"));d.$("#plList [data-playlist=youth-night] [data-replace]").click();await d.until(s=>!s.plOpen&&s.toast.startsWith("Put"))'
+ask pl-swap "$(shelf media)$(pick "Red card")"'d.$("#addToBtn").click();await d.until(s=>s.plOpen);d.$("#plSwapShow").click();await d.until(s=>s.plSwap.length===1);d.report(d.snap("pl-swap-sheet"));d.$("#plList [data-playlist=youth-night] [data-replace]").click();await d.until(s=>!s.plOpen&&s.toast.startsWith("Put"))'
 grep -m1 '"tag":"pl-swap-sheet"' "$report" > "$evidence/pl-swap-sheet.json"
 [ "$(ui pl-swap-offer plSwap)" = '["youth-night: Replace Harbour Lights"]' ] && [ "$after_order" = '["harbour-lights", "John", "red"]' ] \
   && ok "with a playlist item open, Add puts the new item straight after it rather than at the end" \

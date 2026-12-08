@@ -34,7 +34,7 @@ want = [
     "Clear", "Clear all = F1", "Clear all, pressed twice = Esc", "Clear slide = F2", "Clear media = F3", "Clear props = F4", "Clear audio = F5", "Clear message = F6", "Clear announcements = F7", "Clear lower third = F8", "Logo = F12", "Undo the last clear = Z",
     "Slides", "Next slide, or the picked item's first when nothing is up = → or Space or Page Down", "Previous slide = ← or Page Up", "Go to the slide with that number, counting from 1 = 0–9 then ↩",
     "Song groups", "Next group whose name starts with the letter, like C for Chorus = A–Z", "That verse = 1–9",
-    "Playlist", "Move the open playlist item up = ⌥↑", "Move the open playlist item down = ⌥↓", "Put back the last playlist move = ⌘Z",
+    "Playlist", "Move the open playlist item up = ⌥↑", "Move the open playlist item down = ⌥↓", "Undo the last playlist add or move = ⌘Z",
     "Library", "Pick the next item in the list = ↓", "Pick the item before = ↑", "Search the library = ⌘F", "Look up a Bible passage = ⌘B", "Bigger slides = ⌘+", "Smaller slides = ⌘-",
     "Backup Mac", "Take over from the main Mac = ⇧⌘T",
     "Song editor", "Edit the picked song, and back to Run = ⌘E", "Copy the picked slides = ⌘C", "Paste copied slides after the picked one, in this song or another = ⌘V", "Delete the picked slides = ⌦ or ⌫", "Redo = ⇧⌘Z", "Undo = ⌘Z",

@@ -639,7 +639,9 @@
     <header><h2 id="plH">Add to playlist</h2><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
     <div class="body">
       <div class="field" id="plBgField" hidden><span class="lab" id="plBgLab">Behind the countdown</span><div class="groups" id="plBgs" role="group" aria-labelledby="plBgLab"></div></div>
+      <input class="input" id="plFind" type="search" autocomplete="off" spellcheck="false" placeholder="Find a playlist" aria-label="Find a playlist" hidden>
       <div class="kvlist" id="plList"></div>
+      <div class="row" id="plSwapRow" hidden><button class="btn sm" type="button" id="plSwapShow" aria-expanded="false">Replace an item instead</button></div>
       <div class="field"><label for="plName" id="plNameLab">New playlist</label><div class="row"><input class="input grow" id="plName" autocomplete="off" spellcheck="false" placeholder="Sunday Morning"><button class="btn" type="button" id="plCreate" disabled>Make playlist</button></div></div>
       <div class="field" id="plFolderField"><label for="plFolder">Folder</label><input class="input" id="plFolder" list="plFolders" autocomplete="off" spellcheck="false" placeholder="None, or a name like Sunday AM"><datalist id="plFolders"></datalist></div>
     </div>

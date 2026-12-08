@@ -75,7 +75,7 @@ Press **?** in the app to see these keys at any time. This list is the same one 
 | **Playlist** | |
 | Move the open playlist item up | ⌥↑ |
 | Move the open playlist item down | ⌥↓ |
-| Put back the last playlist move | ⌘Z |
+| Undo the last playlist add or move | ⌘Z |
 | **Library** | |
 | Pick the next item in the list | ↓ |
 | Pick the item before | ↑ |
