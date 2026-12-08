@@ -31,8 +31,8 @@ hold 4
 failures=0
 if kill -0 "$pid" 2>/dev/null; then note "ok   the app is still running 4 s after launch"; else note "FAIL the app exited: $(tail -3 "$evidence/app.log")"; failures=$((failures + 1)); fi
 swift "$root/scripts/verify/windows.swift" "$pid" > "$evidence/windows.json" 2>>"$log"
-registered="$(lsappinfo info -only pid -app "pid=$pid" 2>/dev/null)"
-if python3 -I -c 'import json,sys; w=json.load(open(sys.argv[1])); sys.exit(0 if not w["windows"] and any(x["width"] >= 800 and x["height"] >= 500 for x in w["hidden"]) else 1)' "$evidence/windows.json" && [ -z "$registered" ]; then
+registered="$(python3 -I "$root/scripts/verify/app_kind.py" "$pid")"
+if python3 -I -c 'import json,sys; w=json.load(open(sys.argv[1])); sys.exit(0 if not w["windows"] and any(x["width"] >= 800 and x["height"] >= 500 for x in w["hidden"]) else 1)' "$evidence/windows.json" && [[ "$registered" =~ ^(BackgroundOnly)?$ ]]; then
   note "ok   it made its window and kept it off screen and out of the Dock: $(cat "$evidence/windows.json")"
 else
   note "FAIL want one hidden window, none on screen and no Dock icon: $(cat "$evidence/windows.json"), app registration '$registered'"

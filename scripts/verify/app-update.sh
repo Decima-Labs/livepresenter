@@ -45,7 +45,7 @@ cleanup() {
 built="$("$root/scripts/assemble-app.sh" --bin "$bin" --version 0.9.0-beta.1 --out "$real/assembly" 2>>"$log")" || { note "scripts/assemble-app.sh couldn't lay out the app: $(tail -c 400 "$log")"; exit 2; }
 sign_app() {
   local binary entitlements
-  for binary in "$1/Contents/MacOS/"*; do
+  for binary in "$1/Contents/MacOS/"* "$1/Contents/Helpers/"*; do
     [ "$(basename "$binary")" = livepresenter-app ] && continue
     entitlements=()
     [ "$(basename "$binary")" = livepresenterd ] && entitlements=(--entitlements "$root/scripts/engine.entitlements")
@@ -275,7 +275,7 @@ wait_for --within 60 "the new app to run the loop's script" 'grep -q "\"tag\":\"
   || fail "the app in place says $(plist "$installed" LivePresenterVersion), marker $(ls "$installed/Contents/Resources/update-marker.txt" 2>&1)"
 wait_for --within 60 "the new app's engine" '[ -n "$(engine_now)" ] && [ "$(engine_now)" != "$engine_before" ] && "$cli" health > /dev/null 2>&1' 'cat "$home/engine.json"'
 engine_pid="$(engine_now)"
-[ "$(ps -o comm= -p "${engine_pid:-0}")" = "$installed_bin/livepresenterd" ] && ! kill -0 "$engine_before" 2>/dev/null \
+[ "$(ps -o comm= -p "${engine_pid:-0}")" = "$installed/Contents/Helpers/livepresenterd" ] && ! kill -0 "$engine_before" 2>/dev/null \
   && ok "the old engine stopped and the new app started the new one beside it (pid $engine_before, then $engine_pid)" \
   || fail "the engine after the update: pid $engine_pid running $(ps -o comm= -p "${engine_pid:-0}"), old $engine_before $(kill -0 "$engine_before" 2>/dev/null && echo 'still up')"
 "$cli" song list > "$evidence/songs-after.json" 2>>"$log"

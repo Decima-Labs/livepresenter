@@ -114,6 +114,27 @@ fn log_filter() -> Result<tracing_subscriber::EnvFilter> {
     Ok(filter.add_directive("ureq_proto=info".parse()?))
 }
 
+/// The operator app is the one LivePresenter in the Dock and the menu bar: an engine that shows
+/// screens is an accessory, whose windows show without an icon, and it leaves focus where it is.
+fn event_loop(audience_window: bool) -> Result<EventLoop<app::UserEvent>> {
+    let mut builder = EventLoop::<app::UserEvent>::with_user_event();
+    #[cfg(target_os = "macos")]
+    {
+        use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
+        builder
+            .with_activation_policy(if audience_window {
+                ActivationPolicy::Accessory
+            } else {
+                ActivationPolicy::Prohibited
+            })
+            .with_default_menu(false)
+            .with_activate_ignoring_other_apps(false);
+    }
+    #[cfg(not(target_os = "macos"))]
+    let _ = audience_window;
+    builder.build().context("creating the window event loop")
+}
+
 fn run() -> Result<()> {
     if let Some(shim) = livepresenter_decklink_sys::requested() {
         return livepresenter_decklink_sys::serve(&shim)
@@ -131,15 +152,7 @@ fn run() -> Result<()> {
     tracing::info!(home = %home.dir().display(), product = livepresenter_api::PRODUCT_NAME, "engine starting");
 
     let audience_window = args.audience_window && !args.headless;
-    let mut builder = EventLoop::<app::UserEvent>::with_user_event();
-    #[cfg(target_os = "macos")]
-    if !audience_window {
-        use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
-        builder
-            .with_activation_policy(ActivationPolicy::Prohibited)
-            .with_default_menu(false);
-    }
-    let event_loop = builder.build().context("creating the window event loop")?;
+    let event_loop = event_loop(audience_window)?;
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();
     let player = std::sync::Arc::new(video::Player::new(event_loop.create_proxy()));
     let (on_screen, looping) = (player.on_screen(), player.looping());

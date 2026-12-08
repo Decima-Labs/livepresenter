@@ -118,6 +118,13 @@ pub fn restart_engine(home: &Path) -> Result<(), String> {
     }
 }
 
+/// The bundled engine, in `Contents/Helpers` with the FFmpeg and DeckLink shim it runs. In
+/// `Contents/MacOS` macOS would list it as the app it shares the bundle with, a regular app, and
+/// flash a second LivePresenter in the Dock each time it starts.
+fn engine_program(dir: &Path) -> PathBuf {
+    dir.with_file_name("Helpers").join("livepresenterd")
+}
+
 fn spawn_engine(dir: &Path, home: &Path) -> Option<Child> {
     let log = std::env::var_os("HOME")
         .map(|user| PathBuf::from(user).join("Library/Logs/LivePresenter"))
@@ -134,7 +141,7 @@ fn spawn_engine(dir: &Path, home: &Path) -> Option<Child> {
         None => (Stdio::null(), Stdio::null()),
     };
     // The engine still stays offscreen when LIVEPRESENTER_HEADLESS is set.
-    Command::new(dir.join("livepresenterd"))
+    Command::new(engine_program(dir))
         .arg("--home")
         .arg(home)
         .arg("--audience-window")

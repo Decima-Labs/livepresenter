@@ -19,9 +19,11 @@ source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 # symlink wouldn't do, as the app follows it back to target/debug. Its engine log goes in a
 # scratch user folder rather than the Mac's own Library.
 macos="$scratch/LivePresenter.app/Contents/MacOS"
+helpers="$scratch/LivePresenter.app/Contents/Helpers"
 no_cameras "$scratch/bundle-cameras"
-setup mkdir -p "$macos" "$scratch/user"
-setup cp "$app" "$engine" "$macos/"
+setup mkdir -p "$macos" "$helpers" "$scratch/user"
+setup cp "$app" "$macos/"
+setup cp "$engine" "$helpers/"
 setup python3 -I "$root/scripts/verify/make_library.py" "$home" 12 2
 # A fake NDI runtime, so the engine has an NDI sender to put back; it must sit in a folder only its owner can write.
 command -v cc > /dev/null || { echo "app-recovery: no C compiler; run xcode-select --install" >&2; exit 2; }
@@ -34,7 +36,7 @@ now_ms() { python3 -I -c 'import time; print(int(time.time() * 1000))'; }
 hung=""
 # A hung engine ignores the TERM cleanup sends, so it is killed outright, and so is any engine the app started from
 # this run's bundle that the run lost track of; no other engine runs from it.
-trap '[ -z "$hung" ] || kill -KILL "$hung" 2>/dev/null; cleanup; pkill -KILL -f "^$macos/livepresenterd " 2>/dev/null' EXIT
+trap '[ -z "$hung" ] || kill -KILL "$hung" 2>/dev/null; cleanup; pkill -KILL -f "^$helpers/livepresenterd " 2>/dev/null' EXIT
 times="$evidence/recovery.json"
 setup_to "$times" echo '{}'
 keep_time() { setup python3 -I -c 'import json,sys; p=sys.argv[1]; v=json.load(open(p)); v[sys.argv[2]]=int(sys.argv[3]); json.dump(v, open(p, "w"), indent=2)' "$times" "$1" "$2"; }
