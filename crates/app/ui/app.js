@@ -3010,10 +3010,10 @@ function renderPlaylistBackground(cue) {
   }));
 }
 
-async function addToPlaylist(playlist, replace) {
+async function addToPlaylist(playlist, replace, after = heldAt(playlist)) {
   const held = heldAt(playlist);
   const old = held < 0 ? null : cueLabel(playlist.items[held]);
-  const at = held < 0 ? null : replace ? held : held + 1;
+  const at = replace ? (held < 0 ? null : held) : after < 0 ? null : after + 1;
   const cue = app.plFor;
   const landed = at ?? playlist.items.length;
   const before = playlist.items[landed - 1];
@@ -3022,7 +3022,8 @@ async function addToPlaylist(playlist, replace) {
     stored = await invoke("playlist_add", { id: playlist.id, cue: app.plFor, at });
     if (replace) stored = await invoke("playlist_remove", { id: playlist.id, at: held + 1 });
   } catch (fault) {
-    sheetError($("#plErr"), fault);
+    if ($("#sheetPlaylist").open) sheetError($("#plErr"), fault);
+    else showError(faultText(fault));
     loadLibrary();
     return;
   }
@@ -3039,6 +3040,28 @@ async function addToPlaylist(playlist, replace) {
   };
   app.plUndo = back;
   toast(`Added ${cueLabel(cue)}${before ? ` after ${cueLabel(before)}` : ""} in ${stored.name}. ⌘Z removes it.`, back);
+}
+
+// The playlist an item was last opened from, while that item is still in it: Return on a song
+// picked from the Songs shelf adds the song there.
+function openPlaylist() {
+  const playlist = app.held && named("playlists", app.held.playlist);
+  return playlist && heldAt(playlist) >= 0 ? playlist : null;
+}
+
+function canAddPicked() {
+  const focus = document.activeElement;
+  return app.mode === "run" && app.shelf === "songs" && app.link === "up" && !locked() && app.pick.kind === "cue"
+    && app.pick.cue?.kind === "song" && !app.pick.from && !!openPlaylist() && (focus === document.body || !!focus?.closest("#shelf .item"));
+}
+
+// Return adds the picked song after the open playlist item; Shift+Return adds it after the item
+// that's live from that playlist, so it runs next.
+function addPicked(next) {
+  const playlist = openPlaylist();
+  const live = app.liveFrom?.playlist === playlist.id && playlist.items[app.liveFrom.at] ? app.liveFrom.at : -1;
+  app.plFor = app.pick.cue;
+  addToPlaylist(playlist, false, next && live >= 0 ? live : heldAt(playlist));
 }
 
 // Undo of an add takes the item out again, leaving the open and live places where they were.
@@ -9255,6 +9278,8 @@ const KEYS = [
   { group: "Song groups", caps: ["1–9"], label: "That verse", match: (event) => /^[1-9]$/.test(event.key) && groupSlide(event.key) >= 0, run: showGroup },
   { group: "Playlist", keys: ["Alt+ArrowUp"], label: "Move the open playlist item up", run: () => stepItem(-1), when: () => app.mode === "run" && !!app.pick.from },
   { group: "Playlist", keys: ["Alt+ArrowDown"], label: "Move the open playlist item down", run: () => stepItem(1), when: () => app.mode === "run" && !!app.pick.from },
+  { group: "Playlist", keys: ["Shift+Enter"], label: "Add the picked song after the live playlist item, to run next", run: () => addPicked(true), when: canAddPicked },
+  { group: "Playlist", keys: ["Enter"], label: "Add the picked song after the open playlist item", run: () => addPicked(false), when: canAddPicked },
   { group: "Playlist", keys: ["Mod+z"], label: "Undo the last playlist add or move", run: undoMove, when: () => app.mode === "run" && !!app.plUndo },
   // ProPresenter's up and down arrows move through the playlist.
   { group: "Library", keys: ["ArrowDown"], label: "Pick the next item in the list", run: () => stepRow(1), when: () => app.mode === "run" },
