@@ -230,7 +230,13 @@ pub enum OnWindow {
 struct WindowTarget {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
+    /// When macOS last said the window can't be seen, as one hidden, covered or on a display that's off.
+    unseen: Option<Instant>,
 }
+
+/// How long a window macOS says can't be seen waits before a moving screen tries it again, so its
+/// redraws don't spin the event loop while it stays hidden.
+const UNSEEN_RETRY: std::time::Duration = std::time::Duration::from_millis(500);
 
 impl std::fmt::Debug for Renderer {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
@@ -795,6 +801,16 @@ impl Renderer {
         }
     }
 
+    /// Whether a moving screen should ask `on` for a frame: not while macOS says it can't be seen,
+    /// except every half second to find out whether it can again.
+    pub fn wants_frame(&mut self, on: OnWindow) -> bool {
+        self.target_of(on).is_some_and(|target| {
+            target
+                .unseen
+                .is_none_or(|since| since.elapsed() >= UNSEEN_RETRY)
+        })
+    }
+
     fn target_of(&mut self, on: OnWindow) -> Option<&mut WindowTarget> {
         match on {
             OnWindow::Audience => self.window.as_mut(),
@@ -861,7 +877,18 @@ impl Renderer {
         };
         let frame = match target.surface.get_current_texture() {
             wgpu::CurrentSurfaceTexture::Success(frame)
-            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => frame,
+            | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
+                if target.unseen.take().is_some() {
+                    tracing::info!(window = ?on, "the window can be seen again, so it's drawn again");
+                }
+                frame
+            }
+            wgpu::CurrentSurfaceTexture::Occluded => {
+                if target.unseen.replace(Instant::now()).is_none() {
+                    tracing::info!(window = ?on, "the window can't be seen, so it isn't drawn until it can");
+                }
+                return Ok(());
+            }
             other => {
                 target.surface.configure(&device, &target.config);
                 return Err(anyhow!("the window surface wasn't ready: {other:?}"));
@@ -2424,7 +2451,14 @@ fn target(
                 view_formats: vec![],
             };
             surface.configure(device, &config);
-            (format, Some(WindowTarget { surface, config }))
+            (
+                format,
+                Some(WindowTarget {
+                    surface,
+                    config,
+                    unseen: None,
+                }),
+            )
         }
         None => (OFFSCREEN_FORMAT, None),
     })
