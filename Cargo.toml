@@ -27,11 +27,13 @@ glyphon = "0.12"
 http-body-util = { version = "0.1", features = ["channel"] }
 jiff = "1"
 libloading = "0.9"
+loro = { version = "1.20", default-features = false }
 miniz_oxide = "0.9"
 hayro = "0.9"
 png = "0.18"
 quick-xml = "0.42"
 roxmltree = "0.21"
+rusqlite = { version = "0.43", features = ["bundled"] }
 pollster = "1.0"
 rustix = { version = "1", features = ["fs", "process"] }
 schemars = "1"

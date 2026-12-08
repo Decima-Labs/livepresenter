@@ -3,4 +3,15 @@ ignore = [
     "RUSTSEC-2026-0192", # ttf-parser unmaintained: only reached through glyphon/cosmic-text, no maintained replacement yet
     "RUSTSEC-2026-0253", # lru 0.16 unsound: glyphon pins ^0.16; drop when glyphon takes lru >=0.18.2
     "RUSTSEC-2026-0543", # chrono unmaintained: locked through serde_with's optional chrono feature, which nothing enables, so it is never compiled
+    # heapless 0.7 and 0.8 unsound, through loro 1.20, which pins both: postcard (0.7) is only called through its std and alloc functions, never its heapless ones, and loro-delta (0.8) uses only heapless::Vec, whose IntoIter::drop goes wrong only when an element's Drop panics. Drop when loro takes heapless >=0.9.4
+    "RUSTSEC-2026-0574",
+    "RUSTSEC-2026-0575",
+    "RUSTSEC-2026-0576",
+    "RUSTSEC-2026-0577",
+    "RUSTSEC-2026-0578",
+    "RUSTSEC-2026-0579",
+    "RUSTSEC-2026-0580",
+    "RUSTSEC-2026-0581",
+    "RUSTSEC-2026-0582",
+    "RUSTSEC-2023-0089", # atomic-polyfill unmaintained: only through heapless 0.7, above
 ]

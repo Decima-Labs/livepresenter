@@ -25,12 +25,14 @@ use crate::songselect::{Draft, ImportError, windows_1252};
 use crate::theme::{CANVAS_HEIGHT, CANVAS_WIDTH, FONT_SIZE_MAX, FONT_SIZE_MIN, Rgb};
 use crate::{SLIDE_TEXT_MAX_CHARS, SlideText, routes};
 
-#[cfg(feature = "client")]
+#[cfg(feature = "bring")]
 pub mod bring;
 mod design;
 mod moves;
 pub mod playlists;
 mod pro6;
+#[cfg(feature = "bring")]
+mod workspace;
 
 /// A song's `.pro` is tens of kilobytes; this leaves room for embedded album art.
 pub const PRO_FILE_MAX_BYTES: usize = 4 * 1024 * 1024;

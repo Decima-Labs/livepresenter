@@ -18,7 +18,7 @@ path = "src/main.rs"
 tauri-build = { version = "2", default-features = false, features = ["config-json"] }
 
 [dependencies]
-livepresenter-api = { workspace = true, features = ["client"] }
+livepresenter-api = { workspace = true, features = ["bring"] }
 serde.workspace = true
 serde_json.workspace = true
 getrandom.workspace = true

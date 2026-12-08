@@ -1,0 +1,125 @@
+#!/usr/bin/env python3
+"""Writes the made-up ProPresenter workspace propresenter-workspace.sh brings over: the SQLite
+database ProPresenter keeps its library in, whose rows are Loro documents with the .pro format's
+field names. Every song in it is invented here. It needs the loro package
+(pip install loro), so the database is committed beside this script rather than built by the loop.
+Usage: make_pp_workspace.py <database to write>"""
+
+import hashlib
+import os
+import sqlite3
+import sys
+import uuid
+
+import loro
+
+out = sys.argv[1]
+SCHEMA = """CREATE TABLE workspace_streams (
+    document_id BLOB NOT NULL CHECK(length(document_id) = 16),
+    scope INTEGER NOT NULL CHECK(scope IN (0, 1)),
+    location_type INTEGER NOT NULL CHECK(location_type IN (0, 1)),
+    kind TEXT NOT NULL,
+    core_path TEXT,
+    availability INTEGER NOT NULL CHECK(availability IN (0, 1)),
+    snapshot BLOB,
+    version_vector BLOB,
+    sha256 BLOB CHECK(sha256 IS NULL OR length(sha256) = 32),
+    byte_count INTEGER NOT NULL CHECK(byte_count >= 0),
+    updated_at_ms INTEGER NOT NULL CHECK(updated_at_ms >= 0),
+    PRIMARY KEY(document_id, scope))"""
+
+
+def color(r, g, b):
+    return {"red": r, "green": g, "blue": b, "alpha": 1.0}
+
+
+def rtf(words):
+    return b"{\\rtf1\\ansi{\\fonttbl\\f0\\fswiss Helvetica;}\\pard\\f0 " + words.encode() + b"}"
+
+
+def cue(cid, words):
+    element = {
+        "bounds": {"origin": {"x": 100.0, "y": 600.0}, "size": {"width": 1720.0, "height": 380.0}},
+        "opacity": 1.0,
+        "hidden": False,
+        "path": {"shape": {"type": 1}},
+        "fill": {"FillType": {"__tag": "color", "color": color(0.0, 0.0, 0.0)}, "enable": False},
+        "Mask": {"__tag": None},
+        "text": {
+            "rtf_data": rtf(words),
+            "vertical_alignment": 1,
+            "attributes": {
+                "font": {"name": "Helvetica-Bold", "size": 72.0, "bold": True, "italic": False},
+                "fill": {"__tag": "text_solid_fill", "text_solid_fill": color(1.0, 0.9, 0.2)},
+                "paragraph_style": {"alignment": 2},
+            },
+        },
+    }
+    slide = {"base_slide": {"elements": [{"element": element}], "size": {"width": 1920.0, "height": 1080.0},
+                            "draws_background_color": True, "background_color": color(0.1, 0.1, 0.3)}}
+    action = {"ActionTypeData": {"__tag": "slide", "slide": {"Slide": {"__tag": "presentation", "presentation": slide}}}}
+    return {"uuid": cid, "name": "", "isEnabled": True, "actions": [action]}
+
+
+def presentation(name, groups, arrangements=(), selected=None):
+    """groups: (uuid, name, colour or None, [(cue uuid, words)])"""
+    doc = loro.LoroDoc()
+    doc.peer_id = 1
+    root = doc.get_map("root")
+    root.insert("name", name)
+    root.insert("notes", "")
+    root.insert("uuid", str(uuid.uuid5(uuid.NAMESPACE_URL, name)))
+    root.insert("ccli", {"song_title": name, "author": "A. Example", "copyright_year": 2020, "song_number": 0, "display": True})
+    root.insert("background", {"Fill": {"__tag": None}, "is_enabled": False})
+    root.insert("selected_arrangement", selected)
+    root.insert("arrangements", [{"uuid": a, "name": n, "group_identifiers_v2": list(g)} for a, n, g in arrangements])
+    root.insert("cues", {cid: cue(cid, words) for _, _, _, cues in groups for cid, words in cues})
+    tree = root.insert_container("cue_group_placements", loro.LoroTree())
+    tree.enable_fractional_index(0)
+    for gid, gname, gcolor, cues in groups:
+        node = tree.create()
+        meta = tree.get_meta(node)
+        meta.insert("uuid", gid)
+        meta.insert("Kind", {"__tag": "group", "group": {"name": gname, "color": gcolor, "hot_key": {"code": 0}}})
+        for cid, _ in cues:
+            leaf = tree.create(node)
+            leaf_meta = tree.get_meta(leaf)
+            leaf_meta.insert("uuid", cid)
+            leaf_meta.insert("Kind", {"__tag": "cue", "cue": {}})
+    doc.commit()
+    return doc.export(loro.ExportMode.Snapshot())
+
+
+def row(db, name, kind, path, snapshot, scope=0, available=True):
+    document = uuid.uuid5(uuid.NAMESPACE_URL, f"{kind} {name}").bytes
+    if available:
+        db.execute("INSERT INTO workspace_streams VALUES (?, ?, ?, ?, ?, 0, ?, ?, ?, ?, ?)",
+                   (document, scope, 1 if path else 0, kind, path, snapshot, b"\x00",
+                    hashlib.sha256(snapshot).digest(), len(snapshot), 1796000000000))
+    else:
+        db.execute("INSERT INTO workspace_streams VALUES (?, 0, 1, ?, ?, 1, NULL, NULL, NULL, 0, ?)",
+                   (document, kind, path, 1796000000000))
+
+
+if os.path.exists(out):
+    os.remove(out)
+db = sqlite3.connect(out)
+db.execute(SCHEMA)
+lamplit = presentation(
+    "Lamplit Shore",
+    [("G-1", "Verse 1", color(0.8, 0.1, 0.1), [("C-1", "Lanterns low along the quay")]),
+     ("G-2", "Chorus", color(0.1, 0.1, 0.8), [("C-2", "Made-up harbour, made-up light"), ("C-3", "A second chorus slide")]),
+     ("G-3", "Tag", None, [("C-4", "An unused tag")])],
+    [("A-1", "Main", ["G-1", "G-2"]), ("A-2", "Twice", ["G-1", "G-2", "G-1", "G-2"])], "A-1")
+row(db, "Lamplit Shore", "Presentation", "All Songs/Lamplit Shore", lamplit)
+row(db, "Plain Order", "Presentation", "Hymns/Plain Order",
+    presentation("Plain Order", [("G-1", "Verse 1", None, [("C-1", "A made-up line")])]))
+row(db, "Not Downloaded", "Presentation", "Hymns/Not Downloaded", None, available=False)
+row(db, "Damaged", "Presentation", "All Songs/Damaged", b"MARKER not a Loro snapshot MARKER")
+row(db, "Plain Theme", "Theme", "Themes/Plain Theme",
+    presentation("Plain Theme", [("G-1", "Look", None, [("C-1", "Theme text")])]))
+row(db, "Late Addition", "Presentation", None,
+    presentation("Late Addition", [("G-1", "Verse 1", None, [("C-1", "Saved while it was open")])]), scope=1)
+db.commit()
+db.execute("VACUUM")
+db.close()

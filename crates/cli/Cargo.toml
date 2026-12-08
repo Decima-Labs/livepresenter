@@ -20,7 +20,7 @@ path = "src/main.rs"
 [dependencies]
 anyhow.workspace = true
 rustix.workspace = true
-livepresenter-api = { workspace = true, features = ["client"] }
+livepresenter-api = { workspace = true, features = ["bring"] }
 livepresenter-mcp.workspace = true
 livepresenter-decklink-sys.workspace = true
 clap.workspace = true

@@ -1,5 +1,7 @@
-//! Brings a `ProPresenter` library folder over in one go: every song file, then the playlists,
-//! whose songs point at the songs just brought. What each file left out is said beside it.
+//! Brings a `ProPresenter` library over in one go: every song, then the playlists, whose songs
+//! point at the songs just brought. What each song left out is said beside it. The library is
+//! either the workspace `ProPresenter` keeps in Application Support, whose songs alone come over
+//! for now, or a folder of files.
 
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
@@ -8,6 +10,7 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use super::playlists::{ProItem, ProPlaylist, is_media, playlists};
+use super::workspace::{self, Workspace};
 use super::{PRO_FILE_MAX_BYTES, ProImport, read_with};
 use crate::client::{Client, ClientError};
 use crate::library::{Cue, Label, MediaId, Playlist, PlaylistId, SongId};
@@ -34,19 +37,31 @@ pub enum BringError {
     TooMany,
     #[error("couldn't read the folder: {0}")]
     Read(std::io::Error),
+    #[error("couldn't read ProPresenter's library: {0}")]
+    Workspace(String),
     #[error(transparent)]
     Client(#[from] ClientError),
 }
 
-/// Where `ProPresenter` 7 keeps its library on this Mac.
+/// Where `ProPresenter` 7 keeps its library on this Mac: its workspace when there is one, as
+/// in every version since it stopped saving files.
 #[must_use]
 pub fn default_folder() -> Option<PathBuf> {
-    dirs::document_dir().map(|documents| documents.join("ProPresenter"))
+    library().or_else(|| dirs::document_dir().map(|documents| documents.join("ProPresenter")))
+}
+
+fn library() -> Option<PathBuf> {
+    let folder = dirs::data_dir()?.join("RenewedVision").join("ProPresenter");
+    workspace::find(&folder).map(|_| folder)
 }
 
 /// The folders `ProPresenter` 7 and 6 keep their libraries in on this Mac, those that are there.
+/// A workspace is the library, any files in Documents left from before it.
 #[must_use]
 pub fn usual_folders() -> Vec<PathBuf> {
+    if let Some(folder) = library() {
+        return vec![folder];
+    }
     let Some(documents) = dirs::document_dir() else {
         return Vec::new();
     };
@@ -57,14 +72,18 @@ pub fn usual_folders() -> Vec<PathBuf> {
         .collect()
 }
 
-/// Imports every `.pro` song under `folder` that isn't already stored, then each playlist in
-/// its `Playlists` documents that isn't, and says what happened to each.
+/// Imports every song in the library at `folder` that isn't already stored, then each playlist
+/// that isn't, and says what happened to each: from its workspace if it holds one, or else from
+/// each `.pro` file under it and each document in its `Playlists` folders.
 ///
 /// # Errors
-/// The folder can't be read or holds too much, or the engine can't list what it has.
+/// The library can't be read or holds too much, or the engine can't list what it has.
 pub fn bring(client: &Client, folder: &Path) -> Result<Vec<Brought>, BringError> {
     if !std::fs::symlink_metadata(folder).is_ok_and(|meta| meta.is_dir()) {
         return Err(BringError::NoFolder(folder.display().to_string()));
+    }
+    if let Some(database) = workspace::find(folder) {
+        return from_workspace(client, &database);
     }
     let mut found = Found::default();
     let mut entries = 0;
@@ -81,6 +100,26 @@ pub fn bring(client: &Client, folder: &Path) -> Result<Vec<Brought>, BringError>
         let lists =
             file_bytes(path).and_then(|bytes| playlists(&bytes).map_err(|error| error.to_string()));
         run.playlists(relative(folder, path), lists);
+    }
+    Ok(run.said)
+}
+
+/// Each presentation the workspace lists, by its library and name.
+fn from_workspace(client: &Client, database: &Path) -> Result<Vec<Brought>, BringError> {
+    let workspace = Workspace::open(database).map_err(BringError::Workspace)?;
+    let presentations = workspace
+        .presentations(FILES_MAX + 1)
+        .map_err(BringError::Workspace)?;
+    if presentations.len() > FILES_MAX {
+        return Err(BringError::TooMany);
+    }
+    let mut run = Run::new(client, HashMap::new())?;
+    for presentation in &presentations {
+        run.song(
+            presentation.path.clone(),
+            Some(presentation.name()),
+            workspace.pro(presentation),
+        );
     }
     Ok(run.said)
 }
@@ -150,7 +189,7 @@ impl<'a> Run<'a> {
         self.said.push(row);
     }
 
-    /// The playlists one document holds, or why they couldn't be read.
+    /// The playlists one document or workspace holds, or why they couldn't be read.
     fn playlists(&mut self, file: String, lists: Result<Vec<ProPlaylist>, String>) {
         let lists = match lists {
             Ok(lists) if !lists.is_empty() => lists,
