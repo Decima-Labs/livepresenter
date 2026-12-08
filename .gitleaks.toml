@@ -2,7 +2,7 @@
 useDefault = true
 
 # The Tauri updater minisign public key is not a secret; gitleaks' generic-api-key
-# rule matches its base64. Allow only that value, not the rest of the file.
+# rule matches its base64. Allow exactly that value, so a secret that merely starts like it is still found.
 [allowlist]
 description = "Tauri updater minisign public key"
-regexes = ['''dW50cnVzdGVkIGNvbW1lbnQ6IExpdmVQcmVzZW50ZXIgdXBkYXRlcw''']
+regexes = ['''^dW50cnVzdGVkIGNvbW1lbnQ6IExpdmVQcmVzZW50ZXIgdXBkYXRlcwpSV1JrS3kxdGplK0F6Z01vSjFTQjl2WTZkMDI5UE5IQ2hTbFprdHlmb29ER2Y1WDZnMWFYd05aego=$''']

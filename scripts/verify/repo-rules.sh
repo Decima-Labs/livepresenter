@@ -1,5 +1,5 @@
 #!/bin/bash
-# Proves: Copies the repo to a scratch folder and plants each broken rule above, including a fake secret, a workflow
+# Proves: Copies the repo to a scratch folder and plants each broken rule above, including a fake secret (also one that starts like the updater's public key), a workflow
 # and the old brand's name in a file and in a path. Each must be refused by the commit hook. It also commits, then
 # edits a file, while `pre-pr.sh` runs there; each time `pre-pr.sh` must refuse, pushing and marking nothing. It checks
 # `pre-pr.sh` pushes a branch rebased onto a newer main, and refuses to push over a push it never saw. It runs
@@ -95,6 +95,7 @@ plant "unit test" "no unit tests" "crates/api/src/lib.rs" $'#[test]\nfn planted(
 plant "agent instructions file" "no agent instruction files" "CLAUDE.md" "planted"
 plant "secret" "gitleaks found a secret" "crates/cli/src/planted.txt" "github_token = \"$token\""
 plant "secret in the lockfile" "gitleaks found a secret" "Cargo.lock" "# github_token = \"$token\""
+plant "secret hiding behind the updater key" "gitleaks found a secret" "crates/cli/src/planted.txt" "api_key = \"dW50cnVzdGVkIGNvbW1lbnQ6IExpdmVQcmVzZW50ZXIgdXBkYXRlcw$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 100)\""
 
 plant "windowed loop" "LIVEPRESENTER_HEADLESS=1" "scripts/verify/planted.sh" $'#!/bin/bash\nengine=target/debug/livepresenterd\n"$engine" --home "$home" &'
 plant "loop with no build named" "say which packages it runs" "scripts/verify/planted.sh" $'#!/bin/bash\nexport LIVEPRESENTER_HEADLESS=1\nbin=target/debug\n"$bin/livepresenterd" --home "$home" &'
