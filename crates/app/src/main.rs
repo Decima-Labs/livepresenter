@@ -71,6 +71,7 @@ macro_rules! handler {
             engine::singer,
             engine::singer_choose,
             engine::singer_heard,
+            engine::singer_switch,
             engine::follow,
             engine::follow_set,
             engine::follow_stop,

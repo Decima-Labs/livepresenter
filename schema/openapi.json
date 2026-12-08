@@ -7662,6 +7662,10 @@
           "speech": {
             "$ref": "#/components/schemas/SpeechState"
           },
+          "switch": {
+            "description": "As in the singer's status: Switch is on.",
+            "type": "boolean"
+          },
           "words": {
             "anyOf": [
               {
@@ -7675,7 +7679,8 @@
         },
         "required": [
           "listening",
-          "speech"
+          "speech",
+          "switch"
         ],
         "type": "object"
       },
@@ -7746,6 +7751,10 @@
           "speech": {
             "$ref": "#/components/schemas/SpeechState"
           },
+          "switch": {
+            "description": "When true, heard words that clearly match another song in the live playlist put that item\nup, or jump to another group of the live song; kept across restarts.",
+            "type": "boolean"
+          },
           "words": {
             "anyOf": [
               {
@@ -7760,7 +7769,22 @@
         },
         "required": [
           "inputs",
-          "speech"
+          "speech",
+          "switch"
+        ],
+        "type": "object"
+      },
+      "SingerSwitch": {
+        "additionalProperties": false,
+        "description": "Whether the engine should switch the live playlist item, or jump to another group, from what the\nlead vocal sings.",
+        "properties": {
+          "on": {
+            "description": "When true, a clearer match in the live playlist's songs goes live from the words heard, or\nanother group of the live song when the singer skips.",
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
         ],
         "type": "object"
       },
@@ -16778,6 +16802,46 @@
         "summary": "The words heard from the lead vocal in the last few seconds and how sure the speech model is of them, its level, and the speech model's state",
         "x-cli": "singer heard",
         "x-scope": "live:view"
+      }
+    },
+    "/v1/singer/switch": {
+      "put": {
+        "operationId": "singer_switch",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SingerSwitch"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SingerStatus"
+                }
+              }
+            },
+            "description": "The Mac's sound inputs, the one listened to for the lead vocal, and its level"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Turn on or off switching the live playlist item, or jumping to another group of the live song, from the lead vocal's heard words; kept across restarts",
+        "x-cli": "singer switch",
+        "x-scope": "live:control"
       }
     },
     "/v1/stream": {

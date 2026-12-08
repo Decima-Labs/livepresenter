@@ -1,6 +1,8 @@
 //! Following the singer: the sound input and channel the lead vocal arrives on, such as a Dante
 //! Virtual Soundcard or Dante Via channel, which macOS lists as a sound input. The engine listens to
-//! that one channel on this Mac; nothing it hears leaves the Mac.
+//! that one channel on this Mac; nothing it hears leaves the Mac. When Switch is on, heard words that
+//! clearly match another song in the live playlist put that item up, or jump to another group of the
+//! live song when the singer skips.
 
 use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
@@ -58,6 +60,19 @@ pub struct SingerStatus {
     pub speech: SpeechState,
     /// The words last heard, while they're fresh.
     pub words: Option<HeardWords>,
+    /// When true, heard words that clearly match another song in the live playlist put that item
+    /// up, or jump to another group of the live song; kept across restarts.
+    pub switch: bool,
+}
+
+/// Whether the engine should switch the live playlist item, or jump to another group, from what the
+/// lead vocal sings.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SingerSwitch {
+    /// When true, a clearer match in the live playlist's songs goes live from the words heard, or
+    /// another group of the live song when the singer skips.
+    pub on: bool,
 }
 
 /// The speech model that turns what the singer sings into words, on this Mac.
@@ -99,6 +114,8 @@ pub struct SingerHeard {
     pub problem: Option<String>,
     pub speech: SpeechState,
     pub words: Option<HeardWords>,
+    /// As in the singer's status: Switch is on.
+    pub switch: bool,
 }
 
 pub(crate) fn add_paths(
@@ -127,7 +144,7 @@ pub(crate) fn add_paths(
                 "x-scope": "outputs:admin",
                 "x-cli": "singer choose",
                 "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<SingerChoice>().to_value() } } },
-                "responses": ok,
+                "responses": ok.clone(),
             },
         }),
     );
@@ -143,6 +160,19 @@ pub(crate) fn add_paths(
                     "200": { "description": "What the engine hears from the lead vocal now", "content": { "application/json": { "schema": generator.subschema_for::<SingerHeard>().to_value() } } },
                     "default": problems,
                 },
+            },
+        }),
+    );
+    paths.insert(
+        routes::SINGER_SWITCH.into(),
+        json!({
+            "put": {
+                "operationId": "singer_switch",
+                "summary": "Turn on or off switching the live playlist item, or jumping to another group of the live song, from the lead vocal's heard words; kept across restarts",
+                "x-scope": "live:control",
+                "x-cli": "singer switch",
+                "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<SingerSwitch>().to_value() } } },
+                "responses": ok,
             },
         }),
     );

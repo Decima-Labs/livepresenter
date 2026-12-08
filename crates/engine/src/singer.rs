@@ -35,11 +35,16 @@ const CHECK_EVERY: Duration = Duration::from_millis(200);
 /// FFmpeg and macOS each time.
 const LISTED_FOR: Duration = Duration::from_secs(2);
 
-/// The input the lead vocal arrives on, none while the engine listens to nothing.
+/// The input the lead vocal arrives on, none while the engine listens to nothing, and whether
+/// Switch puts another playlist song or group up from what is heard.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Kept {
     pub chosen: Option<KeptSinger>,
+    /// When true, heard words that clearly match another song in the live playlist put that item
+    /// up, or jump to another group of the live song.
+    #[serde(default)]
+    pub switch: bool,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
@@ -135,6 +140,7 @@ pub fn status(kept: &Kept, inputs: &[Listed], ear: &Ear) -> SingerStatus {
         problem,
         speech,
         words,
+        switch: kept.switch,
     }
 }
 
@@ -148,6 +154,7 @@ pub fn heard(kept: &Kept, ear: &Ear) -> SingerHeard {
         problem,
         speech,
         words,
+        switch: kept.switch,
     }
 }
 
