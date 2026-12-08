@@ -1,27 +1,38 @@
 //! Reads the library `ProPresenter` keeps in Application Support now that it no longer saves
 //! `.pro` files: a `SQLite` workspace whose rows are Loro documents carrying the `.pro` format's
 //! field names. Each presentation is written back out as the `.pro` bytes it would have saved,
-//! so the file reader brings it over exactly as it would a file. Only a copy of the database is ever opened, since `SQLite` writes
+//! so the file reader brings it over exactly as it would a file, and each playlist comes out as
+//! a playlist file reads. Only a copy of the database is ever opened, since `SQLite` writes
 //! beside any database it opens, and `ProPresenter`'s files must stay as they were.
 
 use std::collections::HashSet;
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 
 use loro::{LoroDoc, LoroValue};
-use rusqlite::{Connection, OpenFlags};
+use rusqlite::{Connection, OpenFlags, OptionalExtension};
+
+use super::design::rgb;
+use super::playlists::{ProItem, ProPlaylist, decoded, is_media};
+use crate::playlists::{PLAYLIST_ITEMS_MAX, PLAYLISTS_MAX};
 
 const DATABASE: &str = "workspace-v1.sqlite3";
 /// The largest presentation in a real library of three hundred is 1.5 MB.
 const SNAPSHOT_MAX_BYTES: usize = 32 << 20;
 const WORKSPACES_MAX: usize = 100;
-/// Deeper than any media path nests.
+/// Deeper than any playlist folder or media cue nests.
 const DEPTH_MAX: usize = 16;
 const URLS_MAX: usize = 64;
 const COPY_TRIES: usize = 3;
+/// `URL.LocalRelativePath.Root`: the workspace folder, the disk and the home folder.
+const ROOT_SHOW: i64 = 10;
+const ROOT_BOOT_VOLUME: i64 = 1;
+const ROOT_HOME: i64 = 2;
 
 const NOT_HERE: &str = "ProPresenter lists it but hasn't got its slides on this Mac. Open it in \
                         ProPresenter so it downloads, then import again";
 const TOO_BIG: &str = "it's over 32 MB, more than any song needs";
+const NESTED: &str = "its playlist folders are nested more than 16 deep";
+const TOO_MANY: &str = "it holds too many playlists, or a playlist holds too many items";
 const BUSY: &str = "ProPresenter kept saving while its library was copied. Quit ProPresenter, \
                     then import again";
 
@@ -80,6 +91,8 @@ impl Presentation {
 /// An open copy of a workspace database, deleted when this is dropped.
 #[derive(Debug)]
 pub struct Workspace {
+    /// The folder the library's own paths start from.
+    folder: PathBuf,
     db: Connection,
     _copy: Scratch,
 }
@@ -90,6 +103,11 @@ impl Workspace {
     /// # Errors
     /// The copy can't be made or isn't a database.
     pub fn open(database: &Path) -> Result<Self, String> {
+        let folder = database
+            .parent()
+            .and_then(Path::parent)
+            .ok_or_else(|| "it isn't in a workspace folder".to_owned())?
+            .to_path_buf();
         let copy = Scratch::new()?;
         let into = copy.0.join(DATABASE);
         copied(database, &into)?;
@@ -100,7 +118,11 @@ impl Workspace {
         .map_err(unreadable)?;
         db.execute_batch("PRAGMA query_only = 1")
             .map_err(unreadable)?;
-        Ok(Self { db, _copy: copy })
+        Ok(Self {
+            folder,
+            db,
+            _copy: copy,
+        })
     }
 
     /// The presentations the workspace lists, by library then name, at most `max` of them.
@@ -150,6 +172,141 @@ impl Workspace {
             )
             .map_err(unreadable)?;
         Ok(pro(&document(&snapshot)?))
+    }
+
+    /// Every playlist in the workspace's playlist library, in its order.
+    ///
+    /// # Errors
+    /// The library is damaged, nests too deeply or holds too many playlists or items.
+    pub fn playlists(&self) -> Result<Vec<ProPlaylist>, String> {
+        let snapshot: Option<Vec<u8>> = self
+            .db
+            .query_row(
+                "SELECT snapshot FROM workspace_streams WHERE kind = 'PlaylistLibrary' \
+                 AND scope = 0",
+                [],
+                |row| row.get(0),
+            )
+            .optional()
+            .map_err(unreadable)?
+            .flatten();
+        let Some(snapshot) = snapshot else {
+            return Ok(Vec::new());
+        };
+        let root = document(&snapshot)?;
+        let mut found = Vec::new();
+        for node in list(at(&root, "playlists")) {
+            self.node(node, None, 0, &mut found)?;
+        }
+        Ok(found)
+    }
+
+    /// A playlist folder, whose name files the playlists inside it, or a playlist. The outermost
+    /// folder is the library itself, whose name is no folder anyone made.
+    fn node(
+        &self,
+        node: &LoroValue,
+        folder: Option<&str>,
+        depth: usize,
+        found: &mut Vec<ProPlaylist>,
+    ) -> Result<(), String> {
+        if depth > DEPTH_MAX {
+            return Err(NESTED.to_owned());
+        }
+        let meta = at(node, "meta");
+        let name = meta.and_then(|meta| at(meta, "name")).and_then(text);
+        let children = list(at(node, "children"));
+        match meta.and_then(|meta| at(meta, "Kind")).and_then(tagged) {
+            Some(("playlist", _)) => {
+                if found.len() >= PLAYLISTS_MAX || children.len() > PLAYLIST_ITEMS_MAX {
+                    return Err(TOO_MANY.to_owned());
+                }
+                found.push(ProPlaylist {
+                    name: name.unwrap_or_default().to_owned(),
+                    folder: folder.map(str::to_owned),
+                    items: children.iter().map(|item| self.item(item)).collect(),
+                });
+            }
+            Some(("group", _)) => {
+                let inner = name.filter(|name| depth > 0 && !name.trim().is_empty());
+                for child in children {
+                    self.node(child, inner.or(folder), depth + 1, found)?;
+                }
+            }
+            _ => {}
+        }
+        Ok(())
+    }
+
+    fn item(&self, node: &LoroValue) -> ProItem {
+        let meta = at(node, "meta");
+        let name = meta
+            .and_then(|meta| at(meta, "name"))
+            .and_then(text)
+            .unwrap_or_default()
+            .to_owned();
+        let kind = meta
+            .and_then(|meta| at(meta, "Kind"))
+            .and_then(tagged)
+            .and_then(|(_, item)| at(item, "ItemType"))
+            .and_then(tagged);
+        match kind {
+            Some(("header", header)) => ProItem::Header {
+                name,
+                color: at(header, "color").and_then(|color| rgb(&message(color, COLOR)).ok()?),
+            },
+            Some(("presentation", presentation)) => ProItem::Presentation {
+                name,
+                file: at(presentation, "document_path")
+                    .and_then(|path| urls(path).first().map(|url| stem(url.text()).to_owned()))
+                    .unwrap_or_default(),
+                arrangement: at(presentation, "arrangement")
+                    .and_then(text)
+                    .filter(|id| !id.is_empty())
+                    .map(str::to_owned),
+            },
+            Some(("placeholder", _)) => ProItem::Placeholder { name },
+            Some(("cue", cue)) => {
+                let files: Vec<PathBuf> = urls(cue)
+                    .into_iter()
+                    .filter_map(|url| self.resolve(url))
+                    .filter(|file| is_media(file))
+                    .collect();
+                match files.iter().find(|file| file.is_file()).or(files.first()) {
+                    Some(file) => ProItem::Media {
+                        name,
+                        file: file.clone(),
+                    },
+                    None => ProItem::Other { name },
+                }
+            }
+            _ => ProItem::Other { name },
+        }
+    }
+
+    /// Where on this Mac a path the library saved points.
+    fn resolve(&self, url: Url<'_>) -> Option<PathBuf> {
+        let below = |from: PathBuf, path: &str| {
+            let path = Path::new(path);
+            path.components()
+                .all(|part| matches!(part, Component::Normal(_)))
+                .then(|| from.join(path))
+        };
+        match url {
+            Url::Local(ROOT_SHOW, path) => below(self.folder.clone(), path),
+            Url::Local(ROOT_BOOT_VOLUME, path) => below(PathBuf::from("/"), path),
+            Url::Local(ROOT_HOME, path) => below(dirs::home_dir()?, path),
+            Url::Local(..) => None,
+            Url::Absolute(url) => {
+                let path = url.strip_prefix("file://")?;
+                let path = path.strip_prefix("localhost").unwrap_or(path);
+                path.starts_with('/')
+                    .then(|| decoded(path.as_bytes()).ok())
+                    .flatten()
+                    .and_then(|path| String::from_utf8(path).ok())
+                    .map(PathBuf::from)
+            }
+        }
     }
 }
 
@@ -479,7 +636,7 @@ fn put(number: u32, kind: Kind, value: &LoroValue) -> Option<(u32, Vec<u8>)> {
         (Kind::Media, LoroValue::Map(_)) => {
             let url = urls(value)
                 .first()
-                .map_or_default(|url| delimited(2, url.as_bytes()).1);
+                .map_or_default(|url| delimited(2, url.text().as_bytes()).1);
             return Some(delimited(number, &delimited(2, &url).1));
         }
         (Whole, LoroValue::Bool(on)) => {
@@ -532,23 +689,39 @@ fn varint(mut value: u64, out: &mut Vec<u8>) {
     }
 }
 
+/// A path the library saved: under one of its roots, or a `file://` URL.
+#[derive(Clone, Copy)]
+enum Url<'a> {
+    Local(i64, &'a str),
+    Absolute(&'a str),
+}
+
+impl<'a> Url<'a> {
+    fn text(self) -> &'a str {
+        match self {
+            Url::Local(_, path) | Url::Absolute(path) => path,
+        }
+    }
+}
+
 /// Every path saved anywhere in `value`, in the order of its sorted keys.
-fn urls(value: &LoroValue) -> Vec<&str> {
-    fn walk<'a>(value: &'a LoroValue, depth: usize, out: &mut Vec<&'a str>) {
+fn urls(value: &LoroValue) -> Vec<Url<'_>> {
+    fn walk<'a>(value: &'a LoroValue, depth: usize, out: &mut Vec<Url<'a>>) {
         if depth > DEPTH_MAX || out.len() >= URLS_MAX {
             return;
         }
         match value {
             LoroValue::Map(map) => {
                 if let Some(("local", local)) = map.get("RelativeFilePath").and_then(tagged)
+                    && let Some(LoroValue::I64(root)) = at(local, "root")
                     && let Some(path) = at(local, "path").and_then(text)
                 {
-                    out.push(path);
+                    out.push(Url::Local(*root, path));
                 }
                 if let Some(("absolute_string", url)) = map.get("Storage").and_then(tagged)
                     && let Some(url) = text(url).filter(|url| !url.is_empty())
                 {
-                    out.push(url);
+                    out.push(Url::Absolute(url));
                 }
                 let mut keys: Vec<&String> = map.keys().collect();
                 keys.sort_unstable();
@@ -569,4 +742,17 @@ fn urls(value: &LoroValue) -> Vec<&str> {
     let mut out = Vec::new();
     walk(value, 0, &mut out);
     out
+}
+
+/// A presentation's file name without `.pro`, as a playlist names the song it plays.
+fn stem(path: &str) -> &str {
+    let name = path.rsplit('/').next().unwrap_or(path);
+    name.len()
+        .checked_sub(4)
+        .filter(|&at| {
+            name.get(at..)
+                .is_some_and(|end| end.eq_ignore_ascii_case(".pro"))
+        })
+        .and_then(|at| name.get(..at))
+        .unwrap_or(name)
 }

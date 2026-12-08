@@ -1,8 +1,11 @@
 #!/bin/bash
 # Proves: `propresenter bring` with no folder finds the library current ProPresenter keeps in Application Support,
 # a SQLite workspace of Loro documents, and brings it over: each presentation it lists as a song with its words,
-# groups, arrangements, colours and design, including one saved only to the write-ahead log while ProPresenter is
-# open. A presentation whose slides aren't on this Mac and a damaged one get a refusal that quotes nothing, while themes
+# groups and arrangements, including one saved only to the write-ahead log while ProPresenter is open, then each
+# playlist with its folder, its songs pointing at the songs just brought in the arrangement its item picks, its
+# header with its colour, its placeholder, its media cue as a media item from the workspace's Media folder, and a
+# song not on this Mac, a gone media file and a path that climbs out of the workspace as placeholders or left out.
+# A presentation whose slides aren't on this Mac and a damaged one get a refusal that quotes nothing, while themes
 # and scope-1 rows are passed over. Naming the workspace's own folder brings the same. ProPresenter's database,
 # log and shared memory are byte for byte as they were, nothing is added beside them, and a second run leaves
 # everything as it is.
@@ -58,12 +61,16 @@ trap cleanup EXIT
 support="$mac/Library/Application Support/RenewedVision/ProPresenter"
 workspace="$support/Workspaces/8F14E45F-CEEA-4E67-9F4A-5D3C2B1A0E9D"
 store="$workspace/DocumentStore"
-setup mkdir -p "$store" "$support/Workspaces/not-a-workspace"
+setup mkdir -p "$store" "$workspace/Media/Assets" "$support/Workspaces/not-a-workspace"
 setup cp "$root/scripts/verify/propresenter-workspace.sqlite3" "$store/workspace-v1.sqlite3"
-# A row ProPresenter has saved to its write-ahead log but not yet into the database, as while it's open: Python
-# leaves without closing, so nothing folds the log back in.
-setup python3 -I - "$store/workspace-v1.sqlite3" <<'PY'
-import os, sqlite3, sys
+# The made-up workspace's one picture, and a row ProPresenter has saved to its write-ahead log but not yet into the
+# database, as while it's open: Python leaves without closing, so nothing folds the log back in.
+setup python3 -I - "$store/workspace-v1.sqlite3" "$workspace/Media/Assets/Walk In.png" <<'PY'
+import os, sqlite3, struct, sys, zlib
+raw = b"".join(b"\x00" + bytes([40, 40, 200]) * 4 for _ in range(4))
+chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+with open(sys.argv[2], "wb") as f:
+    f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
 db = sqlite3.connect(sys.argv[1], isolation_level=None)
 db.execute("PRAGMA journal_mode = WAL")
 db.execute("PRAGMA wal_autocheckpoint = 0")
@@ -93,6 +100,8 @@ want = {
     "All Songs/Lamplit Shore": (True, "Added Lamplit Shore to Songs. Left out 1 font shown in the nearest of ours: Helvetica; 1 group no arrangement uses: Tag."),
     "All Songs/Late Addition": (True, "Added Late Addition to Songs. Left out 1 font shown in the nearest of ours: Helvetica."),
     "Hymns/Plain Order": (True, "Added Plain Order to Songs. Left out 1 font shown in the nearest of ours: Helvetica."),
+    "Playlists › Easter Morning": (True, "Added playlist Easter Morning with 6 items, 1 media cue in Media. Left out 2 media or other cues; 1 song not brought over, so a placeholder keeps its place; 1 media file not found on this Mac, so a placeholder keeps its place."),
+    "Playlists › Midweek": (True, "Added playlist Midweek with 1 item."),
 }
 refused = {
     "Hymns/Not Downloaded": "ProPresenter lists it but hasn't got its slides on this Mac",
@@ -109,7 +118,7 @@ if extra:
     bad.append(f"rows it should pass over: {sorted(extra)}")
 print("ok" if not bad else "; ".join(bad))
 PY
-[ "$(cat "$evidence/bring-check.txt")" = ok ] && ok "each presentation gets a row saying what was added and left out, the row only in the write-ahead log among them; one not on this Mac and a damaged one are refused quoting nothing; the theme and scope-1 rows are passed over" || fail "the rows: $(cat "$evidence/bring-check.txt")"
+[ "$(cat "$evidence/bring-check.txt")" = ok ] && ok "each presentation and playlist gets a row saying what was added and left out, the row only in the write-ahead log among them; one not on this Mac and a damaged one are refused quoting nothing; the theme and scope-1 rows are passed over" || fail "the rows: $(cat "$evidence/bring-check.txt")"
 
 "$cli" song show lamplit-shore > "$evidence/lamplit.out" 2>&1
 python3 -I - "$evidence/lamplit.out" > "$evidence/lamplit-check.txt" <<'PY'
@@ -141,13 +150,27 @@ print("ok" if not bad else "; ".join(bad))
 PY
 [ "$(cat "$evidence/lamplit-check.txt")" = ok ] && ok "Lamplit Shore holds its words, author, both arrangements, its group colour and its slides' background and words' look" || fail "Lamplit Shore: $(cat "$evidence/lamplit-check.txt"); $(head -c 400 "$evidence/lamplit.out")"
 
+"$cli" playlist show easter-morning > "$evidence/easter.out" 2>&1
+python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1])); sys.exit(0 if p.get("folder") == "Sundays" and p["items"] == [{"kind": "header", "title": "Welcome", "color": "#0080ff"}, {"kind": "song", "song": "lamplit-shore", "arrangement": "Twice"}, {"kind": "placeholder", "title": "Not Downloaded"}, {"kind": "placeholder", "title": "Sermon"}, {"kind": "media", "media": "walk-in"}, {"kind": "placeholder", "title": "Bumper"}] else 1)' "$evidence/easter.out" \
+  && ok "Easter Morning sits in the Sundays folder with its blue header, the song in the arrangement its item picks, the song not on this Mac and the sermon as placeholders, the walk-in as a media item and the gone bumper as a placeholder" || fail "Easter Morning: $(head -c 400 "$evidence/easter.out")"
+"$cli" playlist show midweek > "$evidence/midweek.out" 2>&1
+python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1])); sys.exit(0 if "folder" not in p and p["items"] == [{"kind": "song", "song": "plain-order"}] else 1)' "$evidence/midweek.out" \
+  && ok "Midweek, outside any folder, plays Plain Order" || fail "Midweek: $(head -c 400 "$evidence/midweek.out")"
+"$cli" media list > "$evidence/media.out" 2>&1
+python3 -I -c 'import json,sys; m=sorted((x["id"], x["name"]) for x in json.load(open(sys.argv[1]))["media"]); sys.exit(0 if m == [("walk-in", "Walk In")] else 1)' "$evidence/media.out" \
+  && ok "Media holds the walk-in from the workspace's Media folder, and nothing from outside it" || fail "Media: $(head -c 400 "$evidence/media.out")"
+
 HOME="$mac" "$cli" propresenter bring "$workspace" > "$evidence/again.out" 2> "$evidence/again.err"
 python3 -I -c '
 import json, sys
 rows = {r["file"]: r["said"] for r in json.load(open(sys.argv[1]))}
 sys.exit(0 if rows.get("All Songs/Lamplit Shore") == "Lamplit Shore is already in Songs, so it was left as it is"
-         and rows.get("Hymns/Plain Order") == "Plain Order is already in Songs, so it was left as it is" else 1)' "$evidence/again.out" \
+         and rows.get("Playlists › Midweek") == "Midweek is already in Playlists, so it was left as it is" else 1)' "$evidence/again.out" \
   && ok "naming the workspace's folder brings the same library, and a second run leaves what was brought as it is" || fail "the second run: $(head -c 400 "$evidence/again.out")"
+"$cli" media list > "$evidence/media-again.out" 2>&1
+python3 -I -c 'import json,sys; sys.exit(0 if len(json.load(open(sys.argv[1]))["media"]) == 1 else 1)' "$evidence/media-again.out" \
+  && ok "the second run brings no media file twice" || fail "Media after the second run: $(head -c 400 "$evidence/media-again.out")"
+
 setup_to "$evidence/after.txt" snapshot
 cmp -s "$evidence/before.txt" "$evidence/after.txt" \
   && ok "ProPresenter's database, write-ahead log and shared memory are byte for byte as they were, with nothing added beside them" || fail "ProPresenter's files changed: $(diff "$evidence/before.txt" "$evidence/after.txt" | head -c 400)"
