@@ -132,12 +132,19 @@ fn run() -> Result<()> {
 
     let audience_window = args.audience_window && !args.headless;
     let mut builder = EventLoop::<app::UserEvent>::with_user_event();
+    // The operator app is the one LivePresenter in the Dock and the menu bar: an engine that shows
+    // screens is an accessory, whose windows show without an icon, and it leaves focus where it is.
     #[cfg(target_os = "macos")]
-    if !audience_window {
+    {
         use winit::platform::macos::{ActivationPolicy, EventLoopBuilderExtMacOS};
         builder
-            .with_activation_policy(ActivationPolicy::Prohibited)
-            .with_default_menu(false);
+            .with_activation_policy(if audience_window {
+                ActivationPolicy::Accessory
+            } else {
+                ActivationPolicy::Prohibited
+            })
+            .with_default_menu(false)
+            .with_activate_ignoring_other_apps(false);
     }
     let event_loop = builder.build().context("creating the window event loop")?;
     let (ready_tx, ready_rx) = tokio::sync::oneshot::channel();

@@ -122,6 +122,8 @@ def executables(files: list[pathlib.Path], problems: list[str]) -> None:
 HEADLESS = "export LIVEPRESENTER_HEADLESS=1"
 LAUNCHES = re.compile(r'livepresenterd|livepresenter-app|"\$(engine|app)"')
 WINDOW = re.compile(r"--audience-window|LIVEPRESENTER_AUDIENCE_WINDOW")
+SCREENS_OFF = ('{"audience":{"to":"off"},"stage":{"to":"off"},"stage_two":{"to":"off"},"stream":{"to":"off"}}',
+               "export LIVEPRESENTER_DISPLAYS=")
 RUNNERS = {"scripts/pre-pr.sh", "scripts/main-run.sh"}
 PLANTER = "scripts/verify/repo-rules.sh"
 
@@ -131,13 +133,23 @@ def headless_loops(files: list[pathlib.Path], problems: list[str]) -> None:
         name = rel(path)
         if path.suffix != ".sh" or name == PLANTER or not (name.startswith("scripts/verify/") or name in RUNNERS):
             continue
-        lines = path.read_text().splitlines()
+        text = path.read_text()
+        lines = text.splitlines()
+        # Only whether the engine takes a Dock icon needs it shown; such a loop keeps every screen off and the
+        # Mac down to its own display, so the window it makes stays hidden.
+        screens_off = all(marker in text for marker in SCREENS_OFF)
+        windowed = False
         for number, line in enumerate(lines, 1):
             if WINDOW.search(line):
-                problems.append(f"{name}:{number}: a loop never opens a window on the Mac it runs on; drop the audience "
-                                "window switch and read frames with `livepresenter frame`")
+                windowed = True
+                if not screens_off:
+                    problems.append(f"{name}:{number}: a loop never opens a window on the Mac it runs on; drop the audience "
+                                    "window switch and read frames with `livepresenter frame`, or, to see how macOS lists "
+                                    f"the engine, keep every screen off with {' and '.join(SCREENS_OFF)}")
         launch = next((n for n, line in enumerate(lines, 1) if LAUNCHES.search(line)), None)
         exported = next((n for n, line in enumerate(lines, 1) if line.strip() == HEADLESS), None)
+        if windowed and screens_off:
+            continue
         if (launch is not None or name in RUNNERS) and (exported is None or (launch is not None and exported > launch)):
             problems.append(f"{name}: put `{HEADLESS}` near its top, before it names a LivePresenter program, so "
                             "nothing it starts shows a window or Dock icon on this Mac")

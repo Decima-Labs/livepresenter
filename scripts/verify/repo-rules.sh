@@ -107,6 +107,8 @@ plant "app opened in backticks" "anything on this Mac's desktop" "scripts/verify
 plant "app opened after &&" "anything on this Mac's desktop" "scripts/verify/bundle.sh" 'true && open -a "$apps/LivePresenter.app"'
 allowed "Python's open in a loop" "scripts/verify/bundle.sh" $'n="$(python3 -I -c \'import json,sys; print(len(json.load(open(sys.argv[1]))))\' "$evidence/health.json")"'
 plant "audience window in a loop" "never opens a window" "scripts/verify/text-slide.sh" '"$engine" --home "$home" --audience-window &'
+plant "audience window beside made-up displays with screens on" "never opens a window" "scripts/verify/displays.sh" '"$engine" --home "$home" --audience-window &'
+allowed "audience window with every screen off" "scripts/verify/engine-dock.sh" '"$engine" --home "$home" --audience-window &'
 plant "Keychain item the engine can't read" "add it with \`keychain_item" "scripts/verify/remote.sh" 'setup security add-generic-password -s planted -a password -w planted -T "$engine" "$keychain"'
 plant "keychain with no dialog watch" "make a scratch one with \`scratch_keychain" "scripts/verify/text-slide.sh" 'setup security create-keychain -p scratch "$scratch/planted.keychain-db"'
 plant "keychain made over two lines with no dialog watch" "make a scratch one with \`scratch_keychain" "scripts/verify/text-slide.sh" $'setup security -q \\\n  create-keychain -p scratch "$scratch/planted.keychain-db"'
