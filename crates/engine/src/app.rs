@@ -1218,6 +1218,19 @@ impl App {
 }
 
 impl Screen {
+    /// Draws window `id` again at once, as when macOS says it can be seen again.
+    fn redraw_window(&self, id: WindowId) {
+        if let Some(window) = self
+            .window
+            .iter()
+            .chain(self.stream.iter())
+            .chain(self.stages.iter().flatten())
+            .find(|window| window.id() == id)
+        {
+            window.request_redraw();
+        }
+    }
+
     /// Draws the change in the window, if there is one, and on each DeckLink output that runs:
     /// the audience screen, and the Words Overlay keyed from the stream screen's words.
     fn redraw(
@@ -1228,13 +1241,19 @@ impl Screen {
         patterns: Patterns,
         naming: Option<&Names>,
     ) {
-        for window in self
+        let stages = StageScreen::ALL
+            .into_iter()
+            .filter_map(|stage| Some((self.stages.of(stage).as_ref()?, OnWindow::Stage(stage))));
+        let windows = self
             .window
             .iter()
-            .chain(self.stream.iter())
-            .chain(self.stages.iter().flatten())
-        {
-            window.request_redraw();
+            .map(|window| (window, OnWindow::Audience))
+            .chain(self.stream.iter().map(|window| (window, OnWindow::Stream)))
+            .chain(stages);
+        for (window, on) in windows {
+            if self.renderer.wants_frame(on) {
+                window.request_redraw();
+            }
         }
         for role in Role::ALL {
             let Some((width, height)) = decklink.size(role) else {
@@ -1428,6 +1447,10 @@ impl ApplicationHandler<UserEvent> for App {
         let Some(screen) = &mut self.screen else {
             return;
         };
+        if matches!(event, WindowEvent::Occluded(false)) {
+            screen.redraw_window(id);
+            return;
+        }
         if screen
             .stream
             .as_ref()

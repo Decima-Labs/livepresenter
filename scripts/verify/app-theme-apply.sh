@@ -73,8 +73,8 @@ ask shelf-use "$(pick_item "Verse 1 of Harbour Song")"'await d.until(s=>!s.menu&
   && ok "picking Verse 1 on the Themes shelf sets that section alone in $two" || fail "the shelf's section choice: verse-1 $(kept_on verse-1), app $(cat "$evidence/shelf-use.json")"
 
 ask slide-menu "$(right_click '#cueSlides .card[data-index=\"1\"]')"'await d.until(s=>s.menu)'
-[ "$(ui slide-menu items)" = '["Edit slide…", "Disable slide", "Chorus of Harbour Song…", "Harbour Song…", "Every song and passage in Sunday…"]' ] \
-  && ok "right-clicking the chorus slide offers Edit slide… and Disable slide, then its group, its song and its playlist" || fail "the slide's menu: $(cat "$evidence/slide-menu.json")"
+[ "$(ui slide-menu items)" = '["Edit words…", "Disable slide", "Chorus of Harbour Song…", "Harbour Song…", "Every song and passage in Sunday…"]' ] \
+  && ok "right-clicking the chorus slide offers Edit words… and Disable slide, then its group, its song and its playlist" || fail "the slide's menu: $(cat "$evidence/slide-menu.json")"
 ask slide-themes "$(pick_item "Chorus of Harbour Song…")"'await d.until(s=>s.menu&&s.itemThumbs>0)'
 ask slide-use "$(pick_item "$(python3 -I -c 'import json,sys; print([t["name"] for t in json.load(open(sys.argv[1]))["themes"] if t["id"]==sys.argv[2]][0])' "$evidence/themes.json" "$three")")"'await d.until(s=>!s.menu&&s.toast.startsWith("Chorus of Harbour Song"))'
 [ "$(ui slide-themes itemThumbs)" = "$count" ] && [ "$(kept_on chorus)" = "$three" ] \
@@ -82,8 +82,8 @@ ask slide-use "$(pick_item "$(python3 -I -c 'import json,sys; print([t["name"] f
 
 ask song-menu 'd.$("#shelves [data-shelf=songs]").click();await d.until(s=>s.rows.includes("Harbour Song"));'"$(right_click '#shelf .item')"'await d.until(s=>s.menu);d.report(d.snap("song-menu-open"));document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));await d.until(s=>!s.menu)'
 grep -m1 '"tag":"song-menu-open"' "$report" > "$evidence/song-menu-open.json"
-[ "$(ui song-menu-open items)" = '["Harbour Song…", "Delete"]' ] && [ "$(ui song-menu menu)" = False ] \
-  && ok "right-clicking a song on the Songs shelf offers the song, and Escape closes the menu" || fail "the song's menu: $(cat "$evidence/song-menu-open.json") $(cat "$evidence/song-menu.json")"
+[ "$(ui song-menu-open items)" = '["Edit words…", "Harbour Song…", "Delete"]' ] && [ "$(ui song-menu menu)" = False ] \
+  && ok "right-clicking a song on the Songs shelf offers its words and the song, and Escape closes the menu" || fail "the song's menu: $(cat "$evidence/song-menu-open.json") $(cat "$evidence/song-menu.json")"
 
 "$cli" live transition audience cut > /dev/null 2>> "$log"
 "$cli" live cue "$cue" --slide 1 > /dev/null 2>> "$log"

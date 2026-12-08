@@ -93,7 +93,7 @@ ask enabled "$(menu_pick 1 'Enable slide')"'await d.until(s=>s.cards[1]!=="off")
 [ "$(offs)" = "verse-1=[2] chorus=[]" ] && [ "$(ui enabled cards)" = '["on+live", "on+next", "off", "on"]' ] \
   && ok "Enable slide on the second slide enables it in the engine" || fail "enabling: engine $(offs), app $(cat "$evidence/enabled.json")"
 
-ask editor "$(menu_pick 2 'Edit slide…')"'await d.until(s=>s.mode==="edit"&&s.erows.length===4)'
+ask editor "$(menu_pick 2 'Edit words…')"'await d.until(s=>s.mode==="edit"&&s.erows.length===4)'
 [ "$(ui editor erows)" = '["on", "on", "off", "on"]' ] && [ "$(ui editor offBox)" = True ] \
   && ok "the editor dims the disabled slide's row and ticks Disable this slide on it" || fail "the editor: $(cat "$evidence/editor.json")"
 ask unticked 'const b=d.$("#edOff");b.checked=false;b.dispatchEvent(new Event("change",{bubbles:true}));await d.until(s=>s.saved==="Saved"&&s.erows[2]==="on")'
