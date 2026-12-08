@@ -72,8 +72,10 @@ function fillLayoutPick() {
   pick.value = list.some((layout) => layout.id === was) ? was : "";
 }
 
-async function openLayouts() {
+async function openLayouts(id = null) {
   if (app.link !== "up") return;
+  $("#layTheme").replaceChildren(el("option", { value: "" }, "Plain theme"), ...app.themes.map((theme) => el("option", { value: theme.id }, theme.name)));
+  $("#layTheme").value = lay.theme;
   sheetError($("#layErr"), null);
   lay.draft = null;
   $("#sheetLayouts").showModal();
@@ -84,8 +86,8 @@ async function openLayouts() {
   } catch {
     lay.media = [];
   }
-  const first = lay.stored?.list?.[0];
-  editLayout(first ?? null);
+  const list = lay.stored?.list ?? [];
+  editLayout(list.find((layout) => layout.id === id) ?? list[0] ?? null);
 }
 
 function editLayout(layout) {
@@ -393,11 +395,7 @@ $("#layPicFile").addEventListener("change", async () => {
     sheetError($("#layErr"), faultText(fault));
   }
 });
-$("#layoutsBtn").addEventListener("click", () => {
-  $("#layTheme").replaceChildren(el("option", { value: "" }, "Plain theme"), ...app.themes.map((theme) => el("option", { value: theme.id }, theme.name)));
-  $("#layTheme").value = lay.theme;
-  openLayouts();
-});
+$("#layoutsBtn").addEventListener("click", () => openLayouts());
 $("#layoutPick").addEventListener("focus", loadLayouts);
 // The engine may start after the app; the words pane's list fills once it answers.
 setInterval(() => { if (!lay.stored?.list) loadLayouts(); }, 5000);
