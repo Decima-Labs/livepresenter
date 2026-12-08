@@ -5,7 +5,7 @@
 # Sunday through Add to playlist; that the song view's own Arrangement picker,
 # shown without opening Options, offers the song's own order and Sunday; that picking Sunday keeps it on the item in the engine and lays the item's slides and group chips
 # out in that order; that B then puts that order's Bridge live; that right-clicking Sunday's last Chorus and choosing
-# Edit slide… opens the editor on that Chorus, not on the live Bridge; that double-clicking Verse 2 puts Verse 2 live
+# Edit words… opens the editor on that Chorus, not on the live Bridge; that double-clicking Verse 2 puts Verse 2 live
 # with its first click and opens the editor on it; that picking the song's own order takes it off again;
 # and that in the editor dragging a group onto another moves it there and saves the song in that order, that with
 # Sunday picked Alt and an arrow move a group, Delete takes one out and each chip's ✕ takes out just that one, changing
@@ -61,9 +61,9 @@ ask bridge 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"b",bub
 [ "$(field "$evidence/bridge-live.json" live index)" = 4 ] && [ "$(field "$evidence/bridge-live.json" live slide text)" = "The bridge" ] \
   && ok "B puts the Sunday order's Bridge live, its fifth slide" || fail "B in the Sunday order: $(head -c 300 "$evidence/bridge-live.json")"
 
-ask edit-slide 'const c=d.$$("#cueSlides .card")[5];c.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:10,clientY:10}));await d.until(s=>s.menu.includes("Edit slide…"));d.$$("#themeMenu .menu-item").find(b=>b.textContent==="Edit slide…").click();await d.until(s=>s.mode==="edit")'
-[ "$(ui edit-slide edAt)" = 1,0 ] && [[ "$(ui edit-slide menu)" == '["Edit slide…", '* ]] \
-  && ok "right-clicking Sunday's last Chorus offers Edit slide… first, and it opens the editor on that Chorus, not the live Bridge" || fail "Edit slide… from Run: $(cat "$evidence/edit-slide.json")"
+ask edit-slide 'const c=d.$$("#cueSlides .card")[5];c.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:10,clientY:10}));await d.until(s=>s.menu.includes("Edit words…"));d.$$("#themeMenu .menu-item").find(b=>b.textContent==="Edit words…").click();await d.until(s=>s.mode==="edit")'
+[ "$(ui edit-slide edAt)" = 1,0 ] && [[ "$(ui edit-slide menu)" == '["Edit words…", '* ]] \
+  && ok "right-clicking Sunday's last Chorus offers Edit words… first, and it opens the editor on that Chorus, not the live Bridge" || fail "Edit words… from Run: $(cat "$evidence/edit-slide.json")"
 ask edit-slide-done 'd.$("#edDone").click();await d.until(s=>s.mode==="run"&&s.slides===6)'
 # dbl: a real double-click, as WebKit sends it: click, click, then dblclick, each on the card under the pointer then.
 ask dbl 'const at=()=>d.$$("#cueSlides .card")[2];const m=(t,n)=>at().dispatchEvent(new MouseEvent(t,{bubbles:true,cancelable:true,detail:n}));m("click",1);await d.hold(120);m("click",2);m("dblclick",2);await d.until(s=>s.mode==="edit")'
