@@ -5,8 +5,7 @@
 # Sunday through Add to playlist; that the song view's own Arrangement picker,
 # shown without opening Options, offers the song's own order and Sunday; that picking Sunday keeps it on the item in the engine and lays the item's slides and group chips
 # out in that order; that B then puts that order's Bridge live; that right-clicking Sunday's last Chorus and choosing
-# Edit words… opens the editor on that Chorus, not on the live Bridge; that double-clicking Verse 2 puts Verse 2 live
-# with its first click and opens the editor on it; that picking the song's own order takes it off again;
+# Edit words… opens the editor on that Chorus, not on the live Bridge; that picking the song's own order takes it off again;
 # and that in the editor dragging a group onto another moves it there and saves the song in that order, that with
 # Sunday picked Alt and an arrow move a group, Delete takes one out and each chip's ✕ takes out just that one, changing
 # only Sunday, that Add makes a named
@@ -15,7 +14,7 @@
 # Paths: ^crates/app/
 loop=app-arrangements
 usage="usage: scripts/verify/app-arrangements.sh [--bin <dir>]: starts the engine with a song that has a named Sunday arrangement in a playlist and the operator app headless against it, then checks a song from the Songs shelf can be picked in Sunday and added to the playlist in it, that the song view's Arrangement picker shows without Options and offers the song's own order and Sunday, that picking Sunday keeps it on the item in the engine and lays the slides and group chips out in that order, that B then puts that order's Bridge live, that picking the song's own order takes it off again, and that the editor reorders groups by dragging, by Alt and an arrow, by Delete and by each chip's ✕, adds a named arrangement and turns away a repeated name"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),arr:v("#arrPick")?$("#plArr").value:"hidden",seen:$("#plArr").getClientRects().length>0&&!$("#plArr").closest("#itemOpts"),arrs:$$("#plArr option").map(o=>o.textContent),chips:$$("#cueArr button").map(b=>b.textContent),slides:$$("#cueSlides .card").length,edChips:$$("#edArr button:not(.x)").map(b=>b.textContent),xs:$$("#edArr button.x").map(b=>b.getAttribute("aria-label")),edPick:($("#edArrPick")||{}).value??"",edErr:v("#edArrErr")?$("#edArrErr").textContent:"",mode:app.mode,edAt:app.edit?String(app.edit.at):"",menu:$$("#themeMenu .menu-item").map(b=>b.textContent)}'
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),arr:v("#arrPick")?$("#plArr").value:"hidden",seen:$("#plArr").getClientRects().length>0&&!$("#plArr").closest("#itemOpts"),arrs:$$("#plArr option").map(o=>o.textContent),chips:$$("#cueArr .jump").map(b=>[...b.childNodes].filter(n=>!n.matches?.(".kc")).map(n=>n.textContent).join("")),slides:$$("#cueSlides .card").length,edChips:$$("#edArr button:not(.x)").map(b=>b.textContent),xs:$$("#edArr button.x").map(b=>b.getAttribute("aria-label")),edPick:($("#edArrPick")||{}).value??"",edErr:v("#edArrErr")?$("#edArrErr").textContent:"",mode:app.mode,edAt:app.edit?String(app.edit.at):"",menu:$$("#themeMenu .menu-item").map(b=>b.textContent)}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
@@ -65,12 +64,6 @@ ask edit-slide 'const c=d.$$("#cueSlides .card")[5];c.dispatchEvent(new MouseEve
 [ "$(ui edit-slide edAt)" = 1,0 ] && [[ "$(ui edit-slide menu)" == '["Edit words…", '* ]] \
   && ok "right-clicking Sunday's last Chorus offers Edit words… first, and it opens the editor on that Chorus, not the live Bridge" || fail "Edit words… from Run: $(cat "$evidence/edit-slide.json")"
 ask edit-slide-done 'd.$("#edDone").click();await d.until(s=>s.mode==="run"&&s.slides===6)'
-# dbl: a real double-click, as WebKit sends it: click, click, then dblclick, each on the card under the pointer then.
-ask dbl 'const at=()=>d.$$("#cueSlides .card")[2];const m=(t,n)=>at().dispatchEvent(new MouseEvent(t,{bubbles:true,cancelable:true,detail:n}));m("click",1);await d.hold(120);m("click",2);m("dblclick",2);await d.until(s=>s.mode==="edit")'
-"$cli" live status > "$evidence/dbl-live.json" 2>> "$log"
-[ "$(field "$evidence/dbl-live.json" live index)" = 2 ] && [ "$(field "$evidence/dbl-live.json" live slide text)" = "Second verse" ] && [ "$(ui dbl edAt)" = 2,0 ] \
-  && ok "double-clicking Verse 2 puts Verse 2 live with its first click and opens the editor on it" || fail "double-click in Run: live $(head -c 300 "$evidence/dbl-live.json"), app $(cat "$evidence/dbl.json")"
-ask dbl-done 'd.$("#edDone").click();await d.until(s=>s.mode==="run"&&s.slides===6)'
 
 ask own "$(choose '""')await d.until(s=>s.slides===4)"
 [ "$(picked_arr)" = none ] && [ "$(ui own chips)" = '["Verse 1", "Chorus", "Verse 2", "Chorus"]' ] \
