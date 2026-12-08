@@ -10,7 +10,7 @@
 # Paths: ^crates/decklink-sys/src/photo\.rs$
 loop=app-import-speed
 usage="usage: scripts/verify/app-import-speed.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, imports 50 phone photos picked at once and proves each lands as a picture the right way up, within 3 s against a release engine"
-snap='return {tag,batch:!!($("#sheetBatch")||{}).open,batchH:($("#batchH")||{textContent:""}).textContent,batchDoneOff:!!($("#batchDone")||{}).disabled,failed:$$("#batchList > div[data-state=failed]").map(r=>r.textContent),perf:(window.__perf||{}).last||null}'
+snap='return {tag,batch:!!($("#sheetBatch")||{}).open,batchH:($("#batchH")||{textContent:""}).textContent,batchDoneOff:!!($("#batchDone")||{}).disabled,failed:$$("#batchList [data-state=failed]").map(r=>r.textContent),perf:(window.__perf||{}).last||null}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
 # A debug engine encodes pages several times slower, so the time is judged only against a release one.

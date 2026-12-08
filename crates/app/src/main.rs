@@ -109,7 +109,7 @@ macro_rules! handler {
             engine::planning_center_fill,
             engine::planning_center_links,
             engine::usage_report,
-            engine::save_csv,
+            engine::save_report,
             engine::sync_status,
             engine::sync_create,
             engine::pick_folder,

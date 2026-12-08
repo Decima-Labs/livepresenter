@@ -863,25 +863,50 @@ pub fn usage_report(
     Ok(report(&uses))
 }
 
+/// A report the app saves, which names the save dialog and the kind of file it writes.
+#[derive(Debug, Clone, Copy, serde::Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Report {
+    Ccli,
+    BringOver,
+}
+
+impl Report {
+    fn title(self) -> &'static str {
+        match self {
+            Self::Ccli => "Save the CCLI report",
+            Self::BringOver => "Save the Bring over report",
+        }
+    }
+
+    fn kind(self) -> (&'static str, &'static str) {
+        match self {
+            Self::Ccli => ("CSV", "csv"),
+            Self::BringOver => ("Plain text", "txt"),
+        }
+    }
+}
+
 /// The Mac's own save dialog for a report. The page only hands over the words; where they go is
 /// the operator's pick, so a page script can't write anywhere else.
 #[tauri::command]
-pub async fn save_csv(name: String, csv: String) -> Result<bool, Fault> {
+pub async fn save_report(report: Report, name: String, text: String) -> Result<bool, Fault> {
     if headless() {
         return Err(Fault::NoPicker {
             detail: "the save dialog doesn't open in a headless run",
         });
     }
+    let (kind, extension) = report.kind();
     let Some(picked) = rfd::AsyncFileDialog::new()
-        .set_title("Save the CCLI report")
+        .set_title(report.title())
         .set_file_name(name)
-        .add_filter("CSV", &["csv"])
+        .add_filter(kind, &[extension])
         .save_file()
         .await
     else {
         return Ok(false);
     };
-    std::fs::write(picked.path(), csv).map_err(|_| Fault::NoPicker {
+    std::fs::write(picked.path(), text).map_err(|_| Fault::NoPicker {
         detail: "the report couldn't be written there; pick another folder",
     })?;
     Ok(true)

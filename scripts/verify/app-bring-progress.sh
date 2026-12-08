@@ -10,7 +10,7 @@
 # Paths: ^crates/cli/
 loop=app-bring-progress
 usage="usage: scripts/verify/app-bring-progress.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, brings over a made-up 600-song ProPresenter folder, and checks the sheet counts the songs as they land with a bar and Cancel, that Cancel stops and keeps what landed, and that a second bring brings the rest"
-snap='const rail=$("#batchRail");return {tag,link:$("#link").dataset.state||"",chooser:!!$("#sheetImportPick").open,sheet:!!$("#sheetBatch").open,head:$("#batchH").textContent,bar:!$("#batchBar").hidden,now:Number(rail.getAttribute("aria-valuenow")),max:Number(rail.getAttribute("aria-valuemax")),fill:$("#batchFill").style.width,cancel:$("#batchCancel").hidden?"hidden":$("#batchCancel").disabled?"off":"on",doneOff:$("#batchDone").disabled,rows:$$("#batchList > div").length}'
+snap='const rail=$("#batchRail");return {tag,link:$("#link").dataset.state||"",chooser:!!$("#sheetImportPick").open,sheet:!!$("#sheetBatch").open,head:$("#batchH").textContent,bar:!$("#batchBar").hidden,now:Number(rail.getAttribute("aria-valuenow")),max:Number(rail.getAttribute("aria-valuemax")),fill:$("#batchFill").style.width,cancel:$("#batchCancel").hidden?"hidden":$("#batchCancel").disabled?"off":"on",doneOff:$("#batchDone").disabled,rows:$$("#batchList [data-state]").length}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 setup python3 -I - "$scratch/ProPresenter" <<'PY'

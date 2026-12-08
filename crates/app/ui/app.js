@@ -5294,7 +5294,8 @@ async function pickProFolder() {
 
 async function bringFolder(folder, fault) {
   if (!folder && !fault) return;
-  app.batch = { rows: [], running: !fault, bringing: true, songs: null, stopping: false };
+  app.batch = { rows: [], running: !fault, bringing: true, songs: null, stopping: false, folder };
+  $("#batchNote").textContent = "";
   if (fault) app.batch.rows = [{ name: "ProPresenter", said: faultText(fault), ok: false }];
   $("#sheetBatch").showModal();
   renderBatch();
@@ -5305,7 +5306,7 @@ async function bringFolder(folder, fault) {
     countBrought(batch);
     const brought = await bringing;
     batch.songs = (await invoke("propresenter_bring_progress").catch(() => null)) ?? batch.songs;
-    app.batch.rows = brought.map((row) => ({ name: row.file, said: row.said, ok: row.ok && (row.file.includes(" › ") ? "playlists" : "songs") }));
+    app.batch.rows = brought.map(broughtRow);
   } catch (error) {
     app.batch.rows = [{ name: folder.replace(/\/+$/, "").split("/").pop() || "ProPresenter", said: faultText(error), ok: false }];
   }
@@ -5314,6 +5315,36 @@ async function bringFolder(folder, fault) {
   if (landed) app.shelf = landed;
   await loadLibrary();
   await findBatchDupes(!!landed);
+}
+
+function broughtRow(row) {
+  return { name: row.file, said: row.said, left: row.left_out, song: row.song, ok: row.ok && (row.file.includes(" › ") ? "playlists" : "songs") };
+}
+
+// Bringing the folder over again lands only what's still missing, so every row that failed gets a fresh try at once.
+async function retryBring() {
+  const batch = app.batch;
+  if (!batch?.folder || batch.running || batch.retrying) return;
+  batch.retrying = true;
+  $("#batchNote").textContent = "";
+  renderBatch();
+  try {
+    const again = new Map((await invoke("propresenter_bring", { folder: batch.folder })).map((row) => [row.file, broughtRow(row)]));
+    batch.rows = batch.rows.map((row) => (row.ok === false && again.has(row.name) ? again.get(row.name) : row));
+  } catch (fault) {
+    $("#batchNote").textContent = faultText(fault);
+  }
+  batch.retrying = false;
+  await loadLibrary();
+  renderBatch();
+}
+
+// A song that lost something on the way opens in the editor, to put back what it needs.
+async function editBrought(id) {
+  $("#sheetBatch").close();
+  app.shelf = "songs";
+  await pickCue({ kind: "song", song: id });
+  if (app.slides?.song?.id === id) openEditor();
 }
 
 // The engine counts the songs as they land, so a library of a thousand shows how far it's got.
@@ -5333,6 +5364,47 @@ async function cancelBring() {
   batch.stopping = true;
   renderBatch();
   await invoke("propresenter_bring_cancel").catch((fault) => showError(faultText(fault)));
+}
+
+// A finished bring sorts its rows, so the few that need a look aren't lost among a thousand that came over cleanly.
+const BRING_GROUPS = [
+  { id: "failed", name: "Needs a look", holds: (row) => row.ok === false },
+  { id: "changed", name: "Came over with changes", holds: (row) => !!row.ok && row.left?.length > 0 },
+  { id: "clean", name: "Came over cleanly", holds: (row) => !!row.ok && !row.left?.length },
+];
+
+function bringGroups(batch) {
+  return BRING_GROUPS.map((group) => ({ ...group, rows: batch.rows.filter(group.holds) }));
+}
+
+// Each group folds, and only the first with rows starts open, unless the filter shows one group alone.
+function renderReport(batch, line) {
+  const groups = bringGroups(batch);
+  const show = batch.show ?? "all";
+  const first = groups.find((group) => group.rows.length)?.id;
+  for (const button of $$("#batchShow button")) button.ariaPressed = String(button.dataset.show === show);
+  $("#batchList").replaceChildren(...groups.filter((group) => group.rows.length && (show === "all" || show === group.id)).map((group) => {
+    const open = show !== "all" || (batch.opened?.[group.id] ?? group.id === first);
+    const fold = el("details", { className: "bringgroup", open }, el("summary", {}, `${group.name} (${group.rows.length.toLocaleString("en-US")})`),
+      el("div", { className: "kvlist" }, ...group.rows.map(line)));
+    fold.dataset.group = group.id;
+    fold.addEventListener("toggle", () => {
+      if (show === "all") batch.opened = { ...batch.opened, [group.id]: fold.open };
+    });
+    return fold;
+  }));
+}
+
+// The rows that need a look or changed on the way, as plain text the operator can keep or send on.
+async function saveBringReport() {
+  const batch = app.batch;
+  const kept = bringGroups(batch).filter((group) => group.id !== "clean" && group.rows.length);
+  const text = [$("#batchH").textContent, ...kept.map((group) => [`${group.name} (${group.rows.length})`, ...group.rows.map((row) => `${row.name}: ${row.said}`)].join("\n"))].join("\n\n");
+  try {
+    $("#batchNote").textContent = await saveReport("bring-over", "bring-over-report.txt", `${text}\n`) ? "Saved" : "";
+  } catch (fault) {
+    $("#batchNote").textContent = faultText(fault);
+  }
 }
 
 function bringHeading(batch, good, n) {
@@ -5454,12 +5526,22 @@ function renderBatch() {
   }
   $("#batchCancel").hidden = !(batch.bringing && batch.running);
   $("#batchCancel").disabled = !!batch.stopping;
-  $("#batchList").replaceChildren(...batch.rows.map((row) => {
-    const line = el("div", {}, el("span", { className: "grow" }, el("span", { className: "k" }, row.name), el("br"), el("span", { className: row.ok === false ? "v err" : "v" }, row.said)));
-    line.dataset.state = row.ok === null ? "waiting" : row.ok ? "done" : "failed";
-    return line;
-  }));
-  $("#batchDone").disabled = batch.running;
+  const report = batch.bringing && !batch.running && batch.rows.length > 0;
+  const line = (row) => {
+    const said = el("div", {}, el("span", { className: "grow" }, el("span", { className: "k" }, row.name), el("br"), el("span", { className: row.ok === false ? "v err" : "v" }, row.said)));
+    said.dataset.state = row.ok === null ? "waiting" : row.ok ? "done" : "failed";
+    if (report && row.ok === false && batch.folder) {
+      said.append(el("button", { className: "btn", type: "button", disabled: !!batch.retrying, onclick: retryBring }, batch.retrying ? "Trying again…" : "Try again"));
+    } else if (report && row.ok && row.left?.length && row.song) {
+      said.append(el("button", { className: "btn", type: "button", onclick: () => editBrought(row.song) }, "Open in editor"));
+    }
+    return said;
+  };
+  $("#batchShow").hidden = !report;
+  $("#batchSave").hidden = !report || bringGroups(batch).every((group) => group.id === "clean" || !group.rows.length);
+  if (report) renderReport(batch, line);
+  else $("#batchList").replaceChildren(...batch.rows.map(line));
+  $("#batchDone").disabled = batch.running || !!batch.retrying;
   $("#batchDupes").hidden = !batch.dupes;
   $("#batchDupes").textContent = batch.dupes ? `Tidy ${batch.dupes} duplicate song${batch.dupes === 1 ? "" : "s"}…` : "";
 }
@@ -8260,15 +8342,18 @@ function localDay(now = new Date()) {
   return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
 }
 
+// A loop drives the app headless, so the debug-only drive harness may stand in for the save dialog.
+function saveReport(report, name, text) {
+  return (window.__drive?.saveReport ?? ((kind, file, words) => invoke("save_report", { report: kind, name: file, text: words })))(report, name, text);
+}
+
 async function exportUsage() {
   const from = $("#ccliFrom").value;
   const to = $("#ccliTo").value;
   $("#exportNote").textContent = "";
   try {
     const csv = await invoke("usage_report", { from, to });
-    // A loop drives the app headless, so the debug-only drive harness may stand in for the save dialog.
-    const save = window.__drive?.saveCsv ?? ((name, text) => invoke("save_csv", { name, csv: text }));
-    if (await save(`ccli-report-${from}-to-${to}.csv`, csv)) $("#exportNote").textContent = "Saved";
+    if (await saveReport("ccli", `ccli-report-${from}-to-${to}.csv`, csv)) $("#exportNote").textContent = "Saved";
   } catch (fault) {
     $("#exportNote").textContent = faultText(fault);
   }
@@ -10036,6 +10121,13 @@ $("#binSize").addEventListener("keydown", (event) => {
 });
 sizeBin(bin.height);
 $("#batchDone").addEventListener("click", () => $("#sheetBatch").close());
+$("#batchSave").addEventListener("click", saveBringReport);
+$("#batchShow").addEventListener("click", (event) => {
+  const button = event.target.closest("button[data-show]");
+  if (!button || !app.batch) return;
+  app.batch.show = button.dataset.show;
+  renderBatch();
+});
 $("#batchCancel").addEventListener("click", cancelBring);
 $("#batchDupes").addEventListener("click", () => { $("#sheetBatch").close(); openDuplicates(); });
 $("#dupesBtn").addEventListener("click", openDuplicates);
