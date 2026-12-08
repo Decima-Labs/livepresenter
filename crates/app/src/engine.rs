@@ -9,7 +9,7 @@ use std::collections::{BTreeSet, HashMap};
 use std::io::Write as _;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::PathBuf;
-use std::sync::{Mutex, PoisonError};
+use std::sync::{Arc, Mutex, PoisonError};
 
 use livepresenter_api::auth::{
     Grant, MintedToken, NewToken, TokenInfo, TokenKind, TokenList, TokenName,
@@ -1766,19 +1766,51 @@ pub fn propresenter_folders() -> Vec<String> {
         .collect()
 }
 
+/// The bring under way or last run, for the sheet to count and its Cancel to stop.
+#[derive(Default)]
+pub struct Bringing(Mutex<Arc<propresenter::bring::Progress>>);
+
+impl Bringing {
+    fn current(&self) -> Arc<propresenter::bring::Progress> {
+        Arc::clone(&self.0.lock().unwrap_or_else(PoisonError::into_inner))
+    }
+
+    fn start(&self) -> Arc<propresenter::bring::Progress> {
+        let fresh = Arc::default();
+        *self.0.lock().unwrap_or_else(PoisonError::into_inner) = Arc::clone(&fresh);
+        fresh
+    }
+}
+
 /// Every song and playlist in a ProPresenter folder that the library lacks, each with what
 /// happened to it and what it left out.
 #[tauri::command(async)]
 pub fn propresenter_bring(
     engine: tauri::State<'_, Engine>,
+    bringing: tauri::State<'_, Bringing>,
     folder: String,
 ) -> Result<Vec<propresenter::bring::Brought>, Fault> {
-    propresenter::bring::bring(&engine.client()?, std::path::Path::new(&folder)).map_err(|error| {
-        match error {
+    let progress = bringing.start();
+    propresenter::bring::bring(&engine.client()?, std::path::Path::new(&folder), &progress).map_err(
+        |error| match error {
             propresenter::bring::BringError::Client(error) => Fault::from(error),
             other => unreadable(other),
-        }
-    })
+        },
+    )
+}
+
+/// How many of its songs the bring under way has brought, of all it found.
+#[tauri::command]
+pub fn propresenter_bring_progress(
+    bringing: tauri::State<'_, Bringing>,
+) -> propresenter::bring::Songs {
+    bringing.current().songs()
+}
+
+/// Stops the bring under way once the song it's on has landed, keeping what landed.
+#[tauri::command]
+pub fn propresenter_bring_cancel(bringing: tauri::State<'_, Bringing>) {
+    bringing.current().stop();
 }
 
 /// What a folder of pictures would come in as, before it's sent.

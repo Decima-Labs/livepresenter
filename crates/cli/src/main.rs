@@ -927,7 +927,9 @@ fn bring(client: &Client, folder: Option<PathBuf>) -> Result<String> {
         })?,
     };
     Ok(serde_json::to_string(&propresenter::bring::bring(
-        client, &folder,
+        client,
+        &folder,
+        &propresenter::bring::Progress::default(),
     )?)?)
 }
 

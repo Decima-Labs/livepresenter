@@ -708,8 +708,8 @@
 
   <dialog class="sheet" autofocus id="sheetBatch" aria-labelledby="batchH">
     <header><h2 id="batchH">Importing</h2></header>
-    <div class="body"><div class="kvlist" id="batchList"></div></div>
-    <footer><button class="btn" type="button" id="batchDupes" hidden>Find duplicates…</button><span class="spacer"></span><button class="btn primary" type="button" id="batchDone" disabled>Done</button></footer>
+    <div class="body"><div class="meter" id="batchBar" hidden><div class="rail" role="progressbar" id="batchRail" aria-label="Songs brought over" aria-valuemin="0" aria-valuemax="0" aria-valuenow="0"><div class="fill" id="batchFill"></div></div></div><div class="kvlist" id="batchList"></div></div>
+    <footer><button class="btn" type="button" id="batchDupes" hidden>Find duplicates…</button><span class="spacer"></span><button class="btn" type="button" id="batchCancel" hidden>Cancel</button><button class="btn primary" type="button" id="batchDone" disabled>Done</button></footer>
   </dialog>
 
   <dialog class="sheet" autofocus id="sheetDupes" aria-labelledby="dupesH">

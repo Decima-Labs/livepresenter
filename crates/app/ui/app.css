@@ -568,6 +568,7 @@ input[type=range]:is(:focus-visible, :where(.keyed) :is(:focus, [data-ring])) { 
 .setrow [hidden] { display: none; }
 .setlabel { color: var(--text-2); }
 .meter { display: flex; gap: var(--s-5); align-items: center; }
+#batchBar { margin-bottom: var(--s-8); }
 .meter .rail { flex: 1; height: 6px; border-radius: var(--r); background: var(--line-2); overflow: hidden; }
 .meter .fill { height: 100%; width: 0%; background: var(--next); transition: width .12s linear; }
 .meter .fill.hot { background: var(--warn); }

@@ -5,6 +5,7 @@
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use serde::Serialize;
 
@@ -26,6 +27,41 @@ pub struct Brought {
     pub file: String,
     pub ok: bool,
     pub said: String,
+}
+
+/// How far a bring has got through the library's songs, for another thread to show, and that
+/// thread's request to stop after the song under way.
+#[derive(Debug, Default)]
+pub struct Progress {
+    done: AtomicUsize,
+    total: AtomicUsize,
+    stop: AtomicBool,
+}
+
+/// The songs a bring has finished, of all it found.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+pub struct Songs {
+    pub done: usize,
+    pub total: usize,
+}
+
+impl Progress {
+    #[must_use]
+    pub fn songs(&self) -> Songs {
+        Songs {
+            done: self.done.load(Ordering::Relaxed),
+            total: self.total.load(Ordering::Relaxed),
+        }
+    }
+
+    /// Asks the bring to stop once the song under way has landed, and to bring no playlists.
+    pub fn stop(&self) {
+        self.stop.store(true, Ordering::Relaxed);
+    }
+
+    fn stopped(&self) -> bool {
+        self.stop.load(Ordering::Relaxed)
+    }
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -73,16 +109,21 @@ pub fn usual_folders() -> Vec<PathBuf> {
 
 /// Imports every song in the library at `folder` that isn't already stored, then each playlist
 /// that isn't, and says what happened to each: from its workspace if it holds one, or else from
-/// each `.pro` file under it and each document in its `Playlists` folders.
+/// each `.pro` file under it and each document in its `Playlists` folders. `progress` counts the
+/// songs as they land, and once stopped the bring keeps what landed and stops there.
 ///
 /// # Errors
 /// The library can't be read or holds too much, or the engine can't list what it has.
-pub fn bring(client: &Client, folder: &Path) -> Result<Vec<Brought>, BringError> {
+pub fn bring(
+    client: &Client,
+    folder: &Path,
+    progress: &Progress,
+) -> Result<Vec<Brought>, BringError> {
     if !std::fs::symlink_metadata(folder).is_ok_and(|meta| meta.is_dir()) {
         return Err(BringError::NoFolder(folder.display().to_string()));
     }
     if let Some(database) = workspace::find(folder) {
-        return from_workspace(client, &database);
+        return from_workspace(client, &database, progress);
     }
     let mut found = Found::default();
     let mut entries = 0;
@@ -90,14 +131,21 @@ pub fn bring(client: &Client, folder: &Path) -> Result<Vec<Brought>, BringError>
     found.songs.sort();
     found.playlists.sort();
 
-    let mut run = Run::new(client, std::mem::take(&mut found.media))?;
+    let mut run = Run::new(client, std::mem::take(&mut found.media), progress)?;
+    progress.total.store(found.songs.len(), Ordering::Relaxed);
     for path in &found.songs {
+        if progress.stopped() {
+            return Ok(run.said);
+        }
         let name = path.file_stem().and_then(|stem| stem.to_str());
         run.song(relative(folder, path), name, file_bytes(path), || {
             Ok(Vec::new())
         });
     }
     for path in &found.playlists {
+        if progress.stopped() {
+            break;
+        }
         let lists =
             file_bytes(path).and_then(|bytes| playlists(&bytes).map_err(|error| error.to_string()));
         run.playlists(relative(folder, path), lists);
@@ -106,7 +154,11 @@ pub fn bring(client: &Client, folder: &Path) -> Result<Vec<Brought>, BringError>
 }
 
 /// Each presentation the workspace lists by its library and name, then its playlists.
-fn from_workspace(client: &Client, database: &Path) -> Result<Vec<Brought>, BringError> {
+fn from_workspace(
+    client: &Client,
+    database: &Path,
+    progress: &Progress,
+) -> Result<Vec<Brought>, BringError> {
     let workspace = Workspace::open(database).map_err(BringError::Workspace)?;
     let presentations = workspace
         .presentations(FILES_MAX + 1)
@@ -114,8 +166,12 @@ fn from_workspace(client: &Client, database: &Path) -> Result<Vec<Brought>, Brin
     if presentations.len() > FILES_MAX {
         return Err(BringError::TooMany);
     }
-    let mut run = Run::new(client, HashMap::new())?;
+    let mut run = Run::new(client, HashMap::new(), progress)?;
+    progress.total.store(presentations.len(), Ordering::Relaxed);
     for presentation in &presentations {
+        if progress.stopped() {
+            return Ok(run.said);
+        }
         run.song(
             presentation.path.clone(),
             Some(presentation.name()),
@@ -136,12 +192,18 @@ struct Run<'a> {
     media: MediaFiles,
     taken: HashSet<PlaylistId>,
     said: Vec<Brought>,
+    progress: &'a Progress,
 }
 
 impl<'a> Run<'a> {
-    fn new(client: &'a Client, media: HashMap<String, PathBuf>) -> Result<Self, ClientError> {
+    fn new(
+        client: &'a Client,
+        media: HashMap<String, PathBuf>,
+        progress: &'a Progress,
+    ) -> Result<Self, ClientError> {
         Ok(Self {
             client,
+            progress,
             stored: client
                 .songs()?
                 .songs
@@ -194,6 +256,7 @@ impl<'a> Run<'a> {
             self.by_file.insert(name.to_lowercase(), named);
         }
         self.said.push(Brought { file, ok, said });
+        self.progress.done.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Sends each picture and video of a presentation with no words to Media, for the playlists
