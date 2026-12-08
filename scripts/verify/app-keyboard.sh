@@ -2,8 +2,8 @@
 # Proves: Runs a service from the keyboard alone, headless, on a scratch home with a two-song playlist split by a
 # header and a made-up Bible, through `app_drive.sh`. ↓ and ↑ pick the playlist's items, stepping over the header and
 # leaving the focus ring on the picked row; Space with nothing up puts the picked song's first slide up; ⌘B opens the
-# Bible shelf with the cursor in the reference box, where ⇧↩ puts the passage up; ⌘E opens the picked song in the
-# editor and takes it back to Run; ⇧F10 opens the focused row's menu with its first choice focused, and Esc closes it
+# Bible shelf with the cursor in the reference box, where ⇧↩ puts the passage up; ⌘E opens quick edit on the
+# picked song's slide and closes it again; ⇧F10 opens the focused row's menu with its first choice focused, and Esc closes it
 # back onto the row. Tab visits every control on the Run screen once, in order, with a whole focus ring on each, and
 # comes round to the first again; ⇧Tab goes back. In a sheet, Tab stays inside it and reaches the keys list, and
 # closing it puts the focus back on the button that opened it; in Item options, Tab stays inside the popover and Esc
@@ -52,9 +52,9 @@ ask passage "d.type(\"#ref\",\"John 3:16\");d.\$(\"#ref\").dispatchEvent(new Key
   && ok "⌘B opens the Bible shelf with the cursor in the reference box, and ⇧↩ puts the passage up" \
   || fail "⌘B: $(cat "$evidence/bible.json"), live $(live_at)"
 
-ask edit "d.\$(\"[data-shelf=playlists]\").click();await d.until(s=>s.shelf===\"playlists\");d.\$(\"#shelf .item\").click();await d.until(s=>s.cards===2);$(key '{key:"e",metaKey:true}')await d.until(s=>s.mode===\"edit\")"
-ask edit-back "$(key '{key:"e",metaKey:true}')await d.until(s=>s.mode===\"run\")"
-[ "$(ui edit mode)" = edit ] && [ "$(ui edit-back mode)" = run ] && ok "⌘E opens the picked song in the editor, and again goes back to Run" || fail "⌘E: $(cat "$evidence/edit.json") $(cat "$evidence/edit-back.json")"
+ask edit "d.\$(\"[data-shelf=playlists]\").click();await d.until(s=>s.shelf===\"playlists\");d.\$(\"#shelf .item\").click();await d.until(s=>s.cards===2);$(key '{key:"e",metaKey:true}')await d.until(()=>!d.\$(\"#quick\").hidden)"
+ask edit-back "$(key '{key:"e",metaKey:true}')await d.until(()=>d.\$(\"#quick\").hidden)"
+[ "$(ui edit mode)" = run ] && [ "$(ui edit-back mode)" = run ] && ok "⌘E opens quick edit on the picked song's slide, and again closes it" || fail "⌘E: $(cat "$evidence/edit.json") $(cat "$evidence/edit-back.json")"
 
 ask menu "document.activeElement.blur();$(key '{key:"ArrowDown"}')await d.until(s=>s.focus.startsWith(\"item:\"));$(key '{key:"F10",shiftKey:true}')await d.until(s=>s.menu)"
 ask menu-esc "$(key '{key:"Escape"}')await d.until(s=>!s.menu)"

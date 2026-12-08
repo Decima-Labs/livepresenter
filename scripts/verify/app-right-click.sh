@@ -1,7 +1,7 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home with a playlist of every kind of item, and the operator app headless
-# against it. Right-clicking a song's slide, in its item or the run sheet, offers Edit words… and opens the editor at
-# that slide; a passage's Edit words… makes it a song of its own in the playlist and opens it; a layout's opens the
+# against it. Right-clicking a song's slide, in its item or the run sheet, offers Edit words… and opens quick edit on
+# that slide; a passage's Edit words… opens it on its words, and Save makes it a song of its own in the playlist; a layout's opens the
 # layout editor on that layout, a timer's Edit timer… that timer, and a run-sheet header's Edit header… its name. A
 # picture's slide, its media-bin tile and its playlist row offer Use as logo, Add to props, Rename… and Delete, which
 # reach the engine, the bin tile's Rename… typed in the bin itself; a missing file's row offers Relink…, which brings a file back under its id. The logo button and
@@ -12,7 +12,7 @@
 # Paths: ^scripts/verify/app-right-click\.sh$
 loop=app-right-click
 usage="usage: scripts/verify/app-right-click.sh [--bin <dir>]: starts the engine with a playlist of a song, a passage, pictures, a header, a layout and a timer and the operator app headless against it, right-clicks each kind of slide, tile and row and the logo, and checks each menu's items open the right editor or change the engine"
-snap='const t=(s)=>($(s)||{}).textContent||"";const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>(b.querySelector(".t")||{}).textContent||""),menu:v("#themeMenu")?$$("#themeMenu > *").map(e=>e.textContent):[],edit:$("#edit").hidden===false,edTitle:t("#edTitle"),edCur:$$("#elist .erow").findIndex(r=>r.getAttribute("aria-current")==="true"),canvas:($("#canvas .txt")||{}).innerText??"",lay:$("#sheetLayouts").open?$("#layName").value:"",tim:$("#sheetTimers").open?$("#timNewName").value:"",head:document.activeElement===$("#headName")?$("#headName").value:"",renaming:($("#shelf input.renamer")||{}).value??"",binRenaming:($("#binTiles input.renamer")||{}).value??"",renamedFrom:window.renamedFrom||"",shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",title:t("#cueTitle"),slides:$$("#cueSlides .card").length,sheet:$$("#cueSlides .sheethead").length,bin:$$("#binTiles .tile").map(b=>(b.querySelector(".t")||{}).textContent||""),props:localStorage.getItem("props")||"",logoOff:$("#logoBtn").disabled,logoOn:$("#logoBtn").getAttribute("aria-pressed")||"",toast:$("#toast").classList.contains("on")?t("#toastText"):""}'
+snap='const t=(s)=>($(s)||{}).textContent||"";const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>(b.querySelector(".t")||{}).textContent||""),menu:v("#themeMenu")?$$("#themeMenu > *").map(e=>e.textContent):[],quick:v("#quick")?t("#quickTitle"):"",quickText:$("#quickText").value,lay:$("#sheetLayouts").open?$("#layName").value:"",tim:$("#sheetTimers").open?$("#timNewName").value:"",head:document.activeElement===$("#headName")?$("#headName").value:"",renaming:($("#shelf input.renamer")||{}).value??"",binRenaming:($("#binTiles input.renamer")||{}).value??"",renamedFrom:window.renamedFrom||"",shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",title:t("#cueTitle"),slides:$$("#cueSlides .card").length,sheet:$$("#cueSlides .sheethead").length,bin:$$("#binTiles .tile").map(b=>(b.querySelector(".t")||{}).textContent||""),props:localStorage.getItem("props")||"",logoOff:$("#logoBtn").disabled,logoOn:$("#logoBtn").getAttribute("aria-pressed")||"",toast:$("#toast").classList.contains("on")?t("#toastText"):""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -61,19 +61,19 @@ items() { "$cli" playlist show sunday 2>> "$log" | python3 -I -c 'import json,sy
 
 ask open 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.rows.length===7);'"$(row 0)"'await d.until(s=>s.slides===3)'
 ask song-menu "$(right "$(card 1)")"
-ask song-edit "$(choose 'Edit words…')"'await d.until(s=>s.edit&&s.edCur===1)'
-[ "$(menu_of song-menu | python3 -I -c 'import json,sys; print(json.load(sys.stdin)[0])')" = "Edit words…" ] && [ "$(ui song-edit edTitle)" = "Harbour Song" ] && [ "$(ui song-edit canvas)" = "Lift your eyes" ] \
-  && ok "right-clicking a song's second slide offers Edit words… first, and it opens the editor on that slide's words" || fail "a song slide's Edit words…: $(cat "$evidence/song-menu.json") $(cat "$evidence/song-edit.json")"
+ask song-edit "$(choose 'Edit words…')"'await d.until(s=>s.quick!=="")'
+[ "$(menu_of song-menu | python3 -I -c 'import json,sys; print(json.load(sys.stdin)[0])')" = "Edit words…" ] && [ "$(ui song-edit quick)" = "Edit words: Verse 1, slide 2" ] && [ "$(ui song-edit quickText)" = "Lift your eyes" ] \
+  && ok "right-clicking a song's second slide offers Edit words… first, and it opens quick edit on that slide's words" || fail "a song slide's Edit words…: $(cat "$evidence/song-menu.json") $(cat "$evidence/song-edit.json")"
 
-ask passage 'd.$("#edDone").click();await d.until(s=>!s.edit);'"$(row 1)"'await d.until(s=>s.slides===2);'"$(right "$(card 1)")$(choose 'Edit words…')"'await d.until(s=>s.edit&&s.edCur===1&&s.toast!=="")'
+ask passage 'd.$("#quickCancel").click();await d.until(s=>s.quick==="");'"$(row 1)"'await d.until(s=>s.slides===2);'"$(right "$(card 1)")$(choose 'Edit words…')"'await d.until(s=>s.quick!=="");window.passageText=d.$("#quickText").value;d.$("#quickSave").click();await d.until(s=>s.quick===""&&s.toast!=="")'
 passage="$(items | cut -d' ' -f2)"
 words="$("$cli" song show "${passage#song:}" 2>> "$log" | python3 -I -c 'import json,sys; s=json.load(sys.stdin); print(s["title"], "|", " / ".join(x["text"].replace("\n\n", " // ") for x in s["sections"]))')"
 moved="$("$cli" playlist show sunday 2>> "$log" | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["items"][1].get("transition")))')"
-[[ "$passage" == song:john-3* ]] && [[ "$words" == "John 3:16-17"*"| "*"verse 16"*" // "*"verse 17"* ]] && [ "$moved" = '{"kind": "dissolve", "ms": 1000}' ] && [[ "$(ui passage canvas)" == *"verse 17"* ]] \
-  && ok "a passage's Edit words… makes it a song of its own, one slide a verse, in its place in the playlist with its transition, and opens the editor at that slide" \
+[[ "$passage" == song:john-3* ]] && [[ "$words" == "John 3:16-17"*"| "*"verse 16"*" // "*"verse 17"* ]] && [ "$moved" = '{"kind": "dissolve", "ms": 1000}' ] \
+  && ok "a passage's Edit words… opens quick edit, and Save makes it a song of its own, one slide a verse, in its place in the playlist with its transition" \
   || fail "a passage's Edit words…: playlist $passage $moved, song $words, app $(cat "$evidence/passage.json")"
 
-ask pic-menu 'd.$("#edDone").click();await d.until(s=>!s.edit);'"$(row 2)"'await d.until(s=>s.slides===1);'"$(right "$(card 0)")"
+ask pic-menu "$(row 2)"'await d.until(s=>s.slides===1);'"$(right "$(card 0)")"
 ask pic-prop "$(choose 'Add to props')"'await d.until(s=>s.props.includes("red"))'
 [ "$(menu_of pic-menu | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)[:9], ensure_ascii=False))')" = '["red", "Rotate 90° left", "Rotate 90° right", "Flip horizontally", "Use as logo", "Add to props", "Rename…", "Replace…", "Delete"]' ] && [ "$(ui pic-prop props)" = '["red"]' ] \
   && ok "a picture's slide offers Use as logo, Add to props, Rename… and Delete, and Add to props puts it on the props shelf" || fail "a picture's slide menu: $(cat "$evidence/pic-menu.json") $(cat "$evidence/pic-prop.json")"
@@ -93,10 +93,10 @@ ask relink 'd.$("#relinkFile").click=()=>{};'"$(choose 'Relink…')$(picked '#re
 [ "$(menu_of relink-menu)" = '["Relink…"]' ] && [[ "$(media)" == *"gone=gone"* ]] \
   && ok "a missing file's playlist row offers Relink…, which brings a picked file back under its id" || fail "Relink… from the row: engine $(media), app $(cat "$evidence/relink.json")"
 
-ask sheet-song "$(row 0)"'d.$("#sheetBtn").click();await d.until(s=>s.sheet===7);'"$(right 'd.$$("#cueSlides .card[data-at=\"0\"]")[2]')$(choose 'Edit words…')"'await d.until(s=>s.edit&&s.edCur===2)'
-[ "$(ui sheet-song canvas)" = "Sing out" ] && ok "a run-sheet song slide's Edit words… opens the editor on that slide" || fail "the run sheet's Edit words…: $(cat "$evidence/sheet-song.json")"
+ask sheet-song "$(row 0)"'d.$("#sheetBtn").click();await d.until(s=>s.sheet===7);'"$(right 'd.$$("#cueSlides .card[data-at=\"0\"]")[2]')$(choose 'Edit words…')"'await d.until(s=>s.quick!=="")'
+[ "$(ui sheet-song quick)" = "Edit words: Chorus, slide 1" ] && [ "$(ui sheet-song quickText)" = "Sing out" ] && ok "a run-sheet song slide's Edit words… opens quick edit on that slide" || fail "the run sheet's Edit words…: $(cat "$evidence/sheet-song.json")"
 
-ask sheet-head 'd.$("#edDone").click();await d.until(s=>!s.edit);'"$(row 0)"'d.$("#sheetBtn").click();await d.until(s=>s.sheet===7);'"$(right 'd.$("#cueSlides .sheethead[data-at=\"3\"]")')$(choose 'Edit header…')"'await d.until(s=>s.head!=="")'
+ask sheet-head 'd.$("#quickCancel").click();await d.until(s=>s.quick==="");'"$(row 0)"'d.$("#sheetBtn").click();await d.until(s=>s.sheet===7);'"$(right 'd.$("#cueSlides .sheethead[data-at=\"3\"]")')$(choose 'Edit header…')"'await d.until(s=>s.head!=="")'
 [ "$(ui sheet-head head)" = Message ] && ok "a run-sheet header's Edit header… opens it with its name ready to type" || fail "the run sheet's Edit header…: $(cat "$evidence/sheet-head.json")"
 
 ask layout "$(row 4)"'await d.until(s=>s.slides===1);'"$(right "$(card 0)")$(choose 'Edit words…')"'await d.until(s=>s.lay!=="")'

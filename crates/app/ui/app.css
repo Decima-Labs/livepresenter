@@ -109,6 +109,15 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .pop ul { padding-left: var(--group); }
 .pop ul:empty { display: none; }
 .poptitle { display: flex; align-items: center; gap: var(--s-4); font-weight: var(--w-semi); color: var(--text); }
+.quick { z-index: 50; }
+.quick textarea { resize: vertical; font: var(--t-md)/1.4 var(--font); }
+.quick .row { display: flex; align-items: center; gap: var(--s-3); }
+.edlive { display: flex; flex-direction: column; gap: var(--s-4); }
+.edlive h3 { margin: 0; }
+.edlivebody { display: flex; align-items: flex-start; gap: var(--s-4); }
+.edlive .program { flex: none; width: 160px; }
+.edlivebtns { display: flex; flex-direction: column; gap: var(--s-2); flex: 1; }
+.edlive .program .slide .empty { z-index: 1; padding: 0 var(--s-3); font-size: var(--t-2xs); line-height: 1.3; text-align: center; white-space: pre-line; }
 
 .view { display: grid; min-height: 0; grid-template-columns: clamp(264px, 20vw, 300px) minmax(0,1fr) clamp(320px, 28vw, 460px); }
 /* The item keeps room for its heading and dock, and the bin gives up height before they are covered. */

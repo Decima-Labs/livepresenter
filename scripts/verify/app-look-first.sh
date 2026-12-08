@@ -4,14 +4,14 @@
 # chip shows one before) and puts nothing on the screens, and Return, Next or that glyph then shows it; each chip names
 # its key and says so. A group's
 # letter pressed in a text box, or after a press outside the slides, changes nothing, and after a click on a slide it
-# jumps. A double-click on a slide only puts it live, and its pencil opens the editor on it. A first click anywhere on a
+# jumps. A double-click on a slide only puts it live, and its pencil opens quick edit on it. A first click anywhere on a
 # media bin tile, its name too, only picks it and says to click again, and a second click there or Return puts it on
 # the screens.
 # Paths: ^crates/app/ui/(app\.js|app\.css|index\.html)$
 # Paths: ^scripts/verify/app-look-first\.sh$
 loop=app-look-first
 usage="usage: scripts/verify/app-look-first.sh [--bin <dir>]: starts the engine with a three-group song in a playlist and two pictures and the operator app headless against it, and checks chips, group keys, double-clicks and bin tiles only show something on a deliberate press"
-snap='const t=(s)=>($(s)||{}).textContent||"";return {tag,link:$("#link").dataset.state||"",mode:app.mode,cards:$$("#cueSlides .card").length,next:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-next")),jumps:$$("#cueArr .jump").map(b=>b.title),caps:$$("#cueArr .jump .kc").map(k=>k.textContent),goes:$$("#cueArr .go").map(b=>b.title),glyphs:$$("#cueArr .go:not([hidden])").map(b=>b.title),jumpTo:!$("#jumpTo").hidden,edAt:app.edit?String(app.edit.at):"",help:t("#binHelp"),again:$$("#binTiles .tile").filter(b=>getComputedStyle(b.querySelector(".again")||b).display==="block"&&b.querySelector(".again")).map(b=>b.querySelector(".t").textContent)}'
+snap='const t=(s)=>($(s)||{}).textContent||"";return {tag,link:$("#link").dataset.state||"",mode:app.mode,cards:$$("#cueSlides .card").length,next:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-next")),jumps:$$("#cueArr .jump").map(b=>b.title),caps:$$("#cueArr .jump .kc").map(k=>k.textContent),goes:$$("#cueArr .go").map(b=>b.title),glyphs:$$("#cueArr .go:not([hidden])").map(b=>b.title),jumpTo:!$("#jumpTo").hidden,quick:$("#quick").hidden?"":$("#quickTitle").textContent,help:t("#binHelp"),again:$$("#binTiles .tile").filter(b=>getComputedStyle(b.querySelector(".again")||b).display==="block"&&b.querySelector(".again")).map(b=>b.querySelector(".t").textContent)}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -75,10 +75,10 @@ wait_for "C after a slide click to jump to the Chorus" '[ "$(shown)" = harbour:2
 ask dbl 'const at=()=>d.$$("#cueSlides .card")[3];const m=(t,n)=>at().dispatchEvent(new MouseEvent(t,{bubbles:true,cancelable:true,detail:n}));m("click",1);await d.hold(120);m("click",2);m("dblclick",2);await d.hold(1000)'
 [ "$(shown)" = harbour:3 ] && [ "$(ui dbl mode)" = run ] \
   && ok "double-clicking a slide only puts it live, and Run stays" || fail "a double-click: live $(shown), app $(cat "$evidence/dbl.json")"
-ask pencil 'd.$$("#cueSlides .card")[1].querySelector(".pen").click();await d.until(s=>s.mode==="edit")'
-[ "$(ui pencil edAt)" = 0,1 ] && [ "$(shown)" = harbour:3 ] \
-  && ok "a slide's pencil opens the editor on that slide and leaves the screens alone" || fail "the pencil: live $(shown), app $(cat "$evidence/pencil.json")"
-ask pencil-done 'd.$("#edDone").click();await d.until(s=>s.mode==="run"&&s.cards===4)'
+ask pencil 'd.$$("#cueSlides .card")[1].querySelector(".pen").click();await d.until(s=>s.quick!=="")'
+[ "$(ui pencil quick)" = "Edit words: Verse 1, slide 2" ] && [ "$(ui pencil mode)" = run ] && [ "$(shown)" = harbour:3 ] \
+  && ok "a slide's pencil opens quick edit on that slide and leaves the screens alone" || fail "the pencil: live $(shown), app $(cat "$evidence/pencil.json")"
+ask pencil-done 'd.$("#quickCancel").click();await d.until(s=>s.quick==="")'
 
 ask tile-once "$jump"'tile("Dawn").querySelector(".t").click();await d.until(s=>s.again.length===1);await d.hold(800)'
 [ "$(shown)" = harbour:3 ] && [ "$(ui tile-once help)" = "Click again to show Dawn on every screen." ] && [ "$(ui tile-once again)" = '["Dawn"]' ] \
