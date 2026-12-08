@@ -70,6 +70,7 @@ const app = {
   toastUndo: null,
   plUndo: null,
   plSwapOpen: false,
+  proFolders: undefined,
   toastDone: null,
   // Media items deleted while their Undo is still on offer, kept off the shelf until the engine deletes them.
   leaving: new Set(),
@@ -580,6 +581,26 @@ function emptyState(head, why) {
 // offers a sample to try the app on.
 function firstRun() {
   return ["playlists", "songs", "media"].every((shelf) => app.library[shelf]?.list?.length === 0);
+}
+
+// ProPresenter's library where it usually keeps it on this Mac, asked of the engine once, so the
+// empty Songs shelf can offer to bring it over in one click.
+function proFolder() {
+  if (app.proFolders === undefined) {
+    app.proFolders = null;
+    invoke("propresenter_folders").catch(() => []).then((folders) => {
+      app.proFolders = folders;
+      app.drawn.shelf = null;
+      renderShelf();
+    });
+  }
+  return app.proFolders?.[0] ?? null;
+}
+
+function proOffer(folder) {
+  const button = el("button", { className: "btn primary", type: "button", id: "proOfferBtn" }, "Bring over your ProPresenter library");
+  button.addEventListener("click", () => bringFolder(folder, null));
+  return [el("div", { className: "empty-state", id: "proOffer" }, el("b", {}, "No songs yet"), button, el("span", {}, `Every song and playlist in ${finderPath(folder)}`))];
 }
 
 function sampleOffer() {
@@ -1633,7 +1654,8 @@ function renderShelf() {
   let rows;
   if (!shelf) rows = [emptyState(app.link === "up" ? "Loading" : "Not connected", app.link === "up" ? "" : "The library appears once the engine answers.")];
   else if (shelf.fault) rows = [emptyState("Can't read the library", faultText(shelf.fault))];
-  else if (!list.length) rows = [...(app.shelf === "media" ? mediaBin(inputRows()) : []), emptyState(...SHELF_EMPTY[app.shelf]), ...(app.shelf === "playlists" && firstRun() ? [sampleOffer()] : [])];
+  else if (!list.length) rows = app.shelf === "songs" && proFolder() ? proOffer(proFolder())
+    : [...(app.shelf === "media" ? mediaBin(inputRows()) : []), emptyState(...SHELF_EMPTY[app.shelf]), ...(app.shelf === "playlists" && firstRun() ? [sampleOffer()] : [])];
   else if (app.shelf === "playlists") rows = playlistShelf(list, find);
   else if (app.shelf === "songs") {
     const found = find && app.found?.words === find ? app.found.hits : null;
