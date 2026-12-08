@@ -198,6 +198,28 @@ impl Songs {
             .map(|(.., section, _, _)| section.clone())
     }
 
+    /// Each slide's place, section and words in the order the song is sung, for matching what is
+    /// heard to a slide or group.
+    pub fn slide_words(
+        &self,
+        id: &SongId,
+        arrangement: Option<&Label>,
+    ) -> Vec<(u32, SectionId, String)> {
+        let Some(song) = self.find(id) else {
+            return Vec::new();
+        };
+        shown(&song, arrangement)
+            .enumerate()
+            .map(|(at, (text, .., section, _, _))| {
+                (
+                    u32::try_from(at).unwrap_or(u32::MAX),
+                    section.clone(),
+                    text.as_str().to_owned(),
+                )
+            })
+            .collect()
+    }
+
     /// The macro the song's slide `at`, counting from 0 in the order it is sung, runs as it goes live.
     pub fn macro_at(&self, id: &SongId, arrangement: Option<&Label>, at: u32) -> Option<MacroId> {
         let song = self.find(id)?;

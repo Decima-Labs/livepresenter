@@ -1,5 +1,6 @@
 //! The sound input and channel the lead vocal arrives on ([`crate::singer`]): listing the Mac's
-//! inputs with the chosen one's level, and choosing one.
+//! inputs with the chosen one's level, choosing one, and turning Switch on or off so heard words can
+//! put another playlist song or group live.
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Extension, State};
@@ -26,6 +27,10 @@ pub(super) fn routes() -> Router<Shared> {
         .route(
             routes::SINGER_HEARD,
             guarded(Access::Scope(Scope::LiveView), get(heard)),
+        )
+        .route(
+            routes::SINGER_SWITCH,
+            guarded(Access::Scope(Scope::LiveControl), put(set_switch)),
         )
 }
 
@@ -189,7 +194,8 @@ async fn choose(
             })
         }
     };
-    let kept = match shared.singer.set(singer::Kept { chosen }) {
+    let switch = shared.singer.get().switch;
+    let kept = match shared.singer.set(singer::Kept { chosen, switch }) {
         Ok(kept) => kept,
         Err(error) => return problem(ProblemCode::SettingsStoreFailed, &format!("{error:#}")),
     };
@@ -199,5 +205,31 @@ async fn choose(
         listening = kept.chosen.is_some(),
         "the singer's input chosen"
     );
+    Json(singer::status(&kept, &inputs, &shared.ear)).into_response()
+}
+
+async fn set_switch(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
+) -> Response {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LiveControl) {
+        return refusal;
+    }
+    let request: livepresenter_api::singer::SingerSwitch = match object_body(body) {
+        Ok(request) => request,
+        Err(response) => return *response,
+    };
+    let mut kept = shared.singer.get();
+    kept.switch = request.on;
+    let kept = match shared.singer.set(kept) {
+        Ok(kept) => kept,
+        Err(error) => return problem(ProblemCode::SettingsStoreFailed, &format!("{error:#}")),
+    };
+    tracing::info!(by = caller.id, switch = kept.switch, "singer switch set");
+    let inputs = match inputs(&shared, false).await {
+        Ok(inputs) => inputs,
+        Err(response) => return response,
+    };
     Json(singer::status(&kept, &inputs, &shared.ear)).into_response()
 }
