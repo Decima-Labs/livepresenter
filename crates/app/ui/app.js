@@ -3043,6 +3043,7 @@ function renderLive() {
     : [known ? "Clear. Type words and show them." : "Waiting for the engine."]));
   $("#whatson").dataset.live = shown ? "live" : known ? "clear" : "unknown";
   announce("live", !known ? "" : frozen ? "Screens frozen" : shown ? `Live: ${shown.what}` : "Screens clear");
+  renderSource();
   renderNowPlaying();
   renderButtons();
   renderShelf();
@@ -3052,6 +3053,60 @@ function renderLive() {
   renderPageFill();
   renderStage();
   renderWordsMini();
+}
+
+const SOURCE_SHELF = { song: "Songs", media: "Media", scripture: "the Bible" };
+
+// Where the live slide came from: its place in a playlist, or the shelf it was clicked on, which
+// is why Next stops at its last slide.
+function liveSource() {
+  const live = app.live;
+  if (live?.type === "text") return { text: "Typed words, not in a playlist" };
+  if (live?.type !== "cue") return null;
+  const playlist = live.from && named("playlists", live.from.playlist);
+  if (playlist) {
+    const counted = (items) => items.filter((item) => item.kind !== "header").length;
+    return { text: `From ${playlist.name} · item ${counted(playlist.items.slice(0, live.from.at + 1))} of ${counted(playlist.items)}` };
+  }
+  const shelf = SOURCE_SHELF[live.cue.kind];
+  return { text: shelf ? `From ${shelf}, not in a playlist` : "Not in a playlist", run: playlistHolding(live.cue) };
+}
+
+// The open playlist that holds this cue, the picked item's playlist first, for Run from.
+function playlistHolding(cue) {
+  const key = cueKey(cue);
+  const lists = shelfList("playlists");
+  const first = app.pick.from?.playlist ?? app.held?.playlist;
+  const open = [...lists.filter((list) => list.id === first), ...lists.filter((list) => list.id !== first && !app.plShut.has(list.id))];
+  for (const list of open) {
+    const at = list.items.findIndex((item) => cueKey(item) === key);
+    if (at >= 0) return { playlist: list.id, at, name: list.name };
+  }
+  return null;
+}
+
+function renderSource() {
+  const source = app.link === "up" ? liveSource() : null;
+  $("#liveSource").hidden = !source;
+  put($("#liveSourceText"), source?.text ?? "");
+  $("#liveSourceText").title = source?.text ?? "";
+  const run = source?.run;
+  $("#runFromBtn").hidden = !run;
+  put($("#runFromText"), run ? `Run from ${run.name}` : "");
+  $("#runFromBtn").title = run ? `Keep this slide up and let Next go on through ${run.name}` : "";
+}
+
+// Run from puts the same slide up again with the playlist's place, so the wall doesn't change and
+// Next goes on into the playlist's next item.
+async function runFromPlaylist() {
+  const live = liveCue();
+  const run = live && !live.from ? playlistHolding(live.cue) : null;
+  if (!run) return;
+  const refused = await send({ area: "live", type: "show_cue", cue: live.cue, slide: live.index, from: { playlist: run.playlist, at: run.at } });
+  if (!refused) {
+    keepLiveFrom({ playlist: run.playlist, at: run.at, key: cueKey(live.cue) });
+    toast(`Running from ${run.name}. Next goes on to its next item.`);
+  }
 }
 
 function renderScreenControls() {
@@ -11255,6 +11310,7 @@ $("#timStarter").addEventListener("click", addSermonTimer);
 for (const button of document.querySelectorAll("[data-close]")) button.addEventListener("click", () => button.closest("dialog").close());
 $("#backBtn").addEventListener("click", () => step(-1));
 $("#putBackBtn").addEventListener("click", () => putBack());
+$("#runFromBtn").addEventListener("click", runFromPlaylist);
 $("#themeBtn").addEventListener("click", () => chooseAppearance(getComputedStyle(document.documentElement).colorScheme === "dark" ? "light" : "dark"));
 for (const button of document.querySelectorAll("#lookSeg [data-appearance]")) button.addEventListener("click", () => chooseAppearance(button.dataset.appearance));
 for (const button of document.querySelectorAll(".modes [data-mode]")) button.addEventListener("click", () => setMode(button.dataset.mode));
