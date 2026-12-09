@@ -64,10 +64,10 @@ ask key-esc 'd.$("#quickText").value="Typed and dropped";d.$("#quickText").dispa
 was_songs="$(songs)"
 ask passage-open "$pen"'d.$$("#shelf .item[data-at]")[1].click();await d.until(s=>s.cards===2);pen(0);await d.until(s=>s.quick!=="")'
 ask passage-cancel 'd.$("#quickCancel").click();await d.until(s=>s.quick==="");await d.hold(500)'
-[ "$(ui passage-open quick)" = "Edit words: John 3:16-17, slide 1" ] && [[ "$(ui passage-open text)" == *"verse 16"* ]] && [ "$(items)" = "song:harbour scripture:loop" ] && [ "$(songs)" = "$was_songs" ] \
+[ "$(ui passage-open quick)" = "Edit words: John 3:16-17 LOOP, slide 1" ] && [[ "$(ui passage-open text)" == *"verse 16"* ]] && [ "$(items)" = "song:harbour scripture:loop" ] && [ "$(songs)" = "$was_songs" ] \
   && ok "a passage's pencil opens quick edit on its verse, and Cancel leaves the playlist and the songs as they were" || fail "a passage's Cancel: playlist $(items), songs $(songs) (were $was_songs), app $(cat "$evidence/passage-open.json")"
 
-ask passage-save "$pen"'pen(1);await d.until(s=>s.quick==="Edit words: John 3:16-17, slide 2");type("Verse seventeen, in our words");d.$("#quickSave").click();await d.until(s=>s.quick===""&&s.toast!=="")'
+ask passage-save "$pen"'pen(1);await d.until(s=>s.quick==="Edit words: John 3:16-17 LOOP, slide 2");type("Verse seventeen, in our words");d.$("#quickSave").click();await d.until(s=>s.quick===""&&s.toast!=="")'
 passage="$(items | cut -d' ' -f2)"
 words="$("$cli" song show "${passage#song:}" 2>> "$log" | python3 -I -c 'import json,sys; s=json.load(sys.stdin); print(" / ".join(x["text"].replace("\n\n", " // ") for x in s["sections"]))')"
 moved="$("$cli" playlist show sunday 2>> "$log" | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["items"][1].get("transition")))')"
