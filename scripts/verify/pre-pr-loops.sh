@@ -2,7 +2,8 @@
 # Proves: Runs `scripts/check/run_loops.sh`, which pre-pr.sh hands its loops to, on made-up loops in a scratch folder. It
 # checks that four loops which each take 3 s finish in under 6 s together, so they ran at once; that a loop whose header
 # says "# Runs alone:" ran with no other loop running; that each loop's output prints in one piece; and that a failing
-# loop fails the run naming it, "FAILED at loop <name>", while the output of the loops that passed still prints.
+# loop fails the run naming it, "FAILED at loop <name>", while the output of the loops that passed still prints; and
+# that a folder of stand-in loops exported in the environment is never run, since only the --dir flag names one.
 # Paths: ^scripts/check/run_loops\.sh$
 # Paths: ^scripts/pre-pr\.sh$
 set -uo pipefail
@@ -36,7 +37,7 @@ EOF
 setup mkdir -p "$loops/runs"
 for n in 1 2 3 4; do made "quick-$n.sh" 1 0; done
 made timed.sh 1 0 "# Runs alone: it times itself"
-run() { rm -f "$loops/runs/"*; LIVEPRESENTER_LOOPS="$loops" LIVEPRESENTER_LOOPS_LOAD=10000 "$root/scripts/check/run_loops.sh" "$@" > /dev/null 2> "$evidence/$tag.err"; }
+run() { rm -f "$loops/runs/"*; "$root/scripts/check/run_loops.sh" --dir "$loops" --load 10000 "$@" > /dev/null 2> "$evidence/$tag.err"; }
 
 tag=together; started=$SECONDS
 run timed.sh quick-1.sh quick-2.sh quick-3.sh quick-4.sh; code=$?
@@ -64,6 +65,12 @@ run quick-1.sh broken.sh; code=$?
   && ! grep -q "FAILED at loop quick-1.sh" "$evidence/failing.err" \
   && ok "a failing loop fails the run naming it, and the loop that passed still prints" \
   || fail "a failing loop: exit $code, $(tail -5 "$evidence/failing.err")"
+
+tag=exported
+(cd "$root" && LIVEPRESENTER_LOOPS="$loops" scripts/check/run_loops.sh quick-1.sh > /dev/null 2> "$evidence/$tag.err"); code=$?
+[ "$code" = 1 ] && ! grep -q "^quick-1.sh line" "$evidence/$tag.err" \
+  && ok "a folder exported as LIVEPRESENTER_LOOPS hands the runner no stand-in loops; only --dir does" \
+  || fail "an exported folder ran its stand-in: exit $code, $(tail -3 "$evidence/$tag.err")"
 
 rm -rf "${loops:?}"
 note "evidence in $evidence"

@@ -1,11 +1,21 @@
 #!/bin/bash
 set -uo pipefail
-usage="usage: scripts/check/run_loops.sh <loop>...: runs each scripts/verify/<loop> as pre-pr.sh does, four at a time while the Mac's load is under 40 (or LIVEPRESENTER_LOOPS_LOAD), then each loop whose header has a \"# Runs alone:\" line with nothing beside it; prints each loop's output whole as it ends, and exits 1 naming each loop that failed"
+usage="usage: scripts/check/run_loops.sh [--dir <dir>] [--load <n>] <loop>...: runs each scripts/verify/<loop> (or <dir>/<loop>) as pre-pr.sh does, four at a time while the Mac's load is under 40 (or <n>), then each loop whose header has a \"# Runs alone:\" line with nothing beside it; prints each loop's output whole as it ends, and exits 1 naming each loop that failed"
+# The folder and the ceiling are flags, never the environment, so nothing a shell exports can hand pre-pr.sh
+# stand-in loops in place of the real ones.
+dir=scripts/verify ceiling=40
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --dir) [ "$#" -ge 2 ] || { echo "$usage" >&2; exit 2; }; dir="$2"; shift 2 ;;
+    --load) [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "$usage" >&2; exit 2; }; ceiling="$2"; shift 2 ;;
+    *) break ;;
+  esac
+done
 [ "$#" -gt 0 ] || { echo "$usage" >&2; exit 2; }
 # Each loop has its own scratch home, engine, ports and MIDI device, so loops beside each other never
 # see each other. A loop that times itself against the wall clock can't share the Mac, so it says so
 # in its header and runs alone.
-export dir="${LIVEPRESENTER_LOOPS:-scripts/verify}" ceiling="${LIVEPRESENTER_LOOPS_LOAD:-40}"
+export dir ceiling
 logs="$(mktemp -d "${TMPDIR:-/tmp}/run-loops.XXXXXX")" || exit 2
 export logs
 trap 'rm -rf "${logs:?}"' EXIT
