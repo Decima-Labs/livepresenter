@@ -1437,7 +1437,7 @@ function binTile(button, kind) {
   button.classList.add("tile");
   button.title = button.querySelector(".t")?.textContent ?? "";
   button.dataset.kind = kind;
-  button.prepend(el("span", { className: "pic" }, el("span", { className: "again" }, "Click again to show")));
+  button.prepend(el("span", { className: "pic" }, el("span", { className: "again" }, "Click to show")));
   button.addEventListener("click", () => { button.armed = button.getAttribute("aria-current") === "true"; }, { capture: true });
   const show = () => {
     if (button.getAttribute("aria-current") === "true" && app.link === "up" && !app.sending && !locked()) showSlide(app.pick.cue, 0, null);

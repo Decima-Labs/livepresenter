@@ -69,6 +69,7 @@ Press **?** in the app to see these keys at any time. This list is the same one 
 | Next slide, or the picked item's first when nothing is up; after the last, the next item or the background | → or Space or Page Down |
 | Previous slide | ← or Page Up |
 | Go to the slide with that number, counting from 1 | 0–9 then ↩ |
+| Show the slide picked with Jump to, or the picture picked with a click | ↩ |
 | **Song groups** | |
 | Next group whose name starts with the letter, like C for Chorus | A–Z |
 | That verse | 1–9 |

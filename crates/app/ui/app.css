@@ -372,7 +372,7 @@ input.switch:is(:focus-visible, :where(.keyed) :is(:focus, [data-ring])) { outli
 .mini:hover .slide { box-shadow: 0 0 0 2px var(--line-2); }
 .mini .slide { border-radius: var(--r-sm); box-shadow: 0 0 0 1px var(--line); }
 /* The stream overlay is keyed over the camera, so its clear parts show as a checkerboard, as an editor shows transparency. */
-#miniWords .slide { background: repeating-conic-gradient(var(--checker) 0 25%, var(--screen) 0 50%) 0 0 / 12px 12px; }
+#miniWords .slide { background: repeating-conic-gradient(var(--checker) 0 25%, var(--screen) 0 50%) 0 0 / 12px 12px var(--screen); }
 .brightness { margin: calc(var(--s-3) * -1) 0 calc(var(--s-3) * -1) auto; }
 .brightness > summary { list-style: none; }
 /* Placed by the Live heading rather than its details, so WebKit would keep drawing it after the details shut. */
