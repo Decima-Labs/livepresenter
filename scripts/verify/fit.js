@@ -4,7 +4,7 @@
 window.__fit = () => {
   const CONTROL = "button, .btn, .chip, select, [role=tab], .seg-ctl > *, .modes > *, h1, h2, h3, .lab, label, th, .k, .t";
   const LEAF = "button, .btn, .chip, select, input, textarea, kbd, h1, h2, h3, .lab, label, .k, .v, .t, .m, .small";
-  const PROSE = "#shelf .item:not(.tile), #shelf .item:not(.tile) *, #shelf button.seg, #shelf button.seg *, .card, .card *, .slide, .slide *, .frame, .frame *, .sr, .sr *, .toast, .toast *, .pop, .pop *, #elist .erow, #elist .erow *";
+  const PROSE = "#shelf .item:not(.tile), #shelf .item:not(.tile) *, #plDockRows .item, #plDockRows .item *, #shelf button.seg, #shelf button.seg *, .card, .card *, .slide, .slide *, .frame, .frame *, .sr, .sr *, .toast, .toast *, .pop, .pop *, #elist .erow, #elist .erow *";
   /* A headless window may never tick a colour's transition, so each one is run to its end before reading colours. */
   for (const a of document.getAnimations()) if (a instanceof CSSTransition) a.finish();
   const dialog = [...document.querySelectorAll("dialog[open]")].pop();

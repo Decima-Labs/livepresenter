@@ -75,6 +75,10 @@ const app = {
   // Media items deleted while their Undo is still on offer, kept off the shelf until the engine deletes them.
   leaving: new Set(),
   draggingMedia: null,
+  // A song row dragged from the Songs shelf, which the docked playlist takes.
+  draggingCue: null,
+  // The playlist docked beside the library while another shelf is up: the one last opened, until it's closed.
+  dock: null,
   track: null,
   // The playlist being dragged to a folder, or null.
   dragging: null,
@@ -94,7 +98,7 @@ const app = {
   // Bumped when themes, shelves or slides arrive. Renders skip when nothing they show changed, so a
   // poll never rebuilds a list under the operator's pointer.
   loaded: 0,
-  drawn: { shelf: "", pick: "", program: "", bin: "" },
+  drawn: { shelf: "", pick: "", program: "", bin: "", dock: "" },
   // The live cue's slides, for Back and Next, and the engine's own picture of the screen. Each is
   // fetched when what's live changes, and an answer for something no longer live is dropped.
   liveSlidesFor: "",
@@ -521,7 +525,51 @@ function markRow(button) {
 }
 
 function markShelf() {
-  for (const button of document.querySelectorAll("#shelf .item, #binTiles .item")) if (button.marks) markRow(button);
+  for (const button of document.querySelectorAll("#shelf .item, #binTiles .item, #plDockRows .item")) if (button.marks) markRow(button);
+}
+
+// A song row dragged onto the docked playlist goes in where it's dropped.
+function dragsToDock(button, cue) {
+  button.draggable = true;
+  button.addEventListener("dragstart", (event) => {
+    if (locked() || app.link !== "up") return event.preventDefault();
+    app.draggingCue = cue;
+    event.dataTransfer?.setData("text/plain", cueLabel(cue));
+    if (event.dataTransfer) event.dataTransfer.effectAllowed = "copy";
+  });
+  button.addEventListener("dragend", endPlaylistDrag);
+  return button;
+}
+
+function dockPlaylist() {
+  return app.shelf !== "playlists" && app.dock ? named("playlists", app.dock) : null;
+}
+
+function dockOn(id) {
+  app.dock = id;
+  if (id) localStorage.setItem("dock", id);
+  else localStorage.removeItem("dock");
+}
+
+// The playlist being built stays in sight beside the songs, passages and media it's built from.
+function renderDock() {
+  const playlist = dockPlaylist();
+  $("#plDock").hidden = !playlist;
+  if (!playlist) return;
+  const drawn = JSON.stringify([playlist, app.link === "up"]);
+  if (app.drawn.dock === drawn) return markShelf();
+  app.drawn.dock = drawn;
+  $("#plDockTitle").textContent = playlist.name;
+  $("#plDockTitle").title = playlist.name;
+  $("#plDockRows").replaceChildren(...(playlist.items.length ? playlist.items.map((cue, at) => itemRow(playlist, cue, at))
+    : [el("div", { className: "empty-state", id: "plDockEmpty" }, "Drag songs and media here, or press Return on a song.")]));
+}
+
+// What a drag from the shelf beside the docked playlist carries, while it's over the docked playlist.
+function dockCues(event) {
+  if (!event.target.closest?.("#plDock")) return null;
+  if (app.draggingCue) return [app.draggingCue];
+  return app.draggingMedia ? [{ kind: "media", media: app.draggingMedia }] : null;
 }
 
 // A row picked from a playlist remembers its place, so Next runs on into the playlist's next item.
@@ -1279,9 +1327,9 @@ function binTarget(event, cues) {
   if (card) return picture && app.pick.kind === "cue" && app.pick.cue?.kind === "song" && app.slides?.song ? { over: card, mark: "drop-on", into: { slide: Number(card.dataset.index) } } : null;
   const head = event.target.closest?.("#shelf .seg[data-playlist]");
   if (head) return { over: head, mark: "drop-on", into: { playlist: head.dataset.playlist, at: null } };
-  const row = event.target.closest?.("#shelf .item[data-at]");
+  const row = event.target.closest?.("#shelf .item[data-at], #plDockRows .item[data-at]");
   const playlist = row && named("playlists", row.dataset.playlist);
-  if (!playlist) return null;
+  if (!playlist) return dockEnd(event);
   const at = Number(row.dataset.at);
   const kind = playlist.items[at]?.kind;
   const onto = kind === "placeholder" || (kind === "song" && picture);
@@ -1290,6 +1338,15 @@ function binTarget(event, cues) {
   if (onto && y > 0.25 && y < 0.75) return { over: row, mark: "drop-on", into: { playlist: playlist.id, at, onto: kind } };
   const after = y >= (onto ? 0.75 : 0.5);
   return { over: row, mark: after ? "drop-after" : "drop-before", into: { playlist: playlist.id, at: at + (after ? 1 : 0) } };
+}
+
+// Below the docked playlist's last item, a drop goes in at its end.
+function dockEnd(event) {
+  const playlist = event.target.closest?.("#plDock") && dockPlaylist();
+  if (!playlist) return null;
+  const last = $$("#plDockRows .item[data-at]").at(-1);
+  const into = { playlist: playlist.id, at: playlist.items.length };
+  return last ? { over: last, mark: "drop-after", into } : { over: $("#plDockEmpty"), mark: "drop-on", into };
 }
 
 const DROPPED = ["image", "video", "audio", "pdf", "pptx"];
@@ -1412,7 +1469,11 @@ function playlistRows(playlist, find, folderFound) {
     $("#shelf").classList.add("dragging");
   });
   head.addEventListener("dragend", endPlaylistDrag);
-  head.addEventListener("click", () => !input && shutPlaylist(playlist.id));
+  head.addEventListener("click", () => {
+    if (input) return;
+    dockOn(playlist.id);
+    shutPlaylist(playlist.id);
+  });
   head.addEventListener("contextmenu", (event) => {
     if (input) return;
     event.preventDefault();
@@ -1488,7 +1549,7 @@ function itemRow(playlist, cue, at) {
 }
 
 function itemTarget(event) {
-  const over = event.target.closest?.("#shelf .item[data-at]");
+  const over = event.target.closest?.("#shelf .item[data-at], #plDockRows .item[data-at]");
   return over?.dataset.playlist === app.draggingItem?.playlist ? over : null;
 }
 
@@ -1591,8 +1652,10 @@ function endPlaylistDrag() {
   app.dragging = null;
   app.draggingItem = null;
   app.draggingMedia = null;
+  app.draggingCue = null;
   $("#shelf").classList.remove("dragging");
-  for (const over of document.querySelectorAll("#shelf .is-over")) over.classList.remove("is-over");
+  for (const over of document.querySelectorAll("#shelf .is-over, #plDockRows .is-over")) over.classList.remove("is-over");
+  markDrop(null);
 }
 
 // A playlist dropped on a folder, or among a folder's playlists, goes in that folder; dropped
@@ -1625,6 +1688,7 @@ async function fileDropped(event) {
 }
 
 function renderShelf() {
+  renderDock();
   const find = $("#find").value.trim();
   findSongs(find);
   renderBin();
@@ -1659,8 +1723,8 @@ function renderShelf() {
   else if (app.shelf === "playlists") rows = playlistShelf(list, find);
   else if (app.shelf === "songs") {
     const found = find && app.found?.words === find ? app.found.hits : null;
-    rows = found ? found.map(foundRow) : list.filter((song) => matches(song.title, song.ccli, song.author))
-      .map((song) => cueRow({ kind: "song", song: song.id }, song.ccli ? `CCLI ${song.ccli}` : ""));
+    rows = found ? found.map((hit) => dragsToDock(foundRow(hit), { kind: "song", song: hit.song })) : list.filter((song) => matches(song.title, song.ccli, song.author))
+      .map((song) => dragsToDock(cueRow({ kind: "song", song: song.id }, song.ccli ? `CCLI ${song.ccli}` : ""), { kind: "song", song: song.id }));
   } else if (app.shelf === "media") {
     rows = mediaShelf(list.filter((item) => matches(item.name, item.folder)), find);
   } else if (app.shelf === "audio") {
@@ -2099,6 +2163,7 @@ function pickCue(cue, from = null, at = null, plays = false) {
   if (from) {
     app.held = from;
     playlistOpened(from.playlist);
+    dockOn(from.playlist);
   }
   if (pickedSound() && plays && app.link === "up") playSound(cue.media);
   else if (pickedSound()) soundCommand("audio_status");
@@ -3064,11 +3129,9 @@ async function addToPlaylist(playlist, replace, after = heldAt(playlist)) {
   toast(`Added ${cueLabel(cue)}${before ? ` after ${cueLabel(before)}` : ""} in ${stored.name}. ⌘Z removes it.`, back);
 }
 
-// The playlist an item was last opened from, while that item is still in it: Return on a song
-// picked from the Songs shelf adds the song there.
+// Return on a song picked from the Songs shelf adds the song to the docked playlist.
 function openPlaylist() {
-  const playlist = app.held && named("playlists", app.held.playlist);
-  return playlist && heldAt(playlist) >= 0 ? playlist : null;
+  return dockPlaylist();
 }
 
 function canAddPicked() {
@@ -3114,6 +3177,7 @@ async function createPlaylist() {
     return;
   }
   $("#sheetPlaylist").close();
+  dockOn(made.id);
   storePlaylist(made);
   toast(cue ? `Made ${made.name} with ${cueLabel(cue)} in it` : `Made ${made.name}`);
 }
@@ -9648,6 +9712,18 @@ $("#newBinBtn").addEventListener("click", () => {
   app.drawn.shelf = null;
   renderShelf();
 });
+$("#plDockRows").addEventListener("dragover", (event) => {
+  if (!app.draggingItem) return;
+  event.preventDefault();
+  const over = itemTarget(event);
+  for (const was of document.querySelectorAll("#plDockRows .is-over")) if (was !== over) was.classList.remove("is-over");
+  over?.classList.add("is-over");
+});
+$("#plDockRows").addEventListener("drop", (event) => app.draggingItem && itemDropped(event));
+$("#plDockClose").addEventListener("click", () => {
+  dockOn(null);
+  renderDock();
+});
 $("#plUp").addEventListener("click", () => stepItem(-1));
 $("#plDown").addEventListener("click", () => stepItem(1));
 $("#plHeadAdd").addEventListener("click", addHeader);
@@ -9713,7 +9789,7 @@ document.addEventListener("dragleave", (event) => { if (!event.relatedTarget) do
 document.addEventListener("drop", (event) => {
   document.body.classList.remove("filedrag");
   const files = draggingFiles(event) ? [...event.dataTransfer.files] : null;
-  const cues = app.binDrag;
+  const cues = app.binDrag ?? dockCues(event);
   if (!files && !cues) return;
   event.preventDefault();
   const target = binTarget(event, cues);
@@ -9728,8 +9804,9 @@ document.addEventListener("drop", (event) => {
 });
 document.addEventListener("dragover", (event) => {
   const files = draggingFiles(event);
-  if (!app.binDrag && !files) return;
-  const target = binTarget(event, app.binDrag);
+  const cues = app.binDrag ?? dockCues(event);
+  if (!cues && !files) return (app.draggingCue || app.draggingMedia) && markDrop(null);
+  const target = binTarget(event, cues);
   markDrop(target ?? (files && event.target.closest?.("#mediaBin") ? { over: $("#mediaBin"), mark: "drop-on" } : null));
   if (!target) return;
   event.preventDefault();
@@ -9889,6 +9966,7 @@ $("#ccliExport").addEventListener("click", exportUsage);
 setAppearance(localStorage.getItem("appearance"));
 app.folded = new Set(storedNames(localStorage.getItem("folded")));
 app.plShut = new Set(storedNames(localStorage.getItem("plShut")));
+app.dock = localStorage.getItem("dock");
 app.shuffle = localStorage.getItem("shuffle") === "true";
 $("#advSel").addEventListener("change", setAdvance);
 $("#plMacro").addEventListener("change", setItemMacro);

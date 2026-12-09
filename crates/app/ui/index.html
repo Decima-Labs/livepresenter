@@ -54,6 +54,11 @@
       <div class="colfoot"><button class="btn sm" type="button" id="newSongBtn" hidden>New song</button><button class="btn sm" type="button" id="dupesBtn" hidden title="Find songs that came in more than once and merge them">Duplicates…</button><button class="btn sm" type="button" id="newPlBtn" hidden>New playlist</button><button class="btn sm" type="button" id="newBinBtn" hidden>New folder</button><button class="btn sm" type="button" id="importSndBtn" hidden>Import audio…</button><button class="btn sm" type="button" id="newSvcBtn" hidden title="Copy a playlist, with its items, under next Sunday's date">New service…</button></div>
     </section>
 
+    <section class="col pldock" aria-label="Playlist being built" id="plDock" hidden>
+      <div class="dockhead"><h2 id="plDockTitle"></h2><button class="iconbtn" type="button" id="plDockClose" aria-label="Close the playlist beside the library" title="Close it; open an item from a playlist to bring it back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+      <div class="scroll"><div class="shelf" id="plDockRows"></div></div>
+    </section>
+
     <section class="col center" aria-label="Item" id="cuePane" hidden>
       <div class="itemhead">
         <div class="titlerow">
