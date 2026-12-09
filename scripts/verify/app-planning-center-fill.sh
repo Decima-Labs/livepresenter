@@ -11,7 +11,6 @@
 # with a song of the playlist live, clicking the placeholder still to fill opens it with what it needs, so it can be
 # filled mid-service, while the song stays on the screens; reaching it with the arrow keys instead says so in a small
 # hint in its row and keeps the song open beside the live column; with nothing live the arrow keys open it as before.
-# Owns: ^crates/app/ui/app\.js$
 # Paths: ^crates/app/
 # Paths: ^crates/app/ui/app\.css$
 # Paths: ^crates/engine/src/server/planning_center_fill\.rs$

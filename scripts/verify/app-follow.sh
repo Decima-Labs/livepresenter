@@ -7,7 +7,6 @@
 # answering, the banner offers to take over and the backup still follows. ⇧⌘T takes over from the main's slide,
 # unlocks the controls, and Next runs on from there. Follow again shows the main's slide again, and Stop being a
 # backup forgets the main. No log or evidence holds the key, and no keychain dialog opens during the run.
-# Owns: ^crates/app/ui/
 # Paths: ^crates/app/
 # Paths: ^crates/engine/src/follow\.rs$
 # Paths: ^crates/engine/src/server/follow_routes\.rs$

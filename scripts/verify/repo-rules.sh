@@ -7,7 +7,7 @@
 # append and a `mktemp`) and checks each stops the loop with exit 2 and `setup failed: <error>`. It checks `wait_for`
 # outlasts a step that takes 6 s, longer than the fixed 5 s waits it replaced, and that one which runs out fails
 # naming what it last saw. Then it proves `pre-pr.sh --plan` picks only the loops that own a layouts change, none for
-# docs, the loops that read a helper when it changes, the old header's loops beside a narrowed one, the loop that
+# docs, every loop that opens the app for a file its page loads, the loops that read a helper when it changes, the old header's loops beside a narrowed one, the loop that
 # expects a message word for word when the message changes, the loops that read a list when a row goes into it, the loops
 # that read an element by its id when a line naming it changes, and every loop for a path nothing names, a shared crate and a symlink, but only the loops that name a module of
 # the shared crate behind a feature the engine never turns on, and every loop again once the engine turns it on. It proves an
@@ -131,6 +131,7 @@ plant "log file" "scratch or generated output" "crates/engine/debug.log" "plante
 plant "large binary" "over 1 MiB" "crates/app/ui/planted.bin" "$(head -c 1100000 /dev/zero | tr '\0' 'x')"
 plant "crate no loop names" "no loop's \`# Paths:\` header matches it" "crates/planted/src/lib.rs" '#![forbid(unsafe_code)]'
 plant "loop with no paths" "name the paths it drives" "scripts/verify/planted-loop.sh" $'#!/bin/bash\n# Proves: nothing\nexit 0'
+plant "loop owning a page file" "claims crates/app/ui/app.js, but index.html loads every file" "scripts/verify/planted-loop.sh" $'#!/bin/bash\n# Proves: nothing\n# Owns: ^crates/app/ui/app\\.js$\n# Paths: ^crates/cli/\nexit 0'
 plant "the shared map back" "each loop names its own paths" "scripts/verify/map.tsv" $'^crates/engine/\tlayouts.sh'
 plant "narrow route file given the whole router" "can't touch the whole router" "crates/engine/src/server/layout_routes.rs" 'pub(super) fn planted(router: Router<Shared>) -> Router<Shared> { router }'
 plant "narrow route file with a fallback" "can't touch the whole router" "crates/engine/src/server/layout_routes.rs" 'fn planted() -> Router<Shared> { Router::new().fallback(|| async {}) }'
@@ -382,12 +383,15 @@ picks "a loop owning the CLI's layouts commands beside the others" "app-layouts.
 picks "an engine file newly owned by one loop beside its change" "$render_loops" 'owns themes.sh "$render_rs" && echo "// planted" >> crates/engine/src/render.rs'
 picks "a helper the loops that read it" "app-import.sh app-library.sh media-pptx.sh sermon-notes.sh " 'echo "# planted" >> scripts/verify/make_pptx.py'
 picks "an engine file renamed onto the layouts files" "$( { loops_for crates/engine/src/home.rs; tr ' ' '\n' <<<"$layouts_only"; } | grep . | LC_ALL=C sort -u | tr '\n' ' ')" 'git rm -q crates/engine/src/layouts.rs && git mv crates/engine/src/home.rs crates/engine/src/layouts.rs'
-picks "a message a loop expects word for word" "app-fit.sh app-follow.sh app-library.sh app-planning-center-fill.sh " 'sed -i.bak "s/goes into Media or Audio; this takes/goes into Media or onto Audio; this takes/" crates/app/ui/app.js && rm -f crates/app/ui/app.js.bak'
+# index.html loads every file in crates/app/ui/ into the page, so each loop that opens the app runs for any of them.
+page_loops() { { loops_for "$1"; (cd "$scratch" && grep -lF app_drive.sh scripts/verify/*.sh | sed 's#^scripts/verify/##' | grep -vxE 'app_drive.sh|repo-rules.sh'); printf '%s\n' "${@:2}"; } | grep . | LC_ALL=C sort -u | tr '\n' ' '; }
+picks "a page file one loop used to own" "$(page_loops crates/app/ui/stagelayouts.js)" 'echo "// planted" >> crates/app/ui/stagelayouts.js'
+picks "a message a loop expects word for word" "$(page_loops crates/app/ui/app.js)" 'sed -i.bak "s/goes into Media or Audio; this takes/goes into Media or onto Audio; this takes/" crates/app/ui/app.js && rm -f crates/app/ui/app.js.bak'
 row='import pathlib; p = pathlib.Path("crates/app/ui/index.html"); lines = p.read_text().splitlines(keepends=True); at = next(i for i, l in enumerate(lines) if "<span class=\"k\">Pictures and video</span>" in l); lines.insert(at + 1, "        <div><span class=\"grow\"><span class=\"k\">Planted kind</span></span></div>\n"); p.write_text("".join(lines))'
-picks "a row added to a list a loop reads" "app-audio-import.sh app-fit.sh app-follow.sh app-import.sh " 'python3 -I -c "$row"'
+picks "a row added to a list a loop reads" "$(page_loops crates/app/ui/index.html)" 'python3 -I -c "$row"'
 key='import pathlib; p = pathlib.Path("crates/app/ui/app.js"); lines = p.read_text().splitlines(keepends=True); at = next(i for i, l in enumerate(lines) if "// presentation clicker sends Page Down" in l); lines.insert(at, "  { group: \"Playlist\", keys: [\"Alt+p\"], label: \"Planted playlist key\", run: () => {} },\n"); p.write_text("".join(lines))'
-picks "a key added between comments" "app-fit.sh app-follow.sh app-keys.sh app-planning-center-fill.sh " 'python3 -I -c "$key"'
-picks "a value a loop reads by its id swapped for fixed text" "app-decklink.sh app-fit.sh app-follow.sh app-planning-center-fill.sh app-setup.sh bundle.sh decklink.sh ndi.sh phone-stage.sh " 'sed -i.bak "s/ndi.runtime.version ?? \"Installed\"/\"Installed\"/" crates/app/ui/app.js && rm -f crates/app/ui/app.js.bak'
+picks "a key added between comments" "$(page_loops crates/app/ui/app.js)" 'python3 -I -c "$key"'
+picks "a value a loop reads by its id swapped for fixed text" "$(page_loops crates/app/ui/app.js bundle.sh decklink.sh ndi.sh phone-stage.sh)" 'sed -i.bak "s/ndi.runtime.version ?? \"Installed\"/\"Installed\"/" crates/app/ui/app.js && rm -f crates/app/ui/app.js.bak'
 picks "a symlink among the layouts files" every 'rm crates/cli/src/layouts.rs && ln -s ../../engine/src/server.rs crates/cli/src/layouts.rs'
 picks "a name ending in a line break" every 'echo planted > "crates/cli/src/layouts.rs"$'"'"'\n'"'"
 
