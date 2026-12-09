@@ -1151,9 +1151,9 @@ impl Media {
         let trade = || {
             renameat_with(
                 CWD,
-                &self.folder(id),
+                self.folder(id),
                 CWD,
-                &self.folder(with),
+                self.folder(with),
                 RenameFlags::EXCHANGE,
             )
             .with_context(|| format!("swapping the folders of {id} and {with}"))
