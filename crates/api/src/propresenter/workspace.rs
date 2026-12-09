@@ -88,6 +88,13 @@ impl Presentation {
     }
 }
 
+/// One cue of a presentation with no words: the file it puts up, under the cue's label.
+#[derive(Debug)]
+pub struct DeckCue {
+    pub name: String,
+    pub file: PathBuf,
+}
+
 /// An open copy of a workspace database, deleted when this is dropped.
 #[derive(Debug)]
 pub struct Workspace {
@@ -157,6 +164,45 @@ impl Workspace {
     /// # Errors
     /// Its slides aren't on this Mac, or its row is too big or damaged.
     pub fn pro(&self, presentation: &Presentation) -> Result<Vec<u8>, String> {
+        Ok(pro(&self.root(presentation)?))
+    }
+
+    /// The picture or video each cue of a presentation with no words puts up, in the order it
+    /// plays them, as a walk-in loop or a sermon's slides do. A cue that puts up none is passed
+    /// over.
+    ///
+    /// # Errors
+    /// Its slides aren't on this Mac, or its row is too big or damaged.
+    pub fn deck(&self, presentation: &Presentation) -> Result<Vec<DeckCue>, String> {
+        let root = self.root(presentation)?;
+        Ok(cues(&root)
+            .into_iter()
+            .filter_map(|cue| {
+                let actions = list(at(cue, "actions"));
+                let file = actions.iter().find_map(|action| {
+                    match at(action, "ActionTypeData").and_then(tagged) {
+                        Some(("media", media)) => self.media_of(media),
+                        _ => None,
+                    }
+                })?;
+                let name = actions
+                    .iter()
+                    .find_map(|action| {
+                        at(action, "label")
+                            .and_then(|label| at(label, "text"))
+                            .and_then(text)
+                            .filter(|name| !name.trim().is_empty())
+                    })
+                    .unwrap_or_default()
+                    .to_owned();
+                Some(DeckCue { name, file })
+            })
+            .take(PLAYLIST_ITEMS_MAX)
+            .collect())
+    }
+
+    /// The presentation's Loro document.
+    fn root(&self, presentation: &Presentation) -> Result<LoroValue, String> {
         if !presentation.here {
             return Err(NOT_HERE.to_owned());
         }
@@ -171,7 +217,7 @@ impl Workspace {
                 |row| row.get(0),
             )
             .map_err(unreadable)?;
-        Ok(pro(&document(&snapshot)?))
+        document(&snapshot)
     }
 
     /// Every playlist in the workspace's playlist library, in its order.
@@ -266,22 +312,27 @@ impl Workspace {
                     .map(str::to_owned),
             },
             Some(("placeholder", _)) => ProItem::Placeholder { name },
-            Some(("cue", cue)) => {
-                let files: Vec<PathBuf> = urls(cue)
-                    .into_iter()
-                    .filter_map(|url| self.resolve(url))
-                    .filter(|file| is_media(file))
-                    .collect();
-                match files.iter().find(|file| file.is_file()).or(files.first()) {
-                    Some(file) => ProItem::Media {
-                        name,
-                        file: file.clone(),
-                    },
-                    None => ProItem::Other { name },
-                }
-            }
+            Some(("cue", cue)) => match self.media_of(cue) {
+                Some(file) => ProItem::Media { name, file },
+                None => ProItem::Other { name },
+            },
             _ => ProItem::Other { name },
         }
+    }
+
+    /// The picture, video or sound a cue plays: the first path it saves that's still on this Mac,
+    /// or else the first it saves.
+    fn media_of(&self, cue: &LoroValue) -> Option<PathBuf> {
+        let files: Vec<PathBuf> = urls(cue)
+            .into_iter()
+            .filter_map(|url| self.resolve(url))
+            .filter(|file| is_media(file))
+            .collect();
+        files
+            .iter()
+            .find(|file| file.is_file())
+            .or(files.first())
+            .cloned()
     }
 
     /// Where on this Mac a path the library saved points.
@@ -549,39 +600,59 @@ const PRESENTATION: Schema = &[
 fn pro(root: &LoroValue) -> Vec<u8> {
     let mut fields = Vec::new();
     put_fields(root, PRESENTATION, &mut fields);
-    let mut order: Vec<&str> = Vec::new();
     for node in list(at(root, "cue_group_placements")) {
-        let Some(meta) = at(node, "meta") else {
-            continue;
-        };
-        let Some(("group", group)) = at(meta, "Kind").and_then(tagged) else {
+        let Some((meta, group)) = group_of(node) else {
             continue;
         };
         let mut head = Vec::new();
         put_fields(group, GROUP, &mut head);
         head.extend(at(meta, "uuid").and_then(|id| put(1, Id, id)));
         let mut placed = vec![delimited(1, &joined(head))];
-        for cue in list(at(node, "children")) {
-            if let Some(id) = at(cue, "meta").and_then(|meta| at(meta, "uuid")) {
-                placed.extend(put(2, Id, id));
-                order.extend(text(id));
-            }
+        for id in placed_ids(node) {
+            placed.extend(put(2, Id, id));
         }
         fields.push(delimited(12, &joined(placed)));
     }
-    if let Some(LoroValue::Map(cues)) = at(root, "cues") {
-        let mut rest: Vec<&str> = cues.keys().map(String::as_str).collect();
-        rest.sort_unstable();
-        let mut written = HashSet::new();
-        for id in order.into_iter().chain(rest) {
-            if written.insert(id)
-                && let Some(cue) = cues.get(id)
-            {
-                fields.extend(put(13, Message(CUE), cue));
-            }
-        }
+    for cue in cues(root) {
+        fields.extend(put(13, Message(CUE), cue));
     }
     joined(fields)
+}
+
+/// A node of a presentation's group tree that is a group: its meta and the group.
+fn group_of(node: &LoroValue) -> Option<(&LoroValue, &LoroValue)> {
+    let meta = at(node, "meta")?;
+    match at(meta, "Kind").and_then(tagged) {
+        Some(("group", group)) => Some((meta, group)),
+        _ => None,
+    }
+}
+
+/// The ids of the cues a group holds, in its order.
+fn placed_ids(node: &LoroValue) -> impl Iterator<Item = &LoroValue> {
+    list(at(node, "children"))
+        .iter()
+        .filter_map(|cue| at(cue, "meta").and_then(|meta| at(meta, "uuid")))
+}
+
+/// A presentation's cues in the order its groups place them, then any no group holds.
+fn cues(root: &LoroValue) -> Vec<&LoroValue> {
+    let Some(LoroValue::Map(cues)) = at(root, "cues") else {
+        return Vec::new();
+    };
+    let placed = list(at(root, "cue_group_placements"))
+        .iter()
+        .filter(|node| group_of(node).is_some())
+        .flat_map(placed_ids)
+        .filter_map(text);
+    let mut rest: Vec<&str> = cues.keys().map(String::as_str).collect();
+    rest.sort_unstable();
+    let mut seen = HashSet::new();
+    placed
+        .chain(rest)
+        .filter(|id| seen.insert(*id))
+        .filter_map(|id| cues.get(id))
+        .collect()
 }
 
 /// Each field of `value` the schema names, flattening a `oneof` into the message holding it as

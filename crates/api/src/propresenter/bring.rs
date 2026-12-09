@@ -9,8 +9,8 @@ use std::path::{Path, PathBuf};
 use serde::Serialize;
 
 use super::playlists::{ProItem, ProPlaylist, is_media, playlists};
-use super::workspace::{self, Workspace};
-use super::{PRO_FILE_MAX_BYTES, ProImport, read_with};
+use super::workspace::{self, DeckCue, Workspace};
+use super::{PRO_FILE_MAX_BYTES, ProError, ProImport, read_with};
 use crate::client::{Client, ClientError};
 use crate::library::{Cue, Label, MediaId, Playlist, PlaylistId, SongId};
 
@@ -93,7 +93,9 @@ pub fn bring(client: &Client, folder: &Path) -> Result<Vec<Brought>, BringError>
     let mut run = Run::new(client, std::mem::take(&mut found.media))?;
     for path in &found.songs {
         let name = path.file_stem().and_then(|stem| stem.to_str());
-        run.song(relative(folder, path), name, file_bytes(path));
+        run.song(relative(folder, path), name, file_bytes(path), || {
+            Ok(Vec::new())
+        });
     }
     for path in &found.playlists {
         let lists =
@@ -118,6 +120,7 @@ fn from_workspace(client: &Client, database: &Path) -> Result<Vec<Brought>, Brin
             presentation.path.clone(),
             Some(presentation.name()),
             workspace.pro(presentation),
+            || workspace.deck(presentation),
         );
     }
     run.playlists("Playlists".to_owned(), workspace.playlists());
@@ -128,8 +131,8 @@ fn from_workspace(client: &Client, database: &Path) -> Result<Vec<Brought>, Brin
 struct Run<'a> {
     client: &'a Client,
     stored: HashSet<SongId>,
-    /// Each song brought, by the lowercased name of the file it came from.
-    by_file: HashMap<String, FromFile>,
+    /// What each presentation brought, by the lowercased name of the file it came from.
+    by_file: HashMap<String, Named>,
     media: MediaFiles,
     taken: HashSet<PlaylistId>,
     said: Vec<Brought>,
@@ -166,27 +169,67 @@ impl<'a> Run<'a> {
         })
     }
 
-    /// One song's `.pro` bytes, or why there are none, from the file `file` named `name`.
-    fn song(&mut self, file: String, name: Option<&str>, bytes: Result<Vec<u8>, String>) {
+    /// One song's `.pro` bytes, or why there are none, from the file `file` named `name`. One
+    /// with no words is the pictures and videos `deck` gives, when it gives any.
+    fn song(
+        &mut self,
+        file: String,
+        name: Option<&str>,
+        bytes: Result<Vec<u8>, String>,
+        deck: impl FnOnce() -> Result<Vec<DeckCue>, String>,
+    ) {
         let read = bytes.and_then(|bytes| song(self.client, &bytes, name, &mut self.stored));
-        let row = match read {
-            Ok((from_file, said)) => {
-                if let Some(name) = name {
-                    self.by_file.insert(name.to_lowercase(), from_file);
+        let (ok, said, named) = match read {
+            Ok(Opened::Song(from_file, said)) => (true, said, Some(Named::Song(from_file))),
+            Ok(Opened::NoWords(said)) => match deck() {
+                Ok(cues) if !cues.is_empty() => {
+                    let (ok, said) = self.deck(&cues);
+                    (ok, said, Some(Named::Deck(cues)))
                 }
-                Brought {
-                    file,
-                    ok: true,
-                    said,
-                }
-            }
-            Err(said) => Brought {
-                file,
-                ok: false,
-                said,
+                _ => (false, said, None),
             },
+            Err(said) => (false, said, None),
         };
-        self.said.push(row);
+        if let (Some(name), Some(named)) = (name, named) {
+            self.by_file.insert(name.to_lowercase(), named);
+        }
+        self.said.push(Brought { file, ok, said });
+    }
+
+    /// Sends each picture and video of a presentation with no words to Media, for the playlists
+    /// that play it.
+    fn deck(&mut self, cues: &[DeckCue]) -> (bool, String) {
+        let mut tally = Tally::default();
+        for cue in cues {
+            media_cue(
+                self.client,
+                &mut self.media,
+                &mut tally,
+                &cue.name,
+                &cue.file,
+            );
+        }
+        if tally.brought == 0 {
+            return (
+                false,
+                "it holds no words, and none of the pictures and videos it plays could be \
+                 brought to Media"
+                    .to_owned(),
+            );
+        }
+        let added = format!(
+            "Added {} to Media for the playlists that play it",
+            super::counted(tally.brought, "media file", "", &[])
+        );
+        let left = tally.left();
+        (
+            true,
+            if left.is_empty() {
+                format!("{added}.")
+            } else {
+                format!("{added}. Left out {}.", left.join("; "))
+            },
+        )
     }
 
     /// The playlists one document or workspace holds, or why they couldn't be read.
@@ -396,7 +439,7 @@ fn file_bytes(path: &Path) -> Result<Vec<u8>, String> {
         .read_to_end(&mut bytes)
         .map_err(|_| in_cloud().unwrap_or("it couldn't be read").to_owned())?;
     if bytes.len() > PRO_FILE_MAX_BYTES {
-        return Err(super::ProError::TooBig.to_string());
+        return Err(ProError::TooBig.to_string());
     }
     Ok(bytes)
 }
@@ -408,19 +451,23 @@ fn song(
     bytes: &[u8],
     name: Option<&str>,
     stored: &mut HashSet<SongId>,
-) -> Result<(FromFile, String), String> {
+) -> Result<Opened, String> {
     let about = ProImport {
         id: None,
         title: name.map(str::to_owned),
     };
-    let read = read_with(bytes, &about).map_err(|error| error.to_string())?;
+    let read = match read_with(bytes, &about) {
+        Ok(read) => read,
+        Err(error @ ProError::NoWords) => return Ok(Opened::NoWords(error.to_string())),
+        Err(error) => return Err(error.to_string()),
+    };
     let title = read.song.title.as_str().to_owned();
     let from_file = FromFile {
         song: read.song.id.clone(),
         arrangements: read.arrangements,
     };
     if stored.contains(&from_file.song) {
-        return Ok((
+        return Ok(Opened::Song(
             from_file,
             format!("{title} is already in Songs, so it was left as it is"),
         ));
@@ -435,7 +482,7 @@ fn song(
     } else {
         format!("{added}. Left out {}.", read.left_out.join("; "))
     };
-    Ok((
+    Ok(Opened::Song(
         FromFile {
             song: song.id,
             ..from_file
@@ -444,10 +491,24 @@ fn song(
     ))
 }
 
+/// A `.pro` file read: the song it brought and what its row says, or, holding no words, why it
+/// is no song.
+enum Opened {
+    Song(FromFile, String),
+    NoWords(String),
+}
+
 /// The song brought from a `.pro` file, and the file's id for each arrangement it keeps by name.
 struct FromFile {
     song: SongId,
     arrangements: Vec<(String, Label)>,
+}
+
+/// What a playlist item naming a presentation plays: the song brought from it, or the pictures
+/// and videos of one with no words.
+enum Named {
+    Song(FromFile),
+    Deck(Vec<DeckCue>),
 }
 
 /// Stores one playlist under an id made from its name, each presentation pointing at the song
@@ -455,7 +516,7 @@ struct FromFile {
 fn playlist(
     client: &Client,
     list: ProPlaylist,
-    by_file: &HashMap<String, FromFile>,
+    by_file: &HashMap<String, Named>,
     media: &mut MediaFiles,
     taken: &mut HashSet<PlaylistId>,
 ) -> (bool, String) {
@@ -487,34 +548,36 @@ fn playlist(
                 name,
                 file,
                 arrangement,
-            } => match by_file.get(&file.to_lowercase()) {
-                Some(from_file) => items.push(Cue::song(
-                    from_file.song.clone(),
-                    arrangement.and_then(|chosen| {
-                        from_file
-                            .arrangements
-                            .iter()
-                            .find(|(id, _)| id == &chosen)
-                            .map(|(_, name)| name.clone())
-                    }),
-                )),
-                None => match placeholder(&name, &file) {
-                    Some(title) => {
-                        tally.missing += 1;
-                        items.push(Cue::Placeholder { title });
-                    }
-                    None => tally.others += 1,
-                },
-            },
+            } => {
+                match by_file.get(&file.to_lowercase()) {
+                    Some(Named::Deck(cues)) => items.extend(cues.iter().filter_map(|cue| {
+                        media_cue(client, media, &mut tally, &cue.name, &cue.file)
+                    })),
+                    Some(Named::Song(from_file)) => items.push(Cue::song(
+                        from_file.song.clone(),
+                        arrangement.and_then(|chosen| {
+                            from_file
+                                .arrangements
+                                .iter()
+                                .find(|(id, _)| id == &chosen)
+                                .map(|(_, name)| name.clone())
+                        }),
+                    )),
+                    None => match placeholder(&name, &file) {
+                        Some(title) => {
+                            tally.missing += 1;
+                            items.push(Cue::Placeholder { title });
+                        }
+                        None => tally.others += 1,
+                    },
+                }
+            }
             ProItem::Placeholder { name } => match placeholder(&name, "") {
                 Some(title) => items.push(Cue::Placeholder { title }),
                 None => tally.others += 1,
             },
             ProItem::Media { name, file } => {
-                match media_cue(client, media, &mut tally, &name, &file) {
-                    Some(cue) => items.push(cue),
-                    None => tally.others += 1,
-                }
+                items.extend(media_cue(client, media, &mut tally, &name, &file));
             }
             ProItem::Header { name, color } => items.extend(header(&name, color, &mut tally)),
             ProItem::Other { .. } => tally.others += 1,
@@ -560,7 +623,7 @@ fn playlist(
 }
 
 /// A media cue as a media item when its file is found and Media takes it, or else a placeholder
-/// named after the cue, counted either way.
+/// named after the cue, counted either way; with no name for one, counted as left out.
 fn media_cue(
     client: &Client,
     media: &mut MediaFiles,
@@ -589,7 +652,11 @@ fn media_cue(
                 .file_stem()
                 .and_then(|stem| stem.to_str())
                 .unwrap_or("");
-            placeholder(name, stem).map(|title| Cue::Placeholder { title })
+            let cue = placeholder(name, stem).map(|title| Cue::Placeholder { title });
+            if cue.is_none() {
+                tally.others += 1;
+            }
+            cue
         }
     }
 }
