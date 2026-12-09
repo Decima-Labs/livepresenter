@@ -9,6 +9,7 @@
 # ProPresenter folder finishes within 30 s and the Media shelf shows the pictures on screen within 300 ms, on its
 # first open and after scrolling.
 # Each figure is in perf.json in the evidence
+# Runs alone: it times itself against the wall clock, so a loop beside it would slow it past its budget
 # Paths: ^crates/app/
 # Paths: ^crates/engine/src/(shelf|songs|media|tokens|home|slides)\.rs$
 # Paths: ^crates/engine/src/(songs|media|import)/

@@ -130,9 +130,9 @@ done
 if [ "${#binaries[@]}" -gt 0 ]; then
   step "build the loops' binaries" cargo build --locked "${binaries[@]}"
 fi
-for loop in "${loops[@]+"${loops[@]}"}"; do
-  step "loop $loop" "scripts/verify/$loop"
-done
+if [ "${#loops[@]}" -gt 0 ]; then
+  step "loops, four at a time" scripts/check/run_loops.sh "${loops[@]}"
+fi
 
 [ "$(git rev-parse HEAD)" = "$sha" ] || { echo "pre-pr: HEAD moved from ${sha:0:9} while the checks ran, so nothing was marked or pushed; run scripts/pre-pr.sh again on the commit you mean to push" >&2; exit 1; }
 [ -z "$(git status --porcelain)" ] || { echo "pre-pr: the tree changed while the checks ran, so they didn't see ${sha:0:9} alone and nothing was marked or pushed; commit or undo the change, then run scripts/pre-pr.sh again" >&2; exit 1; }

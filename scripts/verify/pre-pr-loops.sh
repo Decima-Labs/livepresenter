@@ -1,0 +1,72 @@
+#!/bin/bash
+# Proves: Runs `scripts/check/run_loops.sh`, which pre-pr.sh hands its loops to, on made-up loops in a scratch folder. It
+# checks that four loops which each take 3 s finish in under 6 s together, so they ran at once; that a loop whose header
+# says "# Runs alone:" ran with no other loop running; that each loop's output prints in one piece; and that a failing
+# loop fails the run naming it, "FAILED at loop <name>", while the output of the loops that passed still prints.
+# Paths: ^scripts/check/run_loops\.sh$
+# Paths: ^scripts/pre-pr\.sh$
+set -uo pipefail
+usage="usage: scripts/verify/pre-pr-loops.sh: runs pre-pr's loop runner on made-up loops and checks it runs four at once, runs a \"# Runs alone:\" loop alone, prints each loop's output whole, and fails naming a loop that failed"
+[ "$#" -eq 0 ] || { echo "$usage" >&2; exit 2; }
+root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
+evidence="$root/evidence/pre-pr-loops/$(date +%Y%m%d-%H%M%S)-$$"
+setup mkdir -p "$evidence"
+setup_into loops mktemp -d "${TMPDIR:-/tmp}/pre-pr-loops.XXXXXX"
+log="$evidence/steps.log"
+failures=0
+note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
+ok() { note "ok   $*"; }
+fail() { note "FAIL $*"; failures=$((failures + 1)); }
+
+# made <name> <seconds a line> <exit> [header]: a loop that marks itself running, prints three lines in
+# two pieces each, a second or more apart, notes on each line which loops run beside it, and exits as told.
+made() {
+  setup_to "$loops/$1" cat <<EOF
+#!/bin/bash
+${4:-# Proves: a made-up loop}
+runs="$loops/runs"
+touch "\$runs/$1.on"
+for n in 1 2 3; do printf '%s line ' "$1"; ls "\$runs" | grep '\.on\$' | grep -v '^$1\.on\$' >> "\$runs/$1.beside"; sleep $2; echo "\$n"; done
+rm "\$runs/$1.on"
+exit $3
+EOF
+  setup chmod +x "$loops/$1"
+}
+setup mkdir -p "$loops/runs"
+for n in 1 2 3 4; do made "quick-$n.sh" 1 0; done
+made timed.sh 1 0 "# Runs alone: it times itself"
+run() { rm -f "$loops/runs/"*; LIVEPRESENTER_LOOPS="$loops" LIVEPRESENTER_LOOPS_LOAD=10000 "$root/scripts/check/run_loops.sh" "$@" > /dev/null 2> "$evidence/$tag.err"; }
+
+tag=together; started=$SECONDS
+run timed.sh quick-1.sh quick-2.sh quick-3.sh quick-4.sh; code=$?
+took=$((SECONDS - started))
+[ "$code" = 0 ] && [ "$took" -lt 9 ] \
+  && ok "four 3-second loops and one that runs alone finish in ${took}s, so the four ran at once" \
+  || fail "the loops took ${took}s (exit $code), so they didn't run four at once: $(tail -5 "$evidence/together.err")"
+[ ! -s "$loops/runs/timed.sh.beside" ] && [ -s "$loops/runs/quick-1.sh.beside" ] \
+  && ok "the loop whose header says \"# Runs alone:\" ran with no other loop running" \
+  || fail "beside the alone loop: $(cat "$loops/runs/timed.sh.beside" 2>/dev/null); beside quick-1: $(cat "$loops/runs/quick-1.sh.beside" 2>/dev/null)"
+python3 -I - "$evidence/together.err" <<'PY' && ok "each loop's output prints in one piece, its lines together" || fail "the output interleaves: $(head -20 "$evidence/together.err")"
+import re, sys
+lines = open(sys.argv[1]).read().splitlines()
+blocks = [l for l in lines if re.match(r"(quick-\d|timed)\.sh line \d$", l)]
+assert len(blocks) == 15, blocks
+for i in range(0, 15, 3):
+    name = blocks[i].split(" ")[0]
+    assert blocks[i:i + 3] == [f"{name} line {n}" for n in (1, 2, 3)], blocks[i:i + 3]
+PY
+
+made broken.sh 0 1
+tag=failing
+run quick-1.sh broken.sh; code=$?
+[ "$code" = 1 ] && grep -q "^pre-pr: FAILED at loop broken.sh$" "$evidence/failing.err" && grep -q "^quick-1.sh line 3$" "$evidence/failing.err" \
+  && ! grep -q "FAILED at loop quick-1.sh" "$evidence/failing.err" \
+  && ok "a failing loop fails the run naming it, and the loop that passed still prints" \
+  || fail "a failing loop: exit $code, $(tail -5 "$evidence/failing.err")"
+
+rm -rf "${loops:?}"
+note "evidence in $evidence"
+[ "$failures" -eq 0 ] && { note "pre-pr-loops: all steps passed"; exit 0; }
+note "pre-pr-loops: $failures step(s) failed"
+exit 1
