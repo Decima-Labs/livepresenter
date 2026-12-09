@@ -52,7 +52,7 @@ ask offer 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=songs]").cl
   || fail "the empty Songs shelf: $(cat "$evidence/offer.json")"
 
 ask brought 'd.$("#proOfferBtn").click();await d.until(s=>s.sheet&&!s.doneOff)'
-[ "$(ui brought head)" = "Brought over 3 of 3" ] && [ "$(songs)" = 3 ] \
+[ "$(ui brought head)" = "Brought over 3 of 3 songs" ] && [ "$(songs)" = 3 ] \
   && ok "the button brings every song in the folder over" || fail "bringing it over: library holds $(songs), app $(cat "$evidence/brought.json")"
 
 finish

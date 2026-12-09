@@ -79,7 +79,7 @@ PY
 songs() { "$cli" song list 2>> "$log" | python3 -I -c 'import json,sys; print(" ".join(sorted(s["id"] for s in json.load(sys.stdin)["songs"])))'; }
 setup cp "$scratch/broken-mended.pro" "$scratch/ProPresenter/Libraries/Default/Broken Song.pro"
 ask retried 'd.$("#batchShow [data-show=all]").click();await d.until(s=>s.pressed==="all");d.$$("#batchList [data-state=failed] button").find(b=>b.textContent==="Try again").click();await d.until(s=>s.groups.length===2&&!s.doneOff)'
-[ "$(ui retried groups)" = '["changed:open:Came over with changes (1)", "clean:shut:Came over cleanly (2)"]' ] && [ "$(ui retried head)" = "Brought over 3 of 3" ] \
+[ "$(ui retried groups)" = '["changed:open:Came over with changes (1)", "clean:shut:Came over cleanly (2)"]' ] && [ "$(ui retried head)" = "Brought over 3 of 3 songs" ] \
   && [ "$(songs)" = "broken-song changed-song clean-song" ] && [ "$(ui retried actions)" = '["Open in editor"]' ] \
   && ok "once the file is mended, its row's Try again brings it into Songs and the sheet has nothing left that needs a look" \
   || fail "Try again: songs $(songs), app $(cat "$evidence/retried.json")"
