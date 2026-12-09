@@ -175,10 +175,31 @@ def git(*args: str) -> bytes:
 
 
 def at(sha: str) -> tuple[Table, frozenset[str], list[str]]:
-    files = [f for f in git("ls-tree", "-r", "-z", "--name-only", sha).decode().split("\0") if f]
-    read: Callable[[str], str] = lambda f: git("show", f"{sha}:{f}").decode(errors="replace")
-    loops, problems = table(files, read)
-    return loops, engine_free(files, read), problems
+    # One `git cat-file --batch` reads every blob by its id: a `git show` for each of the few hundred files took
+    # 15 seconds a select under load, and the ids carry no path, so a name with a line break reads like any other.
+    blobs = {}
+    for entry in git("ls-tree", "-r", "-z", sha).decode().split("\0"):
+        if entry:
+            meta, path = entry.split("\t", 1)
+            blobs[path] = meta.split()[2]
+    with subprocess.Popen(["git", "cat-file", "--batch"], stdin=subprocess.PIPE, stdout=subprocess.PIPE) as batch:
+        assert batch.stdin and batch.stdout
+
+        def read(path: str) -> str:
+            if path not in blobs:
+                raise subprocess.CalledProcessError(128, ["git", "show", f"{sha}:{path}"])
+            batch.stdin.write(blobs[path].encode() + b"\n")
+            batch.stdin.flush()
+            header = batch.stdout.readline().split()
+            body = batch.stdout.read(int(header[2]) + 1)[:-1] if len(header) == 3 else b""
+            if header[1:2] != [b"blob"]:
+                raise subprocess.CalledProcessError(128, ["git", "show", f"{sha}:{path}"])
+            return body.decode(errors="replace")
+
+        loops, problems = table(list(blobs), read)
+        free = engine_free(list(blobs), read)
+        batch.stdin.close()
+    return loops, free, problems
 
 
 def changes(base: str, sha: str) -> list[tuple[str, str, str]]:
