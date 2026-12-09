@@ -50,6 +50,7 @@ macro_rules! handler {
             engine::media_volume,
             engine::media_folder,
             engine::media_rename,
+            engine::media_swap,
             engine::media_delete,
             engine::media_settings,
             engine::outputs,

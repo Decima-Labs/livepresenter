@@ -181,6 +181,18 @@ pub enum SettingsError {
 }
 
 #[derive(Debug, thiserror::Error)]
+pub enum SwapError {
+    #[error("nothing in the media library is called {0}; see livepresenter media list")]
+    Unknown(String),
+    #[error("an item can't swap its file with itself")]
+    Same,
+    #[error("{0} is {1} and {2} is {3}; only a file of the same kind can take an item's place")]
+    Kind(String, &'static str, String, &'static str),
+    #[error(transparent)]
+    Save(anyhow::Error),
+}
+
+#[derive(Debug, thiserror::Error)]
 pub enum DeleteError {
     #[error("nothing in the media library is called {0}; see livepresenter media list")]
     Unknown(String),
@@ -561,7 +573,7 @@ impl Media {
     }
 
     /// How an item is turned and whether it's mirrored; neither for one the library hasn't got.
-    fn orientation(&self, id: &MediaId) -> (Rotation, bool) {
+    pub fn orientation(&self, id: &MediaId) -> (Rotation, bool) {
         self.lock()
             .items
             .get(id)
@@ -1099,6 +1111,64 @@ impl Media {
         Ok(kept)
     }
 
+    /// Puts `with`'s file in `id`'s place and `id`'s in `with`'s, each keeping its own name, folder,
+    /// volume, loop and turn. The two folders trade places in one rename, so neither file is ever
+    /// missing, and a library that can't be saved trades them back.
+    pub fn swap(&self, id: &MediaId, with: &MediaId) -> Result<MediaSummary, SwapError> {
+        if id == with {
+            return Err(SwapError::Same);
+        }
+        let mut store = self.lock();
+        let mut next = store.clone();
+        let (Some(mut here), Some(mut there)) = (next.items.remove(id), next.items.remove(with))
+        else {
+            let missing = if store.items.contains_key(id) {
+                with
+            } else {
+                id
+            };
+            return Err(SwapError::Unknown(missing.to_string()));
+        };
+        if here.kind != there.kind {
+            return Err(SwapError::Kind(
+                id.to_string(),
+                kind_name(here.kind),
+                with.to_string(),
+                kind_name(there.kind),
+            ));
+        }
+        std::mem::swap(&mut here.pages, &mut there.pages);
+        std::mem::swap(&mut here.width, &mut there.width);
+        std::mem::swap(&mut here.height, &mut there.height);
+        std::mem::swap(&mut here.duration_ms, &mut there.duration_ms);
+        std::mem::swap(&mut here.notes, &mut there.notes);
+        std::mem::swap(&mut here.titles, &mut there.titles);
+        std::mem::swap(&mut here.start_ms, &mut there.start_ms);
+        std::mem::swap(&mut here.end_ms, &mut there.end_ms);
+        let kept = summary(&here);
+        next.items.insert(id.clone(), here);
+        next.items.insert(with.clone(), there);
+        let trade = || {
+            renameat_with(
+                CWD,
+                self.folder(id),
+                CWD,
+                self.folder(with),
+                RenameFlags::EXCHANGE,
+            )
+            .with_context(|| format!("swapping the folders of {id} and {with}"))
+        };
+        trade().map_err(SwapError::Save)?;
+        if let Err(error) = self.save(&mut next) {
+            if let Err(back) = trade() {
+                tracing::error!(error = format!("{back:#}"), %id, %with, "a swap that couldn't be saved couldn't be undone");
+            }
+            return Err(SwapError::Save(error));
+        }
+        *store = next;
+        Ok(kept)
+    }
+
     pub fn delete(&self, id: &MediaId) -> Result<MediaSummary, DeleteError> {
         let mut store = self.lock();
         let mut next = store.clone();
@@ -1150,6 +1220,16 @@ impl Media {
 
     fn lock(&self) -> MutexGuard<'_, Store> {
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+}
+
+/// A kind of item as a sentence names it: "a picture", "a video".
+fn kind_name(kind: MediaKind) -> &'static str {
+    match kind {
+        MediaKind::Image => "a picture",
+        MediaKind::Video => "a video",
+        MediaKind::Presentation => "a presentation",
+        MediaKind::Audio => "a sound",
     }
 }
 

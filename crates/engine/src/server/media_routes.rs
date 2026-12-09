@@ -14,8 +14,8 @@ use livepresenter_api::Live;
 use livepresenter_api::command::{Command, LiveCmd};
 use livepresenter_api::layouts::{Content, Items};
 use livepresenter_api::library::{
-    Cue, MediaFolder, MediaId, MediaName, MediaRelink, MediaRelinked, MediaSettings, MediaUse,
-    MediaVolume, MissingMedia, MissingMediaList, Slide,
+    Cue, MediaFolder, MediaId, MediaName, MediaRelink, MediaRelinked, MediaSettings, MediaSwap,
+    MediaUse, MediaVolume, MissingMedia, MissingMediaList, Slide,
 };
 use livepresenter_api::macros::MacroSteps;
 use livepresenter_api::{ProblemCode, Scope, routes};
@@ -23,7 +23,7 @@ use livepresenter_api::{ProblemCode, Scope, routes};
 use super::song_routes::refused;
 use super::{Access, Shared, ask, guarded, media_id, object_body, problem, unarmed_agent};
 use crate::app::UserEvent;
-use crate::media::{SettingsError, VolumeError};
+use crate::media::{SettingsError, SwapError, VolumeError};
 use crate::render::Picture;
 use crate::shelf::StoreError;
 use crate::tokens::Caller;
@@ -56,6 +56,48 @@ pub(super) fn routes() -> Router<Shared> {
             routes::MEDIA_SETTINGS,
             guarded(Access::Scope(Scope::LibraryWrite), post(settings)),
         )
+        .route(
+            routes::MEDIA_SWAP,
+            guarded(Access::Scope(Scope::LibraryWrite), post(swap)),
+        )
+}
+
+async fn swap(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    id: Result<Path<String>, PathRejection>,
+    body: Body,
+) -> Response {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LibraryWrite) {
+        return refusal;
+    }
+    let id = match media_id(id) {
+        Ok(id) => id,
+        Err(response) => return *response,
+    };
+    let MediaSwap { with } = match object_body(body) {
+        Ok(request) => request,
+        Err(response) => return *response,
+    };
+    match shared.media.swap(&id, &with) {
+        Ok(item) => {
+            tracing::info!(by = caller.id, media = %id, %with, "swapped two media items' files");
+            Json(item).into_response()
+        }
+        Err(error @ SwapError::Unknown(_)) => {
+            problem(ProblemCode::MediaNotFound, &error.to_string())
+        }
+        Err(error @ (SwapError::Same | SwapError::Kind(..))) => {
+            problem(ProblemCode::InvalidRequest, &error.to_string())
+        }
+        Err(SwapError::Save(error)) => {
+            tracing::error!(
+                error = format!("{error:#}"),
+                "couldn't swap two media items' files"
+            );
+            problem(ProblemCode::MediaStoreFailed, "see the engine log")
+        }
+    }
 }
 
 async fn settings(
@@ -75,13 +117,17 @@ async fn settings(
         Ok(request) => request,
         Err(response) => return *response,
     };
+    let was = shared.media.orientation(&id);
     match shared.media.set_settings(&id, settings) {
         Ok(item) => {
             tracing::info!(by = caller.id, media = %id, ?settings, "set a media item's settings");
             let page = live_page(&shared, &id).await;
             let _ = shared
                 .proxy
-                .send_event(UserEvent::Rescale(id, settings.scaling, page));
+                .send_event(UserEvent::Rescale(id.clone(), settings.scaling, page));
+            if shared.media.orientation(&id) != was {
+                turn_playing(&shared, &id).await;
+            }
             Json(item).into_response()
         }
         Err(error @ SettingsError::Unknown(_)) => {
@@ -425,6 +471,33 @@ async fn volume(
 
 /// The page of `media` the screens show, read again after its settings changed; None when none of
 /// it is live or it can't be read.
+/// Starts a video that's playing or held part way again where it is, so a turn shows on the
+/// screens at once rather than the next time it plays. A video behind a song's words starts its
+/// loop again.
+async fn turn_playing(shared: &Shared, media: &MediaId) {
+    if shared.player.behind(media) {
+        super::play_backdrop(shared, media.clone()).await;
+        return;
+    }
+    if !shared.player.runs(media) {
+        return;
+    }
+    let _turn = Arc::clone(&shared.live).lock_owned().await;
+    let Ok(state) = ask(&shared.proxy, None, UserEvent::State).await else {
+        return;
+    };
+    let live = matches!(&state.live, Live::Cue { slide: Slide::Video { media: live }, .. } if live == media);
+    if live && shared.player.runs(media) {
+        let at = state.video.map_or(0, |video| video.position_ms);
+        let moved = super::seek_now(shared, at).await;
+        if !moved.status().is_success() {
+            tracing::warn!(%media, status = %moved.status(), "the playing video didn't take its new turn");
+        }
+    }
+}
+
+/// The page a turned or rescaled item shows live now: a page of it, or the first frame of a video
+/// of it that isn't playing.
 async fn live_page(shared: &Shared, media: &MediaId) -> Option<Picture> {
     let state = ask(&shared.proxy, None, UserEvent::State).await.ok()?;
     let page = match &state.live {
@@ -434,6 +507,10 @@ async fn live_page(shared: &Shared, media: &MediaId) -> Option<Picture> {
             },
             ..
         } if live == media => *page,
+        Live::Cue {
+            slide: Slide::Video { media: live },
+            ..
+        } if live == media && !shared.player.runs(media) => 0,
         _ => return None,
     };
     let library = Arc::clone(&shared.media);

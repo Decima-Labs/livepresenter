@@ -306,6 +306,14 @@ impl Player {
         self.begin(None, Duration::ZERO, false, start, Arc::clone(&self.input))
     }
 
+    /// Whether `media` is playing or held part way now, in front or behind.
+    pub fn runs(&self, media: &MediaId) -> bool {
+        let now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
+        now.as_ref().is_some_and(|playing| {
+            playing.media.as_ref() == Some(media) && !playing.thread.is_finished()
+        })
+    }
+
     /// Whether `media` is playing behind a slide's words now, so the next slide with the same
     /// background can carry it on rather than start it again.
     pub fn behind(&self, media: &MediaId) -> bool {

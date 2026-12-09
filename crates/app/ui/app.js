@@ -983,9 +983,10 @@ function mediaItems(id) {
   return [
     { head: item.name },
     ...(shown ? [
-      { label: "Rotate 90° Left", run: () => turnMedia(id, "left") },
-      { label: "Rotate 90° Right", run: () => turnMedia(id, "right") },
-      { label: "Flip Horizontal", run: () => turnMedia(id, "flip") },
+      { label: "Rotate 90° left", run: () => turnMedia(id, "left") },
+      { label: "Rotate 90° right", run: () => turnMedia(id, "right") },
+      { label: "Flip horizontally", run: () => turnMedia(id, "flip") },
+      ...(asItCame(item) ? [] : [{ label: "As it came", run: () => turnMedia(id, "reset") }]),
     ] : []),
     ...(picture && id !== app.logo ? [{ label: "Use as logo", run: () => setLogo(id) }] : []),
     ...(picture ? [{ label: app.props.includes(id) ? "Remove from props" : "Add to props", run: () => shelveProp(id) }] : []),
@@ -1012,44 +1013,123 @@ function renameMedia(id) {
 }
 
 const TURNS = ["none", "right", "half", "left"];
-// The engine mirrors first and turns after, so mirroring what shows turns the other way as well.
-function turnMedia(id, how) {
-  const item = named("media", id);
-  if (!item) return;
-  const at = TURNS.indexOf(item.rotation ?? "none");
-  if (how === "flip") sendMediaSet({ rotation: TURNS[(4 - at) % 4], flip: !item.flip }, id);
-  else sendMediaSet({ rotation: TURNS[(at + (how === "right" ? 1 : 3)) % 4] }, id);
+const turnQueue = [];
+
+function asItCame(item) {
+  return (item.rotation ?? "none") === "none" && !item.flip;
 }
 
+// How the settings say an item is turned: "As it came", "Turned 90° right", "Flipped and turned upside down".
+function turnText(item) {
+  const turn = { right: "turned 90° right", left: "turned 90° left", half: "turned upside down" }[item.rotation ?? "none"];
+  if (item.flip) return turn ? `Flipped and ${turn}` : "Flipped";
+  return turn ? turn[0].toUpperCase() + turn.slice(1) : "As it came";
+}
+
+// A turn asked for while another is on its way waits for it rather than being dropped, so two
+// quick quarter turns from the menu make a half turn.
+async function turnMedia(id, how) {
+  turnQueue.push([id, how]);
+  if (turnQueue.length > 1) return;
+  while (turnQueue.length) {
+    await turnOnce(...turnQueue[0]);
+    turnQueue.shift();
+  }
+  renderMediaSet();
+}
+
+// The engine mirrors first and turns after, so mirroring what shows turns the other way as well.
+// A turn of what's on screen can be taken back with ⌘Z while its toast shows.
+async function turnOnce(id, how) {
+  while (app.setting) await new Promise((done) => setTimeout(done, 50));
+  const item = named("media", id);
+  if (!item) return;
+  const was = { rotation: item.rotation ?? "none", flip: !!item.flip };
+  const at = TURNS.indexOf(was.rotation);
+  const to = typeof how === "object" ? how
+    : how === "flip" ? { rotation: TURNS[(4 - at) % 4], flip: !was.flip }
+    : how === "reset" ? { rotation: "none", flip: false }
+    : { rotation: TURNS[(at + (how === "right" ? 1 : 3)) % 4], flip: was.flip };
+  if (!(await sendMediaSet(to, id)) || typeof how === "object" || !onScreen("media").includes(id)) return;
+  const back = () => {
+    app.plUndo = null;
+    turnMedia(id, was);
+  };
+  const said = { right: `Turned ${item.name} right.`, left: `Turned ${item.name} left.`, flip: `Flipped ${item.name}.`, reset: `Put ${item.name} back as it came.` }[how];
+  offerPlUndo(`${said} ⌘Z ${how === "flip" ? "flips" : "turns"} it back.`, back);
+}
+
+const REPLACE_TAKES = { image: ".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff", video: ".mp4,.mov,.m4v", presentation: ".pptx,.pdf" };
+const KIND_WORDS = { image: "a picture", video: "a video", presentation: "a presentation" };
+
+function fileKind(name) {
+  const kind = importKind(name);
+  return kind === "pptx" || kind === "pdf" ? "presentation" : kind;
+}
+
+// The file dialog offers only files of the item's own kind.
 function pickReplace(id) {
+  const item = named("media", id);
+  if (!item || !REPLACE_TAKES[item.kind]) return;
   app.replaceFor = id;
+  $("#replaceFile").accept = REPLACE_TAKES[item.kind];
   $("#replaceFile").value = "";
   $("#replaceFile").click();
 }
 
-// The new file comes in under the old item's id and name, so every playlist, layout, prop and the
-// logo that named it shows the new one; the engine takes an id only once the old item has gone.
+// The new file comes in under an id of its own first, so a refused or failed import leaves the item
+// as it was. The engine then swaps the two files, so every playlist, layout, prop and the logo that
+// names the item shows the new one, and the old file waits under the other id while the toast
+// shows: Undo swaps them back, and the old file goes when the toast does.
 async function replaceMedia(id, file) {
   const item = named("media", id);
   if (!file || !item || !libraryReady()) return;
-  const held = onScreen("media").includes(id) || app.audio?.playing?.media === id;
-  if (held) return toast(`${item.name} is on screen now, so it can't be replaced.`);
-  let upload;
+  if (onScreen("media").includes(id)) return toast(`${item.name} is on screen now, so it can't be replaced.`);
+  if (fileKind(file.name) !== item.kind) return toast(`${item.name} is ${KIND_WORDS[item.kind]}, so only ${KIND_WORDS[item.kind]} can replace it.`);
+  const old = mediaIdFor(`old-${Date.now().toString(36)}-${id}`);
+  app.leaving.add(old);
   try {
-    upload = await sendPicked(file);
+    const upload = await sendPicked(file);
+    await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": old, "x-name": encodeURIComponent(item.name) } });
+  } catch (fault) {
+    app.leaving.delete(old);
+    return showError(`${faultText(fault)}. ${item.name} is as it was.`);
+  }
+  try {
+    await invoke("media_swap", { id, with: old });
+  } catch (fault) {
+    showError(`${faultText(fault)}. ${item.name} is as it was.`);
+    return forgetMedia(old);
+  }
+  showError(null);
+  offerReplaceUndo(id, old, item.name, `Replaced ${item.name}`);
+  await shownAgain(id);
+}
+
+function offerReplaceUndo(id, old, name, text) {
+  toast(text, async () => {
+    if (onScreen("media").includes(id)) return offerReplaceUndo(id, old, name, `${name} is on screen now, so it can't be put back. Take it off screen, then Undo.`);
+    try {
+      await invoke("media_swap", { id, with: old });
+      toast(`Put back ${name}`);
+    } catch (fault) {
+      showError(faultText(fault));
+    }
+    forgetMedia(old);
+    await shownAgain(id);
+  }, () => forgetMedia(old));
+}
+
+async function forgetMedia(id) {
+  try {
     await invoke("media_delete", { id });
   } catch (fault) {
-    return showError(faultText(fault));
+    showError(faultText(fault));
   }
-  let fresh;
-  try {
-    fresh = await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": id, "x-name": encodeURIComponent(item.name) } });
-    if (fresh.scaling) fresh = await invoke("media_settings", { id, settings: { scaling: item.scaling ?? "fit", rotation: item.rotation ?? "none", flip: !!item.flip } });
-    showError(null);
-    toast(`Replaced ${item.name}`);
-  } catch (fault) {
-    showError(fresh ? faultText(fault) : `${faultText(fault)}. ${item.name} is missing now; Relink… brings it back.`);
-  }
+  app.leaving.delete(id);
+}
+
+async function shownAgain(id) {
   mediaThumbs.delete(id);
   app.drawn.pick = "";
   await loadLibrary();
@@ -1063,13 +1143,18 @@ function pickRelink(cue) {
 }
 
 // The ids of a shelf's items the engine's live state says the audience screens show now: the
-// cue's song or media item, the slide's theme, its page or video, and the picture behind its words.
+// cue's song or media item (the logo is one), the slide's theme, its page or video, the picture
+// behind its words, the pictures in its layout's boxes, and every prop that's up.
 function onScreen(shelf) {
   const live = app.live;
   const slide = live?.type === "cue" ? live.slide : null;
   if (shelf === "themes") return [live?.type === "text" ? live.theme : slide?.theme];
   if (shelf === "songs") return [live?.cue?.kind === "song" ? live.cue.song : null];
-  if (shelf === "media") return [live?.cue?.kind === "media" ? live.cue.media : null, slide?.media, slide?.background];
+  if (shelf === "media") {
+    const layout = slide?.kind === "layout" ? slide.layout : live?.layout;
+    const boxes = [...(slide?.items ?? []), ...(lay.stored?.list?.find((l) => l.id === layout)?.items ?? [])];
+    return [live?.cue?.kind === "media" ? live.cue.media : null, slide?.media, slide?.background, ...boxes.map((box) => box.content?.media), ...app.upProps.map((prop) => prop.media)];
+  }
   return [];
 }
 
@@ -6749,8 +6834,11 @@ function renderMediaSet() {
     button.setAttribute("aria-pressed", String(button.dataset.scale === scaling));
     button.disabled = !up;
   });
-  $$("#mediaSet [data-turn]").forEach((button) => { button.disabled = !up; });
+  const turning = up && !turnQueue.length;
+  $$("#mediaSet [data-turn]").forEach((button) => { button.disabled = !turning; });
   $("#mediaSet [data-turn=flip]").setAttribute("aria-pressed", String(!!item.flip));
+  $("#mediaSet [data-turn=reset]").disabled = !turning || asItCame(item);
+  put($("#turnNow"), turnText(item));
   $$("#mediaSet [data-trim]").forEach((node) => { node.hidden = item.kind !== "video"; });
   const start = $("#trimStart"), end = $("#trimEnd");
   if (document.activeElement !== start) start.value = trimText(item.start_ms);
@@ -6761,20 +6849,22 @@ function renderMediaSet() {
 
 async function sendMediaSet(change, id = app.pick.cue?.media) {
   const item = named("media", id);
-  if (!item || app.setting) return;
+  if (!item || app.setting) return false;
   const picked = id === app.pick.cue?.media;
   const settings = { scaling: item.scaling ?? "fit", rotation: item.rotation ?? "none", flip: !!item.flip, start_ms: item.start_ms ?? null, end_ms: item.end_ms ?? null, loops: !!item.loops, soft: !!item.soft_loop, ...change };
   if (Number.isNaN(settings.start_ms) || Number.isNaN(settings.end_ms)) {
     $("#setErr").textContent = "Type a time such as 0:05 or 1:30.5";
     $("#setErr").hidden = false;
-    return;
+    return false;
   }
   for (const key of ["start_ms", "end_ms"]) if (settings[key] == null) delete settings[key];
   app.setting = true;
   renderMediaSet();
+  let took = false;
   try {
     storeMedia(await invoke("media_settings", { id, settings }));
     $("#setErr").hidden = true;
+    took = true;
   } catch (fault) {
     if (!picked) toast(faultText(fault));
     $("#setErr").textContent = faultText(fault);
@@ -6793,6 +6883,7 @@ async function sendMediaSet(change, id = app.pick.cue?.media) {
   renderBin();
   renderMediaSet();
   renderPlayer();
+  return took;
 }
 
 function seekTo(ms) {
@@ -9911,7 +10002,7 @@ const KEYS = [
   { group: "Playlist", keys: ["Alt+ArrowDown"], label: "Move the open playlist item down", run: () => stepItem(1), when: () => app.mode === "run" && !!app.pick.from },
   { group: "Playlist", keys: ["Shift+Enter"], label: "Add the picked song to the playlist beside the library, after its live item, to run next", run: () => addPicked(true), when: canAddPicked },
   { group: "Playlist", keys: ["Enter"], label: "Add the picked song to the playlist beside the library, after its open item", run: () => addPicked(false), when: canAddPicked },
-  { group: "Playlist", keys: ["Mod+z"], label: "Undo the last playlist add or move, or group transition", run: undoMove, when: () => app.mode === "run" && !!app.plUndo },
+  { group: "Playlist", keys: ["Mod+z"], label: "Undo the last playlist add or move, group transition, or turn of what's on screen", run: undoMove, when: () => app.mode === "run" && !!app.plUndo },
   // ProPresenter's up and down arrows move through the playlist.
   { group: "Library", keys: ["ArrowDown"], label: "Pick the next item in the list", run: () => stepRow(1), when: () => app.mode === "run" },
   { group: "Library", keys: ["ArrowUp"], label: "Pick the item before", run: () => stepRow(-1), when: () => app.mode === "run" },
