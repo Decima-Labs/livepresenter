@@ -535,20 +535,32 @@ function markRow(button) {
 
 function markShelf() {
   for (const button of document.querySelectorAll("#shelf .item, #binTiles .item, #plDockRows .item")) if (button.marks) markRow(button);
+  const { off, title } = rowAdd();
+  for (const add of document.querySelectorAll("#shelf .rowadd")) {
+    if (add.disabled !== off) add.disabled = off;
+    if (add.title !== title) add.title = title;
+  }
 }
 
-// A song row dragged onto the docked playlist goes in where it's dropped, and its + Add, shown on hover while a
-// playlist is docked, adds it after the open item there.
+// What a song row's + Add would do: add after the docked playlist's open item, or why it can't.
+function rowAdd() {
+  const playlist = dockPlaylist();
+  const away = dockedAway();
+  if (!playlist) return { off: true, title: away ? `${away.name} is put away at this window size` : "Open a playlist item first" };
+  const held = heldAt(playlist);
+  return { off: false, title: held < 0 ? `Add at the end of ${playlist.name} (↩)` : `Add after ${cueLabel(playlist.items[held])} in ${playlist.name} (↩)` };
+}
+
+// A song row dragged onto the docked playlist goes in where it's dropped, and the + Add beside it, shown on hover,
+// adds it after the open item there.
 function dragsToDock(button, cue) {
-  const add = el("span", { className: "rowadd", role: "button", title: "Add it to the playlist beside the library (Return)" }, "+ Add");
-  add.addEventListener("click", (event) => {
-    event.stopPropagation();
+  const add = el("button", { className: "rowadd", type: "button", tabIndex: -1 }, "+ Add");
+  add.addEventListener("click", () => {
     const playlist = dockPlaylist();
     if (!playlist || locked() || app.link !== "up") return;
     app.plFor = cue;
     addToPlaylist(playlist, false);
   });
-  button.append(add);
   button.draggable = true;
   button.addEventListener("dragstart", (event) => {
     if (locked() || app.link !== "up") return event.preventDefault();
@@ -557,11 +569,22 @@ function dragsToDock(button, cue) {
     if (event.dataTransfer) event.dataTransfer.effectAllowed = "copy";
   });
   button.addEventListener("dragend", endPlaylistDrag);
-  return button;
+  return el("div", { className: "rowwrap" }, button, add);
 }
 
+const DOCK_FITS = matchMedia("(min-width: 1181px)");
+const DOCK_FITS_LIVE = matchMedia("(min-width: 1290px)");
+
+// The docked playlist while it shows: off the Playlists shelf, in a window wide enough to give it a column, and wider
+// still while anything is live, since even its rail would cost the slides a column of cards below that.
 function dockPlaylist() {
-  return app.shelf !== "playlists" && app.dock ? named("playlists", app.dock) : null;
+  const fits = (describeLive(app.live) == null ? DOCK_FITS : DOCK_FITS_LIVE).matches;
+  return app.shelf !== "playlists" && app.dock && fits ? named("playlists", app.dock) : null;
+}
+
+// The docked playlist the window is too narrow to show.
+function dockedAway() {
+  return app.shelf !== "playlists" && app.dock && !dockPlaylist() ? named("playlists", app.dock) : null;
 }
 
 function dockOn(id) {
@@ -570,24 +593,44 @@ function dockOn(id) {
   else localStorage.removeItem("dock");
 }
 
-// The playlist being built stays in sight beside the songs, passages and media it's built from. While it runs, it
-// narrows to its item numbers and the live item's dot, giving the slides the room, until the operator widens it.
+// The playlist being built stays in sight beside the songs, passages and media it's built from. While anything is
+// live, it narrows to its item numbers and the live item's dot, giving the slides the room, until the operator widens it.
 function renderDock() {
   const playlist = dockPlaylist();
   $("#plDock").hidden = !playlist;
-  if (!playlist) return;
-  const runs = app.liveFrom?.playlist === playlist.id;
-  const rail = runs && app.dockWide !== playlist.id;
+  if (!playlist) return markShelf();
+  const live = describeLive(app.live) != null;
+  const rail = live && app.dockWide !== playlist.id;
   $("#plDock").classList.toggle("rail", rail);
-  $("#plDockRail").hidden = !runs;
+  $("#plDockRail").hidden = !live;
   $("#plDockRail").ariaLabel = $("#plDockRail").title = rail ? "Widen the playlist" : "Narrow the playlist to its item numbers";
   const drawn = JSON.stringify([playlist, app.link === "up"]);
-  if (app.drawn.dock === drawn) return markShelf();
-  app.drawn.dock = drawn;
-  $("#plDockTitle").textContent = playlist.name;
-  $("#plDockTitle").title = playlist.name;
-  $("#plDockRows").replaceChildren(...(playlist.items.length ? playlist.items.map((cue, at) => itemRow(playlist, cue, at))
-    : [el("div", { className: "empty-state", id: "plDockEmpty" }, "Drag songs, passages and media here, or press Return on a song.")]));
+  if (app.drawn.dock !== drawn) {
+    app.drawn.dock = drawn;
+    $("#plDockTitle").textContent = playlist.name;
+    $("#plDockTitle").title = playlist.name;
+    $("#plDockRows").replaceChildren(...(playlist.items.length ? playlist.items.map((cue, at) => itemRow(playlist, cue, at))
+      : [el("div", { className: "empty-state", id: "plDockEmpty" }, "Drag songs, passages and media here, or press Return on a song.")]));
+  }
+  markDock(playlist, rail);
+  markShelf();
+}
+
+// The line under the row Return would add a picked song after, the rail's rows named for a screen reader, and the
+// arrows that move the open item.
+function markDock(playlist, rail) {
+  const open = app.pick.from?.playlist === playlist.id ? app.pick.from.at : -1;
+  const up = app.link === "up" && !locked();
+  $("#plDockUp").disabled = !up || open <= 0;
+  $("#plDockDown").disabled = !up || open < 0 || open >= playlist.items.length - 1;
+  const rows = $$("#plDockRows .item[data-at]");
+  const picked = app.shelf === "songs" && app.pick.kind === "cue" && app.pick.cue?.kind === "song" && !app.pick.from;
+  const held = heldAt(playlist);
+  const lands = picked ? (held < 0 ? rows.at(-1) : rows.find((row) => Number(row.dataset.at) === held)) : null;
+  for (const row of rows) {
+    row.classList.toggle("lands-after", row === lands);
+    if (row.dataset.run) row.ariaLabel = rail ? `${row.dataset.run}. ${row.querySelector(".t").textContent}` : null;
+  }
 }
 
 // What a drag from the shelf beside the docked playlist carries, while it's over the docked playlist.
@@ -1548,7 +1591,7 @@ function playlistRows(playlist, find, folderFound) {
   head.addEventListener("dragend", endPlaylistDrag);
   head.addEventListener("click", () => {
     if (input) return;
-    dockOn(playlist.id);
+    if (app.plShut.has(playlist.id)) dockOn(playlist.id);
     shutPlaylist(playlist.id);
   });
   head.addEventListener("contextmenu", (event) => {
@@ -2068,6 +2111,7 @@ function buildPick() {
   $("#refField").hidden = $("#perField").hidden = !bible;
   $("#cueTitle").textContent = $("#cueTitle").title = bible ? (named("bibles", app.pick.bible)?.name ?? app.pick.bible) : cueLabel(cue);
   $("#cueTitle").draggable = bible && !!cue;
+  if (bible && cue) $("#cueTitle").title = "Drag into the playlist";
   const list = app.slides?.list;
   const header = cue?.kind === "header";
   $("#cueMeta").textContent = header ? "Header" : bible && cue ? `${cueLabel(cue)} · ${list ? `${list.length} slide${list.length === 1 ? "" : "s"}` : "loading"}` : list ? (pickedVideo() ? "Video" : pickedSound() ? "Audio" : `${list.length} slide${list.length === 1 ? "" : "s"}`) : "";
@@ -3198,7 +3242,7 @@ function renderPlaylistBackground(cue) {
   }));
 }
 
-async function addToPlaylist(playlist, replace, after = heldAt(playlist)) {
+async function addToPlaylist(playlist, replace, after = heldAt(playlist), unlive = false) {
   const held = heldAt(playlist);
   const old = held < 0 ? null : cueLabel(playlist.items[held]);
   const at = replace ? (held < 0 ? null : held) : after < 0 ? null : after + 1;
@@ -3226,27 +3270,31 @@ async function addToPlaylist(playlist, replace, after = heldAt(playlist)) {
     app.plUndo = null;
     if (cueKey(named("playlists", playlist.id)?.items[landed]) === cueKey(cue)) takeOut(playlist.id, landed);
   };
-  offerPlUndo(`Added ${cueLabel(cue)}${before ? ` after ${cueLabel(before)}` : ""} in ${stored.name}. ⌘Z removes it.`, back);
+  const went = before ? `after ${cueLabel(before)}` : "in first";
+  offerPlUndo(unlive ? `Nothing from ${stored.name} is live, so ${cueLabel(cue)} went ${went}. ⌘Z removes it.`
+    : `Added ${cueLabel(cue)}${before ? ` after ${cueLabel(before)}` : ""} in ${stored.name}. ⌘Z removes it.`, back);
 }
 
 // Return on a song picked from the Songs shelf adds the song to the docked playlist.
-function openPlaylist() {
-  return dockPlaylist();
-}
-
 function canAddPicked() {
   const focus = document.activeElement;
   return app.mode === "run" && app.shelf === "songs" && app.link === "up" && !locked() && app.pick.kind === "cue"
-    && app.pick.cue?.kind === "song" && !app.pick.from && !!openPlaylist() && (focus === document.body || !!focus?.closest("#shelf .item"));
+    && app.pick.cue?.kind === "song" && !app.pick.from && (focus === document.body || !!focus?.closest("#shelf .item"));
 }
 
-// Return adds the picked song after the open playlist item; Shift+Return adds it after the item
-// that's live from that playlist, so it runs next.
+// Return adds the picked song after the docked playlist's open item; Shift+Return adds it after the item
+// that's live from that playlist, so it runs next. With no playlist docked, it says why nothing was added.
 function addPicked(next) {
-  const playlist = openPlaylist();
+  const playlist = dockPlaylist();
+  if (!playlist) {
+    const away = dockedAway();
+    toast(away ? `${away.name} is put away at this window size, so Return added nothing. Widen the window to add to it.`
+      : "Return adds to the playlist beside the library. Open a playlist item to bring it back.");
+    return;
+  }
   const live = app.liveFrom?.playlist === playlist.id && playlist.items[app.liveFrom.at] ? app.liveFrom.at : -1;
   app.plFor = app.pick.cue;
-  addToPlaylist(playlist, false, next && live >= 0 ? live : heldAt(playlist));
+  addToPlaylist(playlist, false, next && live >= 0 ? live : heldAt(playlist), next && live < 0);
 }
 
 // Undo of an add takes the item out again, leaving the open and live places where they were.
@@ -7160,7 +7208,9 @@ function took(state) {
   if (app.live?.type === "cue" && state?.live?.type === "nothing") app.resume = app.live;
   else if (state?.live?.type !== "nothing") app.resume = null;
   if (state?.live && state.live.type !== "nothing" && wentUp(state.live) !== wentUp(app.live)) dropPlUndo();
+  const wasLive = describeLive(app.live) != null;
   app.live = state?.live ?? null;
+  if ((describeLive(app.live) != null) !== wasLive) renderDock();
   app.message = state?.message ?? null;
   app.prop = state?.prop ?? null;
   app.upProps = state?.props ?? [];
@@ -9721,8 +9771,8 @@ const KEYS = [
   { group: "Song groups", caps: ["1–9"], label: "That verse", match: (event) => /^[1-9]$/.test(event.key) && groupSlide(event.key) >= 0, run: showGroup },
   { group: "Playlist", keys: ["Alt+ArrowUp"], label: "Move the open playlist item up", run: () => stepItem(-1), when: () => app.mode === "run" && !!app.pick.from },
   { group: "Playlist", keys: ["Alt+ArrowDown"], label: "Move the open playlist item down", run: () => stepItem(1), when: () => app.mode === "run" && !!app.pick.from },
-  { group: "Playlist", keys: ["Shift+Enter"], label: "Add the picked song after the live playlist item, to run next", run: () => addPicked(true), when: canAddPicked },
-  { group: "Playlist", keys: ["Enter"], label: "Add the picked song after the open playlist item", run: () => addPicked(false), when: canAddPicked },
+  { group: "Playlist", keys: ["Shift+Enter"], label: "Add the picked song to the playlist beside the library, after its live item, to run next", run: () => addPicked(true), when: canAddPicked },
+  { group: "Playlist", keys: ["Enter"], label: "Add the picked song to the playlist beside the library, after its open item", run: () => addPicked(false), when: canAddPicked },
   { group: "Playlist", keys: ["Mod+z"], label: "Undo the last playlist add or move, or group transition", run: undoMove, when: () => app.mode === "run" && !!app.plUndo },
   // ProPresenter's up and down arrows move through the playlist.
   { group: "Library", keys: ["ArrowDown"], label: "Pick the next item in the list", run: () => stepRow(1), when: () => app.mode === "run" },
@@ -10092,6 +10142,9 @@ $("#plDockClose").addEventListener("click", () => {
   dockOn(null);
   renderDock();
 });
+$("#plDockUp").addEventListener("click", () => stepItem(-1));
+$("#plDockDown").addEventListener("click", () => stepItem(1));
+for (const fits of [DOCK_FITS, DOCK_FITS_LIVE]) fits.addEventListener("change", renderDock);
 $("#plUp").addEventListener("click", () => stepItem(-1));
 $("#plDown").addEventListener("click", () => stepItem(1));
 $("#plHeadAdd").addEventListener("click", addHeader);

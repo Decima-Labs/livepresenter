@@ -128,9 +128,11 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
   #run:has(> .pldock:not([hidden])) > .mediabin { grid-area: 2 / 3 / 3 / 4; }
   #run:has(> .pldock:not([hidden])) > .livecol { grid-area: 1 / 4 / 3 / 5; }
 }
-@media (max-width: 1180px) { #run > .pldock { display: none; } }
-.dockhead { display: flex; align-items: center; gap: var(--s-3); padding: var(--edge) var(--s-4) var(--gap) var(--s-6); }
-.dockhead h2 { flex: 1; min-width: 0; margin: 0; font-size: var(--t-md); font-weight: var(--w-semi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dockhead { display: flex; align-items: center; gap: var(--s-2); padding: var(--edge) var(--s-4) var(--gap) var(--s-6); }
+.docktitle { flex: 1; min-width: 0; display: flex; flex-direction: column; }
+.docktitle span { font-size: var(--t-xs); color: var(--text-3); }
+.dockhead h2 { min-width: 0; margin: 0; font-size: var(--t-md); font-weight: var(--w-semi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.dockhead .iconbtn:disabled { opacity: .4; pointer-events: none; }
 .pldock .shelf { padding: 0 var(--s-3) var(--s-6); }
 .pldock .empty-state { padding: var(--s-12) var(--s-4); font-size: var(--t-sm); }
 @media (min-width: 1181px) { #run:has(> .pldock.rail:not([hidden])) { grid-template-columns: clamp(264px, 20vw, 300px) 44px minmax(0,1fr) clamp(320px, 28vw, 460px); } }
@@ -140,8 +142,12 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .pldock.rail .shelf { padding: 0 0 var(--s-6); }
 .pldock.rail .item[data-run] { min-height: 32px; padding: 0; }
 .pldock.rail .item.is-live::after { content: ""; position: absolute; right: var(--s-1); top: 50%; translate: 0 -50%; width: 6px; height: 6px; border-radius: 50%; background: var(--live); }
+.rowwrap { position: relative; }
+#shelf .rowwrap > .item { padding-right: var(--s-32); }
 .rowadd { display: none; position: absolute; right: var(--s-3); top: 50%; translate: 0 -50%; padding: var(--s-1) var(--s-3); border-radius: var(--r-sm); font-size: var(--t-xs); font-weight: var(--w-semi); color: var(--accent); background: var(--panel); }
-#run:has(> .pldock:not([hidden])) #shelf .item:is(:hover, :focus-visible) .rowadd { display: inline-block; }
+#shelf .rowwrap:is(:hover, :focus-within) .rowadd { display: inline-block; }
+.rowadd:disabled { color: var(--text-3); }
+#cueTitle[draggable=true] { cursor: grab; }
 /* The media bin under the item, so a picture is dragged onto the playlist or a slide with both in sight. */
 .mediabin { grid-area: 2 / 2 / 3 / 3; position: relative; display: flex; flex-direction: column; min-height: 0; container-type: inline-size; border-top: 1px solid var(--line); border-right: 1px solid var(--line); background: var(--panel); }
 .binsize { position: absolute; left: 0; right: 0; top: -4px; height: 8px; cursor: row-resize; z-index: 2; }
@@ -157,7 +163,7 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .tile[data-kind=audio] .pic::before { content: "Sound"; }
 /* Where a drag from the bin or the Finder lands: a line between two playlist items, or a ring round what it goes onto. */
 .item.drop-before { box-shadow: inset 0 2px 0 var(--accent); }
-.item.drop-after { box-shadow: inset 0 -2px 0 var(--accent); }
+.item.drop-after, .item.lands-after { box-shadow: inset 0 -2px 0 var(--accent); }
 .drop-on, #shelf .item.drop-on, .mediabin.drop-on { box-shadow: inset 0 0 0 2px var(--accent); }
 #cueSlides .card.drop-on { outline: 2px solid var(--accent); outline-offset: 2px; }
 [hidden] { display: none !important; }

@@ -55,15 +55,17 @@ grep -m1 '"tag":"media-mark"' "$report" > "$evidence/media-mark.json"
 ask closed 'd.$("#plDockClose").click();await d.until(s=>!s.dock);d.$("#shelves [data-shelf=songs]").click();await d.until(s=>s.shelf.includes("Candle Hymn"));await d.hold(200)'
 [ "$(ui closed dock)" = False ] && ok "the close button puts the docked playlist away, and it stays away on another shelf" || fail "closing it: $(cat "$evidence/closed.json")"
 
-ask empty 'd.$("#shelves [data-shelf=playlists]").click();await d.until(s=>!s.dock);d.$$("#shelf .seg[data-playlist=youth]")[0].click();d.$("#shelves [data-shelf=songs]").click();await d.until(s=>s.dock&&s.empty.length>0)'
+ask empty 'd.$("#shelves [data-shelf=playlists]").click();await d.until(s=>!s.dock);const head=()=>d.$$("#shelf .seg[data-playlist=youth]")[0];head().click();d.report({tag:"shut-docks",docked:app.dock||""});head().click();d.$("#shelves [data-shelf=songs]").click();await d.until(s=>s.dock&&s.empty.length>0)'
 [ "$(ui empty head)" = "Youth Night" ] && [ "$(ui empty empty)" = "Drag songs, passages and media here, or press Return on a song." ] \
   && ok "an empty playlist opened from its heading docks, saying how to fill it" || fail "the empty docked playlist: $(cat "$evidence/empty.json")"
+grep -m1 '"tag":"shut-docks"' "$report" > "$evidence/shut-docks.json"
+[ "$(ui shut-docks docked)" != youth ] && ok "putting a playlist away from its heading leaves it undocked; only opening it docks it" || fail "collapsing a playlist docked it: $(cat "$evidence/shut-docks.json")"
 
 ask filled 'd.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Candle Hymn").click();await d.until(s=>s.title==="Candle Hymn");document.activeElement.blur();document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));await d.until(s=>s.rows.length===1)'
 [ "$(items youth)" = candle ] && [ "$(ui filled toast)" = "Added Candle Hymn in Youth Night. ⌘Z removes it." ] \
   && ok "Return on a picked song fills the empty docked playlist" || fail "Return into the empty playlist: engine $(items youth), app $(cat "$evidence/filled.json")"
 
-ask added 'const add=d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Gather Us In").querySelector(".rowadd");d.report({tag:"add-shown",shown:getComputedStyle(add).display});add.click();await d.until(s=>s.rows.length===2)'
+ask added 'const add=d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Gather Us In").closest(".rowwrap").querySelector(".rowadd");d.report({tag:"add-shown",shown:getComputedStyle(add).display});add.click();await d.until(s=>s.rows.length===2)'
 grep -m1 '"tag":"add-shown"' "$report" > "$evidence/add-shown.json"
 [ "$(items youth)" = "candle gather" ] && [ "$(ui add-shown shown)" = none ] \
   && ok "a song row's + Add, hidden until the row is hovered, adds the song to the docked playlist" || fail "+ Add: engine $(items youth), app $(cat "$evidence/added.json") $(cat "$evidence/add-shown.json")"
