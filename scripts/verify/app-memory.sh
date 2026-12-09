@@ -5,6 +5,7 @@
 # its memory when the run began, sampled each half second, so a service's pictures are let go as they go by. With the
 # live song open in the cue pane, as it is when the app reopens mid-service, Next moves the live mark on the slides
 # already drawn instead of drawing them again, which grew the web view by about 300 MB an hour.
+# Runs alone: it counts every web view that opens while it runs, so another loop's app would count as its own
 # Paths: ^crates/app/ui/
 loop=app-memory
 usage="usage: scripts/verify/app-memory.sh [--bin <dir>]: starts the engine on a scratch home with a made-up playlist of 12 songs and the operator app headless against it, steps through the playlist a slide every half second for 90 seconds, and checks the app's web view grows by no more than 150 MB"

@@ -5,6 +5,7 @@
 # turned the way it was taken: a HEIC photo under a .jpeg name is a picture, never a video. Against a release
 # engine, which LIVEPRESENTER_PERF_ENGINE names, all 50 are in within 3 s.
 # The figures are in perf.json in the evidence
+# Runs alone: it times itself against the wall clock, so a loop beside it would slow it past its budget
 # Paths: ^crates/app/
 # Paths: ^crates/engine/src/(photo|media|pdf|render)\.rs$
 # Paths: ^crates/decklink-sys/src/photo\.rs$

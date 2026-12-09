@@ -226,7 +226,7 @@ stop_pid "$stub_pid"
 "$cli" stream forget > "$evidence/forget.json" 2>> "$log" && holds "$evidence/forget.json" 'r["key_kept"] is False and r["url"] is None' \
   && ok "stream forget forgets the server" || fail "stream forget: $(cat "$evidence/forget.json")"
 security find-generic-password -s "LivePresenter stream" -a "stream key" "$keychain" > /dev/null 2>&1 && fail "the key is still in the keychain" || ok "and takes the key out of the keychain"
-[ -z "$(pgrep -f "flv -flvflags" 2> /dev/null)" ] && ok "no stream encoder is left running" || fail "a stream encoder is still running"
+[ -z "$(pgrep -P "$engine_pid" -f "flv -flvflags" 2> /dev/null)" ] && ok "no stream encoder is left running" || fail "a stream encoder is still running"
 
 if grep -rqF -- "$key" "$evidence" "$home"; then fail "the key reached the evidence, the engine's log or its home"; else ok "no log, evidence or file in the engine's home holds the key"; fi
 ok "no keychain dialog opened during the run"

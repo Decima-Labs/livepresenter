@@ -7,6 +7,7 @@
 # write and the next pass writes it, and a second engine on an empty home joins and takes them all within 10 s, even after a pass
 # that couldn't save what it took was refused and the engine restarted; and on a home holding the most songs a library can, 10,000, the engine
 # still opens within 5 s and the next song is refused with a fix
+# Runs alone: it times itself against the wall clock, so a loop beside it would slow it past its budget
 # Paths: ^crates/engine/src/(shelf|songs|tokens|home)\.rs$
 # Paths: ^crates/engine/src/songs/
 # Paths: ^crates/engine/src/sync(\.rs|/)
