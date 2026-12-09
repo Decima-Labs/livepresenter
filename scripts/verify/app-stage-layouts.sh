@@ -7,7 +7,6 @@
 # CLI shows as chosen in the list; and deleting it in the sheet takes it off the stage and out of the list. The
 # list also offers each preset (Current and next, Words and clock, Clock and timer, Speaker notes, Everything), and
 # picking one there, two clicks, stores it under its name and puts it on the stage screen, which draws its clock.
-# Owns: ^crates/app/ui/stagelayouts\.js$
 # Owns: ^crates/app/src/stage_layouts\.rs$
 # Paths: ^crates/engine/src/server/stage_layout_routes\.rs$
 # Paths: ^crates/engine/src/stage_layouts\.rs$

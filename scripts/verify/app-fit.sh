@@ -24,7 +24,6 @@
 # app-fit.known, and each one listed must still happen, so the list only shrinks. Each page's markup at each size is
 # kept in the evidence to render as a picture.
 # Paths: ^crates/app/
-# Owns: ^crates/app/ui/
 loop=app-fit
 usage="usage: scripts/verify/app-fit.sh [--bin <dir>]: starts the engine with the sample service and long-named songs and playlists and the operator app headless against it at 1024, 1280, 1440 and 1920 wide, opens every page and sheet, and fails on any wrapped, cut-off, spilled, off-window or overlapping control not listed in scripts/verify/app-fit.known, or any listed one that no longer happens. Exit 0 passed, 1 a step failed, 2 a problem with the loop itself."
 snap='return {tag,link:$("#link").dataset.state||"",width:innerWidth,height:innerHeight,groups:$$("#shelf .seg").map(e=>e.textContent),...(window.__fitOut||{})}'

@@ -5,7 +5,8 @@
 
 Beside `# Proves:`, a loop names the paths it drives: `# Paths:` then regexes. A file that only some of the loops
 matching it need is claimed with `# Owns:` instead, by each loop that needs it. A changed path runs every loop that
-owns it, or, when none does, every loop whose `# Paths:` match it. A loop also runs when its own script changes, and
+owns it, or, when none does, every loop whose `# Paths:` match it. A file in crates/app/ui/, which index.html loads
+into the one page, runs every loop that opens the app, and no loop can own one. A loop also runs when its own script changes, and
 when a helper in scripts/verify/ that it reads changes. It runs too when it holds word for word on-screen text a
 change takes out, or the text on a line beside one the change adds or takes out, so a loop that reads a message or a
 list runs when that changes, and when it reads an element by an id a changed line names, so a loop that reads a value
@@ -27,6 +28,10 @@ VERIFY = "scripts/verify/"
 # Loops too slow for each change, which only `main-run.sh --nightly` runs; pre-pr never picks them.
 NIGHTLY = "scripts/verify/nightly/"
 HELPERS = {"app_drive.sh", "setup_step.sh"}
+# index.html loads every file here into the one page each loop that opens the app drives, so a change to any of them
+# runs every loop that reads DRIVER, whatever its headers say, and no loop can own one.
+PAGE = re.compile(r"^crates/app/ui/")
+DRIVER = VERIFY + "app_drive.sh"
 # The planter names helpers as data to plant, not as files it reads.
 PLANTER = "repo-rules.sh"
 # The selector and the runner decide what runs, so a change to either can't narrow its own check.
@@ -153,7 +158,10 @@ def loops_for(loops: Table, path: str, free: frozenset[str] = frozenset()) -> se
     raises LookupError when nothing names it at all."""
     if shared(path, free):
         return EVERY
-    found = {name for name, loop in loops.items() if any(p.search(path) for p in loop.owns)}
+    if PAGE.search(path):
+        found = {name for name, loop in loops.items() if DRIVER in loop.reads or any(p.search(path) for p in loop.paths)}
+    else:
+        found = {name for name, loop in loops.items() if any(p.search(path) for p in loop.owns)}
     if not found:
         found = {name for name, loop in loops.items() if any(p.search(path) for p in loop.paths)}
     found |= {name for name, loop in loops.items() if path in loop.reads or path == VERIFY + name}
@@ -305,6 +313,14 @@ def check(files: list[str], read: Callable[[str], str]) -> list[str]:
     problems += found
     if found:
         return problems
+    for name, loop in sorted(loops.items()):
+        for owned in loop.owns:
+            page = next((path for path in files if PAGE.search(path) and owned.search(path)), None)
+            if page:
+                problems.append(f"{VERIFY}{name}: `# Owns: {owned.pattern}` claims {page}, but index.html loads every "
+                                f"file in crates/app/ui/ into the page every loop that opens the app drives, so each "
+                                f"of them runs for it; drop the line, or name it in `# Paths:` if this loop drives the "
+                                f"page without opening the app")
     free = engine_free(files, read)
     for path in files:
         try:

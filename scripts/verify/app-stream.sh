@@ -7,7 +7,6 @@
 # beside the REC pill, and the Live header still fits Brightness and the transition button. End stream stops it, and the stub received H.264 and AAC
 # stereo that ffprobe reads. Forget takes the key out of the Keychain. No log or evidence holds the key, and no
 # keychain dialog opens during the run.
-# Owns: ^crates/app/ui/stream\.js$
 # Paths: ^crates/app/
 # Paths: ^crates/engine/src/stream\.rs$
 # Paths: ^crates/engine/src/rtmp\.rs$
