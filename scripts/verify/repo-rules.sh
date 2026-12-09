@@ -9,7 +9,8 @@
 # naming what it last saw. Then it proves `pre-pr.sh --plan` picks only the loops that own a layouts change, none for
 # docs, the loops that read a helper when it changes, the old header's loops beside a narrowed one, the loop that
 # expects a message word for word when the message changes, the loops that read a list when a row goes into it, the loops
-# that read an element by its id when a line naming it changes, and every loop for a path nothing names, a shared crate and a symlink. It proves an
+# that read an element by its id when a line naming it changes, and every loop for a path nothing names, a shared crate and a symlink, but only the loops that name a module of
+# the shared crate behind a feature the engine never turns on, and every loop again once the engine turns it on. It proves an
 # absolute core.hooksPath (as a worktree rewrite leaves it) is refused in setup.sh by the repo rules, that pre-pr refuses
 # until setup runs, that setup.sh puts the relative .githooks path back, and then the relative value is accepted. Last it starts
 # two `main-run.sh` runs at once and checks each builds into a target folder of its own, and that `merge.sh` refuses
@@ -367,8 +368,11 @@ picks "a shared crate" every 'echo "// planted" >> crates/api/src/lib.rs'
 loops_for() { (cd "$scratch" && for loop in scripts/verify/*.sh; do
   while IFS= read -r pattern; do
     if grep -qE -- "$pattern" <<<"$1"; then printf '%s\n' "${loop##*/}"; break; fi
-  done < <(sed -n 's/^# Paths: //p' "$loop")
+  done < <(sed -n 's/^# Paths: //p' "$loop" | tr ' ' '\n' | grep .)
 done); }
+bring_loops="$(loops_for crates/api/src/propresenter/bring.rs | LC_ALL=C sort | tr '\n' ' ')"
+picks "a shared crate's module the engine never compiles" "$bring_loops" 'echo "// planted" >> crates/api/src/propresenter/bring.rs'
+picks "that module once the engine turns its feature on" every 'sed -i "" "s/^livepresenter-api.workspace = true$/livepresenter-api = { workspace = true, features = [\"bring\"] }/" crates/engine/Cargo.toml && echo "// planted" >> crates/api/src/propresenter/bring.rs'
 render_loops="$(loops_for crates/engine/src/render.rs | LC_ALL=C sort | tr '\n' ' ')"
 picks "an engine change" "$render_loops" 'echo "// planted" >> crates/engine/src/render.rs'
 owns() { line="# Owns: $2" awk 'NR == 2 { print; print ENVIRON["line"]; next } 1' "scripts/verify/$1" > owns.new && cat owns.new > "scripts/verify/$1" && rm owns.new; }
@@ -381,6 +385,8 @@ picks "an engine file renamed onto the layouts files" "$( { loops_for crates/eng
 picks "a message a loop expects word for word" "app-fit.sh app-follow.sh app-library.sh app-planning-center-fill.sh " 'sed -i.bak "s/goes into Media or Audio; this takes/goes into Media or onto Audio; this takes/" crates/app/ui/app.js && rm -f crates/app/ui/app.js.bak'
 row='import pathlib; p = pathlib.Path("crates/app/ui/index.html"); lines = p.read_text().splitlines(keepends=True); at = next(i for i, l in enumerate(lines) if "<span class=\"k\">Pictures and video</span>" in l); lines.insert(at + 1, "        <div><span class=\"grow\"><span class=\"k\">Planted kind</span></span></div>\n"); p.write_text("".join(lines))'
 picks "a row added to a list a loop reads" "app-audio-import.sh app-fit.sh app-follow.sh app-import.sh " 'python3 -I -c "$row"'
+key='import pathlib; p = pathlib.Path("crates/app/ui/app.js"); lines = p.read_text().splitlines(keepends=True); at = next(i for i, l in enumerate(lines) if "// presentation clicker sends Page Down" in l); lines.insert(at, "  { group: \"Playlist\", keys: [\"Alt+p\"], label: \"Planted playlist key\", run: () => {} },\n"); p.write_text("".join(lines))'
+picks "a key added between comments" "app-fit.sh app-follow.sh app-keys.sh app-planning-center-fill.sh " 'python3 -I -c "$key"'
 picks "a value a loop reads by its id swapped for fixed text" "app-decklink.sh app-fit.sh app-follow.sh app-planning-center-fill.sh app-setup.sh bundle.sh decklink.sh ndi.sh phone-stage.sh " 'sed -i.bak "s/ndi.runtime.version ?? \"Installed\"/\"Installed\"/" crates/app/ui/app.js && rm -f crates/app/ui/app.js.bak'
 picks "a symlink among the layouts files" every 'rm crates/cli/src/layouts.rs && ln -s ../../engine/src/server.rs crates/cli/src/layouts.rs'
 picks "a name ending in a line break" every 'echo planted > "crates/cli/src/layouts.rs"$'"'"'\n'"'"

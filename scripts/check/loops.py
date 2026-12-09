@@ -9,8 +9,9 @@ owns it, or, when none does, every loop whose `# Paths:` match it. A loop also r
 when a helper in scripts/verify/ that it reads changes. It runs too when it holds word for word on-screen text a
 change takes out, or the text on a line beside one the change adds or takes out, so a loop that reads a message or a
 list runs when that changes, and when it reads an element by an id a changed line names, so a loop that reads a value
-the page fills in runs when the fill changes. SHARED paths run every loop and UNTESTED paths none. The selector itself, a path nothing
-matches, a symlink or submodule, and a name with a line break run every loop.
+the page fills in runs when the fill changes. SHARED paths run every loop and UNTESTED paths none, except a module
+of crates/api behind a feature the engine never turns on, which the engine can't compile in, so it runs the loops its
+headers name like the app and CLI code that calls it. The selector itself, a path nothing matches, a symlink or submodule, and a name with a line break run every loop.
 Each changed path takes the loops of the headers at the base and at the commit, so a header narrowed beside a change
 still runs what it named before. `pre-pr.sh --all` diffs from the empty tree, so it runs every loop too. Everything
 is read from the commits, never the working tree."""
@@ -18,6 +19,7 @@ is read from the commits, never the working tree."""
 import re
 import subprocess
 import sys
+import tomllib
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -39,10 +41,15 @@ GONE = "scripts/verify/map.tsv"
 HEADER = re.compile(r"^# (Paths|Owns):(.*)$")
 LINKS = {"120000", "160000"}
 EVERY = None
+API = "crates/api/"
+# A module declared behind one feature: `#[cfg(feature = "bring")]` over `pub mod bring;`. Any other cfg stays shared.
+GATED = re.compile(r'^#\[cfg\(feature = "([\w-]+)"\)\]\n(?:pub(?:\([\w:]+\))? )?mod (\w+);$', re.M)
 # On-screen text: quoted strings, template text up to a `${`, and the words between HTML tags, at least two words long.
 # Each is matched on its own, since in markup `"><span class="` reads as a quoted string around the words.
 TEXT = tuple(re.compile(p) for p in (r'"((?:[^"\\\n]|\\.){12,})"', r"'((?:[^'\\\n]|\\.){12,})'", r"`([^`$\n]{12,})",
                                      r">([^<>\n]{12,})<"))
+# How far a changed line of text looks for the nearest line of text beside it, past short labels, comments and blanks.
+BESIDE = 4
 # An element a line names by its id, as the UI reads and writes it.
 IDS = re.compile(r"""\$\(\s*["'`]#([\w-]+)|getElementById\(\s*["'`]([\w-]+)""")
 # A file only some loops drive would change what the other loops prove if it reached every route.
@@ -103,10 +110,48 @@ def table(files: list[str], read: Callable[[str], str]) -> tuple[Table, list[str
     return loops, problems
 
 
-def loops_for(loops: Table, path: str) -> set[str] | None:
+def engine_features(read: Callable[[str], str]) -> set[str]:
+    """The crates/api features the engine builds with, closed over the features each one turns on."""
+    api = tomllib.loads(read(API + "Cargo.toml"))
+    dep = tomllib.loads(read("crates/engine/Cargo.toml"))["dependencies"]["livepresenter-api"]
+    root = tomllib.loads(read("Cargo.toml"))["workspace"]["dependencies"]["livepresenter-api"]
+    on = {"default"} if all(d.get("default-features", True) for d in (dep, root) if isinstance(d, dict)) else set()
+    for d in (dep, root):
+        on |= set(d.get("features", [])) if isinstance(d, dict) else set()
+    grew = True
+    while grew:
+        more = {f for name in on for f in api.get("features", {}).get(name, []) if "/" not in f and ":" not in f}
+        grew = bool(more - on)
+        on |= more
+    return on
+
+
+def engine_free(files: list[str], read: Callable[[str], str]) -> frozenset[str]:
+    """The crates/api modules behind a feature the engine never turns on, as paths without `.rs`."""
+    try:
+        on = engine_features(read)
+    except (KeyError, TypeError, AttributeError, tomllib.TOMLDecodeError, subprocess.CalledProcessError, OSError):
+        return frozenset()
+    found = set()
+    for path in files:
+        if not (path.startswith(API + "src/") and path.endswith(".rs")):
+            continue
+        parent = API + "src" if path in (API + "src/lib.rs", API + "src/main.rs") else path[:-len(".rs")]
+        if parent.endswith("/mod"):
+            parent = parent[:-len("/mod")]
+        found |= {f"{parent}/{name}" for feature, name in GATED.findall(read(path)) if feature not in on}
+    return frozenset(found)
+
+
+def shared(path: str, free: frozenset[str]) -> bool:
+    return bool(SHARED.search(path)) and not any(path in (m + ".rs", m + "/mod.rs") or path.startswith(m + "/")
+                                                 for m in free)
+
+
+def loops_for(loops: Table, path: str, free: frozenset[str] = frozenset()) -> set[str] | None:
     """The loops a changed path runs, EVERY for shared code, or an empty set when nothing names it but it is untested;
     raises LookupError when nothing names it at all."""
-    if SHARED.search(path):
+    if shared(path, free):
         return EVERY
     found = {name for name, loop in loops.items() if any(p.search(path) for p in loop.owns)}
     if not found:
@@ -121,9 +166,11 @@ def git(*args: str) -> bytes:
     return subprocess.run(["git", *args], check=True, capture_output=True).stdout
 
 
-def at(sha: str) -> tuple[Table, list[str]]:
+def at(sha: str) -> tuple[Table, frozenset[str], list[str]]:
     files = [f for f in git("ls-tree", "-r", "-z", "--name-only", sha).decode().split("\0") if f]
-    return table(files, lambda f: git("show", f"{sha}:{f}").decode(errors="replace"))
+    read: Callable[[str], str] = lambda f: git("show", f"{sha}:{f}").decode(errors="replace")
+    loops, problems = table(files, read)
+    return loops, engine_free(files, read), problems
 
 
 def changes(base: str, sha: str) -> list[tuple[str, str, str]]:
@@ -141,22 +188,26 @@ def words(line: str) -> set[str]:
 
 
 def changed_text(base: str, sha: str, path: str) -> set[str]:
-    """The on-screen text a change takes out of a file, and the text on the lines beside each line of text it adds or
-    takes out, as an item added to a list changes what a loop that reads the whole list sees."""
+    """The on-screen text a change takes out of a file, and the nearest text above and below each line of text it adds
+    or takes out, as an item added to a list changes what a loop that reads the whole list sees. A short label or a
+    comment beside the change holds no text a loop can be found by, so the search goes on past it."""
     try:
         now = git("show", f"{sha}:{path}").decode(errors="replace")
     except subprocess.CalledProcessError:
         now = ""
-    lines = git("diff", "-U1", "--no-renames", base, sha, "--", path).decode(errors="replace").splitlines()
+    lines = git("diff", f"-U{BESIDE}", "--no-renames", base, sha, "--", path).decode(errors="replace").splitlines()
     found: set[str] = set()
     for at, line in enumerate(lines):
         if line.startswith(("---", "+++")) or not line.startswith(("-", "+")) or not words(line[1:]):
             continue
         if line.startswith("-"):
             found |= {text for text in words(line[1:]) if text not in now}
-        for beside in (lines[at - 1] if at else "", lines[at + 1] if at + 1 < len(lines) else ""):
-            if beside.startswith(" "):
-                found |= words(beside[1:])
+        for step in (-1, 1):
+            near = at + step
+            while 0 <= near < len(lines) and lines[near].startswith(" ") and not words(lines[near][1:]):
+                near += step
+            if 0 <= near < len(lines) and lines[near].startswith(" "):
+                found |= words(lines[near][1:])
     return found
 
 
@@ -189,16 +240,17 @@ def reading(sha: str, ids: set[str]) -> set[str]:
 
 
 def select(base: str, sha: str) -> list[str]:
-    loops, problems = at(sha)
+    loops, free, problems = at(sha)
     if problems:
         raise SystemExit("\n".join(f"loops: {p}" for p in problems))
     tables = [loops]
     try:
-        before, problems = at(base)
+        before, free_before, problems = at(base)
+        free &= free_before
         if not problems:
             tables.append(before)
     except subprocess.CalledProcessError:
-        pass
+        free = frozenset()
     picked: set[str] = set()
     for path, old_mode, new_mode in changes(base, sha):
         why = None
@@ -208,10 +260,10 @@ def select(base: str, sha: str) -> list[str]:
             why = "its name holds a line break, which a regex's $ can match around"
         elif LINKS & {old_mode, new_mode}:
             why = "it is a symlink or submodule, which can stand for any file"
-        elif SHARED.search(path):
+        elif shared(path, free):
             why = "it is shared code every loop builds on"
         else:
-            named = [found for found in (named_by(t, path) for t in tables) if found is not None]
+            named = [found for found in (named_by(t, path, free) for t in tables) if found is not None]
             if not named:
                 why = "no loop's header names it"
             for found in named:
@@ -234,9 +286,9 @@ def select(base: str, sha: str) -> list[str]:
     return sorted(picked & set(loops))
 
 
-def named_by(loops: Table, path: str) -> set[str] | None:
+def named_by(loops: Table, path: str, free: frozenset[str] = frozenset()) -> set[str] | None:
     try:
-        return loops_for(loops, path)
+        return loops_for(loops, path, free)
     except LookupError:
         return None
 
@@ -253,9 +305,10 @@ def check(files: list[str], read: Callable[[str], str]) -> list[str]:
     problems += found
     if found:
         return problems
+    free = engine_free(files, read)
     for path in files:
         try:
-            got = loops_for(loops, path)
+            got = loops_for(loops, path, free)
         except LookupError:
             problems.append(f"{path}: no loop's `# Paths:` header matches it, so pre-pr runs every loop for it; add "
                             "a regex for it to each loop that drives it, or to SHARED or UNTESTED in "
@@ -266,7 +319,7 @@ def check(files: list[str], read: Callable[[str], str]) -> list[str]:
         crate = re.match(r"crates/[^/]+/", path)
         if got is EVERY or not crate or not path.endswith(".rs"):
             continue
-        if got in [named_by(loops, crate.group(0) + root) for root in ("src/main.rs", "src/lib.rs")]:
+        if got in [named_by(loops, crate.group(0) + root, free) for root in ("src/main.rs", "src/lib.rs")]:
             continue
         for number, line in enumerate(read(path).splitlines(), 1):
             if WHOLE_ROUTER.search(line):
