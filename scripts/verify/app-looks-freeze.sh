@@ -1,0 +1,71 @@
+#!/bin/bash
+# Proves: With words up and the operator app run headless at 1280x800, the Live header shows no look or freeze chip
+# while the screens show Everything unfrozen. Picking Room only in the Screens drawer takes the stream's layers off in
+# the engine, puts a "Look: Room only" chip in the header and a toast reading "Stream now shows the room only. Z puts
+# back Everything.", and Z then puts Everything back. A look's toast stays 6 s, after which Z no longer changes the
+# look, and the chip's × returns to Everything. Freezing puts a "Frozen" chip in the header and a banner across the
+# Live monitor reading "Frozen. The room and stream hold this frame. Unfreeze (U)"; U, the chip's × and the banner's
+# button each unfreeze the engine, and the banner and chip go. With both chips up and walk-in music playing at 1024x600,
+# every clear button stays in sight.
+# Paths: ^crates/app/ui/
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
+loop=app-looks-freeze
+usage="usage: scripts/verify/app-looks-freeze.sh [--bin <dir>]: starts the engine with words up and the operator app headless at 1280x800, changes the look and freezes from the Screens drawer, and proves the header chips, the frozen banner, the look toast and Z, U and the × buttons"
+snap='const shown=(q)=>!$(q).hidden;const c=$(".livecol").getBoundingClientRect();const out=$$("#clears button").filter(b=>{const r=b.getBoundingClientRect();return !(r.height>0&&r.top>=c.top-1&&r.bottom<=c.bottom+1)}).map(b=>b.id);return {tag,out,link:$("#link").dataset.state||"",ready:!$("#freezeTog").disabled,look:shown("#lookChip")?$("#lookChip").textContent:"",frozen:shown("#frozenChip"),banner:shown("#frozenBanner")?$("#frozenBanner").textContent:"",toast:$("#toast").classList.contains("on")?$("#toastText").textContent:""}'
+source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
+
+press() { printf '%s.dispatchEvent(new KeyboardEvent("keydown",Object.assign({bubbles:true,cancelable:true},%s)));' "$1" "$2"; }
+# screens: whether the engine's stream draws every layer, some or none, and whether it is frozen. Status leaves the screens out
+# while they are as they start: Everything, unfrozen.
+screens() {
+  "$cli" live status 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; s=json.load(sys.stdin).get("screens") or {}; v=list((s.get("look") or {}).get("stream", {"slide": True}).values()); print("stream" if all(v) else "some" if any(v) else "dark", "frozen" if s.get("frozen") else "live")' 2>> "$log"
+}
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
+setup mkdir -p "$scratch/files"
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=600" -ac 2 -c:a aac "$scratch/files/walk-in.m4a"
+start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin" "LIVEPRESENTER_AUDIO_SINK=$scratch/sink.f32"
+setup_to /dev/null "$cli" media import "$scratch/files/walk-in.m4a" --id walk-in --name "Walk-in"
+setup_to /dev/null "$cli" live show "Amazing grace"
+start_app main "LIVEPRESENTER_APP_SIZE=1280x800" && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
+
+ask base 'await d.until(s=>s.link==="up"&&s.ready)'
+[ "$(ui base look)" = "" ] && [ "$(ui base frozen)" = False ] && [ "$(ui base banner)" = "" ] \
+  && ok "with Everything up and nothing frozen the header has no look or freeze chip" || fail "the header at rest: $(cat "$evidence/base.json")"
+
+ask room 'd.$("#lookRow [data-look=room]").click();await d.until(s=>s.toast!==""&&s.look!=="")'
+[ "$(ui room toast)" = "Stream now shows the room only. Z puts back Everything." ] && [[ "$(ui room look)" == "Look: Room only"* ]] && [ "$(screens)" = "dark live" ] \
+  && ok "Room only takes the stream's layers off, says so in a toast and puts a Look: Room only chip in the header" \
+  || fail "after Room only: engine $(screens), app $(cat "$evidence/room.json")"
+
+ask room-z "$(press document '{key:"z"}')await d.until(s=>s.look===\"\")"
+[ "$(screens)" = "stream live" ] && ok "Z puts Everything back on the stream and the chip goes" || fail "after Z: engine $(screens), app $(cat "$evidence/room-z.json")"
+
+ask words 'await d.until(s=>s.toast==="");d.$("#lookRow [data-look=words]").click();await d.until(s=>s.toast!=="");await d.hold(5000)'
+[ "$(ui words toast)" = "The room and stream now show words only. Z puts back Everything." ] \
+  && ok "a look's toast is still up 5 s on" || fail "the Words only toast 5 s on: $(cat "$evidence/words.json")"
+ask words-gone "await d.until(s=>s.toast===\"\");$(press document '{key:"z"}')await d.hold(800)"
+[[ "$(ui words-gone look)" == "Look: Words only"* ]] && [ "$(screens)" = "some live" ] && ok "once the toast has gone Z leaves the look as it is" || fail "Z after the toast: $(cat "$evidence/words-gone.json")"
+ask words-x 'd.$("#lookChipX").click();await d.until(s=>s.look==="")'
+[ "$(screens)" = "stream live" ] && [ "$(ui words-x look)" = "" ] && ok "the look chip's × returns the screens to Everything" || fail "after the look chip's ×: engine $(screens), app $(cat "$evidence/words-x.json")"
+
+for way in key chip banner; do
+  ask "freeze-$way" 'd.$("#freezeTog").click();await d.until(s=>s.frozen&&s.banner!=="")'
+  [ "$(ui "freeze-$way" banner)" = "Frozen. The room and stream hold this frame.Unfreeze (U)" ] && [ "$(screens)" = "stream frozen" ] \
+    || { fail "after Freeze: engine $(screens), app $(cat "$evidence/freeze-$way.json")"; exit 1; }
+  case $way in
+    key) undo="$(press document '{key:"u"}')" ;;
+    chip) undo='d.$("#frozenChipX").click();' ;;
+    banner) undo='d.$("#unfreezeBtn").click();' ;;
+  esac
+  ask "unfreeze-$way" "${undo}await d.until(s=>!s.frozen&&s.banner===\"\")"
+  [ "$(screens)" = "stream live" ] || { fail "after unfreezing by $way: engine $(screens), app $(cat "$evidence/unfreeze-$way.json")"; exit 1; }
+done
+ok "Freeze shows a Frozen chip and a banner across the Live monitor, and U, the chip's × and the banner's button each unfreeze"
+
+setup_to /dev/null "$cli" audio play walk-in
+setup_to /dev/null "$cli" live look --stream none
+setup_to /dev/null "$cli" live freeze
+start_app small "LIVEPRESENTER_APP_SIZE=1024x600" || { fail "the app never ran at 1024x600: $(tail -3 "$evidence/app.log")"; exit 1; }
+ask small 'await d.until(s=>s.link==="up"&&s.frozen&&s.look!=="");await d.hold(500)'
+[ "$(ui small out)" = "[]" ] && ok "at 1024x600 with both chips up every clear button stays in sight" || fail "the clears at 1024x600 with both chips: $(cat "$evidence/small.json")"
+finish

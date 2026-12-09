@@ -175,10 +175,12 @@
         <span class="onair off" id="onair">UNKNOWN</span>
         <span class="recpill" id="recPill" role="status" hidden><span class="recdot" aria-hidden="true"></span><span id="recPillTime"></span></span>
         <span class="recpill" id="strPill" role="status" hidden><span class="recdot" aria-hidden="true"></span><span id="strPillTime"></span></span>
+        <span class="onchip statechip" id="lookChip" hidden><span class="k" id="lookChipText"></span><button class="x" type="button" id="lookChipX" title="Back to Everything" aria-label="Back to Everything">×</button></span>
+        <span class="onchip statechip" id="frozenChip" hidden><span class="k">Frozen</span><button class="x" type="button" id="frozenChipX" title="Unfreeze (U)" aria-label="Unfreeze">×</button></span>
       </div>
       <div class="banner follow" id="followBanner" role="status" hidden><span class="dot" id="followDot"></span><span class="grow"><span id="followText"></span><span class="small" id="followMore"></span></span><button class="btn sm" type="button" id="followAct"></button></div>
       <div class="liverow">
-        <div class="program clear" id="program"></div>
+        <div class="progwrap"><div class="program clear" id="program"></div><div class="frozenbanner" id="frozenBanner" role="status" hidden><span class="grow">Frozen. The room and stream hold this frame.</span><button class="btn sm" type="button" id="unfreezeBtn">Unfreeze (U)</button></div></div>
         <div class="minis">
           <button class="mini" type="button" data-goto-screens title="What the stream screen shows: the words overlay. Opens Setup › Screens"><div id="miniWords"></div><span class="lbl"><span class="dot"></span>Stream</span></button>
           <button class="mini" type="button" data-goto-screens title="What the stage screen shows. Opens Setup › Screens"><div id="miniStage"></div><span class="lbl"><span class="dot"></span>Stage</span></button>

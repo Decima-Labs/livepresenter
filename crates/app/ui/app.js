@@ -1956,16 +1956,17 @@ async function moveItem(playlist, from, to, undoable = true) {
 // A playlist add, replace or move, a group's transition or a turn of what's on screen can be taken back only while
 // its toast shows, and only until something goes live. `back` says whether it put things back, and a toast
 // then names what it reversed. Only this and dropPlUndo set app.plUndo (scripts/check/repo_rules.py), so
-// every undo ends with its toast.
-function offerPlUndo(text, back, undone) {
+// every undo ends with its toast. `z` lets Z take it back too, as for a look; `ms` is how long its toast stays.
+function offerPlUndo(text, back, undone, { z = false, ms } = {}) {
   const run = async () => {
     app.plUndo = null;
     if (await back()) toast(undone);
   };
+  run.z = z;
   app.plUndo = run;
   toast(text, run, () => {
     if (app.plUndo === run) app.plUndo = null;
-  });
+  }, "Undo", ms);
 }
 
 function dropPlUndo() {
@@ -3050,6 +3051,8 @@ function renderScreenControls() {
   $("#clearWords").disabled = !ready;
   $("#freezeTog").setAttribute("aria-pressed", String(app.screens.frozen));
   $("#freezeTog").disabled = !ready;
+  for (const id of ["#frozenChip", "#frozenBanner"]) $(id).hidden = !app.screens.frozen;
+  $("#frozenChipX").disabled = $("#unfreezeBtn").disabled = !ready;
   $("#allTog").setAttribute("aria-pressed", String(app.screens.look.stage === "audience"));
   $("#allTog").disabled = !ready;
   renderPropShelf(ready);
@@ -8051,6 +8054,10 @@ function clearedText(layers) {
   return `Cleared ${list(gone)}${stay.length ? `. ${list(stay)[0].toUpperCase()}${list(stay).slice(1)} ${stay.length > 1 || running > 1 ? "stay" : "stays"} on the stage screen` : ""}`;
 }
 
+function unfreeze() {
+  if (app.screens?.frozen && !$("#unfreezeBtn").disabled) send({ area: "live", type: "unfreeze" });
+}
+
 async function undoClear() {
   const was = app.cleared;
   if (!was || app.sending) return;
@@ -8067,8 +8074,9 @@ async function undoClear() {
 
 let toastTimer;
 // `undo` is true for a clear, which Z also takes back, or the function that takes back a delete;
-// `done` runs once the toast goes, or another replaces it, without Undo.
-function toast(text, undo, done, act = "Undo") {
+// `done` runs once the toast goes, or another replaces it, without Undo; `act` names its button and `ms` is how
+// long it stays.
+function toast(text, undo, done, act = "Undo", ms) {
   settleToast();
   app.toastUndo = typeof undo === "function" ? undo : null;
   app.toastDone = done ?? null;
@@ -8077,7 +8085,7 @@ function toast(text, undo, done, act = "Undo") {
   $("#toastAct").textContent = act;
   $("#toastUndo kbd").hidden = !!app.toastUndo;
   $("#toast").classList.add("on");
-  armToast(undo ? 8000 : 2600);
+  armToast(ms ?? (undo ? 8000 : 2600));
 }
 
 // The toast's clock stops while the pointer or the focus is on it, so its Undo can't go while
@@ -10408,7 +10416,9 @@ const KEYS = [
   { group: "Clear", keys: ["F7"], label: "Clear announcements", run: clearAnnouncements, anywhere: true, live: ["F7"] },
   { group: "Clear", keys: ["F8"], label: "Clear lower third", run: clearLower, anywhere: true, live: ["F8"] },
   { group: "Clear", keys: ["F12"], label: "Logo", run: toggleLogo, anywhere: true, live: ["F12"] },
-  { group: "Clear", keys: ["z"], label: "Undo the last clear", run: undoClear },
+  { group: "Clear", keys: ["z"], label: "Undo the last clear, or look change", run: () => (app.plUndo?.z ? undoMove() : undoClear()) },
+  // Before the group letters, so U unfreezes while frozen and finds a group otherwise.
+  { group: "Clear", keys: ["u"], label: "Unfreeze the screens", run: unfreeze, when: () => !!app.screens?.frozen },
   // Space is Next even on a focused slide, so it never re-sends the slide just clicked. A
   // presentation clicker sends Page Down and Page Up.
   { group: "Slides", keys: ["ArrowRight", " ", "PageDown"], label: "Next slide, or the picked item's first when nothing is up; after the last, the next item or the background", run: () => step(1), live: ["PageDown"], button: "#nextBtn" },
@@ -10607,6 +10617,7 @@ $("#toast").addEventListener("pointerenter", () => holdToast("pointer"));
 $("#toast").addEventListener("pointerleave", () => releaseToast("pointer"));
 $("#toast").addEventListener("focusin", () => holdToast("focus"));
 $("#toast").addEventListener("focusout", () => releaseToast("focus"));
+for (const id of ["#frozenChipX", "#unfreezeBtn"]) $(id).addEventListener("click", unfreeze);
 $("#toastUndo").addEventListener("click", () => {
   const undo = app.toastUndo;
   if (!undo) return undoClear();
