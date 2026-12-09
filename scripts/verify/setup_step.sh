@@ -13,6 +13,11 @@
 # A frame read just after a change shows the change, not a dissolve part way there; transitions.sh
 # turns this off to watch one.
 export LIVEPRESENTER_CUT=1
+# An engine hears every MIDI device on the Mac, so one loop's made-up session (app-band-tracks', app-midi's)
+# would run ProPresenter's MIDI Map on every other loop's engine running beside it: a Trigger Slide shows the
+# live cue again, Clear All clears it. Every engine a loop starts hears only the device the loop names with
+# LIVEPRESENTER_MIDI_DEVICE, and none unless it names one.
+export LIVEPRESENTER_MIDI_DEVICE="no MIDI device in loops"
 
 # setup_failed <exit code> <what it printed> <command>
 setup_failed() {
@@ -75,13 +80,15 @@ wait_for() {
   [ -z "${log:-}" ] || printf '%s\n' "$_line" >> "$log" 2> /dev/null; return 1
 }
 hold() { sleep "$1"; }
-#   engine_up <pid> <home>    whether the engine <pid> has written itself into <home>/engine.json
+#   engine_up <pid> <home>    whether the engine <pid> has written itself into <home>/engine.json; never for an
+#       empty <pid>, which a read of engine.json gives in the moment a starting engine has removed the one a killed
+#       engine left and not yet written its own
 #   wait_engine <pid> <home>  waits up to 60 s for engine_up, and fails at once if the engine exits
 #   wait_gone <pid>           waits for <pid> to exit, and fails if it is still running
 #   stop_pid [-<signal>] <pid>...  signals each running <pid> (TERM unless given) and waits until it has
 #       exited. A bare `wait` returns at once for a process this shell didn't start itself, such as one
 #       started inside $( ), so the next step would race a process that is still running.
-engine_up() { [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$2/engine.json" 2> /dev/null)" = "$1" ]; }
+engine_up() { [ -n "$1" ] && [ "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["pid"])' "$2/engine.json" 2> /dev/null)" = "$1" ]; }
 wait_engine() {
   local started="$1" at="$2"
   wait_for --within 60 "engine $started to start" '! kill -0 "$started" 2> /dev/null || engine_up "$started" "$at"' 'ls "$at"'
@@ -103,16 +110,15 @@ stop_pid() {
   return 0
 }
 #   no_cameras <folder>   makes empty camera and sound input lists in <folder> and points every engine
-#       started from here at them, so a loop never lists or opens the Mac's own cameras or microphones, and
-#       hears no MIDI device but the made-up one a loop names with LIVEPRESENTER_MIDI_DEVICE, and points the speech
-#       model's fetch at a closed loopback port, so no loop fetches it from the internet. An engine started with its
-#       own LIVEPRESENTER_VIDEO_INPUTS, LIVEPRESENTER_SOUND_INPUTS, LIVEPRESENTER_MIDI_DEVICE or
-#       LIVEPRESENTER_SPEECH_MODEL_URL still uses that.
+#       started from here at them, so a loop never lists or opens the Mac's own cameras or microphones, and points
+#       the speech model's fetch at a closed loopback port, so no loop fetches it from the internet. An engine
+#       started with its own LIVEPRESENTER_VIDEO_INPUTS, LIVEPRESENTER_SOUND_INPUTS or LIVEPRESENTER_SPEECH_MODEL_URL
+#       still uses that.
 no_cameras() {
   setup mkdir -p "$1"
   setup_to "$1/ffmpeg.txt" printf '%s\n' '[AVFoundation indev @ 0x1] AVFoundation video devices:' '[AVFoundation indev @ 0x1] AVFoundation audio devices:'
   setup_to "$1/profiler.json" printf '%s\n' '{ "SPAudioDataType": [ { "_items": [] } ] }'
-  export LIVEPRESENTER_VIDEO_INPUTS="$1" LIVEPRESENTER_SOUND_INPUTS="$1" LIVEPRESENTER_MIDI_DEVICE="no MIDI device in loops" \
+  export LIVEPRESENTER_VIDEO_INPUTS="$1" LIVEPRESENTER_SOUND_INPUTS="$1" \
     LIVEPRESENTER_SPEECH_MODEL_URL="http://127.0.0.1:9/no-speech-model-in-loops"
 }
 # A Keychain dialog lands on the screen of whoever is at this Mac, and a loop must never put one there. A loop

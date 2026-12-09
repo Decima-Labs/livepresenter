@@ -422,6 +422,13 @@ impl Mixer {
                 self.next = self.after_current();
             }
             mix.fill(0.0);
+            if !(paused && was_paused) {
+                let heard = clock + Duration::from_millis(written * 1000 / u64::from(SOUND_RATE));
+                self.current.wait_chunk(heard);
+                if let Some(next) = self.next.as_mut() {
+                    next.wait_chunk(heard);
+                }
+            }
             // Paused, the mix is silence and no track moves on; the chunk either side of a pause
             // is ramped so the cut doesn't click.
             let ended = if paused && was_paused {
@@ -626,6 +633,23 @@ impl Voice {
                 self.ended = true;
                 bail!("the track's decoder ended before any sound")
             }
+        }
+    }
+
+    /// Waits until `heard`, when the chunk mixed now reaches the room, for a chunk the decoder hasn't
+    /// made yet. The mix runs ahead of the clock, so a decoder slow to start or held up on a busy Mac
+    /// would otherwise leave gaps of silence in sound that comes in time.
+    fn wait_chunk(&mut self, heard: Instant) {
+        if self.primed.is_some() || self.ended {
+            return;
+        }
+        let Some(wait) = heard.checked_duration_since(Instant::now()) else {
+            return;
+        };
+        match self.chunks.recv_timeout(wait) {
+            Ok(chunk) => self.primed = Some(chunk),
+            Err(mpsc::RecvTimeoutError::Timeout) => {}
+            Err(mpsc::RecvTimeoutError::Disconnected) => self.ended = true,
         }
     }
 
