@@ -535,6 +535,25 @@ def counts_agree(files: list[pathlib.Path], problems: list[str]) -> None:
                                 f"write `${{n}} {found.group(1)[:-1]}${{n === 1 ? \"\" : \"s\"}}`")
 
 
+PL_UNDO_SET = re.compile(r"\bapp\.plUndo\s*=(?!=)")
+PL_UNDO_OWNERS = {"offerPlUndo", "dropPlUndo"}
+TOP_FUNCTION = re.compile(r"^(?:async\s+)?function\s+(\w+)")
+
+
+def one_undo_owner(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        name = rel(path)
+        if not (name.startswith("crates/app/ui/") and path.suffix == ".js"):
+            continue
+        inside = None
+        for number, line in enumerate(path.read_text().splitlines(), 1):
+            if found := TOP_FUNCTION.match(line):
+                inside = found.group(1)
+            if PL_UNDO_SET.search(line) and inside not in PL_UNDO_OWNERS:
+                problems.append(f"{name}:{number}: only offerPlUndo and dropPlUndo set app.plUndo, so a ⌘Z ends with its toast and "
+                                "says what it put back; call offerPlUndo(text, back, undone) and let it clear app.plUndo")
+
+
 APP_ICON = "crates/app/icons/icon.png"
 
 
@@ -694,7 +713,7 @@ def main() -> int:
     for check in (unsafe_code, no_agent_files, one_way_to_merge, no_tests, no_workflows, clean_repo, executables, headless_loops, loops_hide_cameras, loops_name_their_build,
                   no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, loops_stop_on_setup, loops_wait_for_conditions, loops_stop_with_stop_pid, loops_remove_their_temp_files,
                   loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs,
-                  page_clipboard_only, counts_agree, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens,
+                  page_clipboard_only, counts_agree, one_undo_owner, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens,
                   relative_hooks_path):
         check(files, problems)
     for problem in problems:

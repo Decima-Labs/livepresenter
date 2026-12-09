@@ -503,7 +503,8 @@ body.filedrag .dropzone { border-color: var(--accent); color: var(--text); }
 .card .cap .lbl, .erow .lbl { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-xs); font-weight: var(--w-semi); padding: 0 var(--s-2); border-radius: var(--r-xs); background: var(--raised); color: var(--text); }
 .card[style*="--gc"] .cap .lbl { background: color-mix(in srgb, var(--group-ink) 18%, transparent); color: var(--group-ink); }
 .card .cap .mv { flex: none; font-size: var(--t-xs); color: var(--text-2); white-space: nowrap; }
-#cueArr .mv { color: var(--text-2); font-weight: var(--w-regular); }
+#cueArr .mv { flex: none; width: 9px; height: 9px; padding: 0; border: 0; border-radius: 50%; background: linear-gradient(90deg, var(--text-2) 50%, transparent 50%); box-shadow: inset 0 0 0 1px var(--text-2); }
+#cueArr .mv::before { content: none; }
 #edOwnMove { margin-top: var(--s-2); }
 #edOwnMove summary { cursor: default; }
 .erow .lbl { display: block; width: fit-content; max-width: 100%; margin: var(--s-1) 0; }
