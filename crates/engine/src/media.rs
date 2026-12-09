@@ -16,8 +16,8 @@ use livepresenter_api::SetLoop;
 use livepresenter_api::home::{MEDIA_DIR, MEDIA_FILE};
 use livepresenter_api::library::{
     Label, MEDIA_ITEMS_MAX, MEDIA_PAGES_MAX, MEDIA_PLAYS_MIN_MS, MEDIA_THUMBNAIL_HEIGHT,
-    MEDIA_THUMBNAIL_WIDTH, MediaId, MediaKind, MediaList, MediaSettings, MediaSummary, Scaling,
-    Slide, Volume,
+    MEDIA_THUMBNAIL_WIDTH, MediaId, MediaKind, MediaList, MediaSettings, MediaSummary, Rotation,
+    Scaling, Slide, Volume,
 };
 use livepresenter_api::screens::NoteText;
 use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH};
@@ -90,6 +90,10 @@ struct Item {
     shelf_folder: Option<Label>,
     #[serde(default, skip_serializing_if = "Scaling::is_fit")]
     scaling: Scaling,
+    #[serde(default, skip_serializing_if = "Rotation::is_none")]
+    rotation: Rotation,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    flip: bool,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     start_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -305,6 +309,8 @@ impl Media {
             return Err(SettingsError::Span(length));
         }
         item.scaling = settings.scaling;
+        item.rotation = settings.rotation;
+        item.flip = settings.flip;
         item.start_ms = settings.start_ms.filter(|&start| start > 0);
         item.end_ms = settings.end_ms.filter(|&end| end < length);
         if item.kind == MediaKind::Video {
@@ -452,7 +458,7 @@ impl Media {
     /// what the media file says, so a changed file can't make the engine allocate more. A video
     /// with a start shows that frame instead of its first.
     pub fn page(&self, id: &MediaId, page: u32) -> Result<Picture> {
-        let (width, height, start) = {
+        let facts = {
             let store = self.lock();
             let item = store
                 .items
@@ -461,8 +467,15 @@ impl Media {
             if page >= item.pages {
                 bail!("{id} has {} pages", item.pages);
             }
-            (item.width, item.height, item.start_ms)
+            (
+                item.width,
+                item.height,
+                item.start_ms,
+                item.rotation,
+                item.flip,
+            )
         };
+        let (width, height, start, rotation, flip) = facts;
         if let Some(start) = start {
             let rgba = self.tools()?.still(
                 &self.folder(id).join(SOURCE),
@@ -470,16 +483,18 @@ impl Media {
                 width,
                 height,
             )?;
-            return Ok(Picture {
+            let picture = Picture {
                 width,
                 height,
                 rgba,
-            });
+            };
+            return Ok(oriented(picture, rotation, flip));
         }
         let path = self.folder(id).join(page_file(page));
         let bytes = read_own_file(&path, PAGE_FILE_MAX_BYTES)?
             .with_context(|| format!("{} is missing", path.display()))?;
         decode_page(&bytes, width, height)
+            .map(|picture| oriented(picture, rotation, flip))
             .with_context(|| format!("{} isn't a page the engine wrote", path.display()))
     }
 
@@ -508,7 +523,8 @@ impl Media {
     }
 
     pub fn backdrop(&self, id: &MediaId) -> Result<Picture> {
-        match self.lock().items.get(id).map(|item| item.kind) {
+        let kind = self.lock().items.get(id).map(|item| item.kind);
+        match kind {
             Some(MediaKind::Video) => self.poster(id, CANVAS_WIDTH, CANVAS_HEIGHT),
             Some(MediaKind::Audio) => bail!("{id} is sound"),
             _ => self.page(id, 0),
@@ -524,19 +540,32 @@ impl Media {
             bail!("{id}'s original isn't the file LivePresenter kept");
         }
         let probe = probed(&tools, &source)?;
+        let (rotation, flip) = self.orientation(id);
         let at = probe
             .seconds
             .filter(|seconds| seconds.is_finite() && *seconds > 0.0)
             .map_or(POSTER_AT, |seconds| {
                 POSTER_AT.min(Duration::from_secs_f64(seconds / 2.0))
             });
-        let (width, height) = fit(probe.width, probe.height, wide, high);
+        let (width, height) = unturned(
+            rotation,
+            fit_turned(rotation, probe.width, probe.height, wide, high),
+        );
         let rgba = tools.still(&source, at, width, height)?;
-        Ok(Picture {
+        let picture = Picture {
             width,
             height,
             rgba,
-        })
+        };
+        Ok(oriented(picture, rotation, flip))
+    }
+
+    /// How an item is turned and whether it's mirrored; neither for one the library hasn't got.
+    fn orientation(&self, id: &MediaId) -> (Rotation, bool) {
+        self.lock()
+            .items
+            .get(id)
+            .map_or((Rotation::None, false), |item| (item.rotation, item.flip))
     }
 
     /// A sound item's original and how long it runs, refusing anything that isn't sound.
@@ -563,12 +592,16 @@ impl Media {
     /// Starts decoding a video item for the screens at no more than the canvas's size, `from` a
     /// point in it, refusing one whose original no longer reads as a video LivePresenter plays.
     pub fn playback(&self, id: &MediaId, from: Duration) -> Result<Stream, ImportError> {
-        let item = self
-            .lock()
-            .items
-            .get(id)
-            .map(|item| (item.kind, item.start_ms, item.end_ms));
-        let Some((MediaKind::Video, start, end)) = item else {
+        let item = self.lock().items.get(id).map(|item| {
+            (
+                item.kind,
+                item.start_ms,
+                item.end_ms,
+                item.rotation,
+                item.flip,
+            )
+        });
+        let Some((MediaKind::Video, start, end, rotation, flip)) = item else {
             return Err(ImportError::Unreadable(format!(
                 "{id} isn't a video in the media library"
             )));
@@ -590,13 +623,26 @@ impl Media {
                 "{id}'s original isn't a video LivePresenter plays; import it again"
             )));
         }
-        let (width, height) = fit(probe.width, probe.height, CANVAS_WIDTH, CANVAS_HEIGHT);
+        let (width, height) = fit_turned(
+            rotation,
+            probe.width,
+            probe.height,
+            CANVAS_WIDTH,
+            CANVAS_HEIGHT,
+        );
         let rate = probe
             .frame_rate
             .filter(|&(n, d)| u64::from(d) <= u64::from(n) && u64::from(n) <= 60 * u64::from(d))
             .unwrap_or((30, 1));
         let child = tools
-            .stream(&source, width, height, rate, from, until)
+            .stream(
+                &source,
+                (width, height),
+                (rotation, flip),
+                rate,
+                from,
+                until,
+            )
             .map_err(ImportError::Save)?;
         Ok(Stream {
             child,
@@ -699,6 +745,8 @@ impl Media {
                     titles: BTreeMap::new(),
                     shelf_folder: None,
                     scaling: Scaling::Fit,
+                    rotation: Rotation::None,
+                    flip: false,
                     start_ms: None,
                     end_ms: None,
                     name,
@@ -752,6 +800,8 @@ impl Media {
                 titles: BTreeMap::new(),
                 shelf_folder: None,
                 scaling: Scaling::Fit,
+                rotation: Rotation::None,
+                flip: false,
                 start_ms: None,
                 end_ms: None,
                 name,
@@ -805,6 +855,8 @@ impl Media {
                 titles: BTreeMap::new(),
                 shelf_folder: None,
                 scaling: Scaling::Fit,
+                rotation: Rotation::None,
+                flip: false,
                 start_ms: None,
                 end_ms: None,
                 name: name.clone(),
@@ -905,6 +957,8 @@ impl Media {
                 titles,
                 shelf_folder: None,
                 scaling: Scaling::Fit,
+                rotation: Rotation::None,
+                flip: false,
                 start_ms: None,
                 end_ms: None,
             },
@@ -994,6 +1048,8 @@ impl Media {
                 titles: BTreeMap::new(),
                 shelf_folder: None,
                 scaling: Scaling::Fit,
+                rotation: Rotation::None,
+                flip: false,
                 start_ms: None,
                 end_ms: None,
                 name: bundled.name,
@@ -1171,6 +1227,7 @@ fn keep_probe(source: &Path, probe: &crate::ffmpeg::Probe) {
 }
 
 fn summary(item: &Item) -> MediaSummary {
+    let shown = matches!(item.kind, MediaKind::Video | MediaKind::Image);
     MediaSummary {
         id: item.id.clone(),
         name: item.name.clone(),
@@ -1178,7 +1235,9 @@ fn summary(item: &Item) -> MediaSummary {
         duration_ms: item.duration_ms,
         volume: matches!(item.kind, MediaKind::Video | MediaKind::Audio).then_some(item.volume),
         folder: item.shelf_folder.clone(),
-        scaling: matches!(item.kind, MediaKind::Video | MediaKind::Image).then_some(item.scaling),
+        scaling: shown.then_some(item.scaling),
+        rotation: shown.then_some(item.rotation),
+        flip: shown.then_some(item.flip),
         start_ms: item.start_ms,
         end_ms: item.end_ms,
         loops: (item.kind == MediaKind::Video)
@@ -1278,6 +1337,57 @@ pub(crate) fn fit(width: u32, height: u32, most_width: u32, most_height: u32) ->
         u32::try_from(w).unwrap_or(most_width),
         u32::try_from(h).unwrap_or(most_height),
     )
+}
+
+/// `fit` for a picture turned by `rotation`: the size it fills once turned.
+fn fit_turned(
+    rotation: Rotation,
+    width: u32,
+    height: u32,
+    most_width: u32,
+    most_height: u32,
+) -> (u32, u32) {
+    let (width, height) = unturned(rotation, (width, height));
+    fit(width, height, most_width, most_height)
+}
+
+/// The size a picture of `size` had before `rotation` turned it, or has once turned.
+fn unturned(rotation: Rotation, (width, height): (u32, u32)) -> (u32, u32) {
+    if rotation.sideways() {
+        (height, width)
+    } else {
+        (width, height)
+    }
+}
+
+/// `picture` mirrored left to right when `flip`, then turned clockwise by `rotation`.
+pub(crate) fn oriented(picture: Picture, rotation: Rotation, flip: bool) -> Picture {
+    if rotation.is_none() && !flip {
+        return picture;
+    }
+    let (w, h) = (picture.width as usize, picture.height as usize);
+    let (width, height) = unturned(rotation, (picture.width, picture.height));
+    let (pixels, _) = picture.rgba.as_chunks::<4>();
+    let mut rgba = Vec::with_capacity(picture.rgba.len());
+    for y in 0..height as usize {
+        for x in 0..width as usize {
+            let (from_x, from_y) = match rotation {
+                Rotation::None => (x, y),
+                Rotation::Right => (y, h - 1 - x),
+                Rotation::Half => (w - 1 - x, h - 1 - y),
+                Rotation::Left => (w - 1 - y, x),
+            };
+            let from_x = if flip { w - 1 - from_x } else { from_x };
+            if let Some(pixel) = pixels.get(from_y * w + from_x) {
+                rgba.extend_from_slice(pixel);
+            }
+        }
+    }
+    Picture {
+        width,
+        height,
+        rgba,
+    }
 }
 
 fn create_private_dir(dir: &Path) -> Result<()> {

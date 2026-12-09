@@ -4263,7 +4263,7 @@
       },
       "MediaSettings": {
         "additionalProperties": false,
-        "description": "A picture or video's settings, all set at once: how it fills the screen and, for a video, the\npart of it that plays and whether it loops. A start or end left out plays from the start or to\nthe end, and a video left without `loops` stops at its end. `soft` dissolves across the loop\npoint and is ignored when the video doesn't loop.",
+        "description": "A picture or video's settings, all set at once: how it fills the screen and is turned and,\nfor a video, the part of it that plays and whether it loops. A start or end left out plays from\nthe start or to the end, and a video left without `loops` stops at its end. `soft` dissolves\nacross the loop point and is ignored when the video doesn't loop.",
         "properties": {
           "end_ms": {
             "format": "uint64",
@@ -4273,8 +4273,16 @@
               "null"
             ]
           },
+          "flip": {
+            "description": "Mirrors the picture or video left to right.",
+            "type": "boolean"
+          },
           "loops": {
             "type": "boolean"
+          },
+          "rotation": {
+            "$ref": "#/components/schemas/Rotation",
+            "description": "Turns the picture or video on the screens, after any flip."
           },
           "scaling": {
             "$ref": "#/components/schemas/Scaling",
@@ -4316,6 +4324,13 @@
               "null"
             ]
           },
+          "flip": {
+            "description": "Whether a picture or video is mirrored left to right before it's turned; absent for sound\nand presentations.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "folder": {
             "anyOf": [
               {
@@ -4342,6 +4357,17 @@
           },
           "name": {
             "$ref": "#/components/schemas/Label"
+          },
+          "rotation": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Rotation"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How a picture or video is turned on the screens; absent for sound and presentations."
           },
           "scaling": {
             "anyOf": [
@@ -6784,6 +6810,28 @@
         "description": "An sRGB colour written #rrggbb",
         "pattern": "^#[0-9a-fA-F]{6}$",
         "type": "string"
+      },
+      "Rotation": {
+        "description": "How far a picture or video is turned clockwise on the screens.",
+        "oneOf": [
+          {
+            "enum": [
+              "none",
+              "half"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "right",
+            "description": "A quarter turn clockwise.",
+            "type": "string"
+          },
+          {
+            "const": "left",
+            "description": "A quarter turn anticlockwise.",
+            "type": "string"
+          }
+        ]
       },
       "Scaling": {
         "description": "How a picture or video fills a screen of another shape.",

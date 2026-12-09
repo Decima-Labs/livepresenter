@@ -3,12 +3,14 @@
 //! loud a video or sound item plays.
 
 use std::collections::{BTreeMap, BTreeSet};
+use std::sync::Arc;
 
 use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::extract::{Extension, Path, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
+use livepresenter_api::Live;
 use livepresenter_api::command::{Command, LiveCmd};
 use livepresenter_api::layouts::{Content, Items};
 use livepresenter_api::library::{
@@ -19,8 +21,10 @@ use livepresenter_api::macros::MacroSteps;
 use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::song_routes::refused;
-use super::{Access, Shared, guarded, media_id, object_body, problem, unarmed_agent};
+use super::{Access, Shared, ask, guarded, media_id, object_body, problem, unarmed_agent};
+use crate::app::UserEvent;
 use crate::media::{SettingsError, VolumeError};
+use crate::render::Picture;
 use crate::shelf::StoreError;
 use crate::tokens::Caller;
 
@@ -74,9 +78,10 @@ async fn settings(
     match shared.media.set_settings(&id, settings) {
         Ok(item) => {
             tracing::info!(by = caller.id, media = %id, ?settings, "set a media item's settings");
+            let page = live_page(&shared, &id).await;
             let _ = shared
                 .proxy
-                .send_event(crate::app::UserEvent::Rescale(id, settings.scaling));
+                .send_event(UserEvent::Rescale(id, settings.scaling, page));
             Json(item).into_response()
         }
         Err(error @ SettingsError::Unknown(_)) => {
@@ -416,4 +421,28 @@ async fn volume(
             problem(ProblemCode::MediaStoreFailed, "see the engine log")
         }
     }
+}
+
+/// The page of `media` the screens show, read again after its settings changed; None when none of
+/// it is live or it can't be read.
+async fn live_page(shared: &Shared, media: &MediaId) -> Option<Picture> {
+    let state = ask(&shared.proxy, None, UserEvent::State).await.ok()?;
+    let page = match &state.live {
+        Live::Cue {
+            slide: Slide::Page {
+                media: live, page, ..
+            },
+            ..
+        } if live == media => *page,
+        _ => return None,
+    };
+    let library = Arc::clone(&shared.media);
+    let media = media.clone();
+    tokio::task::spawn_blocking(move || library.page(&media, page))
+        .await
+        .ok()?
+        .inspect_err(|error| {
+            tracing::warn!(error = format!("{error:#}"), "couldn't turn a live page");
+        })
+        .ok()
 }

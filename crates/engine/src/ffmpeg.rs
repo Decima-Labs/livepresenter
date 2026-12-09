@@ -9,6 +9,7 @@ use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
+use livepresenter_api::library::Rotation;
 use serde::{Deserialize, Serialize};
 
 macro_rules! sound_codecs {
@@ -254,12 +255,12 @@ impl Tools {
 
     /// Starts decoding `file`'s first video stream, with `VideoToolbox` where the Mac can, as
     /// `width` x `height` RGBA frames at a steady `rate` on the child's standard output, starting
-    /// `from` a point in it.
+    /// `from` a point in it, mirrored left to right when `flip` and then turned by `rotation`.
     pub fn stream(
         &self,
         file: &Path,
-        width: u32,
-        height: u32,
+        (width, height): (u32, u32),
+        (rotation, flip): (Rotation, bool),
         rate: (u32, u32),
         from: Duration,
         until: Option<Duration>,
@@ -276,8 +277,9 @@ impl Tools {
             // Frames that come faster than the rate are dropped, but none are made up: filling a
             // jump in a file's timestamps with copies lets a small file queue gigabytes of frames.
             .arg(format!(
-                "select='isnan(prev_selected_t)+gte(t-prev_selected_t,{:.6})',scale={width}:{height}:flags=bilinear,format=rgba",
-                0.9 * f64::from(rate.1) / f64::from(rate.0)
+                "select='isnan(prev_selected_t)+gte(t-prev_selected_t,{:.6})',{}scale={width}:{height}:flags=bilinear,format=rgba",
+                0.9 * f64::from(rate.1) / f64::from(rate.0),
+                turn_filters(rotation, flip),
             ));
         played_until(&mut command, from, until);
         command
@@ -864,6 +866,19 @@ fn live_output(command: &mut Command, width: u32, height: u32) {
         ))
         .args(["-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"])
         .stderr(Stdio::null());
+}
+
+/// The filters that mirror a picture left to right when `flip` and then turn it by `rotation`,
+/// each followed by a comma.
+fn turn_filters(rotation: Rotation, flip: bool) -> String {
+    let flip = if flip { "hflip," } else { "" };
+    let turn = match rotation {
+        Rotation::None => "",
+        Rotation::Right => "transpose=clock,",
+        Rotation::Half => "hflip,vflip,",
+        Rotation::Left => "transpose=cclock,",
+    };
+    format!("{flip}{turn}")
 }
 
 /// Ends the output at `until` in the file, for a decode that started `from` a point in it.

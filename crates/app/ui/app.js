@@ -929,11 +929,18 @@ function mediaItems(id) {
   const item = named("media", id);
   if (!item) return relink;
   const picture = item.kind === "image";
+  const shown = picture || item.kind === "video";
   return [
     { head: item.name },
+    ...(shown ? [
+      { label: "Rotate 90° Left", run: () => turnMedia(id, "left") },
+      { label: "Rotate 90° Right", run: () => turnMedia(id, "right") },
+      { label: "Flip Horizontal", run: () => turnMedia(id, "flip") },
+    ] : []),
     ...(picture && id !== app.logo ? [{ label: "Use as logo", run: () => setLogo(id) }] : []),
     ...(picture ? [{ label: app.props.includes(id) ? "Remove from props" : "Add to props", run: () => shelveProp(id) }] : []),
     { label: "Rename…", run: () => renameMedia(id) },
+    ...(item.kind === "audio" ? [] : [{ label: "Replace…", run: () => pickReplace(id) }]),
     ...relink,
     { label: "Delete", run: () => deleteFromLibrary("media", id) },
   ];
@@ -952,6 +959,51 @@ function renameMedia(id) {
   app.shelf = item.kind === "audio" ? "audio" : "media";
   if (item.folder) app.folded.delete(`media:${item.folder}`);
   startRename("media", id);
+}
+
+const TURNS = ["none", "right", "half", "left"];
+// The engine mirrors first and turns after, so mirroring what shows turns the other way as well.
+function turnMedia(id, how) {
+  const item = named("media", id);
+  if (!item) return;
+  const at = TURNS.indexOf(item.rotation ?? "none");
+  if (how === "flip") sendMediaSet({ rotation: TURNS[(4 - at) % 4], flip: !item.flip }, id);
+  else sendMediaSet({ rotation: TURNS[(at + (how === "right" ? 1 : 3)) % 4] }, id);
+}
+
+function pickReplace(id) {
+  app.replaceFor = id;
+  $("#replaceFile").value = "";
+  $("#replaceFile").click();
+}
+
+// The new file comes in under the old item's id and name, so every playlist, layout, prop and the
+// logo that named it shows the new one; the engine takes an id only once the old item has gone.
+async function replaceMedia(id, file) {
+  const item = named("media", id);
+  if (!file || !item || !libraryReady()) return;
+  const held = onScreen("media").includes(id) || app.audio?.playing?.media === id;
+  if (held) return toast(`${item.name} is on screen now, so it can't be replaced.`);
+  let upload;
+  try {
+    upload = await sendPicked(file);
+    await invoke("media_delete", { id });
+  } catch (fault) {
+    return showError(faultText(fault));
+  }
+  let fresh;
+  try {
+    fresh = await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": id, "x-name": encodeURIComponent(item.name) } });
+    if (fresh.scaling) fresh = await invoke("media_settings", { id, settings: { scaling: item.scaling ?? "fit", rotation: item.rotation ?? "none", flip: !!item.flip } });
+    showError(null);
+    toast(`Replaced ${item.name}`);
+  } catch (fault) {
+    showError(fresh ? faultText(fault) : `${faultText(fault)}. ${item.name} is missing now; Relink… brings it back.`);
+  }
+  mediaThumbs.delete(id);
+  app.drawn.pick = "";
+  await loadLibrary();
+  if (app.pick.cue?.media === id) loadSlides(app.pick.cue);
 }
 
 function pickRelink(cue) {
@@ -6351,6 +6403,8 @@ function renderMediaSet() {
     button.setAttribute("aria-pressed", String(button.dataset.scale === scaling));
     button.disabled = !up;
   });
+  $$("#mediaSet [data-turn]").forEach((button) => { button.disabled = !up; });
+  $("#mediaSet [data-turn=flip]").setAttribute("aria-pressed", String(!!item.flip));
   $$("#mediaSet [data-trim]").forEach((node) => { node.hidden = item.kind !== "video"; });
   const start = $("#trimStart"), end = $("#trimEnd");
   if (document.activeElement !== start) start.value = trimText(item.start_ms);
@@ -6359,11 +6413,11 @@ function renderMediaSet() {
   start.disabled = end.disabled = !up;
 }
 
-async function sendMediaSet(change) {
-  const id = app.pick.cue?.media;
+async function sendMediaSet(change, id = app.pick.cue?.media) {
   const item = named("media", id);
   if (!item || app.setting) return;
-  const settings = { scaling: item.scaling ?? "fit", start_ms: item.start_ms ?? null, end_ms: item.end_ms ?? null, loops: !!item.loops, soft: !!item.soft_loop, ...change };
+  const picked = id === app.pick.cue?.media;
+  const settings = { scaling: item.scaling ?? "fit", rotation: item.rotation ?? "none", flip: !!item.flip, start_ms: item.start_ms ?? null, end_ms: item.end_ms ?? null, loops: !!item.loops, soft: !!item.soft_loop, ...change };
   if (Number.isNaN(settings.start_ms) || Number.isNaN(settings.end_ms)) {
     $("#setErr").textContent = "Type a time such as 0:05 or 1:30.5";
     $("#setErr").hidden = false;
@@ -6376,13 +6430,19 @@ async function sendMediaSet(change) {
     storeMedia(await invoke("media_settings", { id, settings }));
     $("#setErr").hidden = true;
   } catch (fault) {
+    if (!picked) toast(faultText(fault));
     $("#setErr").textContent = faultText(fault);
-    $("#setErr").hidden = false;
+    $("#setErr").hidden = !picked;
     $("#trimStart").value = trimText(item.start_ms);
     $("#trimEnd").value = trimText(item.end_ms);
   }
   app.setting = false;
   app.drawn.shelf = app.drawn.bin = null;
+  if ("rotation" in change) {
+    mediaThumbs.delete(id);
+    app.drawn.pick = "";
+    renderPick();
+  }
   if (app.shelf === "media") renderShelf();
   renderBin();
   renderMediaSet();
@@ -9365,6 +9425,10 @@ $("#soundFade").addEventListener("click", fadeSound);
 $$("#mediaSet [data-scale]").forEach((button) => button.addEventListener("click", () => {
   if (!button.disabled) sendMediaSet({ scaling: button.dataset.scale });
 }));
+$$("#mediaSet [data-turn]").forEach((button) => button.addEventListener("click", () => {
+  if (!button.disabled) turnMedia(app.pick.cue?.media, button.dataset.turn);
+}));
+$("#replaceFile").addEventListener("change", () => replaceMedia(app.replaceFor, $("#replaceFile").files[0]));
 $("#trimStart").addEventListener("change", () => sendMediaSet({ start_ms: clockMs($("#trimStart").value) }));
 $("#trimEnd").addEventListener("change", () => sendMediaSet({ end_ms: clockMs($("#trimEnd").value) }));
 $("#volume").addEventListener("input", () => {

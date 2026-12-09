@@ -72,8 +72,9 @@ pub enum UserEvent {
     Landed(PlaylistPlace),
     /// A soft-looping video session went back to its first frame.
     VideoLooped(u64),
-    /// A picture or video's scaling changed, which the screens take at once if it is live.
-    Rescale(MediaId, Scaling),
+    /// A picture or video's settings changed, which the screens take at once if it is live, with
+    /// the live page read again so a turn or flip shows too.
+    Rescale(MediaId, Scaling, Option<Picture>),
     /// Freezes or unfreezes the screens, changes what they show, or sets the stage's note.
     Screens(ScreenOp, Ticket, oneshot::Sender<State>),
     /// Captures a screen as its look has it now.
@@ -691,7 +692,7 @@ impl App {
         }
     }
 
-    fn rescale(&mut self, media: &MediaId, scaling: Scaling) {
+    fn rescale(&mut self, media: &MediaId, scaling: Scaling, page: Option<Picture>) {
         let shows = matches!(
             &self.state.live,
             Live::Cue {
@@ -705,14 +706,25 @@ impl App {
         if let Some(held) = &mut self.held {
             if let Some(scene) = &mut held.shown {
                 scene.scaling = scaling;
+                if page.is_some() {
+                    scene.picture = page;
+                }
             }
             return;
         }
-        if let Some(shown) = &mut self.shown {
-            shown.scaling = scaling;
-        }
         if let Some(screen) = &mut self.screen {
             screen.renderer.set_scaling(scaling);
+            if let Some(page) = &page {
+                screen.renderer.show_picture(page);
+            }
+        }
+        if let Some(shown) = &mut self.shown {
+            shown.scaling = scaling;
+            if page.is_some() {
+                shown.picture = page;
+            }
+        }
+        if let Some(screen) = &mut self.screen {
             screen.redraw(
                 &self.decklink,
                 &self.ndi,
@@ -1541,7 +1553,7 @@ impl ApplicationHandler<UserEvent> for App {
                     self.show_picture(picture);
                 }
             }
-            UserEvent::Rescale(media, scaling) => self.rescale(&media, scaling),
+            UserEvent::Rescale(media, scaling, page) => self.rescale(&media, scaling, page),
             UserEvent::VideoLooped(session) => {
                 if self.on_screen(session)
                     && self.held.is_none()
