@@ -1056,12 +1056,13 @@ async function turnOnce(id, how) {
     : how === "reset" ? { rotation: "none", flip: false }
     : { rotation: TURNS[(at + (how === "right" ? 1 : 3)) % 4], flip: was.flip };
   if (!(await sendMediaSet(to, id)) || typeof how === "object" || !onScreen("media").includes(id)) return;
-  const back = () => {
-    app.plUndo = null;
-    turnMedia(id, was);
+  const back = async () => {
+    await turnMedia(id, was);
+    const now = named("media", id);
+    return (now?.rotation ?? "none") === was.rotation && !!now?.flip === was.flip;
   };
   const said = { right: `Turned ${item.name} right.`, left: `Turned ${item.name} left.`, flip: `Flipped ${item.name}.`, reset: `Put ${item.name} back as it came.` }[how];
-  offerPlUndo(`${said} ⌘Z ${how === "flip" ? "flips" : "turns"} it back.`, back);
+  offerPlUndo(`${said} ⌘Z ${how === "flip" ? "flips" : "turns"} it back.`, back, asItCame(was) ? `Put ${item.name} back as it came.` : `Put ${item.name} back, ${turnText(was).toLowerCase()}.`);
 }
 
 const REPLACE_TAKES = { image: ".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff", video: ".mp4,.mov,.m4v", presentation: ".pptx,.pdf" };
@@ -1809,8 +1810,10 @@ async function moveItem(playlist, from, to, undoable = true) {
   return true;
 }
 
-// A playlist add or move can be taken back only while its toast shows, and only until something goes live.
-// `back` says whether it put things back, and a toast then names what it reversed.
+// A playlist add or move, a group's transition or a turn of what's on screen can be taken back only while
+// its toast shows, and only until something goes live. `back` says whether it put things back, and a toast
+// then names what it reversed. Only this and dropPlUndo set app.plUndo (scripts/check/repo_rules.py), so
+// every undo ends with its toast.
 function offerPlUndo(text, back, undone) {
   const run = async () => {
     app.plUndo = null;
@@ -2254,6 +2257,7 @@ function buildPick() {
   moveOptions($("#plTransition"), "Screen's transition", shown);
   $("#plTransition").disabled = !up || !from;
   let next = 0;
+  const marked = new Set();
   // A song from the Songs shelf is picked in an arrangement before it goes in a playlist, and
   // Add to playlist takes it in that one.
   const sung = from ? item : cue;
@@ -2269,8 +2273,14 @@ function buildPick() {
     next += count;
     const chip = groupChip(id, "", "button", app.slides.song.sections);
     chip.type = "button";
-    const move = app.slides.song.sections.find((s) => s.id === id)?.transition;
-    if (move) chip.append(el("span", { className: "mv" }, ` · ${moveText(move)}`));
+    // A group's transition is a short mark on its first chip only, named in its tooltip, so a long
+    // arrangement stays on one line.
+    const move = marked.has(id) ? null : app.slides.song.sections.find((s) => s.id === id)?.transition;
+    marked.add(id);
+    if (move) {
+      chip.title = `Every ${sectionLabel(id)} slide ${moveVerb(move)}`;
+      chip.append(el("span", { className: "mv", role: "img", "aria-label": moveText(move), "data-move": moveText(move) }));
+    }
     const first = nextOn(off, at - 1);
     if (!(first < at + count)) chip.dataset.none = "1";
     chip.addEventListener("click", () => showSlide(cue, first, app.pick.from));
@@ -4354,12 +4364,14 @@ async function switchSlide(cue, i) {
 }
 
 // A group's list ticks the transition its slides take; when some slide has one of its own, a
-// disabled Mixed says so and nothing is ticked.
+// disabled line says how many, or which on a group of one slide, and nothing is ticked.
 function groupMoveMenu(at, id, group, moves, apply) {
-  const mixed = moves.some((move) => moveValue(move) !== moveValue(group));
+  const own = moves.filter((move) => moveValue(move) !== moveValue(group));
+  const mixed = own.length > 0;
+  const said = moves.length === 1 ? `This slide has its own: ${own[0] ? moveText(own[0]) : "Screen's transition"}` : `${own.length} slide${own.length === 1 ? " has its" : "s have their"} own`;
   openMenu(at, [
     { head: `Transition for every ${sectionLabel(id)} slide` },
-    ...(mixed ? [{ label: "Mixed", disabled: true }] : []),
+    ...(mixed ? [{ label: said, disabled: true }] : []),
     ...[["", "Screen's transition"], ...MOVES].map(([value, label]) => ({ label, checked: !mixed && value === moveValue(group), run: () => apply(moveOf(value)) })),
   ]);
 }
@@ -4398,7 +4410,14 @@ async function setGroupMove(cue, id, move) {
     if (app.pick.kind === "cue") loadSlides(app.pick.cue);
     return true;
   };
-  offerPlUndo(`Every ${sectionLabel(id)} slide now ${moveVerb(move)}. ⌘Z puts it back.`, back, `Put the ${sectionLabel(id)} transitions back`);
+  offerPlUndo(`Every ${sectionLabel(id)} slide now ${moveVerb(move)}. ⌘Z puts it back.`, back, `Put ${sectionLabel(id)} back to ${movesText(was)}.`);
+}
+
+// A section's transitions as an undo names them: "Dissolve 1 s and one slide's own".
+function movesText(section) {
+  const own = (section?.transitions ?? []).length;
+  const base = section?.transition ? moveText(section.transition) : "the screen's transition";
+  return own ? `${base} and ${own === 1 ? "one slide's" : `${own} of its slides'`} own` : base;
 }
 
 function putGroupMoves(song, id, transition, transitions) {

@@ -3,7 +3,7 @@
 # against it. A picture's tile offers Rotate 90° left, Rotate 90° right, Flip horizontally, As it came once it's turned,
 # and Replace…; a turn or flip from its menu or the plain Rotate buttons reaches the engine, redraws the live screen at
 # once with the corner where the turn puts it, redraws the tile's thumbnail, and shows a readout such as "Turned 90°
-# right". A turn of what's on screen says so in a toast, and ⌘Z turns it back. The buttons are disabled while a turn is
+# right". A turn of what's on screen says so in a toast, and ⌘Z turns it back, saying so. The buttons are disabled while a turn is
 # on its way, and a second turn from the menu meanwhile waits for it rather than being dropped. As it came puts it back.
 # A video turned before it plays plays turned, and one turned while it plays turns at once, playing on from where it
 # was; the CLI's media settings sets both. Replace… is refused while the item is on screen as a slide, the logo or a
@@ -78,9 +78,9 @@ menu="$(ui menu menu)"
   && ok "a picture's tile offers Rotate 90° left, Rotate 90° right, Flip horizontally and Replace…, and Rotate 90° right turns it live at once, its corner top right, its thumbnail stands up ($(ui right thumb)), the readout says Turned 90° right and a toast offers ⌘Z" \
   || fail "Rotate 90° right: engine $(media board rotation flip), frame $(marks right 1190,100 700,100), app $(cat "$evidence/menu.json") $(cat "$evidence/right.json")"
 
-ask undone "$undo"'await d.until(s=>s.turn==="As it came"&&!s.busy);'"$wide"
-[ "$(media board rotation flip)" = "none False" ] && wait_for "the live picture to turn back" 'white undone 100,100 1820,100' 'marks undone 100,100 1820,100' \
-  && ok "⌘Z turns what's on screen back as it came, live at once" \
+ask undone "$undo"'await d.until(s=>s.turn==="As it came"&&!s.busy&&s.toast.startsWith("Put"));'"$wide"
+[ "$(media board rotation flip)" = "none False" ] && [ "$(ui undone toast)" = "Put board back as it came." ] && wait_for "the live picture to turn back" 'white undone 100,100 1820,100' 'marks undone 100,100 1820,100' \
+  && ok "⌘Z turns what's on screen back as it came, live at once, saying so" \
   || fail "⌘Z after a turn: engine $(media board rotation flip), frame $(marks undone 100,100 1820,100), app $(cat "$evidence/undone.json")"
 
 ask queued "$tile$(right 'tile("board")')$(choose 'Rotate 90° right')"'const busy=d.snap("").busy;'"$(right 'tile("board")')$(choose 'Rotate 90° right')"'await d.until(s=>s.turn==="Turned upside down"&&!s.busy);'"$wide"'d.report({tag:"queued-busy",busy});'

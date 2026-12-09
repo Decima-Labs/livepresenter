@@ -1,17 +1,18 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home with a song in a playlist, and the operator app headless against it.
-# Right-clicking a slide offers Transition for every Verse 1 slide…, whose list says Mixed while a slide has its own,
-# sets the transition on the group's section in the engine, clearing the slides' own, and toasts "Every Verse 1 slide
-# now dissolves 2 s. ⌘Z puts it back.", which Command-Z does, toasting "Put the Verse 1 transitions back"; the group
-# chip reads "Verse 1 · Dissolve 2 s" and gives the same list, ticking the group's transition. In the editor the
-# inspector's Transition for every Verse 1 slide sets the section's, Just this slide gives one slide its own, which its
-# card in Run marks, a row's right-click opens the list itself, and the group button's list sets the section again.
-# Locked, the chip's right-click says why.
+# Right-clicking a slide offers Transition for every Verse 1 slide…, whose list says "1 slide has its own" while one
+# does, sets the transition on the group's section in the engine, clearing the slides' own, and toasts "Every Verse 1
+# slide now dissolves 2 s. ⌘Z puts it back.", which Command-Z does, saying what it put back. The group chip carries a
+# Dissolve 2 s mark and gives the same list, ticking the group's transition. In the editor the inspector's Transition
+# for every Verse 1 slide sets the section's, Just this slide gives one slide its own, which its card in Run marks, a
+# row's right-click opens the list itself, and the group button's list sets the section again. A song sung
+# V1 C V2 C B C C marks each group's transition on its first chip only, so the arrangement stays on one line, and a
+# one-slide group with its own says which. Locked, the chip's right-click says why.
 # Paths: ^crates/app/ui/(app\.(js|css)|index\.html)$
 # Paths: ^scripts/verify/app-group-transition\.sh$
 loop=app-group-transition
 usage="usage: scripts/verify/app-group-transition.sh [--bin <dir>]: starts the engine with a song in a playlist and the operator app headless against it, sets a group's transition from a slide's and a group chip's right-click menu and the editor's, undoes one with Command-Z, gives one slide its own, and checks the engine's song after each"
-snap='return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>(b.querySelector(".t")||{}).textContent||""),title:($("#cueTitle")||{}).textContent||"",slides:$$("#cueSlides .card").length,menu:$("#themeMenu").hidden?[]:$$("#themeMenu > *").map(e=>(e.getAttribute("aria-checked")==="true"?"✓ ":"")+(e.disabled?"(off) ":"")+e.textContent),edit:$("#edit").hidden===false,edCur:$$("#elist .erow").findIndex(r=>r.getAttribute("aria-current")==="true"),saved:($("#edSaved")||{}).textContent||"",toast:$("#toast").classList.contains("on")?$("#toastText").textContent:"",chips:$$("#cueArr > *").map(c=>c.textContent),marks:$$("#cueSlides .card").map(c=>(c.querySelector(".cap .mv")||{}).textContent||""),head:($("#edGroupMoveHead")||{}).textContent||"",own:!!$("#edOwnMove")&&$("#edOwnMove").contains($("#edMove")),locked:"locked" in document.documentElement.dataset}'
+snap='return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>(b.querySelector(".t")||{}).textContent||""),title:($("#cueTitle")||{}).textContent||"",slides:$$("#cueSlides .card").length,menu:$("#themeMenu").hidden?[]:$$("#themeMenu > *").map(e=>(e.getAttribute("aria-checked")==="true"?"✓ ":"")+(e.disabled?"(off) ":"")+e.textContent),edit:$("#edit").hidden===false,edCur:$$("#elist .erow").findIndex(r=>r.getAttribute("aria-current")==="true"),saved:($("#edSaved")||{}).textContent||"",toast:$("#toast").classList.contains("on")?$("#toastText").textContent:"",chips:$$("#cueArr > *").map(c=>c.textContent+(c.querySelector(".mv")?" · "+c.querySelector(".mv").dataset.move:"")),marks:$$("#cueSlides .card").map(c=>(c.querySelector(".cap .mv")||{}).textContent||""),lines:new Set($$("#cueArr > *").map(c=>c.offsetTop)).size,head:($("#edGroupMoveHead")||{}).textContent||"",own:!!$("#edOwnMove")&&$("#edOwnMove").contains($("#edMove")),locked:"locked" in document.documentElement.dataset}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
@@ -20,9 +21,20 @@ import json, sys
 json.dump({"id": "harbour", "title": "Harbour Song", "sections": [
     {"id": "verse-1", "text": "Harbour lights\n\nLift your eyes\n\nNear the shore", "transitions": [{"slide": 1, "transition": {"kind": "wipe", "ms": 500}}]},
     {"id": "chorus", "text": "Sing out\n\nSing on"}]}, open(sys.argv[1], "w"))' "$scratch/harbour.json"
+# Sung V1 C V2 C B C C, each group with its transition and the one-slide bridge's slide with its own cut.
+setup python3 -I -c '
+import json, sys
+move = lambda kind, ms: {"kind": kind, "ms": ms}
+json.dump({"id": "tide", "title": "Tide Song", "arrangement": ["verse-1", "chorus", "verse-2", "chorus", "bridge", "chorus", "chorus"], "sections": [
+    {"id": "verse-1", "text": "Out past the reef\n\nThe tide comes in", "transition": move("dissolve", 1000)},
+    {"id": "chorus", "text": "Rise and fall", "transition": move("push", 1000)},
+    {"id": "verse-2", "text": "Salt on the wind", "transition": move("fade_through_black", 2000)},
+    {"id": "bridge", "text": "Hold the line", "transition": move("dissolve", 1000), "transitions": [{"slide": 0, "transition": move("cut", 0)}]}]}, open(sys.argv[1], "w"))' "$scratch/tide.json"
 setup_to /dev/null "$cli" song add "$scratch/harbour.json"
+setup_to /dev/null "$cli" song add "$scratch/tide.json"
 setup_to /dev/null "$cli" playlist create sunday "Sunday"
 setup_to /dev/null "$cli" playlist add sunday '{"kind":"song","song":"harbour"}'
+setup_to /dev/null "$cli" playlist add sunday '{"kind":"song","song":"tide"}'
 
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
 
@@ -48,14 +60,16 @@ ask slide-menu "$(right 'd.$$("#cueSlides .card")[2]')"
 ask group-list "$(choose "${verse}…")"'await d.until(s=>s.menu[0]==="'"$verse"'")'
 ask group-set "$(choose 'Dissolve 2 s')"'await d.until(s=>s.toast.startsWith("Every Verse 1"))'
 wait_for "verse 1 to dissolve" '[ "$(moves verse-1)" = "dissolve:2000 | - - -" ]' "moves verse-1" \
-  && [[ "$(ui slide-menu menu)" == *"\"${verse}…\""* ]] && [ "$(checked group-list)" = none ] && [[ "$(menu group-list)" == "$verse / (off) Mixed / Screen's transition"* ]] \
+  && [[ "$(ui slide-menu menu)" == *"\"${verse}…\""* ]] && [ "$(checked group-list)" = none ] && [[ "$(menu group-list)" == "$verse / (off) 1 slide has its own / Screen's transition"* ]] \
   && [ "$(ui group-set toast)" = "Every Verse 1 slide now dissolves 2 s. ⌘Z puts it back." ] && [ "$(moves chorus)" = "- | - -" ] \
-  && ok "a slide's Transition for every Verse 1 slide… lists Mixed over the slide with its own wipe, sets the section's transition and clears the wipe, and says so with ⌘Z to put it back" \
+  && ok "a slide's Transition for every Verse 1 slide… says 1 slide has its own over the slide with its own wipe, sets the section's transition and clears the wipe, and says so with ⌘Z to put it back" \
   || fail "a slide's group transition: verse $(moves verse-1), chorus $(moves chorus), app $(cat "$evidence/slide-menu.json") $(cat "$evidence/group-list.json") $(cat "$evidence/group-set.json")"
 
-ask undo 'document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{bubbles:true,cancelable:true,key:"z",metaKey:true}));await d.until(s=>s.toast==="Put the Verse 1 transitions back")'
+cmdz='document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{bubbles:true,cancelable:true,key:"z",metaKey:true}));'
+ask undo "$cmdz"'await d.until(s=>s.toast.startsWith("Put Verse 1"))'
 wait_for "verse 1 to come back" '[ "$(moves verse-1)" = "- | - wipe:500 -" ]' "moves verse-1" \
-  && [ "$(ui undo toast)" = "Put the Verse 1 transitions back" ] && ok "Command-Z puts back the group's transitions as they were, the slide's own wipe too, and a toast says so" || fail "undoing the group's transition: verse $(moves verse-1), app $(cat "$evidence/undo.json")"
+  && [ "$(ui undo toast)" = "Put Verse 1 back to the screen's transition and one slide's own." ] \
+  && ok "Command-Z puts back the group's transitions as they were, the slide's own wipe too, and says so" || fail "undoing the group's transition: verse $(moves verse-1), app $(cat "$evidence/undo.json")"
 
 ask chip-set "$(right "$(chip 'Verse 1')")$(choose 'Dissolve 2 s')"'await d.until(s=>s.chips.includes("Verse 1 · Dissolve 2 s"));'"$(right "$(chip 'Chorus')")$(choose 'Push 1 s')"'await d.until(s=>s.chips.includes("Chorus · Push 1 s"))'
 ask reopened "$(right "$(chip 'Verse 1')")"
@@ -66,8 +80,8 @@ wait_for "the chorus to push" '[ "$(moves chorus)" = "push:1000 | - -" ]' "moves
 
 ask own 'closeMenu(false);d.$("#editBtn").click();await d.until(s=>s.edit);d.$$("#elist .erow")[1].click();await d.until(s=>s.edCur===1);'"$(pick '#edMove' cut)"'await d.until(s=>s.saved==="Saved");'"$(right 'd.$$("#elist .erow")[0]')"
 wait_for "slide 2 to cut" '[[ "$(moves verse-1)" =~ ^dissolve:2000\ \|\ -\ cut:[0-9]+\ -$ ]]' "moves verse-1" \
-  && [ "$(ui own head)" = "$verse" ] && [ "$(ui own own)" = True ] && [[ "$(menu own)" == "$verse / (off) Mixed / Screen's transition"* ]] && [ "$(checked own)" = none ] \
-  && ok "the inspector's Transition for every Verse 1 slide has Just this slide behind it, which gives one slide its own, and a row's right-click opens the group's list itself, saying Mixed" \
+  && [ "$(ui own head)" = "$verse" ] && [ "$(ui own own)" = True ] && [[ "$(menu own)" == "$verse / (off) 1 slide has its own / Screen's transition"* ]] && [ "$(checked own)" = none ] \
+  && ok "the inspector's Transition for every Verse 1 slide has Just this slide behind it, which gives one slide its own, and a row's right-click opens the group's list itself, saying 1 slide has its own" \
   || fail "a slide's own transition in the editor: verse $(moves verse-1), app $(cat "$evidence/own.json")"
 
 ask marked 'closeMenu(false);d.$("#edDone").click();await d.until(s=>!s.edit&&s.marks.length===5&&s.marks[1]!=="")'
@@ -86,7 +100,13 @@ ask cleared 'd.$("#edDone").click();await d.until(s=>!s.edit&&s.chips.some(c=>c.
 wait_for "verse 1 to follow the screen" '[ "$(moves verse-1)" = "- | - - -" ]' "moves verse-1" && [ "$(ui cleared toast)" = "Every Verse 1 slide now follows the screen's transition. ⌘Z puts it back." ] \
   && ok "the chip's Screen's transition clears the section's transition" || fail "clearing the group's transition: verse $(moves verse-1), app $(cat "$evidence/cleared.json")"
 
-ask locked 'd.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=lock]").click();d.$("#lockPass").value="psalm 23";d.$("#lockAgain").value="psalm 23";d.$("#lockForm").requestSubmit();await d.until(s=>s.locked);d.$$(".modes [data-mode=run]")[0]?.click();await d.until(s=>s.chips.length>0);'"$(right "$(chip 'Verse 1')")"
+ask tide 'closeMenu(false);d.$$("#shelf .item")[1].click();await d.until(s=>s.slides===8&&s.chips.length===7);'"$(right "$(chip 'Bridge')")"
+[ "$(ui tide chips)" = '["Verse 1 · Dissolve 1 s", "Chorus · Push 1 s", "Verse 2 · Through black 2 s", "Chorus", "Bridge · Dissolve 1 s", "Chorus", "Chorus"]' ] && [ "$(ui tide lines)" = 1 ] \
+  && [[ "$(menu tide)" == "Transition for every Bridge slide / (off) This slide has its own: Cut / Screen's transition"* ]] \
+  && ok "sung V1 C V2 C B C C, each group's transition is marked on its first chip only and the arrangement stays on one line; the one-slide bridge's list says This slide has its own: Cut" \
+  || fail "the V1 C V2 C B C C arrangement: $(cat "$evidence/tide.json")"
+
+ask locked 'closeMenu(false);d.$$("#shelf .item")[0].click();await d.until(s=>s.slides===5);d.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=lock]").click();d.$("#lockPass").value="psalm 23";d.$("#lockAgain").value="psalm 23";d.$("#lockForm").requestSubmit();await d.until(s=>s.locked);d.$$(".modes [data-mode=run]")[0]?.click();await d.until(s=>s.chips.length>0);'"$(right "$(chip 'Verse 1')")"
 [ "$(menu locked)" = "$verse / (off) The app is locked; unlock it to change transitions" ] \
   && ok "locked, right-clicking a group chip says why its transition can't be changed" || fail "the locked chip's menu: $(cat "$evidence/locked.json")"
 
