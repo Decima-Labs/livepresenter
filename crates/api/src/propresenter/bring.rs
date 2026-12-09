@@ -29,8 +29,20 @@ pub struct Brought {
     pub said: String,
     /// What it came over without, each named, so a report can set the songs that changed apart.
     pub left_out: Vec<String>,
-    /// The song it is in Songs as, so a report can open it in the editor.
-    pub song: Option<SongId>,
+    /// Where a report opens what came over, to put back what it left out.
+    pub opens: Option<Opens>,
+    /// It was in the library already, so the bring left it as it is.
+    pub already: bool,
+}
+
+/// What a row of the report opens: the song in the editor, the playlist on its shelf, or Media,
+/// where a presentation with no words sent its pictures and videos.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[serde(tag = "kind", rename_all = "lowercase")]
+pub enum Opens {
+    Song { song: SongId },
+    Playlist { playlist: PlaylistId },
+    Media,
 }
 
 /// How far a bring has got through the library's songs, for another thread to show, and that
@@ -39,14 +51,22 @@ pub struct Brought {
 pub struct Progress {
     done: AtomicUsize,
     total: AtomicUsize,
+    playlists: AtomicBool,
+    whole: AtomicBool,
     stop: AtomicBool,
 }
 
-/// The songs a bring has finished, of all it found.
+/// The songs a bring has finished, of all it found, whether playlists come after them, and
+/// whether it went through all of it.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Songs {
     pub done: usize,
     pub total: usize,
+    /// The library holds playlists, which come over once every song has.
+    pub playlists: bool,
+    /// The bring went through every song and playlist: false while it runs, and once it stops
+    /// short, leaving the rest for another bring.
+    pub whole: bool,
 }
 
 impl Progress {
@@ -55,6 +75,8 @@ impl Progress {
         Songs {
             done: self.done.load(Ordering::Relaxed),
             total: self.total.load(Ordering::Relaxed),
+            playlists: self.playlists.load(Ordering::Relaxed),
+            whole: self.whole.load(Ordering::Relaxed),
         }
     }
 
@@ -65,6 +87,12 @@ impl Progress {
 
     fn stopped(&self) -> bool {
         self.stop.load(Ordering::Relaxed)
+    }
+
+    /// The bring reached the end of the library.
+    fn finished(&self, said: Vec<Brought>) -> Vec<Brought> {
+        self.whole.store(true, Ordering::Relaxed);
+        said
     }
 }
 
@@ -137,6 +165,9 @@ pub fn bring(
 
     let mut run = Run::new(client, std::mem::take(&mut found.media), progress)?;
     progress.total.store(found.songs.len(), Ordering::Relaxed);
+    progress
+        .playlists
+        .store(!found.playlists.is_empty(), Ordering::Relaxed);
     for path in &found.songs {
         if progress.stopped() {
             return Ok(run.said);
@@ -148,13 +179,13 @@ pub fn bring(
     }
     for path in &found.playlists {
         if progress.stopped() {
-            break;
+            return Ok(run.said);
         }
         let lists =
             file_bytes(path).and_then(|bytes| playlists(&bytes).map_err(|error| error.to_string()));
         run.playlists(relative(folder, path), lists);
     }
-    Ok(run.said)
+    Ok(progress.finished(run.said))
 }
 
 /// Each presentation the workspace lists by its library and name, then its playlists.
@@ -171,7 +202,12 @@ fn from_workspace(
         return Err(BringError::TooMany);
     }
     let mut run = Run::new(client, HashMap::new(), progress)?;
+    let lists = workspace.playlists();
     progress.total.store(presentations.len(), Ordering::Relaxed);
+    progress.playlists.store(
+        lists.as_ref().is_ok_and(|lists| !lists.is_empty()),
+        Ordering::Relaxed,
+    );
     for presentation in &presentations {
         if progress.stopped() {
             return Ok(run.said);
@@ -183,8 +219,8 @@ fn from_workspace(
             || workspace.deck(presentation),
         );
     }
-    run.playlists("Playlists".to_owned(), workspace.playlists());
-    Ok(run.said)
+    run.playlists("Playlists".to_owned(), lists);
+    Ok(progress.finished(run.said))
 }
 
 /// One bring under way: what the library holds, what this run brought, and each row said.
@@ -248,7 +284,9 @@ impl<'a> Run<'a> {
         let (landed, named) = match read {
             Ok(Opened::Song(from_file, landed)) => (
                 Ok(Came {
-                    song: Some(from_file.song.clone()),
+                    opens: Some(Opens::Song {
+                        song: from_file.song.clone(),
+                    }),
                     ..landed
                 }),
                 Some(Named::Song(from_file)),
@@ -290,7 +328,10 @@ impl<'a> Run<'a> {
             "Added {} to Media for the playlists that play it",
             super::counted(tally.brought, "media file", "", &[])
         );
-        Ok(Came::with(&added, tally.left()))
+        Ok(Came {
+            opens: Some(Opens::Media),
+            ..Came::with(&added, tally.left())
+        })
     }
 
     /// The playlists one document or workspace holds, or why they couldn't be read.
@@ -300,8 +341,7 @@ impl<'a> Run<'a> {
             Ok(_) => {
                 let came = Came {
                     said: "it holds no playlists".to_owned(),
-                    left_out: Vec::new(),
-                    song: None,
+                    ..Came::with("", Vec::new())
                 };
                 self.said.push(Brought::from(file, Ok(came)));
                 return;
@@ -526,11 +566,9 @@ fn song(
     if stored.contains(&from_file.song) {
         return Ok(Opened::Song(
             from_file,
-            Came {
-                said: format!("{title} is already in Songs, so it was left as it is"),
-                left_out: Vec::new(),
-                song: None,
-            },
+            Came::already(format!(
+                "{title} is already in Songs, so it was left as it is"
+            )),
         ));
     }
     let song = client
@@ -551,7 +589,8 @@ fn song(
 struct Came {
     said: String,
     left_out: Vec<String>,
-    song: Option<SongId>,
+    opens: Option<Opens>,
+    already: bool,
 }
 
 impl Came {
@@ -565,7 +604,18 @@ impl Came {
         Self {
             said,
             left_out,
-            song: None,
+            opens: None,
+            already: false,
+        }
+    }
+
+    /// One the library held already, which the bring left as it is.
+    fn already(said: String) -> Self {
+        Self {
+            said,
+            left_out: Vec::new(),
+            opens: None,
+            already: true,
         }
     }
 }
@@ -579,20 +629,23 @@ impl Brought {
             Ok(Came {
                 said,
                 left_out,
-                song,
+                opens,
+                already,
             }) => Self {
                 file,
                 ok: true,
                 said,
                 left_out,
-                song,
+                opens,
+                already,
             },
             Err(said) => Self {
                 file,
                 ok: false,
                 said,
                 left_out: Vec::new(),
-                song: None,
+                opens: None,
+                already: false,
             },
         }
     }
@@ -639,14 +692,10 @@ fn playlist(
         return Err("its name makes no playlist id".to_owned());
     };
     if taken.contains(&id) {
-        return Ok(Came {
-            said: format!(
-                "{} is already in Playlists, so it was left as it is",
-                name.as_str()
-            ),
-            left_out: Vec::new(),
-            song: None,
-        });
+        return Ok(Came::already(format!(
+            "{} is already in Playlists, so it was left as it is",
+            name.as_str()
+        )));
     }
     let mut tally = Tally::default();
     let mut items = Vec::new();
@@ -702,7 +751,7 @@ fn playlist(
     };
     match client.playlist_create(&stored) {
         Ok(playlist) => {
-            taken.insert(id);
+            taken.insert(id.clone());
             let items = super::counted(count, "item", "", &[]);
             let media = if tally.brought > 0 {
                 format!(
@@ -716,7 +765,10 @@ fn playlist(
                 "Added playlist {} with {items}{media}",
                 playlist.name.as_str()
             );
-            Ok(Came::with(&added, tally.left()))
+            Ok(Came {
+                opens: Some(Opens::Playlist { playlist: id }),
+                ..Came::with(&added, tally.left())
+            })
         }
         Err(error) => Err(error.to_string()),
     }
