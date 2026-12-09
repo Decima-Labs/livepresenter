@@ -5418,11 +5418,32 @@ async function saveBringReport() {
   }
 }
 
-function bringHeading(batch, good, n) {
+function bringHeading(batch) {
   const { done, total } = batch.songs ?? {};
-  const of = total ? `${done.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} song${total === 1 ? "" : "s"}` : "";
+  const of = total ? `${done.toLocaleString("en-US")} of ${counted(total, "song")}` : "";
   if (batch.running) return of ? `${batch.stopping ? "Stopping after this song…" : "Bringing over…"} ${of}` : "Bringing over from ProPresenter…";
-  return batch.stopping && of ? `Stopped after ${of}` : `Brought over ${good} of ${n}`;
+  if (batch.stopping && of) return `Stopped after ${of}`;
+  const [lists, songs] = [batch.rows.filter(isPlaylistRow), batch.rows.filter((row) => !isPlaylistRow(row))];
+  const landed = lists.filter((row) => row.ok).length;
+  const also = !lists.length ? "" : landed === lists.length ? ` and ${counted(landed, "playlist")}` : ` and ${landed.toLocaleString("en-US")} of ${counted(lists.length, "playlist")}`;
+  return `Brought over ${songs.filter((row) => row.ok).length.toLocaleString("en-US")} of ${counted(songs.length, "song")}${also}`;
+}
+
+function counted(n, noun) {
+  return `${n.toLocaleString("en-US")} ${noun}${n === 1 ? "" : "s"}`;
+}
+
+function isPlaylistRow(row) {
+  return row.name.includes(" › ");
+}
+
+// A bring stopped among the songs never reaches the playlists, so the sheet says what a second bring would add.
+function stoppedNote(batch) {
+  if (!batch.bringing || batch.running || !batch.stopping) return "";
+  const { done, total } = batch.songs ?? {};
+  if (total && done >= total) return "Bring over again for any playlists it stopped before.";
+  const rest = total ? `the other ${counted(total - done, "song")}` : "the other songs";
+  return `Playlists weren't brought over. Bring over again for ${rest} and the playlists.`;
 }
 
 // Years of files brought over at once often hold the same song twice, so the report offers to tidy them.
@@ -5526,7 +5547,7 @@ function renderBatch() {
   const done = batch.rows.filter((r) => r.ok !== null);
   const good = done.filter((r) => r.ok).length;
   const n = batch.rows.length;
-  if (batch.bringing) $("#batchH").textContent = bringHeading(batch, good, n);
+  if (batch.bringing) $("#batchH").textContent = bringHeading(batch);
   else $("#batchH").textContent = batch.running ? `Importing… ${done.length} of ${n} done` : `Imported ${good} of ${n} file${n === 1 ? "" : "s"}`;
   const songs = batch.bringing && batch.running ? batch.songs : null;
   $("#batchBar").hidden = !songs;
@@ -5535,6 +5556,8 @@ function renderBatch() {
     $("#batchRail").setAttribute("aria-valuemax", String(songs.total));
     $("#batchRail").setAttribute("aria-valuenow", String(songs.done));
   }
+  $("#batchSkipped").textContent = stoppedNote(batch);
+  $("#batchSkipped").hidden = !$("#batchSkipped").textContent;
   $("#batchCancel").hidden = !(batch.bringing && batch.running);
   $("#batchCancel").disabled = !!batch.stopping;
   const report = batch.bringing && !batch.running && batch.rows.length > 0;
@@ -10146,6 +10169,11 @@ $("#batchShow").addEventListener("click", (event) => {
   renderBatch();
 });
 $("#batchCancel").addEventListener("click", cancelBring);
+$("#sheetBatch").addEventListener("cancel", (event) => {
+  if (!app.batch?.running) return;
+  event.preventDefault();
+  cancelBring();
+});
 $("#batchDupes").addEventListener("click", () => { $("#sheetBatch").close(); openDuplicates(); });
 $("#dupesBtn").addEventListener("click", openDuplicates);
 $("#dupesUndo").addEventListener("click", undoMerge);
