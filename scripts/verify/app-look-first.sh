@@ -3,8 +3,9 @@
 # operator app headless against it. A Jump to chip outlines its group's first slide as next and puts nothing on the
 # screens, and Return, Next or the chip's play glyph then shows it; each chip names its key and says so. A group's
 # letter pressed in a text box, or after a press outside the slides, changes nothing, and after a click on a slide it
-# jumps. A double-click on a slide only puts it live, and its pencil opens the editor on it. A first click on a media
-# bin tile only picks it and says to click again, and a second click or Return puts it on the screens.
+# jumps. A double-click on a slide only puts it live, and its pencil opens the editor on it. A first click anywhere on a
+# media bin tile, its name too, only picks it and says to click again, and a second click there or Return puts it on
+# the screens.
 # Paths: ^crates/app/ui/(app\.js|app\.css|index\.html)$
 # Paths: ^scripts/verify/app-look-first\.sh$
 loop=app-look-first
@@ -78,12 +79,12 @@ ask pencil 'd.$$("#cueSlides .card")[1].querySelector(".pen").click();await d.un
   && ok "a slide's pencil opens the editor on that slide and leaves the screens alone" || fail "the pencil: live $(shown), app $(cat "$evidence/pencil.json")"
 ask pencil-done 'd.$("#edDone").click();await d.until(s=>s.mode==="run"&&s.cards===4)'
 
-ask tile-once "$jump"'tile("Dawn").querySelector(".pic").click();await d.until(s=>s.again.length===1);await d.hold(800)'
+ask tile-once "$jump"'tile("Dawn").querySelector(".t").click();await d.until(s=>s.again.length===1);await d.hold(800)'
 [ "$(shown)" = harbour:3 ] && [ "$(ui tile-once help)" = "Click again to show Dawn on every screen." ] && [ "$(ui tile-once again)" = '["Dawn"]' ] \
   && ok "a first click on a bin tile only picks it, saying Click again to show Dawn on every screen." || fail "a first click on a tile: live $(shown), app $(cat "$evidence/tile-once.json")"
-ask tile-twice "$jump"'tile("Dawn").querySelector(".pic").click();await d.hold(300)'
+ask tile-twice "$jump"'tile("Dawn").querySelector(".t").click();await d.hold(300)'
 wait_for "a second click to show Dawn" '[ "$(shown)" = dawn:0 ]' shown \
-  && ok "a second click on the tile puts it on the screens" || fail "a second click on a tile: live $(shown)"
+  && ok "a second click on the tile's name puts it on the screens, as a click anywhere on a tile does the same" || fail "a second click on a tile: live $(shown)"
 ask tile-return "$jump"'tile("Ember").querySelector(".pic").click();await d.until(s=>s.again.length===1);await d.hold(500);'"$(key Enter)"'await d.hold(300)'
 wait_for "Return to show the picked tile" '[ "$(shown)" = ember:0 ]' shown \
   && ok "Return shows the bin tile just picked" || fail "Return on a picked tile: live $(shown), app $(cat "$evidence/tile-return.json")"

@@ -44,9 +44,9 @@ video() { field "$evidence/status-$1.json" video "$2" 2>/dev/null || echo 0; }
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
 
 tile='const tile=(n)=>d.$$("#shelf .tile").find(b=>b.querySelector(".t").textContent===n);'
-ask board "$tile"'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=media]").click();await d.until(()=>tile("board"));tile("board").click();await d.until(s=>s.set&&s.scale==="fit")'
+ask board "$tile"'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=media]").click();await d.until(()=>tile("board"));tile("board").click();await d.until(s=>s.set&&s.scale==="fit");tile("board").click()'
 [ "$(ui board trim)" = False ] && wait_for "the board to go live fitted" 'looks fit 000000 ffffff' 'marks fit' \
-  && ok "a picked picture shows Scaling at Fit and no Start or End, and goes live with black at its sides" || fail "the picked picture: $(cat "$evidence/board.json"), frame $(marks fit)"
+  && ok "a picked picture shows Scaling at Fit and no Start or End, and a second click puts it live with black at its sides" || fail "the picked picture: $(cat "$evidence/board.json"), frame $(marks fit)"
 
 for step in fill:ff0000:ff0000:"its edges cut off" stretch:ff0000:ffffff:"pulled to the screen's shape" fit:000000:ffffff:"black at its sides again"; do
   IFS=: read -r scale edge top why <<< "$step"

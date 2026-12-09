@@ -657,7 +657,7 @@ function cueRow(cue, meta, from = null) {
     onPick: () => pickCue(cue, from),
     warning: cueWarning(cue),
   });
-  if (from && cue.kind === "media" && named("media", cue.media)?.kind === "audio") soundRow(button, cue.media, () => pickCue(cue, from, null, true));
+  if (cue.kind === "media" && named("media", cue.media)?.kind === "audio") soundRow(button, cue.media, () => pickCue(cue, from, null, true));
   button.browse = () => (hintsInstead(cue, from) ? hintRow(from) : pickCue(cue, from));
   button.addEventListener("contextmenu", (event) => {
     const lead = cueItems(cue, 0, from);
@@ -1367,11 +1367,24 @@ function renamingTile(item, input) {
 
 const MEDIA_WORD = { image: "picture", video: "video", audio: "sound" };
 const NAME_HINT = "Name it, like Welcome loop";
+const DOUBLE_CLICK_MS = 350;
 const UUID_NAME = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
 
-// A name a machine gave, such as a UUID brought over from another app, reads as Untitled until someone names it.
-function readableMedia(item) {
-  return UUID_NAME.test(item.name?.trim() ?? "") ? { ...item, name: `Untitled ${MEDIA_WORD[item.kind] ?? "media"}` } : item;
+const UNTITLED = new WeakSet();
+
+// A name a machine gave, such as a UUID brought over from another app, reads as Untitled until someone names it, and
+// a second of a kind as Untitled picture 2, numbered in shelf order.
+function readableMedia(list) {
+  if (!list) return list;
+  const count = {};
+  return list.map((item) => {
+    if (!UNTITLED.has(item) && !UUID_NAME.test(item.name?.trim() ?? "")) return item;
+    const word = MEDIA_WORD[item.kind] ?? "media";
+    count[word] = (count[word] ?? 0) + 1;
+    const untitled = { ...item, name: `Untitled ${word}${count[word] > 1 ? ` ${count[word]}` : ""}` };
+    UNTITLED.add(untitled);
+    return untitled;
+  });
 }
 
 // "Welcome loop · video · 0:42", the tooltip a media tile shows.
@@ -1418,18 +1431,24 @@ function tileName(name) {
   return el("span", { className: "tn", title: name }, name);
 }
 
-// A first click on a picture, video or camera picks it and a second puts it live, so a pointer resting on the bin
-// never shows something by mistake. A click on its name only picks it, as its name is where a double-click renames it.
+// A first click anywhere on a picture, video or camera picks it and a second puts it live, so a pointer resting on
+// the bin never shows something by mistake. A second click on its name waits out a double-click, which renames it.
 function binTile(button, kind) {
   button.classList.add("tile");
   button.title = button.querySelector(".t")?.textContent ?? "";
   button.dataset.kind = kind;
   button.prepend(el("span", { className: "pic" }, el("span", { className: "again" }, "Click again to show")));
   button.addEventListener("click", () => { button.armed = button.getAttribute("aria-current") === "true"; }, { capture: true });
+  const show = () => {
+    if (button.getAttribute("aria-current") === "true" && app.link === "up" && !app.sending && !locked()) showSlide(app.pick.cue, 0, null);
+  };
   button.addEventListener("click", (event) => {
-    if (event.target.closest?.(".t") || !button.armed) return;
-    if (app.link === "up" && !app.sending && !locked()) showSlide(app.pick.cue, 0, null);
+    if (!button.armed || kind === "audio" || event.detail > 1) return;
+    if (!event.target.closest?.(".t")) return show();
+    clearTimeout(button.showSoon);
+    button.showSoon = setTimeout(show, DOUBLE_CLICK_MS);
   });
+  button.addEventListener("dblclick", () => clearTimeout(button.showSoon));
   return button;
 }
 
@@ -1502,7 +1521,7 @@ function binCard(cue, meta, kind, item = null) {
   if (!item) return tile;
   renameOnName(tile, item.id, "bin");
   const pic = tile.querySelector(".pic");
-  if (kind === "audio") return tile;
+  if (kind === "audio") return placed(tile);
   pic.show = () => mediaThumb(item.id).then((url) => url && pic.prepend(el("img", { src: url, alt: "", draggable: false })));
   if (mediaThumbs.has(item.id)) pic.show();
   else thumbsInView($("#binTiles")).observe(pic);
@@ -1765,7 +1784,7 @@ function itemRow(playlist, cue, at) {
     event.dataTransfer?.setData("text/plain", cueLabel(cue));
   });
   item.addEventListener("dragend", endPlaylistDrag);
-  return item;
+  return placed(item);
 }
 
 function itemTarget(event) {
@@ -1996,18 +2015,19 @@ function playSound(media) {
   soundCommand("audio_play", { play: { media: [media], repeat: true, crossfade_ms: 0 } });
 }
 
-// A sound plays the same way wherever it sits: a click only picks it, and its row's play button, or Return on the
-// row, plays it, so a stray click never cuts into the music that's on. The button stops it while it plays.
+// A sound plays the same way wherever it sits: a click only picks it, and its play button, or Return on the row,
+// plays it, so a stray click never cuts into the music that's on. The button stops it while it plays. The row and
+// its play button are sibling buttons in one pair, so each takes focus and is announced on its own.
 function soundRow(button, media, play) {
   button.dataset.sound = media;
-  const glyph = el("span", { className: "rowplay", role: "button" });
-  glyph.addEventListener("click", (event) => {
-    event.stopPropagation();
+  const glyph = el("button", { className: "rowplay", type: "button" });
+  glyph.addEventListener("click", () => {
     if (app.link !== "up" || app.audio === undefined) return;
     if (soundOn(media)) fadeSound();
     else play();
   });
-  button.append(glyph);
+  button.playButton = glyph;
+  button.pair = el("div", { className: "soundrow" }, button, glyph);
   button.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     event.preventDefault();
@@ -2023,7 +2043,8 @@ function soundOn(media) {
 function markSound(button) {
   const on = soundOn(button.dataset.sound);
   button.classList.toggle("is-playing", on);
-  const glyph = button.querySelector(".rowplay");
+  button.pair.classList.toggle("is-playing", on);
+  const glyph = button.playButton;
   const label = on ? "Stop" : "Play";
   if (glyph.ariaLabel === label) return;
   glyph.ariaLabel = label;
@@ -2032,7 +2053,12 @@ function markSound(button) {
 }
 
 function markSounds() {
-  for (const button of document.querySelectorAll("#shelf [data-sound]")) markSound(button);
+  for (const button of document.querySelectorAll("#shelf [data-sound], #binTiles [data-sound]")) markSound(button);
+}
+
+// A row as it goes into a list: a sound's row with its play button beside it, any other row alone.
+function placed(button) {
+  return button.pair ?? button;
 }
 
 function trackRow(item) {
@@ -2058,7 +2084,7 @@ function trackRow(item) {
     const items = mediaItems(item.id);
     if (items.length) openMenu(menuAt(event, button), items);
   });
-  return button;
+  return placed(button);
 }
 
 function pickedTrack() {
@@ -2562,7 +2588,7 @@ async function loadLibrary() {
   app.libraryLoading = true;
   const edits = app.libraryEdits;
   const [answers, missing] = await Promise.all([
-    Promise.all(SHELVES.map((shelf) => invoke(shelf).then((body) => ({ list: body[shelf]?.filter((item) => !app.leaving.has(item.id)).map(shelf === "media" ? readableMedia : (item) => item) }), (fault) => ({ fault })))),
+    Promise.all(SHELVES.map((shelf) => invoke(shelf).then((body) => ({ list: (shelf === "media" ? readableMedia : (list) => list)(body[shelf]?.filter((item) => !app.leaving.has(item.id))) }), (fault) => ({ fault })))),
     invoke("missing_media").then((body) => new Set(body.missing.map((item) => item.media)), () => null),
   ]);
   const settings = await invoke("settings").catch(() => null);
@@ -5513,7 +5539,7 @@ async function importNow(store, sheet, err, shelf, cueFor) {
     if (store === importDeck) $("#find").value = "";
     await loadLibrary();
     pickCue(cueFor(stored));
-    if (store === importDeck) startRename("media", stored.id, "shelf", NAME_HINT);
+    if (store === importDeck) nameFresh(stored.id, "shelf", cueLabel(cueFor(stored)));
   } catch (fault) {
     sheetError($(err), fault);
   } finally {
@@ -6931,7 +6957,9 @@ function storeMedia(item) {
   const list = app.library.media?.list;
   if (!list) return;
   const at = list.findIndex((m) => m.id === item.id);
-  if (at >= 0) list[at] = readableMedia(item);
+  if (at < 0) return;
+  list[at] = item;
+  list.splice(0, list.length, ...readableMedia(list));
 }
 
 function renderMeter() {
@@ -7844,12 +7872,13 @@ async function undoClear() {
 let toastTimer;
 // `undo` is true for a clear, which Z also takes back, or the function that takes back a delete;
 // `done` runs once the toast goes, or another replaces it, without Undo.
-function toast(text, undo, done) {
+function toast(text, undo, done, act = "Undo") {
   settleToast();
   app.toastUndo = typeof undo === "function" ? undo : null;
   app.toastDone = done ?? null;
   $("#toastText").textContent = text;
   $("#toastUndo").hidden = !undo;
+  $("#toastAct").textContent = act;
   $("#toastUndo kbd").hidden = !!app.toastUndo;
   $("#toast").classList.add("on");
   armToast(undo ? 8000 : 2600);
@@ -7881,6 +7910,16 @@ function releaseToast(by) {
   toastHeld.delete(by);
   if (toastHeld.size || !$("#toast").classList.contains("on") || toastTimer !== null) return;
   armToast(Math.max(toastLeft, 1500));
+}
+
+// A file just brought in has its name ready to type over, unless something is on the screens: then a key meant for
+// the slides would land in the name box, so the toast offers Name it… instead and focus stays where it was.
+function nameFresh(id, where, name) {
+  if (describeLive(app.live) == null) {
+    toast(`Brought ${name} into the library`);
+    return startRename("media", id, where, NAME_HINT);
+  }
+  toast(`Brought ${name} into the library`, () => startRename("media", id, where, NAME_HINT), null, "Name it…");
 }
 
 function hideToast() {
@@ -10648,8 +10687,8 @@ document.addEventListener("drop", (event) => {
   if (target) return binDropped(target.into, cues, files);
   if (files && event.target.closest?.("#mediaBin")) return importDropped(files).then((got) => {
     if (!got.length) return;
-    toast(`Brought ${got.length === 1 ? cueLabel(got[0]) : `${got.length} file${got.length === 1 ? "" : "s"}`} into the library`);
-    if (got.length === 1) startRename("media", got[0].media, "bin", NAME_HINT);
+    if (got.length === 1) return nameFresh(got[0].media, "bin", cueLabel(got[0]));
+    toast(`Brought ${got.length} file${got.length === 1 ? "" : "s"} into the library`);
   });
   if (files) importFiles(files);
 });
