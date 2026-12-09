@@ -73,8 +73,8 @@ ask shelf-use "$(pick_item "Verse 1 of Harbour Song")"'await d.until(s=>!s.menu&
   && ok "picking Verse 1 on the Themes shelf sets that section alone in $two" || fail "the shelf's section choice: verse-1 $(kept_on verse-1), app $(cat "$evidence/shelf-use.json")"
 
 ask slide-menu "$(right_click '#cueSlides .card[data-index=\"1\"]')"'await d.until(s=>s.menu)'
-[ "$(ui slide-menu items)" = '["Edit words…", "Disable slide", "Chorus of Harbour Song…", "Harbour Song…", "Every song and passage in Sunday…"]' ] \
-  && ok "right-clicking the chorus slide offers Edit words… and Disable slide, then its group, its song and its playlist" || fail "the slide's menu: $(cat "$evidence/slide-menu.json")"
+[ "$(ui slide-menu items)" = '["Edit words…", "Disable slide", "Transition for this group…", "Chorus of Harbour Song…", "Harbour Song…", "Every song and passage in Sunday…"]' ] \
+  && ok "right-clicking the chorus slide offers Edit words…, Disable slide and Transition for this group…, then its group, its song and its playlist" || fail "the slide's menu: $(cat "$evidence/slide-menu.json")"
 ask slide-themes "$(pick_item "Chorus of Harbour Song…")"'await d.until(s=>s.menu&&s.itemThumbs>0)'
 ask slide-use "$(pick_item "$(python3 -I -c 'import json,sys; print([t["name"] for t in json.load(open(sys.argv[1]))["themes"] if t["id"]==sys.argv[2]][0])' "$evidence/themes.json" "$three")")"'await d.until(s=>!s.menu&&s.toast.startsWith("Chorus of Harbour Song"))'
 [ "$(ui slide-themes itemThumbs)" = "$count" ] && [ "$(kept_on chorus)" = "$three" ] \
