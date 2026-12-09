@@ -140,10 +140,10 @@ ask licence-clear "$(licence '')"'await d.until(s=>s.licenceNote==="Saved"&&s.li
 [ "$("$cli" settings show 2>> "$log")" = '{}' ] && ok "emptying Church licence number takes it out of the settings" || fail "clearing the licence number: engine $("$cli" settings show 2>&1), app $(cat "$evidence/licence-clear.json")"
 
 today="$(date +%Y-%m-%d)"
-ask export 'd.saveCsv=async(n,c)=>{window.__csv=n+"|"+c;return true};d.$("#ccliExport").click();await d.until(s=>s.exported!=="");delete d.saveCsv'
+ask export 'd.saveReport=async(r,n,c)=>{window.__csv=n+"|"+c;return true};d.$("#ccliExport").click();await d.until(s=>s.exported!=="");delete d.saveReport'
 [ "$(ui export exported)" = Saved ] && [[ "$(ui export csv)" == ccli-report-*-01-to-$today.csv'|"Song Title","CCLI Song Number","Author","Copyright","Digital","Print","Record","Translate"'*'"Harbour Lights","1234567",'*',"1","","",""' ]] \
   && ok "Export report saves CCLI's song usage report from the quarter's start to today, each song once with its days shown" || fail "exporting the report: $(cat "$evidence/export.json")"
-ask export-range 'd.$("#ccliFrom").value="2000-01-01";d.$("#ccliTo").value="2000-01-31";d.saveCsv=async(n,c)=>{window.__csv=n+"|"+c;return true};d.$("#ccliExport").click();await d.until(s=>s.exported!=="");delete d.saveCsv'
+ask export-range 'd.$("#ccliFrom").value="2000-01-01";d.$("#ccliTo").value="2000-01-31";d.saveReport=async(r,n,c)=>{window.__csv=n+"|"+c;return true};d.$("#ccliExport").click();await d.until(s=>s.exported!=="");delete d.saveReport'
 [ "$(ui export-range csv)" = 'ccli-report-2000-01-01-to-2000-01-31.csv|"Song Title","CCLI Song Number","Author","Copyright","Digital","Print","Record","Translate"' ] \
   && ok "a From and To before any song was shown give a report with no songs" || fail "exporting January 2000: $(cat "$evidence/export-range.json")"
 ask export-backwards 'd.$("#ccliFrom").value="2000-02-01";d.$("#ccliExport").click();await d.until(s=>s.exported!==""&&s.exported!=="Saved");d.$("#ccliFrom").value="2000-01-01"'

@@ -7,7 +7,7 @@
 # Paths: ^crates/engine/src/(pdf|media)\.rs$
 loop=app-drop
 usage="usage: scripts/verify/app-drop.sh [--bin <dir>]: drops made-up files on the operator app, headless, as the Finder would, and proves a PDF imports with its notes, several import as a batch, and a Keynote file says to export it to PowerPoint"
-snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(s)=>{const e=$(s);return e&&!e.hidden?e.textContent:""};return {tag,link:$("#link").dataset.state||"",importBtn:!!$("#importBtn")&&!$("#importBtn").disabled,pptx:!!($("#sheetPptx")||{}).open,pptxH:text("#pptxH"),pptxFile:text("#pptxFileName"),pptxErr:shown("#pptxErr"),pptxOff:!!($("#pptxImport")||{}).disabled,batch:!!($("#sheetBatch")||{}).open,batchDoneOff:!!($("#batchDone")||{}).disabled,batchRows:[...document.querySelectorAll("#batchList > div")].map(r=>r.querySelector(".k").textContent+"="+r.dataset.state+":"+r.querySelector(".v").textContent).join(" | "),cue:text("#cueTitle")}'
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(s)=>{const e=$(s);return e&&!e.hidden?e.textContent:""};return {tag,link:$("#link").dataset.state||"",importBtn:!!$("#importBtn")&&!$("#importBtn").disabled,pptx:!!($("#sheetPptx")||{}).open,pptxH:text("#pptxH"),pptxFile:text("#pptxFileName"),pptxErr:shown("#pptxErr"),pptxOff:!!($("#pptxImport")||{}).disabled,batch:!!($("#sheetBatch")||{}).open,batchDoneOff:!!($("#batchDone")||{}).disabled,batchRows:[...document.querySelectorAll("#batchList [data-state]")].map(r=>r.querySelector(".k").textContent+"="+r.dataset.state+":"+r.querySelector(".v").textContent).join(" | "),cue:text("#cueTitle")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 files="$scratch/files"

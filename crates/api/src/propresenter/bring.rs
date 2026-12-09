@@ -27,6 +27,10 @@ pub struct Brought {
     pub file: String,
     pub ok: bool,
     pub said: String,
+    /// What it came over without, each named, so a report can set the songs that changed apart.
+    pub left_out: Vec<String>,
+    /// The song it is in Songs as, so a report can open it in the editor.
+    pub song: Option<SongId>,
 }
 
 /// How far a bring has got through the library's songs, for another thread to show, and that
@@ -241,27 +245,30 @@ impl<'a> Run<'a> {
         deck: impl FnOnce() -> Result<Vec<DeckCue>, String>,
     ) {
         let read = bytes.and_then(|bytes| song(self.client, &bytes, name, &mut self.stored));
-        let (ok, said, named) = match read {
-            Ok(Opened::Song(from_file, said)) => (true, said, Some(Named::Song(from_file))),
+        let (landed, named) = match read {
+            Ok(Opened::Song(from_file, landed)) => (
+                Ok(Came {
+                    song: Some(from_file.song.clone()),
+                    ..landed
+                }),
+                Some(Named::Song(from_file)),
+            ),
             Ok(Opened::NoWords(said)) => match deck() {
-                Ok(cues) if !cues.is_empty() => {
-                    let (ok, said) = self.deck(&cues);
-                    (ok, said, Some(Named::Deck(cues)))
-                }
-                _ => (false, said, None),
+                Ok(cues) if !cues.is_empty() => (self.deck(&cues), Some(Named::Deck(cues))),
+                _ => (Err(said), None),
             },
-            Err(said) => (false, said, None),
+            Err(said) => (Err(said), None),
         };
         if let (Some(name), Some(named)) = (name, named) {
             self.by_file.insert(name.to_lowercase(), named);
         }
-        self.said.push(Brought { file, ok, said });
+        self.said.push(Brought::from(file, landed));
         self.progress.done.fetch_add(1, Ordering::Relaxed);
     }
 
     /// Sends each picture and video of a presentation with no words to Media, for the playlists
     /// that play it.
-    fn deck(&mut self, cues: &[DeckCue]) -> (bool, String) {
+    fn deck(&mut self, cues: &[DeckCue]) -> Landed {
         let mut tally = Tally::default();
         for cue in cues {
             media_cue(
@@ -273,8 +280,7 @@ impl<'a> Run<'a> {
             );
         }
         if tally.brought == 0 {
-            return (
-                false,
+            return Err(
                 "it holds no words, and none of the pictures and videos it plays could be \
                  brought to Media"
                     .to_owned(),
@@ -284,15 +290,7 @@ impl<'a> Run<'a> {
             "Added {} to Media for the playlists that play it",
             super::counted(tally.brought, "media file", "", &[])
         );
-        let left = tally.left();
-        (
-            true,
-            if left.is_empty() {
-                format!("{added}.")
-            } else {
-                format!("{added}. Left out {}.", left.join("; "))
-            },
-        )
+        Ok(Came::with(&added, tally.left()))
     }
 
     /// The playlists one document or workspace holds, or why they couldn't be read.
@@ -300,33 +298,29 @@ impl<'a> Run<'a> {
         let lists = match lists {
             Ok(lists) if !lists.is_empty() => lists,
             Ok(_) => {
-                let said = "it holds no playlists".to_owned();
-                self.said.push(Brought {
-                    file,
-                    ok: true,
-                    said,
-                });
+                let came = Came {
+                    said: "it holds no playlists".to_owned(),
+                    left_out: Vec::new(),
+                    song: None,
+                };
+                self.said.push(Brought::from(file, Ok(came)));
                 return;
             }
             Err(said) => {
-                self.said.push(Brought {
-                    file,
-                    ok: false,
-                    said,
-                });
+                self.said.push(Brought::from(file, Err(said)));
                 return;
             }
         };
         for list in lists {
             let file = format!("{file} › {}", list.name.trim());
-            let (ok, said) = playlist(
+            let landed = playlist(
                 self.client,
                 list,
                 &self.by_file,
                 &mut self.media,
                 &mut self.taken,
             );
-            self.said.push(Brought { file, ok, said });
+            self.said.push(Brought::from(file, landed));
         }
     }
 }
@@ -532,7 +526,11 @@ fn song(
     if stored.contains(&from_file.song) {
         return Ok(Opened::Song(
             from_file,
-            format!("{title} is already in Songs, so it was left as it is"),
+            Came {
+                said: format!("{title} is already in Songs, so it was left as it is"),
+                left_out: Vec::new(),
+                song: None,
+            },
         ));
     }
     let song = client
@@ -540,24 +538,70 @@ fn song(
         .map_err(|error| error.to_string())?;
     stored.insert(song.id.clone());
     let added = format!("Added {} to Songs", song.title.as_str());
-    let text = if read.left_out.is_empty() {
-        format!("{added}.")
-    } else {
-        format!("{added}. Left out {}.", read.left_out.join("; "))
-    };
     Ok(Opened::Song(
         FromFile {
             song: song.id,
             ..from_file
         },
-        text,
+        Came::with(&added, read.left_out),
     ))
+}
+
+/// What a row says of a song, deck or playlist that came over, and what it came without.
+struct Came {
+    said: String,
+    left_out: Vec<String>,
+    song: Option<SongId>,
+}
+
+impl Came {
+    /// "Added … to Songs.", or with what was left out named after it.
+    fn with(added: &str, left_out: Vec<String>) -> Self {
+        let said = if left_out.is_empty() {
+            format!("{added}.")
+        } else {
+            format!("{added}. Left out {}.", left_out.join("; "))
+        };
+        Self {
+            said,
+            left_out,
+            song: None,
+        }
+    }
+}
+
+/// A song, deck or playlist that came over, or why it didn't.
+type Landed = Result<Came, String>;
+
+impl Brought {
+    fn from(file: String, landed: Landed) -> Self {
+        match landed {
+            Ok(Came {
+                said,
+                left_out,
+                song,
+            }) => Self {
+                file,
+                ok: true,
+                said,
+                left_out,
+                song,
+            },
+            Err(said) => Self {
+                file,
+                ok: false,
+                said,
+                left_out: Vec::new(),
+                song: None,
+            },
+        }
+    }
 }
 
 /// A `.pro` file read: the song it brought and what its row says, or, holding no words, why it
 /// is no song.
 enum Opened {
-    Song(FromFile, String),
+    Song(FromFile, Came),
     NoWords(String),
 }
 
@@ -582,9 +626,9 @@ fn playlist(
     by_file: &HashMap<String, Named>,
     media: &mut MediaFiles,
     taken: &mut HashSet<PlaylistId>,
-) -> (bool, String) {
+) -> Landed {
     let Ok(name) = Label::try_from(list.name.trim().to_owned()) else {
-        return (false, "its name can't be a playlist's name".to_owned());
+        return Err("its name can't be a playlist's name".to_owned());
     };
     let slug = crate::songselect::slug(name.as_str(), crate::library::LIBRARY_ID_MAX_CHARS);
     let Ok(id) = PlaylistId::try_from(if slug.is_empty() {
@@ -592,16 +636,17 @@ fn playlist(
     } else {
         slug
     }) else {
-        return (false, "its name makes no playlist id".to_owned());
+        return Err("its name makes no playlist id".to_owned());
     };
     if taken.contains(&id) {
-        return (
-            true,
-            format!(
+        return Ok(Came {
+            said: format!(
                 "{} is already in Playlists, so it was left as it is",
                 name.as_str()
             ),
-        );
+            left_out: Vec::new(),
+            song: None,
+        });
     }
     let mut tally = Tally::default();
     let mut items = Vec::new();
@@ -658,7 +703,6 @@ fn playlist(
     match client.playlist_create(&stored) {
         Ok(playlist) => {
             taken.insert(id);
-            let left = tally.left();
             let items = super::counted(count, "item", "", &[]);
             let media = if tally.brought > 0 {
                 format!(
@@ -672,16 +716,9 @@ fn playlist(
                 "Added playlist {} with {items}{media}",
                 playlist.name.as_str()
             );
-            (
-                true,
-                if left.is_empty() {
-                    format!("{added}.")
-                } else {
-                    format!("{added}. Left out {}.", left.join("; "))
-                },
-            )
+            Ok(Came::with(&added, tally.left()))
         }
-        Err(error) => (false, error.to_string()),
+        Err(error) => Err(error.to_string()),
     }
 }
 
