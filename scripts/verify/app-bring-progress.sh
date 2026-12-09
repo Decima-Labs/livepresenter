@@ -1,19 +1,21 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home and the operator app headless against it, through `app_drive.sh`, and
-# brings over a made-up ProPresenter folder of 600 songs and one playlist. It checks that while the bring runs the
-# sheet counts the songs as they land ("Bringing over… 12 of 600 songs") with a bar that fills to match and a Cancel
-# button; that Esc does what Cancel does, keeping the sheet open, stopping after the song under way, saying "Stopped
-# after N of 600 songs" and "Playlists weren't brought over. Bring over again for the other 600-N songs and the
-# playlists.", and keeping exactly the N songs that landed; and that bringing the same folder over again brings the
-# rest, ending "Brought over 600 of 600 songs and 1 playlist" with every song and the playlist in the library and no
-# bar or Cancel.
+# brings over a made-up ProPresenter folder of 600 songs, a damaged file after them, and one playlist. It checks that
+# while the bring runs the sheet counts the songs as they land ("Bringing over… 12 of 601 songs") with a bar that
+# fills to match and a Cancel button; that Esc does what Cancel does, keeping the sheet open, stopping after the song
+# under way, saying "Stopped after N of 601 songs" and "It stopped before the playlists. Bring over the rest to add
+# them." beside a Bring over the rest button, and keeping exactly the N songs that landed; that Bring over the rest
+# brings the others and the playlist, its heading counting only what this bring brought, "Brought over 600-N of 601-N
+# songs and 1 playlist", with the damaged file under Needs a look; that Esc during Try it again cancels the retry as
+# it does the bring; and that a folder holding only a playlist says "Brought over 1 playlist", whose Open playlist
+# closes the sheet and opens it on the Playlists shelf.
 # Paths: ^crates/app/
 # Paths: ^crates/engine/
 # Paths: ^crates/api/src/propresenter/bring\.rs$
 # Paths: ^crates/cli/
 loop=app-bring-progress
-usage="usage: scripts/verify/app-bring-progress.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, brings over a made-up 600-song ProPresenter folder, and checks the sheet counts the songs as they land with a bar and Cancel, that Cancel stops and keeps what landed, and that a second bring brings the rest"
-snap='const rail=$("#batchRail");return {tag,link:$("#link").dataset.state||"",chooser:!!$("#sheetImportPick").open,sheet:!!$("#sheetBatch").open,head:$("#batchH").textContent,bar:!$("#batchBar").hidden,now:Number(rail.getAttribute("aria-valuenow")),max:Number(rail.getAttribute("aria-valuemax")),fill:$("#batchFill").style.width,cancel:$("#batchCancel").hidden?"hidden":$("#batchCancel").disabled?"off":"on",skipped:($("#batchSkipped")||{hidden:true}).hidden?"":$("#batchSkipped").textContent,doneOff:$("#batchDone").disabled,rows:$$("#batchList [data-state]").length}'
+usage="usage: scripts/verify/app-bring-progress.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, brings over a made-up 600-song ProPresenter folder, and checks the sheet counts the songs as they land with a bar and Cancel, that Esc stops and keeps what landed, that Bring over the rest brings the rest, that Esc cancels a retry, and that a playlist-only folder's heading and Open playlist work"
+snap='const rail=$("#batchRail");return {tag,link:$("#link").dataset.state||"",chooser:!!$("#sheetImportPick").open,sheet:!!$("#sheetBatch").open,head:$("#batchH").textContent,bar:!$("#batchBar").hidden,now:Number(rail.getAttribute("aria-valuenow")),max:Number(rail.getAttribute("aria-valuemax")),fill:$("#batchFill").style.width,cancel:$("#batchCancel").hidden?"hidden":$("#batchCancel").disabled?"off":"on",skipped:($("#batchSkipped")||{hidden:true}).hidden?"":$("#batchSkipped").textContent,doneOff:$("#batchDone").disabled,rows:$$("#batchList [data-state]").length,rest:!$("#batchRest").hidden,groups:$$("#batchList details").map(g=>g.dataset.group+":"+g.querySelector("summary").textContent),retry:($("#batchRetry")||{textContent:""}).textContent,actions:$$("#batchList [data-state] button").map(b=>b.getAttribute("aria-label")),shelf:app.shelf,pl:app.pick.from?.playlist??app.pick.playlist??""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 setup python3 -I - "$scratch/ProPresenter" <<'PY'
@@ -43,13 +45,18 @@ for n in range(600):
     group = ld(12, ld(1, uuid(1, f"G-{n}") + ld(2, "Verse 1") + ld(3, varint(1 << 3 | 5) + bytes(4))) + uuid(2, f"C-{n}"))
     with open(os.path.join(songs, f"{title}.pro"), "wb") as out:
         out.write(ld(3, title) + group + cue(f"C-{n}", f"A made-up line of song {n}"))
-lists = os.path.join(sys.argv[1], "Playlists")
-os.makedirs(lists)
-opening = ld(1, uuid(1, "I-0") + ld(2, "Opening") + ld(4, ld(1, ld(4, vi(1, 2) + ld(2, "Libraries/Default/Made Up Song 000.pro")))))
-sunday = uuid(1, "L-Sunday") + ld(2, "Made Up Sunday") + vi(3, 1) + ld(13, opening)
-root = uuid(1, "L-root") + ld(2, "root") + vi(3, 4) + ld(12, ld(1, sunday))
-with open(os.path.join(lists, "Presentation"), "wb") as out:
-    out.write(ld(1, ld(1, "made-up app info")) + vi(2, 1) + ld(3, root))
+with open(os.path.join(songs, "Zz Damaged.pro"), "wb") as out:
+    out.write(b"\xff\xfe not a presentation")
+def playlists(folder, lid, name, song):
+    lists = os.path.join(folder, "Playlists")
+    os.makedirs(lists)
+    opening = ld(1, uuid(1, "I-0") + ld(2, "Opening") + ld(4, ld(1, ld(4, vi(1, 2) + ld(2, song)))))
+    playlist = uuid(1, lid) + ld(2, name) + vi(3, 1) + ld(13, opening)
+    root = uuid(1, "L-root") + ld(2, "root") + vi(3, 4) + ld(12, ld(1, playlist))
+    with open(os.path.join(lists, "Presentation"), "wb") as out:
+        out.write(ld(1, ld(1, "made-up app info")) + vi(2, 1) + ld(3, root))
+playlists(sys.argv[1], "L-Sunday", "Made Up Sunday", "Libraries/Default/Made Up Song 000.pro")
+playlists(sys.argv[1] + " Lists", "L-Midweek", "Made Up Midweek", "Libraries/Default/Not Here.pro")
 PY
 
 start_engine
@@ -59,28 +66,47 @@ songs() { "$cli" song list 2>> "$log" | python3 -I -c 'import json,sys; print(le
 playlists() { "$cli" playlist list 2>> "$log" | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["playlists"]))'; }
 folder="$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$scratch/ProPresenter")"
 bring="d.pickFolder=async()=>$folder;try{d.\$(\"#importBtn\").click();await d.until(s=>s.chooser);d.\$(\"#impProLibrary\").click();"
+esc='const sheet=d.$("#sheetBatch");sheet.requestClose?sheet.requestClose():sheet.dispatchEvent(new Event("cancel",{cancelable:true}));'
 
 ask counting "await d.until(s=>s.link===\"up\");${bring}await d.until(s=>s.bar&&s.now>=1)}finally{delete d.pickFolder}"
 now="$(ui counting now)"
-[[ "$(ui counting head)" == "Bringing over… "*" of 600 songs" ]] && [ "$(ui counting max)" = 600 ] && [ "$now" -ge 1 ] && [ "$now" -lt 600 ] \
+[[ "$(ui counting head)" == "Bringing over… "*" of 601 songs" ]] && [ "$(ui counting max)" = 601 ] && [ "$now" -ge 1 ] && [ "$now" -lt 600 ] \
   && [ "$(ui counting fill)" != "0%" ] && [ "$(ui counting cancel)" = on ] && [ "$(ui counting doneOff)" = True ] \
-  && ok "while the bring runs the sheet counts the songs as they land, $now of 600, with a bar and Cancel" \
+  && ok "while the bring runs the sheet counts the songs as they land, $now of 601, with a bar and Cancel" \
   || fail "the bring's progress: $(cat "$evidence/counting.json")"
 
-ask stopped 'const sheet=d.$("#sheetBatch");sheet.requestClose?sheet.requestClose():sheet.dispatchEvent(new Event("cancel",{cancelable:true}));await d.until(s=>!s.sheet||!s.doneOff)'
+ask stopped "${esc}await d.until(s=>!s.sheet||!s.doneOff)"
 head="$(ui stopped head)"
 kept="${head#Stopped after }"
-kept="${kept%% of 600 songs}"
-[[ "$head" == "Stopped after "*" of 600 songs" ]] && [ "$kept" -lt 600 ] && [ "$(songs)" = "$kept" ] && [ "$(ui stopped rows)" = "$kept" ] \
+kept="${kept%% of 601 songs}"
+[[ "$head" == "Stopped after "*" of 601 songs" ]] && [ "$kept" -lt 600 ] && [ "$(songs)" = "$kept" ] && [ "$(ui stopped rows)" = "$kept" ] \
   && [ "$(ui stopped sheet)" = True ] && [ "$(ui stopped bar)" = False ] && [ "$(ui stopped cancel)" = hidden ] && [ "$(playlists)" = 0 ] \
-  && [ "$(ui stopped skipped)" = "Playlists weren't brought over. Bring over again for the other $((600 - kept)) songs and the playlists." ] \
-  && ok "Esc does what Cancel does: the sheet stays, the bring stops after the song under way, keeps the $kept songs that landed, and says the playlists weren't brought over" \
+  && [ "$(ui stopped skipped)" = "It stopped before the playlists. Bring over the rest to add them." ] && [ "$(ui stopped rest)" = True ] \
+  && ok "Esc does what Cancel does: the sheet stays, the bring stops after the song under way, keeps the $kept songs that landed, and offers to bring over the rest and the playlists" \
   || fail "Esc while bringing: library holds $(songs) songs and $(playlists) playlists, app $(cat "$evidence/stopped.json")"
 
-ask again "d.\$(\"#batchDone\").click();${bring}await d.until(s=>s.sheet&&!s.doneOff)}finally{delete d.pickFolder}"
-[ "$(ui again head)" = "Brought over 600 of 600 songs and 1 playlist" ] && [ "$(songs)" = 600 ] && [ "$(playlists)" = 1 ] \
-  && [ "$(ui again bar)" = False ] && [ "$(ui again cancel)" = hidden ] && [ -z "$(ui again skipped)" ] \
-  && ok "bringing the folder over again brings the rest and the playlist, counting songs and playlists apart" \
-  || fail "the second bring: library holds $(songs) songs and $(playlists) playlists, app $(cat "$evidence/again.json")"
+ask rest 'd.$("#batchRest").click();await d.until(s=>s.sheet&&!s.doneOff)'
+[ "$(ui rest head)" = "Brought over $((600 - kept)) of $((601 - kept)) songs and 1 playlist" ] && [ "$(songs)" = 600 ] && [ "$(playlists)" = 1 ] \
+  && [ "$(ui rest bar)" = False ] && [ "$(ui rest cancel)" = hidden ] && [ -z "$(ui rest skipped)" ] && [ "$(ui rest rest)" = False ] \
+  && [[ "$(ui rest groups)" == '["failed:Needs a look (1)", '*'"already:Already here ('"$kept"')"]' ]] && [ "$(ui rest retry)" = "Try it again" ] \
+  && ok "Bring over the rest brings the other songs and the playlist, counting only what it brought, with the $kept already here apart and the damaged file under Needs a look" \
+  || fail "Bring over the rest: library holds $(songs) songs and $(playlists) playlists, app $(cat "$evidence/rest.json")"
+
+ask retried "d.\$(\"#batchRetry\").click();await d.until(s=>s.head.startsWith(\"Trying again…\")&&s.cancel===\"on\");${esc}await d.until(s=>s.head.startsWith(\"Stopping after this song…\")&&s.cancel===\"off\");await d.until(s=>!s.doneOff)"
+[ "$(ui retried head)" = "Brought over $((600 - kept)) of $((601 - kept)) songs and 1 playlist" ] && [ "$(ui retried sheet)" = True ] && [ "$(ui retried cancel)" = hidden ] \
+  && [ "$(ui retried rest)" = False ] && [ -z "$(ui retried skipped)" ] && [ "$(songs)" = 600 ] \
+  && ok "Esc during Try it again cancels the retry as it does the bring, keeping the sheet and the report of the whole bring" \
+  || fail "Esc while trying again: library holds $(songs) songs, app $(cat "$evidence/retried.json")"
+
+folder="$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$scratch/ProPresenter Lists")"
+bring="d.pickFolder=async()=>$folder;try{d.\$(\"#importBtn\").click();await d.until(s=>s.chooser);d.\$(\"#impProLibrary\").click();"
+ask lists "d.\$(\"#batchDone\").click();${bring}await d.until(s=>s.sheet&&!s.doneOff&&s.groups.length>0)}finally{delete d.pickFolder}"
+[ "$(ui lists head)" = "Brought over 1 playlist" ] && [ "$(playlists)" = 2 ] && [ "$(ui lists actions)" = '["Open the playlist Made Up Midweek"]' ] \
+  && ok "a folder holding only a playlist says Brought over 1 playlist, and offers to open the playlist that came over with a placeholder" \
+  || fail "the playlist-only bring: library holds $(playlists) playlists, app $(cat "$evidence/lists.json")"
+
+ask opened 'd.$$("#batchList [data-state] button")[0].click();await d.until(s=>!s.sheet&&s.shelf==="playlists"&&s.pl!=="")'
+[ "$(ui opened pl)" = "$("$cli" playlist list 2>> "$log" | python3 -I -c 'import json,sys; print([p["id"] for p in json.load(sys.stdin)["playlists"] if p["name"]=="Made Up Midweek"][0])')" ] \
+  && ok "Open playlist closes the sheet and opens Made Up Midweek on the Playlists shelf" || fail "Open playlist: app $(cat "$evidence/opened.json")"
 
 finish

@@ -4,16 +4,22 @@
 # file that can't be read. It checks that the finished sheet sorts the rows into "Needs a look (1)", open, then "Came
 # over with changes (1)" and "Came over cleanly (1)", folded; that its Changed filter shows only the changed song's
 # group, open; that "Save this report…" hands the save dialog a Bring over report naming the unreadable file and the
-# changed song with what it left out, and not the clean song; that once the file is mended its row's "Try again" brings
-# it, leaving "Came over with changes (1)" open and "Came over cleanly (2)"; and that the changed song's "Open in
-# editor" closes the sheet and opens that song in the editor.
+# changed song with what it left out, and not the clean song; that once the file is mended the Needs a look group's
+# "Try it again" brings it, leaving "Came over with changes (1)" open and "Came over cleanly (2)"; that the changed
+# song's "Open in editor", labelled "Open Changed Song in the editor", closes the sheet and opens that song in the
+# editor beside "Back to the report", which brings the sheet back; that bringing the folder again says "Everything in
+# it is already here" over "Already here (3)"; and that a ProPresenter workspace's walk-in loop, which brought only
+# pictures, offers "Show in Media", which closes the sheet and opens Media.
 # Paths: ^crates/app/
 # Paths: ^crates/engine/
 # Paths: ^crates/api/src/propresenter(\.rs|/bring\.rs)$
 # Paths: ^crates/cli/
+# Paths: ^scripts/verify/propresenter-workspace\.sqlite3$
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-bring-report
-usage="usage: scripts/verify/app-bring-report.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, brings over a made-up ProPresenter folder with a clean song, a changed song and an unreadable file, and checks the finished sheet groups the rows, filters them, saves a report of the ones that need a look or changed, tries a mended file again and opens the changed song in the editor"
-snap='return {tag,link:$("#link").dataset.state||"",chooser:!!$("#sheetImportPick").open,sheet:!!$("#sheetBatch").open,doneOff:$("#batchDone").disabled,head:$("#batchH").textContent,show:!($("#batchShow")||{hidden:true}).hidden,pressed:($("#batchShow [aria-pressed=true]")||{dataset:{}}).dataset.show||"",groups:$$("#batchList details").map(g=>g.dataset.group+":"+(g.open?"open":"shut")+":"+g.querySelector("summary").textContent),save:!($("#batchSave")||{hidden:true}).hidden,note:($("#batchNote")||{textContent:""}).textContent,saved:window.__saved||[],actions:$$("#batchList [data-state] button").map(b=>b.textContent),edit:!$("#edit").hidden,edTitle:($("#edTitle")||{}).textContent||""}'
+usage="usage: scripts/verify/app-bring-report.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, brings over a made-up ProPresenter folder with a clean song, a changed song and an unreadable file, and checks the finished sheet groups the rows, filters them, saves a report of the ones that need a look or changed, tries a mended file again, opens the changed song in the editor and comes back to the report, sets apart what was already here, and opens Media for a walk-in loop"
+snap='return {tag,link:$("#link").dataset.state||"",chooser:!!$("#sheetImportPick").open,sheet:!!$("#sheetBatch").open,doneOff:$("#batchDone").disabled,head:$("#batchH").textContent,show:!($("#batchShow")||{hidden:true}).hidden,pressed:($("#batchShow [aria-pressed=true]")||{dataset:{}}).dataset.show||"",groups:$$("#batchList details").map(g=>g.dataset.group+":"+(g.open?"open":"shut")+":"+g.querySelector("summary").textContent),save:!($("#batchSave")||{hidden:true}).hidden,note:($("#batchNote")||{textContent:""}).textContent,saved:window.__saved||[],actions:$$("#batchList [data-state] button").map(b=>b.textContent),labels:$$("#batchList [data-state] button").map(b=>b.getAttribute("aria-label")),retry:($("#batchRetry")||{textContent:""}).textContent,edit:!$("#edit").hidden,edTitle:($("#edTitle")||{}).textContent||"",back:!($("#edReport")||{hidden:true}).hidden,shelf:app.shelf}'
+read -r _ _ ffmpeg_cache < <("$(git rev-parse --show-toplevel)/scripts/lgpl-ffmpeg.sh") || { echo "$loop: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 setup python3 -I - "$scratch/ProPresenter" <<'PY'
@@ -48,7 +54,20 @@ with open(os.path.join(songs, "Broken Song.pro"), "wb") as out:
     out.write(b"\xff\xfe not a presentation")
 PY
 
-start_engine
+# A made-up ProPresenter workspace, the one propresenter-workspace.sh brings, with the walk-in loop's two pictures.
+workspace="$scratch/Workspace"
+setup mkdir -p "$workspace/DocumentStore" "$workspace/Media/Assets"
+setup cp "$root/scripts/verify/propresenter-workspace.sqlite3" "$workspace/DocumentStore/workspace-v1.sqlite3"
+setup python3 -I - "$workspace/Media/Assets/Walk In.png" "$workspace/Media/Assets/Deck Still.png" <<'PY'
+import struct, sys, zlib
+chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
+for path in sys.argv[1:]:
+    raw = b"".join(b"\x00" + bytes([40, 40, 200]) * 4 for _ in range(4))
+    with open(path, "wb") as f:
+        f.write(b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 4, 4, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+PY
+
+start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin"
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
 
 folder="$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$scratch/ProPresenter")"
@@ -78,13 +97,34 @@ PY
 
 songs() { "$cli" song list 2>> "$log" | python3 -I -c 'import json,sys; print(" ".join(sorted(s["id"] for s in json.load(sys.stdin)["songs"])))'; }
 setup cp "$scratch/broken-mended.pro" "$scratch/ProPresenter/Libraries/Default/Broken Song.pro"
-ask retried 'd.$("#batchShow [data-show=all]").click();await d.until(s=>s.pressed==="all");d.$$("#batchList [data-state=failed] button").find(b=>b.textContent==="Try again").click();await d.until(s=>s.groups.length===2&&!s.doneOff)'
+ask shown 'd.$("#batchShow [data-show=all]").click();await d.until(s=>s.pressed==="all")'
+[ "$(ui shown retry)" = "Try it again" ] && [ "$(ui shown actions)" = '["Open in editor"]' ] \
+  && ok "Needs a look offers one Try it again for its rows, and no row its own" || fail "the Needs a look group's button: $(cat "$evidence/shown.json")"
+
+ask retried 'd.$("#batchRetry").click();await d.until(s=>s.groups.length===2&&!s.doneOff)'
 [ "$(ui retried groups)" = '["changed:open:Came over with changes (1)", "clean:shut:Came over cleanly (2)"]' ] && [ "$(ui retried head)" = "Brought over 3 of 3 songs" ] \
-  && [ "$(songs)" = "broken-song changed-song clean-song" ] && [ "$(ui retried actions)" = '["Open in editor"]' ] \
-  && ok "once the file is mended, its row's Try again brings it into Songs and the sheet has nothing left that needs a look" \
-  || fail "Try again: songs $(songs), app $(cat "$evidence/retried.json")"
+  && [ "$(songs)" = "broken-song changed-song clean-song" ] && [ "$(ui retried labels)" = '["Open Changed Song in the editor"]' ] \
+  && ok "once the file is mended, Try it again brings it into Songs and the sheet has nothing left that needs a look; the changed song's button names it" \
+  || fail "Try it again: songs $(songs), app $(cat "$evidence/retried.json")"
 
 ask edited 'd.$$("#batchList [data-state] button").find(b=>b.textContent==="Open in editor").click();await d.until(s=>s.edit&&s.edTitle==="Changed Song")'
-[ "$(ui edited sheet)" = False ] && ok "the changed song's Open in editor closes the sheet and opens Changed Song in the editor" || fail "Open in editor: $(cat "$evidence/edited.json")"
+[ "$(ui edited sheet)" = False ] && [ "$(ui edited back)" = True ] \
+  && ok "the changed song's Open in editor closes the sheet and opens Changed Song in the editor, beside Back to the report" || fail "Open in editor: $(cat "$evidence/edited.json")"
+
+ask back 'd.$("#edReport").click();await d.until(s=>s.sheet&&!s.edit)'
+[ "$(ui back groups)" = '["changed:open:Came over with changes (1)", "clean:shut:Came over cleanly (2)"]' ] && [ "$(ui back back)" = False ] \
+  && ok "Back to the report closes the editor and brings the report back as it was" || fail "Back to the report: $(cat "$evidence/back.json")"
+
+ask again "d.\$(\"#batchDone\").click();d.pickFolder=async()=>$folder;try{d.\$(\"#importBtn\").click();await d.until(s=>s.chooser);d.\$(\"#impProLibrary\").click();await d.until(s=>s.sheet&&!s.doneOff&&s.groups.length>0)}finally{delete d.pickFolder}"
+[ "$(ui again head)" = "Everything in it is already here" ] && [ "$(ui again groups)" = '["already:open:Already here (3)"]' ] \
+  && ok "bringing the folder again says everything in it is already here, under Already here (3)" || fail "bringing it again: $(cat "$evidence/again.json")"
+
+deck="$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$workspace")"
+ask deck "d.\$(\"#batchDone\").click();d.pickFolder=async()=>$deck;try{d.\$(\"#importBtn\").click();await d.until(s=>s.chooser);d.\$(\"#impProLibrary\").click();await d.until(s=>s.sheet&&!s.doneOff&&s.groups.length>0)}finally{delete d.pickFolder}"
+[[ "$(ui deck labels)" == *'"Show what Walk-In Loop brought in Media"'* ]] && [[ "$(ui deck labels)" == *'"Open the playlist Midweek"'* ]] \
+  && ok "a workspace's walk-in loop offers Show in Media and a playlist with placeholders Open playlist, each named" || fail "the workspace's report: $(cat "$evidence/deck.json")"
+
+ask media 'd.$$("#batchList [data-state] button").find(b=>b.getAttribute("aria-label")==="Show what Walk-In Loop brought in Media").click();await d.until(s=>!s.sheet&&s.shelf==="media")'
+[ "$(ui media shelf)" = media ] && ok "Show in Media closes the sheet and opens Media" || fail "Show in Media: $(cat "$evidence/media.json")"
 
 finish

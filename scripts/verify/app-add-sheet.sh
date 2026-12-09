@@ -3,7 +3,8 @@
 # `app_drive.sh`. It checks that Add to playlist opens with its search field focused and the playlists opened lately
 # first, latest first, then the rest; that Replace stays behind "Replace an item instead" until that is pressed; that
 # typing narrows the list and Return adds to the first match, straight after the item open in it, saying "Added Candle
-# Hymn after Gather Us In in Sunday 9 AM. ⌘Z removes it."; and that Command-Z takes it out of the playlist again.
+# Hymn after Gather Us In in Sunday 9 AM. ⌘Z removes it."; and that Command-Z takes it out of the playlist again,
+# with a toast saying "Took Candle Hymn back out of Sunday 9 AM".
 # Paths: ^crates/app/
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -44,8 +45,8 @@ ask added 'd.type("#plFind","sun");await d.until(s=>s.rows.length===1);d.$("#plF
   && ok "typing narrows the list to Sunday 9 AM and Return adds Candle Hymn straight after the open Gather Us In, saying how to undo it" \
   || fail "adding from the search: engine $(items sunday-9-am), app $(cat "$evidence/added.json")"
 
-ask undone 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"z",metaKey:true,bubbles:true,cancelable:true}));await d.until(s=>!s.toast.startsWith("Added"))'
+ask undone 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"z",metaKey:true,bubbles:true,cancelable:true}));await d.until(s=>s.toast==="Took Candle Hymn back out of Sunday 9 AM")'
 wait_for "Command-Z to take Candle Hymn out" '[ "$(items sunday-9-am)" = "gather harbour" ]' \
-  && ok "Command-Z takes Candle Hymn out of Sunday 9 AM again" || fail "Command-Z: engine $(items sunday-9-am), app $(cat "$evidence/undone.json")"
+  && [ "$(ui undone toast)" = "Took Candle Hymn back out of Sunday 9 AM" ] && ok "Command-Z takes Candle Hymn out of Sunday 9 AM again, and a toast says so" || fail "Command-Z: engine $(items sunday-9-am), app $(cat "$evidence/undone.json")"
 
 finish

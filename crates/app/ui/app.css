@@ -330,6 +330,8 @@ dialog.sheet > .body { flex: 1 1 auto; min-height: 0; overflow: auto; }
 #batchShow { flex: none; margin-bottom: var(--s-4); }
 .bringgroup > summary { padding: var(--s-4) 0; font-weight: var(--w-semi); cursor: default; border-bottom: 1px solid var(--line); }
 .bringgroup + .bringgroup > summary { margin-top: var(--s-2); }
+.bringtools { align-items: center; }
+.bringgroup .bringtools { padding: var(--s-4) 0; }
 input[type=checkbox]:not(.switch) { appearance: none; flex: none; display: inline-grid; place-content: center; width: 16px; height: 16px; margin: 0 var(--s-3) 0 0; vertical-align: -3px; border: 1px solid var(--line-2); border-radius: var(--r-xs); background: var(--field); cursor: pointer; transition: background .15s, border-color .15s; }
 input[type=checkbox]:not(.switch)::before { content: ""; width: 9px; height: 5px; margin-top: calc(-1 * var(--s-1)); border: solid var(--accent-ink); border-width: 0 0 2px 2px; transform: rotate(-45deg) scale(0); transition: transform .12s var(--ease); }
 input[type=checkbox]:not(.switch):checked { background: var(--accent); border-color: var(--accent); }

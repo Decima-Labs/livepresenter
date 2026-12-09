@@ -223,9 +223,9 @@ ask bundle-again 'd.$("#batchDone").click();'"$(pick "$files/evening.lpbundle" "
   && ok "the same bundle picked again is refused, saying why, and changes nothing" || fail "the second bundle import: $(ui bundle-again batchRows); playlists $(playlists)"
 
 ask bring 'd.$("#batchDone").click();d.pickFolder=async()=>'"$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$files/ProPresenter")"';try{d.$("#importBtn").click();await d.until(s=>s.chooser);d.$("#impProLibrary").click();await d.until(s=>s.batch&&!s.batchDoneOff)}finally{delete d.pickFolder}'
-[ "$(ui bring batchRows)" = "Libraries/Default/Plain Order.pro=done:Plain Order is already in Songs, so it was left as it is | Libraries/Default/Third Song.pro=done:Added Third Song to Songs. | Playlists/Presentation › Sunday Morning=done:Added playlist Sunday Morning with 2 items." ] \
-  && [ "$(ui bring batchH)" = "Brought over 2 of 2 songs and 1 playlist" ] && [ "$(stored song list)" = "plain-order quiet-sails second-song third-song" ] && [ "$(playlists)" = "evening sunday-morning" ] \
-  && ok "Bring over from ProPresenter takes the picked folder's songs and playlists in one go, leaves a stored song as it is and says what each left out" \
+[ "$(ui bring batchRows)" = "Libraries/Default/Third Song.pro=done:Added Third Song to Songs. | Playlists/Presentation › Sunday Morning=done:Added playlist Sunday Morning with 2 items. | Libraries/Default/Plain Order.pro=done:Plain Order is already in Songs, so it was left as it is" ] \
+  && [ "$(ui bring batchH)" = "Brought over 1 of 1 song and 1 playlist" ] && [ "$(stored song list)" = "plain-order quiet-sails second-song third-song" ] && [ "$(playlists)" = "evening sunday-morning" ] \
+  && ok "Bring over from ProPresenter takes the picked folder's songs and playlists in one go, leaves a stored song as it is, listed last and not counted as brought over, and says what each left out" \
   || fail "bringing the library over: $(ui bring batchRows); $(ui bring batchH); songs $(stored song list); playlists $(playlists)"
 
 ask new-playlist 'd.$("#batchDone").click();d.$("[data-shelf=playlists]").click();d.$("#newPlBtn").click();await d.until(s=>s.plFolder!=="")'

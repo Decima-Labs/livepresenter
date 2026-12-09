@@ -1,10 +1,10 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home with a song and its copy, both in a playlist, and the operator app
 # headless against it, through `app_drive.sh`. It imports a batch holding a third copy, and checks that the import's
-# report offers to tidy the duplicate song; that it opens the Duplicate songs sheet with all three copies, the one
-# most used first; that Merge keeps the copy picked, moves every playlist item to it and leaves no duplicates; that
-# Undo merge puts the songs and the playlist back exactly; that the Songs shelf's Duplicates… button opens the
-# sheet again; and that the native Library menu's Find Duplicate Songs… runs what opens it.
+# report offers to tidy the 2 duplicate songs, counting each copy past the first; that it opens the Duplicate songs
+# sheet with all three copies, the one most used first; that Merge keeps the copy picked, moves every playlist item to
+# it and leaves no duplicates; that Undo merge puts the songs and the playlist back exactly; that the Songs shelf's
+# Duplicates… button opens the sheet again; and that the native Library menu's Find Duplicate Songs… runs what opens it.
 # Paths: ^crates/app/
 loop=app-duplicates
 usage="usage: scripts/verify/app-duplicates.sh [--bin <dir>]: starts the engine with a song and its copy in a playlist and the operator app headless against it, imports a batch holding a third copy, then checks the import's report offers to tidy the duplicate, that the Duplicate songs sheet lists all three with the most used first, that Merge keeps the picked copy, moves every playlist item to it and leaves no duplicates, that Undo merge puts the songs and playlist back exactly, that the Songs shelf's Duplicates… button opens the sheet, and that the native Library menu runs what opens it"
@@ -37,8 +37,8 @@ songs() { "$cli" song list 2>> "$log" | python3 -I -c 'import json,sys; print(" 
 cued() { "$cli" playlist show sunday 2>> "$log" | python3 -I -c 'import json,sys; print(" ".join(i.get("song", "-") for i in json.load(sys.stdin)["items"]))'; }
 
 ask batch "await d.until(s=>s.link===\"up\");$(pick_many "$scratch/harbour-new.txt" "Harbour Lights - new.txt" "$scratch/lone-pine.txt" "Lone Pine.txt")await d.until(s=>s.batch&&!s.batchDoneOff&&s.batchDupes!==\"\")"
-[ "$(ui batch batchDupes)" = "Tidy 1 duplicate song…" ] && [ "$(songs)" = "harbour-lights harbour-lights-2 harbour-lights-new lone-pine" ] \
-  && ok "after a batch import that brings in a third copy, the import's report offers to tidy 1 duplicate song" || fail "the import's report: songs $(songs), app $(cat "$evidence/batch.json")"
+[ "$(ui batch batchDupes)" = "Tidy 2 duplicate songs…" ] && [ "$(songs)" = "harbour-lights harbour-lights-2 harbour-lights-new lone-pine" ] \
+  && ok "after a batch import that brings in a third copy, the import's report offers to tidy the 2 copies it can merge away" || fail "the import's report: songs $(songs), app $(cat "$evidence/batch.json")"
 "$cli" playlist show sunday > "$evidence/playlist-before.json" 2>> "$log"
 "$cli" song show harbour-lights > "$evidence/kept-before.json" 2>> "$log"
 

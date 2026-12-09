@@ -1711,20 +1711,24 @@ async function moveItem(playlist, from, to, undoable = true) {
   keepLiveFrom(moved(app.liveFrom));
   app.held = moved(app.held);
   storePlaylist(stored);
-  if (!cue || !undoable) return;
-  const key = cueKey(cue);
-  const back = () => {
-    app.plUndo = null;
-    if (cueKey(named("playlists", playlist)?.items[to]) === key) moveItem(playlist, to, from, false);
-  };
-  offerPlUndo(`Moved ${cueLabel(cue)} ${to < from ? "up" : "down"}. ⌘Z moves it back.`, back);
+  if (cue && undoable) {
+    const key = cueKey(cue);
+    const back = async () => cueKey(named("playlists", playlist)?.items[to]) === key && moveItem(playlist, to, from, false);
+    offerPlUndo(`Moved ${cueLabel(cue)} ${to < from ? "up" : "down"}. ⌘Z moves it back.`, back, `Moved ${cueLabel(cue)} back`);
+  }
+  return true;
 }
 
 // A playlist add or move can be taken back only while its toast shows, and only until something goes live.
-function offerPlUndo(text, back) {
-  app.plUndo = back;
-  toast(text, back, () => {
-    if (app.plUndo === back) app.plUndo = null;
+// `back` says whether it put things back, and a toast then names what it reversed.
+function offerPlUndo(text, back, undone) {
+  const run = async () => {
+    app.plUndo = null;
+    if (await back()) toast(undone);
+  };
+  app.plUndo = run;
+  toast(text, run, () => {
+    if (app.plUndo === run) app.plUndo = null;
   });
 }
 
@@ -3266,13 +3270,11 @@ async function addToPlaylist(playlist, replace, after = heldAt(playlist), unlive
     toast(`Put ${cueLabel(cue)} in place of ${old} in ${stored.name}`);
     return;
   }
-  const back = () => {
-    app.plUndo = null;
-    if (cueKey(named("playlists", playlist.id)?.items[landed]) === cueKey(cue)) takeOut(playlist.id, landed);
-  };
+  const back = async () => cueKey(named("playlists", playlist.id)?.items[landed]) === cueKey(cue) && takeOut(playlist.id, landed);
   const went = before ? `after ${cueLabel(before)}` : "in first";
   offerPlUndo(unlive ? `Nothing from ${stored.name} is live, so ${cueLabel(cue)} went ${went}. ⌘Z removes it.`
-    : `Added ${cueLabel(cue)}${before ? ` after ${cueLabel(before)}` : ""} in ${stored.name}. ⌘Z removes it.`, back);
+    : `Added ${cueLabel(cue)}${before ? ` after ${cueLabel(before)}` : ""} in ${stored.name}. ⌘Z removes it.`, back,
+  `Took ${cueLabel(cue)} back out of ${stored.name}`);
 }
 
 // Return on a song picked from the Songs shelf adds the song to the docked playlist.
@@ -3311,6 +3313,7 @@ async function takeOut(playlist, at) {
   keepLiveFrom(shifted(app.liveFrom));
   app.held = shifted(app.held);
   storePlaylist(stored);
+  return true;
 }
 
 async function createPlaylist() {
@@ -4296,17 +4299,16 @@ async function setGroupMove(cue, id, move) {
   }
   if (app.pick.kind === "cue") loadSlides(app.pick.cue);
   const back = async () => {
-    app.plUndo = null;
     try {
       await putGroupMoves(await invoke("song", { id: cue.song }), id, was?.transition, was?.transitions);
     } catch (fault) {
       toast(`The group's transition wasn't put back: ${faultText(fault)}`);
-      return;
+      return false;
     }
     if (app.pick.kind === "cue") loadSlides(app.pick.cue);
+    return true;
   };
-  app.plUndo = back;
-  toast(`Every ${sectionLabel(id)} slide now ${moveVerb(move)}. ⌘Z puts it back.`, back);
+  offerPlUndo(`Every ${sectionLabel(id)} slide now ${moveVerb(move)}. ⌘Z puts it back.`, back, `Put the ${sectionLabel(id)} transitions back`);
 }
 
 function putGroupMoves(song, id, transition, transitions) {
@@ -5408,10 +5410,10 @@ async function pickProFolder() {
 
 async function bringFolder(folder, fault) {
   if (!folder && !fault) return;
-  app.batch = { rows: [], running: !fault, bringing: true, songs: null, stopping: false, folder };
+  app.batch = { rows: [], running: !fault, bringing: true, songs: null, progress: null, stopping: false, folder };
   $("#batchNote").textContent = "";
   if (fault) app.batch.rows = [{ name: "ProPresenter", said: faultText(fault), ok: false }];
-  $("#sheetBatch").showModal();
+  if (!$("#sheetBatch").open) $("#sheetBatch").showModal();
   renderBatch();
   if (fault) return;
   const batch = app.batch;
@@ -5419,12 +5421,14 @@ async function bringFolder(folder, fault) {
     const bringing = invoke("propresenter_bring", { folder });
     countBrought(batch);
     const brought = await bringing;
-    batch.songs = (await invoke("propresenter_bring_progress").catch(() => null)) ?? batch.songs;
+    batch.songs = (await invoke("propresenter_bring_progress").catch(() => null)) ?? batch.progress;
     app.batch.rows = brought.map(broughtRow);
   } catch (error) {
+    batch.failed = true;
     app.batch.rows = [{ name: folder.replace(/\/+$/, "").split("/").pop() || "ProPresenter", said: faultText(error), ok: false }];
   }
   app.batch.running = false;
+  app.batch.stopping = false;
   const landed = app.batch.rows.find((r) => r.ok)?.ok;
   if (landed) app.shelf = landed;
   await loadLibrary();
@@ -5432,60 +5436,130 @@ async function bringFolder(folder, fault) {
 }
 
 function broughtRow(row) {
-  return { name: row.file, said: row.said, left: row.left_out, song: row.song, ok: row.ok && (row.file.includes(" › ") ? "playlists" : "songs") };
+  return { name: row.file, said: row.said, left: row.left_out, opens: row.opens, already: row.already, ok: row.ok && (row.file.includes(" › ") ? "playlists" : "songs") };
 }
 
-// Bringing the folder over again lands only what's still missing, so every row that failed gets a fresh try at once.
+// Bringing the folder over again lands only what's still missing, so every row that failed gets a fresh try at once,
+// counted on the bar with Cancel and Esc as the bring itself is. Whatever it brings that the stopped bring never
+// reached joins the report too.
 async function retryBring() {
   const batch = app.batch;
   if (!batch?.folder || batch.running || batch.retrying) return;
   batch.retrying = true;
+  batch.progress = null;
   $("#batchNote").textContent = "";
   renderBatch();
+  countBrought(batch);
   try {
-    const again = new Map((await invoke("propresenter_bring", { folder: batch.folder })).map((row) => [row.file, broughtRow(row)]));
-    batch.rows = batch.rows.map((row) => (row.ok === false && again.has(row.name) ? again.get(row.name) : row));
+    const again = (await invoke("propresenter_bring", { folder: batch.folder })).map(broughtRow);
+    const songs = await invoke("propresenter_bring_progress").catch(() => null);
+    const fresh = new Map(again.map((row) => [row.name, row]));
+    const had = new Set(batch.rows.map((row) => row.name));
+    batch.rows = batch.failed ? again : [...batch.rows.map((row) => (row.ok === false && fresh.has(row.name) ? fresh.get(row.name) : row)), ...again.filter((row) => !had.has(row.name))];
+    // A retry stopped short leaves a bring that went through the whole library as whole.
+    if (songs && (songs.whole || !batch.songs?.whole)) batch.songs = songs;
+    batch.failed = false;
   } catch (fault) {
     $("#batchNote").textContent = faultText(fault);
   }
   batch.retrying = false;
+  batch.stopping = false;
   await loadLibrary();
   renderBatch();
 }
 
-// A song that lost something on the way opens in the editor, to put back what it needs.
+// What a row came over as, by name: the song's file name, or the playlist's.
+function rowTitle(row) {
+  return isPlaylistRow(row) ? row.name.split(" › ").pop() : row.name.split("/").pop().replace(/\.pro$/i, "");
+}
+
+// A song that lost something on the way opens in the editor, to put back what it needs, with the
+// way back to the report beside Done.
 async function editBrought(id) {
   $("#sheetBatch").close();
   app.shelf = "songs";
   await pickCue({ kind: "song", song: id });
-  if (app.slides?.song?.id === id) openEditor();
+  if (app.slides?.song?.id !== id || locked()) return reopenReport();
+  openEditor();
+  app.reportBack = app.batch;
+  $("#edReport").hidden = false;
 }
 
-// The engine counts the songs as they land, so a library of a thousand shows how far it's got.
+function reopenReport() {
+  if (!app.batch || $("#sheetBatch").open) return;
+  $("#sheetBatch").showModal();
+  renderBatch();
+}
+
+// A playlist that lost something opens on its shelf, and a presentation that brought only pictures
+// and videos opens Media, where they went.
+function openBroughtPlaylist(id) {
+  $("#sheetBatch").close();
+  showPlaylist(id);
+}
+
+function showBroughtMedia() {
+  $("#sheetBatch").close();
+  setMode("run");
+  app.shelf = "media";
+  app.drawn.shelf = null;
+  renderShelf();
+}
+
+// What each row that came over with changes offers, named for the row it acts on.
+function broughtAction(row) {
+  const title = rowTitle(row);
+  switch (row.opens?.kind) {
+    case "song": return el("button", { className: "btn", type: "button", "aria-label": `Open ${title} in the editor`, onclick: () => editBrought(row.opens.song) }, "Open in editor");
+    case "playlist": return el("button", { className: "btn", type: "button", "aria-label": `Open the playlist ${title}`, onclick: () => openBroughtPlaylist(row.opens.playlist) }, "Open playlist");
+    case "media": return el("button", { className: "btn", type: "button", "aria-label": `Show what ${title} brought in Media`, onclick: showBroughtMedia }, "Show in Media");
+    default: return null;
+  }
+}
+
+// The engine counts the songs as they land, so a library of a thousand shows how far it's got. A
+// retry redraws only the heading and bar, leaving the report under them as it is.
 async function countBrought(batch) {
-  while (batch.running) {
+  const busy = () => batch.running || batch.retrying;
+  while (busy()) {
     const songs = await invoke("propresenter_bring_progress").catch(() => null);
-    if (!batch.running) return;
-    if (songs?.total) batch.songs = songs;
-    renderBatch();
+    if (!busy()) return;
+    if (songs?.total) batch.progress = songs;
+    renderBatch(!batch.retrying);
     await new Promise((done) => setTimeout(done, 250));
   }
 }
 
 async function cancelBring() {
   const batch = app.batch;
-  if (!batch?.running || batch.stopping) return;
+  if (!(batch?.running || batch?.retrying) || batch.stopping) return;
   batch.stopping = true;
-  renderBatch();
-  await invoke("propresenter_bring_cancel").catch((fault) => showError(faultText(fault)));
+  renderBatch(false);
+  try {
+    await invoke("propresenter_bring_cancel");
+  } catch (fault) {
+    batch.stopping = false;
+    $("#batchNote").textContent = faultText(fault);
+    renderBatch(false);
+  }
+}
+
+// A bring stopped short when it never went through the whole library: the songs it didn't reach,
+// or the playlists after them, are missing from the report.
+function stoppedShort(batch) {
+  return batch.bringing && !batch.running && !batch.retrying && !batch.failed && !!batch.songs && !batch.songs.whole;
 }
 
 // A finished bring sorts its rows, so the few that need a look aren't lost among a thousand that came over cleanly.
 const BRING_GROUPS = [
   { id: "failed", name: "Needs a look", holds: (row) => row.ok === false },
   { id: "changed", name: "Came over with changes", holds: (row) => !!row.ok && row.left?.length > 0 },
-  { id: "clean", name: "Came over cleanly", holds: (row) => !!row.ok && !row.left?.length },
+  { id: "clean", name: "Came over cleanly", holds: (row) => !!row.ok && !row.left?.length && !row.already },
+  { id: "already", name: "Already here", holds: (row) => !!row.ok && !!row.already },
 ];
+
+// The groups a saved report keeps: what needs a look, and what changed on the way.
+const REPORTED = new Set(["failed", "changed"]);
 
 function bringGroups(batch) {
   return BRING_GROUPS.map((group) => ({ ...group, rows: batch.rows.filter(group.holds) }));
@@ -5500,7 +5574,7 @@ function renderReport(batch, line) {
   $("#batchList").replaceChildren(...groups.filter((group) => group.rows.length && (show === "all" || show === group.id)).map((group) => {
     const open = show !== "all" || (batch.opened?.[group.id] ?? group.id === first);
     const fold = el("details", { className: "bringgroup", open }, el("summary", {}, `${group.name} (${group.rows.length.toLocaleString("en-US")})`),
-      el("div", { className: "kvlist" }, ...group.rows.map(line)));
+      ...groupTools(batch, group), el("div", { className: "kvlist" }, ...group.rows.map(line)));
     fold.dataset.group = group.id;
     fold.addEventListener("toggle", () => {
       if (show === "all") batch.opened = { ...batch.opened, [group.id]: fold.open };
@@ -5509,10 +5583,18 @@ function renderReport(batch, line) {
   }));
 }
 
+// Every row that needs a look gets one fresh try from the group's heading.
+function groupTools(batch, group) {
+  if (group.id !== "failed" || !batch.folder) return [];
+  const n = group.rows.length;
+  const label = batch.retrying ? "Trying again…" : n === 1 ? "Try it again" : `Try the ${n.toLocaleString("en-US")} again`;
+  return [el("div", { className: "row bringtools" }, el("button", { className: "btn", type: "button", id: "batchRetry", disabled: !!batch.retrying, onclick: retryBring }, label))];
+}
+
 // The rows that need a look or changed on the way, as plain text the operator can keep or send on.
 async function saveBringReport() {
   const batch = app.batch;
-  const kept = bringGroups(batch).filter((group) => group.id !== "clean" && group.rows.length);
+  const kept = bringGroups(batch).filter((group) => REPORTED.has(group.id) && group.rows.length);
   const text = [$("#batchH").textContent, ...kept.map((group) => [`${group.name} (${group.rows.length})`, ...group.rows.map((row) => `${row.name}: ${row.said}`)].join("\n"))].join("\n\n");
   try {
     $("#batchNote").textContent = await saveReport("bring-over", "bring-over-report.txt", `${text}\n`) ? "Saved" : "";
@@ -5521,15 +5603,23 @@ async function saveBringReport() {
   }
 }
 
+// What the bring brought, leaving out what was already here: "Brought over 40 of 41 songs and 3 playlists".
 function bringHeading(batch) {
-  const { done, total } = batch.songs ?? {};
-  const of = total ? `${done.toLocaleString("en-US")} of ${counted(total, "song")}` : "";
-  if (batch.running) return of ? `${batch.stopping ? "Stopping after this song…" : "Bringing over…"} ${of}` : "Bringing over from ProPresenter…";
-  if (batch.stopping && of) return `Stopped after ${of}`;
-  const [lists, songs] = [batch.rows.filter(isPlaylistRow), batch.rows.filter((row) => !isPlaylistRow(row))];
+  const { done, total } = batch.progress ?? {};
+  const of = total ? ` ${done.toLocaleString("en-US")} of ${counted(total, "song")}` : "";
+  if (batch.stopping && (batch.running || batch.retrying)) return `Stopping after this song…${of}`;
+  if (batch.running) return of ? `Bringing over…${of}` : "Bringing over from ProPresenter…";
+  if (batch.retrying) return `Trying again…${of}`;
+  if (stoppedShort(batch)) return `Stopped after ${batch.songs.done.toLocaleString("en-US")} of ${counted(batch.songs.total, "song")}`;
+  const fresh = batch.rows.filter((row) => !row.already);
+  const [lists, songs] = [fresh.filter(isPlaylistRow), fresh.filter((row) => !isPlaylistRow(row))];
   const landed = lists.filter((row) => row.ok).length;
-  const also = !lists.length ? "" : landed === lists.length ? ` and ${counted(landed, "playlist")}` : ` and ${landed.toLocaleString("en-US")} of ${counted(lists.length, "playlist")}`;
-  return `Brought over ${songs.filter((row) => row.ok).length.toLocaleString("en-US")} of ${counted(songs.length, "song")}${also}`;
+  const said = [
+    songs.length ? `${songs.filter((row) => row.ok).length.toLocaleString("en-US")} of ${counted(songs.length, "song")}` : "",
+    !lists.length ? "" : landed === lists.length ? counted(landed, "playlist") : `${landed.toLocaleString("en-US")} of ${counted(lists.length, "playlist")}`,
+  ].filter(Boolean);
+  if (said.length) return `Brought over ${said.join(" and ")}`;
+  return fresh.length < batch.rows.length ? "Everything in it is already here" : "Found nothing to bring over";
 }
 
 function counted(n, noun) {
@@ -5540,20 +5630,17 @@ function isPlaylistRow(row) {
   return row.name.includes(" › ");
 }
 
-// A bring stopped among the songs never reaches the playlists, so the sheet says what a second bring would add.
+// A bring stopped short never reaches the playlists, so when the library holds some the sheet says so beside the
+// button that brings the rest.
 function stoppedNote(batch) {
-  if (!batch.bringing || batch.running || !batch.stopping) return "";
-  const { done, total } = batch.songs ?? {};
-  if (total && done >= total) return "Bring over again for any playlists it stopped before.";
-  const rest = total ? `the other ${counted(total - done, "song")}` : "the other songs";
-  return `Playlists weren't brought over. Bring over again for ${rest} and the playlists.`;
+  return stoppedShort(batch) && batch.songs.playlists ? "It stopped before the playlists. Bring over the rest to add them." : "";
 }
 
 // Years of files brought over at once often hold the same song twice, so the report offers to tidy them.
 async function findBatchDupes(songsCame) {
   const batch = app.batch;
   const groups = songsCame ? await invoke("song_duplicates").then((body) => body.groups, () => []) : [];
-  if (app.batch === batch) batch.dupes = groups.length;
+  if (app.batch === batch) batch.dupes = groups.reduce((copies, group) => copies + group.songs.length - 1, 0);
   renderBatch();
 }
 
@@ -5644,15 +5731,17 @@ function bundleSaid({ playlist, added, kept }) {
   return `Added playlist ${playlist.name}${brought ? ` with ${brought}` : ""}.${had ? ` Already here, so kept as they were: ${had}.` : ""}`;
 }
 
-function renderBatch() {
+// The heading, bar and buttons follow every count; the rows are drawn again only when `rows` says so.
+function renderBatch(rows = true) {
   const batch = app.batch;
   if (!batch || !$("#sheetBatch").open) return;
   const done = batch.rows.filter((r) => r.ok !== null);
   const good = done.filter((r) => r.ok).length;
   const n = batch.rows.length;
+  const busy = batch.bringing && (batch.running || !!batch.retrying);
   if (batch.bringing) $("#batchH").textContent = bringHeading(batch);
   else $("#batchH").textContent = batch.running ? `Importing… ${done.length} of ${n} done` : `Imported ${good} of ${n} file${n === 1 ? "" : "s"}`;
-  const songs = batch.bringing && batch.running ? batch.songs : null;
+  const songs = busy ? batch.progress : null;
   $("#batchBar").hidden = !songs;
   if (songs) {
     $("#batchFill").style.width = `${(100 * songs.done) / songs.total}%`;
@@ -5661,26 +5750,25 @@ function renderBatch() {
   }
   $("#batchSkipped").textContent = stoppedNote(batch);
   $("#batchSkipped").hidden = !$("#batchSkipped").textContent;
-  $("#batchCancel").hidden = !(batch.bringing && batch.running);
+  $("#batchRest").hidden = !stoppedShort(batch);
+  $("#batchCancel").hidden = !busy;
   $("#batchCancel").disabled = !!batch.stopping;
+  $("#batchDone").disabled = batch.running || !!batch.retrying;
+  $("#batchDupes").hidden = !batch.dupes;
+  $("#batchDupes").textContent = batch.dupes ? `Tidy ${batch.dupes} duplicate song${batch.dupes === 1 ? "" : "s"}…` : "";
+  if (!rows) return;
   const report = batch.bringing && !batch.running && batch.rows.length > 0;
   const line = (row) => {
     const said = el("div", {}, el("span", { className: "grow" }, el("span", { className: "k" }, row.name), el("br"), el("span", { className: row.ok === false ? "v err" : "v" }, row.said)));
     said.dataset.state = row.ok === null ? "waiting" : row.ok ? "done" : "failed";
-    if (report && row.ok === false && batch.folder) {
-      said.append(el("button", { className: "btn", type: "button", disabled: !!batch.retrying, onclick: retryBring }, batch.retrying ? "Trying again…" : "Try again"));
-    } else if (report && row.ok && row.left?.length && row.song) {
-      said.append(el("button", { className: "btn", type: "button", onclick: () => editBrought(row.song) }, "Open in editor"));
-    }
+    const action = report && row.ok && row.left?.length ? broughtAction(row) : null;
+    if (action) said.append(action);
     return said;
   };
   $("#batchShow").hidden = !report;
-  $("#batchSave").hidden = !report || bringGroups(batch).every((group) => group.id === "clean" || !group.rows.length);
+  $("#batchSave").hidden = !report || bringGroups(batch).every((group) => !REPORTED.has(group.id) || !group.rows.length);
   if (report) renderReport(batch, line);
   else $("#batchList").replaceChildren(...batch.rows.map(line));
-  $("#batchDone").disabled = batch.running || !!batch.retrying;
-  $("#batchDupes").hidden = !batch.dupes;
-  $("#batchDupes").textContent = batch.dupes ? `Tidy ${batch.dupes} duplicate song${batch.dupes === 1 ? "" : "s"}…` : "";
 }
 
 const THEME_SAMPLE = "Holy, holy, holy\nLord God Almighty";
@@ -7203,11 +7291,21 @@ function wentUp(live) {
   return live?.type === "cue" ? `${cueKey(live.cue)}#${live.index}` : JSON.stringify(live ?? null);
 }
 
+// A message, prop, lower third or timer that this state puts up and the last didn't.
+function wentUpBeside(state) {
+  const key = (each) => JSON.stringify(each ?? null);
+  const fresh = (now, was) => now != null && key(now) !== key(was);
+  const props = new Set((app.upProps ?? []).map(key));
+  const timers = new Set((app.timers ?? []).map((reading) => reading.timer));
+  return fresh(state.message, app.message) || fresh(state.lower_third, app.lowerThird)
+    || (state.props ?? []).some((prop) => !props.has(key(prop))) || (state.timers ?? []).some((reading) => !timers.has(reading.timer));
+}
+
 function took(state) {
   // After a clear, Next goes on from the slide it took off, as Space does in ProPresenter.
   if (app.live?.type === "cue" && state?.live?.type === "nothing") app.resume = app.live;
   else if (state?.live?.type !== "nothing") app.resume = null;
-  if (state?.live && state.live.type !== "nothing" && wentUp(state.live) !== wentUp(app.live)) dropPlUndo();
+  if ((state?.live && state.live.type !== "nothing" && wentUp(state.live) !== wentUp(app.live)) || (state && wentUpBeside(state))) dropPlUndo();
   const wasLive = describeLive(app.live) != null;
   app.live = state?.live ?? null;
   if ((describeLive(app.live) != null) !== wasLive) renderDock();
@@ -7478,11 +7576,41 @@ function toast(text, undo, done) {
   $("#toastUndo").hidden = !undo;
   $("#toastUndo kbd").hidden = !!app.toastUndo;
   $("#toast").classList.add("on");
+  armToast(undo ? 8000 : 2600);
+}
+
+// The toast's clock stops while the pointer or the focus is on it, so its Undo can't go while
+// the operator reaches for it, and runs on with the time it had left once both leave.
+const toastHeld = new Set();
+let toastLeft = 0;
+let toastFrom = 0;
+function armToast(ms) {
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(hideToast, undo ? 8000 : 2600);
+  toastTimer = null;
+  toastLeft = ms;
+  toastFrom = performance.now();
+  if (!toastHeld.size) toastTimer = setTimeout(hideToast, ms);
+}
+
+function holdToast(by) {
+  if (!toastHeld.size && toastTimer !== null) {
+    clearTimeout(toastTimer);
+    toastTimer = null;
+    toastLeft -= performance.now() - toastFrom;
+  }
+  toastHeld.add(by);
+}
+
+function releaseToast(by) {
+  toastHeld.delete(by);
+  if (toastHeld.size || !$("#toast").classList.contains("on") || toastTimer !== null) return;
+  armToast(Math.max(toastLeft, 1500));
 }
 
 function hideToast() {
+  clearTimeout(toastTimer);
+  toastTimer = null;
+  toastHeld.clear();
   $("#toast").classList.remove("on");
   settleToast();
 }
@@ -7537,6 +7665,10 @@ function setThumbs(size) {
 function setMode(mode) {
   if (locked() && mode !== "run") return;
   app.mode = mode;
+  if (mode !== "edit") {
+    app.reportBack = null;
+    $("#edReport").hidden = true;
+  }
   if (mode !== "setup") {
     hideCode();
     hideKey();
@@ -8371,11 +8503,17 @@ function pcoImport(plan) {
 }
 
 function pcoOpen() {
-  const playlist = named("playlists", app.pco?.pulled);
+  showPlaylist(app.pco?.pulled);
+}
+
+// Opens a playlist on its shelf, its folder unfolded, with its first item picked.
+function showPlaylist(id) {
+  const playlist = named("playlists", id);
   if (!playlist) return;
   setMode("run");
   app.shelf = "playlists";
   app.plShut.delete(playlist.id);
+  if (playlist.folder) app.folded.delete(playlist.folder);
   app.drawn.shelf = null;
   const at = playlist.items.findIndex((cue) => cue.kind !== "header");
   if (at >= 0) pickCue(playlist.items[at], { playlist: playlist.id, at });
@@ -9941,6 +10079,10 @@ document.addEventListener("keydown", (event) => {
   event.preventDefault();
   k.run(event);
 });
+$("#toast").addEventListener("pointerenter", () => holdToast("pointer"));
+$("#toast").addEventListener("pointerleave", () => releaseToast("pointer"));
+$("#toast").addEventListener("focusin", () => holdToast("focus"));
+$("#toast").addEventListener("focusout", () => releaseToast("focus"));
 $("#toastUndo").addEventListener("click", () => {
   const undo = app.toastUndo;
   if (!undo) return undoClear();
@@ -10282,8 +10424,13 @@ $("#batchShow").addEventListener("click", (event) => {
   renderBatch();
 });
 $("#batchCancel").addEventListener("click", cancelBring);
+$("#batchRest").addEventListener("click", () => bringFolder(app.batch?.folder));
+$("#edReport").addEventListener("click", () => {
+  closeEditor();
+  reopenReport();
+});
 $("#sheetBatch").addEventListener("cancel", (event) => {
-  if (!app.batch?.running) return;
+  if (!app.batch?.running && !app.batch?.retrying) return;
   event.preventDefault();
   cancelBring();
 });
