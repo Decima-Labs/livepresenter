@@ -1667,8 +1667,20 @@ async function moveItem(playlist, from, to, undoable = true) {
     app.plUndo = null;
     if (cueKey(named("playlists", playlist)?.items[to]) === key) moveItem(playlist, to, from, false);
   };
+  offerPlUndo(`Moved ${cueLabel(cue)} ${to < from ? "up" : "down"}. ⌘Z moves it back.`, back);
+}
+
+// A playlist add or move can be taken back only while its toast shows, and only until something goes live.
+function offerPlUndo(text, back) {
   app.plUndo = back;
-  toast(`Moved ${cueLabel(cue)} ${to < from ? "up" : "down"}. ⌘Z moves it back.`, back);
+  toast(text, back, () => {
+    if (app.plUndo === back) app.plUndo = null;
+  });
+}
+
+function dropPlUndo() {
+  if (app.plUndo && app.toastUndo === app.plUndo) hideToast();
+  app.plUndo = null;
 }
 
 function undoMove() {
@@ -3204,8 +3216,7 @@ async function addToPlaylist(playlist, replace, after = heldAt(playlist)) {
     app.plUndo = null;
     if (cueKey(named("playlists", playlist.id)?.items[landed]) === cueKey(cue)) takeOut(playlist.id, landed);
   };
-  app.plUndo = back;
-  toast(`Added ${cueLabel(cue)}${before ? ` after ${cueLabel(before)}` : ""} in ${stored.name}. ⌘Z removes it.`, back);
+  offerPlUndo(`Added ${cueLabel(cue)}${before ? ` after ${cueLabel(before)}` : ""} in ${stored.name}. ⌘Z removes it.`, back);
 }
 
 // Return on a song picked from the Songs shelf adds the song to the docked playlist.
@@ -7061,10 +7072,16 @@ function libraryStale(was) {
   return was !== "up" || app.pollsSinceLibrary >= LIBRARY_EVERY_POLLS || (shown?.theme && !themeById(shown.theme));
 }
 
+// What a live state put up: a playlist edit that only moves the place it came from puts up nothing new.
+function wentUp(live) {
+  return live?.type === "cue" ? `${cueKey(live.cue)}#${live.index}` : JSON.stringify(live ?? null);
+}
+
 function took(state) {
   // After a clear, Next goes on from the slide it took off, as Space does in ProPresenter.
   if (app.live?.type === "cue" && state?.live?.type === "nothing") app.resume = app.live;
   else if (state?.live?.type !== "nothing") app.resume = null;
+  if (state?.live && state.live.type !== "nothing" && wentUp(state.live) !== wentUp(app.live)) dropPlUndo();
   app.live = state?.live ?? null;
   app.message = state?.message ?? null;
   app.prop = state?.prop ?? null;
