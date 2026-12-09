@@ -345,6 +345,13 @@ function moveText(move) {
   return move.kind === "cut" ? "Cut" : `${MOVE_NAMES[move.kind]} ${move.ms / 1000} s`;
 }
 
+// How a group's slides now come up, after "Every Chorus slide now ".
+function moveVerb(move) {
+  if (!move) return "follows the screen's transition";
+  const s = `${move.ms / 1000} s`;
+  return { cut: "cuts", dissolve: `dissolves ${s}`, fade_through_black: `goes through black ${s}`, push: `pushes ${s}`, wipe: `wipes ${s}` }[move.kind] ?? moveText(move);
+}
+
 function moveOf(value) {
   const [kind, ms] = value.split(":");
   return kind ? { kind, ms: Number(ms ?? 500) } : null;
@@ -2074,6 +2081,7 @@ function buildPick() {
   const groups = slideGroups(app.slides?.song, list, cue);
   const labels = groups ? slideLabels(app.slides.song, cue) : [];
   const fires = groups ? slideFires(app.slides.song, cue) : [];
+  const ownMoves = groups ? slideOwnMoves(app.slides.song, cue) : [];
   const off = app.slides?.off ?? [];
   $("#cueArr").hidden = !groups;
   $("#editBtn").hidden = !app.slides?.song;
@@ -2123,12 +2131,14 @@ function buildPick() {
     next += count;
     const chip = groupChip(id, "", "button", app.slides.song.sections);
     chip.type = "button";
+    const move = app.slides.song.sections.find((s) => s.id === id)?.transition;
+    if (move) chip.append(el("span", { className: "mv" }, ` · ${moveText(move)}`));
     const first = nextOn(off, at - 1);
     if (!(first < at + count)) chip.dataset.none = "1";
     chip.addEventListener("click", () => showSlide(cue, first, app.pick.from));
     chip.addEventListener("contextmenu", (event) => {
       event.preventDefault();
-      if (slideEditable(cue)) cueGroupMenu(menuAt(event, chip), cue, id);
+      cueGroupMenu(menuAt(event, chip), cue, id);
     });
     return chip;
   }));
@@ -2138,7 +2148,7 @@ function buildPick() {
     const chip = groups ? groupChip(groups[i], "grp", "span", app.slides.song.sections) : null;
     const card = el("button", { className: `card${mark}`, type: "button" },
       slideCard(s),
-      el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), ...(chip ? [chip] : []), ...(labels[i] ? [el("span", { className: "lbl" }, labels[i])] : []), ...(fires[i] ? [macroMark(fires[i], "as the slide goes up")] : []), el("span", { className: "tx" }, (face.text ?? "").split("\n")[0])));
+      el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), ...(chip ? [chip] : []), ...(labels[i] ? [el("span", { className: "lbl" }, labels[i])] : []), ...(ownMoves[i] ? [el("span", { className: "mv", title: `Its own transition, in place of every ${sectionLabel(groups[i])} slide's` }, moveText(ownMoves[i]))] : []), ...(fires[i] ? [macroMark(fires[i], "as the slide goes up")] : []), el("span", { className: "tx" }, (face.text ?? "").split("\n")[0])));
     if (chip) card.style.setProperty("--gc", chip.style.getPropertyValue("--gc"));
     card.dataset.index = String(i);
     offCard(card, off.includes(i));
@@ -2148,7 +2158,7 @@ function buildPick() {
       const at = menuAt(event, card);
       const own = slideEditable(cue) && groups ? [
         { label: off.includes(i) ? "Enable slide" : "Disable slide", run: () => switchSlide(cue, i) },
-        { label: "Transition for this group…", run: () => cueGroupMenu(at, cue, groups[i]) },
+        { label: `Transition for every ${sectionLabel(groups[i])} slide…`, run: () => cueGroupMenu(at, cue, groups[i]) },
       ] : [];
       targetMenu(at, slideTargets(cue, groups?.[i]), [...cueItems(cue, i, app.pick.from, list), ...own]);
     });
@@ -4139,6 +4149,16 @@ function slideLabels(song, cue) {
   });
 }
 
+// Each shown slide's own transition where it differs from its group's, or null, in the order the cue
+// sings the song.
+function slideOwnMoves(song, cue) {
+  return arrangement(song, cue).flatMap((id) => {
+    const section = song.sections.find((s) => s.id === id);
+    if (!section) return [];
+    return slideSlots(section, "transitions", "transition").map((own) => own && moveValue(own) !== moveValue(section.transition) ? own : null);
+  });
+}
+
 // Each shown slide's macro, in the order the cue sings the song.
 function slideFires(song, cue) {
   return arrangement(song, cue).flatMap((id) => {
@@ -4192,42 +4212,73 @@ async function switchSlide(cue, i) {
   if (app.pick.kind === "cue") loadSlides(app.pick.cue);
 }
 
-function groupMoveMenu(at, id, moves, apply) {
-  const shared = moves.every((move) => moveValue(move) === moveValue(moves[0])) ? moveValue(moves[0]) : null;
+// A group's list ticks the transition its slides take; when some slide has one of its own, a
+// disabled Mixed says so and nothing is ticked.
+function groupMoveMenu(at, id, group, moves, apply) {
+  const mixed = moves.some((move) => moveValue(move) !== moveValue(group));
   openMenu(at, [
-    { head: `Transition for ${sectionLabel(id)}` },
-    ...[["", "Screen's transition"], ...MOVES].map(([value, label]) => ({ label, checked: value === shared, run: () => apply(moveOf(value)) })),
+    { head: `Transition for every ${sectionLabel(id)} slide` },
+    ...(mixed ? [{ label: "Mixed", disabled: true }] : []),
+    ...[["", "Screen's transition"], ...MOVES].map(([value, label]) => ({ label, checked: !mixed && value === moveValue(group), run: () => apply(moveOf(value)) })),
   ]);
+}
+
+function groupMoves(section) {
+  return slideSlots(section, "transitions", "transition").map((own) => own ?? section.transition ?? null);
 }
 
 function cueGroupMenu(at, cue, id) {
   const section = app.slides?.song?.sections.find((s) => s.id === id);
-  if (section && !locked()) groupMoveMenu(at, id, slideSlots(section, "transitions", "transition"), (move) => setGroupMove(cue, id, move));
+  if (!section) return;
+  if (locked()) return openMenu(at, [{ head: `Transition for every ${sectionLabel(id)} slide` }, { label: "The app is locked; unlock it to change transitions", disabled: true }]);
+  groupMoveMenu(at, id, section.transition ?? null, groupMoves(section), (move) => setGroupMove(cue, id, move));
 }
 
+// The group's transition goes on its section, so slides added to it later take it too, and every
+// slide of its own in it gives way. Undo puts back the section's transitions as they were.
 async function setGroupMove(cue, id, move) {
+  let was;
   try {
     const fresh = await invoke("song", { id: cue.song });
-    const sections = fresh.sections.map((s) => s.id !== id ? s : { ...s, transitions: move ? slideSlots(s, "transitions", "transition").map((_, slide) => ({ slide, transition: move })) : undefined });
-    await invoke("song_replace", { song: { ...fresh, sections } });
+    was = fresh.sections.find((s) => s.id === id);
+    await putGroupMoves(fresh, id, move ?? undefined, undefined);
   } catch (fault) {
     toast(`The group's transition wasn't set: ${faultText(fault)}`);
     return;
   }
   if (app.pick.kind === "cue") loadSlides(app.pick.cue);
-  toast(`Every ${sectionLabel(id)} slide: ${move ? moveText(move) : "the screen's transition"}`);
+  const back = async () => {
+    app.plUndo = null;
+    try {
+      await putGroupMoves(await invoke("song", { id: cue.song }), id, was?.transition, was?.transitions);
+    } catch (fault) {
+      toast(`The group's transition wasn't put back: ${faultText(fault)}`);
+      return;
+    }
+    if (app.pick.kind === "cue") loadSlides(app.pick.cue);
+  };
+  app.plUndo = back;
+  toast(`Every ${sectionLabel(id)} slide now ${moveVerb(move)}. ⌘Z puts it back.`, back);
+}
+
+function putGroupMoves(song, id, transition, transitions) {
+  const sections = song.sections.map((s) => s.id !== id ? s : { ...s, transition, transitions });
+  return invoke("song_replace", { song: { ...song, sections } });
 }
 
 function editGroupMenu(at, id) {
   const e = app.edit;
   const section = e?.sections.find((s) => s.id === id);
   if (!section) return;
-  groupMoveMenu(at, id, section.slides.map((_, i) => section.moves?.[i] ?? null), (move) => {
-    remember(e);
-    section.moves = section.slides.map(() => move);
-    renderEditor();
-    saveEdit();
-  });
+  groupMoveMenu(at, id, section.move, section.slides.map((_, i) => section.moves?.[i] ?? section.move ?? null), (move) => setEditGroupMove(e, section, move));
+}
+
+function setEditGroupMove(e, section, move) {
+  remember(e);
+  section.move = move;
+  section.moves = section.slides.map(() => null);
+  renderEditor();
+  saveEdit();
 }
 
 function sectionSlides(song, id) {
@@ -4329,7 +4380,7 @@ function openEditor(shown) {
     background: song.background ?? null,
     transpose: song.transpose ?? 0,
     follow: !song.unfollowed,
-    sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()), translation: s.translation ?? "", looks: slideSlots(s, "looks", "items"), labels: slideSlots(s, "labels", "label"), notes: slideSlots(s, "notes", "note"), fires: slideSlots(s, "macros", "macro"), moves: slideSlots(s, "transitions", "transition"), offs: s.text.split("\n\n").filter((chunk) => chunk.trim()).map((_, i) => (s.off ?? []).includes(i) || null), color: s.color ?? null })),
+    sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()), translation: s.translation ?? "", looks: slideSlots(s, "looks", "items"), labels: slideSlots(s, "labels", "label"), notes: slideSlots(s, "notes", "note"), fires: slideSlots(s, "macros", "macro"), move: s.transition ?? null, moves: slideSlots(s, "transitions", "transition"), offs: s.text.split("\n\n").filter((chunk) => chunk.trim()).map((_, i) => (s.off ?? []).includes(i) || null), color: s.color ?? null })),
     arrangement: song.arrangement ?? null,
     arrangements: (song.arrangements ?? []).map((named) => ({ name: named.name, order: [...named.order] })),
     arrEdit: null,
@@ -4393,7 +4444,7 @@ function editedSong() {
         return list.length ? list : undefined;
       };
       const off = kept.flatMap((k, slide) => (k.off ? [slide] : []));
-      return { id: s.id, text: kept.map((k) => k.text).join("\n\n"), translation: s.translation?.trim() || undefined, looks: own("items"), labels: own("label"), notes: own("note"), macros: own("macro"), transitions: own("transition"), off: off.length ? off : undefined, color: s.color || undefined };
+      return { id: s.id, text: kept.map((k) => k.text).join("\n\n"), translation: s.translation?.trim() || undefined, looks: own("items"), labels: own("label"), notes: own("note"), macros: own("macro"), transition: s.move || undefined, transitions: own("transition"), off: off.length ? off : undefined, color: s.color || undefined };
     })
     .filter((s) => s.text)
     .map((s) => {
@@ -4646,8 +4697,7 @@ function renderEditor() {
     row.addEventListener("drop", (event) => { event.preventDefault(); dropSlides(r.at); });
     row.addEventListener("contextmenu", (event) => {
       event.preventDefault();
-      const at = menuAt(event, row);
-      openMenu(at, [{ label: "Transition for this group…", run: () => editGroupMenu(at, r.id) }]);
+      editGroupMenu(menuAt(event, row), r.id);
     });
     return row;
   }));
@@ -4719,8 +4769,13 @@ function renderEditor() {
   if (document.activeElement !== $("#edNote")) $("#edNote").value = here?.note ?? "";
   if (document.activeElement !== $("#edOpNote")) $("#edOpNote").value = e.song.notes ?? "";
   macroOptions($("#edMacro"), here?.fire);
-  moveOptions($("#edMove"), "Screen's transition", here ? e.sections[here.at[0]].moves?.[here.at[1]] : null);
-  $("#edMove").disabled = !here;
+  const hereSection = here ? e.sections[here.at[0]] : null;
+  const own = hereSection?.moves?.[here.at[1]] ?? null;
+  $("#edGroupMoveHead").textContent = here ? `Transition for every ${sectionLabel(here.id)} slide` : "Transition";
+  moveOptions($("#edGroupMove"), "Screen's transition", hereSection?.move ?? null);
+  moveOptions($("#edMove"), here ? `As every ${sectionLabel(here.id)} slide` : "As its group", own);
+  $("#edGroupMove").disabled = $("#edMove").disabled = !here;
+  if (own) $("#edOwnMove").open = true;
   $("#edSaved").textContent = e.saved;
   renderEditLive();
 }
@@ -5736,9 +5791,9 @@ function openMenu(at, items) {
   const menu = $("#themeMenu");
   menu.replaceChildren(...items.map((item) => {
     if (item.head) return el("div", { className: "menu-head", role: "presentation" }, item.head);
-    const button = el("button", { className: "menu-item", type: "button", role: "checked" in item ? "menuitemradio" : "menuitem", ...("checked" in item ? { "aria-checked": String(item.checked) } : {}) },
+    const button = el("button", { className: "menu-item", type: "button", disabled: !!item.disabled, role: "checked" in item ? "menuitemradio" : "menuitem", ...("checked" in item ? { "aria-checked": String(item.checked) } : {}) },
       ...(item.theme ? [slide(THEME_SAMPLE, item.theme)] : []), el("span", { title: item.label }, item.label));
-    button.addEventListener("click", () => { closeMenu(false); item.run(); });
+    if (item.run) button.addEventListener("click", () => { closeMenu(false); item.run(); });
     return button;
   }));
   menu.hidden = false;
@@ -5746,7 +5801,7 @@ function openMenu(at, items) {
   const box = menu.getBoundingClientRect();
   menu.style.left = `${Math.max(8, Math.min(window.innerWidth - box.width - 8, at.x))}px`;
   menu.style.top = `${Math.max(8, Math.min(window.innerHeight - box.height - 8, at.y))}px`;
-  menu.querySelector(".menu-item")?.focus();
+  menu.querySelector(".menu-item:enabled")?.focus();
 }
 
 function closeMenu(refocus) {
@@ -5756,7 +5811,7 @@ function closeMenu(refocus) {
 }
 
 $("#themeMenu").addEventListener("keydown", (event) => {
-  const items = [...$("#themeMenu").querySelectorAll(".menu-item")];
+  const items = [...$("#themeMenu").querySelectorAll(".menu-item:enabled")];
   const at = items.indexOf(document.activeElement);
   const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
   if (event.key === "Escape" || event.key === "Tab") closeMenu(true);
@@ -9668,7 +9723,7 @@ const KEYS = [
   { group: "Playlist", keys: ["Alt+ArrowDown"], label: "Move the open playlist item down", run: () => stepItem(1), when: () => app.mode === "run" && !!app.pick.from },
   { group: "Playlist", keys: ["Shift+Enter"], label: "Add the picked song after the live playlist item, to run next", run: () => addPicked(true), when: canAddPicked },
   { group: "Playlist", keys: ["Enter"], label: "Add the picked song after the open playlist item", run: () => addPicked(false), when: canAddPicked },
-  { group: "Playlist", keys: ["Mod+z"], label: "Undo the last playlist add or move", run: undoMove, when: () => app.mode === "run" && !!app.plUndo },
+  { group: "Playlist", keys: ["Mod+z"], label: "Undo the last playlist add or move, or group transition", run: undoMove, when: () => app.mode === "run" && !!app.plUndo },
   // ProPresenter's up and down arrows move through the playlist.
   { group: "Library", keys: ["ArrowDown"], label: "Pick the next item in the list", run: () => stepRow(1), when: () => app.mode === "run" },
   { group: "Library", keys: ["ArrowUp"], label: "Pick the item before", run: () => stepRow(-1), when: () => app.mode === "run" },
@@ -10049,6 +10104,11 @@ $("#headColor").addEventListener("change", () => changeItem((cue) => ({ ...cue, 
 $("#headRemove").addEventListener("click", removeItem);
 $("#plRemove").addEventListener("click", removeItem);
 $("#plTransition").addEventListener("change", setItemTransition);
+$("#edGroupMove").addEventListener("change", () => {
+  const e = app.edit;
+  const section = e.sections[e.at[0]];
+  if (section) setEditGroupMove(e, section, moveOf($("#edGroupMove").value));
+});
 $("#edMove").addEventListener("change", () => {
   const e = app.edit;
   const [si, i] = e.at;

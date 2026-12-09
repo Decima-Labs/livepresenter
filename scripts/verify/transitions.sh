@@ -6,7 +6,8 @@
 # reads red uncovered on the left while blue still covers the right. Clear set to a 3 s dissolve reads red dimming
 # though the audience screen cuts, and Clear set to cut goes black at once though it dissolves.
 # A song slide with its own cut cuts in though its item and the screen dissolve, the slide beside it
-# dissolving by its item's, and a slide's own transition naming a slide its section lacks is refused. It loops a clip
+# dissolving by its item's, and a slide's own transition naming a slide its section lacks is refused. A slide with
+# none of its own cuts in by its section's cut, and a song whose section's slides all cut keeps the cut as the section's. It loops a clip
 # that is red then blue: with `live loop on --soft` some frames read near the loop point
 # are blue and red mixed, even with FFmpeg slowed by 600 ms as on a busy Mac, and with a plain `live loop on` none
 # are. It checks a transition over 5000 ms, or one for
@@ -231,6 +232,24 @@ quiet live cue "$fading" --slide 1
 hold 0.6
 mid="$(shot slide-cut audience)"
 [ "$(cut -d' ' -f1 <<< "$mid")" = blue ] && ok "a slide set to cut cuts in though its item and the audience screen dissolve ($mid)" || fail "the slide set to cut going up: $mid"
+
+# A section's transition is every slide's in it without one of its own, and a song whose slides all share one keeps
+# it as the section's.
+setup python3 -I -c '
+import json, sys
+cut = {"kind": "cut", "ms": 500}
+song = {"id": "tide", "title": "Tide", "background": "blue", "sections": [{"id": "verse-1", "text": "A\n\nB", "transition": cut, "transitions": [{"slide": 0, "transition": {"kind": "dissolve", "ms": 3000}}]}]}
+json.dump(song, open(sys.argv[1], "w"))
+song["id"] = "shore"; del song["sections"][0]["transition"]; song["sections"][0]["transitions"] = [{"slide": 0, "transition": cut}, {"slide": 1, "transition": cut}]
+json.dump(song, open(sys.argv[2], "w"))' "$files/tide.json" "$files/shore.json"
+expect section-kept 0 '"transition":{"kind":"cut","ms":500}' "a song keeps a section's own transition" song add "$files/tide.json"
+expect section-folded 0 '"sections":[{"id":"verse-1","text":"A\n\nB","transition":{"kind":"cut","ms":500}}]' "a song whose slides in a section all share one transition keeps it as the section's" song add "$files/shore.json"
+quiet live cue "$red"
+wait_for "red to settle" '[ "$(shot section-red audience)" = "red red red" ]'
+quiet live cue '{"kind":"song","song":"tide","transition":{"kind":"dissolve","ms":3000}}' --slide 1
+hold 0.6
+mid="$(shot section-cut audience)"
+[ "$(cut -d' ' -f1 <<< "$mid")" = blue ] && ok "a slide without its own transition cuts in by its section's though its item and the screen dissolve ($mid)" || fail "the section's slide going up: $mid"
 
 # A playlist item's own transition takes the place of each screen's: a video item that cuts in while the slides fade.
 quiet live transition audience dissolve --ms 3000

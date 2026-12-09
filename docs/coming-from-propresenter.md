@@ -77,7 +77,7 @@ Press **?** in the app to see these keys at any time. This list is the same one 
 | Move the open playlist item down | ⌥↓ |
 | Add the picked song after the live playlist item, to run next | ⇧↩ |
 | Add the picked song after the open playlist item | ↩ |
-| Undo the last playlist add or move | ⌘Z |
+| Undo the last playlist add or move, or group transition | ⌘Z |
 | **Library** | |
 | Pick the next item in the list | ↓ |
 | Pick the item before | ↑ |

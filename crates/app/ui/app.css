@@ -494,6 +494,10 @@ body.filedrag .dropzone { border-color: var(--accent); color: var(--text); }
 .item .m .mac { margin-left: var(--s-4); }
 .card .cap .lbl, .erow .lbl { flex: none; max-width: 50%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--t-xs); font-weight: var(--w-semi); padding: 0 var(--s-2); border-radius: var(--r-xs); background: var(--raised); color: var(--text); }
 .card[style*="--gc"] .cap .lbl { background: color-mix(in srgb, var(--group-ink) 18%, transparent); color: var(--group-ink); }
+.card .cap .mv { flex: none; font-size: var(--t-xs); color: var(--text-2); white-space: nowrap; }
+#cueArr .mv { color: var(--text-2); font-weight: var(--w-regular); }
+#edOwnMove { margin-top: var(--s-2); }
+#edOwnMove summary { cursor: default; }
 .erow .lbl { display: block; width: fit-content; max-width: 100%; margin: var(--s-1) 0; }
 .erow[aria-current=true] .lbl { background: var(--hover); }
 .arr :is(span, button)::before { content: ""; width: 8px; height: 8px; border-radius: var(--r-xs); background: var(--gc, var(--g-other)); }

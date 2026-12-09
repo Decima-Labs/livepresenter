@@ -53,7 +53,7 @@ fn shown<'a>(song: &'a Song, arrangement: Option<&Label>) -> impl Iterator<Item 
                         slide,
                         section.theme.as_ref(),
                         section.look(at),
-                        section.transition(at),
+                        section.slide_transition(at),
                         section.is_off(at),
                         &section.id,
                         section.note(at),
