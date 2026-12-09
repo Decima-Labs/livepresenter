@@ -13,6 +13,11 @@
 # A frame read just after a change shows the change, not a dissolve part way there; transitions.sh
 # turns this off to watch one.
 export LIVEPRESENTER_CUT=1
+# An engine hears every MIDI device on the Mac, so one loop's made-up session (app-band-tracks', app-midi's)
+# would run ProPresenter's MIDI Map on every other loop's engine running beside it: a Trigger Slide shows the
+# live cue again, Clear All clears it. Every engine a loop starts hears only the device the loop names with
+# LIVEPRESENTER_MIDI_DEVICE, and none unless it names one.
+export LIVEPRESENTER_MIDI_DEVICE="no MIDI device in loops"
 
 # setup_failed <exit code> <what it printed> <command>
 setup_failed() {
@@ -103,16 +108,15 @@ stop_pid() {
   return 0
 }
 #   no_cameras <folder>   makes empty camera and sound input lists in <folder> and points every engine
-#       started from here at them, so a loop never lists or opens the Mac's own cameras or microphones, and
-#       hears no MIDI device but the made-up one a loop names with LIVEPRESENTER_MIDI_DEVICE, and points the speech
-#       model's fetch at a closed loopback port, so no loop fetches it from the internet. An engine started with its
-#       own LIVEPRESENTER_VIDEO_INPUTS, LIVEPRESENTER_SOUND_INPUTS, LIVEPRESENTER_MIDI_DEVICE or
-#       LIVEPRESENTER_SPEECH_MODEL_URL still uses that.
+#       started from here at them, so a loop never lists or opens the Mac's own cameras or microphones, and points
+#       the speech model's fetch at a closed loopback port, so no loop fetches it from the internet. An engine
+#       started with its own LIVEPRESENTER_VIDEO_INPUTS, LIVEPRESENTER_SOUND_INPUTS or LIVEPRESENTER_SPEECH_MODEL_URL
+#       still uses that.
 no_cameras() {
   setup mkdir -p "$1"
   setup_to "$1/ffmpeg.txt" printf '%s\n' '[AVFoundation indev @ 0x1] AVFoundation video devices:' '[AVFoundation indev @ 0x1] AVFoundation audio devices:'
   setup_to "$1/profiler.json" printf '%s\n' '{ "SPAudioDataType": [ { "_items": [] } ] }'
-  export LIVEPRESENTER_VIDEO_INPUTS="$1" LIVEPRESENTER_SOUND_INPUTS="$1" LIVEPRESENTER_MIDI_DEVICE="no MIDI device in loops" \
+  export LIVEPRESENTER_VIDEO_INPUTS="$1" LIVEPRESENTER_SOUND_INPUTS="$1" \
     LIVEPRESENTER_SPEECH_MODEL_URL="http://127.0.0.1:9/no-speech-model-in-loops"
 }
 # A Keychain dialog lands on the screen of whoever is at this Mac, and a loop must never put one there. A loop
