@@ -1,13 +1,13 @@
 #!/bin/bash
 # Proves: Runs `scripts/check/run_loops.sh`, which pre-pr.sh hands its loops to, on made-up loops in a scratch folder. It
-# checks that four loops which each take 3 s finish in under 6 s together, so they ran at once; that a loop whose header
+# checks that eight loops which each take 3 s, and one that runs alone after them, finish in under 8 s, so the eight ran at once; that a loop whose header
 # says "# Runs alone:" ran with no other loop running; that each loop's output prints in one piece; and that a failing
 # loop fails the run naming it, "FAILED at loop <name>", while the output of the loops that passed still prints; and
 # that a folder of stand-in loops exported in the environment is never run, since only the --dir flag names one.
 # Paths: ^scripts/check/run_loops\.sh$
 # Paths: ^scripts/pre-pr\.sh$
 set -uo pipefail
-usage="usage: scripts/verify/pre-pr-loops.sh: runs pre-pr's loop runner on made-up loops and checks it runs four at once, runs a \"# Runs alone:\" loop alone, prints each loop's output whole, and fails naming a loop that failed"
+usage="usage: scripts/verify/pre-pr-loops.sh: runs pre-pr's loop runner on made-up loops and checks it runs eight at once, runs a \"# Runs alone:\" loop alone, prints each loop's output whole, and fails naming a loop that failed"
 [ "$#" -eq 0 ] || { echo "$usage" >&2; exit 2; }
 root="$(git rev-parse --show-toplevel)" || exit 2
 source "$root/scripts/verify/setup_step.sh"
@@ -35,16 +35,16 @@ EOF
   setup chmod +x "$loops/$1"
 }
 setup mkdir -p "$loops/runs"
-for n in 1 2 3 4; do made "quick-$n.sh" 1 0; done
+for n in 1 2 3 4 5 6 7 8; do made "quick-$n.sh" 1 0; done
 made timed.sh 1 0 "# Runs alone: it times itself"
 run() { rm -f "$loops/runs/"*; "$root/scripts/check/run_loops.sh" --dir "$loops" --load 10000 "$@" > /dev/null 2> "$evidence/$tag.err"; }
 
 tag=together; started=$SECONDS
-run timed.sh quick-1.sh quick-2.sh quick-3.sh quick-4.sh; code=$?
+run timed.sh quick-1.sh quick-2.sh quick-3.sh quick-4.sh quick-5.sh quick-6.sh quick-7.sh quick-8.sh; code=$?
 took=$((SECONDS - started))
-[ "$code" = 0 ] && [ "$took" -lt 9 ] \
-  && ok "four 3-second loops and one that runs alone finish in ${took}s, so the four ran at once" \
-  || fail "the loops took ${took}s (exit $code), so they didn't run four at once: $(tail -5 "$evidence/together.err")"
+[ "$code" = 0 ] && [ "$took" -lt 8 ] \
+  && ok "eight 3-second loops and one that runs alone finish in ${took}s, so the eight ran at once" \
+  || fail "the loops took ${took}s (exit $code), so they didn't run eight at once: $(tail -5 "$evidence/together.err")"
 [ ! -s "$loops/runs/timed.sh.beside" ] && [ -s "$loops/runs/quick-1.sh.beside" ] \
   && ok "the loop whose header says \"# Runs alone:\" ran with no other loop running" \
   || fail "beside the alone loop: $(cat "$loops/runs/timed.sh.beside" 2>/dev/null); beside quick-1: $(cat "$loops/runs/quick-1.sh.beside" 2>/dev/null)"
@@ -52,8 +52,8 @@ python3 -I - "$evidence/together.err" <<'PY' && ok "each loop's output prints in
 import re, sys
 lines = open(sys.argv[1]).read().splitlines()
 blocks = [l for l in lines if re.match(r"(quick-\d|timed)\.sh line \d$", l)]
-assert len(blocks) == 15, blocks
-for i in range(0, 15, 3):
+assert len(blocks) == 27, blocks
+for i in range(0, 27, 3):
     name = blocks[i].split(" ")[0]
     assert blocks[i:i + 3] == [f"{name} line {n}" for n in (1, 2, 3)], blocks[i:i + 3]
 PY
