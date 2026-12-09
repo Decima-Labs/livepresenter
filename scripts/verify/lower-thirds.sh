@@ -16,7 +16,7 @@
 # Paths: ^crates/app/ui/
 loop=lower-thirds
 usage="usage: scripts/verify/lower-thirds.sh [--bin <dir>]: puts lower thirds up on a scratch engine, headless, and proves from the stream and audience frames where they show, that they hide after the seconds asked, which clears take them down, and that the quick list of people round-trips through the settings"
-snap='const t=(s)=>($(s)||{}).textContent||"";return {tag,link:$("#link").dataset.state||"",open:!!($("#sheetLower")||{}).open,banner:!($("#lowerBanner")||{hidden:true}).hidden,text:t("#lowerText"),people:$$("#lowerPeople [data-person]").map(b=>b.dataset.person),showOff:!!($("#lowerShow")||{}).disabled,theme:($("#lowerTheme")||{}).value,preview:$$("#lowerPreview .lowerband > *").map(e=>e.textContent).join(" / "),previewTheme:(($("#lowerPreview")||{}).dataset||{}).theme||""}'
+snap='const t=(s)=>($(s)||{}).textContent||"";return {tag,link:$("#link").dataset.state||"",open:!!($("#sheetLower")||{}).open,banner:!!$("#onAirStrip [data-chip=lower]"),text:t("#onAirStrip [data-chip=lower] .n"),people:$$("#lowerPeople [data-person]").map(b=>b.dataset.person),showOff:!!($("#lowerShow")||{}).disabled,theme:($("#lowerTheme")||{}).value,preview:$$("#lowerPreview .lowerband > *").map(e=>e.textContent).join(" / "),previewTheme:(($("#lowerPreview")||{}).dataset||{}).theme||""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
 ffmpeg="$ffmpeg_cache/bin/ffmpeg"

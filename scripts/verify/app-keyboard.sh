@@ -63,10 +63,10 @@ ask menu-esc "$(key '{key:"Escape"}')await d.until(s=>!s.menu)"
   || fail "⇧F10: $(cat "$evidence/menu.json") $(cat "$evidence/menu-esc.json")"
 
 # walk(n): presses Tab n times from where the focus is and keeps, for each stop, its name, whether its ring shows and
-# whether the ring is cut off by a scrolled box or the window; `want` counts the controls a click could reach.
+# whether the ring is cut off by a scrolled box or the window; `want` counts the controls a click could reach, so none inside a shut disclosure.
 walk='const tab=(shift)=>(document.activeElement||document.body).dispatchEvent(new KeyboardEvent("keydown",{key:"Tab",shiftKey:shift,bubbles:true,cancelable:true}));
 const scope=$("dialog[open]")||[...$$(".pop:not([hidden])")].find(p=>p.contains(document.activeElement))||document.body;
-const want=[...scope.querySelectorAll("button,input,select,textarea,summary,a[href],[tabindex]")].filter(e=>e.tabIndex>=0&&!e.disabled&&e.getClientRects().length&&getComputedStyle(e).visibility!=="hidden");
+const want=[...scope.querySelectorAll("button,input,select,textarea,summary,a[href],[tabindex]")].filter(e=>e.tabIndex>=0&&!e.disabled&&!e.closest("details:not([open]) > :not(summary)")&&e.getClientRects().length&&getComputedStyle(e).visibility!=="hidden");
 const look=(e)=>{const cs=getComputedStyle(e),r=e.getBoundingClientRect(),field=e.classList.contains("input"),g=field?3:cs.outlineStyle==="none"?0:parseFloat(cs.outlineWidth)+parseFloat(cs.outlineOffset);let clip="";
 for(let a=e.parentElement;a&&!clip;a=a.parentElement){const ac=getComputedStyle(a);if(ac.overflowX==="visible"&&ac.overflowY==="visible")continue;const q=a.getBoundingClientRect();if(r.left-g<q.left-0.5||r.top-g<q.top-0.5||r.right+g>q.right+0.5||r.bottom+g>q.bottom+0.5)clip=a.id||String(a.className)}
 if(!clip&&(r.left-g<0||r.top-g<0||r.right+g>innerWidth||r.bottom+g>innerHeight))clip="window";

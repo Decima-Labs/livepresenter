@@ -2145,6 +2145,51 @@ function renderNowPlaying() {
     line.querySelector(".prog i").style.width = `${row.length ? Math.min(100, (row.at / row.length) * 100).toFixed(1) : 0}%`;
     line.classList.toggle("is-held", row.held);
   });
+  renderOnAir();
+}
+
+// Every layer up besides the slide, one chip each, so a message or lower third left up is seen
+// without scrolling; each chip's × takes its layer down. A running timer has no ×: it opens Timers.
+function onAirChips() {
+  const chips = [];
+  if (app.message) chips.push({ kind: "message", k: "Message", n: app.message.text, x: "Clear the message (F6)", run: () => send({ area: "live", type: "clear_message" }) });
+  if (app.lowerThird) chips.push({ kind: "lower", k: "Lower third", n: [app.lowerThird.name, app.lowerThird.second].filter(Boolean).join(", "), x: "Clear the lower third (F8)", run: clearLower });
+  const props = app.upProps.map((prop) => named("media", prop.media)?.name ?? prop.media);
+  if (props.length) chips.push({ kind: "props", k: props.length > 1 ? "Props" : "Prop", n: props.join(", "), x: "Clear the props (F4)", run: () => send({ area: "live", type: "clear_prop" }) });
+  for (const timer of app.timers.filter((t) => t.running)) chips.push({ kind: `timer ${timer.timer}`, k: "Timer", n: timer.name, timer });
+  const playing = app.audio?.playing;
+  if (playing && !app.audio.fading_out) chips.push({ kind: "sound", k: app.audio.paused ? "Paused" : "Playing", n: named("media", playing.media)?.name ?? playing.media, x: "Fade the sound out (F5)", run: fadeSound });
+  if (logoLive()) chips.push({ kind: "logo", k: "Logo", n: "", x: "Take the logo off (F12)", run: toggleLogo });
+  return chips;
+}
+
+function renderOnAir() {
+  const chips = onAirChips();
+  const strip = $("#onAirStrip");
+  fill(strip, JSON.stringify([chips.map((chip) => [chip.kind, chip.k]), !!describeLive(app.live)]), () => (chips.length
+    ? chips.map((chip) => {
+      const box = el("span", { className: "onchip", "data-chip": chip.kind },
+        el("span", { className: "k" }, chip.k), el("span", { className: "n" }));
+      if (chip.timer) {
+        box.append(el("span", { className: "clock" }));
+        box.addEventListener("click", openTimers);
+      }
+      if (chip.run) {
+        const x = el("button", { className: "x", type: "button", title: chip.x, "aria-label": chip.x }, "\u00d7");
+        x.addEventListener("click", chip.run);
+        box.append(x);
+      }
+      return box;
+    })
+    : [el("span", { className: "none" }, describeLive(app.live) ? "Only the slide is up" : "Nothing on air")]));
+  chips.forEach((chip, i) => {
+    const box = strip.children[i];
+    put(box.querySelector(".n"), chip.n);
+    box.title = chip.n ? `${chip.k}: ${chip.n}` : chip.k;
+    if (chip.timer) putClock(box.querySelector(".clock"), chip.timer);
+    const x = box.querySelector(".x");
+    if (x) x.disabled = app.link !== "up" || app.sending;
+  });
 }
 
 function renderPick() {
@@ -3102,13 +3147,7 @@ function toggleWords() {
 }
 
 function renderMessage() {
-  $("#msgBanner").hidden = !app.message;
-  $("#msgText").textContent = app.message?.text ?? "";
-  $("#msgClear").disabled = app.link !== "up" || app.sending;
   $("#pageBtn").disabled = app.link !== "up";
-  $("#lowerBanner").hidden = !app.lowerThird;
-  $("#lowerText").textContent = app.lowerThird ? [app.lowerThird.name, app.lowerThird.second].filter(Boolean).join(", ") : "";
-  $("#lowerClear").disabled = app.link !== "up" || app.sending;
   $("#lowerBtn").disabled = app.link !== "up";
   $("#timersBtn").disabled = app.link !== "up";
   $("#macrosBtn").disabled = app.link !== "up";
@@ -3483,6 +3522,7 @@ function renderLiveTimers() {
     row.classList.toggle("paused", !reading?.running);
     if (reading) announce(`timer ${reading.timer}`, `${reading.name}: ${!reading.running ? "stopped" : reading.seconds < 0 ? "past zero" : "running"}`, true);
   }
+  renderOnAir();
 }
 
 // The blank a timer's Show on screens message holds, so the engine fills it in as the timer counts.
@@ -10068,7 +10108,7 @@ const KEYS = [
   { group: "Clear", keys: ["F3"], label: "Clear media", run: clearMedia, anywhere: true, live: ["F3"] },
   { group: "Clear", keys: ["F4"], label: "Clear props", run: () => { if (app.prop) send({ area: "live", type: "clear_prop" }); }, anywhere: true, live: ["F4"] },
   { group: "Clear", keys: ["F5"], label: "Clear audio", run: fadeSound, anywhere: true, live: ["F5"] },
-  { group: "Clear", keys: ["F6"], label: "Clear message", run: () => { if (app.message && !$("#msgClear").disabled) send({ area: "live", type: "clear_message" }); }, anywhere: true, live: ["F6"] },
+  { group: "Clear", keys: ["F6"], label: "Clear message", run: () => { if (app.message && app.link === "up" && !app.sending) send({ area: "live", type: "clear_message" }); }, anywhere: true, live: ["F6"] },
   { group: "Clear", keys: ["F7"], label: "Clear announcements", run: clearAnnouncements, anywhere: true, live: ["F7"] },
   { group: "Clear", keys: ["F8"], label: "Clear lower third", run: clearLower, anywhere: true, live: ["F8"] },
   { group: "Clear", keys: ["F12"], label: "Logo", run: toggleLogo, anywhere: true, live: ["F12"] },
@@ -10131,6 +10171,7 @@ function tabStops() {
   const pop = [...$$(".pop:not([hidden])")].find((p) => p.contains(document.activeElement));
   const scope = document.querySelector("dialog[open]") ?? pop ?? document.body;
   return [...scope.querySelectorAll(TAB_STOPS)].filter((e) => e.tabIndex >= 0 && !e.disabled && !e.closest("[inert]")
+    && !e.closest("details:not([open]) > :not(summary)")
     && e.getClientRects().length && getComputedStyle(e).visibility !== "hidden"
     && !(e.type === "radio" && !e.checked && scope.querySelector(`input[type=radio][name="${e.name}"]:checked`)));
 }
@@ -10355,12 +10396,13 @@ $("#edUndo").addEventListener("click", () => undoEdit(true));
 $("#edRedo").addEventListener("click", () => undoEdit(false));
 $("#dupSlide").addEventListener("click", () => addSlide(true));
 $("#nextBtn").addEventListener("click", () => step(1));
+$("#screensDrawer").open = localStorage.getItem("screensDrawer") === "open";
+$("#screensDrawer").addEventListener("toggle", () => localStorage.setItem("screensDrawer", $("#screensDrawer").open ? "open" : "shut"));
 $$("[data-goto-screens]").forEach((button) => button.addEventListener("click", () => { setMode("setup"); showPane("screens"); }));
 $("#pageBtn").addEventListener("click", openPage);
 $("#lowerBtn").addEventListener("click", openLower);
 $("#lowerShow").addEventListener("click", showLower);
 $("#lowerSave").addEventListener("click", savePerson);
-$("#lowerClear").addEventListener("click", clearLower);
 $("#lowerTheme").addEventListener("change", () => keepSettings({ lower_third_theme: $("#lowerTheme").value || undefined }, "The lower thirds' theme"));
 for (const id of ["#lowerName", "#lowerSecond"]) $(id).addEventListener("input", renderLower);
 $("#lowerTheme").addEventListener("change", renderLowerPreview);
@@ -10716,7 +10758,6 @@ for (const id of ["#timNewName", "#timNewValue"]) {
 $("#timAdd").addEventListener("click", addTimer);
 $("#timCancel").addEventListener("click", clearTimerForm);
 $("#timStarter").addEventListener("click", addSermonTimer);
-$("#msgClear").addEventListener("click", () => send({ area: "live", type: "clear_message" }));
 for (const button of document.querySelectorAll("[data-close]")) button.addEventListener("click", () => button.closest("dialog").close());
 $("#backBtn").addEventListener("click", () => step(-1));
 $("#themeBtn").addEventListener("click", () => chooseAppearance(getComputedStyle(document.documentElement).colorScheme === "dark" ? "light" : "dark"));
