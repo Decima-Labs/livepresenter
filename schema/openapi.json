@@ -7137,6 +7137,17 @@
             ],
             "description": "The theme this section's slides are shown in, in place of the playlist item's or the\nsong's; theirs when left out."
           },
+          "transition": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Transition"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "How this section's slides come up when a slide has no transition of its own, in place of\nthe playlist item's or the screens'; slides added to the section later take it too."
+          },
           "transitions": {
             "description": "Slides that come up with a transition of their own, in place of the playlist item's or\nthe screens'.",
             "items": {

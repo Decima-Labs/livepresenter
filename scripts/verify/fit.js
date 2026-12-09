@@ -12,7 +12,7 @@ window.__fit = () => {
   const scope = dialog || card;
   const shown = (e) => {
     if (scope && !scope.contains(e)) return false;
-    if (!e.getClientRects().length || e.closest(".sr")) return false;
+    if (!e.getClientRects().length || e.closest(".sr, details:not([open]) > :not(summary)")) return false;
     for (let a = e; a && a !== document.body; a = a.parentElement) {
       const cs = getComputedStyle(a);
       if (cs.visibility === "hidden" || cs.display === "none" || Number(cs.opacity) === 0) return false;

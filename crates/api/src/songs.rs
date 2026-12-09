@@ -157,6 +157,10 @@ pub struct Section {
     /// song's; theirs when left out.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub theme: Option<ThemeId>,
+    /// How this section's slides come up when a slide has no transition of its own, in place of
+    /// the playlist item's or the screens'; slides added to the section later take it too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub transition: Option<Transition>,
     /// The colour of the group's label in the editor and on the operator's slides.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub color: Option<Rgb>,
@@ -245,6 +249,7 @@ impl Section {
             chords,
             translation: None,
             theme: None,
+            transition: None,
             color: None,
             looks: Vec::new(),
             transitions: Vec::new(),
@@ -255,13 +260,32 @@ impl Section {
         }
     }
 
-    /// How the section's `slide`th slide comes up, when it has a transition of its own.
+    /// How the section's `slide`th slide comes up: its own transition, else the section's.
     #[must_use]
-    pub fn transition(&self, slide: usize) -> Option<Transition> {
+    pub fn slide_transition(&self, slide: usize) -> Option<Transition> {
         self.transitions
             .iter()
             .find(|own| usize::from(own.slide) == slide)
             .map(|own| own.transition)
+            .or(self.transition)
+    }
+
+    /// A section from before sections had a transition of their own, whose every slide was given
+    /// the same one, keeps it as the section's, so slides added to it later take it too. A lone
+    /// slide's own transition stays its own, since nothing says it was meant for the group.
+    fn fold_transitions(&mut self) {
+        let count = self.slides().count();
+        let Some(first) = self.transitions.first().map(|own| own.transition) else {
+            return;
+        };
+        if self.transition.is_none()
+            && count > 1
+            && self.transitions.len() == count
+            && self.transitions.iter().all(|own| own.transition == first)
+        {
+            self.transition = Some(first);
+            self.transitions.clear();
+        }
     }
 
     /// The notes on the section's `slide`th slide, when it has some.
@@ -552,7 +576,7 @@ pub(crate) struct SongFields {
 impl TryFrom<SongFields> for Song {
     type Error = SongError;
 
-    fn try_from(fields: SongFields) -> Result<Self, SongError> {
+    fn try_from(mut fields: SongFields) -> Result<Self, SongError> {
         if fields.ccli.is_some_and(|n| !(1..=CCLI_MAX).contains(&n)) {
             return Err(SongError::Ccli);
         }
@@ -624,6 +648,10 @@ impl TryFrom<SongFields> for Song {
         {
             return Err(SongError::UnknownSection);
         }
+        fields
+            .sections
+            .iter_mut()
+            .for_each(Section::fold_transitions);
         Ok(Self {
             id: fields.id,
             title: fields.title,
