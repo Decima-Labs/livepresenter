@@ -579,6 +579,8 @@ input[type=range]:is(:focus-visible, :where(.keyed) :is(:focus, [data-ring])) { 
 .setrow { display: flex; flex-wrap: wrap; gap: var(--s-4) var(--s-5); align-items: center; margin-top: var(--s-6); font-size: var(--t-md); }
 .setrow .seg-ctl { flex: none; }
 .setrow .seg-ctl button { flex: none; padding: var(--s-2) var(--s-6); }
+.setrow .turns { display: inline-flex; flex-wrap: wrap; gap: var(--s-2); align-items: center; }
+#turnNow { color: var(--text-2); margin-left: var(--s-2); }
 .setrow .input { width: 8ch; font-variant-numeric: tabular-nums; }
 .setrow [hidden] { display: none; }
 .setlabel { color: var(--text-2); }

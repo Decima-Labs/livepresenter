@@ -532,6 +532,21 @@ fn add_media_name(
             },
         }}),
     );
+    paths.insert(
+        routes::MEDIA_SWAP.into(),
+        json!({ "post": {
+            "operationId": "media_swap",
+            "summary": "Swap a media item's file with another item's of the same kind",
+            "x-scope": "library:write",
+            "x-cli": "media swap",
+            "parameters": [id],
+            "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<crate::library::MediaSwap>().to_value() } } },
+            "responses": {
+                "200": { "description": "The item with the other's file", "content": { "application/json": { "schema": item } } },
+                "default": problems,
+            },
+        }}),
+    );
 }
 
 fn add_missing_media(

@@ -232,6 +232,9 @@ enum MediaAction {
     Volume { id: String, volume: u8 },
     /// Give a media item a new name; its id, and every playlist that names it, stays
     Rename { id: String, name: String },
+    /// Swap a media item's file with another item's of the same kind, each keeping its name and
+    /// settings; the same swap again puts both back
+    Swap { id: String, with: String },
     /// Set how a picture or video fills the screen (fit, fill or stretch), where a video starts
     /// and ends, in milliseconds, and whether it loops; a start or end left out plays from the
     /// start or to the end, and a video without --loops stops at its end. --soft dissolves across
@@ -939,6 +942,12 @@ fn media(action: MediaAction, client: &Client) -> Result<String> {
             &MediaId::try_from(id)?,
             &livepresenter_api::library::MediaName {
                 name: Label::try_from(name)?,
+            },
+        )?)?,
+        MediaAction::Swap { id, with } => serde_json::to_string(&client.media_swap(
+            &MediaId::try_from(id)?,
+            &livepresenter_api::library::MediaSwap {
+                with: MediaId::try_from(with)?,
             },
         )?)?,
         MediaAction::Settings {

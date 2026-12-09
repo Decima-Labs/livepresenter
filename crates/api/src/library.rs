@@ -1018,6 +1018,16 @@ pub struct MediaName {
     pub name: Label,
 }
 
+/// Puts another item's file in a media item's place and its file in the other's, each keeping its
+/// own name, folder, volume and turn; a trimmed video's start and end go with its file. Swapping
+/// the same two again puts both back, so a replace brings the new file in under its own id first
+/// and can be taken back until that id is deleted.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MediaSwap {
+    pub with: MediaId,
+}
+
 /// Puts a media item in a folder on its shelf, or takes it out of the one it's in when `folder`
 /// is left out. A folder holds whatever is put in it and goes when its last item leaves.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]

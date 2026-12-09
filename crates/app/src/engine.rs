@@ -1957,6 +1957,18 @@ pub fn media_rename(
         .media_rename(&id, &livepresenter_api::library::MediaName { name })?)
 }
 
+/// Puts `with`'s file in `id`'s place and `id`'s in `with`'s; the same swap again puts both back.
+#[tauri::command(async)]
+pub fn media_swap(
+    engine: tauri::State<'_, Engine>,
+    id: MediaId,
+    with: MediaId,
+) -> Result<MediaSummary, Fault> {
+    Ok(engine
+        .client()?
+        .media_swap(&id, &livepresenter_api::library::MediaSwap { with })?)
+}
+
 /// Deletes a media item and its file, which can't be brought back.
 #[tauri::command(async)]
 pub fn media_delete(engine: tauri::State<'_, Engine>, id: MediaId) -> Result<MediaSummary, Fault> {

@@ -1194,6 +1194,14 @@ impl Client {
         self.post_json(&routes::MEDIA_NAME.replace("{id}", &id.to_string()), name)
     }
 
+    pub fn media_swap(
+        &self,
+        id: &MediaId,
+        swap: &crate::library::MediaSwap,
+    ) -> Result<MediaSummary, ClientError> {
+        self.post_json(&routes::MEDIA_SWAP.replace("{id}", &id.to_string()), swap)
+    }
+
     pub fn media_settings(
         &self,
         id: &MediaId,

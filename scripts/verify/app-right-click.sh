@@ -75,7 +75,7 @@ moved="$("$cli" playlist show sunday 2>> "$log" | python3 -I -c 'import json,sys
 
 ask pic-menu 'd.$("#edDone").click();await d.until(s=>!s.edit);'"$(row 2)"'await d.until(s=>s.slides===1);'"$(right "$(card 0)")"
 ask pic-prop "$(choose 'Add to props')"'await d.until(s=>s.props.includes("red"))'
-[ "$(menu_of pic-menu | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)[:9], ensure_ascii=False))')" = '["red", "Rotate 90° Left", "Rotate 90° Right", "Flip Horizontal", "Use as logo", "Add to props", "Rename…", "Replace…", "Delete"]' ] && [ "$(ui pic-prop props)" = '["red"]' ] \
+[ "$(menu_of pic-menu | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)[:9], ensure_ascii=False))')" = '["red", "Rotate 90° left", "Rotate 90° right", "Flip horizontally", "Use as logo", "Add to props", "Rename…", "Replace…", "Delete"]' ] && [ "$(ui pic-prop props)" = '["red"]' ] \
   && ok "a picture's slide offers Use as logo, Add to props, Rename… and Delete, and Add to props puts it on the props shelf" || fail "a picture's slide menu: $(cat "$evidence/pic-menu.json") $(cat "$evidence/pic-prop.json")"
 
 bin='d.$$("#binTiles .tile").find(b=>b.querySelector(".t").textContent==="%s")'

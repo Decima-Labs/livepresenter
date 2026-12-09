@@ -4415,6 +4415,19 @@
         ],
         "type": "object"
       },
+      "MediaSwap": {
+        "additionalProperties": false,
+        "description": "Puts another item's file in a media item's place and its file in the other's, each keeping its\nown name, folder, volume and turn; a trimmed video's start and end go with its file. Swapping\nthe same two again puts both back, so a replace brings the new file in under its own id first\nand can be taken back until that id is deleted.",
+        "properties": {
+          "with": {
+            "$ref": "#/components/schemas/MediaId"
+          }
+        },
+        "required": [
+          "with"
+        ],
+        "type": "object"
+      },
       "MediaUse": {
         "description": "Where a playlist, layout or macro names a media item.",
         "oneOf": [
@@ -12533,6 +12546,57 @@
         },
         "summary": "Set how a picture or video fills the screen, and where a video starts and ends and whether it loops",
         "x-cli": "media settings",
+        "x-scope": "library:write"
+      }
+    },
+    "/v1/library/media/{id}/swap": {
+      "post": {
+        "operationId": "media_swap",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaSwap"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaSummary"
+                }
+              }
+            },
+            "description": "The item with the other's file"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Swap a media item's file with another item's of the same kind",
+        "x-cli": "media swap",
         "x-scope": "library:write"
       }
     },
