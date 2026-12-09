@@ -75,10 +75,12 @@ const app = {
   // Media items deleted while their Undo is still on offer, kept off the shelf until the engine deletes them.
   leaving: new Set(),
   draggingMedia: null,
-  // A song row dragged from the Songs shelf, which the docked playlist takes.
+  // A song row or the open passage dragged, which the docked playlist takes.
   draggingCue: null,
   // The playlist docked beside the library while another shelf is up: the one last opened, until it's closed.
   dock: null,
+  // The docked playlist the operator widened while it runs, which otherwise narrows to its item numbers.
+  dockWide: null,
   track: null,
   // The playlist being dragged to a folder, or null.
   dragging: null,
@@ -528,8 +530,18 @@ function markShelf() {
   for (const button of document.querySelectorAll("#shelf .item, #binTiles .item, #plDockRows .item")) if (button.marks) markRow(button);
 }
 
-// A song row dragged onto the docked playlist goes in where it's dropped.
+// A song row dragged onto the docked playlist goes in where it's dropped, and its + Add, shown on hover while a
+// playlist is docked, adds it after the open item there.
 function dragsToDock(button, cue) {
+  const add = el("span", { className: "rowadd", role: "button", title: "Add it to the playlist beside the library (Return)" }, "+ Add");
+  add.addEventListener("click", (event) => {
+    event.stopPropagation();
+    const playlist = dockPlaylist();
+    if (!playlist || locked() || app.link !== "up") return;
+    app.plFor = cue;
+    addToPlaylist(playlist, false);
+  });
+  button.append(add);
   button.draggable = true;
   button.addEventListener("dragstart", (event) => {
     if (locked() || app.link !== "up") return event.preventDefault();
@@ -551,18 +563,24 @@ function dockOn(id) {
   else localStorage.removeItem("dock");
 }
 
-// The playlist being built stays in sight beside the songs, passages and media it's built from.
+// The playlist being built stays in sight beside the songs, passages and media it's built from. While it runs, it
+// narrows to its item numbers and the live item's dot, giving the slides the room, until the operator widens it.
 function renderDock() {
   const playlist = dockPlaylist();
   $("#plDock").hidden = !playlist;
   if (!playlist) return;
+  const runs = app.liveFrom?.playlist === playlist.id;
+  const rail = runs && app.dockWide !== playlist.id;
+  $("#plDock").classList.toggle("rail", rail);
+  $("#plDockRail").hidden = !runs;
+  $("#plDockRail").ariaLabel = $("#plDockRail").title = rail ? "Widen the playlist" : "Narrow the playlist to its item numbers";
   const drawn = JSON.stringify([playlist, app.link === "up"]);
   if (app.drawn.dock === drawn) return markShelf();
   app.drawn.dock = drawn;
   $("#plDockTitle").textContent = playlist.name;
   $("#plDockTitle").title = playlist.name;
   $("#plDockRows").replaceChildren(...(playlist.items.length ? playlist.items.map((cue, at) => itemRow(playlist, cue, at))
-    : [el("div", { className: "empty-state", id: "plDockEmpty" }, "Drag songs and media here, or press Return on a song.")]));
+    : [el("div", { className: "empty-state", id: "plDockEmpty" }, "Drag songs, passages and media here, or press Return on a song.")]));
 }
 
 // What a drag from the shelf beside the docked playlist carries, while it's over the docked playlist.
@@ -1978,6 +1996,7 @@ function buildPick() {
   const cue = app.pick.cue;
   $("#refField").hidden = $("#perField").hidden = !bible;
   $("#cueTitle").textContent = $("#cueTitle").title = bible ? (named("bibles", app.pick.bible)?.name ?? app.pick.bible) : cueLabel(cue);
+  $("#cueTitle").draggable = bible && !!cue;
   const list = app.slides?.list;
   const header = cue?.kind === "header";
   $("#cueMeta").textContent = header ? "Header" : bible && cue ? `${cueLabel(cue)} · ${list ? `${list.length} slide${list.length === 1 ? "" : "s"}` : "loading"}` : list ? (pickedVideo() ? "Video" : pickedSound() ? "Audio" : `${list.length} slide${list.length === 1 ? "" : "s"}`) : "";
@@ -9720,6 +9739,17 @@ $("#plDockRows").addEventListener("dragover", (event) => {
   over?.classList.add("is-over");
 });
 $("#plDockRows").addEventListener("drop", (event) => app.draggingItem && itemDropped(event));
+$("#plDockRail").addEventListener("click", () => {
+  app.dockWide = $("#plDock").classList.contains("rail") ? app.dock : null;
+  renderDock();
+});
+$("#cueTitle").addEventListener("dragstart", (event) => {
+  if (app.pick.kind !== "bible" || !app.pick.cue || locked() || app.link !== "up") return event.preventDefault();
+  app.draggingCue = app.pick.cue;
+  event.dataTransfer?.setData("text/plain", cueLabel(app.pick.cue));
+  if (event.dataTransfer) event.dataTransfer.effectAllowed = "copy";
+});
+$("#cueTitle").addEventListener("dragend", endPlaylistDrag);
 $("#plDockClose").addEventListener("click", () => {
   dockOn(null);
   renderDock();
