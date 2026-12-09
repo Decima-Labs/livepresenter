@@ -5294,13 +5294,17 @@ async function pickProFolder() {
 
 async function bringFolder(folder, fault) {
   if (!folder && !fault) return;
-  app.batch = { rows: [], running: !fault, bringing: true };
+  app.batch = { rows: [], running: !fault, bringing: true, songs: null, stopping: false };
   if (fault) app.batch.rows = [{ name: "ProPresenter", said: faultText(fault), ok: false }];
   $("#sheetBatch").showModal();
   renderBatch();
   if (fault) return;
+  const batch = app.batch;
   try {
-    const brought = await invoke("propresenter_bring", { folder });
+    const bringing = invoke("propresenter_bring", { folder });
+    countBrought(batch);
+    const brought = await bringing;
+    batch.songs = (await invoke("propresenter_bring_progress").catch(() => null)) ?? batch.songs;
     app.batch.rows = brought.map((row) => ({ name: row.file, said: row.said, ok: row.ok && (row.file.includes(" › ") ? "playlists" : "songs") }));
   } catch (error) {
     app.batch.rows = [{ name: folder.replace(/\/+$/, "").split("/").pop() || "ProPresenter", said: faultText(error), ok: false }];
@@ -5310,6 +5314,32 @@ async function bringFolder(folder, fault) {
   if (landed) app.shelf = landed;
   await loadLibrary();
   await findBatchDupes(!!landed);
+}
+
+// The engine counts the songs as they land, so a library of a thousand shows how far it's got.
+async function countBrought(batch) {
+  while (batch.running) {
+    const songs = await invoke("propresenter_bring_progress").catch(() => null);
+    if (!batch.running) return;
+    if (songs?.total) batch.songs = songs;
+    renderBatch();
+    await new Promise((done) => setTimeout(done, 250));
+  }
+}
+
+async function cancelBring() {
+  const batch = app.batch;
+  if (!batch?.running || batch.stopping) return;
+  batch.stopping = true;
+  renderBatch();
+  await invoke("propresenter_bring_cancel").catch((fault) => showError(faultText(fault)));
+}
+
+function bringHeading(batch, good, n) {
+  const { done, total } = batch.songs ?? {};
+  const of = total ? `${done.toLocaleString("en-US")} of ${total.toLocaleString("en-US")} song${total === 1 ? "" : "s"}` : "";
+  if (batch.running) return of ? `${batch.stopping ? "Stopping after this song…" : "Bringing over…"} ${of}` : "Bringing over from ProPresenter…";
+  return batch.stopping && of ? `Stopped after ${of}` : `Brought over ${good} of ${n}`;
 }
 
 // Years of files brought over at once often hold the same song twice, so the report offers to tidy them.
@@ -5413,8 +5443,17 @@ function renderBatch() {
   const done = batch.rows.filter((r) => r.ok !== null);
   const good = done.filter((r) => r.ok).length;
   const n = batch.rows.length;
-  if (batch.bringing) $("#batchH").textContent = batch.running ? "Bringing over from ProPresenter…" : `Brought over ${good} of ${n}`;
+  if (batch.bringing) $("#batchH").textContent = bringHeading(batch, good, n);
   else $("#batchH").textContent = batch.running ? `Importing… ${done.length} of ${n} done` : `Imported ${good} of ${n} file${n === 1 ? "" : "s"}`;
+  const songs = batch.bringing && batch.running ? batch.songs : null;
+  $("#batchBar").hidden = !songs;
+  if (songs) {
+    $("#batchFill").style.width = `${(100 * songs.done) / songs.total}%`;
+    $("#batchRail").setAttribute("aria-valuemax", String(songs.total));
+    $("#batchRail").setAttribute("aria-valuenow", String(songs.done));
+  }
+  $("#batchCancel").hidden = !(batch.bringing && batch.running);
+  $("#batchCancel").disabled = !!batch.stopping;
   $("#batchList").replaceChildren(...batch.rows.map((row) => {
     const line = el("div", {}, el("span", { className: "grow" }, el("span", { className: "k" }, row.name), el("br"), el("span", { className: row.ok === false ? "v err" : "v" }, row.said)));
     line.dataset.state = row.ok === null ? "waiting" : row.ok ? "done" : "failed";
@@ -9997,6 +10036,7 @@ $("#binSize").addEventListener("keydown", (event) => {
 });
 sizeBin(bin.height);
 $("#batchDone").addEventListener("click", () => $("#sheetBatch").close());
+$("#batchCancel").addEventListener("click", cancelBring);
 $("#batchDupes").addEventListener("click", () => { $("#sheetBatch").close(); openDuplicates(); });
 $("#dupesBtn").addEventListener("click", openDuplicates);
 $("#dupesUndo").addEventListener("click", undoMerge);

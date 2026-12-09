@@ -118,6 +118,8 @@ macro_rules! handler {
             engine::pick_propresenter_folder,
             engine::propresenter_folders,
             engine::propresenter_bring,
+            engine::propresenter_bring_progress,
+            engine::propresenter_bring_cancel,
             engine::picture_folder,
             engine::media_folder_import,
             engine::sync_join,
@@ -201,6 +203,7 @@ fn main() -> Result<(), tauri::Error> {
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(engine)
+        .manage(engine::Bringing::default())
         .manage(updates::Updates::default());
     #[cfg(debug_assertions)]
     let builder = builder.invoke_handler(handler!(drive::drive_report));
