@@ -22,7 +22,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-sound
 usage="usage: scripts/verify/app-sound.sh [--bin <dir>]: starts the engine with a sound item and a video and the operator app headless against it, then plays the sound, turns it down and fades it out from the app while reading the Sound meter, plays, pauses and fades the Audio shelf while reading the Live column, and sets the video's volume"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const t=(s)=>($(s)||{}).textContent||"";return {tag,rowplay:(($$("#shelf .item").find(b=>b.querySelector(".t")?.textContent==="walk-in")||{querySelector:()=>null}).querySelector(".rowplay")||{}).ariaLabel||"",walkMeta:($$("#shelf .item").find(b=>b.querySelector(".t")?.textContent==="walk-in")?.querySelector(".m")||{}).textContent||"",nextUp:t("#nextUp"),nextOff:!!($("#nextBtn")||{}).disabled,cue:t("#cueTitle"),addTo:v("#addToBtn"),picked:t("#shelf .track[aria-current=true] .t"),plsheet:!!($("#sheetPlaylist")||{}).open,plh:t("#plH"),link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),meta:t("#cueMeta"),sound:v("#soundCue"),vol:v("#volRow"),volume:($("#volume")||{}).value,out:t("#volOut"),now:t("#soundNow"),meter:t("#meterDb"),empty:v("#cueEmpty"),head:t("#cueEmptyHead"),all:v("#soundAll")?t("#soundAll"):"",err:(v("#cueErr")?t("#cueErr"):"")+(v("#volErr")?t("#volErr"):""),tracks:$$("#shelf .track").map(b=>b.querySelector(".t").textContent+"|"+b.querySelector(".m").textContent),bar:t("#audioNow"),left:t("#audioLeft"),pp:t("#audioPlay"),on:t("#shelf .track.is-playing .t"),np:$$("#nowPlaying .np").map(r=>r.dataset.kind+"|"+r.querySelector(".n").textContent),npleft:t("#nowPlaying .np .left"),npw:(($("#nowPlaying .np .prog i")||{}).style||{}).width||"",toast:$("#toast").classList.contains("on")?t("#toastText"):"",clearAll:!$("#clearAll").disabled,shuffle:($("#audioShuffle")||{getAttribute:()=>""}).getAttribute("aria-pressed")||"",inOrder:window.inOrder||""}'
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const t=(s)=>($(s)||{}).textContent||"";return {tag,rowplay:(($$("#shelf .item").find(b=>b.querySelector(".t")?.textContent==="walk-in")||{querySelector:()=>null}).querySelector(".rowplay")||{}).ariaLabel||"",walkMeta:($$("#shelf .item").find(b=>b.querySelector(".t")?.textContent==="walk-in")?.querySelector(".m")||{}).textContent||"",nextUp:t("#nextSay"),nextOff:!!($("#nextBtn")||{}).disabled,cue:t("#cueTitle"),addTo:v("#addToBtn"),picked:t("#shelf .track[aria-current=true] .t"),plsheet:!!($("#sheetPlaylist")||{}).open,plh:t("#plH"),link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),meta:t("#cueMeta"),sound:v("#soundCue"),vol:v("#volRow"),volume:($("#volume")||{}).value,out:t("#volOut"),now:t("#soundNow"),meter:t("#meterDb"),empty:v("#cueEmpty"),head:t("#cueEmptyHead"),all:v("#soundAll")?t("#soundAll"):"",err:(v("#cueErr")?t("#cueErr"):"")+(v("#volErr")?t("#volErr"):""),tracks:$$("#shelf .track").map(b=>b.querySelector(".t").textContent+"|"+b.querySelector(".m").textContent),bar:t("#audioNow"),left:t("#audioLeft"),pp:t("#audioPlay"),on:t("#shelf .track.is-playing .t"),np:$$("#nowPlaying .np").map(r=>r.dataset.kind+"|"+r.querySelector(".n").textContent),npleft:t("#nowPlaying .np .left"),npw:(($("#nowPlaying .np .prog i")||{}).style||{}).width||"",toast:$("#toast").classList.contains("on")?t("#toastText"):"",clearAll:!$("#clearAll").disabled,shuffle:($("#audioShuffle")||{getAttribute:()=>""}).getAttribute("aria-pressed")||"",inOrder:window.inOrder||""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -134,10 +134,10 @@ for pic in logo cross; do setup "$cli" media import "$files/$pic.png" --id "$pic
 setup "$cli" playlist create service "Sunday"
 for item in logo walk-in cross; do setup "$cli" playlist add service "{\"kind\":\"media\",\"media\":\"$item\"}"; done
 setup_to /dev/null "$cli" playlist go service 0
-ask landed 'await d.until(s=>s.nextUp.startsWith("Next: walk-in")&&!s.nextOff);d.$("#nextBtn").click();await d.until(s=>s.nextUp.startsWith("Next: cross"))'
+ask landed 'await d.until(s=>s.nextUp.startsWith("Next · walk-in")&&!s.nextOff);d.$("#nextBtn").click();await d.until(s=>s.nextUp.startsWith("Next · cross"))'
 [ "$(shown)" = logo ] && [ "$(playing)" = walk-in ] \
   && ok "Next on a picture lands on the playlist's sound, playing it with the picture still up" || fail "Next onto the sound: engine shows $(shown) and plays $(playing), app $(cat "$evidence/landed.json")"
-ask onward 'd.$("#nextBtn").click();await d.until(s=>s.nextUp==="Last slide of this item")'
+ask onward 'd.$("#nextBtn").click();await d.until(s=>s.nextUp==="End of item")'
 [ "$(shown)" = cross ] && [ "$(playing)" = walk-in ] \
   && ok "the following Next goes on to the next picture as the sound plays on" || fail "Next past the sound: engine shows $(shown) and plays $(playing), app $(cat "$evidence/onward.json")"
 
@@ -145,7 +145,7 @@ setup_to /dev/null "$cli" audio stop
 ask back 'await d.until(s=>s.np.length===0&&!d.$("#backBtn").disabled);d.$("#backBtn").click();await d.until(s=>s.np.some(n=>n.startsWith("audio|walk-in")))'
 [ "$(shown)" = cross ] && [ "$(playing)" = walk-in ] \
   && ok "Back on a picture lands on the playlist's sound before it, playing it with the picture still up" || fail "Back onto the sound: engine shows $(shown) and plays $(playing), app $(cat "$evidence/back.json")"
-ask backon 'd.$("#backBtn").click();await d.until(s=>s.nextUp.startsWith("Next: walk-in"))'
+ask backon 'd.$("#backBtn").click();await d.until(s=>s.nextUp.startsWith("Next · walk-in"))'
 [ "$(shown)" = logo ] && [ "$(playing)" = walk-in ] \
   && ok "the following Back goes on to the picture before the sound as it plays on" || fail "Back past the sound: engine shows $(shown) and plays $(playing), app $(cat "$evidence/backon.json")"
 
@@ -157,10 +157,10 @@ pin="$("$cli" remote pair --label Booth 2>> "$log" | python3 -I -c 'import json,
 phone="$(curl -s -o /dev/null -D - -X POST -H 'Content-Type: application/json' --data-binary "{\"pin\":\"$pin\"}" "http://127.0.0.1:$port/login" | sed -n 's/^[Ss]et-[Cc]ookie: lp_remote=\([0-9a-f]*\);.*/\1/p')"
 # phone_next: Next from the paired phone, as its page sends it; prints the status
 phone_next() { curl -s -o /dev/null -w '%{http_code}' -X POST -H 'Content-Type: application/json' -H "Cookie: lp_remote=$phone" --data-binary '{}' "http://127.0.0.1:$port/next"; }
-ask phone-ready 'await d.until(s=>s.np.length===0&&s.nextUp.startsWith("Next: walk-in"))'
+ask phone-ready 'await d.until(s=>s.np.length===0&&s.nextUp.startsWith("Next · walk-in"))'
 code="$(phone_next)"
-ask phone 'await d.until(s=>s.nextUp.startsWith("Next: cross"))'
-[ "$code" = 200 ] && [ "$(shown)" = logo ] && [ "$(playing)" = walk-in ] && case "$(ui phone nextUp)" in "Next: cross"*) true ;; *) false ;; esac \
+ask phone 'await d.until(s=>s.nextUp.startsWith("Next · cross"))'
+[ "$code" = 200 ] && [ "$(shown)" = logo ] && [ "$(playing)" = walk-in ] && case "$(ui phone nextUp)" in "Next · cross"*) true ;; *) false ;; esac \
   && ok "Next from the phone lands on the sound, and the app's Next line moves on to cross with no press in the app" || fail "the phone's Next onto the sound: $code, engine shows $(shown) and plays $(playing), app $(cat "$evidence/phone.json")"
 code="$(phone_next)"
 wait_for "the phone's second Next to show cross" '[ "$(shown)" = cross ]' '"$cli" live status' && [ "$code" = 200 ] \

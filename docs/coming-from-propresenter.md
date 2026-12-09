@@ -66,7 +66,7 @@ Press **?** in the app to see these keys at any time. This list is the same one 
 | Logo | F12 |
 | Undo the last clear | Z |
 | **Slides** | |
-| Next slide, or the picked item's first when nothing is up | → or Space or Page Down |
+| Next slide, or the picked item's first when nothing is up; after the last, the next item or the background | → or Space or Page Down |
 | Previous slide | ← or Page Up |
 | Go to the slide with that number, counting from 1 | 0–9 then ↩ |
 | **Song groups** | |
