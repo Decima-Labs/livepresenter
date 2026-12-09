@@ -105,6 +105,11 @@ const app = {
   // fetched when what's live changes, and an answer for something no longer live is dropped.
   liveSlidesFor: "",
   liveSlides: null,
+  liveOff: [],
+  liveSong: null,
+  // What Next will do from the live slide, worked out ahead so the Next monitor and button say it.
+  aheadFor: "",
+  ahead: null,
   frameFor: "",
   frameLoading: false,
   frameMoving: false,
@@ -6609,16 +6614,61 @@ function renderButtons() {
   renderClears();
   renderStageNote();
   const cue = liveCue();
-  const count = app.liveSlides?.length;
-  const last = count !== undefined && cue && cue.index >= count - 1;
-  const after = last ? neighbour(1) : null;
   $("#backBtn").disabled = !up || app.sending || !cue || (cue.index === 0 && !neighbour(-1));
-  $("#nextBtn").disabled = !up || app.sending || (!cue && !app.resume) || (last && !after);
-  put($("#nextUp"), !cue && app.resume ? `Next: carries on from ${cueLabel(app.resume.cue)}, after the slide you cleared`
-    : !cue || count === undefined ? ""
-    : after ? `Next: ${cueLabel(after.cue)}, the next item in ${named("playlists", after.playlist)?.name ?? "the playlist"}`
-    : last ? "Last slide of this item" : `Next: ${(slideFace(app.liveSlides[cue.index + 1]).text ?? "").split("\n")[0]}`);
+  $("#nextBtn").disabled = !up || app.sending || (!cue && !app.resume);
+  renderNext(cue);
   renderPick();
+}
+
+function renderNext(cue) {
+  const items = named("playlists", app.liveFrom?.playlist)?.items;
+  const key = JSON.stringify(cue ? [cueKey(cue.cue), cue.index, app.liveSlides && app.liveSlidesFor, app.liveFrom, app.soundAt, items] : [cueKey(app.resume?.cue)]);
+  if (app.aheadFor !== key) {
+    app.aheadFor = key;
+    app.ahead = !cue && app.resume ? { say: `carries on from ${cueLabel(app.resume.cue)}`, slide: null } : null;
+    if (cue && app.liveSlides) aheadOf(cue).then((ahead) => {
+      if (app.aheadFor !== key) return;
+      app.ahead = ahead;
+      drawNext();
+    });
+  }
+  drawNext();
+}
+
+// The engine's Next: the live item's next switched-on slide, else the playlist's next item that has
+// one or is a sound to play (headers passed, empty items skipped), else nothing, so Next clears.
+async function aheadOf(cue) {
+  const at = nextOn(app.liveOff, cue.index);
+  if (at < app.liveSlides.length) {
+    const groups = slideGroups(app.liveSong, app.liveSlides, cue.cue);
+    return { say: groups ? sectionLabel(groups[at]) : `Slide ${at + 1}`, slide: app.liveSlides[at] };
+  }
+  const next = neighbour(1);
+  let skips = 0;
+  for (const item of next ? named("playlists", next.playlist).items.slice(next.at) : []) {
+    if (item.kind === "header") continue;
+    if (item.kind === "media" && named("media", item.media)?.kind === "audio") return { say: cueLabel(item), slide: null, crossing: true, skips };
+    const list = await invoke("slides", { cue: item }).catch(() => null);
+    const first = nextOn(list?.off, -1);
+    if (list && first < list.slides.length) return { say: cueLabel(item), slide: list.slides[first], crossing: true, skips };
+    skips += 1;
+  }
+  return { say: cue.cue.kind === "song" ? "End of song" : "End of item", slide: null, end: true };
+}
+
+function drawNext() {
+  const ahead = app.ahead;
+  const crossing = !!ahead?.crossing;
+  const say = !ahead ? "Next" : ahead.end ? ahead.say : `Next · ${ahead.say}${ahead.skips ? ` (skips ${ahead.skips} empty)` : ""}`;
+  put($("#nextSay"), say);
+  $("#nextBtn").title = `${say}. ${$("#nextBtn").dataset.keys}`;
+  put($("#nextLab"), crossing ? "NEXT ITEM" : "NEXT");
+  $("#nextBtn").classList.toggle("crossing", crossing);
+  $("#nextMon").classList.toggle("crossing", crossing);
+  if (app.aheadDrawn === ahead) return;
+  app.aheadDrawn = ahead;
+  const empty = ahead?.end ? "The background" : ahead && !ahead.slide && crossing ? `Plays ${ahead.say}` : "";
+  $("#nextPic").replaceChildren(ahead?.slide ? slideCard(ahead.slide) : slide(null, null, empty));
 }
 
 function renderClears() {
@@ -7111,9 +7161,14 @@ async function loadLiveSlides(cue, key) {
   app.liveSlides = null;
   if (!cue) return;
   try {
-    const list = (await invoke("slides", { cue })).slides;
+    const [list, song] = await Promise.all([
+      invoke("slides", { cue }),
+      cue.kind === "song" ? invoke("song", { id: cue.song }).catch(() => null) : null,
+    ]);
     if (app.liveSlidesFor !== key) return;
-    app.liveSlides = list;
+    app.liveSlides = list.slides;
+    app.liveOff = list.off ?? [];
+    app.liveSong = song;
   } catch {
     return;
   }
@@ -7205,6 +7260,7 @@ function neighbour(delta) {
 async function step(delta) {
   const was = liveCue() ?? (delta > 0 ? app.resume : null);
   if (!was && delta > 0) return $("#cueSlides .card:not(:disabled, .is-off)")?.click();
+  if (delta > 0 && liveCue() && app.ahead?.end && !$("#nextBtn").disabled) return endClear();
   if (!was || $(delta > 0 ? "#nextBtn" : "#backBtn").disabled) return;
   $("#moves").open = false;
   const at = delta > 0 && app.record ? await trackTime() : null;
@@ -7224,6 +7280,15 @@ async function step(delta) {
     const names = skipped.length > 1 ? `${skipped.slice(0, -1).join(", ")} and ${skipped.at(-1)}` : skipped[0];
     toast(`Skipped ${names}, which ${skipped.length > 1 ? "have" : "has"} nothing to show yet`);
   }
+}
+
+// Past an item's last slide with nowhere to go on to, Next clears to the background: the slide or
+// media goes, a message, prop or lower third stays, and Z puts the slide back.
+async function endClear() {
+  const was = { live: app.live, video: app.video };
+  if (await send({ area: "live", type: "clear" })) return;
+  app.cleared = was;
+  toast("That was the last slide. Screens cleared to the background.", true);
 }
 
 // The items Next passed over between two places in one playlist, as the engine steps over an
@@ -9991,8 +10056,8 @@ const KEYS = [
   { group: "Clear", keys: ["z"], label: "Undo the last clear", run: undoClear },
   // Space is Next even on a focused slide, so it never re-sends the slide just clicked. A
   // presentation clicker sends Page Down and Page Up.
-  { group: "Slides", keys: ["ArrowRight", " ", "PageDown"], label: "Next slide, or the picked item's first when nothing is up", run: () => step(1), live: ["PageDown"] },
-  { group: "Slides", keys: ["ArrowLeft", "PageUp"], label: "Previous slide", run: () => step(-1), live: ["PageUp"] },
+  { group: "Slides", keys: ["ArrowRight", " ", "PageDown"], label: "Next slide, or the picked item's first when nothing is up; after the last, the next item or the background", run: () => step(1), live: ["PageDown"], button: "#nextBtn" },
+  { group: "Slides", keys: ["ArrowLeft", "PageUp"], label: "Previous slide", run: () => step(-1), live: ["PageUp"], button: "#backBtn" },
   // ProPresenter's slide number. In a song, 1–9 go to a verse first, below.
   { group: "Slides", caps: ["0–9 then ↩"], label: "Go to the slide with that number, counting from 1", match: slideNumberKey, run: slideNumber },
   // ProPresenter's group hot keys. Z stays Undo, as it comes first.
@@ -10134,12 +10199,22 @@ function keyCap(spec) {
   return (mod ? "⌘" : "") + (KEY_CAPS[key] ?? key.toUpperCase());
 }
 
+function capsOf(k) {
+  return k.caps ?? k.keys.map(keyCap);
+}
+
+for (const k of KEYS.filter((k) => k.button)) {
+  $(`${k.button} .caps`).replaceChildren(...capsOf(k).slice(0, 2).map((cap) => el("kbd", {}, cap)));
+  $(k.button).dataset.keys = k.label;
+  $(k.button).title = k.label;
+}
+
 function openShortcuts() {
   const rows = [];
   let group = null;
   for (const k of KEYS) {
     if (k.group !== group) rows.push(el("div", {}, el("span", { className: "k" }, (group = k.group))));
-    const caps = (k.caps ?? k.keys.map(keyCap)).flatMap((cap, n) => [...(n ? [" or "] : []), el("kbd", {}, cap)]);
+    const caps = capsOf(k).flatMap((cap, n) => [...(n ? [" or "] : []), el("kbd", {}, cap)]);
     rows.push(el("div", {}, el("span", { className: "grow" }, k.label), el("span", { className: "v" }, ...caps)));
   }
   $("#keysList").replaceChildren(...rows);

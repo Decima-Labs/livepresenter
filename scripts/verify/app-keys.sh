@@ -9,13 +9,13 @@
 # sheet's Open ProPresenter guide button asks the app to open that page; that ⌘F puts the cursor in the
 # library's search box; that Esc there empties the box without clearing the screens; and that a clicker's Page Down
 # and Page Up step the slides with the cursor in that box and with a sheet open, F1 clears the screens over a sheet,
-# Esc closes a sheet without clearing them, and Space after F1 goes on from the slide after the one cleared, as in
+# Esc closes a sheet without clearing them, the Next and Back buttons show the first keys the sheet lists for them, and Space after F1 goes on from the slide after the one cleared, as in
 # ProPresenter.
 # Paths: ^crates/app/
 # Paths: ^docs/coming-from-propresenter\.md$
 loop=app-keys
 usage="usage: scripts/verify/app-keys.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then opens Keyboard shortcuts with ⌘/ and checks what it lists, and drives ⌘F and Esc in the search box. Exit 0 passed, 1 a step failed, 2 a problem with the loop itself."
-snap='return {tag,link:$("#link").dataset.state||"",open:$("#sheetKeys").open,keys:$$("#keysList > div").map(d=>[...d.children].map(c=>c.textContent).join(" = ")),focus:document.activeElement?.id||"",find:$("#find").value,clearedToast:$("#toast").classList.contains("on")?$("#toastText").textContent:"",stepper:!$("#nextBtn").disabled,linkErr:$("#linkErr").hidden?"":$("#linkErr").textContent}'
+snap='return {tag,link:$("#link").dataset.state||"",open:$("#sheetKeys").open,keys:$$("#keysList > div").map(d=>[...d.children].map(c=>c.textContent).join(" = ")),focus:document.activeElement?.id||"",find:$("#find").value,clearedToast:$("#toast").classList.contains("on")?$("#toastText").textContent:"",stepper:!$("#nextBtn").disabled,buttons:["#nextBtn","#backBtn"].map(b=>$(b).dataset.keys+" = "+$$(b+" kbd").map(k=>k.textContent).join(" or ")),linkErr:$("#linkErr").hidden?"":$("#linkErr").textContent}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
@@ -32,7 +32,7 @@ import json, sys
 seen = json.load(open(sys.argv[1]))["keys"]
 want = [
     "Clear", "Clear all = F1", "Clear all, pressed twice = Esc", "Clear slide = F2", "Clear media = F3", "Clear props = F4", "Clear audio = F5", "Clear message = F6", "Clear announcements = F7", "Clear lower third = F8", "Logo = F12", "Undo the last clear = Z",
-    "Slides", "Next slide, or the picked item's first when nothing is up = → or Space or Page Down", "Previous slide = ← or Page Up", "Go to the slide with that number, counting from 1 = 0–9 then ↩",
+    "Slides", "Next slide, or the picked item's first when nothing is up; after the last, the next item or the background = → or Space or Page Down", "Previous slide = ← or Page Up", "Go to the slide with that number, counting from 1 = 0–9 then ↩",
     "Song groups", "Next group whose name starts with the letter, like C for Chorus = A–Z", "That verse = 1–9",
     "Playlist", "Move the open playlist item up = ⌥↑", "Move the open playlist item down = ⌥↓", "Add the picked song to the playlist beside the library, after its live item, to run next = ⇧↩", "Add the picked song to the playlist beside the library, after its open item = ↩", "Undo the last playlist add or move, group transition, or turn of what's on screen = ⌘Z",
     "Library", "Pick the next item in the list = ↓", "Pick the item before = ↑", "Search the library = ⌘F", "Look up a Bible passage = ⌘B", "Bigger slides = ⌘+", "Smaller slides = ⌘-",
@@ -47,6 +47,14 @@ want = [
 ]
 if seen != want:
     print(f"want {want}\nsaw  {seen}", file=sys.stderr)
+    sys.exit(1)
+PY
+python3 -I - "$evidence/sheet.json" <<'PY' && ok "the Next and Back buttons show the first keys the sheet lists for them" || fail "the buttons' keys: $(ui sheet buttons)"
+import json, sys
+seen = json.load(open(sys.argv[1]))
+missing = [b for b in seen["buttons"] if not any(k.startswith(b) for k in seen["keys"])]
+if missing:
+    print(f"not in the sheet: {missing}", file=sys.stderr)
     sys.exit(1)
 PY
 
