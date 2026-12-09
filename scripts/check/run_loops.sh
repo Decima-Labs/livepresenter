@@ -1,6 +1,6 @@
 #!/bin/bash
 set -uo pipefail
-usage="usage: scripts/check/run_loops.sh [--dir <dir>] [--load <n>] <loop>...: runs each scripts/verify/<loop> (or <dir>/<loop>) as pre-pr.sh does, four at a time while the Mac's load is under 40 (or <n>), then each loop whose header has a \"# Runs alone:\" line with nothing beside it; prints each loop's output whole as it ends, and exits 1 naming each loop that failed"
+usage="usage: scripts/check/run_loops.sh [--dir <dir>] [--load <n>] <loop>...: runs each scripts/verify/<loop> (or <dir>/<loop>) as pre-pr.sh does, eight at a time while the Mac's load is under 40 (or <n>), then each loop whose header has a \"# Runs alone:\" line with nothing beside it; prints each loop's output whole as it ends, and exits 1 naming each loop that failed"
 # The folder and the ceiling are flags, never the environment, so nothing a shell exports can hand pre-pr.sh
 # stand-in loops in place of the real ones.
 dir=scripts/verify ceiling=40
@@ -37,7 +37,7 @@ together=() alone=()
 for loop in "$@"; do
   if grep -q '^# Runs alone:' "$dir/$loop"; then alone+=("$loop"); else together+=("$loop"); fi
 done
-[ "${#together[@]}" -eq 0 ] || printf '%s\n' "${together[@]}" | xargs -P 4 -n 1 bash -c 'one "$1"' _
+[ "${#together[@]}" -eq 0 ] || printf '%s\n' "${together[@]}" | xargs -P 8 -n 1 bash -c 'one "$1"' _
 [ "${#alone[@]}" -eq 0 ] || printf '%s\n' "${alone[@]}" | xargs -P 1 -n 1 bash -c 'one "$1"' _
 
 [ -e "$logs/failed" ] || exit 0

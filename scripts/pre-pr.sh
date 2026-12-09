@@ -131,7 +131,7 @@ if [ "${#binaries[@]}" -gt 0 ]; then
   step "build the loops' binaries" cargo build --locked "${binaries[@]}"
 fi
 if [ "${#loops[@]}" -gt 0 ]; then
-  step "loops, four at a time" scripts/check/run_loops.sh "${loops[@]}"
+  step "loops, eight at a time" scripts/check/run_loops.sh "${loops[@]}"
 fi
 
 [ "$(git rev-parse HEAD)" = "$sha" ] || { echo "pre-pr: HEAD moved from ${sha:0:9} while the checks ran, so nothing was marked or pushed; run scripts/pre-pr.sh again on the commit you mean to push" >&2; exit 1; }
