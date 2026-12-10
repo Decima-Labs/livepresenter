@@ -1,6 +1,7 @@
 #!/bin/bash
 # Proves: Runs `scripts/check/run_loops.sh`, which pre-pr.sh hands its loops to, on made-up loops in a scratch folder. It
-# checks that eight loops which each take 3 s, and one that runs alone after them, finish in under 8 s, so the eight ran at once; that a loop whose header
+# checks that eight loops, with the pool showing cores free, run at once, one seeing the other seven beside it; that two runs at once
+# on a full Mac share its pool's two open slots, never running more than two loops between them; that a loop whose header
 # says "# Runs alone:" ran with no other loop running; that two runs at once, as two worktrees' pre-pr runs are,
 # never run two loops whose headers name the same port in "# Serial: port <n>" beside each other; that each loop's output prints in one piece; and that a failing
 # loop fails the run naming it, "FAILED at loop <name>", while the output of the loops that passed still prints; that a
@@ -9,6 +10,7 @@
 # finds none rather than stopping the run for good; and
 # that a folder of stand-in loops exported in the environment is never run, since only the --dir flag names one.
 # Paths: ^scripts/check/run_loops\.sh$
+# Paths: ^scripts/check/loop_pool\.py$
 # Paths: ^scripts/pre-pr\.sh$
 set -uo pipefail
 usage="usage: scripts/verify/pre-pr-loops.sh: runs pre-pr's loop runner on made-up loops and checks it runs eight at once, runs a \"# Runs alone:\" loop alone, prints each loop's output whole, and fails naming a loop that failed"
@@ -41,7 +43,9 @@ EOF
 setup mkdir -p "$loops/runs"
 for n in 1 2 3 4 5 6 7 8; do made "quick-$n.sh" 1 0; done
 made timed.sh 1 0 "# Runs alone: it times itself"
-run() { rm -f "$loops/runs/"*; "$root/scripts/check/run_loops.sh" --dir "$loops" --load 10000 "$@" > /dev/null 2> "$evidence/$tag.err"; }
+# Each run takes slots in a pool of its own, as full or as free as the step says, so the Mac's real loops never hold it up.
+setup mkdir -p "$loops/slots"
+run() { rm -f "$loops/runs/"*; "$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --free 10000 "$@" > /dev/null 2> "$evidence/$tag.err"; }
 
 tag=together; started=$SECONDS
 run timed.sh quick-1.sh quick-2.sh quick-3.sh quick-4.sh quick-5.sh quick-6.sh quick-7.sh quick-8.sh; code=$?
@@ -72,9 +76,9 @@ made serial-b.sh 1 0 "# Serial: port $port, a made-up loop that holds it"
 tag=serial
 rm -f "${loops:?}/runs/"*
 started=$SECONDS
-"$root/scripts/check/run_loops.sh" --dir "$loops" --load 10000 serial-a.sh quick-1.sh > /dev/null 2> "$evidence/serial-a.err" &
+"$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --free 10000 serial-a.sh quick-1.sh > /dev/null 2> "$evidence/serial-a.err" &
 first_run=$!
-"$root/scripts/check/run_loops.sh" --dir "$loops" --load 10000 serial-b.sh > /dev/null 2> "$evidence/serial-b.err"; code_b=$?
+"$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --free 10000 serial-b.sh > /dev/null 2> "$evidence/serial-b.err"; code_b=$?
 wait "$first_run"; code_a=$?
 took=$((SECONDS - started))
 [ "$code_a$code_b" = 00 ] && ! grep -q serial- "$loops/runs/serial-a.sh.beside" "$loops/runs/serial-b.sh.beside" 2>/dev/null \
@@ -131,7 +135,7 @@ EOF
 setup chmod +x "$loops/terminal.sh"
 tag=terminal
 rm -f "$loops/runs/"*
-script -q /dev/null "$root/scripts/check/run_loops.sh" --dir "$loops" --load 10000 terminal.sh > "$evidence/$tag.err" 2>&1 < /dev/null &
+script -q /dev/null "$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --free 10000 terminal.sh > "$evidence/$tag.err" 2>&1 < /dev/null &
 watched=$!
 end=$((SECONDS + 30))
 while kill -0 "$watched" 2> /dev/null && [ "$SECONDS" -lt "$end" ]; do sleep 0.2; done
@@ -144,6 +148,20 @@ else
     && ok "a loop that asks the terminal for a password, run from one, finds none and the run goes on" \
     || fail "a loop that asks the terminal for a password: exit $code, $(tr -d '\r' < "$evidence/$tag.err" | tail -3)"
 fi
+
+# Two runs at once on a Mac with no core free, as two worktrees' pre-pr runs are while it builds: the pool's two
+# open slots are all they get between them, so no loop ever sees more than one beside it, and both still finish.
+tag=full
+rm -f "${loops:?}/runs/"*
+"$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --free 0 quick-1.sh quick-2.sh quick-3.sh quick-4.sh > /dev/null 2> "$evidence/full-a.err" &
+first_run=$!
+"$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --free 0 quick-5.sh quick-6.sh quick-7.sh quick-8.sh > /dev/null 2> "$evidence/full-b.err"; code_b=$?
+wait "$first_run"; code_a=$?
+most="$(for n in 1 2 3 4 5 6 7 8; do sort -u "$loops/runs/quick-$n.sh.beside" 2>/dev/null | grep -c '^quick-'; done | sort -n | tail -1)"
+ran="$(cat "$evidence/full-a.err" "$evidence/full-b.err" | grep -c '^pre-pr: loop quick-[1-8].sh passed')"
+[ "$code_a$code_b" = 00 ] && [ "$ran" = 8 ] && [ "${most:-0}" = 1 ] \
+  && ok "two runs at once on a full Mac ran their eight loops two at a time between them, in the pool's two open slots" \
+  || fail "two runs on a full Mac: exits $code_a $code_b, $ran of 8 loops passed, the most any saw beside it is ${most:-0}, not 1: $(tail -3 "$evidence/full-a.err" "$evidence/full-b.err")"
 
 made broken.sh 0 1
 tag=failing

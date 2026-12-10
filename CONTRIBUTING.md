@@ -71,6 +71,8 @@ It needs a clean tree and checks exactly what you committed. It runs:
 - when the API or CLI changes, the schema drift check and a check that every operation in `schema/openapi.json` has its `livepresenter` command;
 - the loops whose headers name the paths you changed.
 
+The loops of every `pre-pr.sh` on the Mac share one pool, `scripts/check/loop_pool.py`. Two of its slots are always open; the rest open while `ps` shows cores free beyond a reserve for the Mac's own builds. Several hooks at once then take turns instead of overloading the Mac, and a hook on an idle Mac runs many loops at once.
+
 Each step is timed. The push hook refuses a push until `pre-pr.sh` has passed on that exact commit. Once it passes, `pre-pr.sh` pushes your branch and posts a `pre-pr` success status on that commit.
 
 The API is one `Command` enum in `crates/api/src/command.rs`. Each kind of command names its route, its scope and its CLI command in `Kind::operation`, so a new command doesn't compile until it has all three. `schema/openapi.json` (OpenAPI 3.1) is generated from those types. When you change the API, regenerate it:
