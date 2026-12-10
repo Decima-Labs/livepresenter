@@ -5756,10 +5756,11 @@ function reopenReport() {
 }
 
 // A playlist that lost something opens on its shelf, and a presentation that brought only pictures
-// and videos opens Media, where they went.
+// and videos opens Media, where they went. Either leaves the way back to the report at the shelf's foot.
 function openBroughtPlaylist(id) {
   $("#sheetBatch").close();
   showPlaylist(id);
+  $("#shelfReport").hidden = false;
 }
 
 function showBroughtMedia() {
@@ -5768,6 +5769,7 @@ function showBroughtMedia() {
   app.shelf = "media";
   app.drawn.shelf = null;
   renderShelf();
+  $("#shelfReport").hidden = false;
 }
 
 // What each row that came over with changes offers, named for the row it acts on.
@@ -5999,6 +6001,7 @@ function bundleSaid({ playlist, added, kept }) {
 function renderBatch(rows = true) {
   const batch = app.batch;
   if (!batch || !$("#sheetBatch").open) return;
+  $("#shelfReport").hidden = true;
   const done = batch.rows.filter((r) => r.ok !== null);
   const good = done.filter((r) => r.ok).length;
   const n = batch.rows.length;
@@ -10801,6 +10804,7 @@ $("#batchShow").addEventListener("click", (event) => {
 });
 $("#batchCancel").addEventListener("click", cancelBring);
 $("#batchRest").addEventListener("click", () => retryBring(true));
+$("#shelfReport").addEventListener("click", reopenReport);
 $("#edReport").addEventListener("click", () => {
   closeEditor();
   reopenReport();

@@ -9,7 +9,8 @@
 # song's "Open in editor", labelled "Open Changed Song in the editor", closes the sheet and opens that song in the
 # editor beside "Back to the report", which brings the sheet back; that bringing the folder again says "Everything in
 # it is already here" over "Already here (3)"; and that a ProPresenter workspace's walk-in loop, which brought only
-# pictures, offers "Show in Media", which closes the sheet and opens Media.
+# pictures, offers "Show in Media", which closes the sheet and opens Media with "Back to the report" at the shelf's
+# foot, which brings the sheet back as it was, and that Open playlist leaves the same way back.
 # Paths: ^crates/app/
 # Paths: ^crates/engine/
 # Paths: ^crates/api/src/propresenter(\.rs|/bring\.rs)$
@@ -18,7 +19,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-bring-report
 usage="usage: scripts/verify/app-bring-report.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, brings over a made-up ProPresenter folder with a clean song, a changed song and an unreadable file, and checks the finished sheet groups the rows, filters them, saves a report of the ones that need a look or changed, tries a mended file again, opens the changed song in the editor and comes back to the report, sets apart what was already here, and opens Media for a walk-in loop"
-snap='return {tag,link:$("#link").dataset.state||"",chooser:!!$("#sheetImportPick").open,sheet:!!$("#sheetBatch").open,doneOff:$("#batchDone").disabled,head:$("#batchH").textContent,show:!($("#batchShow")||{hidden:true}).hidden,pressed:($("#batchShow [aria-pressed=true]")||{dataset:{}}).dataset.show||"",groups:$$("#batchList details").map(g=>g.dataset.group+":"+(g.open?"open":"shut")+":"+g.querySelector("summary").textContent),save:!($("#batchSave")||{hidden:true}).hidden,note:($("#batchNote")||{textContent:""}).textContent,saved:window.__saved||[],actions:$$("#batchList [data-state] button").map(b=>b.textContent),labels:$$("#batchList [data-state] button").map(b=>b.getAttribute("aria-label")),retry:($("#batchRetry")||{textContent:""}).textContent,edit:!$("#edit").hidden,edTitle:($("#edTitle")||{}).textContent||"",back:!($("#edReport")||{hidden:true}).hidden,shelf:app.shelf}'
+snap='return {tag,link:$("#link").dataset.state||"",chooser:!!$("#sheetImportPick").open,sheet:!!$("#sheetBatch").open,doneOff:$("#batchDone").disabled,head:$("#batchH").textContent,show:!($("#batchShow")||{hidden:true}).hidden,pressed:($("#batchShow [aria-pressed=true]")||{dataset:{}}).dataset.show||"",groups:$$("#batchList details").map(g=>g.dataset.group+":"+(g.open?"open":"shut")+":"+g.querySelector("summary").textContent),save:!($("#batchSave")||{hidden:true}).hidden,note:($("#batchNote")||{textContent:""}).textContent,saved:window.__saved||[],actions:$$("#batchList [data-state] button").map(b=>b.textContent),labels:$$("#batchList [data-state] button").map(b=>b.getAttribute("aria-label")),retry:($("#batchRetry")||{textContent:""}).textContent,edit:!$("#edit").hidden,edTitle:($("#edTitle")||{}).textContent||"",back:!($("#edReport")||{hidden:true}).hidden,away:!($("#shelfReport")||{hidden:true}).hidden,shelf:app.shelf}'
 read -r _ _ ffmpeg_cache < <("$(git rev-parse --show-toplevel)/scripts/lgpl-ffmpeg.sh") || { echo "$loop: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
@@ -125,6 +126,15 @@ ask deck "d.\$(\"#batchDone\").click();d.pickFolder=async()=>$deck;try{d.\$(\"#i
   && ok "a workspace's walk-in loop offers Show in Media and a playlist with placeholders Open playlist, each named" || fail "the workspace's report: $(cat "$evidence/deck.json")"
 
 ask media 'd.$$("#batchList [data-state] button").find(b=>b.getAttribute("aria-label")==="Show what Walk-In Loop brought in Media").click();await d.until(s=>!s.sheet&&s.shelf==="media")'
-[ "$(ui media shelf)" = media ] && ok "Show in Media closes the sheet and opens Media" || fail "Show in Media: $(cat "$evidence/media.json")"
+[ "$(ui media shelf)" = media ] && [ "$(ui media away)" = True ] && ok "Show in Media closes the sheet and opens Media, with Back to the report at the shelf's foot" || fail "Show in Media: $(cat "$evidence/media.json")"
+
+ask mediaback 'd.$("#shelfReport").click();await d.until(s=>s.sheet)'
+[ "$(ui mediaback groups)" = "$(ui deck groups)" ] && [ "$(ui mediaback head)" = "$(ui deck head)" ] && [ "$(ui mediaback away)" = False ] \
+  && ok "Back to the report from Media brings the report back as it was" || fail "Back to the report from Media: $(cat "$evidence/mediaback.json")"
+
+ask playlist 'd.$$("#batchList [data-state] button").find(b=>b.getAttribute("aria-label")==="Open the playlist Midweek").click();await d.until(s=>!s.sheet&&s.shelf==="playlists")'
+ask listback 'await d.until(s=>s.away);d.$("#shelfReport").click();await d.until(s=>s.sheet)'
+[ "$(ui listback groups)" = "$(ui deck groups)" ] && [ "$(ui listback away)" = False ] \
+  && ok "Open playlist leaves Back to the report too, and it brings the report back" || fail "Back to the report from a playlist: $(cat "$evidence/playlist.json") $(cat "$evidence/listback.json" 2>/dev/null)"
 
 finish
