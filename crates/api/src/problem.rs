@@ -33,6 +33,7 @@ pub enum ProblemCode {
     PassageNotFound,
     MediaNotFound,
     SlideNotFound,
+    LastSlide,
     SongExists,
     SongLibraryFull,
     SongStoreFailed,
@@ -158,6 +159,7 @@ impl ProblemCode {
             | Self::PassageNotFound
             | Self::MediaNotFound
             | Self::SlideNotFound
+            | Self::LastSlide
             | Self::PlaylistNotFound
             | Self::MessageNotFound
             | Self::TimerNotFound
@@ -356,6 +358,7 @@ impl ProblemCode {
             Self::PassageNotFound => "That translation has no such passage",
             Self::MediaNotFound => "No video, image or presentation has that id",
             Self::SlideNotFound => "The cue has no slide with that number",
+            Self::LastSlide => "Nothing comes after the live slide",
             Self::SongExists => "A song already has that id; nothing was changed",
             Self::SongStoreFailed => "The song library couldn't be saved; nothing was changed",
             Self::PlaylistNotFound => "No playlist has that id",

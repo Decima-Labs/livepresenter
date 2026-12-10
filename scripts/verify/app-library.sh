@@ -14,7 +14,8 @@
 # into it each save the song to the engine, typing on the slide that's live says so and reaches the screen only on Update screen, Words
 # overlay shows the words in the stream's lower-third look, Stage shows the engine's stage screen for the slide being
 # edited and redraws for another, a PowerPoint is turned away there, and Done reopens it with the edits; that clicking a
-# slide sends live cue and the engine shows it, marked LIVE in the app with the slide after it marked NEXT and drawn on the Next monitor, whose button names its group, Back and Next not moving as that fills; that Space
+# slide sends live cue and the engine shows it, marked LIVE in the app with the slide after it marked NEXT and drawn on the Next monitor, whose button names its group, Back and Next not moving as that fills; that a
+# slide added after the live last one by an edit elsewhere reaches the Next monitor and Space puts it up, as the engine decides where the song ends; that Space
 # steps to the next slide even with a slide focused; that stepping 4, 3, 4 while slide 4's pictures answer late still
 # shows slide 4 on the program monitor and the stream picture (a plant holds the pictures through the drive harness, and
 # the monitor was seen blank without the fix); that a Bible asks for a reference and says when one isn't a passage,
@@ -103,7 +104,7 @@ want='["1Lanterns on the harbour wall", "2Tide is turning, hear the call", "3Bri
 [ "$(ui song arr)" = '["Verse 1", "Chorus", "Verse 2", "Chorus"]' ] && [ "$(ui song labels)" = '["Verse 1", "Verse 1", "Chorus", "Verse 2", "Chorus"]' ] \
   && ok "the song shows its arrangement, and each slide its group" || fail "the song's groups: arrangement $(ui song arr), slides $(ui song labels)"
 
-ask song-live 'd.$$("#cueSlides .card")[2].click();await d.until(s=>s.live===2&&s.onair==="LIVE"&&s.nextUp!=="")'
+ask song-live 'd.$$("#cueSlides .card")[2].click();await d.until(s=>s.live===2&&s.onair==="LIVE"&&s.nextUp.startsWith("Next · ")&&s.nextPic!=="")'
 "$cli" live status > "$evidence/after-song.json" 2>> "$log"
 [ "$(field "$evidence/after-song.json" live type)" = cue ] && [ "$(field "$evidence/after-song.json" live cue)" = '{"kind": "song", "song": "harbour-lights"}' ] && [ "$(field "$evidence/after-song.json" live index)" = 2 ] \
   && ok "clicking the third slide sent live cue: the engine shows Harbour Lights slide 3" \
@@ -132,6 +133,18 @@ ask end-undo "$(key z)"'await d.until(s=>s.live===4&&s.onair==="LIVE")'
 [ "$at_end" = nothing ] && [ "$(ui end toast)" = "That was the last slide. Screens cleared to the background." ] && [ "$(live_index)" = 4 ] \
   && ok "Next on the song's last slide clears the screens to the background and says so, and Z puts the slide back" \
   || fail "Next at the end of the song: engine $at_end, app $(cat "$evidence/end.json"), after Z $(live_index)"
+# Edited mid-service on another Mac, the song gains a Chorus after the live last slide: the Next
+# monitor names it, and Space puts it up rather than clearing the screens on a stale End of song.
+setup python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["arrangement"].append("chorus"); json.dump(s, open(sys.argv[2], "w"))' "$files/song.json" "$files/song-longer.json"
+"$cli" song update "$files/song-longer.json" > /dev/null 2>> "$log"
+ask edit-ahead 'await d.until(s=>s.nextUp==="Next · Chorus")'
+ask edit-space "$(key " ")"'await d.until(s=>s.onair==="CLEAR"||s.nextUp==="End of song")'
+at_edit="$(live_index)"
+[ "$(ui edit-ahead nextUp)" = "Next · Chorus" ] && [ "$at_edit" = 5 ] && [ "$(ui edit-space onair)" = LIVE ] && [ "$(ui edit-space toast)" = "" ] \
+  && ok "after the live song gains a slide mid-service, the Next monitor names it and Space puts it live" \
+  || fail "Space after a mid-service edit: engine at $at_edit, want 5; before $(ui edit-ahead nextUp); after $(cat "$evidence/edit-space.json")"
+ask edit-back "$(key ArrowLeft)"'await d.until(s=>s.live===4)'
+"$cli" song update "$files/song.json" > /dev/null 2>> "$log"
 ask back "$(key ArrowLeft)"'await d.until(s=>s.live===3);d.$("#backBtn").click();await d.until(s=>s.live===2)'
 [ "$(live_index)" = 2 ] && [ "$(ui back live)" = 2 ] \
   && ok "the left arrow and Back step the engine back through it" || fail "stepping back: engine at $(live_index), app $(cat "$evidence/back.json")"

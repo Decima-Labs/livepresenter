@@ -4,6 +4,7 @@
 # generated video in it plays without Play being pressed and goes on at its end, and after the last
 # item the first goes up again; clearing the screen stops the loop; and a picture with no seconds set
 # holds where it is
+# Runs alone: it times each hold against the wall clock, so a loop beside it would slow it past its bounds
 # Owns: ^crates/engine/src/server/announce\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/

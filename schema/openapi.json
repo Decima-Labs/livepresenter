@@ -6412,6 +6412,7 @@
           "passage_not_found",
           "media_not_found",
           "slide_not_found",
+          "last_slide",
           "song_exists",
           "song_library_full",
           "song_store_failed",
