@@ -179,6 +179,38 @@ def loops_hide_cameras(files: list[pathlib.Path], problems: list[str]) -> None:
                             "before it does; the app lists cameras, and a loop never lists or opens this Mac's own")
 
 
+RUN_LOOPS = "scripts/check/run_loops.sh"
+SOUNDLESS = {"scripts/verify/setup_step.sh": 'export LIVEPRESENTER_AUDIO_SINK="${LIVEPRESENTER_AUDIO_SINK:-/dev/null}"',
+             RUN_LOOPS: "export LIVEPRESENTER_AUDIO_SINK=/dev/null"}
+SOURCES_SETUP = re.compile(r'^\s*(?:source|\.)\s.*/scripts/verify/(?:setup_step|app_drive)\.sh"?\s*$')
+SOUND_UNSET = re.compile(r"\bunset\b[^;&|]*\bLIVEPRESENTER_AUDIO_SINK\b|(?:-u\s*|--unset[= ])LIVEPRESENTER_AUDIO_SINK\b"
+                         r"|\benv\s+(?:-\S+\s+)*-i\b|--ignore-environment")
+SPEAKERS = ("an engine with no LIVEPRESENTER_AUDIO_SINK plays walk-in music and a video's sound through this Mac's "
+            "speakers")
+
+
+def loops_play_no_sound(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        name = rel(path)
+        if name in SOUNDLESS and SOUNDLESS[name] not in (line.strip() for line in path.read_text().splitlines()):
+            problems.append(f"{name}: keep `{SOUNDLESS[name]}`; {SPEAKERS}, so every engine a loop starts writes its "
+                            "sound to nothing")
+        if path.suffix != ".sh" or name == PLANTER or not (name.startswith("scripts/verify/") or name == RUN_LOOPS):
+            continue
+        commands = shell_commands(path.read_text())
+        for number, masked, _ in commands:
+            if SOUND_UNSET.search(masked):
+                problems.append(f"{name}:{number}: a loop never takes LIVEPRESENTER_AUDIO_SINK away from what it starts, "
+                                f"with unset, env -u or env -i; {SPEAKERS}. To listen, point it at a file of the loop's own")
+        if name in (SETUP_HELPER, RUN_LOOPS):
+            continue
+        sourced = next((n for n, masked, _ in commands if SOURCES_SETUP.match(masked)), None)
+        launch = next((n for n, masked, _ in commands if LAUNCHES.search(masked) and not masked.lstrip().startswith("usage=")), None)
+        if launch is not None and (sourced is None or sourced > launch):
+            problems.append(f"{name}:{launch}: it names a LivePresenter program, so source {SETUP_HELPER} (or app_drive.sh) "
+                            f"before it does; {SPEAKERS}, and setup_step.sh points every engine a loop starts at /dev/null")
+
+
 BUILD_HINT = re.compile(r"cargo build( -p livepresenter[a-z-]*)+ first")
 DRIVER = "scripts/verify/app_drive.sh"
 RUNS_BUILD = re.compile(r"\$bin/|target/(debug|release)/livepresenter")
@@ -800,7 +832,7 @@ def relative_hooks_path(files: list[pathlib.Path], problems: list[str]) -> None:
 def main() -> int:
     files = tracked()
     problems: list[str] = []
-    for check in (unsafe_code, no_agent_files, one_way_to_merge, no_tests, no_workflows, clean_repo, executables, headless_loops, loops_hide_cameras, loops_name_their_build,
+    for check in (unsafe_code, no_agent_files, one_way_to_merge, no_tests, no_workflows, clean_repo, executables, headless_loops, loops_hide_cameras, loops_play_no_sound, loops_name_their_build,
                   no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, loops_stop_on_setup, loops_wait_for_conditions, loops_stop_with_stop_pid, loops_remove_their_temp_files,
                   loops_hold_fixed_ports_serially,
                   loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs,

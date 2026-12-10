@@ -16,33 +16,82 @@ done
 # see each other. A loop that times itself against the wall clock can't share the Mac, so it says so
 # in its header and runs alone.
 export dir ceiling
+# An engine plays walk-in music through this Mac's speakers unless LIVEPRESENTER_AUDIO_SINK names a file; a loop
+# that listens names its own.
+export LIVEPRESENTER_AUDIO_SINK=/dev/null
 logs="$(mktemp -d "${TMPDIR:-/tmp}/run-loops.XXXXXX")" || exit 2
 export logs
-trap 'rm -rf "${logs:?}"' EXIT
 
-# one <loop>: waits for the load to drop under the ceiling, runs the loop into its own log, then prints the
-# log in one piece under a lock. Once a loop has failed, no new loop starts. A loop that binds a fixed port names it
-# in "# Serial: port <n>" and runs holding /tmp/livepresenter-port-<n>.lock, which every pre-pr on this Mac shares,
+# end_group <group>: stops whatever the loop that leads <group> left running, such as its engine: TERM, then KILL
+# for what is still there after 20 s.
+end_group() {
+  local group="$1" end=$((SECONDS + 20))
+  kill -TERM -- "-$group" 2> /dev/null || return 0
+  while kill -0 -- "-$group" 2> /dev/null && [ "$SECONDS" -lt "$end" ]; do sleep 0.2; done
+  kill -KILL -- "-$group" 2> /dev/null
+  return 0
+}
+export -f end_group
+
+# one <loop>: waits for the load to drop under the ceiling, runs the loop into its own log as the leader of a
+# process group of its own, ends the group, so nothing the loop started outlives it however it ended, then prints
+# the log in one piece under a lock. Once a loop has failed, no new loop starts. A loop that binds a fixed port names
+# it in "# Serial: port <n>" and runs holding /tmp/livepresenter-port-<n>.lock, which every pre-pr on this Mac shares,
 # so two hooks from two worktrees never race for the port; ports lock in ascending order so two loops can't deadlock.
 one() {
-  local loop="$1" started status port locks
+  local loop="$1" started status group port locks
   [ ! -e "$logs/failed" ] || return 0
   while [ "$(sysctl -n vm.loadavg | awk '{print int($2)}')" -ge "$ceiling" ]; do sleep 5; done
   [ ! -e "$logs/failed" ] || return 0
   started=$SECONDS
   locks=()
   for port in $(sed -nE 's/^# Serial: port ([0-9]+).*/\1/p' "$dir/$loop" | sort -nu); do locks+=(lockf -k "/tmp/livepresenter-port-$port.lock"); done
-  if ${locks[@]+"${locks[@]}"} "$dir/$loop" > "$logs/$loop.log" 2>&1 < /dev/null; then status=passed; else status=failed; touch "$logs/failed" "$logs/$loop.failed"; fi
+  echo "$$" > "$logs/$loop.one"
+  # The group's leader becomes the port locks, which run the loop, so they and all the loop starts end with the group
+  python3 -I -c 'import os, sys; os.setpgid(0, 0); os.execvp(sys.argv[1], sys.argv[1:])' ${locks[@]+"${locks[@]}"} "$dir/$loop" > "$logs/$loop.log" 2>&1 < /dev/null &
+  group=$!
+  echo "$group" > "$logs/$loop.group"
+  if wait "$group"; then status=passed; else status=failed; touch "$logs/failed" "$logs/$loop.failed"; fi
+  end_group "$group"
+  rm -f "$logs/$loop.group" "$logs/$loop.one"
   lockf -k "$logs/print" /bin/sh -c 'cat "$1"; echo "pre-pr: loop $2 $3 in $4s"' _ "$logs/$loop.log" "$loop" "$status" "$((SECONDS - started))" >&2
 }
 export -f one
+
+# runs <loop>...: runs the loops through xargs, at most <parallel> at once, and waits where a TERM, INT or HUP
+# can reach this shell at once.
+runs() {
+  local parallel="$1"
+  shift
+  [ "$#" -gt 0 ] || return 0
+  printf '%s\n' "$@" | xargs -P "$parallel" -n 1 bash -c 'one "$1"' _ &
+  runner=$!
+  wait "$runner"
+}
+
+# stopped <signal>: stops xargs and each loop's runner, so no new loop starts, then ends every running loop's group,
+# so a run that is stopped leaves no engine behind.
+runner=""
+stopped() {
+  local one group
+  touch "$logs/failed"
+  [ -z "$runner" ] || kill -TERM "$runner" 2> /dev/null
+  for one in "$logs"/*.one; do [ ! -s "$one" ] || kill -TERM "$(cat "$one")" 2> /dev/null; done
+  for group in "$logs"/*.group; do [ ! -s "$group" ] || end_group "$(cat "$group")"; done
+  echo "pre-pr: loops stopped by SIG$1" >&2
+  exit 1
+}
+trap 'stopped TERM' TERM
+trap 'stopped INT' INT
+trap 'stopped HUP' HUP
+trap 'rm -rf "${logs:?}"' EXIT
 
 together=() alone=()
 for loop in "$@"; do
   if grep -q '^# Runs alone:' "$dir/$loop"; then alone+=("$loop"); else together+=("$loop"); fi
 done
-[ "${#together[@]}" -eq 0 ] || printf '%s\n' "${together[@]}" | xargs -P 8 -n 1 bash -c 'one "$1"' _
-[ "${#alone[@]}" -eq 0 ] || printf '%s\n' "${alone[@]}" | xargs -P 1 -n 1 bash -c 'one "$1"' _
+runs 8 "${together[@]+"${together[@]}"}"
+runs 1 "${alone[@]+"${alone[@]}"}"
 
 [ -e "$logs/failed" ] || exit 0
 for loop in "$@"; do

@@ -410,6 +410,15 @@ plant "secret hiding behind the updater key" "gitleaks found a secret" "crates/c
 plant "windowed loop" "LIVEPRESENTER_HEADLESS=1" "scripts/verify/planted.sh" $'#!/bin/bash\nengine=target/debug/livepresenterd\n"$engine" --home "$home" &'
 plant "loop with no build named" "say which packages it runs" "scripts/verify/planted.sh" $'#!/bin/bash\nexport LIVEPRESENTER_HEADLESS=1\nbin=target/debug\n"$bin/livepresenterd" --home "$home" &'
 plant "app loop that lists the Mac's cameras" "call \`no_cameras" "scripts/verify/planted.sh" $'#!/bin/bash\nexport LIVEPRESENTER_HEADLESS=1\nbin=target/debug\n"$bin/livepresenter-app" &'
+plant "loop that starts the engine before setup_step.sh" "so source scripts/verify/setup_step.sh" "scripts/verify/planted.sh" $'#!/bin/bash\nexport LIVEPRESENTER_HEADLESS=1\n"$engine" --home "$home" &\nsource "$root/scripts/verify/setup_step.sh"'
+plant "loop that takes the sound sink away" "never takes LIVEPRESENTER_AUDIO_SINK away" "scripts/verify/bundle.sh" 'env -u LIVEPRESENTER_AUDIO_SINK "$engine" --home "$home" &'
+plant "loop that unsets the sound sink" "never takes LIVEPRESENTER_AUDIO_SINK away" "scripts/verify/bundle.sh" 'unset LIVEPRESENTER_HOME LIVEPRESENTER_AUDIO_SINK'
+plant "loop that clears the environment" "never takes LIVEPRESENTER_AUDIO_SINK away" "scripts/verify/bundle.sh" 'env -i PATH="$PATH" "$engine" --home "$home" &'
+# Deletes a line, then plants a blank one, so the commit refuses only what the line's loss breaks.
+for file in scripts/verify/setup_step.sh scripts/check/run_loops.sh; do
+  grep -v '^export LIVEPRESENTER_AUDIO_SINK=' "$scratch/$file" > "$scratch/dropped.new" && cat "$scratch/dropped.new" > "$scratch/$file" && rm "$scratch/dropped.new"
+  plant "${file##*/} that sends loops' sound to the speakers" "keep \`export LIVEPRESENTER_AUDIO_SINK=" "$file" ""
+done
 plant "quarantined launch" "anything on this Mac's desktop" "scripts/verify/bundle.sh" '  setup xattr -r -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$apps/LivePresenter.app"'
 plant "app opened on the desktop" "anything on this Mac's desktop" "scripts/verify/bundle.sh" 'open -a "$apps/LivePresenter.app"'
 plant "app opened in a command substitution" "anything on this Mac's desktop" "scripts/verify/bundle.sh" 'shown="$(open -a "$apps/LivePresenter.app")"'
