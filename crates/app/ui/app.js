@@ -5552,11 +5552,12 @@ function broughtRow(row) {
 
 // Bringing the folder over again lands only what's still missing, so every row that failed gets a fresh try at once,
 // counted on the bar with Cancel and Esc as the bring itself is. Whatever it brings that the stopped bring never
-// reached joins the report too.
-async function retryBring() {
+// reached joins the report too, which is how Bring over the rest finishes a stopped bring without losing its report.
+async function retryBring(rest = false) {
   const batch = app.batch;
   if (!batch?.folder || batch.running || batch.retrying) return;
   batch.retrying = true;
+  batch.rest = rest;
   batch.progress = null;
   $("#batchNote").textContent = "";
   renderBatch();
@@ -5574,9 +5575,11 @@ async function retryBring() {
     $("#batchNote").textContent = faultText(fault);
   }
   batch.retrying = false;
+  batch.rest = false;
   batch.stopping = false;
   await loadLibrary();
-  renderBatch();
+  if (rest) await findBatchDupes(true);
+  else renderBatch();
 }
 
 // What a row came over as, by name: the song's file name, or the playlist's.
@@ -5699,7 +5702,7 @@ function groupTools(batch, group) {
   if (group.id !== "failed" || !batch.folder) return [];
   const n = group.rows.length;
   const label = batch.retrying ? "Trying again…" : n === 1 ? "Try it again" : `Try the ${n.toLocaleString("en-US")} again`;
-  return [el("div", { className: "row bringtools" }, el("button", { className: "btn", type: "button", id: "batchRetry", disabled: !!batch.retrying, onclick: retryBring }, label))];
+  return [el("div", { className: "row bringtools" }, el("button", { className: "btn", type: "button", id: "batchRetry", disabled: !!batch.retrying, onclick: () => retryBring() }, label))];
 }
 
 // The rows that need a look or changed on the way, as plain text the operator can keep or send on.
@@ -5720,7 +5723,7 @@ function bringHeading(batch) {
   const of = total ? ` ${done.toLocaleString("en-US")} of ${counted(total, "song")}` : "";
   if (batch.stopping && (batch.running || batch.retrying)) return `Stopping after this song…${of}`;
   if (batch.running) return of ? `Bringing over…${of}` : "Bringing over from ProPresenter…";
-  if (batch.retrying) return `Trying again…${of}`;
+  if (batch.retrying) return `${batch.rest ? "Bringing over the rest…" : "Trying again…"}${of}`;
   if (stoppedShort(batch)) return `Stopped after ${batch.songs.done.toLocaleString("en-US")} of ${counted(batch.songs.total, "song")}`;
   const fresh = batch.rows.filter((row) => !row.already);
   const [lists, songs] = [fresh.filter(isPlaylistRow), fresh.filter((row) => !isPlaylistRow(row))];
@@ -10625,7 +10628,7 @@ $("#batchShow").addEventListener("click", (event) => {
   renderBatch();
 });
 $("#batchCancel").addEventListener("click", cancelBring);
-$("#batchRest").addEventListener("click", () => bringFolder(app.batch?.folder));
+$("#batchRest").addEventListener("click", () => retryBring(true));
 $("#edReport").addEventListener("click", () => {
   closeEditor();
   reopenReport();

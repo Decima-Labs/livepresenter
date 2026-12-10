@@ -5,9 +5,9 @@
 # fills to match and a Cancel button; that Esc does what Cancel does, keeping the sheet open, stopping after the song
 # under way, saying "Stopped after N of 601 songs" and "It stopped before the playlists. Bring over the rest to add
 # them." beside a Bring over the rest button, and keeping exactly the N songs that landed; that Bring over the rest
-# brings the others and the playlist, its heading counting only what this bring brought, "Brought over 600-N of 601-N
-# songs and 1 playlist", with the damaged file under Needs a look; that Esc during Try it again cancels the retry as
-# it does the bring; and that a folder holding only a playlist says "Brought over 1 playlist", whose Open playlist
+# brings the others and the playlist and keeps the report of the N, its heading counting the whole bring, "Brought
+# over 600 of 601 songs and 1 playlist", with the damaged file under Needs a look and nothing set apart as already
+# here; that Esc during Try it again cancels the retry as it does the bring; and that a folder holding only a playlist says "Brought over 1 playlist", whose Open playlist
 # closes the sheet and opens it on the Playlists shelf.
 # Paths: ^crates/app/
 # Paths: ^crates/engine/
@@ -86,14 +86,14 @@ kept="${kept%% of 601 songs}"
   || fail "Esc while bringing: library holds $(songs) songs and $(playlists) playlists, app $(cat "$evidence/stopped.json")"
 
 ask rest 'd.$("#batchRest").click();await d.until(s=>s.sheet&&!s.doneOff)'
-[ "$(ui rest head)" = "Brought over $((600 - kept)) of $((601 - kept)) songs and 1 playlist" ] && [ "$(songs)" = 600 ] && [ "$(playlists)" = 1 ] \
+[ "$(ui rest head)" = "Brought over 600 of 601 songs and 1 playlist" ] && [ "$(songs)" = 600 ] && [ "$(playlists)" = 1 ] \
   && [ "$(ui rest bar)" = False ] && [ "$(ui rest cancel)" = hidden ] && [ -z "$(ui rest skipped)" ] && [ "$(ui rest rest)" = False ] \
-  && [[ "$(ui rest groups)" == '["failed:Needs a look (1)", '*'"already:Already here ('"$kept"')"]' ]] && [ "$(ui rest retry)" = "Try it again" ] \
-  && ok "Bring over the rest brings the other songs and the playlist, counting only what it brought, with the $kept already here apart and the damaged file under Needs a look" \
+  && [[ "$(ui rest groups)" == '["failed:Needs a look (1)", '* ]] && [[ "$(ui rest groups)" != *already:* ]] && [ "$(ui rest retry)" = "Try it again" ] \
+  && ok "Bring over the rest brings the other songs and the playlist and keeps the report of the $kept that landed first, counting the whole bring, with the damaged file under Needs a look" \
   || fail "Bring over the rest: library holds $(songs) songs and $(playlists) playlists, app $(cat "$evidence/rest.json")"
 
 ask retried "d.\$(\"#batchRetry\").click();await d.until(s=>s.head.startsWith(\"Trying again…\")&&s.cancel===\"on\");${esc}await d.until(s=>s.head.startsWith(\"Stopping after this song…\")&&s.cancel===\"off\");await d.until(s=>!s.doneOff)"
-[ "$(ui retried head)" = "Brought over $((600 - kept)) of $((601 - kept)) songs and 1 playlist" ] && [ "$(ui retried sheet)" = True ] && [ "$(ui retried cancel)" = hidden ] \
+[ "$(ui retried head)" = "Brought over 600 of 601 songs and 1 playlist" ] && [ "$(ui retried sheet)" = True ] && [ "$(ui retried cancel)" = hidden ] \
   && [ "$(ui retried rest)" = False ] && [ -z "$(ui retried skipped)" ] && [ "$(songs)" = 600 ] \
   && ok "Esc during Try it again cancels the retry as it does the bring, keeping the sheet and the report of the whole bring" \
   || fail "Esc while trying again: library holds $(songs) songs, app $(cat "$evidence/retried.json")"
