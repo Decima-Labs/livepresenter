@@ -1893,6 +1893,9 @@ async fn resolved(shared: &Shared, command: Command) -> Result<Command, Response
         Ok(Reached::Slide(show)) => Ok(Command::Live(LiveCmd::ShowCue(show))),
         Ok(Reached::Sound(place, media)) => Err(landed_on(shared, place, media).await),
         Err(Stepless::Unanswered(response)) => Err(response),
+        Err(stepless @ (Stepless::Edge(Step::Next) | Stepless::PlaylistEdge(Step::Next))) => {
+            Err(problem(ProblemCode::LastSlide, stepless.why()))
+        }
         Err(stepless) => Err(problem(ProblemCode::SlideNotFound, stepless.why())),
     }
 }

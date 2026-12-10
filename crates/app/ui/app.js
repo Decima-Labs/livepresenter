@@ -112,7 +112,8 @@ const app = {
   liveSlides: null,
   liveOff: [],
   liveSong: null,
-  // What Next will do from the live slide, worked out ahead so the Next monitor and button say it.
+  // What the Next monitor shows Next will reach from the live slide. Only the engine decides where
+  // the item ends: Next always asks it, so a stale monitor never clears the screens.
   aheadFor: "",
   ahead: null,
   frameFor: "",
@@ -7416,13 +7417,16 @@ async function step(delta) {
   if (delta > 0 && aimedSlide() >= 0) return showPicked();
   const was = liveCue() ?? (delta > 0 ? app.resume : null);
   if (!was && delta > 0) return $("#cueSlides .card:not(:disabled, .is-off)")?.click();
-  if (delta > 0 && liveCue() && app.ahead?.end && !$("#nextBtn").disabled) return endClear();
   if (!was || $(delta > 0 ? "#nextBtn" : "#backBtn").disabled) return;
   $("#moves").open = false;
   const at = delta > 0 && app.record ? await trackTime() : null;
-  const sound = soundStep(delta);
-  if (await send({ area: "live", type: delta > 0 ? "next" : "back" })) return;
-  if (sound) {
+  const landed = app.soundAt;
+  const refused = await send({ area: "live", type: delta > 0 ? "next" : "back" });
+  if (refused?.code === "last_slide" && liveCue()) return endClear();
+  if (refused) return;
+  // A playlist's sound item that Next or Back lands on plays, as ProPresenter plays a playlist's
+  // audio cue, leaving the live slide up until the following step.
+  if (app.soundAt !== null && app.soundAt !== landed) {
     soundCommand("audio_status");
     renderButtons();
     return;
@@ -7454,15 +7458,6 @@ function skippedBetween(was, now) {
   return (named("playlists", now.playlist)?.items ?? []).slice(was.at + 1, now.at)
     .filter((cue) => cue.kind !== "header" && !(cue.kind === "media" && named("media", cue.media)?.kind === "audio"))
     .map(cueLabel);
-}
-
-// The playlist's sound item Next or Back lands on and plays, as ProPresenter plays a playlist's
-// audio cue, leaving the live slide up until the following step.
-function soundStep(delta) {
-  const cue = liveCue();
-  const edge = cue && (delta > 0 ? cue.index >= (app.liveSlides?.length ?? 0) - 1 : cue.index === 0);
-  const to = edge ? neighbour(delta) : null;
-  return to?.cue.kind === "media" && named("media", to.cue.media)?.kind === "audio" ? to : null;
 }
 
 // The church's logo: a picture from Media, chosen with Use as logo and kept in the engine's settings.

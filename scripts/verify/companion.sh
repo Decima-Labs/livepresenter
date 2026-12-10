@@ -2,7 +2,7 @@
 # Proves: Launches the engine on a scratch home and drives it as a Stream Deck key in Companion's Generic HTTP
 # connection would, with a device key that runs the screens: POST /v1/live/next and /v1/live/back with an empty body
 # step the live song's slides as `live status` reads them; past either end, or with nothing live, they are refused
-# (slide_not_found) and the live slide stays; a key that only watches is refused (scope_missing); a macro's Next steps
+# (last_slide past the end, so the app knows to clear, else slide_not_found) and the live slide stays; a key that only watches is refused (scope_missing); a macro's Next steps
 # too; `live next` and `live back` do the same from the command line; a restart puts back the slide Next reached; and
 # a song put up from a playlist runs on: Next past its last slide puts the playlist's next item's first slide live, even
 # after the playlist was reordered, Back from there the last slide before it, and Next at the playlist's end is refused;
@@ -120,7 +120,7 @@ expect_press nothing /v1/live/next 404 None "nothing with slides is live" "Next 
 expect_press next-1 /v1/live/next 200 1 "" "a Companion key's Next puts the second slide live"
 expect_press next-2 /v1/live/next 200 2 "" "and Next again the third"
 for _ in $(seq 3 "$last"); do press next-on /v1/live/next "$deck" > /dev/null; done
-expect_press past-end /v1/live/next 404 "$last" "last slide" "Next on the last slide is refused and the last slide stays"
+expect_press past-end /v1/live/next 404 "$last" "last_slide" "Next on the last slide is refused as last_slide and the last slide stays"
 expect_press back-1 /v1/live/back 200 "$((last - 1))" "" "Back puts the slide before it live"
 "$cli" live cue '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log" < /dev/null
 expect_press before-start /v1/live/back 404 0 "first slide" "Back on the first slide is refused and the first slide stays"
