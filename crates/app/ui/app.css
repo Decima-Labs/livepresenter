@@ -529,7 +529,8 @@ body.filedrag .dropzone { border-color: var(--accent); color: var(--text); }
 .arr :is(span, button) { display: inline-flex; align-items: center; gap: var(--s-2); font: var(--w-semi) var(--t-xs) var(--font); padding: var(--s-2) var(--s-3); border-radius: var(--r-xs); background: var(--bg); border: 1px solid var(--line); color: var(--text-2); }
 .arr .ach { align-items: stretch; gap: 0; padding: 0; border: 0; background: none; }
 .arr :is(.ach, .x)::before { content: none; }
-.arr .ach > :first-child { border-radius: var(--r-xs) 0 0 var(--r-xs); }
+.arr .ach:has(> .go:not([hidden])) > :first-child { border-radius: var(--r-xs) 0 0 var(--r-xs); }
+.arr .go[hidden] { display: none; }
 .arr .x { justify-content: center; min-width: 24px; margin-left: -1px; padding: 0 var(--s-2); border-radius: 0 var(--r-xs) var(--r-xs) 0; font-size: var(--t-sm); color: var(--text-3); }
 .arr .x:disabled { opacity: .4; }
 .arrbar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-4); padding: 0 var(--edge-wide) var(--s-6); }

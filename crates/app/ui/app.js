@@ -2230,7 +2230,11 @@ function markPick() {
     card.disabled = locked;
   }
   for (const jump of $("#cueArr").querySelectorAll(".jump")) jump.disabled = jump.dataset.none === "1";
-  for (const go of $("#cueArr").querySelectorAll(".go")) go.disabled = locked || go.dataset.none === "1";
+  // Only the chip jumped to shows its play glyph, so a long arrangement stays on one line.
+  for (const go of $("#cueArr").querySelectorAll(".go")) {
+    go.disabled = locked || go.dataset.none === "1";
+    go.hidden = Number(go.dataset.first) !== aimed;
+  }
 }
 
 function buildPick() {
@@ -2308,11 +2312,12 @@ function buildPick() {
     const at = next;
     const count = sectionSlides(app.slides.song, id);
     next += count;
-    // A group's transition is a short mark on its first chip only, named in its tooltip, so a long
+    // A group's transition mark and key cap show on its first chip only, both named in its tooltip, so a long
     // arrangement stays on one line.
-    const move = marked.has(id) ? null : app.slides.song.sections.find((s) => s.id === id)?.transition;
+    const again = marked.has(id);
+    const move = again ? null : app.slides.song.sections.find((s) => s.id === id)?.transition;
     marked.add(id);
-    return jumpChip(id, nextOn(off, at - 1), at + count, cue, move);
+    return jumpChip(id, nextOn(off, at - 1), at + count, cue, move, again);
   }));
   $("#cueSlides").replaceChildren(...(list ?? []).map((s, i) => {
     const face = slideFace(s);
@@ -4546,7 +4551,7 @@ function groupCap(id) {
 }
 
 // A Jump to chip outlines its group's first slide as next and scrolls to it; Return, Next or its play glyph shows it.
-function jumpChip(id, first, end, cue, move) {
+function jumpChip(id, first, end, cue, move, again) {
   const label = sectionLabel(id);
   const cap = groupCap(id);
   const none = !(first < end);
@@ -4554,13 +4559,15 @@ function jumpChip(id, first, end, cue, move) {
   jump.type = "button";
   jump.title = `Jump to ${label}${cap ? ` (${cap})` : ""}. Return shows it.${move ? ` Every ${label} slide ${moveVerb(move)}.` : ""}`;
   if (move) jump.append(el("span", { className: "mv", role: "img", "aria-label": moveText(move), "data-move": moveText(move) }));
-  if (cap) jump.append(el("kbd", { className: "kc" }, cap));
+  if (cap && !again) jump.append(el("kbd", { className: "kc" }, cap));
   jump.addEventListener("click", () => aimAt(first));
   jump.addEventListener("contextmenu", (event) => {
     event.preventDefault();
     cueGroupMenu(menuAt(event, jump), cue, id);
   });
   const go = el("button", { className: "go", type: "button", title: `Show ${label} now`, ariaLabel: `Show ${label} now` }, "▶");
+  go.dataset.first = String(first);
+  go.hidden = first !== aimedSlide();
   go.addEventListener("click", () => { if (app.link === "up" && !app.sending) showSlide(cue, first, app.pick.from); });
   if (none) jump.dataset.none = go.dataset.none = "1";
   return el("span", { className: "ach" }, jump, go);

@@ -1,7 +1,8 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home with a song of three groups in a playlist and two pictures, and the
-# operator app headless against it. A Jump to chip outlines its group's first slide as next and puts nothing on the
-# screens, and Return, Next or the chip's play glyph then shows it; each chip names its key and says so. A group's
+# operator app headless against it. A Jump to chip outlines its group's first slide as next, shows its play glyph (no
+# chip shows one before) and puts nothing on the screens, and Return, Next or that glyph then shows it; each chip names
+# its key and says so. A group's
 # letter pressed in a text box, or after a press outside the slides, changes nothing, and after a click on a slide it
 # jumps. A double-click on a slide only puts it live, and its pencil opens the editor on it. A first click anywhere on a
 # media bin tile, its name too, only picks it and says to click again, and a second click there or Return puts it on
@@ -10,7 +11,7 @@
 # Paths: ^scripts/verify/app-look-first\.sh$
 loop=app-look-first
 usage="usage: scripts/verify/app-look-first.sh [--bin <dir>]: starts the engine with a three-group song in a playlist and two pictures and the operator app headless against it, and checks chips, group keys, double-clicks and bin tiles only show something on a deliberate press"
-snap='const t=(s)=>($(s)||{}).textContent||"";return {tag,link:$("#link").dataset.state||"",mode:app.mode,cards:$$("#cueSlides .card").length,next:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-next")),jumps:$$("#cueArr .jump").map(b=>b.title),caps:$$("#cueArr .jump .kc").map(k=>k.textContent),goes:$$("#cueArr .go").map(b=>b.title),jumpTo:!$("#jumpTo").hidden,edAt:app.edit?String(app.edit.at):"",help:t("#binHelp"),again:$$("#binTiles .tile").filter(b=>getComputedStyle(b.querySelector(".again")||b).display==="block"&&b.querySelector(".again")).map(b=>b.querySelector(".t").textContent)}'
+snap='const t=(s)=>($(s)||{}).textContent||"";return {tag,link:$("#link").dataset.state||"",mode:app.mode,cards:$$("#cueSlides .card").length,next:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-next")),jumps:$$("#cueArr .jump").map(b=>b.title),caps:$$("#cueArr .jump .kc").map(k=>k.textContent),goes:$$("#cueArr .go").map(b=>b.title),glyphs:$$("#cueArr .go:not([hidden])").map(b=>b.title),jumpTo:!$("#jumpTo").hidden,edAt:app.edit?String(app.edit.at):"",help:t("#binHelp"),again:$$("#binTiles .tile").filter(b=>getComputedStyle(b.querySelector(".again")||b).display==="block"&&b.querySelector(".again")).map(b=>b.querySelector(".t").textContent)}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -41,18 +42,18 @@ jump='const jump=(n)=>d.$$("#cueArr .jump").find(b=>b.title.startsWith("Jump to 
 
 ask picked "$jump"'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=playlists]").click();await d.until(()=>d.$$("#shelf .item[data-at]").length===1);d.$("#shelf .item[data-at]").click();await d.until(s=>s.cards===4&&s.jumps.length===3)'
 [ "$(ui picked jumps)" = '["Jump to Verse 1 (1). Return shows it.", "Jump to Chorus (C). Return shows it.", "Jump to Verse 2 (2). Return shows it."]' ] \
-  && [ "$(ui picked caps)" = '["1", "C", "2"]' ] && [ "$(ui picked goes)" = '["Show Verse 1 now", "Show Chorus now", "Show Verse 2 now"]' ] && [ "$(ui picked jumpTo)" = True ] \
-  && ok "each group chip sits under Jump to with its key, the tooltip Jump to Chorus (C). Return shows it., and a play glyph Show Chorus now" || fail "the chips: $(cat "$evidence/picked.json")"
+  && [ "$(ui picked caps)" = '["1", "C", "2"]' ] && [ "$(ui picked goes)" = '["Show Verse 1 now", "Show Chorus now", "Show Verse 2 now"]' ] && [ "$(ui picked glyphs)" = '[]' ] && [ "$(ui picked jumpTo)" = True ] \
+  && ok "each group chip sits under Jump to with its key and the tooltip Jump to Chorus (C). Return shows it., no play glyph shown before a jump" || fail "the chips: $(cat "$evidence/picked.json")"
 
 ask chip "$jump"'jump("Chorus").click();await d.until(s=>s.next===2);await d.hold(800)'
-[ "$(shown)" = None ] && [ "$(ui chip next)" = 2 ] \
-  && ok "clicking the Chorus chip marks its slide NEXT and puts nothing on the screens" || fail "a chip click: live $(shown), app $(cat "$evidence/chip.json")"
+[ "$(shown)" = None ] && [ "$(ui chip next)" = 2 ] && [ "$(ui chip glyphs)" = '["Show Chorus now"]' ] \
+  && ok "clicking the Chorus chip marks its slide NEXT, shows its play glyph Show Chorus now and puts nothing on the screens" || fail "a chip click: live $(shown), app $(cat "$evidence/chip.json")"
 
 ask chip-return "$(key Enter)"'await d.hold(300)'
 wait_for "Return to show the Chorus" '[ "$(shown)" = harbour:2 ]' shown \
   && ok "Return after the chip click shows the Chorus" || fail "Return after a chip: live $(shown)"
 
-ask chip-go "$jump"'jump("Verse 2").nextElementSibling.click();await d.hold(300)'
+ask chip-go "$jump"'jump("Verse 2").click();await d.until(s=>s.glyphs.join()==="Show Verse 2 now");jump("Verse 2").nextElementSibling.click();await d.hold(300)'
 wait_for "the play glyph to show Verse 2" '[ "$(shown)" = harbour:3 ]' shown \
   && ok "the chip's play glyph shows its group at once" || fail "the play glyph: live $(shown)"
 
