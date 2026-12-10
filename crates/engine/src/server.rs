@@ -200,6 +200,8 @@ struct Shared {
     arm: Arc<Mutex<Option<Arm>>>,
     /// The slide a clear took off, so Next with nothing live goes on from it, as in ProPresenter.
     cleared: Arc<Mutex<Option<ShowCue>>>,
+    /// The playlist slide a picture, video or live input went up over, so Next goes back to it.
+    set_aside: Arc<Mutex<Option<ShowCue>>>,
     allowed_hosts: Arc<[String]>,
     openapi: Arc<str>,
     decklink: Arc<DeckLink>,
@@ -274,6 +276,7 @@ pub fn spawn(
         tokens: Arc::new(config.tokens),
         arm: Arc::default(),
         cleared: Arc::default(),
+        set_aside: Arc::default(),
         allowed_hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")].into(),
         openapi: livepresenter_api::openapi::document().to_string().into(),
         bus: crate::audio::Bus::new(config.ndi.clone(), config.decklink.feed(), config.taps),
@@ -1728,6 +1731,12 @@ async fn stepped(shared: &Shared, step: Step) -> Result<Reached, Stepless> {
         }
         _ => return Err(Stepless::NothingLive),
     };
+    if from.is_none()
+        && matches!(step, Step::Next)
+        && let Some(back) = remembered(&shared.set_aside)
+    {
+        return back_to(shared, back);
+    }
     let count = cue_slides(shared, &cue)
         .map(|slides| slides.len())
         .map_err(|_| Stepless::Gone)?;
@@ -1758,6 +1767,22 @@ async fn stepped(shared: &Shared, step: Step) -> Result<Reached, Stepless> {
         (None, Some(place)) => beyond(shared, &place, step).ok_or(Stepless::PlaylistEdge(step)),
         (None, None) => Err(Stepless::Edge(step)),
     }
+}
+
+fn remembered(slot: &Mutex<Option<ShowCue>>) -> Option<ShowCue> {
+    slot.lock().unwrap_or_else(PoisonError::into_inner).clone()
+}
+
+/// The playlist slide a picture, video or live input went up over, at its place found again.
+fn back_to(shared: &Shared, back: ShowCue) -> Result<Reached, Stepless> {
+    let count = cue_slides(shared, &back.cue)
+        .map(|slides| slides.len())
+        .map_err(|_| Stepless::Gone)?;
+    if usize::try_from(back.slide).is_ok_and(|slide| slide >= count) {
+        return Err(Stepless::Gone);
+    }
+    let from = back.from.and_then(|place| placed(shared, place, &back.cue));
+    Ok(Reached::Slide(ShowCue { from, ..back }))
 }
 
 /// The live item's place in its playlist, found again when the playlist has been reordered since,
@@ -2009,12 +2034,50 @@ async fn perform(shared: &Shared, command: Command, turn: Turn) -> Response {
             .cleared
             .lock()
             .unwrap_or_else(PoisonError::into_inner) = None;
+        if let Err(response) = set_aside(shared, &given).await {
+            return response;
+        }
     }
     let response = perform_now(shared, command, turn).await;
     if response.status().is_success() {
         kept::keep(shared).await;
     }
     response
+}
+
+/// Keeps the playlist slide that a picture, video or live input from outside the playlist goes up
+/// over, and lets it go when anything else goes up.
+async fn set_aside(shared: &Shared, given: &LiveCmd) -> Result<(), Response> {
+    let over = matches!(
+        given,
+        LiveCmd::ShowCue(ShowCue {
+            cue: Cue::Media { .. } | Cue::Input { .. },
+            from: None,
+            ..
+        })
+    );
+    let under = if over {
+        match ask(&shared.proxy, None, UserEvent::State).await?.live {
+            Live::Cue {
+                cue,
+                index,
+                from: Some(from),
+                ..
+            } => Some(ShowCue {
+                cue,
+                slide: index,
+                from: Some(*from),
+            }),
+            _ => remembered(&shared.set_aside),
+        }
+    } else {
+        None
+    };
+    *shared
+        .set_aside
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = under;
+    Ok(())
 }
 
 /// Carries out a command that leaves the live slide as it is.
