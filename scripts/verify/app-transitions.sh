@@ -86,7 +86,7 @@ ask moves-set 'await d.until(s=>s.link==="up");d.$("#moves").open=true;await d.u
 press() { printf '%s.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true}));' "$1"; }
 escape() { printf '{const t=%s;t.focus();t.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}));}' "$1"; }
 ask moves-click "$(press 'd.$("#program")')"'await d.until(s=>!s.movesOpen);'
-ask moves-inside 'd.$("#moves").open=true;await d.until(s=>s.movesOpen);'"$(press 'd.$("#moveRows select")')"'await d.hold(300);'
+ask moves-inside 'd.$("#screensDrawer").open=true;d.$("#moves").open=true;await d.until(s=>s.movesOpen);'"$(press 'd.$("#moveRows select")')"'await d.hold(300);'
 ask moves-escape "$(escape 'd.$("#moveRows select")')"'await d.until(s=>!s.movesOpen&&s.movesFocus);'
 [ "$(ui moves-click movesOpen)" = False ] && [ "$(ui moves-inside movesOpen)" = True ] && [ "$(ui moves-escape movesOpen)" = False ] \
   && [ "$(ui moves-escape movesFocus)" = True ] \
