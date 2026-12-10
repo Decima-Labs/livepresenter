@@ -2,6 +2,7 @@
 """The repo's own rules, each one a check whose message names the fix. Run from the repo root:
 python3 -I scripts/check/repo_rules.py. Exit 1 on any violation."""
 
+import functools
 import importlib.util
 import pathlib
 import re
@@ -26,8 +27,15 @@ def tracked() -> list[pathlib.Path]:
     return [ROOT / p for p in listed if p and (ROOT / p).is_file()]
 
 
+@functools.cache
 def rel(path: pathlib.Path) -> str:
     return path.relative_to(ROOT).as_posix()
+
+
+# Each rule reads the files it checks; the hook runs on every commit, so each file is read and decoded once.
+@functools.cache
+def read(path: pathlib.Path) -> str:
+    return path.read_text()
 
 
 def unsafe_code(files: list[pathlib.Path], problems: list[str]) -> None:
@@ -36,7 +44,7 @@ def unsafe_code(files: list[pathlib.Path], problems: list[str]) -> None:
         data = tomllib.loads(manifest.read_text())
         roots = [manifest.parent / "src/lib.rs", manifest.parent / "src/main.rs", *manifest.parent.glob("src/bin/*.rs")]
         for root in (r for r in roots if r.is_file()):
-            first = root.read_text().lstrip().splitlines()[:1]
+            first = read(root).lstrip().splitlines()[:1]
             want = "#![deny(unsafe_code)]" if crate == UNSAFE_CRATE else "#![forbid(unsafe_code)]"
             if first != [want]:
                 problems.append(f"{rel(root)}: its first line must be {want}; only {UNSAFE_CRATE} may hold unsafe code")
@@ -47,7 +55,7 @@ def unsafe_code(files: list[pathlib.Path], problems: list[str]) -> None:
     for path in files:
         if path.suffix != ".rs" or rel(path).startswith(f"crates/{UNSAFE_CRATE}/"):
             continue
-        text = path.read_text()
+        text = read(path)
         for found in unsafe_use.finditer(text):
             number = text.count("\n", 0, found.start()) + 1
             problems.append(f"{rel(path)}:{number}: unsafe code outside crates/{UNSAFE_CRATE}; move the FFI there behind a safe API")
@@ -67,7 +75,7 @@ def one_way_to_merge(files: list[pathlib.Path], problems: list[str]) -> None:
         if rel(path) in {"scripts/merge.sh", "scripts/check/repo_rules.py"} or not path.is_file():
             continue
         try:
-            text = path.read_text()
+            text = read(path)
         except (UnicodeDecodeError, OSError):
             continue
         for number, line in enumerate(text.splitlines(), 1):
@@ -84,7 +92,7 @@ def no_tests(files: list[pathlib.Path], problems: list[str]) -> None:
             problems.append(f"{rel(path)}: no test files; prove behaviour with a loop in scripts/verify/ (see CONTRIBUTING.md)")
             continue
         if path.suffix == ".rs":
-            for number, line in enumerate(path.read_text().splitlines(), 1):
+            for number, line in enumerate(read(path).splitlines(), 1):
                 if marker.search(line):
                     problems.append(f"{rel(path)}:{number}: no unit tests; prove behaviour with a loop in scripts/verify/ (see CONTRIBUTING.md)")
 
@@ -134,7 +142,7 @@ def headless_loops(files: list[pathlib.Path], problems: list[str]) -> None:
         name = rel(path)
         if path.suffix != ".sh" or name == PLANTER or not (name.startswith("scripts/verify/") or name in RUNNERS):
             continue
-        text = path.read_text()
+        text = read(path)
         lines = text.splitlines()
         # Only whether the engine takes a Dock icon needs it shown; such a loop keeps every screen off and the
         # Mac down to its own display, so the window it makes stays hidden.
@@ -165,7 +173,7 @@ def loops_hide_cameras(files: list[pathlib.Path], problems: list[str]) -> None:
         name = rel(path)
         if path.suffix != ".sh" or name == PLANTER or not name.startswith("scripts/verify/"):
             continue
-        lines = path.read_text().splitlines()
+        lines = read(path).splitlines()
         if any(APP.search(line) for line in lines) and not any(NO_CAMERAS.search(line) for line in lines):
             problems.append(f"{name}: it starts the operator app, so call `no_cameras <scratch folder>` from setup_step.sh "
                             "before it does; the app lists cameras, and a loop never lists or opens this Mac's own")
@@ -181,7 +189,7 @@ def loops_name_their_build(files: list[pathlib.Path], problems: list[str]) -> No
         name = rel(path)
         if path.suffix != ".sh" or name == PLANTER or not name.startswith("scripts/verify/"):
             continue
-        text = path.read_text()
+        text = read(path)
         if RUNS_BUILD.search(text) and DRIVER not in text and not BUILD_HINT.search(text):
             problems.append(f"{name}: say which packages it runs, as `run cargo build -p livepresenter-engine -p "
                             "livepresenter-cli first` where it finds no build, or source app_drive.sh; pre-pr builds "
@@ -200,7 +208,7 @@ def no_echoed_rejections(files: list[pathlib.Path], problems: list[str]) -> None
         quoted = next((rule for start, rule in QUOTED_FAULT.items() if name.startswith(start)), None)
         if path.suffix != ".rs" or quoted is None:
             continue
-        for number, line in enumerate(path.read_text().splitlines(), 1):
+        for number, line in enumerate(read(path).splitlines(), 1):
             if "body_text()" in line:
                 problems.append(f"{name}:{number}: a rejection's body_text() quotes what the caller sent; refuse "
                                 "with server::rejected or json_refused, or a fixed detail of your own")
@@ -221,7 +229,7 @@ def one_xml_parser(files: list[pathlib.Path], problems: list[str]) -> None:
         name = rel(path)
         if path.suffix != ".rs":
             continue
-        for number, line in enumerate(path.read_text().splitlines(), 1):
+        for number, line in enumerate(read(path).splitlines(), 1):
             if name != XML_HELPER and XML_PARSE.search(line):
                 problems.append(f"{name}:{number}: build XML trees only through livepresenter_api::xml::parse in {XML_HELPER}, "
                                 "which refuses DTDs and every external entity")
@@ -252,7 +260,7 @@ def fakes_stay_in_loops(files: list[pathlib.Path], problems: list[str]) -> None:
         if name.startswith(FAKE_USERS) or path.suffix == ".md" or name == "scripts/check/repo_rules.py":
             continue
         try:
-            text = path.read_text()
+            text = read(path)
         except (UnicodeDecodeError, OSError):
             continue
         for number, line in enumerate(text.splitlines(), 1):
@@ -275,7 +283,8 @@ USES_SETUP = re.compile(r'(?m)^\s*setup(_to|_append|_into)?\s')
 MKTEMP = re.compile(r'^\s*(?P<var>\w+)="\$\((?P<cmd>mktemp\b[^)]*)\)"\s*$')
 
 
-def shell_commands(text: str) -> list[tuple[int, str, str]]:
+@functools.cache
+def shell_commands(text: str) -> tuple[tuple[int, str, str], ...]:
     """Each command of a shell script as (line number, the command with its single-quoted text, comments and
     heredocs blanked, the whole command as written)."""
     lines = text.splitlines()
@@ -323,7 +332,7 @@ def shell_commands(text: str) -> list[tuple[int, str, str]]:
             if not quote and not heredoc and not line.endswith("\\"):
                 break
         commands.append((first + 1, "\n".join(masked), "\n".join(body)))
-    return commands
+    return tuple(commands)
 
 
 DESKTOP_OPEN = re.compile(r"(^|[;&|(!`]|\bthen|\bdo|\belse|\bexec)\s*(command\s+)?open\s")
@@ -336,7 +345,7 @@ def nothing_on_the_desktop(files: list[pathlib.Path], problems: list[str]) -> No
         name = rel(path)
         if path.suffix != ".sh" or not name.startswith("scripts/") or name == PLANTER:
             continue
-        for number, masked, _ in shell_commands(path.read_text()):
+        for number, masked, _ in shell_commands(read(path)):
             for line in masked.splitlines():
                 if DESKTOP_OPEN.search(line) or QUARANTINE.search(line) or GATEKEEPER_CHANGE.search(line):
                     problems.append(f"{name}:{number}: a script never puts anything on this Mac's desktop: no `open`, no "
@@ -350,7 +359,7 @@ def loops_stop_on_setup(files: list[pathlib.Path], problems: list[str]) -> None:
         name = rel(path)
         if path.suffix != ".sh" or not name.startswith("scripts/verify/") or name in (SETUP_HELPER, PLANTER):
             continue
-        text = path.read_text()
+        text = read(path)
         if USES_SETUP.search(text) and SETUP_HELPER not in text and DRIVER not in text:
             problems.append(f"{name}: source {SETUP_HELPER} before its first setup step")
         for number, masked, command in shell_commands(text):
@@ -388,7 +397,7 @@ def loops_wait_for_conditions(files: list[pathlib.Path], problems: list[str]) ->
         name = rel(path)
         if path.suffix != ".sh" or not name.startswith("scripts/verify/") or name in (SETUP_HELPER, PLANTER):
             continue
-        text = path.read_text()
+        text = read(path)
         for number, masked, _ in shell_commands(text):
             if any(found.group("cmd") == "sleep" for line in masked.split("\n") for found in STATEMENT.finditer(line)):
                 problems.append(f"{name}:{number}: a fixed sleep is too short on a loaded Mac and too long on an idle "
@@ -415,7 +424,7 @@ def loops_stop_with_stop_pid(files: list[pathlib.Path], problems: list[str]) -> 
         if path.suffix != ".sh" or not name.startswith("scripts/verify/") or name in (SETUP_HELPER, PLANTER):
             continue
         killed: dict[str, int] = {}
-        for number, masked, _ in shell_commands(path.read_text()):
+        for number, masked, _ in shell_commands(read(path)):
             for step in STEP.split(masked):
                 step = re.sub(r"^\s*(?:!\s*)?(?:if|while|until|elif)?\s*", "", step).strip()
                 stopped, waited = KILL.fullmatch(step), WAIT.fullmatch(step)
@@ -443,6 +452,8 @@ DEFAULT_PORT_SWITCH = re.compile(r"#netOn\b[^\n]*\.click\(")
 def opens_default_port(masked: str) -> bool:
     """A `network on` with no --port, read as words so a message that says "network on" is one word, not two."""
     for line in masked.splitlines():
+        if "network" not in line:
+            continue
         try:
             words = shlex.split(line)
         except ValueError:
@@ -462,7 +473,7 @@ def loops_hold_fixed_ports_serially(files: list[pathlib.Path], problems: list[st
         name = rel(path)
         if path.suffix != ".sh" or not name.startswith("scripts/verify/") or name in (SETUP_HELPER, PLANTER, DRIVER):
             continue
-        text = path.read_text()
+        text = read(path)
         serial = set(SERIAL_PORT.findall(text))
         for number, masked, command in shell_commands(text):
             code = "\n".join(line for line in command.splitlines() if not line.lstrip().startswith("#"))
@@ -485,12 +496,12 @@ def loops_say_what_they_prove(files: list[pathlib.Path], problems: list[str]) ->
     for path in files:
         name = rel(path)
         if name == "CONTRIBUTING.md":
-            for found in LOOP_ROW.finditer(path.read_text()):
-                number = path.read_text().count("\n", 0, found.start()) + 1
+            for found in LOOP_ROW.finditer(read(path)):
+                number = read(path).count("\n", 0, found.start()) + 1
                 problems.append(f"{name}:{number}: say what a loop proves in the `# Proves:` comment under its #! line, "
                                 "so a change to a loop edits its own file, not a list every change conflicts on")
         elif name.startswith("scripts/verify/") and name.endswith(".sh") and name.count("/") == 2 \
-                and path.name not in LOOP_HELPERS and not PROVES.match(path.read_text()):
+                and path.name not in LOOP_HELPERS and not PROVES.match(read(path)):
             problems.append(f"{name}: open the loop with a `# Proves:` comment under its #! line saying what it drives "
                             "and what it checks; CONTRIBUTING.md points there instead of listing the loops")
 
@@ -502,7 +513,7 @@ def from_decima_labs(files: list[pathlib.Path], problems: list[str]) -> None:
     for path in files:
         name = rel(path)
         try:
-            text = path.read_text()
+            text = read(path)
         except (UnicodeDecodeError, OSError):
             text = ""
         for number, line in enumerate([name, *text.splitlines()]):
@@ -529,12 +540,12 @@ KEYCHAIN_HELPER_DEFINED = re.compile(r"\b(no_keychain_dialogs|scratch_keychain|k
 def no_keychain_dialogs(files: list[pathlib.Path], problems: list[str]) -> None:
     for path in files:
         name = rel(path)
-        if name.startswith("crates/") and path.suffix == ".rs" and name != ENGINE_KEYCHAIN and ENGINE_OPENS_KEYCHAIN.search(path.read_text()):
+        if name.startswith("crates/") and path.suffix == ".rs" and name != ENGINE_KEYCHAIN and ENGINE_OPENS_KEYCHAIN.search(read(path)):
             problems.append(f"{name}: the engine opens a keychain only through {ENGINE_KEYCHAIN}'s open_at, which turns "
                             "Keychain dialogs off first; call crate::keychain::imp::open_at")
         if path.suffix != ".sh" or not name.startswith("scripts/") or name in (SETUP_HELPER, PLANTER):
             continue
-        text = path.read_text()
+        text = read(path)
         opened = watched = False
         for number, masked, _ in shell_commands(text):
             masked = re.sub(r"\\\n\s*", " ", masked)
@@ -562,7 +573,7 @@ CLIPBOARD = re.compile(r"clipboard|pasteboard", re.I)
 def page_clipboard_only(files: list[pathlib.Path], problems: list[str]) -> None:
     for path in files:
         name = rel(path)
-        if name.startswith("crates/app/") and not name.startswith("crates/app/ui/") and path.suffix in (".rs", ".toml", ".json") and CLIPBOARD.search(path.read_text()):
+        if name.startswith("crates/app/") and not name.startswith("crates/app/ui/") and path.suffix in (".rs", ".toml", ".json") and CLIPBOARD.search(read(path)):
             problems.append(f"{name}: the app reaches the Mac's clipboard only through its page's navigator.clipboard, which "
                             "scripts/verify/app_drive.sh stubs so a loop never touches the clipboard of whoever sits at this "
                             "Mac; a Tauri command or plugin can't be stubbed there, so call navigator.clipboard from the page")
@@ -591,7 +602,7 @@ def counts_agree(files: list[pathlib.Path], problems: list[str]) -> None:
         name = rel(path)
         if not (name.startswith("crates/app/ui/") and path.suffix == ".js"):
             continue
-        for number, line in enumerate(path.read_text().splitlines(), 1):
+        for number, line in enumerate(read(path).splitlines(), 1):
             if found := COUNTED_PLURAL.search(line):
                 problems.append(f"{name}:{number}: a count before \"{found.group(1)}\" reads \"1 {found.group(1)}\" when it is 1; "
                                 f"write `${{n}} {found.group(1)[:-1]}${{n === 1 ? \"\" : \"s\"}}`")
@@ -608,7 +619,7 @@ def one_undo_owner(files: list[pathlib.Path], problems: list[str]) -> None:
         if not (name.startswith("crates/app/ui/") and path.suffix == ".js"):
             continue
         inside = None
-        for number, line in enumerate(path.read_text().splitlines(), 1):
+        for number, line in enumerate(read(path).splitlines(), 1):
             if found := TOP_FUNCTION.match(line):
                 inside = found.group(1)
             if PL_UNDO_SET.search(line) and inside not in PL_UNDO_OWNERS:
@@ -688,7 +699,7 @@ def ui_names_once(files: list[pathlib.Path], problems: list[str]) -> None:
         name = rel(path)
         if not (name.startswith("crates/app/ui/") and path.suffix == ".js"):
             continue
-        for number, line in enumerate(path.read_text().splitlines(), 1):
+        for number, line in enumerate(read(path).splitlines(), 1):
             found = UI_TOP_NAME.match(line)
             top = found and (found.group(1) or found.group(2))
             if not top:
@@ -709,7 +720,7 @@ def ui_design_tokens(files: list[pathlib.Path], problems: list[str]) -> None:
         name = rel(path)
         if not (name.startswith("crates/app/ui/") and path.suffix == ".css"):
             continue
-        for number, line in enumerate(path.read_text().splitlines(), 1):
+        for number, line in enumerate(read(path).splitlines(), 1):
             if line.startswith("@font-face") or line.lstrip().startswith("--"):
                 continue
             for colour in UI_RAW_COLOUR.finditer(line):
@@ -732,7 +743,7 @@ def loops_remove_their_temp_files(files: list[pathlib.Path], problems: list[str]
         name = rel(path)
         if path.suffix != ".sh" or not name.startswith("scripts/verify/"):
             continue
-        text = path.read_text()
+        text = read(path)
         for made in SHARED_TEMP.finditer(text):
             var = made.group(1) or made.group(2)
             if not re.search(r"rm -[rf]+[^\n]*\$\{?" + var + r"\b", text):
