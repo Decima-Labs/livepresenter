@@ -269,13 +269,25 @@
         <button class="btn sm" type="button" id="edReport" hidden>Back to the report</button>
         <button class="btn primary sm" type="button" id="edDone">Done</button>
       </div>
-      <div class="banner" id="edLiveNote" role="status" hidden><span class="dot live"></span><span>This slide is on screen now. Your typing shows live.</span></div>
       <div class="banner toolong" id="edFitNote" role="status" hidden><span class="warn-badge">Too long</span><span id="edFitText"></span></div>
       <div class="canvas" id="canvas"></div>
       <textarea class="edtext" id="edText" spellcheck="true" aria-label="The whole song as text" hidden></textarea>
       <label class="edtr"><span class="small" id="edTrLabel"></span><textarea class="input" id="edTr" rows="4" maxlength="2000" spellcheck="false" placeholder="The same words in a second language. A blank line starts its next slide."></textarea></label>
     </section>
     <aside class="col insp" aria-label="Slide settings">
+      <section class="edlive" aria-labelledby="edLiveHead">
+        <h3 id="edLiveHead">On screen now</h3>
+        <div class="edlivebody">
+          <div class="program clear" id="edProgram"></div>
+          <div class="edlivebtns">
+            <button class="btn sm" type="button" id="edBack" disabled>Back</button>
+            <button class="btn sm" type="button" id="edNext" disabled>Next</button>
+            <button class="btn sm" type="button" id="edClear" disabled>Clear all</button>
+          </div>
+        </div>
+        <button class="btn sm primary" type="button" id="edUpdate" disabled title="Show your saved words on the screens">Update screen</button>
+        <p class="small" id="edLiveSay" hidden>This slide is on the screens. Your change shows when you press Update screen.</p>
+      </section>
       <div class="edlabel"><h3><label for="edLabel">Label</label></h3><input class="input" id="edLabel" maxlength="200" spellcheck="true" placeholder="Such as Bridge ×2 or Key change"><span class="small">Shown on this slide in Run, never on a screen.</span></div>
       <div class="edlabel"><h3><label for="edNote">Stage notes</label></h3><textarea class="input" id="edNote" rows="3" maxlength="2000" spellcheck="true" placeholder="Such as Band drops out or Pastor prays"></textarea><span class="small">Shown in the stage screen's Notes box while this slide is live, never to the audience.</span></div>
       <div class="edlabel"><h3><label for="edMacro">Macro</label></h3><select class="input" id="edMacro"><option value="">No macro</option></select><span class="small">Runs each time this slide goes live, such as starting the sermon timer.</span></div>
@@ -936,6 +948,13 @@
     <label class="optrow"><span>Prop sits</span><select class="input sm" id="propCorner" hidden aria-label="Where the prop sits" title="A logo bug sits small in a corner; a picture made for the whole screen fills it"><option value="">Prop fills the screen</option><option value="top_right">Prop in the top right</option><option value="top_left">Prop in the top left</option><option value="bottom_right">Prop in the bottom right</option><option value="bottom_left">Prop in the bottom left</option></select></label>
     <label class="optrow"><span>Prop moves</span><select class="input sm" id="propMove" hidden aria-label="How this prop comes up and goes down" title="How this picture comes up and goes down as a prop; the screen's own transition unless one is picked"></select></label>
     <div class="optrow foot"><button class="btn sm danger" type="button" id="plRemove" hidden>Remove from playlist</button></div>
+  </div>
+  <div class="pop quick" id="quick" role="dialog" aria-labelledby="quickTitle" hidden>
+    <div class="poptitle" id="quickTitle"></div>
+    <p id="quickLive" hidden>This slide is on the screens. Your change shows when you press Save and update screen.</p>
+    <textarea class="input" id="quickText" rows="6" maxlength="2000" spellcheck="true" aria-labelledby="quickTitle"></textarea>
+    <p class="err" id="quickErr" role="alert" hidden></p>
+    <div class="row"><button class="btn sm" type="button" id="quickFull">Full editor</button><span class="spacer"></span><button class="btn sm" type="button" id="quickCancel">Cancel</button><button class="btn sm" type="button" id="quickLater" hidden>Save for next time</button><button class="btn sm primary" type="button" id="quickSave">Save</button></div>
   </div>
   <div class="pop" id="syncPop" role="dialog" aria-label="Library sync" hidden>
     <div class="poptitle"><span class="dot" id="popDot"></span><span id="popTitle"></span></div>

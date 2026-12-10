@@ -37,7 +37,7 @@ want = [
     "Playlist", "Move the open playlist item up = ⌥↑", "Move the open playlist item down = ⌥↓", "Add the picked song to the playlist beside the library, after its live item, to run next = ⇧↩", "Add the picked song to the playlist beside the library, after its open item = ↩", "Undo the last playlist add or move, group transition, or turn of what's on screen = ⌘Z",
     "Library", "Pick the next item in the list = ↓", "Pick the item before = ↑", "Search the library = ⌘F", "Look up a Bible passage = ⌘B", "Bigger slides = ⌘+", "Smaller slides = ⌘-",
     "Backup Mac", "Take over from the main Mac = ⇧⌘T",
-    "Song editor", "Edit the picked song, and back to Run = ⌘E", "Copy the picked slides = ⌘C", "Paste copied slides after the picked one, in this song or another = ⌘V", "Delete the picked slides = ⌦ or ⌫", "Redo = ⇧⌘Z", "Undo = ⌘Z",
+    "Song editor", "Edit the slide's words, and close them; in the song editor, back to Run = ⌘E", "Copy the picked slides = ⌘C", "Paste copied slides after the picked one, in this song or another = ⌘V", "Delete the picked slides = ⌦ or ⌫", "Redo = ⇧⌘Z", "Undo = ⌘Z",
     "Moving around", "The control before = ⇧⇥", "The next control; Return or Space presses it = ⇥", "The focused row or slide's menu = ⇧F10",
     "Help", "Keyboard shortcuts = ? or ⌘/",
     "Search box", "Open the typed Bible reference = ↩", "Empty the search box = Esc",

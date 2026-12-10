@@ -919,9 +919,9 @@ function libraryMenu(at, shelf, id, lead = []) {
 // What an item or one of its slides offers on a right-click, wherever its tile or row is: the words
 // to edit where it has any, in the song editor, the layout or the timer that holds them, and what can
 // be done with a picture, video or sound where it has none.
-function cueItems(cue, at, from, list = null) {
+function cueItems(cue, at, from) {
   if (cue.kind === "song") return [{ label: "Edit words…", run: () => editSong(cue, at, from) }];
-  if (cue.kind === "scripture") return libraryReady() ? [{ label: "Edit words…", run: () => editPassage(cue, at, from, list) }] : [];
+  if (cue.kind === "scripture") return libraryReady() ? [{ label: "Edit words…", run: () => editPassage(cue, at, from) }] : [];
   if (cue.kind === "layout") return [{ label: "Edit words…", run: () => openLayouts(cue.layout) }];
   if (cue.kind === "timer") return [{ label: "Edit timer…", run: () => editTimerOf(cue.timer) }];
   if (cue.kind === "header") return from ? [{ label: "Edit header…", run: () => editHeader(cue, from) }] : [];
@@ -932,7 +932,7 @@ function cueItems(cue, at, from, list = null) {
 
 async function editSong(cue, at, from) {
   if (!(app.pick.kind === "cue" && cueKey(app.pick.cue) === cueKey(cue) && slideEditable(cue))) await pickCue(cue, from);
-  if (slideEditable(cue)) openEditor(at);
+  quickEdit(at);
 }
 
 async function editHeader(cue, from) {
@@ -947,34 +947,146 @@ async function editTimerOf(id) {
   if (timer) editTimer(timer);
 }
 
-// A passage's words are the Bible's, so editing them makes the passage a song of its own, as
-// ProPresenter does: the playlist item becomes that song and the Bible stays as it was.
-async function editPassage(cue, at, from, list) {
-  const slides = (list ?? (await invoke("slides", { cue }).catch(() => null))?.slides ?? []).filter((s) => s.kind === "text");
-  if (!slides.length || !libraryReady()) return;
+async function editPassage(cue, at, from) {
+  if (!(app.pick.kind === "cue" && cueKey(app.pick.cue) === cueKey(cue))) await pickCue(cue, from);
+  quickEdit(at);
+}
+
+// Quick edit changes one slide's words beside its card, and nothing reaches the screens until Save
+// and update screen is pressed. A passage's words are the Bible's, so saving them makes the passage a
+// song of its own, as ProPresenter does; Cancel leaves the playlist and the Bible as they were.
+function quickable(cue) {
+  return cue?.kind === "song" ? slideEditable(cue) : cue?.kind === "scripture" && libraryReady();
+}
+
+function songSpots(song, cue) {
+  return arrangement(song, cue).flatMap((id) => {
+    const section = song.sections.find((s) => s.id === id);
+    return section ? section.text.split("\n\n").filter((chunk) => chunk.trim()).map((words, slide) => ({ id, slide, words })) : [];
+  });
+}
+
+function quickTarget(index) {
+  const cue = app.pick.kind === "cue" ? app.pick.cue : null;
+  if (!quickable(cue)) return null;
+  if (cue.kind === "song") {
+    const spot = songSpots(app.slides.song, cue)[index];
+    return spot ? { title: `${sectionLabel(spot.id)}, slide ${spot.slide + 1}`, words: spot.words, spot } : null;
+  }
+  const shown = app.slides?.list?.[index];
+  return shown?.kind === "text" ? { title: `${cueLabel(cue)}, slide ${index + 1}`, words: shown.text.replace(/\n\s*\n/g, "\n").trim() } : null;
+}
+
+function quickEdit(index) {
+  const target = quickTarget(index);
+  if (!target || locked()) return;
+  app.quick = { cue: app.pick.cue, from: app.pick.from, index, ...target };
+  $("#quickTitle").textContent = `Edit words: ${target.title}`;
+  $("#quickText").value = target.words;
+  $("#quickErr").hidden = true;
+  $("#quickFull").hidden = target.spot === undefined;
+  $("#quick").hidden = false;
+  placeQuick();
+  renderQuick();
+  $("#quickText").focus();
+}
+
+// It opens to the left of its card and never over the Live column.
+function placeQuick() {
+  const pop = $("#quick");
+  const card = $$("#cueSlides .card")[app.quick.index];
+  card?.scrollIntoView({ block: "nearest" });
+  const at = (card ?? $("#cuePane")).getBoundingClientRect();
+  const wall = $("#run > .livecol").getBoundingClientRect().left - 8;
+  const width = Math.max(240, Math.min(360, wall - 16));
+  pop.style.width = `${width}px`;
+  const left = at.left - 8 - width >= 8 ? at.left - 8 - width : Math.min(at.left, wall - width);
+  pop.style.left = `${Math.max(8, left)}px`;
+  pop.style.top = `${Math.max(8, Math.min(window.innerHeight - pop.offsetHeight - 8, at.top))}px`;
+}
+
+function quickLive() {
+  const q = app.quick;
+  const live = liveCue();
+  return !!q && !!live && cueKey(live.cue) === cueKey(q.cue) && live.index === q.index;
+}
+
+function renderQuick() {
+  const q = app.quick;
+  if (!q) return;
+  const live = quickLive();
+  $("#quickLive").hidden = !live;
+  $("#quickLater").hidden = !live;
+  put($("#quickSave"), live ? "Save and update screen" : "Save");
+  $("#quickSave").disabled = $("#quickLater").disabled = !$("#quickText").value.trim() || !!q.busy || app.link !== "up";
+}
+
+function closeQuick(back = false) {
+  const q = app.quick;
+  if (!q) return;
+  app.quick = null;
+  $("#quick").hidden = true;
+  if (back) $$("#cueSlides .card")[q.index]?.focus();
+}
+
+async function saveQuick(update) {
+  const q = app.quick;
+  const words = $("#quickText").value.trim().replace(/\n\s*\n/g, "\n");
+  if (!q || q.busy || !words) return;
+  const live = update && quickLive() ? liveCue() : null;
+  q.busy = true;
+  renderQuick();
+  try {
+    const cue = q.spot ? await quickSong(q, words) : await passageSong(q, words);
+    if (live) send({ area: "live", type: "show_cue", cue, slide: q.index, ...fromPart(live.from) });
+    if (app.quick === q) closeQuick(true);
+  } catch (fault) {
+    q.busy = false;
+    if (app.quick !== q) return;
+    $("#quickErr").textContent = faultText(fault);
+    $("#quickErr").hidden = false;
+    renderQuick();
+  }
+}
+
+async function quickSong(q, words) {
+  const song = app.slides?.song;
+  if (song?.id !== q.cue.song || cueKey(app.pick.cue) !== cueKey(q.cue)) throw { detail: "The song changed since this was opened; open it again." };
+  const sections = song.sections.map((section) => {
+    if (section.id !== q.spot.id) return section;
+    const slides = section.text.split("\n\n").filter((chunk) => chunk.trim());
+    slides[q.spot.slide] = words;
+    const text = slides.join("\n\n");
+    // Chords stay only on words left as they were; changed words would no longer match them.
+    return text === section.text ? section : { ...section, text, chords: undefined };
+  });
+  await invoke("song_replace", { song: { ...song, sections } });
+  await loadSlides(app.pick.cue);
+  return q.cue;
+}
+
+async function passageSong(q, words) {
+  const cue = q.cue;
+  if (cueKey(app.pick.cue) !== cueKey(cue) || !libraryReady()) throw { detail: "The passage changed since this was opened; open it again." };
+  const list = app.slides?.list ?? [];
+  const texts = list.flatMap((shown, i) => (shown.kind === "text" ? [i === q.index ? words : shown.text.replace(/\n\s*\n/g, "\n").trim()] : []));
   const title = cueLabel(cue);
   const sections = [];
-  for (const s of slides) {
-    const words = s.text.replace(/\n\s*\n/g, "\n").trim();
+  for (const text of texts) {
     const last = sections.at(-1);
-    if (last && last.text.length + words.length + 2 <= 2000) last.text += `\n\n${words}`;
-    else sections.push({ id: sections.length ? `passage-${sections.length + 1}` : "passage", text: words });
+    if (last && last.text.length + text.length + 2 <= 2000) last.text += `\n\n${text}`;
+    else sections.push({ id: sections.length ? `passage-${sections.length + 1}` : "passage", text });
   }
   const id = freeId(title, new Set(shelfList("songs").map((song) => song.id)), 64, "passage");
-  let made;
-  try {
-    made = await invoke("song_restore", { song: { id, title, theme: slides[0].theme ?? cue.theme ?? "bible-verse", sections } });
-  } catch (fault) {
-    showError(faultText(fault));
-    return;
-  }
+  const theme = list.find((shown) => shown.kind === "text")?.theme ?? cue.theme ?? "bible-verse";
+  const made = await invoke("song_restore", { song: { id, title, theme, sections } });
   const song = { kind: "song", song: made.id };
   for (const key of ["transition", "macro", "advance_s"]) if (cue[key] != null) song[key] = cue[key];
   await loadLibrary();
-  if (from) await changeItem(() => song, from);
-  await pickCue(song, from);
-  if (slideEditable(song)) openEditor(at);
-  toast(`${title} is now a song of its own to edit; the Bible stays as it was`);
+  if (q.from) await changeItem(() => song, q.from);
+  await pickCue(song, q.from);
+  toast(`${title} is now a song of its own; the Bible stays as it was`);
+  return song;
 }
 
 // What can be done with a picture, video or sound from any of its tiles: the logo and props for a
@@ -2285,6 +2397,7 @@ function markPick() {
 }
 
 function buildPick() {
+  if (app.quick && (app.pick.kind !== "cue" || cueKey(app.quick.cue) !== cueKey(app.pick.cue))) closeQuick();
   const words = app.pick.kind === "words";
   $("#wordsPane").hidden = !words;
   $("#cuePane").hidden = words;
@@ -2375,7 +2488,7 @@ function buildPick() {
       el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), ...(chip ? [chip] : []), ...(labels[i] ? [el("span", { className: "lbl" }, labels[i])] : []), ...(ownMoves[i] ? [el("span", { className: "mv", title: `Its own transition, in place of every ${sectionLabel(groups[i])} slide's` }, moveText(ownMoves[i]))] : []), ...(fires[i] ? [macroMark(fires[i], "as the slide goes up")] : []), el("span", { className: "tx" }, (face.text ?? "").split("\n")[0])));
     if (chip) card.style.setProperty("--gc", chip.style.getPropertyValue("--gc"));
     card.dataset.index = String(i);
-    if (groups && slideEditable(cue)) card.append(editPencil(i));
+    if (app.pick.kind === "cue" && quickable(cue)) card.append(editPencil(i));
     offCard(card, off.includes(i));
     card.addEventListener("click", () => off.includes(i) || showSlide(cue, i, app.pick.from));
     card.addEventListener("contextmenu", (event) => {
@@ -2385,7 +2498,7 @@ function buildPick() {
         { label: off.includes(i) ? "Enable slide" : "Disable slide", run: () => switchSlide(cue, i) },
         { label: `Transition for every ${sectionLabel(groups[i])} slide…`, run: () => cueGroupMenu(at, cue, groups[i]) },
       ] : [];
-      targetMenu(at, slideTargets(cue, groups?.[i]), [...cueItems(cue, i, app.pick.from, list), ...own]);
+      targetMenu(at, slideTargets(cue, groups?.[i]), [...cueItems(cue, i, app.pick.from), ...own]);
     });
     return card;
   }));
@@ -2558,7 +2671,7 @@ function renderSheet() {
     if (header && cue.color) head.style.setProperty("--hc", cue.color);
     head.dataset.at = String(at);
     head.addEventListener("click", () => pickCue(cue, { playlist: playlist.id, at }));
-    sheetMenu(head, cue, 0, { playlist: playlist.id, at }, list);
+    sheetMenu(head, cue, 0, { playlist: playlist.id, at });
     return [head, ...(list ?? []).map((s, i) => {
       const face = slideFace(s);
       const card = el("button", { className: `card${off?.includes(i) ? " is-off" : ""}`, type: "button" },
@@ -2568,7 +2681,7 @@ function renderSheet() {
       card.dataset.index = String(i);
       offCard(card, off?.includes(i));
       card.addEventListener("click", () => off?.includes(i) || showSlide(cue, i, { playlist: playlist.id, at }));
-      sheetMenu(card, cue, i, { playlist: playlist.id, at }, list);
+      sheetMenu(card, cue, i, { playlist: playlist.id, at });
       return card;
     })];
   }));
@@ -2579,10 +2692,10 @@ function renderSheet() {
   if (empty) { $("#cueEmptyHead").textContent = empty[0]; $("#cueEmptyWhy").textContent = empty[1]; }
 }
 
-function sheetMenu(button, cue, at, from, list) {
+function sheetMenu(button, cue, at, from) {
   button.addEventListener("contextmenu", (event) => {
     event.preventDefault();
-    const items = cueItems(cue, at, from, list);
+    const items = cueItems(cue, at, from);
     if (items.length) openMenu(menuAt(event, button), items);
   });
 }
@@ -2888,6 +3001,13 @@ function renderThemes() {
   $("#themesWhy").textContent = app.themesFault ? faultText(app.themesFault) : "They appear once the engine answers.";
 }
 
+function livePicture(shown, frame) {
+  const words = shown && (app.live.type === "text" || app.live.slide?.kind === "text") ? shown.text : "";
+  const picture = slide(words, shown ? themeById(shown.theme) : null, shown ? "" : app.live !== null ? "Nothing on screen\nClick a slide to put it up" : "Not connected\nThe engine isn't answering");
+  if (frame) picture.append(frameCanvas(frame));
+  return picture;
+}
+
 function renderLive() {
   const shown = describeLive(app.live);
   const known = app.live !== null;
@@ -2902,12 +3022,7 @@ function renderLive() {
   // Until the engine's picture of the new slide is decoded, the monitor keeps the one before, as the
   // screens do. A picture's name is never drawn in its place: the screens never show it.
   const held = shown && !frame && $("#program canvas.frame");
-  if (!held && !unchanged("program", liveKey(), frame)) {
-    const words = shown && (app.live.type === "text" || app.live.slide?.kind === "text") ? shown.text : "";
-    const picture = slide(words, shown ? themeById(shown.theme) : null, shown ? "" : known ? "Nothing on screen\nClick a slide to put it up" : "Not connected\nThe engine isn't answering");
-    if (frame) picture.append(frameCanvas(frame));
-    $("#program").replaceChildren(picture);
-  }
+  if (!held && !unchanged("program", liveKey(), frame)) $("#program").replaceChildren(livePicture(shown, frame));
   const theme = shown && themeById(shown.theme);
   fill($("#whatson"), JSON.stringify([frozen, shown?.what, theme?.name, wordsCleared(), known]), () => (frozen
     ? [el("b", {}, "Frozen."), " Turn Freeze off to send changes."]
@@ -4646,7 +4761,7 @@ function editPencil(index) {
   const pen = el("span", { className: "pen", role: "button", title: "Edit words (⌘E)", ariaLabel: "Edit words" }, "✎");
   pen.addEventListener("click", (event) => {
     event.stopPropagation();
-    if (slideEditable(app.pick.cue)) openEditor(index);
+    quickEdit(index);
   });
   return pen;
 }
@@ -4686,6 +4801,8 @@ const slideEditable = (cue) => cue?.kind === "song" && app.slides?.song?.id === 
 
 function openEditor(shown) {
   if (locked()) return;
+  closeQuick();
+  app.drawn.edProgram = null;
   const song = app.slides.song;
   app.edit = {
     song,
@@ -4829,7 +4946,7 @@ function saveEdit() {
   e.unsent = false;
   const sung = editSung();
   e.saving = invoke("song_replace", { song: editedSong() })
-    .then(() => { app.liveSlidesFor = ""; savedLive(e, sung); return "Saved"; }, (fault) => { e.unsent = fault?.kind !== "refused"; return faultText(fault); })
+    .then(() => { app.liveSlidesFor = ""; e.sung = sung; return "Saved"; }, (fault) => { e.unsent = fault?.kind !== "refused"; return faultText(fault); })
     .then((said) => { e.saving = null; if (e.again) saveEdit(); else e.saved = said; if (app.edit === e) $("#edSaved").textContent = e.saved; });
 }
 
@@ -4927,20 +5044,18 @@ function editLiveAt() {
   return e.liveAt;
 }
 
-// The engine keeps showing a slide as it was put live, so a save that only changed words shows
-// the live slide again. A save that moved slides leaves the screen alone.
-function savedLive(e, sung) {
-  const at = app.edit === e ? editLiveAt() : null;
-  const same = JSON.stringify(sung) === JSON.stringify(e.sung);
-  e.sung = sung;
+// The engine keeps showing a slide as it was put live, so saved words reach the screens only when
+// Update screen is pressed, on the live slide where a save moved it.
+async function updateScreen() {
+  const e = app.edit;
+  const at = e ? editLiveAt() : null;
   if (!at) return;
-  if (!same) {
-    e.liveAt = null;
-    renderEditLive();
-    return;
-  }
+  while (e.saving) await e.saving;
   const live = liveCue();
-  send({ area: "live", type: "show_cue", cue: live.cue, slide: live.index, ...fromPart(live.from) });
+  if (app.edit !== e || !live) return;
+  const sung = e.sung[live.cue.arrangement] ?? e.sung[""];
+  const slide = sung.indexOf(at);
+  send({ area: "live", type: "show_cue", cue: live.cue, slide: slide >= 0 ? slide : Math.min(live.index, sung.length - 1), ...fromPart(live.from) });
 }
 
 // The engine draws the stage screen, so its view is a picture and not typed on. The engine draws one
@@ -4969,8 +5084,18 @@ function stageView(here, next) {
 
 function renderEditLive() {
   const e = app.edit;
-  const at = e ? editLiveAt() : null;
-  $("#edLiveNote").hidden = !e || at !== `${e.at[0]},${e.at[1]}`;
+  if (!e) return;
+  const shown = describeLive(app.live);
+  const frame = shown && app.frame?.key === liveKey() ? app.frame.url : null;
+  const held = shown && !frame && $("#edProgram canvas.frame");
+  $("#edProgram").className = `program${shown ? "" : " clear"}`;
+  if (!held && !unchanged("edProgram", frame)) $("#edProgram").replaceChildren(livePicture(shown, frame));
+  const at = editLiveAt();
+  $("#edLiveSay").hidden = at !== `${e.at[0]},${e.at[1]}`;
+  $("#edUpdate").disabled = !at || app.link !== "up" || app.sending;
+  $("#edBack").disabled = $("#backBtn").disabled;
+  $("#edNext").disabled = $("#nextBtn").disabled;
+  $("#edClear").disabled = $("#clearAll").disabled;
 }
 
 // The words overlay shows the words alone in the stream's lower-third style, typed as on the slide.
@@ -6798,6 +6923,8 @@ function renderButtons() {
   $("#nextBtn").disabled = !up || app.sending || (aim < 0 && !cue && !app.resume);
   renderNext(cue, aim);
   renderPick();
+  renderQuick();
+  renderEditLive();
 }
 
 // A slide picked with Jump to is what Next shows, so the Next monitor shows it too.
@@ -10294,7 +10421,7 @@ const KEYS = [
   { group: "Library", keys: ["Mod+-"], label: "Smaller slides", run: () => stepThumbs(-40), when: () => app.mode === "run", anywhere: true },
   { group: "Backup Mac", keys: ["Shift+Mod+t"], label: "Take over from the main Mac", run: takeOver, when: () => app.follow?.state === "following", anywhere: true, live: ["Shift+Mod+t"] },
   // Only when the cursor isn't in the words, so Cmd-C and Backspace there still work on text.
-  { group: "Song editor", keys: ["Mod+e"], label: "Edit the picked song, and back to Run", run: () => $(app.mode === "edit" ? "#edDone" : "#editBtn").click(), when: () => app.mode === "edit" || (app.mode === "run" && !$("#editBtn").hidden), anywhere: true },
+  { group: "Song editor", keys: ["Mod+e"], label: "Edit the slide's words, and close them; in the song editor, back to Run", run: editKey, when: () => app.mode === "edit" || (app.mode === "run" && (!!app.quick || (app.pick.kind === "cue" && quickable(app.pick.cue)))), anywhere: true },
   { group: "Song editor", keys: ["Mod+c"], label: "Copy the picked slides", run: copySlides, when: () => app.mode === "edit" && !String(getSelection()) },
   { group: "Song editor", keys: ["Mod+v"], label: "Paste copied slides after the picked one, in this song or another", run: pasteSlides, when: () => app.mode === "edit" && !!app.slideClip?.length },
   { group: "Song editor", keys: ["Delete", "Backspace"], label: "Delete the picked slides", run: deleteSlides, when: () => app.mode === "edit" },
@@ -10455,6 +10582,7 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && $("#brightness").open) { $("#brightness").open = false; $("#brightness summary").focus(); return; }
   if (event.key === "Escape" && $("#moves").open) { $("#moves").open = false; $("#moves summary").focus(); return; }
   if (event.key === "Escape" && !$("#itemOpts").hidden) { closeItemOpts(); $("#itemOptsBtn").focus(); return; }
+  if (event.key === "Escape" && app.quick) { closeQuick(true); return; }
   const target = event.target;
   const typing = target instanceof HTMLInputElement ? "line"
     : target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || target.isContentEditable ? "text" : null;
@@ -10475,6 +10603,31 @@ $("#toastUndo").addEventListener("click", () => {
   undo();
 });
 $("#editBtn").addEventListener("click", () => openEditor());
+function editKey() {
+  if (app.mode === "edit") return $("#edDone").click();
+  if (app.quick) return closeQuick(true);
+  const live = liveCue();
+  quickEdit(live && cueKey(live.cue) === cueKey(app.pick.cue) ? live.index : Math.max(0, aimedSlide()));
+}
+$("#quickText").addEventListener("input", renderQuick);
+$("#quickText").addEventListener("keydown", (event) => {
+  if (event.key !== "Enter" || !(event.metaKey || event.ctrlKey)) return;
+  event.preventDefault();
+  event.stopPropagation();
+  saveQuick(true);
+});
+$("#quickCancel").addEventListener("click", () => closeQuick(true));
+$("#quickSave").addEventListener("click", () => saveQuick(true));
+$("#quickLater").addEventListener("click", () => saveQuick(false));
+$("#quickFull").addEventListener("click", () => {
+  const q = app.quick;
+  closeQuick();
+  if (q && slideEditable(q.cue)) openEditor(q.index);
+});
+$("#edUpdate").addEventListener("click", updateScreen);
+$("#edBack").addEventListener("click", () => $("#backBtn").click());
+$("#edNext").addEventListener("click", () => $("#nextBtn").click());
+$("#edClear").addEventListener("click", () => $("#clearAll").click());
 $("#edImport").addEventListener("click", () => $("#edFile").click());
 $("#edFile").addEventListener("change", () => {
   const [file] = $("#edFile").files;
