@@ -11,7 +11,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-looks-freeze
 usage="usage: scripts/verify/app-looks-freeze.sh [--bin <dir>]: starts the engine with words up and the operator app headless at 1280x800, changes the look and freezes from the Screens drawer, and proves the header chips, the frozen banner, the look toast and Z, U and the × buttons"
-snap='const shown=(q)=>!$(q).hidden;const c=$(".livecol").getBoundingClientRect();const out=$$("#clears button").filter(b=>{const r=b.getBoundingClientRect();return !(r.height>0&&r.top>=c.top-1&&r.bottom<=c.bottom+1)}).map(b=>b.id);return {tag,out,link:$("#link").dataset.state||"",ready:!$("#freezeTog").disabled,look:shown("#lookChip")?$("#lookChip").textContent:"",frozen:shown("#frozenChip"),banner:shown("#frozenBanner")?$("#frozenBanner").textContent:"",toast:$("#toast").classList.contains("on")?$("#toastText").textContent:""}'
+snap='const shown=(q)=>!$(q).hidden;const c=$(".livecol").getBoundingClientRect();const out=$$("#clears button").filter(b=>{const r=b.getBoundingClientRect();return !(r.height>0&&r.top>=c.top-1&&r.bottom<=c.bottom+1)}).map(b=>b.id);return {tag,out,link:$("#link").dataset.state||"",ready:!$("#freezeTog").disabled,look:shown("#lookChip")?$("#lookChip").textContent:"",frozen:shown("#frozenChip"),banner:shown("#frozenBanner")?$("#frozenBanner").textContent:"",toast:$("#toast").classList.contains("on")?$("#toastText").textContent:"",lasted:Number(document.body.dataset.lasted||0)}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 press() { printf '%s.dispatchEvent(new KeyboardEvent("keydown",Object.assign({bubbles:true,cancelable:true},%s)));' "$1" "$2"; }
@@ -40,9 +40,14 @@ ask room 'd.$("#lookRow [data-look=room]").click();await d.until(s=>s.toast!==""
 ask room-z "$(press document '{key:"z"}')await d.until(s=>s.look===\"\")"
 [ "$(screens)" = "stream live" ] && ok "Z puts Everything back on the stream and the chip goes" || fail "after Z: engine $(screens), app $(cat "$evidence/room-z.json")"
 
-ask words 'await d.until(s=>s.toast==="");d.$("#lookRow [data-look=words]").click();await d.until(s=>s.toast!=="");await d.hold(5000)'
+# The page stamps the toast's own on and off, so a slow snapshot can't make it look short or long.
+ask words 'await d.until(s=>s.toast==="");const t=d.$("#toast");let on=0;new MutationObserver(()=>{const now=performance.now();if(t.classList.contains("on")){on||=now}else if(on&&!document.body.dataset.lasted)document.body.dataset.lasted=String(Math.round(now-on))}).observe(t,{attributes:true,attributeFilter:["class"]});d.$("#lookRow [data-look=words]").click();await d.until(s=>s.toast!=="")'
 [ "$(ui words toast)" = "The room and stream now show words only. Z puts back Everything." ] \
-  && ok "a look's toast is still up 5 s on" || fail "the Words only toast 5 s on: $(cat "$evidence/words.json")"
+  && ok "Words only says so in a toast" || fail "after Words only: $(cat "$evidence/words.json")"
+ask words-lasted 'await d.until(s=>s.lasted>0)'
+lasted=$(ui words-lasted lasted)
+[ "$lasted" -ge 5800 ] && [ "$lasted" -le 6600 ] && [[ "$(ui words-lasted look)" == "Look: Words only"* ]] \
+  && ok "a look's toast stays 6 s (${lasted} ms)" || fail "the Words only toast stayed ${lasted} ms, not 6 s: $(cat "$evidence/words-lasted.json")"
 ask words-gone "await d.until(s=>s.toast===\"\");$(press document '{key:"z"}')await d.hold(800)"
 [[ "$(ui words-gone look)" == "Look: Words only"* ]] && [ "$(screens)" = "some live" ] && ok "once the toast has gone Z leaves the look as it is" || fail "Z after the toast: $(cat "$evidence/words-gone.json")"
 ask words-x 'd.$("#lookChipX").click();await d.until(s=>s.look==="")'
