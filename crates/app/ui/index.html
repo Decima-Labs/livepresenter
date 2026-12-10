@@ -175,19 +175,15 @@
         <span class="onair off" id="onair">UNKNOWN</span>
         <span class="recpill" id="recPill" role="status" hidden><span class="recdot" aria-hidden="true"></span><span id="recPillTime"></span></span>
         <span class="recpill" id="strPill" role="status" hidden><span class="recdot" aria-hidden="true"></span><span id="strPillTime"></span></span>
-        <details class="brightness" id="brightness">
-          <summary class="btn sm" title="Each screen's brightness, as Setup › Screens sets it"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></svg>Brightness</summary>
-          <div class="brightpop"><div class="brightrows" id="brightRows" role="group" aria-label="Each screen's brightness"></div>
-          <p class="small" id="brightNote" role="status"></p></div>
-        </details>
-        <details class="brightness" id="moves">
-          <summary class="btn sm" title="How each screen goes from slide to slide, and how Clear fades them"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="11" height="12" rx="1.5"/><path d="M17 6h2.5A1.5 1.5 0 0 1 21 7.5v9a1.5 1.5 0 0 1-1.5 1.5H17"/></svg><span id="movesSum">Transition</span></summary>
-          <div class="brightpop"><div class="brightrows" id="moveRows" role="group" aria-label="Each screen's transition"></div>
-          <p class="small" id="moveNote" role="status"></p></div>
-        </details>
       </div>
       <div class="banner follow" id="followBanner" role="status" hidden><span class="dot" id="followDot"></span><span class="grow"><span id="followText"></span><span class="small" id="followMore"></span></span><button class="btn sm" type="button" id="followAct"></button></div>
-      <div class="program clear" id="program"></div>
+      <div class="liverow">
+        <div class="program clear" id="program"></div>
+        <div class="minis">
+          <button class="mini" type="button" data-goto-screens title="What the stream screen shows: the words overlay. Opens Setup › Screens"><div id="miniWords"></div><span class="lbl"><span class="dot"></span>Stream</span></button>
+          <button class="mini" type="button" data-goto-screens title="What the stage screen shows. Opens Setup › Screens"><div id="miniStage"></div><span class="lbl"><span class="dot"></span>Stage</span></button>
+        </div>
+      </div>
       <div class="whatson" id="whatson"></div>
       <div class="nextrow">
         <figure class="nextmon" id="nextMon"><figcaption id="nextLab">NEXT</figcaption><div id="nextPic"></div></figure>
@@ -198,6 +194,7 @@
       </div>
       <div class="nowplaying" id="nowPlaying" aria-label="Playing now"></div>
       <div class="heard" id="heard" role="status" aria-label="What the lead vocal is singing" hidden><span class="k">Heard</span><span class="n" id="heardWords"></span><span class="sure" id="heardSure" title="How sure the speech model is of these words"></span><button class="check" type="button" id="singerSwitch" aria-pressed="false" title="When on, a clearer match in this playlist's songs goes live from the words heard, or another group of the live song when the singer skips" hidden>Switch</button></div>
+      <div class="onairstrip" id="onAirStrip" role="status" aria-label="On air besides the slide"></div>
       <section class="clears" id="clears" aria-label="Clear" data-whole>
         <button class="clearall" type="button" id="clearAll" disabled title="Every screen to its blank look (F1, or Esc twice); Z puts it back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m9.5 9.5 5 5M14.5 9.5l-5 5"/></svg><span>Clear all</span><kbd>F1</kbd></button>
         <button class="layer" type="button" id="clearWords" aria-pressed="false" disabled title="Take the slide's words off, keep the background"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h10M7 14h7"/></svg><span id="clearWordsText">Slide</span><kbd>F2</kbd></button>
@@ -207,39 +204,50 @@
         <button class="layer" type="button" id="clearAudioBtn" disabled title="Fade the music out over two seconds"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg><span>Audio</span><kbd>F5</kbd></button>
         <button class="layer" type="button" id="logoBtn" disabled><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5 19 7v5.5c0 4-3 7-7 8.5-4-1.5-7-4.5-7-8.5V7z"/></svg><span>Logo</span><kbd>F12</kbd></button><input type="file" id="logoFile" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" hidden>
       </section>
-      <section class="cgroups" aria-labelledby="clearGroupsHead">
-        <div class="row lookhead"><h3 class="lab" id="clearGroupsHead">Clear groups</h3><span class="spacer"></span><button class="btn sm" type="button" id="clearGroupsBtn" title="Make buttons that each clear the layers you choose">Edit…</button></div>
-        <div class="cgrow" id="clearGroupRow" role="group" aria-labelledby="clearGroupsHead"></div>
-        <p class="small" id="clearGroupHint" hidden>One press for the layers you clear together, such as everything but the logo.</p>
-      </section>
-      <div class="toggles">
-        <button class="tog" type="button" id="freezeTog" aria-pressed="false" disabled title="Screens hold while you click around safely"><span class="lamp" aria-hidden="true"></span><span class="tt">Freeze</span></button>
-        <button class="tog" type="button" id="allTog" aria-pressed="false" disabled title="The stage screen shows the slide too"><span class="lamp" aria-hidden="true"></span><span class="tt">All screens</span></button>
-      </div>
-      <section class="livetimers" id="liveTimers" aria-labelledby="liveTimersHead" hidden>
-        <h3 class="lab" id="liveTimersHead">Timers</h3>
-        <div class="timrows" id="liveTimerRows"></div>
-      </section>
-      <section aria-labelledby="looksHead">
-        <div class="row lookhead"><h3 class="lab" id="looksHead">Looks</h3><span class="spacer"></span><button class="btn sm" type="button" id="looksBtn" title="Make, rename, order and delete your own looks">Edit…</button></div>
-        <div class="lookrow" id="lookRow" role="group" data-one aria-labelledby="looksHead"></div>
-      </section>
-      <section class="propshelf" aria-labelledby="propsHead">
-        <h3 class="lab" id="propsHead">Props</h3>
-        <div class="props" id="propShelf" role="group" aria-labelledby="propsHead"></div>
-        <p class="small" id="propWhat" role="status"></p>
-      </section>
-      <section class="stagepick" aria-labelledby="stageLayHead">
-        <h3 class="lab" id="stageLayHead">Stage layout</h3>
-        <div class="row"><select class="input grow" id="stageLayoutPick" aria-labelledby="stageLayHead" disabled><option value="">Built-in</option></select><button class="btn sm" type="button" id="stageLayoutsBtn" title="Arrange the stage screen's parts and save them as named layouts">Edit…</button></div>
-      </section>
-      <div class="banner" id="msgBanner" role="status" hidden><span class="dot live"></span><span class="grow" id="msgText"></span><button class="btn sm" type="button" id="msgClear">Clear message <kbd>F6</kbd></button></div>
-      <div class="banner" id="lowerBanner" role="status" hidden><span class="dot live"></span><span class="grow" id="lowerText"></span><button class="btn sm" type="button" id="lowerClear">Clear lower third <kbd>F8</kbd></button></div>
-      <div class="minis">
-        <button class="mini" type="button" data-goto-screens title="What the stream screen shows: the words overlay. Opens Setup › Screens"><div id="miniWords"></div><span class="lbl"><span class="dot"></span>Stream overlay</span></button>
-        <button class="mini" type="button" data-goto-screens title="What the stage screen shows. Opens Setup › Screens"><div id="miniStage"></div><span class="lbl"><span class="dot"></span>Stage</span></button>
-      </div>
-      <div class="meter" id="meter" title="How loud the sound the engine plays is now: walk-in music and video sound together"><span class="small">Sound</span><div class="rail" role="meter" id="meterBar" aria-label="Sound level" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-60"><div class="fill" id="meterFill"></div></div><span class="small db" id="meterDb">Silent</span></div>
+      <details class="screensdrawer" id="screensDrawer">
+        <summary class="lab">Screens</summary>
+        <div class="drawer">
+          <div class="drawhead">
+            <details class="brightness" id="brightness">
+              <summary class="btn sm" title="Each screen's brightness, as Setup › Screens sets it"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5.3 5.3l1.8 1.8M16.9 16.9l1.8 1.8M5.3 18.7l1.8-1.8M16.9 7.1l1.8-1.8"/></svg>Brightness</summary>
+              <div class="brightpop"><div class="brightrows" id="brightRows" role="group" aria-label="Each screen's brightness"></div>
+              <p class="small" id="brightNote" role="status"></p></div>
+            </details>
+            <details class="brightness" id="moves">
+              <summary class="btn sm" title="How each screen goes from slide to slide, and how Clear fades them"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="6" width="11" height="12" rx="1.5"/><path d="M17 6h2.5A1.5 1.5 0 0 1 21 7.5v9a1.5 1.5 0 0 1-1.5 1.5H17"/></svg><span id="movesSum">Transition</span></summary>
+              <div class="brightpop"><div class="brightrows" id="moveRows" role="group" aria-label="Each screen's transition"></div>
+              <p class="small" id="moveNote" role="status"></p></div>
+            </details>
+          </div>
+          <div class="toggles">
+            <button class="tog" type="button" id="freezeTog" aria-pressed="false" disabled title="Screens hold while you click around safely"><span class="lamp" aria-hidden="true"></span><span class="tt">Freeze</span></button>
+            <button class="tog" type="button" id="allTog" aria-pressed="false" disabled title="The stage screen shows the slide too"><span class="lamp" aria-hidden="true"></span><span class="tt">All screens</span></button>
+          </div>
+          <section aria-labelledby="looksHead">
+            <div class="row lookhead"><h3 class="lab" id="looksHead">Looks</h3><span class="spacer"></span><button class="btn sm" type="button" id="looksBtn" title="Make, rename, order and delete your own looks">Edit…</button></div>
+            <div class="lookrow" id="lookRow" role="group" data-one aria-labelledby="looksHead"></div>
+          </section>
+          <section class="cgroups" aria-labelledby="clearGroupsHead">
+            <div class="row lookhead"><h3 class="lab" id="clearGroupsHead">Clear groups</h3><span class="spacer"></span><button class="btn sm" type="button" id="clearGroupsBtn" title="Make buttons that each clear the layers you choose">Edit…</button></div>
+            <div class="cgrow" id="clearGroupRow" role="group" aria-labelledby="clearGroupsHead"></div>
+            <p class="small" id="clearGroupHint" hidden>One press for the layers you clear together, such as everything but the logo.</p>
+          </section>
+          <section class="stagepick" aria-labelledby="stageLayHead">
+            <h3 class="lab" id="stageLayHead">Stage layout</h3>
+            <div class="row"><select class="input grow" id="stageLayoutPick" aria-labelledby="stageLayHead" disabled><option value="">Built-in</option></select><button class="btn sm" type="button" id="stageLayoutsBtn" title="Arrange the stage screen's parts and save them as named layouts">Edit…</button></div>
+          </section>
+          <section class="livetimers" id="liveTimers" aria-labelledby="liveTimersHead" hidden>
+            <h3 class="lab" id="liveTimersHead">Timers</h3>
+            <div class="timrows" id="liveTimerRows"></div>
+          </section>
+          <section class="propshelf" aria-labelledby="propsHead">
+            <h3 class="lab" id="propsHead">Props</h3>
+            <div class="props" id="propShelf" role="group" aria-labelledby="propsHead"></div>
+            <p class="small" id="propWhat" role="status"></p>
+          </section>
+          <div class="meter" id="meter" title="How loud the sound the engine plays is now: walk-in music and video sound together"><span class="small">Sound</span><div class="rail" role="meter" id="meterBar" aria-label="Sound level" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-60"><div class="fill" id="meterFill"></div></div><span class="small db" id="meterDb">Silent</span></div>
+        </div>
+      </details>
     </aside>
   </main>
 
