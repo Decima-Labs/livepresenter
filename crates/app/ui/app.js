@@ -79,8 +79,8 @@ const app = {
   draggingCue: null,
   // The playlist docked beside the library while another shelf is up: the one last opened, until it's closed.
   dock: null,
-  // The docked playlist the operator widened while it runs, which otherwise narrows to its item numbers.
-  dockWide: null,
+  // Whether the operator narrowed the docked playlist to its item numbers, which nothing else changes.
+  dockRail: localStorage.getItem("dockRail") === "1",
   track: null,
   // The playlist being dragged to a folder, or null.
   dragging: null,
@@ -578,13 +578,11 @@ function dragsToDock(button, cue) {
 }
 
 const DOCK_FITS = matchMedia("(min-width: 1181px)");
-const DOCK_FITS_LIVE = matchMedia("(min-width: 1290px)");
 
-// The docked playlist while it shows: off the Playlists shelf, in a window wide enough to give it a column, and wider
-// still while anything is live, since even its rail would cost the slides a column of cards below that.
+// The docked playlist while it shows: off the Playlists shelf, in a window wide enough to give it a column. Going live
+// leaves it as it is, so the slides an operator is clicking through never move under the pointer.
 function dockPlaylist() {
-  const fits = (describeLive(app.live) == null ? DOCK_FITS : DOCK_FITS_LIVE).matches;
-  return app.shelf !== "playlists" && app.dock && fits ? named("playlists", app.dock) : null;
+  return app.shelf !== "playlists" && app.dock && DOCK_FITS.matches ? named("playlists", app.dock) : null;
 }
 
 // The docked playlist the window is too narrow to show.
@@ -598,16 +596,14 @@ function dockOn(id) {
   else localStorage.removeItem("dock");
 }
 
-// The playlist being built stays in sight beside the songs, passages and media it's built from. While anything is
-// live, it narrows to its item numbers and the live item's dot, giving the slides the room, until the operator widens it.
+// The playlist being built stays in sight beside the songs, passages and media it's built from. The operator can
+// narrow it to its item numbers and the live item's dot, giving the slides the room, and widen it again.
 function renderDock() {
   const playlist = dockPlaylist();
   $("#plDock").hidden = !playlist;
   if (!playlist) return markShelf();
-  const live = describeLive(app.live) != null;
-  const rail = live && app.dockWide !== playlist.id;
+  const rail = app.dockRail;
   $("#plDock").classList.toggle("rail", rail);
-  $("#plDockRail").hidden = !live;
   $("#plDockRail").ariaLabel = $("#plDockRail").title = rail ? "Widen the playlist" : "Narrow the playlist to its item numbers";
   const drawn = JSON.stringify([playlist, app.link === "up"]);
   if (app.drawn.dock !== drawn) {
@@ -7481,9 +7477,7 @@ function took(state) {
   if (app.live?.type === "cue" && state?.live?.type === "nothing") app.resume = app.live;
   else if (state?.live?.type !== "nothing") app.resume = null;
   if ((state?.live && state.live.type !== "nothing" && wentUp(state.live) !== wentUp(app.live)) || (state && wentUpBeside(state))) dropPlUndo();
-  const wasLive = describeLive(app.live) != null;
   app.live = state?.live ?? null;
-  if ((describeLive(app.live) != null) !== wasLive) renderDock();
   app.message = state?.message ?? null;
   app.prop = state?.prop ?? null;
   app.upProps = state?.props ?? [];
@@ -10455,7 +10449,8 @@ $("#plDockRows").addEventListener("dragover", (event) => {
 });
 $("#plDockRows").addEventListener("drop", (event) => app.draggingItem && itemDropped(event));
 $("#plDockRail").addEventListener("click", () => {
-  app.dockWide = $("#plDock").classList.contains("rail") ? app.dock : null;
+  app.dockRail = !app.dockRail;
+  localStorage.setItem("dockRail", app.dockRail ? "1" : "0");
   renderDock();
 });
 $("#cueTitle").addEventListener("dragstart", (event) => {
@@ -10471,7 +10466,7 @@ $("#plDockClose").addEventListener("click", () => {
 });
 $("#plDockUp").addEventListener("click", () => stepItem(-1));
 $("#plDockDown").addEventListener("click", () => stepItem(1));
-for (const fits of [DOCK_FITS, DOCK_FITS_LIVE]) fits.addEventListener("change", renderDock);
+DOCK_FITS.addEventListener("change", renderDock);
 $("#plUp").addEventListener("click", () => stepItem(-1));
 $("#plDown").addEventListener("click", () => stepItem(1));
 $("#plHeadAdd").addEventListener("click", addHeader);
