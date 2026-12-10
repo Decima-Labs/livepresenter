@@ -10,6 +10,7 @@ use livepresenter_api::SlideText;
 use livepresenter_api::displays::{
     Canvas, Display, DisplayChoice, DisplayScreen, Displays, Placement,
 };
+use livepresenter_api::layouts::{Content, Items};
 use livepresenter_api::library::{MediaId, PlaylistPlace, Scaling, Slide, StageLayoutId, TimerId};
 use livepresenter_api::lower_thirds::ShowLowerThird;
 use livepresenter_api::messages::ShownMessage;
@@ -34,7 +35,7 @@ use winit::window::{Fullscreen, Window, WindowId};
 use crate::decklink::{Feed, Frame, Role};
 use crate::displays::{Kept, Plan};
 use crate::ndi::Ndi;
-use crate::render::{Capture, Draw, OnWindow, Picture, Renderer, Scene, pattern_bgra};
+use crate::render::{Capture, Draw, OnWindow, Picture, Placed, Renderer, Scene, pattern_bgra};
 use crate::timers::{Clocks, Outcome};
 use crate::video::{Looping, Sent};
 use livepresenter_api::record::RecordFeed;
@@ -75,6 +76,12 @@ pub enum UserEvent {
     /// A picture or video's settings changed, which the screens take at once if it is live, with
     /// the live page read again so a turn or flip shows too.
     Rescale(MediaId, Scaling, Option<Picture>),
+    /// Where else the screens show a media item: behind the live words, in a box of the live
+    /// layout, or as a prop.
+    Showing(MediaId, oneshot::Sender<Showing>),
+    /// A turned item's pictures read again for each place `Showing` found it, which the screens
+    /// take at once.
+    Turned(Box<Turned>),
     /// Freezes or unfreezes the screens, changes what they show, or sets the stage's note.
     Screens(ScreenOp, Ticket, oneshot::Sender<State>),
     /// Captures a screen as its look has it now.
@@ -107,6 +114,30 @@ pub enum UserEvent {
     Recount(Box<(Live, Live)>),
     Shutdown,
     Fail(anyhow::Error),
+}
+
+/// Where the screens show a media item other than as the live page or video itself, with what was
+/// live when they were asked.
+#[derive(Debug)]
+pub struct Showing {
+    pub live: Live,
+    /// It's the still behind the live slide's words.
+    pub background: bool,
+    /// The live layout's boxes, when one of them shows it.
+    pub layout: Option<Items>,
+    /// It's up as a prop.
+    pub prop: bool,
+}
+
+/// A turned item's pictures read again, each taken only while it still shows there.
+#[derive(Debug)]
+pub struct Turned {
+    pub media: MediaId,
+    /// What was live when the places were found.
+    pub live: Live,
+    pub background: Option<Picture>,
+    pub placed: Option<Placed>,
+    pub prop: Option<Picture>,
 }
 
 #[derive(Debug)]
@@ -325,6 +356,9 @@ pub struct App {
 struct Held {
     shown: Option<Scene>,
     frame: Option<Picture>,
+    /// Pictures of items turned while frozen, behind the words or in the layout that froze, which
+    /// the screens take when unfrozen.
+    turned: Vec<Turned>,
 }
 
 #[derive(Debug)]
@@ -735,6 +769,91 @@ impl App {
         }
     }
 
+    /// The scene the screens show now, or the one they take once unfrozen.
+    fn scene(&self) -> Option<&Scene> {
+        match &self.held {
+            Some(held) => held.shown.as_ref().or(self.shown.as_ref()),
+            None => self.shown.as_ref(),
+        }
+    }
+
+    fn showing(&self, media: &MediaId) -> Showing {
+        let background = matches!(
+            &self.state.live,
+            Live::Cue {
+                slide: Slide::Text {
+                    background: Some(behind),
+                    ..
+                },
+                ..
+            } if behind == media
+        );
+        let layout = self
+            .scene()
+            .and_then(|scene| scene.placed.as_ref())
+            .map(|placed| &placed.items)
+            .filter(|items| {
+                items.items().iter().any(
+                    |item| matches!(&item.content, Content::Media { media: boxed, .. } if boxed == media),
+                )
+            })
+            .cloned();
+        Showing {
+            live: self.state.live.clone(),
+            background,
+            layout,
+            prop: self.state.props.iter().any(|up| up.media == *media),
+        }
+    }
+
+    /// Shows a turned item's pictures again where it still shows. Frozen screens keep what they
+    /// show and take the new pictures when unfrozen; props sit above them and change at once.
+    fn turned(&mut self, turned: Turned) {
+        let Turned {
+            media,
+            live,
+            background,
+            placed,
+            prop,
+        } = turned;
+        if let Some(picture) = &prop
+            && let Some(up) = self.state.props.iter().find(|up| up.media == media)
+            && let Some(screen) = &mut self.screen
+        {
+            screen.renderer.show_prop(up, picture);
+        }
+        if self.state.live == live {
+            if let Some(held) = &mut self.held {
+                match &mut held.shown {
+                    Some(scene) => {
+                        if background.is_some() {
+                            scene.picture = background;
+                        }
+                        if placed.is_some() {
+                            scene.placed = placed;
+                        }
+                    }
+                    None => held.turned.push(Turned {
+                        media,
+                        live,
+                        background,
+                        placed,
+                        prop: None,
+                    }),
+                }
+            } else if let Some(screen) = &mut self.screen {
+                take_turned(
+                    &mut screen.renderer,
+                    &self.state.live,
+                    &mut self.shown,
+                    background.as_ref(),
+                    placed,
+                );
+            }
+        }
+        self.redraw();
+    }
+
     fn preview(&mut self, live: &Live, scene: &Scene) -> Result<Capture, String> {
         if self.preview.is_none() {
             let renderer = pollster::block_on(Renderer::new(None)).map_err(|e| format!("{e:#}"))?;
@@ -828,6 +947,18 @@ impl App {
                             picture: None,
                             ..scene
                         });
+                    } else {
+                        for turned in held.turned {
+                            if turned.live == self.state.live {
+                                take_turned(
+                                    &mut screen.renderer,
+                                    &self.state.live,
+                                    &mut self.shown,
+                                    turned.background.as_ref(),
+                                    turned.placed,
+                                );
+                            }
+                        }
                     }
                     if let Some(frame) = held.frame {
                         screen.renderer.show_picture(&frame);
@@ -1554,6 +1685,10 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::Rescale(media, scaling, page) => self.rescale(&media, scaling, page),
+            UserEvent::Showing(media, reply) => {
+                let _ = reply.send(self.showing(&media));
+            }
+            UserEvent::Turned(turned) => self.turned(*turned),
             UserEvent::VideoLooped(session) => {
                 if self.on_screen(session)
                     && self.held.is_none()
@@ -1694,4 +1829,23 @@ fn moved_by(screens: &Screens, live: &Live) -> Screens {
         };
     }
     moved
+}
+
+/// Puts a turned item's picture behind the live words, and its layout's boxes, on the screens.
+fn take_turned(
+    renderer: &mut Renderer,
+    live: &Live,
+    shown: &mut Option<Scene>,
+    background: Option<&Picture>,
+    placed: Option<Placed>,
+) {
+    if let Some(picture) = background {
+        renderer.show_picture(picture);
+    }
+    if let Some(placed) = placed
+        && let Some(shown) = shown
+    {
+        shown.placed = Some(placed);
+        renderer.lay_out_words(live, shown);
+    }
 }

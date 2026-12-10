@@ -6,7 +6,8 @@
 # right". A turn of what's on screen says so in a toast, and ⌘Z turns it back, saying so. The buttons are disabled while a turn is
 # on its way, and a second turn from the menu meanwhile waits for it rather than being dropped. As it came puts it back.
 # A video turned before it plays plays turned, and one turned while it plays turns at once, playing on from where it
-# was; the CLI's media settings sets both. Replace… is refused while the item is on screen as a slide, the logo or a
+# was; the CLI's media settings sets both. A picture turned while it shows behind a song's words, in a box of the live
+# layout or as a prop turns there at once, and frozen screens take the turn once let go. Replace… is refused while the item is on screen as a slide, the logo or a
 # prop; offers only files of the item's kind and refuses another kind, as the engine's swap does; leaves the item as
 # it was when the new file won't import; and otherwise brings the new file in under the item's id and name, keeping
 # its turn, its playlist place and the logo, with the old file kept for the toast's Undo and gone after it.
@@ -121,6 +122,45 @@ playing; before="$(field "$evidence/status.json" video position_ms)"
   && ok "a video turned while it plays turns at once and plays on from where it was ($before ms, then $(field "$evidence/status.json" video position_ms) ms), and media settings --rotation and --flip set them from the command line" \
   || fail "turning the playing video: engine $(media clip rotation flip), frame $(marks playing 100,980 100,100), position $before then $(field "$evidence/status.json" video position_ms)"
 
+# A second picture like board, behind a song's words, in a layout's box and up as a prop, each turned while it shows.
+setup cp "$files/board.png" "$files/mark.png"
+setup_to /dev/null "$cli" media import "$files/mark.png" --id mark --name mark
+setup_to "$files/song.json" printf '%s' '{"id":"turn-song","title":"Turn Song","sections":[{"id":"verse-1","text":"Hold"}],"arrangement":["verse-1"],"background":"mark"}'
+setup_to /dev/null "$cli" song add "$files/song.json"
+setup_to "$files/layout.json" printf '%s' '{"id":"boxed","name":"Boxed","items":[{"frame":{"x":0,"y":0,"width":1920,"height":1080},"content":{"kind":"media","media":"mark","fit":"fit"}}]}'
+setup_to /dev/null "$cli" layout add < "$files/layout.json"
+# upright <name>: the frame shows mark as it came; standing <name>: turned right, its corner top right.
+upright() { white "$1" 100,100 1820,100; }
+standing() { white "$1" 1190,100 800,900; }
+turn() { "$cli" media settings mark --rotation "$1" > /dev/null 2>> "$log" && [ "$(media mark rotation)" = "$1" ]; }
+
+"$cli" live cue '{"kind":"song","song":"turn-song"}' > /dev/null 2>> "$log" || fail "cueing the song"
+wait_for "the song's background as it came" 'upright behind' 'marks behind 100,100 1820,100' \
+  && turn right && wait_for --within 5 "the song's background to turn" 'standing behind-turned' 'marks behind-turned 1190,100 800,900' \
+  && ok "a picture behind a live song's words turns on the screens at once" \
+  || fail "turning a song's background: engine $(media mark rotation), frame $(marks behind-turned 1190,100 800,900)"
+
+"$cli" live freeze > /dev/null 2>> "$log" || fail "freezing the screens"
+turn none && sleep 1 && standing frozen \
+  && "$cli" live unfreeze > /dev/null 2>> "$log" && wait_for --within 5 "the song's background to turn back once unfrozen" 'upright thawed' 'marks thawed 100,100 1820,100' \
+  && ok "frozen screens keep the background as it was turned, and take the turn back once let go" \
+  || fail "turning a background while frozen: engine $(media mark rotation), frozen $(marks frozen 1190,100 800,900), unfrozen $(marks thawed 100,100 1820,100)"
+"$cli" live unfreeze > /dev/null 2>> "$log"
+
+"$cli" live show "Hold" --layout boxed > /dev/null 2>> "$log" || fail "showing the layout"
+wait_for "the layout's box as it came" 'upright boxed' 'marks boxed 100,100 1820,100' \
+  && turn right && wait_for --within 5 "the layout's box to turn" 'standing boxed-turned' 'marks boxed-turned 1190,100 800,900' \
+  && ok "a picture in a box of the live layout turns on the screens at once" \
+  || fail "turning a layout's picture: engine $(media mark rotation), frame $(marks boxed-turned 1190,100 800,900)"
+
+"$cli" live clear > /dev/null 2>> "$log"
+"$cli" prop show mark > /dev/null 2>> "$log" || fail "putting mark up as a prop"
+wait_for "the prop turned right" 'standing prop' 'marks prop 1190,100 800,900' \
+  && turn none && wait_for --within 5 "the prop to turn back" 'upright prop-back' 'marks prop-back 100,100 1820,100' \
+  && ok "a picture up as a prop turns on the screens at once" \
+  || fail "turning a prop: engine $(media mark rotation), frame $(marks prop-back 100,100 1820,100)"
+"$cli" prop clear > /dev/null 2>> "$log"
+
 ask setlogo 'setLogo("board");'
 "$cli" live cue '{"kind":"media","media":"board"}' > /dev/null 2>> "$log"
 ask held "await d.until(()=>onScreen(\"media\").includes(\"board\"));$(replace "$sky")"'await d.until(s=>s.toast!=="")'
@@ -131,14 +171,14 @@ ask held "await d.until(()=>onScreen(\"media\").includes(\"board\"));$(replace "
 "$cli" prop show board --corner top-right > /dev/null 2>> "$log" || fail "showing the logo as a corner prop"
 ask bug "await d.until(()=>app.live?.type!==\"cue\"&&onScreen(\"media\").includes(\"board\"));$(replace "$sky")"'await d.until(s=>s.toast!=="");const replacing=d.snap("").toast;hideToast();'"$(right 'tile("board")')$(choose 'Delete')"'await d.until(s=>s.toast!=="");d.report({tag:"bug-replace",toast:replacing});'
 [ "$(grep -m1 '"tag":"bug-replace"' "$report" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["toast"])')" = "board is on screen now, so it can't be replaced." ] \
-  && [ "$(ui bug toast)" = "board is on screen now, so it can't be deleted." ] && [ "$(ids)" = "board clip" ] \
+  && [ "$(ui bug toast)" = "board is on screen now, so it can't be deleted." ] && [ "$(ids)" = "board clip mark" ] \
   && ok "Replace… and Delete are both refused while the picture is up as the logo in a corner prop" \
   || fail "Replace… and Delete of a prop on screen: engine $(ids), app $(cat "$evidence/bug.json") $(grep -m1 '"tag":"bug-replace"' "$report")"
 "$cli" prop clear > /dev/null 2>> "$log"
 
 ask broken "await d.until(()=>!onScreen(\"media\").includes(\"board\"));$(replace "$broken")"'await d.until(s=>s.err!=="")'
 "$cli" live cue '{"kind":"media","media":"board"}' > /dev/null 2>> "$log"
-[[ "$(ui broken err)" == *". board is as it was." ]] && [ "$(ids)" = "board clip" ] && [ "$(media board name)" = board ] \
+[[ "$(ui broken err)" == *". board is as it was." ]] && [ "$(ids)" = "board clip mark" ] && [ "$(media board name)" = board ] \
   && wait_for "the original picture live after the failed import" 'white kept 100,100 1820,100' 'marks kept 100,100 1820,100' \
   && ok "a new file that won't import leaves the picture as it was, saying so, with its own file still showing and nothing left over" \
   || fail "a broken file: engine $(ids) $(media board name), frame $(marks kept 100,100 1820,100), app $(cat "$evidence/broken.json")"
@@ -167,13 +207,13 @@ ask putback 'await d.until(()=>!onScreen("media").includes("board"));d.$("#toast
 "$cli" live cue '{"kind":"media","media":"board"}' > /dev/null 2>> "$log"
 [ "$(ui onair toast)" = "board is on screen now, so it can't be put back. Take it off screen, then Undo." ] \
   && wait_for "the old file back" 'shot back && near "$(at back 960 540)" ff0000' 'at back 960 540' \
-  && [ "$(ids)" = "board clip" ] && [ "$(media board name rotation flip)" = "board half True" ] && white back 100,980 100,100 \
+  && [ "$(ids)" = "board clip mark" ] && [ "$(media board name rotation flip)" = "board half True" ] && white back 100,980 100,100 \
   && ok "the replace toast's Undo is refused while the picture is on screen, saying so and offering Undo again; off screen it puts the old file back under the picture, keeping its turn, and the new file goes" \
   || fail "Undo of Replace…: engine $(ids) $(media board name rotation flip), frame $(at back 960 540) $(marks back 100,980 100,100), app $(cat "$evidence/onair.json") $(cat "$evidence/putback.json")"
 
 "$cli" live clear > /dev/null 2>> "$log"
 ask expired "await d.until(()=>!onScreen(\"media\").includes(\"board\"));$(replace "$sky")"'await d.until(s=>s.toast==="Replaced board");await d.until(s=>s.toast==="")'
-wait_for "the old file to go with the toast" '[ "$(ids)" = "board clip" ]' 'ids' \
+wait_for "the old file to go with the toast" '[ "$(ids)" = "board clip mark" ]' 'ids' \
   && "$cli" live cue '{"kind":"media","media":"board"}' > /dev/null 2>> "$log" && wait_for "the new file live" 'shot new && near "$(at new 960 540)" 0000ff' 'at new 960 540' \
   && ok "the old file is kept only while the replace toast shows, and goes with it" \
   || fail "the old file after the toast: engine $(ids), frame $(at new 960 540), app $(cat "$evidence/expired.json")"
