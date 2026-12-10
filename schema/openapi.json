@@ -4417,7 +4417,7 @@
       },
       "MediaSwap": {
         "additionalProperties": false,
-        "description": "Puts another item's file in a media item's place and its file in the other's, each keeping its\nown name, folder, volume and turn; a trimmed video's start and end go with its file. Swapping\nthe same two again puts both back, so a replace brings the new file in under its own id first\nand can be taken back until that id is deleted.",
+        "description": "Puts another item's file in a media item's place and its file in the other's, each keeping its\nown name, folder and volume; a turn or flip and a trimmed video's start and end go with its\nfile, so a new file comes in as it came. Swapping\nthe same two again puts both back, so a replace brings the new file in under its own id first\nand can be taken back until that id is deleted.",
         "properties": {
           "with": {
             "$ref": "#/components/schemas/MediaId"

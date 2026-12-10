@@ -1019,7 +1019,8 @@ pub struct MediaName {
 }
 
 /// Puts another item's file in a media item's place and its file in the other's, each keeping its
-/// own name, folder, volume and turn; a trimmed video's start and end go with its file. Swapping
+/// own name, folder and volume; a turn or flip and a trimmed video's start and end go with its
+/// file, so a new file comes in as it came. Swapping
 /// the same two again puts both back, so a replace brings the new file in under its own id first
 /// and can be taken back until that id is deleted.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
