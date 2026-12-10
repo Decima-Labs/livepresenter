@@ -2,19 +2,19 @@
 # Proves: Launches the engine on a scratch home with a two-song playlist, more songs and a Bible, and the operator app
 # headless against it through `app_drive.sh`, at 1440, 1100 and 1280 wide. It checks that the docked playlist is
 # headed "Adding to" with arrows that move its open item; that while a shelf song is picked the drop line marks the
-# row Return adds after, and the song row's + Add, a button beside the row rather than inside it, says so in its
-# tooltip; that Shift+Return with nothing from the playlist live says so in its toast; that a song going live leaves
+# row Return adds after, and the song row's + Add, a button beside the row rather than inside it, shows on focus and
+# says so in its tooltip; that Shift+Return with nothing from the playlist live says so in its toast; that a song going live leaves
 # the dock its width and every slide card where it was, at 1440 and at 1280 wide, and Return still adds at 1280; that
 # the rail button, not going live, narrows it to the rail, whose rows are named for a screen reader; that the open
-# passage's title says it drags into the playlist; that after × closes it, Return says why it added nothing and
-# + Add is off; and that at 1100 wide, where the dock has no room, an opened playlist takes nothing from Return.
+# passage's title says it drags into the playlist; that after × closes it, Return says why it added nothing, and a
+# song row neither shows + Add nor keeps room for it; and that at 1100 wide, where the dock has no room, an opened playlist takes nothing from Return.
 # Paths: ^crates/app/
 # Paths: ^crates/engine/src/(songs\.rs|playlists\.rs|bibles(\.rs|/.*))$
 # Paths: ^crates/api/src/(library|songs|playlists)\.rs$
 # Paths: ^crates/cli/
 loop=app-dock-adds
 usage="usage: scripts/verify/app-dock-adds.sh [--bin <dir>]: starts the engine with a playlist, songs and a Bible and the operator app headless against it at 1440, 1100 and 1280 wide, then checks the docked playlist's heading, arrows, Return landing line, + Add, Shift+Return toast, steady layout as a song goes live, rail button, passage drag title, Return after closing it, and narrow windows"
-snap='const t=(s)=>($(s)||{}).textContent||"";const box=(e)=>{const b=e.getBoundingClientRect();return [b.left,b.top,b.width].map(Math.round).join(",")};const add=$("#shelf .rowadd");return {tag,link:$("#link").dataset.state||"",width:innerWidth,dock:!$("#plDock").hidden&&getComputedStyle($("#plDock")).display!=="none",rail:$("#plDock").classList.contains("rail"),dockWidth:Math.round($("#plDock").getBoundingClientRect().width),grid:$$("#cueSlides .card").map(box).join(" "),label:t("#plDock .docktitle span"),head:t("#plDockTitle"),upOff:!!($("#plDockUp")||{}).disabled,downOff:!!($("#plDockDown")||{}).disabled,rows:$$("#plDockRows .item[data-at]").map(b=>b.querySelector(".t").textContent),lands:$$("#plDockRows .item[data-at]").findIndex(b=>b.classList.contains("lands-after")),named:$$("#plDockRows .item[data-run]").map(b=>b.getAttribute("aria-label")||""),shelf:$$("#shelf .item .t").map(e=>e.textContent),beside:!!$("#shelf .rowwrap > .item + button.rowadd")&&!$("#shelf .item .rowadd"),addTip:add?add.title:"",addOff:add?add.disabled:null,title:t("#cueTitle"),titleTip:$("#cueTitle").title,grab:getComputedStyle($("#cueTitle")).cursor,cards:$$("#cueSlides .card").length,live:app.live?.type??"",toast:$("#toast").classList.contains("on")?t("#toastText"):""}'
+snap='const t=(s)=>($(s)||{}).textContent||"";const box=(e)=>{const b=e.getBoundingClientRect();return [b.left,b.top,b.width].map(Math.round).join(",")};const add=$("#shelf .rowadd");return {tag,link:$("#link").dataset.state||"",width:innerWidth,dock:!$("#plDock").hidden&&getComputedStyle($("#plDock")).display!=="none",rail:$("#plDock").classList.contains("rail"),dockWidth:Math.round($("#plDock").getBoundingClientRect().width),grid:$$("#cueSlides .card").map(box).join(" "),label:t("#plDock .docktitle span"),head:t("#plDockTitle"),upOff:!!($("#plDockUp")||{}).disabled,downOff:!!($("#plDockDown")||{}).disabled,rows:$$("#plDockRows .item[data-at]").map(b=>b.querySelector(".t").textContent),lands:$$("#plDockRows .item[data-at]").findIndex(b=>b.classList.contains("lands-after")),named:$$("#plDockRows .item[data-run]").map(b=>b.getAttribute("aria-label")||""),shelf:$$("#shelf .item .t").map(e=>e.textContent),beside:!!$("#shelf .rowwrap > .item + button.rowadd")&&!$("#shelf .item .rowadd"),addTip:add?add.title:"",addOff:add?add.disabled:null,addOnHover:(()=>{const r=[...document.styleSheets].flatMap(x=>[...x.cssRules]).find(r=>(r.selectorText||"").includes(".rowadd")&&r.style.display==="inline-block");return !!r&&document.querySelectorAll(r.selectorText.replace(/:is\(:hover,\s*:focus-within\)/g,"")).length>0})(),rowPad:(()=>{const r=$("#shelf .rowwrap > .item");return r?getComputedStyle(r).paddingRight:""})(),title:t("#cueTitle"),titleTip:$("#cueTitle").title,grab:getComputedStyle($("#cueTitle")).cursor,cards:$$("#cueSlides .card").length,live:app.live?.type??"",toast:$("#toast").classList.contains("on")?t("#toastText"):""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 setup mkdir -p "$home/bibles"
@@ -46,6 +46,11 @@ ask landing "$pick"'await pick("Candle Hymn");await d.until(s=>s.lands>=0)'
   && ok "with a shelf song picked, the drop line marks Gather Us In, the row Return adds after, and + Add beside the row says so" \
   || fail "where Return lands: $(cat "$evidence/landing.json")"
 
+# A headless window never has focus or a pointer, so these steps ask whether the stylesheet's hover-or-focus rule for
+# + Add matches any row, rather than hovering one.
+ask docked 'await d.until(s=>s.addOnHover)'
+[ "$(ui docked rowPad)" = 64px ] && ok "with a playlist docked, a song row shows + Add on hover or focus, with room kept for it" || fail "+ Add with a playlist docked: $(cat "$evidence/docked.json")"
+
 ask unlive "$(enter true)"'await d.until(s=>s.rows.length===3)'
 [ "$(items)" = "harbour gather candle" ] && [ "$(ui unlive toast)" = "Nothing from Sunday 9 AM is live, so Candle Hymn went after Gather Us In. ⌘Z removes it." ] \
   && ok "Shift+Return with nothing from the playlist live says so as it adds after the open item" || fail "Shift+Return with nothing live: engine $(items), app $(cat "$evidence/unlive.json")"
@@ -68,8 +73,10 @@ ask passage 'd.$("#plDockRail").click();await d.until(s=>!s.rail);d.$("#shelves 
 
 ask closed "$pick"'d.$("#shelves [data-shelf=songs]").click();await d.until(s=>s.dock&&s.shelf.includes("Lantern Song"));d.$("#plDockClose").click();await d.until(s=>!s.dock);await pick("Lantern Song");'"$(enter false)"'await d.until(s=>s.toast.length>0)'
 [ "$(items)" = "harbour gather candle" ] && [ "$(ui closed toast)" = "Return adds to the playlist beside the library. Open a playlist item to bring it back." ] \
-  && [ "$(ui closed addOff)" = True ] && [ "$(ui closed addTip)" = "Open a playlist item first" ] \
-  && ok "after × closes the dock, Return says why it added nothing, and + Add is off until a playlist item is open" || fail "Return after closing the dock: engine $(items), app $(cat "$evidence/closed.json")"
+  && ok "after × closes the dock, Return says why it added nothing" || fail "Return after closing the dock: engine $(items), app $(cat "$evidence/closed.json")"
+ask bare 'await d.until(s=>!s.dock)'
+[ "$(ui bare addOnHover)" = False ] && [ -n "$(ui bare rowPad)" ] && [ "$(ui bare rowPad)" != 64px ] \
+  && ok "with no playlist docked, a song row shows no + Add on hover or focus and keeps no room for one" || fail "+ Add with nothing docked: $(cat "$evidence/bare.json")"
 
 start_app 1100 LIVEPRESENTER_APP_SIZE=1100x700 && ok "the app runs the loop's script again at 1100x700" || { fail "the app never ran the loop's script at 1100x700: $(tail -3 "$evidence/app.log")"; exit 1; }
 ask narrow "$pick"'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.shelf.includes("Candle Hymn"));d.$$("#shelf .item[data-playlist=sunday]")[0].click();await d.until(s=>s.title!==""&&s.cards>0);d.$("#shelves [data-shelf=songs]").click();await d.until(s=>s.shelf.includes("Lantern Song"));await pick("Lantern Song");'"$(enter false)"'await d.until(s=>s.toast.length>0)'
