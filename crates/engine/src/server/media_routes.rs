@@ -22,9 +22,9 @@ use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::song_routes::refused;
 use super::{Access, Shared, ask, guarded, media_id, object_body, problem, unarmed_agent};
-use crate::app::UserEvent;
+use crate::app::{Turned, UserEvent};
 use crate::media::{SettingsError, SwapError, VolumeError};
-use crate::render::Picture;
+use crate::render::{Picture, Placed};
 use crate::shelf::StoreError;
 use crate::tokens::Caller;
 
@@ -127,6 +127,7 @@ async fn settings(
                 .send_event(UserEvent::Rescale(id.clone(), settings.scaling, page));
             if shared.media.orientation(&id) != was {
                 turn_playing(&shared, &id).await;
+                show_turned(&shared, &id).await;
             }
             Json(item).into_response()
         }
@@ -494,6 +495,61 @@ async fn turn_playing(shared: &Shared, media: &MediaId) {
             tracing::warn!(%media, status = %moved.status(), "the playing video didn't take its new turn");
         }
     }
+}
+
+/// Reads a turned item again wherever else the screens show it: behind the live words, in a box
+/// of the live layout, or as a prop. A video behind the words takes its turn as it starts again.
+async fn show_turned(shared: &Shared, media: &MediaId) {
+    let Ok(showing) = ask(&shared.proxy, None, |reply| {
+        UserEvent::Showing(media.clone(), reply)
+    })
+    .await
+    else {
+        return;
+    };
+    let behind = showing.background && !shared.player.behind(media);
+    if !behind && !showing.prop && showing.layout.is_none() {
+        return;
+    }
+    let library = Arc::clone(&shared.media);
+    let id = media.clone();
+    let layout = showing.layout;
+    let prop = showing.prop;
+    let read = tokio::task::spawn_blocking(move || {
+        let still = (behind || prop)
+            .then(|| {
+                library.page(&id, 0).inspect_err(|error| {
+                    tracing::warn!(error = format!("{error:#}"), media = %id, "couldn't read a turned picture again");
+                })
+            })
+            .and_then(Result::ok);
+        let placed = layout.map(|items| Placed::new(items, |boxed| library.page(boxed, 0)));
+        (still, placed)
+    })
+    .await;
+    let Ok((still, placed)) = read else {
+        tracing::warn!(%media, "reading a turned picture again stopped");
+        return;
+    };
+    let (background, prop) = match (behind, prop) {
+        (true, true) => {
+            let copy = still.as_ref().map(|picture| Picture {
+                width: picture.width,
+                height: picture.height,
+                rgba: picture.rgba.clone(),
+            });
+            (still, copy)
+        }
+        (true, false) => (still, None),
+        (false, _) => (None, still),
+    };
+    let _ = shared.proxy.send_event(UserEvent::Turned(Box::new(Turned {
+        media: media.clone(),
+        live: showing.live,
+        background,
+        placed,
+        prop,
+    })));
 }
 
 /// The page a turned or rescaled item shows live now: a page of it, or the first frame of a video
