@@ -167,7 +167,7 @@ ask both-back 'd.$("#propShelf [data-prop=bug]").click();await d.until(s=>s.pres
 ask f4 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"F4",bubbles:true,cancelable:true}));await d.until(s=>s.pressed==="")'
 [ "$(up)" = "" ] && ok "F4 takes every prop down" || fail "F4 left $(up) up"
 
-ask moves 'd.$("#shelves [data-shelf=media]").click();await d.until(s=>s.rows.includes("Bug"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Bug").click();await d.until(s=>s.propSet!=="");if(d.snap("").propSet==="Add to props")d.$("#propSet").click();await d.until(s=>s.tiles.split(",").includes("bug"));'"$(pick '#propMove' 'wipe:1000')"'await d.until(s=>s.move==="wipe:1000");await d.until(()=>!d.$("#clearMediaBtn").disabled);d.$("#clearMediaBtn").click();await d.until(s=>d.$("#clearMediaBtn").disabled&&s.tilesOff===0);d.$("#propShelf [data-prop=bug]").click();await d.until(s=>s.pressed==="bug")'
+ask moves 'd.$("#shelves [data-shelf=media]").click();await d.until(s=>s.rows.includes("Bug"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Bug").click();await d.until(s=>s.propSet!=="");if(d.snap("").propSet==="Add to props")d.$("#propSet").click();await d.until(s=>s.tiles.split(",").includes("bug"));'"$(pick '#propMove' 'wipe:1000')"'await d.until(s=>s.move==="wipe:1000"&&s.tilesOff===0&&d.$("#clearMediaBtn").disabled);d.$("#propShelf [data-prop=bug]").click();await d.until(s=>s.pressed==="bug")'
 "$cli" live status > "$evidence/app-move.out" 2>> "$log" < /dev/null
 grep -qF '"transition":{"kind":"wipe","ms":1000}' "$evidence/app-move.out" && ok "the bug's own wipe picked in Media goes up with its tile" || fail "the bug's own transition from the app: $(head -c 300 "$evidence/app-move.out") $(cat "$evidence/moves.json")"
 
