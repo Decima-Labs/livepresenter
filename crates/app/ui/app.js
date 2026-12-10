@@ -103,7 +103,12 @@ const app = {
   drawn: { shelf: "", pick: "", program: "", bin: "", dock: "" },
   // The live cue's slides, for Back and Next, and the engine's own picture of the screen. Each is
   // fetched when what's live changes, and an answer for something no longer live is dropped.
+  // An edit keeps the live cue and so its key: liveSlidesFor is emptied to read the slides again.
   liveSlidesFor: "",
+  liveSlidesOf: "",
+  liveSlidesTicket: 0,
+  liveSlidesRead: 0,
+  liveSlidesSaid: "",
   liveSlides: null,
   liveOff: [],
   liveSong: null,
@@ -2383,6 +2388,7 @@ async function fillPlaceholder(cue) {
 // Answers for a cue the operator has since moved on from are dropped.
 async function loadSlides(cue) {
   const ticket = ++app.slidesTicket;
+  app.liveSlidesFor = "";
   app.slides = null;
   app.picked += 1;
   renderPick();
@@ -4675,7 +4681,7 @@ function saveEdit() {
   e.unsent = false;
   const sung = editSung();
   e.saving = invoke("song_replace", { song: editedSong() })
-    .then(() => { savedLive(e, sung); return "Saved"; }, (fault) => { e.unsent = fault?.kind !== "refused"; return faultText(fault); })
+    .then(() => { app.liveSlidesFor = ""; savedLive(e, sung); return "Saved"; }, (fault) => { e.unsent = fault?.kind !== "refused"; return faultText(fault); })
     .then((said) => { e.saving = null; if (e.again) saveEdit(); else e.saved = said; if (app.edit === e) $("#edSaved").textContent = e.saved; });
 }
 
@@ -6641,7 +6647,7 @@ function renderButtons() {
 
 function renderNext(cue) {
   const items = named("playlists", app.liveFrom?.playlist)?.items;
-  const key = JSON.stringify(cue ? [cueKey(cue.cue), cue.index, app.liveSlides && app.liveSlidesFor, app.liveFrom, app.soundAt, items] : [cueKey(app.resume?.cue)]);
+  const key = JSON.stringify(cue ? [cueKey(cue.cue), cue.index, app.liveSlides && app.liveSlidesRead, app.liveFrom, app.soundAt, items] : [cueKey(app.resume?.cue)]);
   if (app.aheadFor !== key) {
     app.aheadFor = key;
     app.ahead = !cue && app.resume ? { say: `carries on from ${cueLabel(app.resume.cue)}`, slide: null } : null;
@@ -7176,19 +7182,31 @@ async function setAdvance() {
   await changeItem(({ advance_s: _, ...bare }) => (seconds ? { ...bare, advance_s: seconds } : bare));
 }
 
+// Slides read again for the same cue stand until the new answer lands, and redraw nothing if it
+// says what they did; a read that fails is asked for again on the next poll.
 async function loadLiveSlides(cue, key) {
-  app.liveSlides = null;
+  const ticket = ++app.liveSlidesTicket;
+  if (app.liveSlidesOf !== key) {
+    app.liveSlides = null;
+    app.liveSlidesSaid = "";
+  }
   if (!cue) return;
   try {
     const [list, song] = await Promise.all([
       invoke("slides", { cue }),
       cue.kind === "song" ? invoke("song", { id: cue.song }).catch(() => null) : null,
     ]);
-    if (app.liveSlidesFor !== key) return;
+    if (ticket !== app.liveSlidesTicket) return;
+    const read = JSON.stringify([list.slides, list.off ?? [], song]);
+    if (app.liveSlidesOf === key && app.liveSlidesSaid === read) return;
     app.liveSlides = list.slides;
     app.liveOff = list.off ?? [];
     app.liveSong = song;
+    app.liveSlidesOf = key;
+    app.liveSlidesSaid = read;
+    app.liveSlidesRead = ticket;
   } catch {
+    if (ticket === app.liveSlidesTicket) app.liveSlidesFor = "";
     return;
   }
   renderButtons();
@@ -7541,6 +7559,7 @@ async function poll() {
   if (app.shelf === "audio") renderShelf();
   if (app.link === "up" && libraryStale(was)) {
     app.pollsSinceLibrary = 0;
+    app.liveSlidesFor = "";
     loadThemes();
     loadLibrary();
     loadSync();
