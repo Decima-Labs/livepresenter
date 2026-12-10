@@ -4,7 +4,8 @@
 # a disabled slide the section doesn't have, and lists the song's disabled slides with its slides. Next and Back step
 # over a disabled slide inside a song and into the next or previous song, and an advancing item runs on past one. In
 # Run the disabled slide is dimmed and marked OFF, a click on it leaves the live slide as it was, and NEXT marks the
-# slide after it. Disable slide and Enable slide on a slide's menu change the song in the engine. In the editor the
+# slide after it. Disable slide and Enable slide on a slide's menu change the song in the engine, and disabling the
+# live song's next slide moves the Next monitor past it, as the song is read again though its cue is the same. In the editor the
 # disabled slide's row is dimmed and Disable this slide is ticked; unticking it enables the slide in the engine
 # Paths: ^crates/app/
 # Paths: ^crates/engine/
@@ -12,7 +13,7 @@
 # Paths: ^scripts/verify/app-slide-off\.sh$
 loop=app-slide-off
 usage="usage: scripts/verify/app-slide-off.sh [--bin <dir>]: starts the engine with songs holding disabled slides and the operator app headless against it, then checks Next, Back and an advancing item skip them, Run dims them and won't put one live, and Disable slide, Enable slide and the editor's Disable this slide change the song in the engine"
-snap='return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),cards:$$("#cueSlides .card").map(c=>(c.classList.contains("is-off")?"off":"on")+(c.classList.contains("is-live")?"+live":"")+(c.classList.contains("is-next")?"+next":"")),dim:$$("#cueSlides .card.is-off").map(c=>getComputedStyle(c.firstElementChild).opacity),menu:$$("#themeMenu .menu-item").map(b=>b.textContent),mode:app.mode,erows:$$("#elist .erow").map(r=>r.classList.contains("is-off")?"off":"on"),offBox:($("#edOff")||{}).checked??null,saved:($("#edSaved")||{}).textContent||""}'
+snap='return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),cards:$$("#cueSlides .card").map(c=>(c.classList.contains("is-off")?"off":"on")+(c.classList.contains("is-live")?"+live":"")+(c.classList.contains("is-next")?"+next":"")),dim:$$("#cueSlides .card.is-off").map(c=>getComputedStyle(c.firstElementChild).opacity),menu:$$("#themeMenu .menu-item").map(b=>b.textContent),mode:app.mode,erows:$$("#elist .erow").map(r=>r.classList.contains("is-off")?"off":"on"),offBox:($("#edOff")||{}).checked??null,saved:($("#edSaved")||{}).textContent||"",say:$("#nextSay").textContent}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
@@ -86,9 +87,13 @@ ask clicked 'd.$$("#cueSlides .card")[1].click();await d.hold(1000)'
 
 # menu_pick <card> <item>: right-clicks the card and picks the menu item.
 menu_pick() { printf 'const c=d.$$("#cueSlides .card")[%s];c.dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true,clientX:10,clientY:10}));await d.until(s=>s.menu.includes("%s"));d.$$("#themeMenu .menu-item").find(b=>b.textContent==="%s").click();' "$1" "$2" "$2"; }
-ask disabled "$(menu_pick 2 'Disable slide')"'await d.until(s=>s.cards[2]==="off")'
+ask before 'await d.until(s=>s.say==="Next · Verse 1")'
+[ "$(ui before say)" = "Next · Verse 1" ] && ok "the Next monitor names the live song's third slide, in Verse 1" || fail "Next before disabling: $(cat "$evidence/before.json")"
+ask disabled "$(menu_pick 2 'Disable slide')"'await d.until(s=>s.cards[2]==="off");await d.hold(3000)'
 [ "$(offs)" = "verse-1=[1, 2] chorus=[]" ] && [ "$(ui disabled cards)" = '["on+live", "off", "off", "on+next"]' ] \
   && ok "Disable slide on the third slide disables it in the engine, and NEXT moves past it" || fail "disabling: engine $(offs), app $(cat "$evidence/disabled.json")"
+[ "$(ui disabled say)" = "Next · Chorus" ] \
+  && ok "the Next monitor reads the live song again after the edit and names the Chorus, not the slide just disabled" || fail "Next after disabling the live song's next slide: $(cat "$evidence/disabled.json")"
 ask enabled "$(menu_pick 1 'Enable slide')"'await d.until(s=>s.cards[1]!=="off")'
 [ "$(offs)" = "verse-1=[2] chorus=[]" ] && [ "$(ui enabled cards)" = '["on+live", "on+next", "off", "on"]' ] \
   && ok "Enable slide on the second slide enables it in the engine" || fail "enabling: engine $(offs), app $(cat "$evidence/enabled.json")"
