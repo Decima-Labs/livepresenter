@@ -42,9 +42,11 @@ run() { rm -f "$loops/runs/"*; "$root/scripts/check/run_loops.sh" --dir "$loops"
 tag=together; started=$SECONDS
 run timed.sh quick-1.sh quick-2.sh quick-3.sh quick-4.sh quick-5.sh quick-6.sh quick-7.sh quick-8.sh; code=$?
 took=$((SECONDS - started))
-[ "$code" = 0 ] && [ "$took" -lt 8 ] \
-  && ok "eight 3-second loops and one that runs alone finish in ${took}s, so the eight ran at once" \
-  || fail "the loops took ${took}s (exit $code), so they didn't run eight at once: $(tail -5 "$evidence/together.err")"
+# What the loops saw beside them, not how long they took, which a loaded Mac stretches past any fixed limit.
+most="$(for n in 1 2 3 4 5 6 7 8; do sort -u "$loops/runs/quick-$n.sh.beside" 2>/dev/null | grep -c '^quick-'; done | sort -n | tail -1)"
+[ "$code" = 0 ] && [ "${most:-0}" = 7 ] \
+  && ok "eight loops ran at once: one saw the other seven running beside it (${took}s on this Mac's load)" \
+  || fail "the most quick loops any one saw beside it is ${most:-0}, not 7 (exit $code, ${took}s), so they didn't run eight at once: $(tail -5 "$evidence/together.err")"
 [ ! -s "$loops/runs/timed.sh.beside" ] && [ -s "$loops/runs/quick-1.sh.beside" ] \
   && ok "the loop whose header says \"# Runs alone:\" ran with no other loop running" \
   || fail "beside the alone loop: $(cat "$loops/runs/timed.sh.beside" 2>/dev/null); beside quick-1: $(cat "$loops/runs/quick-1.sh.beside" 2>/dev/null)"
