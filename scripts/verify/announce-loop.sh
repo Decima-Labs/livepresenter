@@ -72,12 +72,16 @@ else:
     print(cue.get("media") or cue["kind"], live["index"], (live.get("from") or {}).get("at"), *([video.get("playing")] if video else []))' "$("$cli" live status 2>> "$log")" 2>> "$log"
 }
 ms() { python3 -I -c 'import time; print(int(time.time() * 1000))'; }
-# reached <pattern> <within seconds> <what>: waits for the live state to match, printing ms since $went.
+# reached <pattern> <within seconds> <what>: waits for the live state to match, printing ms since $went,
+# and fails if it never does. A step judges the state reached matched, never a second read: on a
+# loaded Mac the playlist may have moved on to its next item by then.
 reached() {
   local want="$1"
-  wait_for --within "$2" "$3" 'now | grep -qE "$want"' now
+  wait_for --within "$2" "$3" 'now | grep -qE "$want"' now || return 1
   echo $(( $(ms) - went ))
 }
+# when <ms> <within seconds>: says when a step's item went up, or that it never did.
+when() { [ -n "$1" ] && echo "at $1 ms" || echo "never, in $2 s"; }
 
 make -f lavfi -i "testsrc2=s=320x180:r=30:d=2" -c:v mpeg4 "$files/clip.mp4"
 make -f lavfi -i "color=c=blue:s=64x64:d=1" -frames:v 1 "$files/welcome.png"
@@ -102,23 +106,17 @@ grep -qF '"advance_s":2' "$evidence/playlist.json" && ok "the playlist keeps eac
 went="$(ms)"
 "$cli" playlist go before 0 > /dev/null 2>> "$log" || fail "putting the playlist up: $(tail -n 2 "$log")"
 [ "$(now)" = "welcome 0 0" ] && ok "the welcome picture goes up" || fail "first up: $(now)"
-first_song="$(reached '^song 0 1$' 10 "the song after the picture")"
-[ "$first_song" -ge 1900 ] && [ "$first_song" -le 4000 ] \
-  && ok "the picture holds its two seconds, then the song goes up (${first_song} ms)" || fail "the song went up ${first_song} ms after the picture"
-second="$(reached '^song 1 1$' 10 "the song's second slide")"
-[ $(( second - first_song )) -ge 900 ] \
-  && ok "the song's first slide holds its second, then the next goes up (${second} ms)" || fail "the second slide went up ${second} ms in, $(( second - first_song )) ms after the first"
+first_song="$(reached '^song 0 1$' 10 "the song after the picture")" && [ "$first_song" -ge 1900 ] && [ "$first_song" -le 4000 ] \
+  && ok "the picture holds its two seconds, then the song goes up (${first_song} ms)" || fail "the song went up $(when "$first_song" 10) after the picture, not 1900 to 4000 ms"
+second="$(reached '^song 1 1$' 10 "the song's second slide")" && [ $(( second - first_song )) -ge 900 ] \
+  && ok "the song's first slide holds its second, then the next goes up (${second} ms)" || fail "the second slide went up $(when "$second" 10), with the first $(when "$first_song" 10), not 900 ms or more after it"
 reached '^clip 0 2 ' 10 "the video after the song" > /dev/null
-wait_for --within 10 "the video to play" 'now | grep -qE "^(clip 0 2 True|welcome 0 0)"' now
-now > "$evidence/now-video.txt"
-grep -qE "^(clip 0 2 True|welcome 0 0)" "$evidence/now-video.txt" \
+wait_for --within 10 "the video to play" 'now > "$evidence/now-video.txt"; grep -qE "^(clip 0 2 True|welcome 0 0)" "$evidence/now-video.txt"' 'cat "$evidence/now-video.txt"' \
   && ok "the video plays without Play being pressed ($(cat "$evidence/now-video.txt"))" || fail "the video didn't play: $(cat "$evidence/now-video.txt")"
-round="$(reached '^welcome 0 0$' 15 "the first item again")"
-now > "$evidence/now-round.txt"
-[ "$(cat "$evidence/now-round.txt")" = "welcome 0 0" ] && [ "$round" -ge 5500 ] \
-  && ok "after the video the playlist goes round to its first item (${round} ms)" || fail "after the video: $(cat "$evidence/now-round.txt") at ${round} ms"
-reached '^song 0 1$' 10 "the song on the second time round" > /dev/null
-now | grep -qE '^song 0 1$' && ok "the loop keeps going on its second time round" || fail "second time round: $(now)"
+round="$(reached '^welcome 0 0$' 15 "the first item again")" && [ "$round" -ge 5500 ] \
+  && ok "after the video the playlist goes round to its first item (${round} ms)" || fail "after the video the first item came back $(when "$round" 15), not 5500 ms or later: $(now)"
+reached '^song 0 1$' 10 "the song on the second time round" > /dev/null \
+  && ok "the loop keeps going on its second time round" || fail "second time round: $(now)"
 
 "$cli" live clear > /dev/null 2>> "$log"
 hold 3
