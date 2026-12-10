@@ -9,8 +9,9 @@
 # was; the CLI's media settings sets both. A picture turned while it shows behind a song's words, in a box of the live
 # layout or as a prop turns there at once, and frozen screens take the turn once let go. Replace… is refused while the item is on screen as a slide, the logo or a
 # prop; offers only files of the item's kind and refuses another kind, as the engine's swap does; leaves the item as
-# it was when the new file won't import; and otherwise brings the new file in under the item's id and name, keeping
-# its turn, its playlist place and the logo, with the old file kept for the toast's Undo and gone after it.
+# it was when the new file won't import; and otherwise brings the new file in under the item's id and name, as it
+# came, keeping its playlist place and the logo, with a toast saying the turn went; the old file is kept for the
+# toast's Undo, which brings it back turned as it was, and goes after it.
 # Paths: ^crates/app/ui/(app\.js|index\.html|app\.css)$
 # Paths: ^crates/app/src/(engine|main)\.rs$
 # Paths: ^crates/engine/src/(media|ffmpeg|app|video)\.rs$
@@ -56,7 +57,7 @@ tall='await d.until(s=>/^\d+x\d+$/.test(s.thumb)&&+s.thumb.split("x")[1]>+s.thum
 # replace <file js>: picks that file in board's Replace… file dialog, as the operator would, keeping the dialog's accept list.
 replace() { printf '%s' "$tile$(right 'tile("board")')"'d.$("#replaceFile").click=()=>{};'"$(choose 'Replace…')"'d.accept=d.$("#replaceFile").accept;{const dt=new DataTransfer();dt.items.add('"$1"');const i=d.$("#replaceFile");i.files=dt.files;i.dispatchEvent(new Event("change",{bubbles:true}));}'; }
 # An all-blue picture, a file called a picture that isn't one, and one called a video.
-sky='await new Promise(r=>{const c=document.createElement("canvas");c.width=64;c.height=36;const g=c.getContext("2d");g.fillStyle="#0000ff";g.fillRect(0,0,64,36);c.toBlob(b=>r(new File([b],"sky.png",{type:"image/png"})),"image/png")})'
+sky='await new Promise(r=>{const c=document.createElement("canvas");c.width=64;c.height=36;const g=c.getContext("2d");g.fillStyle="#0000ff";g.fillRect(0,0,64,36);g.fillStyle="#ffffff";g.fillRect(0,0,8,8);c.toBlob(b=>r(new File([b],"sky.png",{type:"image/png"})),"image/png")})'
 broken='new File([new TextEncoder().encode("not a picture at all")],"broken.png",{type:"image/png"})'
 film='new File([new TextEncoder().encode("a video")],"film.mp4",{type:"video/mp4"})'
 
@@ -193,26 +194,27 @@ swap="$("$cli" media swap board clip 2>&1)"
   || fail "Replace… with another kind: engine $(media board kind), swap said $swap, app $(cat "$evidence/kind.json") $(grep -m1 '"tag":"kind-accept"' "$report")"
 
 "$cli" media settings board --rotation half --flip > /dev/null 2>> "$log" || fail "turning the picture before replacing it"
-ask replaced "$(replace "$sky")"'await d.until(s=>s.toast==="Replaced board")'
+ask replaced 'await d.until(()=>named("media","board")?.flip===true);'"$(replace "$sky")"'await d.until(s=>s.toast!=="")'
 "$cli" live cue '{"kind":"media","media":"board"}' > /dev/null 2>> "$log"
 items="$("$cli" playlist show sunday 2>> "$log" | python3 -I -c 'import json,sys; print(" ".join(i.get("media","") for i in json.load(sys.stdin)["items"]))')"
 wait_for "the new file live" 'shot sky && near "$(at sky 960 540)" 0000ff' 'at sky 960 540' \
-  && [ "$(media board name rotation flip)" = "board half True" ] && [ "$items" = board ] && [ "$(logo)" = board ] && [ "$(ui replaced err)" = "" ] \
-  && ok "Replace… brings the new file in under the picture's id and name, keeping its turn, its playlist place and the logo" \
-  || fail "Replace…: engine $(media board name rotation flip), playlist $items, logo $(logo), frame $(at sky 960 540), app $(cat "$evidence/replaced.json")"
+  && near "$(at sky 100 100)" ffffff && near "$(at sky 100 980)" 0000ff \
+  && [ "$(media board name rotation flip)" = "board none False" ] && [ "$(ui replaced toast)" = "Replaced board and put it as it came. Undo puts the old one back, flipped and turned upside down." ] && [ "$items" = board ] && [ "$(logo)" = board ] && [ "$(ui replaced err)" = "" ] \
+  && ok "Replace… brings the new file in under the picture's id and name, as it came, its corner top left, keeping its playlist place and the logo, and the toast says the turn went and Undo brings it back" \
+  || fail "Replace…: engine $(media board name rotation flip), playlist $items, logo $(logo), frame $(at sky 960 540) $(at sky 100 100) $(at sky 100 980), app $(cat "$evidence/replaced.json")"
 
 ask onair 'await d.until(()=>onScreen("media").includes("board"));d.$("#toastUndo").click();await d.until(s=>s.toast.startsWith("board is on screen now"))'
 "$cli" live clear > /dev/null 2>> "$log"
-ask putback 'await d.until(()=>!onScreen("media").includes("board"));d.$("#toastUndo").click();await d.until(s=>s.toast==="Put back board")'
+ask putback 'await d.until(()=>!onScreen("media").includes("board"));d.$("#toastUndo").click();await d.until(s=>s.toast==="Put back board, flipped and turned upside down")'
 "$cli" live cue '{"kind":"media","media":"board"}' > /dev/null 2>> "$log"
 [ "$(ui onair toast)" = "board is on screen now, so it can't be put back. Take it off screen, then Undo." ] \
   && wait_for "the old file back" 'shot back && near "$(at back 960 540)" ff0000' 'at back 960 540' \
   && [ "$(ids)" = "board clip mark" ] && [ "$(media board name rotation flip)" = "board half True" ] && white back 100,980 100,100 \
-  && ok "the replace toast's Undo is refused while the picture is on screen, saying so and offering Undo again; off screen it puts the old file back under the picture, keeping its turn, and the new file goes" \
+  && ok "the replace toast's Undo is refused while the picture is on screen, saying so and offering Undo again; off screen it puts the old file back under the picture, turned as it was, saying so, and the new file goes" \
   || fail "Undo of Replace…: engine $(ids) $(media board name rotation flip), frame $(at back 960 540) $(marks back 100,980 100,100), app $(cat "$evidence/onair.json") $(cat "$evidence/putback.json")"
 
 "$cli" live clear > /dev/null 2>> "$log"
-ask expired "await d.until(()=>!onScreen(\"media\").includes(\"board\"));$(replace "$sky")"'await d.until(s=>s.toast==="Replaced board");await d.until(s=>s.toast==="")'
+ask expired "await d.until(()=>!onScreen(\"media\").includes(\"board\"));$(replace "$sky")"'await d.until(s=>s.toast==="Replaced board and put it as it came. Undo puts the old one back, flipped and turned upside down.");await d.until(s=>s.toast==="")'
 wait_for "the old file to go with the toast" '[ "$(ids)" = "board clip mark" ]' 'ids' \
   && "$cli" live cue '{"kind":"media","media":"board"}' > /dev/null 2>> "$log" && wait_for "the new file live" 'shot new && near "$(at new 960 540)" 0000ff' 'at new 960 540' \
   && ok "the old file is kept only while the replace toast shows, and goes with it" \

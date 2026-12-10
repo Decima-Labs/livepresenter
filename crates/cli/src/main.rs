@@ -233,7 +233,7 @@ enum MediaAction {
     /// Give a media item a new name; its id, and every playlist that names it, stays
     Rename { id: String, name: String },
     /// Swap a media item's file with another item's of the same kind, each keeping its name and
-    /// settings; the same swap again puts both back
+    /// volume while a turn or flip goes with its file; the same swap again puts both back
     Swap { id: String, with: String },
     /// Set how a picture or video fills the screen (fit, fill or stretch), where a video starts
     /// and ends, in milliseconds, and whether it loops; a start or end left out plays from the

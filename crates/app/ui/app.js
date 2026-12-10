@@ -1087,7 +1087,8 @@ function pickReplace(id) {
 // The new file comes in under an id of its own first, so a refused or failed import leaves the item
 // as it was. The engine then swaps the two files, so every playlist, layout, prop and the logo that
 // names the item shows the new one, and the old file waits under the other id while the toast
-// shows: Undo swaps them back, and the old file goes when the toast does.
+// shows: Undo swaps them back, and the old file goes when the toast does. A turn or flip goes with
+// its file, so the new one comes in as it came and Undo brings the old one back turned as it was.
 async function replaceMedia(id, file) {
   const item = named("media", id);
   if (!file || !item || !libraryReady()) return;
@@ -1109,16 +1110,17 @@ async function replaceMedia(id, file) {
     return forgetMedia(old);
   }
   showError(null);
-  offerReplaceUndo(id, old, item.name, `Replaced ${item.name}`);
+  const turned = asItCame(item) ? "" : turnText(item).toLowerCase();
+  offerReplaceUndo(id, old, item.name, turned, turned ? `Replaced ${item.name} and put it as it came. Undo puts the old one back, ${turned}.` : `Replaced ${item.name}`);
   await shownAgain(id);
 }
 
-function offerReplaceUndo(id, old, name, text) {
+function offerReplaceUndo(id, old, name, turned, text) {
   toast(text, async () => {
-    if (onScreen("media").includes(id)) return offerReplaceUndo(id, old, name, `${name} is on screen now, so it can't be put back. Take it off screen, then Undo.`);
+    if (onScreen("media").includes(id)) return offerReplaceUndo(id, old, name, turned, `${name} is on screen now, so it can't be put back. Take it off screen, then Undo.`);
     try {
       await invoke("media_swap", { id, with: old });
-      toast(`Put back ${name}`);
+      toast(turned ? `Put back ${name}, ${turned}` : `Put back ${name}`);
     } catch (fault) {
       showError(faultText(fault));
     }

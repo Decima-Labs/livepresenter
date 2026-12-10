@@ -1145,6 +1145,8 @@ impl Media {
         std::mem::swap(&mut here.titles, &mut there.titles);
         std::mem::swap(&mut here.start_ms, &mut there.start_ms);
         std::mem::swap(&mut here.end_ms, &mut there.end_ms);
+        std::mem::swap(&mut here.rotation, &mut there.rotation);
+        std::mem::swap(&mut here.flip, &mut there.flip);
         let kept = summary(&here);
         next.items.insert(id.clone(), here);
         next.items.insert(with.clone(), there);
