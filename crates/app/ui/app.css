@@ -372,7 +372,7 @@ input.switch:is(:focus-visible, :where(.keyed) :is(:focus, [data-ring])) { outli
 .mini:hover .slide { box-shadow: 0 0 0 2px var(--line-2); }
 .mini .slide { border-radius: var(--r-sm); box-shadow: 0 0 0 1px var(--line); }
 /* The stream overlay is keyed over the camera, so its clear parts show as a checkerboard, as an editor shows transparency. */
-#miniWords .slide { background: repeating-conic-gradient(var(--checker) 0 25%, var(--screen) 0 50%) 0 0 / 12px 12px; }
+#miniWords .slide { background: repeating-conic-gradient(var(--checker) 0 25%, var(--screen) 0 50%) 0 0 / 12px 12px var(--screen); }
 .brightness { margin: calc(var(--s-3) * -1) 0 calc(var(--s-3) * -1) auto; }
 .brightness > summary { list-style: none; }
 /* Placed by the Live heading rather than its details, so WebKit would keep drawing it after the details shut. */
@@ -457,6 +457,8 @@ body.filedrag .dropzone { border-color: var(--accent); color: var(--text); }
 .tile[aria-current=true] .pic { box-shadow: 0 0 0 2px var(--text); }
 .tile.is-live .pic { box-shadow: 0 0 0 2px var(--live); }
 .tile .dur { position: absolute; right: 5px; bottom: 5px; padding: 1px var(--s-2); border-radius: var(--r-xs); font: var(--w-medium) var(--t-xs)/1.4 var(--mono); color: var(--screen-ink); background: var(--scrim); font-variant-numeric: tabular-nums; }
+.tile .again { display: none; position: absolute; top: var(--s-2); left: var(--s-2); right: var(--s-2); padding: 1px var(--s-2); border-radius: var(--r-xs); text-align: center; font: var(--w-semi) var(--t-2xs)/1.4 var(--font); color: var(--screen-ink); background: var(--scrim); }
+.tile[aria-current=true]:not(.is-live) .again { display: block; }
 .tile .t { font-size: var(--t-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .theme .tn { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .audiobar { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--gap) var(--s-6); padding: var(--s-5); margin-bottom: var(--s-3); border: 1px solid var(--line); border-radius: var(--r); background: var(--raised); }
@@ -477,7 +479,9 @@ body.filedrag .dropzone { border-color: var(--accent); color: var(--text); }
 .item[data-sound] .warn-badge { right: var(--s-20); }
 .rowplay { position: absolute; right: var(--s-4); top: 50%; translate: 0 -50%; width: 24px; height: 24px; display: grid; place-items: center; border-radius: 50%; background: var(--raised); box-shadow: inset 0 0 0 1px var(--line-2); color: var(--text-2); font-size: var(--t-2xs); cursor: pointer; }
 .rowplay:hover { background: var(--hover); color: var(--text); }
-.item.is-playing .rowplay { background: var(--live); color: var(--live-ink); box-shadow: none; }
+.soundrow { position: relative; display: grid; }
+.rowplay { border: 0; padding: 0; }
+.soundrow.is-playing > .rowplay { background: var(--live); color: var(--live-ink); box-shadow: none; }
 .track.is-playing .t { color: var(--live); }
 .track.is-playing .t::before { content: "\25B6\FE0E"; margin-right: var(--s-3); font-size: var(--t-2xs); vertical-align: 1px; }
 .tile .m { font-size: var(--t-xs); }
@@ -525,12 +529,22 @@ body.filedrag .dropzone { border-color: var(--accent); color: var(--text); }
 .arr :is(span, button) { display: inline-flex; align-items: center; gap: var(--s-2); font: var(--w-semi) var(--t-xs) var(--font); padding: var(--s-2) var(--s-3); border-radius: var(--r-xs); background: var(--bg); border: 1px solid var(--line); color: var(--text-2); }
 .arr .ach { align-items: stretch; gap: 0; padding: 0; border: 0; background: none; }
 .arr :is(.ach, .x)::before { content: none; }
-.arr .ach > :first-child { border-radius: var(--r-xs) 0 0 var(--r-xs); }
+.arr .ach:has(> .go:not([hidden])) > :first-child { border-radius: var(--r-xs) 0 0 var(--r-xs); }
+.arr .go[hidden] { display: none; }
 .arr .x { justify-content: center; min-width: 24px; margin-left: -1px; padding: 0 var(--s-2); border-radius: 0 var(--r-xs) var(--r-xs) 0; font-size: var(--t-sm); color: var(--text-3); }
 .arr .x:disabled { opacity: .4; }
 .arrbar { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-4); padding: 0 var(--edge-wide) var(--s-6); }
 .arrbar:not(:has(> :not([hidden]))) { display: none; }
 .arrbar .arr { padding: 0; }
+.arrbar .jumpto { font: var(--w-semi) var(--t-xs) var(--font); letter-spacing: .04em; text-transform: uppercase; color: var(--text-3); }
+.arr .jump .kc { margin-left: var(--s-1); padding: 0 var(--s-2); font-size: var(--t-2xs); background: none; color: var(--text-3); }
+.arr .go { justify-content: center; min-width: var(--s-8); margin-left: -1px; padding: 0 var(--s-2); border-radius: 0 var(--r-xs) var(--r-xs) 0; font-size: var(--t-2xs); color: var(--text-3); }
+.arr .go::before { content: none; }
+.arr .go:not(:disabled):hover { color: var(--live); }
+.arr .go:disabled { opacity: .4; }
+.card .pen { position: absolute; top: var(--s-2); right: var(--s-2); display: grid; place-items: center; width: calc(var(--s-6) + var(--s-4)); height: calc(var(--s-6) + var(--s-4)); border-radius: var(--r-xs); font-size: var(--t-sm); color: var(--screen-ink); background: var(--scrim); opacity: 0; cursor: pointer; transition: opacity .12s var(--ease); }
+.card:is(:hover, :focus-visible) .pen { opacity: 1; }
+.card .pen:hover { background: var(--accent); }
 .arrpick { display: inline-flex; align-items: center; gap: var(--s-3); font: var(--w-semi) var(--t-xs) var(--font); color: var(--text-2); }
 .arrpick select.input { height: 26px; padding: 0 var(--s-16) 0 var(--s-4); font-size: var(--t-sm); }
 .card.is-live { box-shadow: 0 0 0 3px var(--live); }

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home with a made-up video and the operator app headless against it, through
 # `app_drive.sh`. It checks that the Media shelf is a grid of pictures, each video's with its length on it, and that
-# one click on the video puts it on every screen playing, in its player, with the player's time following the engine; that the program picture moves while it
+# a second click on the picked video puts it on every screen playing, in its player, with the player's time following the engine; that the program picture moves while it
 # plays, and the app lets go of each picture it moves on from;
 # that Pause holds it and Play carries on from there; that the scrubber is live only while the video is on
 # screen and shows the time still to run; that dragging the scrubber, Back 10 seconds and the Left arrow move the
@@ -44,7 +44,7 @@ ask bin 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=media]").clic
 [ "$(ui bin bin)" = '["Countdown|0:02|true", "Harbour clip|1:00|true"]' ] && [ "$(ui bin rows)" = '["Countdown", "Harbour clip"]' ] \
   && ok "the Media shelf is a grid of pictures, each video's showing its length: $(ui bin bin)" || fail "the Media shelf: $(cat "$evidence/bin.json")"
 
-ask playing 'd.$$("#shelf .tile").find(b=>b.querySelector(".t").textContent==="Harbour clip").click();await d.until(s=>s.player&&s.pp==="Pause");await d.until(s=>s.tc>="0:02")'
+ask playing 'const clip=()=>d.$$("#shelf .tile").find(b=>b.querySelector(".t").textContent==="Harbour clip");clip().click();await d.until(()=>clip().getAttribute("aria-current")==="true");clip().click();await d.until(s=>s.player&&s.pp==="Pause");await d.until(s=>s.tc>="0:02")'
 [ "$(status 's["live"].get("slide")')" = '{"kind": "video", "media": "clip"}' ] && [ "$(status 's.get("video",{}).get("playing")')" = true ] \
   && [ "$(ui playing state)" = "Playing on the audience screens" ] && [ "$(ui playing whatson)" = "Harbour clip · video playing" ] && [[ "$(ui playing tc)" == 0:0[2-9] ]] \
   && ok "one click on the video puts it on every screen playing, in its player, and the player counts with the engine: $(ui playing tc), engine at $(position) ms" \

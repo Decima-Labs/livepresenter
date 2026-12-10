@@ -7,7 +7,8 @@
 # out as ProPresenter's Clear All stops its audio, and says so, that a sound picked in a
 # playlist plays the playlist's sounds in turn from it, round to the first, that F5 (ProPresenter's Clear audio) fades it out, that the
 # Audio shelf lists the sound items with their lengths and the Media shelf doesn't, that clicking a track there picks
-# it without playing and opens it in the header, whose Add to playlist then adds it, that Add to playlist adds the picked track to a playlist, that double-clicking a track plays nothing and its play button plays the
+# it without playing and opens it in the header, whose Add to playlist then adds it, that Add to playlist adds the picked track to a playlist, that double-clicking a track plays nothing, that a sound's play button is a button of its own beside its row, that
+# in the media bin's Audio tab a click on a sound only picks it, Return plays it and its play button stops it, that its play button plays the
 # shelf through from it, round to the top, with its name, place and a time-left countdown, that Pause holds it with
 # the countdown still and Play plays on into the next track, that Fade out ends it, that with Shuffle on a track played from its button plays first and the rest of the bin follows in a random order, that the Live column shows the
 # track playing or paused with the same time left and a progress bar and drops it when it ends, that Play plays the
@@ -22,7 +23,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-sound
 usage="usage: scripts/verify/app-sound.sh [--bin <dir>]: starts the engine with a sound item and a video and the operator app headless against it, then plays the sound, turns it down and fades it out from the app while reading the Sound meter, plays, pauses and fades the Audio shelf while reading the Live column, and sets the video's volume"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const t=(s)=>($(s)||{}).textContent||"";return {tag,rowplay:(($$("#shelf .item").find(b=>b.querySelector(".t")?.textContent==="walk-in")||{querySelector:()=>null}).querySelector(".rowplay")||{}).ariaLabel||"",walkMeta:($$("#shelf .item").find(b=>b.querySelector(".t")?.textContent==="walk-in")?.querySelector(".m")||{}).textContent||"",nextUp:t("#nextSay"),nextOff:!!($("#nextBtn")||{}).disabled,cue:t("#cueTitle"),addTo:v("#addToBtn"),picked:t("#shelf .track[aria-current=true] .t"),plsheet:!!($("#sheetPlaylist")||{}).open,plh:t("#plH"),link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),meta:t("#cueMeta"),sound:v("#soundCue"),vol:v("#volRow"),volume:($("#volume")||{}).value,out:t("#volOut"),now:t("#soundNow"),meter:t("#meterDb"),empty:v("#cueEmpty"),head:t("#cueEmptyHead"),all:v("#soundAll")?t("#soundAll"):"",err:(v("#cueErr")?t("#cueErr"):"")+(v("#volErr")?t("#volErr"):""),tracks:$$("#shelf .track").map(b=>b.querySelector(".t").textContent+"|"+b.querySelector(".m").textContent),bar:t("#audioNow"),left:t("#audioLeft"),pp:t("#audioPlay"),on:t("#shelf .track.is-playing .t"),np:$$("#nowPlaying .np").map(r=>r.dataset.kind+"|"+r.querySelector(".n").textContent),npleft:t("#nowPlaying .np .left"),npw:(($("#nowPlaying .np .prog i")||{}).style||{}).width||"",toast:$("#toast").classList.contains("on")?t("#toastText"):"",clearAll:!$("#clearAll").disabled,shuffle:($("#audioShuffle")||{getAttribute:()=>""}).getAttribute("aria-pressed")||"",inOrder:window.inOrder||""}'
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const t=(s)=>($(s)||{}).textContent||"";return {tag,rowplay:(($$("#shelf .item").find(b=>b.querySelector(".t")?.textContent==="walk-in")?.parentElement||{querySelector:()=>null}).querySelector(":scope > button.rowplay")||{}).ariaLabel||"",binPlay:(($$("#binTiles .tile").find(b=>b.querySelector(".t")?.textContent==="hymn")?.parentElement||{querySelector:()=>null}).querySelector(":scope > button.rowplay")||{}).ariaLabel||"",walkMeta:($$("#shelf .item").find(b=>b.querySelector(".t")?.textContent==="walk-in")?.querySelector(".m")||{}).textContent||"",nextUp:t("#nextSay"),nextOff:!!($("#nextBtn")||{}).disabled,cue:t("#cueTitle"),addTo:v("#addToBtn"),picked:t("#shelf .track[aria-current=true] .t"),plsheet:!!($("#sheetPlaylist")||{}).open,plh:t("#plH"),link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),meta:t("#cueMeta"),sound:v("#soundCue"),vol:v("#volRow"),volume:($("#volume")||{}).value,out:t("#volOut"),now:t("#soundNow"),meter:t("#meterDb"),empty:v("#cueEmpty"),head:t("#cueEmptyHead"),all:v("#soundAll")?t("#soundAll"):"",err:(v("#cueErr")?t("#cueErr"):"")+(v("#volErr")?t("#volErr"):""),tracks:$$("#shelf .track").map(b=>b.querySelector(".t").textContent+"|"+b.querySelector(".m").textContent),bar:t("#audioNow"),left:t("#audioLeft"),pp:t("#audioPlay"),on:t("#shelf .track.is-playing .t"),np:$$("#nowPlaying .np").map(r=>r.dataset.kind+"|"+r.querySelector(".n").textContent),npleft:t("#nowPlaying .np .left"),npw:(($("#nowPlaying .np .prog i")||{}).style||{}).width||"",toast:$("#toast").classList.contains("on")?t("#toastText"):"",clearAll:!$("#clearAll").disabled,shuffle:($("#audioShuffle")||{getAttribute:()=>""}).getAttribute("aria-pressed")||"",inOrder:window.inOrder||""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -70,7 +71,7 @@ quiet="$(db turned)"
 ask faded 'd.$("#soundFade").click();await d.until(s=>s.now==="Not playing"&&s.meter==="Silent")'
 [ "$(playing)" = None ] && ok "Fade out ends the music and the meter goes back to Silent" || fail "fading out: engine $(playing), app $(cat "$evidence/faded.json")"
 
-ask walk-in 'await d.until(s=>!s.clearAll);d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="walk-in").querySelector(".rowplay").click();await d.until(s=>s.now.startsWith("Playing")&&s.clearAll)'
+ask walk-in 'await d.until(s=>!s.clearAll);d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="walk-in").parentElement.querySelector(":scope > button.rowplay").click();await d.until(s=>s.now.startsWith("Playing")&&s.clearAll)'
 ask cleared 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"F1",bubbles:true,cancelable:true}));await d.until(s=>s.toast!=="");await d.until(s=>s.now==="Not playing")'
 wait_for "the engine to finish the fade" '[ "$(playing)" = None ]' '"$cli" audio status' && [ "$(ui cleared toast)" = "Cleared the music" ] \
   && ok "with only the walk-in playing, Clear all is ready, and F1 fades the music out and says \"$(ui cleared toast)\"" || fail "F1 with music playing: engine $(playing), app $(cat "$evidence/cleared.json")"
@@ -95,7 +96,14 @@ after="$("$cli" playlist list 2>> "$log" | python3 -I -c 'import json,sys; print
 [ "$((after - before))" = 1 ] && [ "$(ui binadd plh)" = "Add hymn to a playlist" ] && ok "Add to playlist adds the picked track to Before service" || fail "adding the track: hymn in it $before then $after times, app $(cat "$evidence/binadd.json")"
 ask bindbl 'd.$$("#shelf .track").find(b=>b.querySelector(".t").textContent==="hymn").dispatchEvent(new MouseEvent("dblclick",{bubbles:true}));await d.hold(1500)'
 [ "$(playing)" = None ] && ok "double-clicking a track plays nothing" || fail "double-clicking a track: engine $(playing), app $(cat "$evidence/bindbl.json")"
-ask binplay 'd.$$("#shelf .track").find(b=>b.querySelector(".t").textContent==="hymn").querySelector(".rowplay").click();await d.until(s=>s.bar==="hymn \u00b7 1 of 2"&&s.on==="hymn"&&s.pp==="Pause"&&s.left!=="")'
+hymntile='d.$$("#binTiles .tile").find(b=>b.querySelector(".t")?.textContent==="hymn")'
+ask binaudio 'd.$("#binTabs [data-bintab=audio]").click();await d.until(()=>!!'"$hymntile"');'"$hymntile"'.click();await d.until(s=>s.binPlay==="Play");await d.hold(1000)'
+[ "$(playing)" = None ] && ok "in the bin's Audio tab a click on a sound picks it, plays nothing, and a play button of its own sits beside it" || fail "clicking a sound in the bin: engine $(playing), app $(cat "$evidence/binaudio.json")"
+ask binreturn "$hymntile"'.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));await d.until(s=>s.binPlay==="Stop")'
+[ "$(playing)" = hymn ] && ok "Return on the bin's picked sound plays it, and its button turns to Stop" || fail "Return on a bin sound: engine $(playing), app $(cat "$evidence/binreturn.json")"
+ask binstop "$hymntile"'.parentElement.querySelector(":scope > button.rowplay").click();await d.until(s=>s.binPlay==="Play");d.$("#binTabs [data-bintab=media]").click()'
+wait_for "the bin's Stop to fade the sound out" '[ "$(playing)" = None ]' '"$cli" audio status' && ok "the bin sound's Stop button fades it out" || fail "Stop on a bin sound: engine $(playing), app $(cat "$evidence/binstop.json")"
+ask binplay 'd.$$("#shelf .track").find(b=>b.querySelector(".t").textContent==="hymn").parentElement.querySelector(":scope > button.rowplay").click();await d.until(s=>s.bar==="hymn \u00b7 1 of 2"&&s.on==="hymn"&&s.pp==="Pause"&&s.left!=="")'
 ask counted 'const from=d.snap("").left;await d.hold(1000);await d.until(s=>s.left!==""&&s.left!==from)'
 started="$(secs "$(ui binplay left)")"; counted="$(secs "$(ui counted left)")"
 [ "$(queued)" = hymn,walk-in ] && [ "$started" -ge 4 ] && [ "$started" -le 6 ] && [ "$counted" -lt "$started" ] \
@@ -124,7 +132,7 @@ wait_for "the engine to finish the fade" '[ "$(playing)" = None ]' '"$cli" audio
 ask video 'd.$("#shelves [data-shelf=media]").click();await d.until(s=>s.rows.includes("welcome"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="welcome").click();await d.until(s=>s.vol&&!s.sound&&s.out==="100%");{const v=d.$("#volume");v.value="30";v.dispatchEvent(new Event("input"));}await d.hold(1000)'
 [ "$(volume welcome)" = 30 ] && [ -z "$(ui video err)" ] \
   && ok "a picked video's slider starts at 100% and sets the video's volume to 30" || fail "the video's volume: engine $(volume welcome), app $(cat "$evidence/video.json")"
-ask vidlive 'await d.until(s=>s.np.length===1&&s.np[0].startsWith("video|welcome")&&s.npleft!=="")'
+ask vidlive 'd.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="welcome").click();await d.until(s=>s.np.length===1&&s.np[0].startsWith("video|welcome")&&s.npleft!=="")'
 case "$(ui vidlive np)" in '["video|welcome'*) [ -n "$(ui vidlive npw)" ] ;; *) false ;; esac \
   && ok "the Live column shows the video playing with $(ui vidlive npleft) left" || fail "the Live column's video: $(cat "$evidence/vidlive.json")"
 
@@ -170,7 +178,7 @@ for tone in 3:330 4:550 5:770 6:880; do
   setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=${tone#*:}:sample_rate=48000:duration=6" -ac 2 -c:a aac -b:a 192k "$files/tone-${tone%%:*}.m4a"
   setup "$cli" media import "$files/tone-${tone%%:*}.m4a" --id "tone-${tone%%:*}"
 done
-ask shuffled 'd.$("#shelves [data-shelf=audio]").click();await d.until(s=>s.tracks.length===6&&s.shuffle==="false");d.$("#audioShuffle").click();await d.until(s=>s.shuffle==="true");const o=audioOrder(),at=o.indexOf("hymn");window.inOrder=[...o.slice(at),...o.slice(0,at)].join(",");for(let i=0;i<8;i++){d.$$("#shelf .track").find(b=>b.querySelector(".t").textContent==="hymn").querySelector(".rowplay").click();await d.hold(800);await d.until(s=>s.bar==="hymn \u00b7 1 of 6");if(app.audio.media.join(",")!==window.inOrder)break;}'
+ask shuffled 'd.$("#shelves [data-shelf=audio]").click();await d.until(s=>s.tracks.length===6&&s.shuffle==="false");d.$("#audioShuffle").click();await d.until(s=>s.shuffle==="true");const o=audioOrder(),at=o.indexOf("hymn");window.inOrder=[...o.slice(at),...o.slice(0,at)].join(",");for(let i=0;i<8;i++){d.$$("#shelf .track").find(b=>b.querySelector(".t").textContent==="hymn").parentElement.querySelector(":scope > button.rowplay").click();await d.hold(800);await d.until(s=>s.bar==="hymn \u00b7 1 of 6");if(app.audio.media.join(",")!==window.inOrder)break;}'
 order="$(queued)"
 [ "$(ui shuffled shuffle)" = true ] && [ "${order%%,*}" = hymn ] && [ "$order" != "$(ui shuffled inOrder)" ] \
   && [ "$(tr , '\n' <<< "$order" | sort | tr '\n' ,)" = "$(ui shuffled inOrder | tr , '\n' | sort | tr '\n' ,)" ] \

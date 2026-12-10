@@ -545,6 +545,7 @@ function markRow(button) {
 
 function markShelf() {
   for (const button of document.querySelectorAll("#shelf .item, #binTiles .item, #plDockRows .item")) if (button.marks) markRow(button);
+  put($("#binHelp"), binHelpText());
   const { off, title } = rowAdd();
   for (const add of document.querySelectorAll("#shelf .rowadd")) {
     if (add.disabled !== off) add.disabled = off;
@@ -656,7 +657,7 @@ function cueRow(cue, meta, from = null) {
     onPick: () => pickCue(cue, from),
     warning: cueWarning(cue),
   });
-  if (from && cue.kind === "media" && named("media", cue.media)?.kind === "audio") soundRow(button, cue.media, () => pickCue(cue, from, null, true));
+  if (cue.kind === "media" && named("media", cue.media)?.kind === "audio") soundRow(button, cue.media, () => pickCue(cue, from, null, true));
   button.browse = () => (hintsInstead(cue, from) ? hintRow(from) : pickCue(cue, from));
   button.addEventListener("contextmenu", (event) => {
     const lead = cueItems(cue, 0, from);
@@ -1366,11 +1367,24 @@ function renamingTile(item, input) {
 
 const MEDIA_WORD = { image: "picture", video: "video", audio: "sound" };
 const NAME_HINT = "Name it, like Welcome loop";
+const DOUBLE_CLICK_MS = 350;
 const UUID_NAME = /^[0-9a-f]{8}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{4}-?[0-9a-f]{12}$/i;
 
-// A name a machine gave, such as a UUID brought over from another app, reads as Untitled until someone names it.
-function readableMedia(item) {
-  return UUID_NAME.test(item.name?.trim() ?? "") ? { ...item, name: `Untitled ${MEDIA_WORD[item.kind] ?? "media"}` } : item;
+const UNTITLED = new WeakSet();
+
+// A name a machine gave, such as a UUID brought over from another app, reads as Untitled until someone names it, and
+// a second of a kind as Untitled picture 2, numbered in shelf order.
+function readableMedia(list) {
+  if (!list) return list;
+  const count = {};
+  return list.map((item) => {
+    if (!UNTITLED.has(item) && !UUID_NAME.test(item.name?.trim() ?? "")) return item;
+    const word = MEDIA_WORD[item.kind] ?? "media";
+    count[word] = (count[word] ?? 0) + 1;
+    const untitled = { ...item, name: `Untitled ${word}${count[word] > 1 ? ` ${count[word]}` : ""}` };
+    UNTITLED.add(untitled);
+    return untitled;
+  });
 }
 
 // "Welcome loop · video · 0:42", the tooltip a media tile shows.
@@ -1417,18 +1431,32 @@ function tileName(name) {
   return el("span", { className: "tn", title: name }, name);
 }
 
-// One click on its picture puts a picture, video or camera live, as a media bin does in a service. A click on its
-// name only picks it, as its name is where a double-click renames it.
+// A first click anywhere on a picture, video or camera picks it and a second puts it live, so a pointer resting on
+// the bin never shows something by mistake. A second click on its name waits out a double-click, which renames it.
 function binTile(button, kind) {
   button.classList.add("tile");
   button.title = button.querySelector(".t")?.textContent ?? "";
   button.dataset.kind = kind;
-  button.prepend(el("span", { className: "pic" }));
+  button.prepend(el("span", { className: "pic" }, el("span", { className: "again" }, "Click to show")));
+  button.addEventListener("click", () => { button.armed = button.getAttribute("aria-current") === "true"; }, { capture: true });
+  const show = () => {
+    if (button.getAttribute("aria-current") === "true" && app.link === "up" && !app.sending && !locked()) showSlide(app.pick.cue, 0, null);
+  };
   button.addEventListener("click", (event) => {
-    if (event.target.closest?.(".t")) return;
-    if (app.link === "up" && !app.sending && !locked()) showSlide(app.pick.cue, 0, null);
+    if (!button.armed || kind === "audio" || event.detail > 1) return;
+    if (!event.target.closest?.(".t")) return show();
+    clearTimeout(button.showSoon);
+    button.showSoon = setTimeout(show, DOUBLE_CLICK_MS);
   });
+  button.addEventListener("dblclick", () => clearTimeout(button.showSoon));
   return button;
+}
+
+function binHelpText() {
+  const cue = app.pick.kind === "cue" ? app.pick.cue : null;
+  const item = cue?.kind === "media" ? named("media", cue.media) : null;
+  if (item && (item.kind === "audio") === (bin.tab === "audio") && item.kind !== "audio" && cueKey(liveCue()?.cue) !== cueKey(cue)) return `Click again to show ${item.name} on every screen.`;
+  return bin.chosen.size > 1 ? `${bin.chosen.size} chosen. Drag one to bring them all.` : "Drag onto the playlist or a slide. Command-click chooses several.";
 }
 
 // The media bin: a tile per picture, video and live input, or per sound, each dragged onto the playlist or a
@@ -1453,7 +1481,6 @@ function renderBin() {
   const inputs = sound ? [] : (app.inputs ?? []).map((input) => binCard({ kind: "input", input: input.input }, "Live input", "input"));
   const media = shelfList("media").filter((item) => (item.kind === "audio") === sound).map((item) => binCard({ kind: "media", media: item.id }, item.kind[0].toUpperCase() + item.kind.slice(1), item.kind, item));
   const tiles = [...inputs, ...media];
-  $("#binHelp").textContent = bin.chosen.size > 1 ? `${bin.chosen.size} chosen. Drag one to bring them all.` : "Drag onto the playlist or a slide. Command-click chooses several.";
   $("#binTiles").replaceChildren(tiles.length ? el("div", { className: "bin" }, ...tiles)
     : emptyState(sound ? "No sound yet" : "No pictures or video yet", "Drag files here from the Finder to bring them into the library."));
   markShelf();
@@ -1494,7 +1521,7 @@ function binCard(cue, meta, kind, item = null) {
   if (!item) return tile;
   renameOnName(tile, item.id, "bin");
   const pic = tile.querySelector(".pic");
-  if (kind === "audio") return tile;
+  if (kind === "audio") return placed(tile);
   pic.show = () => mediaThumb(item.id).then((url) => url && pic.prepend(el("img", { src: url, alt: "", draggable: false })));
   if (mediaThumbs.has(item.id)) pic.show();
   else thumbsInView($("#binTiles")).observe(pic);
@@ -1757,7 +1784,7 @@ function itemRow(playlist, cue, at) {
     event.dataTransfer?.setData("text/plain", cueLabel(cue));
   });
   item.addEventListener("dragend", endPlaylistDrag);
-  return item;
+  return placed(item);
 }
 
 function itemTarget(event) {
@@ -1988,18 +2015,19 @@ function playSound(media) {
   soundCommand("audio_play", { play: { media: [media], repeat: true, crossfade_ms: 0 } });
 }
 
-// A sound plays the same way wherever it sits: a click only picks it, and its row's play button, or Return on the
-// row, plays it, so a stray click never cuts into the music that's on. The button stops it while it plays.
+// A sound plays the same way wherever it sits: a click only picks it, and its play button, or Return on the row,
+// plays it, so a stray click never cuts into the music that's on. The button stops it while it plays. The row and
+// its play button are sibling buttons in one pair, so each takes focus and is announced on its own.
 function soundRow(button, media, play) {
   button.dataset.sound = media;
-  const glyph = el("span", { className: "rowplay", role: "button" });
-  glyph.addEventListener("click", (event) => {
-    event.stopPropagation();
+  const glyph = el("button", { className: "rowplay", type: "button" });
+  glyph.addEventListener("click", () => {
     if (app.link !== "up" || app.audio === undefined) return;
     if (soundOn(media)) fadeSound();
     else play();
   });
-  button.append(glyph);
+  button.playButton = glyph;
+  button.pair = el("div", { className: "soundrow" }, button, glyph);
   button.addEventListener("keydown", (event) => {
     if (event.key !== "Enter" || event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) return;
     event.preventDefault();
@@ -2015,7 +2043,8 @@ function soundOn(media) {
 function markSound(button) {
   const on = soundOn(button.dataset.sound);
   button.classList.toggle("is-playing", on);
-  const glyph = button.querySelector(".rowplay");
+  button.pair.classList.toggle("is-playing", on);
+  const glyph = button.playButton;
   const label = on ? "Stop" : "Play";
   if (glyph.ariaLabel === label) return;
   glyph.ariaLabel = label;
@@ -2024,7 +2053,12 @@ function markSound(button) {
 }
 
 function markSounds() {
-  for (const button of document.querySelectorAll("#shelf [data-sound]")) markSound(button);
+  for (const button of document.querySelectorAll("#shelf [data-sound], #binTiles [data-sound]")) markSound(button);
+}
+
+// A row as it goes into a list: a sound's row with its play button beside it, any other row alone.
+function placed(button) {
+  return button.pair ?? button;
 }
 
 function trackRow(item) {
@@ -2050,7 +2084,7 @@ function trackRow(item) {
     const items = mediaItems(item.id);
     if (items.length) openMenu(menuAt(event, button), items);
   });
-  return button;
+  return placed(button);
 }
 
 function pickedTrack() {
@@ -2184,6 +2218,7 @@ function markPick() {
   const live = liveCue();
   const locked = app.link !== "up" || app.sending;
   const sheet = app.pick.kind === "sheet";
+  const aimed = sheet ? -1 : aimedSlide();
   for (const card of $("#cueSlides").querySelectorAll(".card")) {
     const i = Number(card.dataset.index);
     const at = sheet ? Number(card.dataset.at) : null;
@@ -2191,10 +2226,15 @@ function markPick() {
     const here = !!live && !!item?.cue && cueKey(live.cue) === cueKey(item.cue)
       && (!sheet || !app.liveFrom || (app.liveFrom.playlist === app.pick.playlist && app.liveFrom.at === at));
     card.classList.toggle("is-live", here && i === live.index);
-    card.classList.toggle("is-next", here && i !== live.index && i === nextOn(item.off ?? [], live.index));
+    card.classList.toggle("is-next", aimed >= 0 ? i === aimed : here && i !== live.index && i === nextOn(item.off ?? [], live.index));
     card.disabled = locked;
   }
-  for (const chip of $("#cueArr").children) chip.disabled = locked || chip.dataset.none === "1";
+  for (const jump of $("#cueArr").querySelectorAll(".jump")) jump.disabled = jump.dataset.none === "1";
+  // Only the chip jumped to shows its play glyph, so a long arrangement stays on one line.
+  for (const go of $("#cueArr").querySelectorAll(".go")) {
+    go.disabled = locked || go.dataset.none === "1";
+    go.hidden = Number(go.dataset.first) !== aimed;
+  }
 }
 
 function buildPick() {
@@ -2225,7 +2265,7 @@ function buildPick() {
   const fires = groups ? slideFires(app.slides.song, cue) : [];
   const ownMoves = groups ? slideOwnMoves(app.slides.song, cue) : [];
   const off = app.slides?.off ?? [];
-  $("#cueArr").hidden = !groups;
+  $("#cueArr").hidden = $("#jumpTo").hidden = !groups;
   $("#editBtn").hidden = !app.slides?.song;
   $("#addToBtn").hidden = !cue || header;
   const picture = cue?.kind === "media" && named("media", cue.media)?.kind === "image";
@@ -2272,24 +2312,12 @@ function buildPick() {
     const at = next;
     const count = sectionSlides(app.slides.song, id);
     next += count;
-    const chip = groupChip(id, "", "button", app.slides.song.sections);
-    chip.type = "button";
-    // A group's transition is a short mark on its first chip only, named in its tooltip, so a long
+    // A group's transition mark and key cap show on its first chip only, both named in its tooltip, so a long
     // arrangement stays on one line.
-    const move = marked.has(id) ? null : app.slides.song.sections.find((s) => s.id === id)?.transition;
+    const again = marked.has(id);
+    const move = again ? null : app.slides.song.sections.find((s) => s.id === id)?.transition;
     marked.add(id);
-    if (move) {
-      chip.title = `Every ${sectionLabel(id)} slide ${moveVerb(move)}`;
-      chip.append(el("span", { className: "mv", role: "img", "aria-label": moveText(move), "data-move": moveText(move) }));
-    }
-    const first = nextOn(off, at - 1);
-    if (!(first < at + count)) chip.dataset.none = "1";
-    chip.addEventListener("click", () => showSlide(cue, first, app.pick.from));
-    chip.addEventListener("contextmenu", (event) => {
-      event.preventDefault();
-      cueGroupMenu(menuAt(event, chip), cue, id);
-    });
-    return chip;
+    return jumpChip(id, nextOn(off, at - 1), at + count, cue, move, again);
   }));
   $("#cueSlides").replaceChildren(...(list ?? []).map((s, i) => {
     const face = slideFace(s);
@@ -2300,6 +2328,7 @@ function buildPick() {
       el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), ...(chip ? [chip] : []), ...(labels[i] ? [el("span", { className: "lbl" }, labels[i])] : []), ...(ownMoves[i] ? [el("span", { className: "mv", title: `Its own transition, in place of every ${sectionLabel(groups[i])} slide's` }, moveText(ownMoves[i]))] : []), ...(fires[i] ? [macroMark(fires[i], "as the slide goes up")] : []), el("span", { className: "tx" }, (face.text ?? "").split("\n")[0])));
     if (chip) card.style.setProperty("--gc", chip.style.getPropertyValue("--gc"));
     card.dataset.index = String(i);
+    if (groups && slideEditable(cue)) card.append(editPencil(i));
     offCard(card, off.includes(i));
     card.addEventListener("click", () => off.includes(i) || showSlide(cue, i, app.pick.from));
     card.addEventListener("contextmenu", (event) => {
@@ -2564,7 +2593,7 @@ async function loadLibrary() {
   app.libraryLoading = true;
   const edits = app.libraryEdits;
   const [answers, missing] = await Promise.all([
-    Promise.all(SHELVES.map((shelf) => invoke(shelf).then((body) => ({ list: body[shelf]?.filter((item) => !app.leaving.has(item.id)).map(shelf === "media" ? readableMedia : (item) => item) }), (fault) => ({ fault })))),
+    Promise.all(SHELVES.map((shelf) => invoke(shelf).then((body) => ({ list: (shelf === "media" ? readableMedia : (list) => list)(body[shelf]?.filter((item) => !app.leaving.has(item.id))) }), (fault) => ({ fault })))),
     invoke("missing_media").then((body) => new Set(body.missing.map((item) => item.media)), () => null),
   ]);
   const settings = await invoke("settings").catch(() => null);
@@ -4499,6 +4528,87 @@ function showGroup(event) {
   if (at >= 0 && app.link === "up" && !app.sending) showSlide(app.pick.cue, at, app.pick.from);
 }
 
+// Letter and number keys act only where the operator was last working the slides: the item, the Live column or the
+// list it came from. A key that misses a text box anywhere else changes nothing on the screens.
+const SLIDE_KEY_ZONE = "#cuePane, .livecol, #shelf";
+function slideKeysHere() {
+  const on = document.activeElement;
+  return on && on !== document.body ? !!on.closest(SLIDE_KEY_ZONE) : app.pressedIn !== "elsewhere";
+}
+
+for (const type of ["pointerdown", "click"]) {
+  document.addEventListener(type, (event) => {
+    const at = event.target instanceof Element ? event.target : null;
+    app.pressedIn = at?.closest(SLIDE_KEY_ZONE) ? "slides" : "elsewhere";
+    app.pressedTile = !!at?.closest(".tile:not([data-kind=audio])");
+  }, true);
+}
+
+// The key cap a group's chip shows: its verse number, else its first letter.
+function groupCap(id) {
+  const keys = groupKeys(id);
+  return (keys[1] ?? keys[0] ?? "").toUpperCase();
+}
+
+// A Jump to chip outlines its group's first slide as next and scrolls to it; Return, Next or its play glyph shows it.
+function jumpChip(id, first, end, cue, move, again) {
+  const label = sectionLabel(id);
+  const cap = groupCap(id);
+  const none = !(first < end);
+  const jump = groupChip(id, "jump", "button", app.slides.song.sections);
+  jump.type = "button";
+  jump.title = `Jump to ${label}${cap ? ` (${cap})` : ""}. Return shows it.${move ? ` Every ${label} slide ${moveVerb(move)}.` : ""}`;
+  if (move) jump.append(el("span", { className: "mv", role: "img", "aria-label": moveText(move), "data-move": moveText(move) }));
+  if (cap && !again) jump.append(el("kbd", { className: "kc" }, cap));
+  jump.addEventListener("click", () => aimAt(first));
+  jump.addEventListener("contextmenu", (event) => {
+    event.preventDefault();
+    cueGroupMenu(menuAt(event, jump), cue, id);
+  });
+  const go = el("button", { className: "go", type: "button", title: `Show ${label} now`, ariaLabel: `Show ${label} now` }, "▶");
+  go.dataset.first = String(first);
+  go.hidden = first !== aimedSlide();
+  go.addEventListener("click", () => { if (app.link === "up" && !app.sending) showSlide(cue, first, app.pick.from); });
+  if (none) jump.dataset.none = go.dataset.none = "1";
+  return el("span", { className: "ach" }, jump, go);
+}
+
+// The slide picked with Jump to in the item on show, or -1.
+function aimedSlide() {
+  const aim = app.aim;
+  return aim && app.pick.kind === "cue" && aim.key === cueKey(app.pick.cue) && aim.from?.playlist === app.pick.from?.playlist && aim.from?.at === app.pick.from?.at ? aim.index : -1;
+}
+
+function aimAt(index) {
+  app.aim = { key: cueKey(app.pick.cue), from: app.pick.from, index };
+  markPick();
+  renderButtons();
+  $(`#cueSlides .card[data-index="${index}"]`)?.scrollIntoView({ block: "nearest" });
+}
+
+// Return shows the slide picked with Jump to, or the picture or video tile picked with a click.
+function showPicked() {
+  if (app.link !== "up" || app.sending || locked()) return;
+  const at = aimedSlide();
+  if (at >= 0) return showSlide(app.pick.cue, at, app.pick.from);
+  showSlide(app.pick.cue, 0, null);
+}
+
+function tilePicked() {
+  const cue = app.pick.kind === "cue" ? app.pick.cue : null;
+  const kind = cue?.kind === "media" ? named("media", cue.media)?.kind : cue?.kind === "input" ? "input" : null;
+  return app.pressedTile && !!kind && kind !== "audio" && cueKey(liveCue()?.cue) !== cueKey(cue);
+}
+
+function editPencil(index) {
+  const pen = el("span", { className: "pen", role: "button", title: "Edit words (⌘E)", ariaLabel: "Edit words" }, "✎");
+  pen.addEventListener("click", (event) => {
+    event.stopPropagation();
+    if (slideEditable(app.pick.cue)) openEditor(index);
+  });
+  return pen;
+}
+
 function groupKind(id) {
   const label = sectionLabel(id);
   return /^verse/i.test(label) ? "verse" : /^(chorus|bridge|tag)/i.exec(label)?.[1].toLowerCase() ?? "other";
@@ -5436,7 +5546,7 @@ async function importNow(store, sheet, err, shelf, cueFor) {
     if (store === importDeck) $("#find").value = "";
     await loadLibrary();
     pickCue(cueFor(stored));
-    if (store === importDeck) startRename("media", stored.id, "shelf", NAME_HINT);
+    if (store === importDeck) nameFresh(stored.id, "shelf", cueLabel(cueFor(stored)));
   } catch (fault) {
     sheetError($(err), fault);
   } finally {
@@ -6636,24 +6746,33 @@ function renderButtons() {
   renderStageNote();
   const cue = liveCue();
   $("#backBtn").disabled = !up || app.sending || !cue || (cue.index === 0 && !neighbour(-1));
-  $("#nextBtn").disabled = !up || app.sending || (!cue && !app.resume);
-  renderNext(cue);
+  const aim = aimedSlide();
+  $("#nextBtn").disabled = !up || app.sending || (aim < 0 && !cue && !app.resume);
+  renderNext(cue, aim);
   renderPick();
 }
 
-function renderNext(cue) {
+// A slide picked with Jump to is what Next shows, so the Next monitor shows it too.
+function renderNext(cue, aim) {
   const items = named("playlists", app.liveFrom?.playlist)?.items;
-  const key = JSON.stringify(cue ? [cueKey(cue.cue), cue.index, app.liveSlides && app.liveSlidesRead, app.liveFrom, app.soundAt, items] : [cueKey(app.resume?.cue)]);
+  const key = JSON.stringify(aim >= 0 ? ["aim", cueKey(app.pick.cue), aim, app.slides?.list?.length]
+    : cue ? [cueKey(cue.cue), cue.index, app.liveSlides && app.liveSlidesRead, app.liveFrom, app.soundAt, items] : [cueKey(app.resume?.cue)]);
   if (app.aheadFor !== key) {
     app.aheadFor = key;
-    app.ahead = !cue && app.resume ? { say: `carries on from ${cueLabel(app.resume.cue)}`, slide: null } : null;
-    if (cue && app.liveSlides) aheadOf(cue).then((ahead) => {
+    app.ahead = aim >= 0 ? aimedAhead(aim) : !cue && app.resume ? { say: `carries on from ${cueLabel(app.resume.cue)}`, slide: null } : null;
+    if (aim < 0 && cue && app.liveSlides) aheadOf(cue).then((ahead) => {
       if (app.aheadFor !== key) return;
       app.ahead = ahead;
       drawNext();
     });
   }
   drawNext();
+}
+
+function aimedAhead(at) {
+  const list = app.slides?.list;
+  const groups = slideGroups(app.slides?.song, list, app.pick.cue);
+  return { say: groups ? sectionLabel(groups[at]) : `Slide ${at + 1}`, slide: list?.[at] ?? null };
 }
 
 // The engine's Next: the live item's next switched-on slide, else the playlist's next item that has
@@ -6845,7 +6964,9 @@ function storeMedia(item) {
   const list = app.library.media?.list;
   if (!list) return;
   const at = list.findIndex((m) => m.id === item.id);
-  if (at >= 0) list[at] = readableMedia(item);
+  if (at < 0) return;
+  list[at] = item;
+  list.splice(0, list.length, ...readableMedia(list));
 }
 
 function renderMeter() {
@@ -7238,6 +7359,7 @@ function followLive() {
 // Puts a slide live, remembering the playlist place it came from, if any. A video plays as it goes
 // up, as a click on one does in ProPresenter.
 async function showSlide(cue, slide, from) {
+  app.aim = null;
   keepLiveFrom(from ? { ...from, key: cueKey(cue) } : null);
   const refused = await send({ area: "live", type: "show_cue", cue, slide, ...fromPart(from) });
   if (refused || liveCue()?.slide.kind !== "video" || app.video?.playing) return refused;
@@ -7291,6 +7413,7 @@ function neighbour(delta) {
 // The engine steps from what is live there, as a Stream Deck or the phone may have moved it since
 // the last poll.
 async function step(delta) {
+  if (delta > 0 && aimedSlide() >= 0) return showPicked();
   const was = liveCue() ?? (delta > 0 ? app.resume : null);
   if (!was && delta > 0) return $("#cueSlides .card:not(:disabled, .is-off)")?.click();
   if (delta > 0 && liveCue() && app.ahead?.end && !$("#nextBtn").disabled) return endClear();
@@ -7758,12 +7881,13 @@ async function undoClear() {
 let toastTimer;
 // `undo` is true for a clear, which Z also takes back, or the function that takes back a delete;
 // `done` runs once the toast goes, or another replaces it, without Undo.
-function toast(text, undo, done) {
+function toast(text, undo, done, act = "Undo") {
   settleToast();
   app.toastUndo = typeof undo === "function" ? undo : null;
   app.toastDone = done ?? null;
   $("#toastText").textContent = text;
   $("#toastUndo").hidden = !undo;
+  $("#toastAct").textContent = act;
   $("#toastUndo kbd").hidden = !!app.toastUndo;
   $("#toast").classList.add("on");
   armToast(undo ? 8000 : 2600);
@@ -7795,6 +7919,16 @@ function releaseToast(by) {
   toastHeld.delete(by);
   if (toastHeld.size || !$("#toast").classList.contains("on") || toastTimer !== null) return;
   armToast(Math.max(toastLeft, 1500));
+}
+
+// A file just brought in has its name ready to type over, unless something is on the screens: then a key meant for
+// the slides would land in the name box, so the toast offers Name it… instead and focus stays where it was.
+function nameFresh(id, where, name) {
+  if (describeLive(app.live) == null) {
+    toast(`Brought ${name} into the library`);
+    return startRename("media", id, where, NAME_HINT);
+  }
+  toast(`Brought ${name} into the library`, () => startRename("media", id, where, NAME_HINT), null, "Name it…");
 }
 
 function hideToast() {
@@ -10093,10 +10227,11 @@ const KEYS = [
   { group: "Slides", keys: ["ArrowRight", " ", "PageDown"], label: "Next slide, or the picked item's first when nothing is up; after the last, the next item or the background", run: () => step(1), live: ["PageDown"], button: "#nextBtn" },
   { group: "Slides", keys: ["ArrowLeft", "PageUp"], label: "Previous slide", run: () => step(-1), live: ["PageUp"], button: "#backBtn" },
   // ProPresenter's slide number. In a song, 1–9 go to a verse first, below.
-  { group: "Slides", caps: ["0–9 then ↩"], label: "Go to the slide with that number, counting from 1", match: slideNumberKey, run: slideNumber },
+  { group: "Slides", caps: ["0–9 then ↩"], label: "Go to the slide with that number, counting from 1", match: (event) => slideKeysHere() && slideNumberKey(event), run: slideNumber },
+  { group: "Slides", keys: ["Enter"], label: "Show the slide picked with Jump to, or the picture picked with a click", when: () => !document.activeElement?.closest("button:not(.tile, .jump)") && ((slideKeysHere() && aimedSlide() >= 0) || tilePicked()), run: showPicked },
   // ProPresenter's group hot keys. Z stays Undo, as it comes first.
-  { group: "Song groups", caps: ["A–Z"], label: "Next group whose name starts with the letter, like C for Chorus", match: (event) => /^[a-z]$/i.test(event.key) && groupSlide(event.key.toLowerCase()) >= 0, run: showGroup },
-  { group: "Song groups", caps: ["1–9"], label: "That verse", match: (event) => /^[1-9]$/.test(event.key) && groupSlide(event.key) >= 0, run: showGroup },
+  { group: "Song groups", caps: ["A–Z"], label: "Next group whose name starts with the letter, like C for Chorus", match: (event) => /^[a-z]$/i.test(event.key) && slideKeysHere() && groupSlide(event.key.toLowerCase()) >= 0, run: showGroup },
+  { group: "Song groups", caps: ["1–9"], label: "That verse", match: (event) => /^[1-9]$/.test(event.key) && slideKeysHere() && groupSlide(event.key) >= 0, run: showGroup },
   { group: "Playlist", keys: ["Alt+ArrowUp"], label: "Move the open playlist item up", run: () => stepItem(-1), when: () => app.mode === "run" && !!app.pick.from },
   { group: "Playlist", keys: ["Alt+ArrowDown"], label: "Move the open playlist item down", run: () => stepItem(1), when: () => app.mode === "run" && !!app.pick.from },
   { group: "Playlist", keys: ["Shift+Enter"], label: "Add the picked song to the playlist beside the library, after its live item, to run next", run: () => addPicked(true), when: canAddPicked },
@@ -10427,11 +10562,6 @@ $("#newPlBtn").addEventListener("click", () => openPlaylistSheet(null));
 $("#newSvcBtn").addEventListener("click", openServiceSheet);
 $("#svcName").addEventListener("input", renderServiceSheet);
 $("#addToBtn").addEventListener("click", () => { if (app.pick.cue) openPlaylistSheet(app.pick.cue); });
-// As in ProPresenter: a double-click's first click puts the slide live, and the double-click opens the editor on it.
-$("#cueSlides").addEventListener("dblclick", (event) => {
-  const card = event.target.closest(".card");
-  if (card && card.dataset.at === undefined && slideEditable(app.pick.cue)) openEditor(Number(card.dataset.index));
-});
 $("#plName").addEventListener("input", renderPlaylistSheet);
 $("#plFind").addEventListener("input", renderPlaylistSheet);
 $("#plFind").addEventListener("keydown", (event) => {
@@ -10566,8 +10696,8 @@ document.addEventListener("drop", (event) => {
   if (target) return binDropped(target.into, cues, files);
   if (files && event.target.closest?.("#mediaBin")) return importDropped(files).then((got) => {
     if (!got.length) return;
-    toast(`Brought ${got.length === 1 ? cueLabel(got[0]) : `${got.length} file${got.length === 1 ? "" : "s"}`} into the library`);
-    if (got.length === 1) startRename("media", got[0].media, "bin", NAME_HINT);
+    if (got.length === 1) return nameFresh(got[0].media, "bin", cueLabel(got[0]));
+    toast(`Brought ${got.length} file${got.length === 1 ? "" : "s"} into the library`);
   });
   if (files) importFiles(files);
 });
