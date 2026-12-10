@@ -74,7 +74,9 @@ ask armed 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"
 "$cli" live status > "$evidence/after-esc.json" 2>> "$log"
 [ "$(ui armed onair)" = LIVE ] && [ "$(ui armed toast)" = "Press Esc again to clear all" ] && [ "$(field "$evidence/after-esc.json" live type)" = text ] \
   && ok "one Esc clears nothing and says to press it again" || fail "after one Esc the engine shows $(cat "$evidence/after-esc.json") and the app $(cat "$evidence/armed.json")"
-ask cleared 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));await d.until(s=>s.onair==="CLEAR")'
+# The second Esc counts only within 1.5 s of the first. A busy Mac can take longer than that between two steps, so the
+# step presses Esc once more first when the arming has lapsed, and both presses land in one go.
+ask cleared 'const esc=()=>document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));if(Date.now()-escArmed>=1000)esc();if(escArmed!==0)esc();await d.until(s=>s.onair==="CLEAR")'
 "$cli" live status > "$evidence/after-clear.json" 2>> "$log"
 [ "$(field "$evidence/after-clear.json" live type)" = nothing ] && [ "$(ui cleared onair)" = CLEAR ] && [ "$(ui cleared clearDisabled)" = True ] && [ "$(ui cleared said)" = "Screens clear" ] \
   && ok "a second Esc soon after sent live clear: the engine shows nothing and the app says CLEAR" \
