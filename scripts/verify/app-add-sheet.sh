@@ -3,13 +3,15 @@
 # `app_drive.sh`. It checks that Add to playlist opens with its search field focused and the playlists opened lately
 # first, latest first, then the rest; that Replace stays behind "Replace an item instead" until that is pressed; that
 # typing narrows the list and Return adds to the first match, straight after the item open in it, saying "Added Candle
-# Hymn after Gather Us In in Sunday 9 AM. ⌘Z removes it."; and that Command-Z takes it out of the playlist again,
-# with a toast saying "Took Candle Hymn back out of Sunday 9 AM".
+# Hymn after Gather Us In in Sunday 9 AM. ⌘Z removes it."; that Command-Z takes it out of the playlist again, with a
+# toast saying "Took Candle Hymn back out of Sunday 9 AM"; and that Replace says "Put Candle Hymn in place of Gather Us
+# In in Sunday 9 AM. ⌘Z puts Gather Us In back." and Command-Z puts it back, with a toast saying "Put Gather Us In back
+# in Sunday 9 AM".
 # Paths: ^crates/app/
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 loop=app-add-sheet
-usage="usage: scripts/verify/app-add-sheet.sh [--bin <dir>]: starts the engine with four playlists and the operator app headless against it, then checks Add to playlist leads with recent playlists and a focused search, hides Replace behind a disclosure, adds the first match on Return after the open item with an undoable toast, and Command-Z takes it out"
+usage="usage: scripts/verify/app-add-sheet.sh [--bin <dir>]: starts the engine with four playlists and the operator app headless against it, then checks Add to playlist leads with recent playlists and a focused search, hides Replace behind a disclosure, adds the first match on Return after the open item with an undoable toast, Command-Z takes it out, and Command-Z puts back what Replace replaced"
 snap='return {tag,link:$("#link").dataset.state||"",open:!!$("#sheetPlaylist").open,focus:document.activeElement?.id||"",rows:$$("#plList > div").map(r=>r.dataset.playlist),swapRow:!$("#plSwapRow").hidden,swap:$$("#plList [data-replace]").map(b=>b.textContent),toast:$("#toast").classList.contains("on")?$("#toastText").textContent:"",title:($("#cueTitle")||{textContent:""}).textContent,addTo:!$("#addToBtn").hidden,shelf:$$("#shelf .item .t").map(e=>e.textContent)}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
@@ -48,5 +50,13 @@ ask added 'd.type("#plFind","sun");await d.until(s=>s.rows.length===1);d.$("#plF
 ask undone 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"z",metaKey:true,bubbles:true,cancelable:true}));await d.until(s=>s.toast==="Took Candle Hymn back out of Sunday 9 AM")'
 wait_for "Command-Z to take Candle Hymn out" '[ "$(items sunday-9-am)" = "gather harbour" ]' \
   && [ "$(ui undone toast)" = "Took Candle Hymn back out of Sunday 9 AM" ] && ok "Command-Z takes Candle Hymn out of Sunday 9 AM again, and a toast says so" || fail "Command-Z: engine $(items sunday-9-am), app $(cat "$evidence/undone.json")"
+
+ask replaced "$(open_item sunday-9-am 0)$song"'d.$("#addToBtn").click();await d.until(s=>s.open&&s.rows.length===4);d.$("#plSwapShow").click();await d.until(s=>s.swap.length===1);d.$("#plList [data-replace]").click();await d.until(s=>!s.open&&s.toast.startsWith("Put"))'
+[ "$(items sunday-9-am)" = "candle harbour" ] && [ "$(ui replaced toast)" = "Put Candle Hymn in place of Gather Us In in Sunday 9 AM. ⌘Z puts Gather Us In back." ] \
+  && ok "Replace puts Candle Hymn in place of Gather Us In, saying how to put it back" || fail "Replace: engine $(items sunday-9-am), app $(cat "$evidence/replaced.json")"
+
+ask putback 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"z",metaKey:true,bubbles:true,cancelable:true}));await d.until(s=>s.toast==="Put Gather Us In back in Sunday 9 AM")'
+wait_for "Command-Z to put Gather Us In back" '[ "$(items sunday-9-am)" = "gather harbour" ]' \
+  && [ "$(ui putback toast)" = "Put Gather Us In back in Sunday 9 AM" ] && ok "Command-Z puts Gather Us In back in place of Candle Hymn, and a toast says so" || fail "Command-Z after Replace: engine $(items sunday-9-am), app $(cat "$evidence/putback.json")"
 
 finish

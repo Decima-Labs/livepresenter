@@ -1838,7 +1838,7 @@ async function moveItem(playlist, from, to, undoable = true) {
   return true;
 }
 
-// A playlist add or move, a group's transition or a turn of what's on screen can be taken back only while
+// A playlist add, replace or move, a group's transition or a turn of what's on screen can be taken back only while
 // its toast shows, and only until something goes live. `back` says whether it put things back, and a toast
 // then names what it reversed. Only this and dropPlUndo set app.plUndo (scripts/check/repo_rules.py), so
 // every undo ends with its toast.
@@ -3418,7 +3418,8 @@ function renderPlaylistBackground(cue) {
 
 async function addToPlaylist(playlist, replace, after = heldAt(playlist), unlive = false) {
   const held = heldAt(playlist);
-  const old = held < 0 ? null : cueLabel(playlist.items[held]);
+  const was = playlist.items[held];
+  const old = held < 0 ? null : cueLabel(was);
   const at = replace ? (held < 0 ? null : held) : after < 0 ? null : after + 1;
   const cue = app.plFor;
   const landed = at ?? playlist.items.length;
@@ -3437,7 +3438,8 @@ async function addToPlaylist(playlist, replace, after = heldAt(playlist), unlive
   $("#sheetPlaylist").close();
   storePlaylist(stored);
   if (replace) {
-    toast(`Put ${cueLabel(cue)} in place of ${old} in ${stored.name}`);
+    const putBack = async () => cueKey(named("playlists", playlist.id)?.items[held]) === cueKey(cue) && swapItem(playlist.id, held, was);
+    offerPlUndo(`Put ${cueLabel(cue)} in place of ${old} in ${stored.name}. ⌘Z puts ${old} back.`, putBack, `Put ${old} back in ${stored.name}`);
     return;
   }
   const back = async () => cueKey(named("playlists", playlist.id)?.items[landed]) === cueKey(cue) && takeOut(playlist.id, landed);
@@ -3470,6 +3472,21 @@ function addPicked(next) {
 }
 
 // Undo of an add takes the item out again, leaving the open and live places where they were.
+// Undo of a Replace puts the old item back where it was, the way Replace put the new one there.
+async function swapItem(playlist, at, cue) {
+  let stored;
+  try {
+    await invoke("playlist_add", { id: playlist, cue, at });
+    stored = await invoke("playlist_remove", { id: playlist, at: at + 1 });
+  } catch (fault) {
+    showError(faultText(fault));
+    loadLibrary();
+    return false;
+  }
+  storePlaylist(stored);
+  return true;
+}
+
 async function takeOut(playlist, at) {
   let stored;
   try {
@@ -10282,7 +10299,7 @@ const KEYS = [
   { group: "Playlist", keys: ["Alt+ArrowDown"], label: "Move the open playlist item down", run: () => stepItem(1), when: () => app.mode === "run" && !!app.pick.from },
   { group: "Playlist", keys: ["Shift+Enter"], label: "Add the picked song to the playlist beside the library, after its live item, to run next", run: () => addPicked(true), when: canAddPicked },
   { group: "Playlist", keys: ["Enter"], label: "Add the picked song to the playlist beside the library, after its open item", run: () => addPicked(false), when: canAddPicked },
-  { group: "Playlist", keys: ["Mod+z"], label: "Undo the last playlist add or move, group transition, or turn of what's on screen", run: undoMove, when: () => app.mode === "run" && !!app.plUndo },
+  { group: "Playlist", keys: ["Mod+z"], label: "Undo the last playlist add, replace or move, group transition, or turn of what's on screen", run: undoMove, when: () => app.mode === "run" && !!app.plUndo },
   // ProPresenter's up and down arrows move through the playlist.
   { group: "Library", keys: ["ArrowDown"], label: "Pick the next item in the list", run: () => stepRow(1), when: () => app.mode === "run" },
   { group: "Library", keys: ["ArrowUp"], label: "Pick the item before", run: () => stepRow(-1), when: () => app.mode === "run" },
