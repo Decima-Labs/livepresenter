@@ -7472,7 +7472,9 @@ function wentUpBeside(state) {
   const fresh = (now, was) => now != null && key(now) !== key(was);
   const props = new Set((app.upProps ?? []).map(key));
   const timers = new Set((app.timers ?? []).map((reading) => reading.timer));
-  return fresh(state.message, app.message) || fresh(state.lower_third, app.lowerThird)
+  // A message counting down with a timer has its words filled again each second; it is new only when its id or values are.
+  const shown = (message) => message && { message: message.message, values: message.values };
+  return fresh(shown(state.message), shown(app.message)) || fresh(state.lower_third, app.lowerThird)
     || (state.props ?? []).some((prop) => !props.has(key(prop))) || (state.timers ?? []).some((reading) => !timers.has(reading.timer));
 }
 

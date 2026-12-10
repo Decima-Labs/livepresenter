@@ -4,7 +4,8 @@
 # shows: the toast holds while the pointer is on it, past its own 8 s, and Command-Z then moves the song back with a
 # toast saying "Moved Harbour Song back"; once the toast hides by itself, Command-Z moves nothing; and once something
 # goes up, here from the CLI as a Stream Deck would put it up, the toast goes at once and Command-Z moves nothing,
-# whether that is a cue going live, a message, a lower third, a prop or a timer.
+# whether that is a cue going live, a message, a lower third, a prop or a timer; but a message already up that counts
+# down with a timer, its words filled again each second, is no new message, so Command-Z still moves the song back.
 # Paths: ^crates/app/
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -86,5 +87,14 @@ beside message 's.message' "a message" message show notice
 beside lower 's.lowerThird' "a lower third" lower-third show "A Made-Up Name"
 beside prop 's.props>0' "a prop" prop show logo
 beside timer 's.timers>0' "a timer" timer start main
+
+setup_to /dev/null "$cli" message add countdown "Countdown" "Starts in {Main}"
+"$cli" message show countdown > /dev/null 2>> "$log" < /dev/null
+ask counting 'await d.until(()=>app.message?.message==="countdown")'
+ask ticking "${moves[$turn]};await d.hold(2500)"
+ask ticking_z "$(key '{key:"z",metaKey:true}')"'await d.until(s=>s.toast==="Moved Harbour Song back")'
+[ "$(ui ticking undo)" = True ] && [[ "$(ui ticking toast)" == "Moved Harbour Song "* ]] && [ "$(order)" = "${wants[1 - turn]}" ] \
+  && ok "a message counting down with a timer, already up, leaves the move's Command-Z as it ticks, and Command-Z moves Harbour Song back" \
+  || fail "Command-Z under a ticking countdown message: engine $(order), app $(cat "$evidence/ticking.json") $(cat "$evidence/ticking_z.json" 2>/dev/null)"
 
 finish
