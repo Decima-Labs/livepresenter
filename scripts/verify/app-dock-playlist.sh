@@ -6,14 +6,14 @@
 # that its close button puts it away; that an empty playlist opened from its heading docks with "Drag songs,
 # passages and media here, or press Return on a song.", and Return on a picked song fills it; that a song row's
 # + Add, hidden until hovered, adds it there too; that the open passage's title dragged below its last item goes at
-# its end; and that once one of its items goes live it narrows to a 44 px rail of item numbers with the live item's
-# dot, which its widen button undoes.
+# its end; and that one of its items going live leaves it 220 px wide, while its rail button narrows it to a 44 px
+# rail of item numbers with the live item's dot, which the same button undoes.
 # Paths: ^crates/app/
 # Paths: ^crates/engine/src/(media\.rs|server/media_routes\.rs|songs\.rs|playlists\.rs|bibles(\.rs|/.*))$
 # Paths: ^crates/api/src/(library|songs|playlists)\.rs$
 # Paths: ^crates/cli/
 loop=app-dock-playlist
-usage="usage: scripts/verify/app-dock-playlist.sh [--bin <dir>]: starts the engine with two playlists, songs and a picture and the operator app headless against it, then checks the open playlist docks beside the Songs and Media shelves, takes dropped songs and pictures where they land, closes, takes Return on a song when empty, takes + Add and a dragged passage, and narrows to a rail while it runs"
+usage="usage: scripts/verify/app-dock-playlist.sh [--bin <dir>]: starts the engine with two playlists, songs and a picture and the operator app headless against it, then checks the open playlist docks beside the Songs and Media shelves, takes dropped songs and pictures where they land, closes, takes Return on a song when empty, takes + Add and a dragged passage, and narrows to a rail only when asked"
 snap='const t=(s)=>($(s)||{}).textContent||"";return {tag,link:$("#link").dataset.state||"",dock:!$("#plDock").hidden,rail:$("#plDock").classList.contains("rail"),live:$$("#plDockRows .item[data-at]").findIndex(b=>b.classList.contains("is-live")),numbers:$$("#plDockRows .item[data-run]").map(b=>getComputedStyle(b,"::before").content.replaceAll("\"","")),width:Math.round($("#plDock").getBoundingClientRect().width),head:t("#plDockTitle"),rows:$$("#plDockRows .item[data-at]").map(b=>b.querySelector(".t").textContent),empty:t("#plDockEmpty"),shelf:$$("#shelf .item .t").map(e=>e.textContent),title:t("#cueTitle"),cards:$$("#cueSlides .card").length,toast:$("#toast").classList.contains("on")?t("#toastText"):""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
@@ -76,9 +76,13 @@ grep -m1 '"tag":"passage-mark"' "$report" > "$evidence/passage-mark.json"
   && ok "the open passage's title dragged below the docked playlist's last item goes at its end" \
   || fail "dragging a passage: engine $(items youth), app $(cat "$evidence/passage.json") $(cat "$evidence/passage-mark.json")"
 
-ask rail 'd.$$("#plDockRows .item[data-at]")[1].click();await d.until(s=>s.title==="Gather Us In"&&s.cards>0);d.$("#cueSlides .card").click();await d.until(s=>s.rail&&s.live===1&&s.width===44)'
+ask golive 'd.$$("#plDockRows .item[data-at]")[1].click();await d.until(s=>s.title==="Gather Us In"&&s.cards>0);d.$("#cueSlides .card").click();await d.until(s=>s.live===1);await d.hold(600)'
+[ "$(ui golive rail)" = False ] && [ "$(ui golive width)" = 220 ] \
+  && ok "one of its items going live leaves the docked playlist 220 px wide" || fail "going live changed the dock: $(cat "$evidence/golive.json")"
+
+ask rail 'd.$("#plDockRail").click();await d.until(s=>s.rail&&s.live===1&&s.width===44)'
 [ "$(ui rail rail)" = True ] && [ "$(ui rail width)" = 44 ] && [ "$(ui rail live)" = 1 ] && [ "$(ui rail numbers)" = '["1", "2", "3"]' ] \
-  && ok "with one of its items live, the docked playlist narrows to a 44 px rail of item numbers, the live one marked" || fail "the rail: $(cat "$evidence/rail.json")"
+  && ok "its rail button narrows the docked playlist to a 44 px rail of item numbers, the live one marked" || fail "the rail: $(cat "$evidence/rail.json")"
 
 ask widened 'd.$("#plDockRail").click();await d.until(s=>!s.rail&&s.width===220)'
 [ "$(ui widened rows)" = '["Candle Hymn", "Gather Us In", "Psalms 23:1 LOOP"]' ] \

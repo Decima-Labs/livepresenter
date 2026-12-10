@@ -3,18 +3,18 @@
 # headless against it through `app_drive.sh`, at 1440, 1100 and 1280 wide. It checks that the docked playlist is
 # headed "Adding to" with arrows that move its open item; that while a shelf song is picked the drop line marks the
 # row Return adds after, and the song row's + Add, a button beside the row rather than inside it, says so in its
-# tooltip; that Shift+Return with nothing from the playlist live says so in its toast; that anything going live, not
-# only the playlist's own items, narrows it to the rail, whose rows are named for a screen reader; that the open
+# tooltip; that Shift+Return with nothing from the playlist live says so in its toast; that a song going live leaves
+# the dock its width and every slide card where it was, at 1440 and at 1280 wide, and Return still adds at 1280; that
+# the rail button, not going live, narrows it to the rail, whose rows are named for a screen reader; that the open
 # passage's title says it drags into the playlist; that after × closes it, Return says why it added nothing and
-# + Add is off; that at 1100 wide, where the dock has no room, an opened playlist takes nothing from
-# Return; and that at 1280 wide the dock goes away while anything is live and comes back once it's cleared.
+# + Add is off; and that at 1100 wide, where the dock has no room, an opened playlist takes nothing from Return.
 # Paths: ^crates/app/
 # Paths: ^crates/engine/src/(songs\.rs|playlists\.rs|bibles(\.rs|/.*))$
 # Paths: ^crates/api/src/(library|songs|playlists)\.rs$
 # Paths: ^crates/cli/
 loop=app-dock-adds
-usage="usage: scripts/verify/app-dock-adds.sh [--bin <dir>]: starts the engine with a playlist, songs and a Bible and the operator app headless against it at 1440, 1100 and 1280 wide, then checks the docked playlist's heading, arrows, Return landing line, + Add, Shift+Return toast, rail, passage drag title, Return after closing it, and where it goes on narrow windows"
-snap='const t=(s)=>($(s)||{}).textContent||"";const add=$("#shelf .rowadd");return {tag,link:$("#link").dataset.state||"",width:innerWidth,dock:!$("#plDock").hidden&&getComputedStyle($("#plDock")).display!=="none",rail:$("#plDock").classList.contains("rail"),label:t("#plDock .docktitle span"),head:t("#plDockTitle"),upOff:!!($("#plDockUp")||{}).disabled,downOff:!!($("#plDockDown")||{}).disabled,rows:$$("#plDockRows .item[data-at]").map(b=>b.querySelector(".t").textContent),lands:$$("#plDockRows .item[data-at]").findIndex(b=>b.classList.contains("lands-after")),named:$$("#plDockRows .item[data-run]").map(b=>b.getAttribute("aria-label")||""),shelf:$$("#shelf .item .t").map(e=>e.textContent),beside:!!$("#shelf .rowwrap > .item + button.rowadd")&&!$("#shelf .item .rowadd"),addTip:add?add.title:"",addOff:add?add.disabled:null,title:t("#cueTitle"),titleTip:$("#cueTitle").title,grab:getComputedStyle($("#cueTitle")).cursor,cards:$$("#cueSlides .card").length,live:app.live?.type??"",toast:$("#toast").classList.contains("on")?t("#toastText"):""}'
+usage="usage: scripts/verify/app-dock-adds.sh [--bin <dir>]: starts the engine with a playlist, songs and a Bible and the operator app headless against it at 1440, 1100 and 1280 wide, then checks the docked playlist's heading, arrows, Return landing line, + Add, Shift+Return toast, steady layout as a song goes live, rail button, passage drag title, Return after closing it, and narrow windows"
+snap='const t=(s)=>($(s)||{}).textContent||"";const box=(e)=>{const b=e.getBoundingClientRect();return [b.left,b.top,b.width].map(Math.round).join(",")};const add=$("#shelf .rowadd");return {tag,link:$("#link").dataset.state||"",width:innerWidth,dock:!$("#plDock").hidden&&getComputedStyle($("#plDock")).display!=="none",rail:$("#plDock").classList.contains("rail"),dockWidth:Math.round($("#plDock").getBoundingClientRect().width),grid:$$("#cueSlides .card").map(box).join(" "),label:t("#plDock .docktitle span"),head:t("#plDockTitle"),upOff:!!($("#plDockUp")||{}).disabled,downOff:!!($("#plDockDown")||{}).disabled,rows:$$("#plDockRows .item[data-at]").map(b=>b.querySelector(".t").textContent),lands:$$("#plDockRows .item[data-at]").findIndex(b=>b.classList.contains("lands-after")),named:$$("#plDockRows .item[data-run]").map(b=>b.getAttribute("aria-label")||""),shelf:$$("#shelf .item .t").map(e=>e.textContent),beside:!!$("#shelf .rowwrap > .item + button.rowadd")&&!$("#shelf .item .rowadd"),addTip:add?add.title:"",addOff:add?add.disabled:null,title:t("#cueTitle"),titleTip:$("#cueTitle").title,grab:getComputedStyle($("#cueTitle")).cursor,cards:$$("#cueSlides .card").length,live:app.live?.type??"",toast:$("#toast").classList.contains("on")?t("#toastText"):""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 setup mkdir -p "$home/bibles"
@@ -50,13 +50,19 @@ ask unlive "$(enter true)"'await d.until(s=>s.rows.length===3)'
 [ "$(items)" = "harbour gather candle" ] && [ "$(ui unlive toast)" = "Nothing from Sunday 9 AM is live, so Candle Hymn went after Gather Us In. ⌘Z removes it." ] \
   && ok "Shift+Return with nothing from the playlist live says so as it adds after the open item" || fail "Shift+Return with nothing live: engine $(items), app $(cat "$evidence/unlive.json")"
 
-"$cli" live cue '{"kind":"song","song":"lantern"}' > /dev/null 2>> "$log" < /dev/null
-ask railed 'await d.until(s=>s.live==="cue"&&s.rail)'
-[ "$(ui railed rail)" = True ] && [ "$(ui railed named)" = '["1. Harbour Song", "2. Gather Us In", "3. Candle Hymn"]' ] \
-  && ok "a song from outside the playlist going live narrows the dock to its rail, each row named for a screen reader" || fail "the rail with another song live: $(cat "$evidence/railed.json")"
+# golive <tag>: puts a song from outside the playlist live and reports the screen once it has had time to move.
+golive() { "$cli" live cue '{"kind":"song","song":"lantern"}' > /dev/null 2>> "$log" < /dev/null; ask "$1" 'await d.until(s=>s.live==="cue");await d.hold(600)'; }
+ask before 'await d.until(s=>s.cards>0&&!s.rail)'
+golive steady
+[ "$(ui steady dock)" = True ] && [ "$(ui steady rail)" = False ] && [ "$(ui steady dockWidth)" = 220 ] && [ -n "$(ui before grid)" ] && [ "$(ui steady grid)" = "$(ui before grid)" ] \
+  && ok "a song going live at 1440 wide leaves the dock 220 px wide and every slide card where it was" || fail "going live moved the layout: before $(cat "$evidence/before.json"), after $(cat "$evidence/steady.json")"
+
+ask railed 'd.$("#plDockRail").click();await d.until(s=>s.rail&&s.dockWidth===44)'
+[ "$(ui railed named)" = '["1. Harbour Song", "2. Gather Us In", "3. Candle Hymn"]' ] \
+  && ok "the rail button narrows the dock to its rail, each row named for a screen reader" || fail "the rail: $(cat "$evidence/railed.json")"
 "$cli" live clear > /dev/null 2>> "$log" < /dev/null
 
-ask passage 'await d.until(s=>!s.rail);d.$("#shelves [data-shelf=bibles]").click();await d.until(s=>s.shelf.length>0);d.$$("#shelf .item")[0].click();d.type("#ref","Ps 23:1");await d.until(s=>s.title.length>0&&s.cards>0)'
+ask passage 'd.$("#plDockRail").click();await d.until(s=>!s.rail);d.$("#shelves [data-shelf=bibles]").click();await d.until(s=>s.shelf.length>0);d.$$("#shelf .item")[0].click();d.type("#ref","Ps 23:1");await d.until(s=>s.title.length>0&&s.cards>0)'
 [ "$(ui passage titleTip)" = "Drag into the playlist" ] && [ "$(ui passage grab)" = grab ] \
   && ok "the open passage's title shows a grab cursor and says it drags into the playlist" || fail "the passage title: $(cat "$evidence/passage.json")"
 
@@ -74,11 +80,11 @@ ask narrow "$pick"'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=pla
 start_app 1280 LIVEPRESENTER_APP_SIZE=1280x800 && ok "the app runs the loop's script again at 1280x800" || { fail "the app never ran the loop's script at 1280x800: $(tail -3 "$evidence/app.log")"; exit 1; }
 ask mid 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.shelf.includes("Candle Hymn"));d.$$("#shelf .item[data-playlist=sunday]")[0].click();await d.until(s=>s.title!==""&&s.cards>0);d.$("#shelves [data-shelf=songs]").click();await d.until(s=>s.dock&&s.rows.length===3)'
 [ "$(ui mid width)" = 1280 ] && ok "at 1280 wide the playlist docks while nothing is live" || fail "the dock at 1280 wide: $(cat "$evidence/mid.json")"
-"$cli" live cue '{"kind":"song","song":"lantern"}' > /dev/null 2>> "$log" < /dev/null
-ask midlive 'await d.until(s=>s.live==="cue"&&!s.dock)'
-[ "$(ui midlive dock)" = False ] && ok "at 1280 wide the dock goes away while something is live, leaving the slides their two cards a row" || fail "the dock at 1280 wide while live: $(cat "$evidence/midlive.json")"
+golive midlive
+[ "$(ui midlive dock)" = True ] && [ "$(ui midlive dockWidth)" = 220 ] && [ -n "$(ui mid grid)" ] && [ "$(ui midlive grid)" = "$(ui mid grid)" ] \
+  && ok "at 1280 wide the dock stays while something is live, and no slide card moves" || fail "going live at 1280 wide moved the layout: before $(cat "$evidence/mid.json"), after $(cat "$evidence/midlive.json")"
+ask midadd "$pick"'await pick("Lantern Song");'"$(enter false)"'await d.until(s=>s.toast.length>0)'
+[[ " $(items) " == *" lantern "* ]] && ok "at 1280 wide, with a song live, Return still adds to the docked playlist" || fail "Return at 1280 wide while live: engine $(items), app $(cat "$evidence/midadd.json")"
 "$cli" live clear > /dev/null 2>> "$log" < /dev/null
-ask midclear 'await d.until(s=>s.live!=="cue"&&s.dock)'
-[ "$(ui midclear dock)" = True ] && ok "at 1280 wide the dock comes back once the screens are cleared" || fail "the dock at 1280 wide after a clear: $(cat "$evidence/midclear.json")"
 
 finish
