@@ -5,6 +5,7 @@ python3 -I scripts/check/repo_rules.py. Exit 1 on any violation."""
 import importlib.util
 import pathlib
 import re
+import shlex
 import struct
 import subprocess
 import sys
@@ -429,6 +430,52 @@ def loops_stop_with_stop_pid(files: list[pathlib.Path], problems: list[str]) -> 
                     killed.update((pid, number) for pid in pids)
 
 
+SERIAL_PORT = re.compile(r"(?m)^# Serial: port (\d+)\b")
+DEFAULT_PORT_AT = "crates/api/src/network.rs"
+DEFAULT_PORT = re.compile(r"pub const DEFAULT_PORT: u16 = (\d+);")
+# A port written into the loop: a socket bound to it, a --port flag or network.json naming it. `network on` with no
+# --port, and the app's network switch, open the engine's default port.
+FIXED_PORT = re.compile(r"""\.bind\(\(\s*["'][^"']*["']\s*,\s*([1-9]\d*)\s*\)\)|--port[= ]+"?([1-9]\d*)\b"""
+                        r"""|network\.json\b[^\n]*\\?"port\\?"\s*:\s*([1-9]\d*)""")
+DEFAULT_PORT_SWITCH = re.compile(r"#netOn\b[^\n]*\.click\(")
+
+
+def opens_default_port(masked: str) -> bool:
+    """A `network on` with no --port, read as words so a message that says "network on" is one word, not two."""
+    for line in masked.splitlines():
+        try:
+            words = shlex.split(line)
+        except ValueError:
+            continue
+        for at in range(len(words) - 1):
+            if words[at:at + 2] == ["network", "on"] and not any(w.startswith("--port") for w in words[at + 2:]):
+                return True
+    return False
+
+
+def loops_hold_fixed_ports_serially(files: list[pathlib.Path], problems: list[str]) -> None:
+    """Loops run beside each other, and beside other worktrees' pre-pr runs, so one that binds a fixed port must name
+    it in `# Serial: port <n>`, which run_loops.sh turns into a lock every run on the Mac shares."""
+    network = ROOT / DEFAULT_PORT_AT
+    default = DEFAULT_PORT.search(network.read_text()) if network.is_file() else None
+    for path in files:
+        name = rel(path)
+        if path.suffix != ".sh" or not name.startswith("scripts/verify/") or name in (SETUP_HELPER, PLANTER, DRIVER):
+            continue
+        text = path.read_text()
+        serial = set(SERIAL_PORT.findall(text))
+        for number, masked, command in shell_commands(text):
+            code = "\n".join(line for line in command.splitlines() if not line.lstrip().startswith("#"))
+            ports = {port for found in FIXED_PORT.findall(code) for port in found if port}
+            if default and (DEFAULT_PORT_SWITCH.search(code) or opens_default_port(masked)):
+                ports.add(default.group(1))
+            for port in sorted(ports - serial, key=int):
+                problems.append(f"{name}:{number}: it binds port {port}, which another loop beside it, or another "
+                                f"worktree's pre-pr, may hold; add `# Serial: port {port}, <why>` to its header so "
+                                "run_loops.sh runs it under a lock every run on this Mac shares, or bind port 0 and "
+                                "read the port it got")
+
+
 PROVES = re.compile(r"\A#![^\n]*\n# Proves: \S")
 LOOP_ROW = re.compile(r"(?m)^\|\s*`?(?:scripts/verify/)?[\w-]+\.sh\b")
 LOOP_HELPERS = {"app_drive.sh", SETUP_HELPER.rsplit("/", 1)[1]}
@@ -712,6 +759,7 @@ def main() -> int:
     problems: list[str] = []
     for check in (unsafe_code, no_agent_files, one_way_to_merge, no_tests, no_workflows, clean_repo, executables, headless_loops, loops_hide_cameras, loops_name_their_build,
                   no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, loops_stop_on_setup, loops_wait_for_conditions, loops_stop_with_stop_pid, loops_remove_their_temp_files,
+                  loops_hold_fixed_ports_serially,
                   loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs,
                   page_clipboard_only, counts_agree, one_undo_owner, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens,
                   relative_hooks_path):

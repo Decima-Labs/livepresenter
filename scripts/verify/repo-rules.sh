@@ -1,6 +1,6 @@
 #!/bin/bash
 # Proves: Copies the repo to a scratch folder and plants each broken rule above, including a fake secret (also one that starts like the updater's public key), a workflow
-# and the old brand's name in a file and in a path. Each must be refused by the commit hook. It also commits, then
+# and the old brand's name in a file and in a path, and a loop that binds a fixed port its header doesn't name in `# Serial: port <n>`. Each must be refused by the commit hook. It also commits, then
 # edits a file, while `pre-pr.sh` runs there; each time `pre-pr.sh` must refuse, pushing and marking nothing. It checks
 # `pre-pr.sh` pushes a branch rebased onto a newer main, and refuses to push over a push it never saw. It runs
 # failing writes through `setup_step.sh` (into a missing folder, past a file size limit, from a helper function, an
@@ -147,6 +147,9 @@ plant "hand-rolled stop in a loop" "stop it with \`stop_pid <pid>\`" "scripts/ve
 plant "hand-rolled stop over two lines" "stop it with \`stop_pid <pid>\`" "scripts/verify/sync.sh" $'kill -TERM "$pid_a"\nwait "$pid_a"'
 plant "until with its own deadline" "d.until takes no deadline" "scripts/verify/app-live.sh" "ask planted 'await d.until(s=>s.rows.map(r=>r.t).includes(\"x\"),5000)'"
 plant "timer of a loop's own in the app" "not a timer of its own" "scripts/verify/app-library.sh" "ask planted 'await new Promise(z=>setTimeout(z,300))'"
+plant "default port opened with no Serial line" "add \`# Serial: port 1026" "scripts/verify/text-slide.sh" '"$cli" network on > /dev/null'
+plant "socket bound to a fixed port with no Serial line" "add \`# Serial: port 4100" "scripts/verify/text-slide.sh" $'python3 -I -c \'import socket; s=socket.socket(); s.bind(("127.0.0.1", 4100)); s.listen()\' &'
+allowed "fixed port its header names" "scripts/verify/app-companion.sh" '"$cli" network on --port 1026 > /dev/null'
 
 # A loop whose setup write fails stops there, naming the error, rather than checking what isn't there.
 stops() {

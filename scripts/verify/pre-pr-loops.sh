@@ -1,7 +1,8 @@
 #!/bin/bash
 # Proves: Runs `scripts/check/run_loops.sh`, which pre-pr.sh hands its loops to, on made-up loops in a scratch folder. It
 # checks that eight loops which each take 3 s, and one that runs alone after them, finish in under 8 s, so the eight ran at once; that a loop whose header
-# says "# Runs alone:" ran with no other loop running; that each loop's output prints in one piece; and that a failing
+# says "# Runs alone:" ran with no other loop running; that two runs at once, as two worktrees' pre-pr runs are,
+# never run two loops whose headers name the same port in "# Serial: port <n>" beside each other; that each loop's output prints in one piece; and that a failing
 # loop fails the run naming it, "FAILED at loop <name>", while the output of the loops that passed still prints; and
 # that a folder of stand-in loops exported in the environment is never run, since only the --dir flag names one.
 # Paths: ^scripts/check/run_loops\.sh$
@@ -59,6 +60,25 @@ for i in range(0, 27, 3):
     name = blocks[i].split(" ")[0]
     assert blocks[i:i + 3] == [f"{name} line {n}" for n in (1, 2, 3)], blocks[i:i + 3]
 PY
+
+# Two runs at once, as two worktrees' pre-pr runs are, each with a loop naming the same port in "# Serial:".
+# A made-up port, so the real loops' locks never hold this one up.
+port=$((40000 + $$ % 20000))
+made serial-a.sh 1 0 "# Serial: port $port, a made-up loop that holds it"
+made serial-b.sh 1 0 "# Serial: port $port, a made-up loop that holds it"
+tag=serial
+rm -f "${loops:?}/runs/"*
+started=$SECONDS
+"$root/scripts/check/run_loops.sh" --dir "$loops" --load 10000 serial-a.sh quick-1.sh > /dev/null 2> "$evidence/serial-a.err" &
+first_run=$!
+"$root/scripts/check/run_loops.sh" --dir "$loops" --load 10000 serial-b.sh > /dev/null 2> "$evidence/serial-b.err"; code_b=$?
+wait "$first_run"; code_a=$?
+took=$((SECONDS - started))
+[ "$code_a$code_b" = 00 ] && ! grep -q serial- "$loops/runs/serial-a.sh.beside" "$loops/runs/serial-b.sh.beside" 2>/dev/null \
+  && grep -q serial- "$loops/runs/quick-1.sh.beside" && [ "$took" -ge 6 ] \
+  && ok "two runs at once never ran their two loops naming port $port beside each other (${took}s), while a loop naming none ran beside one" \
+  || fail "the serial loops: exits $code_a $code_b in ${took}s; beside a: $(cat "$loops/runs/serial-a.sh.beside" 2>/dev/null); beside b: $(cat "$loops/runs/serial-b.sh.beside" 2>/dev/null)"
+rm -f "/tmp/livepresenter-port-${port:?}.lock"
 
 made broken.sh 0 1
 tag=failing

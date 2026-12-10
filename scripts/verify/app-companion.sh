@@ -10,6 +10,7 @@
 # Paths: ^crates/api/src/network\.rs$
 # Paths: ^crates/engine/src/server/(network_routes|pro_remote)\.rs$
 # Paths: ^scripts/verify/propresenter_client\.py$
+# Serial: port 1026, the engine's default network port, which the switch opens and the loop holds to show it taken
 loop=app-companion
 usage="usage: scripts/verify/app-companion.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, turns Remote & Companion's network switch on and off, copies the host, port and key Companion needs and signs in with them, and keeps pictures of the pane"
 snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,remote:v("#remoteFacts")?$("#remoteAddress").textContent:"",on:$("#netOn").checked,busy:$("#netOn").disabled,note:$("#netNote").textContent,host:v("#netHostRow")?$("#netHost").textContent:"",port:v("#netPortRow")?$("#netPort").textContent:"",key:v("#remoteNew")?$("#remoteKey").textContent.replace(/^(lp_[a-z]{3}_)[0-9a-f]{64}$/,"$1…"):"",err:v("#remoteErr")?$("#remoteErr").textContent:"",keyfits:!v("#remoteNew")||$("#remoteKey").getBoundingClientRect().right<=$("#remoteNew").getBoundingClientRect().right}'
