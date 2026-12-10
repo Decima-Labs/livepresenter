@@ -319,7 +319,7 @@ grep -m1 '"tag":"pl-swap-sheet"' "$report" > "$evidence/pl-swap-sheet.json"
 [ "$(ui pl-swap-offer plSwap)" = '["youth-night: Replace Harbour Lights"]' ] && [ "$after_order" = '["harbour-lights", "John", "red"]' ] \
   && ok "with a playlist item open, Add puts the new item straight after it rather than at the end" \
   || fail "adding after the open item: sheet $(ui pl-swap-offer plSwap), engine $after_order"
-[ "$(ui pl-swap-sheet plSwap)" = '["youth-night: Replace John 3:16 LOOP"]' ] && [ "$(pl_items youth-night)" = '["harbour-lights", "red", "red"]' ] && [ "$(ui pl-swap toast)" = "Put Red card in place of John 3:16 LOOP in Youth Night" ] \
+[ "$(ui pl-swap-sheet plSwap)" = '["youth-night: Replace John 3:16 LOOP"]' ] && [ "$(pl_items youth-night)" = '["harbour-lights", "red", "red"]' ] && [ "$(ui pl-swap toast)" = "Put Red card in place of John 3:16 LOOP in Youth Night. ⌘Z puts John 3:16 LOOP back." ] \
   && ok "Replace swaps the item just added for another in one click, in the same place" \
   || fail "Replace: sheet $(ui pl-swap-sheet plSwap), engine $(pl_items youth-night), toast $(ui pl-swap toast)"
 "$cli" playlist remove youth-night 2 > /dev/null 2>> "$log"
