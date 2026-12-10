@@ -6,7 +6,11 @@
 Beside `# Proves:`, a loop names the paths it drives: `# Paths:` then regexes. A file that only some of the loops
 matching it need is claimed with `# Owns:` instead, by each loop that needs it. A changed path runs every loop that
 owns it, or, when none does, every loop whose `# Paths:` match it. A file in crates/app/ui/, which index.html loads
-into the one page, runs every loop that opens the app, and no loop can own one. A loop also runs when its own script changes, and
+into the one page, runs every loop that opens the app, and no loop can own one; except a page script, which runs the
+loop that opens the app on an empty home, any loop that doesn't open the app but names it, and the loops that read
+what it touches: the elements its changed functions name, those a changed statement names on its first line or beside
+the change, those named beside each call to a changed function in any page script, and the changed functions and
+their callers by name. A loop also runs when its own script changes, and
 when a helper in scripts/verify/ that it reads changes. It runs too when it holds word for word on-screen text a
 change takes out, or the text on a line beside one the change adds or takes out, so a loop that reads a message or a
 list runs when that changes, and when it reads an element by an id a changed line names, so a loop that reads a value
@@ -32,6 +36,20 @@ HELPERS = {"app_drive.sh", "setup_step.sh"}
 # runs every loop that reads DRIVER, whatever its headers say, and no loop can own one.
 PAGE = re.compile(r"^crates/app/ui/")
 DRIVER = VERIFY + "app_drive.sh"
+# A page script, whose change runs the loops that read what it touches rather than every loop that opens the app:
+# each element a loop reads it reads by id, and each function it calls it calls by name. The markup and the styles
+# still run every one, since a loop reads an element by id and a class by name alike.
+PAGE_SCRIPT = re.compile(r"^crates/app/ui/[^/]+\.js$")
+# The loop that opens the app on an empty home, which every page script change runs, so a page that no longer loads,
+# or an app.js that throws before it boots, fails though no loop reads what the change touched.
+BOOT = "app-first-launch.sh"
+# A top-level function of a page script: `function name(`, `async function name(` or `const name = (...) =>`.
+JS_FUNCTION = re.compile(r"^(?:async\s+)?function\s*\*?\s*([\w$]+)\s*\("
+                         r"|^(?:const|let)\s+([\w$]+)\s*=\s*(?:async\s+)?(?:\([^)\n]*\)|[\w$]+)\s*=>")
+HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.M)
+# How many lines either side of a call to a changed function an element it is wired to is named on, as in
+# `$("#pptxImport").addEventListener("click", () => importNow(...))`.
+WIRED = 1
 # The planter names helpers as data to plant, not as files it reads.
 PLANTER = "repo-rules.sh"
 # The selector and the runner decide what runs, so a change to either can't narrow its own check.
@@ -158,7 +176,10 @@ def loops_for(loops: Table, path: str, free: frozenset[str] = frozenset()) -> se
     raises LookupError when nothing names it at all."""
     if shared(path, free):
         return EVERY
-    if PAGE.search(path):
+    if PAGE_SCRIPT.search(path):
+        found = {BOOT} & set(loops) | {name for name, loop in loops.items()
+                                       if DRIVER not in loop.reads and any(p.search(path) for p in loop.paths)}
+    elif PAGE.search(path):
         found = {name for name, loop in loops.items() if DRIVER in loop.reads or any(p.search(path) for p in loop.paths)}
     else:
         found = {name for name, loop in loops.items() if any(p.search(path) for p in loop.owns)}
@@ -260,12 +281,90 @@ def changed_ids(base: str, sha: str, path: str) -> set[str]:
 
 def reading(sha: str, ids: set[str]) -> set[str]:
     """The loops at sha that read any of the elements by id."""
-    found: set[str] = set()
-    for name in sorted(ids):
-        hits = subprocess.run(["git", "grep", "-l", "-F", "-w", "-e", name, sha, "--", f"{VERIFY}*.sh"],
-                              capture_output=True).stdout.decode()
-        found |= {line.split(":", 1)[1][len(VERIFY):] for line in hits.splitlines()} - {PLANTER}
+    if not ids:
+        return set()
+    hits = subprocess.run(["git", "grep", "-l", "-F", "-w", *(arg for name in sorted(ids) for arg in ("-e", name)), sha,
+                           "--", f"{VERIFY}*.sh"], capture_output=True).stdout.decode()
+    return {line.split(":", 1)[1][len(VERIFY):] for line in hits.splitlines()} - {PLANTER}
+
+
+def js_blocks(text: str) -> list[tuple[str | None, int, int]]:
+    """A page script's top-level statements, as (the function's name or None, first line, last line), from line 1. A
+    statement runs from a line that starts at the margin to the next one; a comment goes with the one above it."""
+    lines = text.splitlines()
+    starts = [n for n, line in enumerate(lines, 1) if line[:1] not in ("", " ", "\t", "}", ")", "]") and not line.startswith(("//", "/*", "*"))]
+    found: list[tuple[str | None, int, int]] = []
+    for at, first in enumerate(starts):
+        last = starts[at + 1] - 1 if at + 1 < len(starts) else len(lines)
+        named = JS_FUNCTION.match(lines[first - 1])
+        found.append((next((g for g in named.groups() if g), None) if named else None, first, last))
     return found
+
+
+def line_ids(line: str) -> set[str]:
+    return {"#" + "".join(found) for found in IDS.findall(line)}
+
+
+def page_reach(base: str, sha: str, path: str, scripts: dict[str, str]) -> tuple[set[str], set[str]]:
+    """What a change to a page script touches: the ids of the elements its changed functions name, those a changed
+    statement names on its first line or beside a changed line, as a table of keys or a listener does, and those named
+    beside each use of a changed function in any page script; and the changed functions with the ones that use them,
+    by name."""
+    try:
+        before = git("show", f"{base}:{path}").decode(errors="replace")
+    except subprocess.CalledProcessError:
+        before = ""
+    old: set[int] = set()
+    new: set[int] = set()
+    for hunk in HUNK.finditer(git("diff", "-U0", "--no-renames", base, sha, "--", path).decode(errors="replace")):
+        a, b, c, d = (int(n) if n is not None else 1 for n in hunk.groups())
+        old |= set(range(a, a + b))
+        new |= set(range(c, c + d))
+    ids: set[str] = set()
+    functions: set[str] = set()
+    for text, changed in ((before, old), (scripts.get(path, ""), new)):
+        lines = text.splitlines()
+        for name, first, last in js_blocks(text):
+            hit = changed & set(range(first, last + 1))
+            if not hit:
+                continue
+            if name:
+                ids |= {i for line in lines[first - 1:last] for i in line_ids(line)}
+                functions.add(name)
+            else:
+                near = {n for at in hit for n in range(at - WIRED, at + WIRED + 1) if first <= n <= last} | {first}
+                ids |= {i for n in near for i in line_ids(lines[n - 1])}
+    if not functions:
+        return ids, functions
+    used = re.compile(r"(?<![\w$.])(?:" + "|".join(re.escape(f) for f in sorted(functions)) + r")(?![\w$])")
+    users: set[str] = set()
+    for text in scripts.values():
+        lines = text.splitlines()
+        for name, first, last in js_blocks(text):
+            if name in functions:
+                continue
+            for at in range(first - 1, last):
+                if used.search(lines[at]):
+                    ids |= {i for line in lines[max(first - 1, at - WIRED):min(last, at + WIRED + 1)] for i in line_ids(line)}
+                    if name:
+                        users.add(name)
+    return ids, functions | users
+
+
+def page_scripts(sha: str) -> dict[str, str]:
+    """Every page script at sha, by path."""
+    paths = git("ls-tree", "-z", "--name-only", sha, "crates/app/ui/").decode().split("\0")
+    return {p: git("show", f"{sha}:{p}").decode(errors="replace") for p in paths if PAGE_SCRIPT.search(p)}
+
+
+def calling(sha: str, functions: set[str]) -> set[str]:
+    """The loops at sha that name any of the page's functions, as a step that calls one does."""
+    if not functions:
+        return set()
+    patterns = [arg for name in sorted(functions) for arg in ("-e", rf"(^|[^[:alnum:]_$.]){re.escape(name)}[[:space:]]*\(")]
+    hits = subprocess.run(["git", "grep", "-l", "-E", *patterns, sha, "--", f"{VERIFY}*.sh"],
+                          capture_output=True).stdout.decode()
+    return {line.split(":", 1)[1][len(VERIFY):] for line in hits.splitlines()} - {PLANTER}
 
 
 def select(base: str, sha: str) -> list[str]:
@@ -281,6 +380,7 @@ def select(base: str, sha: str) -> list[str]:
     except subprocess.CalledProcessError:
         free = frozenset()
     picked: set[str] = set()
+    scripts: dict[str, str] | None = None
     for path, old_mode, new_mode in changes(base, sha):
         why = None
         if path in SELECTOR:
@@ -309,6 +409,15 @@ def select(base: str, sha: str) -> list[str]:
                     print(f"loops: {' '.join(sorted(reads - picked))}, because they read {' '.join(sorted(ids))}, "
                           f"which {path} changes", file=sys.stderr)
                 picked |= reads
+                if PAGE_SCRIPT.search(path):
+                    if scripts is None:
+                        scripts = page_scripts(sha)
+                    ids, functions = page_reach(base, sha, path, scripts)
+                    reads = (reading(sha, ids) | calling(sha, functions)) & {n for n, loop in loops.items() if DRIVER in loop.reads}
+                    if reads - picked:
+                        print(f"loops: {' '.join(sorted(reads - picked))}, because they read an element or call a "
+                              f"function {path} changes or wires to a change", file=sys.stderr)
+                    picked |= reads
         if why:
             print(f"loops: every loop, because {path} changed and {why}", file=sys.stderr)
             return sorted(loops)
