@@ -333,6 +333,9 @@ script_loops() { { loops_for "$1" | while IFS= read -r loop; do grep -qF app_dri
 picks "a page file's styles" "$(page_loops crates/app/ui/app.css)" 'echo "/* planted */" >> crates/app/ui/app.css'
 picks "a comment at the end of a page script" "$(script_loops crates/app/ui/stagelayouts.js)" 'echo "// planted" >> crates/app/ui/stagelayouts.js'
 picks "a message a loop expects word for word" "$(script_loops crates/app/ui/app.js app-import.sh app-library.sh)" 'sed -i.bak "s/goes into Media or Audio; this takes/goes into Media or onto Audio; this takes/" crates/app/ui/app.js && rm -f crates/app/ui/app.js.bak'
+# The same message changed while app.js gains a NUL byte on its first line, where git looks, so git takes it for binary.
+nul='import pathlib; p = pathlib.Path("crates/app/ui/app.js"); t = p.read_text(); p.write_text("// \x00\n" + t.replace("goes into Media or Audio; this takes", "goes into Media or onto Audio; this takes", 1))'
+picks "a message a loop expects in a script git takes for binary" "$(script_loops crates/app/ui/app.js app-import.sh app-library.sh)" 'python3 -I -c "$nul"'
 # importNow stops at once, as #685 broke it: only the button wired to it names #pptxImport, in another function.
 broken='import pathlib; p = pathlib.Path("crates/app/ui/app.js"); t = p.read_text(); at = t.index("{", t.index("async function importNow(")) + 1; p.write_text(t[:at] + "\n  return;" + t[at:])'
 picks "a function a loop reaches through the button wired to it" "has: app-audio-import.sh app-first-launch.sh app-import.sh" 'python3 -I -c "$broken"'
