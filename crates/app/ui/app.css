@@ -691,6 +691,9 @@ svg[hidden] { display: none; }
   .liverow .mini .lbl .dot { display: none; }
   .np { padding: var(--s-2) var(--s-4); }
   .onchip { height: 24px; }
+  .logotog { height: 20px; padding-right: var(--s-1); }
+  .logotog .pic { height: 14px; }
+  .logotog .wide { display: none; }
   .onairstrip { min-height: 24px; }
   .livecol.more { -webkit-mask-image: linear-gradient(to bottom, currentColor calc(100% - 16px), transparent); mask-image: linear-gradient(to bottom, currentColor calc(100% - 16px), transparent); }
   .livecol .btn { height: 34px; }
