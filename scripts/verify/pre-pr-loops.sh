@@ -4,7 +4,8 @@
 # says "# Runs alone:" ran with no other loop running; that two runs at once, as two worktrees' pre-pr runs are,
 # never run two loops whose headers name the same port in "# Serial: port <n>" beside each other; that each loop's output prints in one piece; and that a failing
 # loop fails the run naming it, "FAILED at loop <name>", while the output of the loops that passed still prints; that a
-# loop's writer into a closed pipe dies of SIGPIPE and one past the file size limit of SIGXFSZ; and
+# loop's writer into a closed pipe dies of SIGPIPE and one past the file size limit of SIGXFSZ; that a loop's child
+# in a process group of its own ends with the loop; and
 # that a folder of stand-in loops exported in the environment is never run, since only the --dir flag names one.
 # Paths: ^scripts/check/run_loops\.sh$
 # Paths: ^scripts/pre-pr\.sh$
@@ -99,6 +100,24 @@ run signals.sh; code=$?
 [ "$code" = 0 ] \
   && ok "a loop's writer into a closed pipe dies of SIGPIPE, and one past the file size limit of SIGXFSZ" \
   || fail "a loop's signals: exit $code, $(grep -m1 '^pipe ' "$evidence/signals.err")"
+
+# A loop's child that takes a process group of its own, as the app does when it reopens after an update, still
+# ends with the loop, since the group's end can't reach it.
+setup_to "$loops/escapes.sh" cat <<EOF
+#!/bin/bash
+# Proves: a made-up loop whose child leaves the loop's process group and outlives it
+python3 -I -c 'import subprocess; print(subprocess.Popen(["python3", "-I", "-c", "import time; time.sleep(300)"], process_group=0).pid)' > "$loops/runs/escaped.pid"
+EOF
+setup chmod +x "$loops/escapes.sh"
+tag=escapes
+run escapes.sh; code=$?
+escaped="$(cat "$loops/runs/escaped.pid" 2>/dev/null)"
+if [ "$code" = 0 ] && [ -n "$escaped" ] && ! kill -0 "$escaped" 2>/dev/null; then
+  ok "a loop's child in a process group of its own ended with the loop"
+else
+  fail "a loop's child in a process group of its own: exit $code, pid ${escaped:-none} $(ps -o pid=,pgid=,command= -p "${escaped:-0}")"
+  [ -z "$escaped" ] || kill "$escaped" 2>/dev/null
+fi
 
 made broken.sh 0 1
 tag=failing
