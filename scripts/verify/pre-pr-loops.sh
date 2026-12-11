@@ -24,6 +24,8 @@ evidence="$root/evidence/pre-pr-loops/$(date +%Y%m%d-%H%M%S)-$$"
 setup mkdir -p "$evidence"
 setup_into loops mktemp -d "${TMPDIR:-/tmp}/pre-pr-loops.XXXXXX"
 log="$evidence/steps.log"
+# Where run_loops.sh keeps what every pre-pr shares: the port locks and the real loops' times.
+state="$(getconf DARWIN_USER_TEMP_DIR)livepresenter-loops"
 failures=0
 note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
@@ -95,7 +97,7 @@ took=$((SECONDS - started))
   && grep -q serial- "$loops/runs/quick-1.sh.beside" && [ "$took" -ge 6 ] \
   && ok "two runs at once never ran their two loops naming port $port beside each other (${took}s), while a loop naming none ran beside one" \
   || fail "the serial loops: exits $code_a $code_b in ${took}s; beside a: $(cat "$loops/runs/serial-a.sh.beside" 2>/dev/null); beside b: $(cat "$loops/runs/serial-b.sh.beside" 2>/dev/null)"
-rm -f "/tmp/livepresenter-port-${port:?}.lock"
+rm -f "$state/port-${port:?}.lock"
 
 # A loop gets the signals a shell gives what it runs: a writer into a closed pipe dies of SIGPIPE (141), and one past
 # the file size limit of SIGXFSZ (153), rather than spinning or seeing a write error.
@@ -189,14 +191,14 @@ kept="$(awk '$1 == "fresh.sh" || $1 == "slow.sh" { print $1, $2 }' "$loops/times
   && ok "on a full Mac the run started the loop it had never timed and the one that last took longest first, then the next longest, and kept each one's time ($kept)" \
   || fail "longest first: exit $code, started $(tr '\n' ' ' < "$loops/runs/started"), kept $kept: $(tail -3 "$evidence/longest.err")"
 
-# A run of made-up loops given no --times keeps their times to itself, never in the Mac-wide file pre-pr orders by.
+# A run of made-up loops given no --times keeps their times to itself, never in the shared file pre-pr orders by.
 made untimed.sh 0 0
 tag=untimed
 rm -f "${loops:?}/runs/"*
 "$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --free 10000 untimed.sh > /dev/null 2> "$evidence/$tag.err"; code=$?
-[ "$code" = 0 ] && ! grep -q '^untimed\.sh ' /tmp/livepresenter-loop-times 2> /dev/null \
-  && ok "a run of made-up loops given no --times left the Mac-wide times alone" \
-  || fail "made-up loops' times: exit $code, the Mac-wide file has $(grep '^untimed\.sh ' /tmp/livepresenter-loop-times 2> /dev/null)"
+[ "$code" = 0 ] && ! grep -q '^untimed\.sh ' "$state/times" 2> /dev/null \
+  && ok "a run of made-up loops given no --times left the shared times alone" \
+  || fail "made-up loops' times: exit $code, the shared file has $(grep '^untimed\.sh ' "$state/times" 2> /dev/null)"
 
 made broken.sh 1 1
 tag=failing

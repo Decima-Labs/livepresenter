@@ -801,6 +801,24 @@ def loops_remove_their_temp_files(files: list[pathlib.Path], problems: list[str]
                                 "run leaves it behind; make it inside the loop's $scratch, or rm it in the loop's cleanup")
 
 
+# A fixed path in /tmp, which any user on the Mac can make first and plant files or symlinks in.
+FIXED_TMP = re.compile(r"/tmp/[\w.$-]")
+HARNESS = ("scripts/check/", "scripts/pre-pr.sh")
+
+
+def harness_state_is_private(files: list[pathlib.Path], problems: list[str]) -> None:
+    """pre-pr's own state lives where only this user can write, never at a fixed path in /tmp."""
+    for path in files:
+        name = rel(path)
+        if not name.startswith(HARNESS):
+            continue
+        for number, line in enumerate(read(path).splitlines(), 1):
+            if FIXED_TMP.search(line):
+                problems.append(f"{name}:{number}: it names a fixed path in /tmp, where any user can make the file "
+                                "first or plant a symlink; keep pre-pr's shared state in $state, run_loops.sh's folder "
+                                "in this user's own temporary folder, or make a private one with mktemp -d")
+
+
 HOOKS_SET = re.compile(r"git config(?: --local)? core\.hooksPath (\S+)")
 HOOKS_RELATIVE = ".githooks"
 
@@ -837,7 +855,7 @@ def main() -> int:
                   loops_hold_fixed_ports_serially,
                   loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs,
                    page_clipboard_only, random_reads_end, counts_agree, one_undo_owner, one_settings_writer, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens,
-                  relative_hooks_path):
+                  relative_hooks_path, harness_state_is_private):
         check(files, problems)
     for problem in problems:
         print(f"repo-rules: {problem}", file=sys.stderr)

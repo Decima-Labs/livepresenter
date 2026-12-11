@@ -169,7 +169,7 @@ guard_build() {
 
 # A branch rebased onto a newer main must still reach GitHub from pre-pr, but never over a push it hasn't seen.
 lease() {
-  local label="$1" tree="$2" stub="$3" out="$evidence/lease-${1// /-}.log"
+  local label="$1" tree="$2" stub="$3" out="$evidence/lease-${1//[ \/]/-}.log"
   (cd "$tree" && PATH="$stub:$PATH" scripts/pre-pr.sh) > "$out" 2>&1
   echo "$?|$out"
 }
@@ -260,7 +260,7 @@ merges() {
 # A wait outlasts a slow step on a loaded Mac, and one that runs out says what it last saw.
 waits() { spawn waits_in "$@"; }
 waits_in() {
-  local label="$1" expect="$2" status="$3" out="$evidence/waits-${1// /-}.log"
+  local label="$1" expect="$2" status="$3" out="$evidence/waits-${1//[ \/]/-}.log"
   shift 3
   (cd "$evidence" && log="$out.steps" bash -c 'source "$0/scripts/verify/setup_step.sh"; ready=$((SECONDS + 6)); "$@"' "$scratch" "$@") > "$out" 2>&1
   local got=$?
@@ -283,7 +283,7 @@ every="$(cd "$scratch" && ls scripts/verify/*.sh | sed 's#^scripts/verify/##' | 
 picks() { spawn picks_in "$@"; }
 picks_in() {
   local label="$1" want="$2" change="$3" tree got
-  local out="$evidence/plan-${label// /-}.log"
+  local out="$evidence/plan-${label//[ \/]/-}.log"
   tree="$(fresh -)" || return
   (cd "$tree" && eval "$change") >> "$out" 2>&1
   git -C "$tree" add -A
@@ -370,7 +370,7 @@ spawn select_git
 plant() { spawn plant_in "$1" "$2" "$3" "$4" add; }
 dropped() { spawn plant_in "$1" "$2" "$3" "$4" drop; }
 plant_in() {
-  local label="$1" expect="$2" file="$3" content="$4" how="$5" tree out="$evidence/${1// /-}.log"
+  local label="$1" expect="$2" file="$3" content="$4" how="$5" tree out="$evidence/${1//[ \/]/-}.log"
   tree="$(fresh -)" || return
   mkdir -p "$(dirname "$tree/$file")"
   if [ "$how" = add ]; then
@@ -394,7 +394,7 @@ plant_in() {
 # allowed <label> <file> <content>: appends the content, and fails unless the commit goes through.
 allowed() { spawn allowed_in "$@"; }
 allowed_in() {
-  local label="$1" file="$2" content="$3" tree out="$evidence/${1// /-}.log"
+  local label="$1" file="$2" content="$3" tree out="$evidence/${1//[ \/]/-}.log"
   tree="$(fresh -)" || return
   printf '%s\n' "$content" >> "$tree/$file"
   git -C "$tree" add -A
@@ -475,6 +475,7 @@ plant "hand-rolled stop in a loop" "stop it with \`stop_pid <pid>\`" "scripts/ve
 plant "hand-rolled stop over two lines" "stop it with \`stop_pid <pid>\`" "scripts/verify/sync.sh" $'kill -TERM "$pid_a"\nwait "$pid_a"'
 plant "until with its own deadline" "d.until takes no deadline" "scripts/verify/app-live.sh" "ask planted 'await d.until(s=>s.rows.map(r=>r.t).includes(\"x\"),5000)'"
 plant "timer of a loop's own in the app" "not a timer of its own" "scripts/verify/app-library.sh" "ask planted 'await new Promise(z=>setTimeout(z,300))'"
+plant "pre-pr state at a fixed path in /tmp" "names a fixed path in /tmp" "scripts/check/run_loops.sh" 'times=/tmp/livepresenter-loop-times'
 plant "default port opened with no Serial line" "add \`# Serial: port 1026" "scripts/verify/text-slide.sh" '"$cli" network on > /dev/null'
 plant "socket bound to a fixed port with no Serial line" "add \`# Serial: port 4100" "scripts/verify/text-slide.sh" $'python3 -I -c \'import socket; s=socket.socket(); s.bind(("127.0.0.1", 4100)); s.listen()\' &'
 allowed "fixed port its header names" "scripts/verify/app-companion.sh" '"$cli" network on --port 1026 > /dev/null'
@@ -482,7 +483,7 @@ allowed "fixed port its header names" "scripts/verify/app-companion.sh" '"$cli" 
 subject() { spawn subject_in "$@"; }
 subject_in() {
   local label="$1" message="$2" tree
-  local out="$evidence/subject-${label// /-}.log"
+  local out="$evidence/subject-${label//[ \/]/-}.log"
   tree="$(fresh -)" || return
   if git -C "$tree" commit -q --allow-empty -m "$message" > "$out" 2>&1; then
     note "FAIL commit subject \"$message\" was accepted"
@@ -502,7 +503,7 @@ stops() { spawn stops_in "$@"; }
 stops_in() {
   local label="$1" expect="$2"
   shift 2
-  local out="$evidence/stops-${label// /-}.log" folder="$evidence/stops-${label// /-}"
+  local out="$evidence/stops-${label//[ \/]/-}.log" folder="$evidence/stops-${label//[ \/]/-}"
   mkdir -p "$folder"
   (cd "$folder" && log="$out.steps" bash -c 'source "$0/scripts/verify/setup_step.sh"; ulimit -f 1; "$@"; echo "went on past it"' "$scratch" "$@") > "$out" 2>&1
   local status=$?
