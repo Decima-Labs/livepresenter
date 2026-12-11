@@ -32,7 +32,7 @@ Pictures and videos stay in their folders. Bring them in with **Import**, then *
 | Props | Props | In **Media**, pick a picture and choose **Add to props**, then click its tile on the **Props** shelf in the live column; click it again, or press F4, to take it down |
 | Messages | Messages | The **Messages** button in the live column |
 | Logo | Logo | Choose **Use as logo** on a picture in **Media**; **Logo** in the live column, or F12, puts it up |
-| Clear buttons and Clear groups | Clear slide, Clear all and the clear keys | The live column, and F1 to F8. Z undoes the last clear. Clear groups, under them, are your own buttons: Edit… names one, picks the layers it takes off (music too) and an icon |
+| Clear buttons and Clear groups | Clear slide, Clear all and the clear keys | The live column, and F1 to F8. Z, or Put back under Back, puts back what the screens showed before any change, five deep. Clear groups, under them, are your own buttons: Edit… names one, picks the layers it takes off (music too) and an icon |
 | Stage Display | Stage screen | **Setup › Screens & outputs**, on the stage card |
 | Stage Display layouts | Stage layouts | **Stage layout** in the live column: pick one to put it on the stage screen, or **Edit…** to start one from a preset and drag its boxes |
 | Looks | What each screen shows | **Looks** in the Live column: Everything, Words only, Room only and Stream only, one click each. **Setup › Screens & outputs**: each screen's card picks its own layers |
@@ -64,22 +64,24 @@ Press **?** in the app to see these keys at any time. This list is the same one 
 | Clear announcements | F7 |
 | Clear lower third | F8 |
 | Logo | F12 |
-| Undo the last clear, or look change | Z |
 | Unfreeze the screens | U |
 | **Slides** | |
 | Next slide, or the picked item's first when nothing is up; after the last, the next item or the background | → or Space or Page Down |
 | Previous slide | ← or Page Up |
 | Go to the slide with that number, counting from 1 | 0–9 then ↩ |
 | Show the slide picked with Jump to, or the picture picked with a click | ↩ |
-| **Song groups** | |
-| Next group whose name starts with the letter, like C for Chorus | A–Z |
-| That verse | 1–9 |
 | **Playlist** | |
 | Move the open playlist item up | ⌥↑ |
 | Move the open playlist item down | ⌥↓ |
 | Add the picked song to the playlist beside the library, after its live item, to run next | ⇧↩ |
 | Add the picked song to the playlist beside the library, after its open item | ↩ |
 | Undo the last playlist add, replace or move, group transition, or turn of what's on screen | ⌘Z |
+| **Put back** | |
+| Show again what Put back took down | ⇧Z |
+| Put back what was showing before, up to five changes back, or a look its toast offers | Z or ⌘Z |
+| **Song groups** | |
+| Next group whose name starts with the letter, like C for Chorus | A–Z |
+| That verse | 1–9 |
 | **Library** | |
 | Pick the next item in the list | ↓ |
 | Pick the item before | ↑ |

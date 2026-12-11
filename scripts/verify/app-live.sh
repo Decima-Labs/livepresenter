@@ -4,7 +4,7 @@
 # top bar names LivePresenter in words to the eye and to a screen reader, that typing words, picking a theme and
 # pressing Show puts them on the engine, that one Esc only says to press it again and a second clears it and names what went (the slide and a
 # message) and what stayed on the stage screen (a stage note and a running timer), with an Undo, that Z puts it back in its theme
-# but leaves anything shown since, that it follows changes another client makes and themes imported after it
+# and says so, that Z after words shown since from another client puts back the clear screen and Shift-Z shows those words again, that it follows changes another client makes and themes imported after it
 # connected, that a live read answered late (through `slow_engine.py`) never puts LIVE back after a Clear, that a
 # token without `library:read` still runs the screens, that a token that isn't valid UTF-8 or carries a newline is
 # called invalid rather than swapped for the engine's own, that no token reaches the evidence, that it says so when
@@ -84,16 +84,18 @@ ask cleared 'const esc=()=>document.body.dispatchEvent(new KeyboardEvent("keydow
 [ "$(ui cleared toast)" = "Cleared the slide and the message. The stage note and the running timer stay on the stage screen +undo" ] \
   && ok "clearing names what went and what stays on the stage screen, with an Undo" || fail "the toast after clearing: $(cat "$evidence/cleared.json")"
 
-ask undone 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"z",bubbles:true}));await d.until(s=>s.onair==="LIVE")'
+ask undone 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"z",bubbles:true}));await d.until(s=>s.onair==="LIVE"&&s.toast.startsWith("Put back"))'
 "$cli" live status > "$evidence/after-undo.json" 2>> "$log"
-[ "$(field "$evidence/after-undo.json" live text)" = "In a theme added later" ] && [ "$(field "$evidence/after-undo.json" live theme)" = late-theme ] && [ -z "$(ui undone toast)" ] \
-  && ok "Z puts the cleared words back in their theme and the toast goes" || fail "after Z the engine shows $(field "$evidence/after-undo.json" live) and the app $(cat "$evidence/undone.json")"
+[ "$(field "$evidence/after-undo.json" live text)" = "In a theme added later" ] && [ "$(field "$evidence/after-undo.json" live theme)" = late-theme ] && [[ "$(ui undone toast)" == "Put back the typed words. "* ]] \
+  && ok "Z puts the cleared words back in their theme and the toast says so" || fail "after Z the engine shows $(field "$evidence/after-undo.json" live) and the app $(cat "$evidence/undone.json")"
 
 ask recleared 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));await d.until(s=>s.onair==="CLEAR")'
 "$cli" live show "Shown after the clear" > /dev/null 2>> "$log"
-ask moved 'await d.until(s=>s.program==="Shown after the clear");document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"z",bubbles:true}));await d.hold(600)'
-[ "$("$cli" live status 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["live"].get("text"))')" = "Shown after the clear" ] && [ -z "$(ui moved toast)" ] \
-  && ok "once something else goes live, Z leaves it there" || fail "Z after something else went live: $("$cli" live status), app $(cat "$evidence/moved.json")"
+ask moved 'await d.until(s=>s.program==="Shown after the clear");document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"z",bubbles:true}));await d.until(s=>s.onair==="CLEAR")'
+moved_back="$("$cli" live status 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["live"]["type"])')"
+ask redone 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Z",shiftKey:true,bubbles:true}));await d.until(s=>s.program==="Shown after the clear")'
+[ "$moved_back" = nothing ] && [ "$("$cli" live status 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["live"].get("text"))')" = "Shown after the clear" ] \
+  && ok "once another client shows something, Z puts back the clear screen before it and Shift-Z shows it again" || fail "Z after something else went live: $moved_back then $("$cli" live status), app $(cat "$evidence/moved.json") $(cat "$evidence/redone.json")"
 
 # A live read slower than a send must not overwrite the send's answer: point the app at a proxy
 # that answers reads late, clear while one is held, and watch it never claim LIVE again.
