@@ -1,6 +1,8 @@
 #!/bin/bash
 # Proves: Runs `scripts/release.sh` against a scratch keychain until it fails after unlocking it, and again quit with
-# Ctrl-\ mid-build, and checks the keychain is locked again each time; checks it builds into the target folder it
+# Ctrl-\ mid-build, and checks the keychain is locked again each time; checks it notarizes by default with the one
+# App Store Connect key in the signing folder, naming the key but never the issuer, and refuses two keys and an issuer
+# file others can read; checks it builds into the target folder it
 # packages whatever `CARGO_TARGET_DIR` says, and refuses a commit whose latest main run went red after an earlier
 # green. Checks `scripts/notarized.sh` calls `spctl -a -vv` with the app and disk-image assessment flags a user's Mac
 # uses, refuses a path that spells out Gatekeeper's verdict, another team's notarized app or disk image, and an
@@ -48,7 +50,7 @@ chmod 600 "$password_file"
 no_keychain_dialogs
 security create-keychain -p "$(cat "$password_file")" "$keychain"
 security lock-keychain "$keychain"
-(cd "$repo" && env -u ASC_KEY_ID -u ASC_ISSUER_ID LIVEPRESENTER_SIGN_KEYCHAIN="$keychain" \
+(cd "$repo" && env -u ASC_KEY_ID -u ASC_ISSUER_ID -u NOTARY_PROFILE LIVEPRESENTER_SIGNING_DIR="$scratch/no-signing" LIVEPRESENTER_SIGN_KEYCHAIN="$keychain" \
   LIVEPRESENTER_SIGN_KEYCHAIN_PASSWORD_FILE="$password_file" LIVEPRESENTER_SIGN_IDENTITY="planted" \
   ASC_KEY_PATH=/nonexistent.p8 scripts/release.sh "$version" --dry-run) > "$evidence/release-fails.log" 2>&1
 status=$?
@@ -134,10 +136,41 @@ setup mkdir -p "$fake_cargo"
 setup_to "$fake_cargo/cargo" printf '#!/bin/bash\nif [ "$1" = build ]; then printf "%%s\\n" "${CARGO_TARGET_DIR:-unset}" > "$FAKE_CARGO_LOG"; [ -z "${FAKE_CARGO_DEAF:-}" ] || { trap "" TERM; exec sleep "$FAKE_CARGO_SLEEP"; }; sleep "${FAKE_CARGO_SLEEP:-0}"; exit 1; fi\nexec "$REAL_CARGO" "$@"\n'
 setup chmod +x "$fake_cargo/cargo"
 fake_release() {
-  (cd "$repo" && env PATH="$fake_cargo:$PATH" REAL_CARGO="$(command -v cargo)" LIVEPRESENTER_SIGN_KEYCHAIN="$keychain" \
-    LIVEPRESENTER_SIGN_KEYCHAIN_PASSWORD_FILE="$password_file" LIVEPRESENTER_SIGN_IDENTITY="planted" \
-    ASC_KEY_PATH=/nonexistent.p8 ASC_KEY_ID=planted ASC_ISSUER_ID=planted "$@")
+  (cd "$repo" && env -u ASC_KEY_PATH -u ASC_KEY_ID -u ASC_ISSUER_ID -u NOTARY_PROFILE PATH="$fake_cargo:$PATH" \
+    REAL_CARGO="$(command -v cargo)" LIVEPRESENTER_SIGN_KEYCHAIN="$keychain" LIVEPRESENTER_SIGN_KEYCHAIN_PASSWORD_FILE="$password_file" \
+    LIVEPRESENTER_SIGN_IDENTITY="planted" LIVEPRESENTER_SIGNING_DIR="$signing" "$@")
 }
+
+# The App Store Connect key and issuer come from the signing folder when nothing names them
+signing="$scratch/signing"
+setup mkdir -p "$signing"
+setup_to "$signing/AuthKey_PLANTED01.p8" printf 'planted key\n'
+setup_to "$signing/asc-issuer-id" printf 'planted-issuer-5e1f\n'
+setup chmod 600 "$signing/AuthKey_PLANTED01.p8" "$signing/asc-issuer-id"
+notary_from() {
+  local label="$1" out="$evidence/notary-${1// /-}.log"
+  FAKE_CARGO_LOG="$scratch/notary-cargo" fake_release scripts/release.sh "$version" --dry-run > "$out" 2>&1
+  echo "$out"
+}
+out="$(notary_from "the signing folder")"
+if grep -q "planted-issuer" "$out"; then failed "release.sh printed the issuer ID: $(grep -m1 "planted-issuer" "$out")"
+elif grep -q "notarizing with App Store Connect key PLANTED01 ($signing/AuthKey_PLANTED01.p8)" "$out"; then
+  note "ok   release.sh notarizes with the signing folder's App Store Connect key, its id from the name, and prints no issuer"
+else failed "release.sh didn't take the signing folder's App Store Connect key: $(grep -m1 "notariz" "$out" || tail -1 "$out")"
+fi
+setup chmod 644 "$signing/asc-issuer-id"
+out="$(notary_from "an issuer others read")"
+if grep -q "asc-issuer-id must be yours and readable by you alone" "$out"; then note "ok   release.sh refuses an issuer file others can read"
+else failed "release.sh took an issuer file others can read: $(tail -1 "$out")"
+fi
+setup chmod 600 "$signing/asc-issuer-id"
+setup_to "$signing/AuthKey_PLANTED02.p8" printf 'another planted key\n'
+setup chmod 600 "$signing/AuthKey_PLANTED02.p8"
+out="$(notary_from "two keys")"
+if grep -q "found 2 App Store Connect keys" "$out"; then note "ok   release.sh refuses to pick between two App Store Connect keys"
+else failed "release.sh picked between two App Store Connect keys: $(grep -m1 "notariz" "$out" || tail -1 "$out")"
+fi
+setup rm "$signing/AuthKey_PLANTED02.p8"
 
 FAKE_CARGO_LOG="$scratch/cargo-target" fake_release env CARGO_TARGET_DIR="$scratch/elsewhere" scripts/release.sh "$version" --dry-run > "$evidence/release-target.log" 2>&1
 built_in="$(cat "$scratch/cargo-target" 2>/dev/null)"
