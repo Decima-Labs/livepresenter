@@ -5,7 +5,8 @@
 # picker names them, and ids; that the step picker offers every step a volunteer stacks, Clear with its All / Slide /
 # Media / Audio layers; that Run on a stored macro runs its steps in the engine and closes the sheet; that the pinned
 # Freeze freezes and unfreezes the screens; that a refused macro leaves the sheet open and says why; that a volunteer
-# can make, run, edit and delete a macro in the sheet with no CLI, keeping a step's theme the sheet doesn't show; and
+# can make, run, edit and delete a macro in the sheet with no CLI, keeping a step's theme the sheet doesn't show, and keeps
+# every macro listed when Save lands while the sheet still reads them; and
 # that sheet-made macros of Show cue / Next / Back, Show lower third / Reset timer, Play / Pause / Stop / Clear lower
 # third, Stage note / Set stage layout / Clear stage note, Set loop, Set look / Seek, Set transition and Clear layers
 # are stored as the engine's commands and do what they say when run.
@@ -169,9 +170,9 @@ forget() { for id in "$@"; do setup_to /dev/null "$cli" macro delete "$id"; done
 
 forget step-through pastor-reset
 # Play, Pause, Stop and Clear lower third from the sheet: hold a live video, then rewind it and clear a name.
-ask media 'd.$("#macrosBtn").click();await d.until(s=>s.open&&s.kinds.includes("play,pause,stop")&&s.kinds.includes("clear_lower_third"));d.type("#macNewName","Clip hold");d.$("#macStepKind").value="play";d.$("#macStepAdd").click();d.$("#macStepKind").value="pause";d.$("#macStepAdd").click();d.$("#macStepKind").value="stop";d.$("#macStepAdd").click();d.$("#macStepKind").value="clear_lower_third";d.$("#macStepAdd").click();await d.until(s=>!s.saveDisabled&&s.steps.length===4&&s.steps.join("|")==="1. Play|2. Pause|3. Stop|4. Clear lower third");d.$("#macSave").click();await d.until(s=>s.ids.split(",").includes("clip-hold")&&s.name==="")'
+ask media 'const real=window.__TAURI_INTERNALS__.invoke;d.invoke=(c,a,o)=>c==="macros"?real(c,a,o).then(v=>d.hold(1500).then(()=>v)):real(c,a,o);d.$("#macrosBtn").click();await d.until(s=>s.open&&s.kinds.includes("play,pause,stop")&&s.kinds.includes("clear_lower_third"));d.type("#macNewName","Clip hold");d.$("#macStepKind").value="play";d.$("#macStepAdd").click();d.$("#macStepKind").value="pause";d.$("#macStepAdd").click();d.$("#macStepKind").value="stop";d.$("#macStepAdd").click();d.$("#macStepKind").value="clear_lower_third";d.$("#macStepAdd").click();await d.until(s=>!s.saveDisabled&&s.steps.length===4&&s.steps.join("|")==="1. Play|2. Pause|3. Stop|4. Clear lower third");d.$("#macSave").click();await d.until(s=>s.ids.split(",").includes("clip-hold")&&s.name==="");await d.hold(2000);delete d.invoke'
 [ "$(ui media ids)" = "freeze,all-screens,broken,clip-hold,speaking,welcome" ] \
-  && ok "Save macro stores Clip hold as Play, Pause, Stop and Clear lower third from the sheet" || fail "making Clip hold: $(cat "$evidence/media.json")"
+  && ok "Save macro stores Clip hold as Play, Pause, Stop and Clear lower third from the sheet, and the list keeps every macro when Save lands while it still loads" || fail "making Clip hold: $(cat "$evidence/media.json")"
 
 "$cli" macro list > "$evidence/after-media.json" 2>> "$log"
 python3 -I - "$evidence/after-media.json" <<'PY' && ok "the engine keeps Clip hold as play, pause, stop, then clear_lower_third" || fail "engine macros after media: $(cat "$evidence/after-media.json")"
