@@ -65,7 +65,7 @@ function renderLookRow(ready) {
       const button = el("button", { type: "button", className: "tog", title: look.what ?? lookWhat(look) },
         el("span", { className: "lamp", ariaHidden: "true" }), el("span", { className: "tt" }, look.name));
       button.dataset.look = look.id;
-      button.addEventListener("click", () => send({ area: "live", type: "use_look", look: look.id }));
+      button.addEventListener("click", () => pickLook(look));
       return button;
     }));
   }
@@ -74,6 +74,33 @@ function renderLookRow(ready) {
     button.disabled = !ready;
     button.setAttribute("aria-pressed", String(button.dataset.look === showing));
   }
+  const name = looks.find((look) => look.id === showing)?.name ?? "Mixed";
+  $("#lookChip").hidden = showing === "everything";
+  put($("#lookChipText"), `Look: ${name}`);
+  $("#lookChip").title = `The screens show the ${name} look, not Everything`;
+  $("#lookChipX").disabled = !ready;
+}
+
+const LOOK_SAYS = {
+  everything: "Every screen shows everything again.",
+  words: "The room and stream now show words only.",
+  room: "Stream now shows the room only.",
+  stream: "The room's screen now shows nothing; the stream shows everything.",
+};
+
+// A look picked in the row says what it changed for 6 s, and Z or the toast's Undo puts the screens
+// back as they were, so a misclick on Room only doesn't quietly take the words off the stream.
+async function pickLook(look) {
+  const was = lookShowing();
+  if (was === look.id) return;
+  const before = app.screens.look;
+  if (await send({ area: "live", type: "use_look", look: look.id })) return;
+  const back = everyLook().find((one) => one.id === was);
+  const backName = back?.name ?? "the screens as they were";
+  offerPlUndo(`${LOOK_SAYS[look.id] ?? `The screens now show ${look.name}.`} Z puts back ${backName}.`,
+    async () => !(await send(back ? { area: "live", type: "use_look", look: back.id }
+      : { area: "live", type: "set_look", audience: before.audience, stream: before.stream, stage: before.stage })),
+    `Put back ${backName}.`, { z: true, ms: 6000 });
 }
 
 // A new look starts from what the screens show now, so setting the screens by hand and saving keeps it.
@@ -224,6 +251,7 @@ async function deleteLook(look) {
 }
 
 $("#looksBtn").addEventListener("click", openLooks);
+$("#lookChipX").addEventListener("click", () => send({ area: "live", type: "use_look", look: "everything" }));
 $("#lookSave").addEventListener("click", saveLook);
 $("#lookCancel").addEventListener("click", newLook);
 $("#lookName").addEventListener("input", renderLooks);

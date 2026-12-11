@@ -64,7 +64,8 @@ Press **?** in the app to see these keys at any time. This list is the same one 
 | Clear announcements | F7 |
 | Clear lower third | F8 |
 | Logo | F12 |
-| Undo the last clear | Z |
+| Undo the last clear, or look change | Z |
+| Unfreeze the screens | U |
 | **Slides** | |
 | Next slide, or the picked item's first when nothing is up; after the last, the next item or the background | → or Space or Page Down |
 | Previous slide | ← or Page Up |
