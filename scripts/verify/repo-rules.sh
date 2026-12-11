@@ -10,7 +10,8 @@
 # docs, every loop that opens the app for a file its page loads, the loops that read a helper when it changes, the old header's loops beside a narrowed one, the loop that
 # expects a message word for word when the message changes, the loops that read a list when a row goes into it, the loops
 # that read an element by its id when a line naming it changes, and every loop for a path nothing names, a shared crate and a symlink, but only the loops that name a module of
-# the shared crate behind a feature the engine never turns on, and every loop again once the engine turns it on. It proves an
+# the shared crate behind a feature the engine never turns on, and every loop again once the engine turns it on, and that a
+# select starts a few dozen git commands at most, not one per file in the tree. It proves an
 # absolute core.hooksPath (as a worktree rewrite leaves it) is refused in setup.sh by the repo rules, that pre-pr refuses
 # until setup runs, that setup.sh puts the relative .githooks path back, and then the relative value is accepted. Last it starts
 # two `main-run.sh` runs at once and checks each builds into a target folder of its own, and that `merge.sh` refuses
@@ -397,6 +398,25 @@ picks "a key added between comments" "$(page_loops crates/app/ui/app.js)" 'pytho
 picks "a value a loop reads by its id swapped for fixed text" "$(page_loops crates/app/ui/app.js bundle.sh decklink.sh ndi.sh phone-stage.sh)" 'sed -i.bak "s/ndi.runtime.version ?? \"Installed\"/\"Installed\"/" crates/app/ui/app.js && rm -f crates/app/ui/app.js.bak'
 picks "a symlink among the layouts files" every 'rm crates/cli/src/layouts.rs && ln -s ../../engine/src/server.rs crates/cli/src/layouts.rs'
 picks "a name ending in a line break" every 'echo planted > "crates/cli/src/layouts.rs"$'"'"'\n'"'"
+
+# The selector reads the tree through one git command, not a `git show` per file: one per file was about 560 commands
+# and 15 s a select under load, which every pre-pr run and each plan step above pays. A stand-in git counts them.
+mkdir -p "$scratch/.git/count-git"
+printf '#!/bin/bash\necho "$1" >> %q\nexec %q "$@"\n' "$scratch/.git/count-git/calls" "$(command -v git)" > "$scratch/.git/count-git/git"
+chmod +x "$scratch/.git/count-git/git"
+git -C "$scratch" switch -q -C plan main
+echo planted > "$scratch/planted-nowhere.txt"
+git -C "$scratch" add -A
+git -C "$scratch" commit -q --no-verify -m "Plant a file nothing names"
+(cd "$scratch" && PATH="$scratch/.git/count-git:$PATH" python3 -I scripts/check/loops.py select main plan) > "$evidence/select-git.log" 2>&1
+calls="$(wc -l < "$scratch/.git/count-git/calls" | tr -d ' ')"
+if [ "$calls" -le 50 ]; then
+  note "ok   a select over a one-file change starts $calls git commands, not one per file"
+else
+  note "FAIL a select over a one-file change starts $calls git commands, more than 50; read the tree through one git cat-file --batch"
+  failures=$((failures + 1))
+fi
+git -C "$scratch" switch -q main
 
 # Two main-runs at once must each build into a target folder of their own, or one swaps the other's binaries
 # under its loops. A stand-in pre-pr records the target folder each run's worktree sees.
