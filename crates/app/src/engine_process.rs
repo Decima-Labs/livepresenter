@@ -19,6 +19,11 @@ const NO_CONSOLE_WINDOW: u32 = 0x0800_0000;
 
 static HELD: AtomicBool = AtomicBool::new(false);
 
+const FAILURE_REPEAT: Duration = Duration::from_secs(60);
+
+static LAST_FAILURE: std::sync::Mutex<Option<(String, std::time::Instant)>> =
+    std::sync::Mutex::new(None);
+
 pub fn hold_engine(held: bool) {
     HELD.store(held, Ordering::SeqCst);
 }
@@ -221,9 +226,22 @@ fn spawn_engine(program: &Path, home: &Path) -> Option<Child> {
     match engine.spawn() {
         Ok(child) => Some(child),
         Err(error) => {
-            log_line(&format!("couldn't start {}: {error}", program.display()));
+            log_start_failure(&format!("couldn't start {}: {error}", program.display()));
             None
         }
+    }
+}
+
+fn log_start_failure(line: &str) {
+    let Ok(mut last) = LAST_FAILURE.lock() else {
+        return;
+    };
+    let due = last
+        .as_ref()
+        .is_none_or(|(previous, at)| previous != line || at.elapsed() >= FAILURE_REPEAT);
+    if due {
+        log_line(line);
+        *last = Some((line.to_owned(), std::time::Instant::now()));
     }
 }
 
