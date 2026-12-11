@@ -73,7 +73,7 @@ It needs a clean tree and checks exactly what you committed. It runs:
 
 The loops of every `pre-pr.sh` on the Mac share one pool, `scripts/check/loop_pool.py`, which runs six loops at most between them and starts none while the Mac's 1-minute load is over 18, so the Mac's other sessions and its timed checks keep their room. Several hooks at once take turns, and a hook on a busy Mac waits, saying so each minute. A hook stopped or killed, even with KILL, leaves no engine or app of its loops running. Each hook starts its slowest loops first, by the time each last took to pass, kept with the pool in `livepresenter-loops` in your own temporary folder, which only you can write, so it doesn't end waiting on a slow loop that started last.
 
-Each step is timed. The push hook refuses a push until `pre-pr.sh` has passed on that exact commit. Once it passes, `pre-pr.sh` pushes your branch and posts a `pre-pr` success status on that commit.
+It first fetches `origin/main` and refuses a branch that doesn't hold it, since checks on an older base miss what `main` gained since: rebase onto `origin/main` and run it again. Each step is timed. The push hook refuses a push until `pre-pr.sh` has passed on that exact commit. Once it passes, `pre-pr.sh` pushes your branch and posts a `pre-pr` success status on that commit.
 
 The API is one `Command` enum in `crates/api/src/command.rs`. Each kind of command names its route, its scope and its CLI command in `Kind::operation`, so a new command doesn't compile until it has all three. `schema/openapi.json` (OpenAPI 3.1) is generated from those types. When you change the API, regenerate it:
 
@@ -93,7 +93,7 @@ Open a pull request against `main`. The `pre-pr` ruleset (`.github/rulesets/pre-
 scripts/merge.sh <pr>
 ```
 
-It checks the pull request's head in a throwaway worktree with `cargo fmt --check`, the repo rules and clippy `-D warnings`, and merges exactly that head with a merge commit only if all pass. A refusal names the fix: fix the branch, push, and run it again. The repo rules refuse any other merge command in the repo.
+It checks the pull request's head in a throwaway worktree with `cargo fmt --check`, the repo rules and clippy `-D warnings`, and merges exactly that head with a merge commit only if all pass and the head still holds `origin/main`. When `main` has moved since the head's `pre-pr.sh` ran, it refuses: rebase, run `pre-pr.sh` again, then merge. A refusal names the fix: fix the branch, push, and run it again. The repo rules refuse any other merge command in the repo.
 
 ### Outside contributors
 

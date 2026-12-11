@@ -1,7 +1,7 @@
 #!/bin/bash
 # Proves: Copies the repo to a scratch folder and plants each broken rule above, including a fake secret (also one that starts like the updater's public key), a workflow
 # and the old brand's name in a file and in a path, and a loop that binds a fixed port its header doesn't name in `# Serial: port <n>`. Each must be refused by the commit hook. It also commits, then
-# edits a file, while `pre-pr.sh` runs there; each time `pre-pr.sh` must refuse, pushing and marking nothing. It checks
+# edits a file, while `pre-pr.sh` runs there, and runs it on a branch that lacks origin's main; each time `pre-pr.sh` must refuse, pushing and marking nothing. It checks
 # `pre-pr.sh` pushes a branch rebased onto a newer main, and refuses to push over a push it never saw. It runs
 # failing writes through `setup_step.sh` (into a missing folder, past a file size limit, from a helper function, an
 # append and a `mktemp`) and checks each stops the loop with exit 2 and `setup failed: <error>`. It checks `wait_for`
@@ -15,8 +15,9 @@
 # absolute core.hooksPath (as a worktree rewrite leaves it) is refused in setup.sh by the repo rules, that pre-pr refuses
 # until setup runs, that setup.sh puts the relative .githooks path back, and then the relative value is accepted. Last it starts
 # two `main-run.sh` runs at once and checks each builds into a target folder of its own, and that `merge.sh` refuses
-# an unformatted head, merging nothing, and merges a clean head by its exact commit. Each check runs in a worktree of the scratch copy of its own, eight at a time
+# an unformatted head and a head that lacks origin's main, merging nothing, and merges a clean head by its exact commit. Each check runs in a worktree of the scratch copy of its own, eight at a time
 # Paths: ^scripts/merge\.sh$
+# Paths: ^scripts/pre-pr\.sh$
 # Paths: ^scripts/main-run\.sh$
 # Paths: ^scripts/check/repo_rules\.py$
 # Paths: ^scripts/setup\.sh$
@@ -93,6 +94,8 @@ elif grep -q "run scripts/pre-pr.sh on" "$out"; then
 else
   note "FAIL the unproven push was refused for the wrong reason: $(tail -1 "$out")"
 fi
+# origin's main is the scratch main, which every check's branch starts from
+git -C "$remote" fetch -q "$scratch" "+main:refs/heads/main"
 
 # Every check from here runs in a worktree of the scratch repo of its own, so they run side by side, as many at
 # once as there are slots; each check's verdict is its "ok" or "FAIL" line in the log.
@@ -134,6 +137,8 @@ guard_in() {
   stubs "$stub"
   echo "guard $mode" >> "$tree/README.md"
   git -C "$tree" commit -q --no-verify -am "Change the readme for the $mode guard"
+  # A branch with none of main's history, as one cut before main moved lacks main's latest commit
+  [ "$mode" != behind ] || git -C "$tree" reset -q --hard "$(git -C "$tree" commit-tree -m "Change the readme off main" "HEAD^{tree}")"
   (cd "$tree" && GUARD_MODE="$mode" PATH="$stub:$PATH" scripts/pre-pr.sh) > "$out" 2>&1
   status=$?
   if git -C "$remote" rev-parse -q --verify "refs/heads/guard-$mode" >/dev/null || [ -s "$stub/gh.log" ] \
@@ -206,18 +211,24 @@ leases() {
 }
 
 # Two main-runs at once must each build into a target folder of their own, or one swaps the other's binaries
-# under its loops. A stand-in pre-pr records the target folder each run's worktree sees.
+# under its loops. A stand-in pre-pr records the target folder each run's worktree sees. The check has a clone
+# and an origin of its own, since the main it runs would put every other check's branch behind origin's main.
 main_runs() {
-  local tree targets="$evidence/main-run-targets.txt" first_run
-  tree="$(fresh main-runs)" || return
+  local tree="$top/main-runs" origin="$top/main-runs.git" targets="$evidence/main-run-targets.txt" first_run
+  git clone -q "$scratch" "$tree" && git init -q --bare "$origin" || { note "FAIL couldn't clone the scratch repo for two main-runs"; return; }
+  git -C "$tree" config user.name "loop"
+  git -C "$tree" config user.email "loop@example.invalid"
+  git -C "$tree" remote set-url origin "$origin"
   printf '#!/bin/bash\n(cd target && pwd -P) >> "$MAIN_RUN_TARGETS"\nsleep 3\n' > "$tree/scripts/pre-pr.sh"
-  git -C "$tree" commit -q --no-verify -am "Stand in for pre-pr to record the target folder"
-  git -C "$remote" fetch -q "$scratch" "+main-runs:refs/heads/main"
+  git -C "$tree" -c commit.gpgsign=false commit -q --no-verify -am "Stand in for pre-pr to record the target folder"
+  git -C "$origin" fetch -q "$tree" "+HEAD:refs/heads/main"
+  # Both runs fetch origin's main; with the clone already up to date neither moves the ref under the other's lock
+  git -C "$tree" fetch -q origin "+refs/heads/main:refs/remotes/origin/main"
   (cd "$tree" && MAIN_RUN_TARGETS="$targets" scripts/main-run.sh) > "$evidence/main-run-a.log" 2>&1 &
   first_run=$!
   (cd "$tree" && MAIN_RUN_TARGETS="$targets" scripts/main-run.sh) > "$evidence/main-run-b.log" 2>&1
   wait "$first_run"
-  if [ "$(sort -u "$targets" 2>/dev/null | grep -c "^$(cd "$scratch/target/main-run" && pwd -P)/[0-9]$")" = 2 ]; then
+  if [ "$(sort -u "$targets" 2>/dev/null | grep -c "^$(cd "$tree/target/main-run" && pwd -P)/[0-9]$")" = 2 ]; then
     note "ok   two main-runs at once build into target folders of their own: $(tr '\n' ' ' < "$targets")"
   else
     note "FAIL two main-runs at once shared a target folder: $(tr '\n' ' ' < "$targets" 2>/dev/null)"
@@ -230,6 +241,8 @@ merge_try() {
   git -C "$tree" switch -q -C "merge-$label" main
   (cd "$tree" && eval "$change")
   git -C "$tree" commit -q --no-verify -am "Plant a $label head"
+  # A head with none of main's history, as a branch whose pre-pr ran before main moved lacks main's latest commit
+  [ "$label" != behind ] || git -C "$tree" reset -q --hard "$(git -C "$tree" commit-tree -m "Plant a behind head" "HEAD^{tree}")"
   head="$(git -C "$tree" rev-parse HEAD)"
   git -C "$remote" fetch -q "$scratch" "+merge-$label:refs/pull/7/head"
   rm -f "$stub/gh.log"
@@ -237,7 +250,7 @@ merge_try() {
   echo "$?|$head"
 }
 merges() {
-  local tree stub="$top/merge-stubs" unformatted clean
+  local tree stub="$top/merge-stubs" unformatted behind clean
   tree="$(fresh -)" || return
   mkdir -p "$stub"
   printf '#!/bin/bash\nif [ "$1" = api ]; then echo "$MERGE_HEAD"; else printf "%%s\\n" "$*" >> "%s/gh.log"; fi\n' "$stub" > "$stub/gh"
@@ -248,6 +261,12 @@ merges() {
     note "ok   merge.sh refuses an unformatted head and merges nothing: $(grep -m1 "refused" "$evidence/merge-unformatted.log")"
   else
     note "FAIL merge.sh let an unformatted head through (exit ${unformatted%%|*}): $(cat "$stub/gh.log" 2>/dev/null) $(tail -1 "$evidence/merge-unformatted.log")"
+  fi
+  behind="$(merge_try "$tree" "$stub" behind 'echo merge >> README.md')"
+  if [ "${behind%%|*}" != 0 ] && ! grep -q "pr merge" "$stub/gh.log" 2>/dev/null && grep -q "main moved to" "$evidence/merge-behind.log"; then
+    note "ok   merge.sh refuses a head that lacks origin's main and merges nothing: $(grep -m1 "refused" "$evidence/merge-behind.log")"
+  else
+    note "FAIL merge.sh let a head behind origin's main through (exit ${behind%%|*}): $(cat "$stub/gh.log" 2>/dev/null) $(tail -1 "$evidence/merge-behind.log")"
   fi
   clean="$(merge_try "$tree" "$stub" clean 'echo merge >> README.md')"
   if [ "${clean%%|*}" = 0 ] && [ "$(cat "$stub/gh.log" 2>/dev/null)" = "pr merge 7 --merge --admin --match-head-commit ${clean#*|}" ]; then
@@ -272,6 +291,7 @@ waits_in() {
 spawn leases
 guard "a commit while pre-pr runs" race "HEAD moved"
 guard "an edit while pre-pr runs" dirty "the tree changed"
+guard "a branch behind origin's main" behind "is behind origin/main"
 spawn guard_build
 spawn main_runs
 spawn merges
