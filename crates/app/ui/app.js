@@ -135,6 +135,7 @@ const app = {
   messages: null,
   timerList: null,
   macroList: null,
+  macroWrites: 0,
   // The file the operator picked to import: { name, size, kind, bytes, preview, fault, busy }.
   importing: null,
   mode: "run",
@@ -4366,9 +4367,12 @@ async function saveMacro() {
     return;
   }
   sheetError($("#macNewErr"), null);
-  const rest = (app.macroList?.list ?? []).filter((m) => m.id !== made.id);
-  app.macroList = { list: [...rest, made].sort((a, b) => a.id.localeCompare(b.id)) };
-  app.macroNames = new Map(app.macroList.list.map((one) => [one.id, one.name]));
+  app.macroWrites += 1;
+  if (app.macroList?.list) {
+    const rest = app.macroList.list.filter((m) => m.id !== made.id);
+    app.macroList = { list: [...rest, made].sort((a, b) => a.id.localeCompare(b.id)) };
+    app.macroNames = new Map(app.macroList.list.map((one) => [one.id, one.name]));
+  }
   resetMacDraft();
   app.drawn.macros = "";
   renderMacros();
@@ -4382,8 +4386,11 @@ async function deleteMacro(id) {
     sheetError($("#macroErr"), fault);
     return;
   }
-  app.macroList = { list: (app.macroList?.list ?? []).filter((m) => m.id !== id) };
-  app.macroNames = new Map(app.macroList.list.map((one) => [one.id, one.name]));
+  app.macroWrites += 1;
+  if (app.macroList?.list) {
+    app.macroList = { list: app.macroList.list.filter((m) => m.id !== id) };
+    app.macroNames = new Map(app.macroList.list.map((one) => [one.id, one.name]));
+  }
   if (app.macDraft.edit === id) resetMacDraft();
   app.drawn.macros = "";
   renderMacros();
@@ -4393,6 +4400,20 @@ async function runMacro(id) {
   const fault = await send({ area: "live", type: "run_macro", macro: id });
   sheetError($("#macroErr"), fault);
   if (!fault) $("#sheetMacros").close();
+}
+
+// The sheet's list of macros, read again when a save or delete lands while it reads, since a save made while the
+// list was still loading has no list to add to and the read that crossed it doesn't hold it.
+async function readMacroList() {
+  const writes = app.macroWrites;
+  let read;
+  try {
+    read = { list: (await invoke("macros")).macros };
+  } catch (fault) {
+    read = { fault };
+  }
+  if (app.macroWrites !== writes) return readMacroList();
+  app.macroList = read;
 }
 
 async function openMacros() {
@@ -4405,11 +4426,7 @@ async function openMacros() {
   sheetError($("#macroErr"), null);
   $("#sheetMacros").showModal();
   renderMacros();
-  try {
-    app.macroList = { list: (await invoke("macros")).macros };
-  } catch (fault) {
-    app.macroList = { fault };
-  }
+  await readMacroList();
   try {
     app.macTimers = (await invoke("timers")).timers ?? [];
   } catch {
