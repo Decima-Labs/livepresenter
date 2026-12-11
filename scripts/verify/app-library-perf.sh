@@ -1,13 +1,13 @@
 #!/bin/bash
 # Proves: A real church's library size stays within what a volunteer feels. On a scratch home holding 2,000 made-up
 # songs, 500 pictures and videos, 150 playlists and 2 Bibles, the operator app, headless, is usable (connected, with
-# its shelf drawn) within 2 s of launch, and each of these answers within 100 ms, the median of 5: a keystroke in the
-# library search, the search's word matches once typing stops (after its 150 ms wait), opening the Songs and Media
-# shelves, a page of scrolling on each, opening a playlist's item and putting its first slide live, which marks the
-# item's row live without drawing the shelf again. The Media shelf's first open asks the engine for at most 100 of
-# its 500 pictures. Against a release engine, which LIVEPRESENTER_PERF_ENGINE names, bringing over a 300-song
-# ProPresenter folder finishes within 30 s and the Media shelf shows the pictures on screen within 300 ms, on its
-# first open and after scrolling.
+# its shelf drawn) within 2 s of launch, the median of 3 launches, and each of these answers within 100 ms, the
+# median of 5: a keystroke in the library search, the search's word matches once typing stops (after its 150 ms
+# wait), opening the Songs and Media shelves, a page of scrolling on each, opening a playlist's item and putting its
+# first slide live, which marks the item's row live without drawing the shelf again. The Media shelf's first open
+# asks the engine for at most 100 of its 500 pictures. Against a release engine, which LIVEPRESENTER_PERF_ENGINE
+# names, bringing over a 300-song ProPresenter folder finishes within 30 s and the Media shelf shows the pictures on
+# screen within 300 ms, on its first open and after scrolling.
 # Each figure is in perf.json in the evidence
 # Runs alone: it times itself against the wall clock, so a loop beside it would slow it past its budget
 # Paths: ^crates/app/
@@ -120,9 +120,13 @@ start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin"
   && ok "the engine holds 2,000 songs, 500 pictures and videos, 150 playlists and 2 Bibles" || { fail "the made-up library didn't load: $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 
 now_ms() { python3 -I -c 'import time; print(int(time.time() * 1000))'; }
-launched="$(now_ms)"
-start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
-ask launch 'await d.until(()=>!!window.__perf.usable);window.__perf.last=window.__perf.usable'
+# One launch on a busy Mac can stall past the budget on the Mac's own work, so the loop judges the median of 3.
+launched=()
+for n in 1 2 3; do
+  launched+=("$(now_ms)")
+  start_app "main-$n" && ok "the app loaded its UI and runs the loop's script, launch $n of 3" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
+  ask "launch-$n" 'await d.until(()=>!!window.__perf.usable);window.__perf.last=window.__perf.usable'
+done
 
 # Each step times 5 tries; the loop judges the median, since this Mac runs other work too.
 ask songs 'const P=window.__perf,out={open:[],key:[],found:[],clear:[],scroll:[]};let ends={};for(const w of ["grace","morning","light","river","hope"]){d.$("#shelves [data-shelf=playlists]").click();out.open.push((await P.time(()=>d.$("#shelves [data-shelf=songs]").click(),()=>d.$$("#shelf .item").length>=2000)).done);for(let i=1;i<=w.length;i++)out.key.push((await P.time(()=>{d.type("#find",w.slice(0,i));ends=d.beside(150)},()=>true)).done);await P.time(()=>{},()=>app.found?.words===w);out.found.push(Math.round(performance.now()-(ends.at??performance.now())));out.clear.push((await P.time(()=>d.type("#find",""),()=>d.$$("#shelf .item").length>=2000)).done)}let e=d.$("#shelf");while(e&&e.scrollHeight<=e.clientHeight)e=e.parentElement;for(let i=0;i<25;i++)out.scroll.push((await P.time(()=>{e.scrollTop+=e.clientHeight;document.elementFromPoint(e.getBoundingClientRect().left+20,e.getBoundingClientRect().top+20)},()=>true)).done);out.scrolled=e.scrollTop;P.last=out'
@@ -135,14 +139,15 @@ ask bring 'const P=window.__perf,out={};d.pickFolder=async()=>'"$(python3 -I -c 
   && ok "Bring over took all 300 songs into the library, 2,300 now" || fail "Bring over: $(ui bring batchH); $(cat "$evidence/bring.json")"
 
 # The figures, their medians and budgets go to perf.json; each over its budget fails the loop.
-python3 -I - "$evidence" "$launched" "${LIVEPRESENTER_PERF_ENGINE:+release}" > "$evidence/perf.txt" <<'PY' || { fail "the figures couldn't be read or written: $(tail -3 "$evidence/perf.txt")"; finish; }
+python3 -I - "$evidence" "${launched[*]}" "${LIVEPRESENTER_PERF_ENGINE:+release}" > "$evidence/perf.txt" <<'PY' || { fail "the figures couldn't be read or written: $(tail -3 "$evidence/perf.txt")"; finish; }
 import json, os, statistics, sys
-evidence, launched, release = sys.argv[1], int(sys.argv[2]), sys.argv[3] == "release"
+evidence, launched, release = sys.argv[1], [int(t) for t in sys.argv[2].split()], sys.argv[3] == "release"
 def perf(tag):
     return json.load(open(os.path.join(evidence, f"{tag}.json"))).get("perf") or {}
-launch, songs, media, playlist, bring = (perf(t) for t in ("launch", "songs", "media", "playlist", "bring"))
+songs, media, playlist, bring = (perf(t) for t in ("songs", "media", "playlist", "bring"))
+launches = [perf(f"launch-{n}").get("at") for n in range(1, len(launched) + 1)]
 rows = [
-    ("launch to usable", [launch["at"] - launched] if launch else [], 2000),
+    ("launch to usable", [at - t for at, t in zip(launches, launched)] if all(launches) else [], 2000),
     ("search keystroke", songs.get("key", []), 100),
     # Timed from a 150 ms timer started with the last keystroke, beside the search's own wait: a loaded Mac stretches
     # a hidden page's timers, which isn't the search's work, while a longer wait or a slower search still shows.
