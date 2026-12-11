@@ -1607,14 +1607,9 @@ pub fn song_restore(engine: tauri::State<'_, Engine>, song: Song) -> Result<Song
     Ok(engine.client()?.song_add(&song)?)
 }
 
-/// Stores the song a picked file holds in place of the one with its id, as the preview showed it.
-/// Whether the app starts the screens again itself, as it does when it runs from LivePresenter.app.
 #[tauri::command]
 pub fn engine_restarts() -> bool {
-    #[cfg(target_os = "macos")]
-    return crate::bundled::bundle_dir().is_some();
-    #[cfg(not(target_os = "macos"))]
-    false
+    crate::engine_process::can_restart()
 }
 
 /// Starts the screens again when they stopped answering.
@@ -1623,15 +1618,10 @@ pub fn engine_restart(engine: tauri::State<'_, Engine>) -> Result<(), String> {
     let home = engine
         .home()
         .ok_or("The app has no engine home to restart")?;
-    #[cfg(target_os = "macos")]
-    return crate::bundled::restart_engine(&home);
-    #[cfg(not(target_os = "macos"))]
-    Err(format!(
-        "Quit LivePresenter and open it again ({})",
-        home.display()
-    ))
+    crate::engine_process::restart_engine(&home)
 }
 
+/// Stores the song a picked file holds in place of the one with its id, as the preview showed it.
 #[tauri::command(async)]
 pub fn song_replace(engine: tauri::State<'_, Engine>, song: Song) -> Result<Song, Fault> {
     Ok(engine.client()?.song_update(&song)?)
