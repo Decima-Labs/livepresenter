@@ -311,6 +311,13 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .nextmon .slide { border-radius: var(--r-sm); }
 .nextmon.crossing { box-shadow: 0 0 0 2px var(--warn); }
 .nextmon.crossing figcaption { background: var(--warn); color: var(--bg); }
+.whatrow { display: flex; align-items: baseline; gap: var(--s-3); min-width: 0; }
+.whatrow .whatson { flex: 0 0 auto; max-width: 100%; }
+.livesource { flex: 1 1 0; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.livesource::before { content: "· "; }
+.livehead .runfrom { flex: 1 1 0; min-width: 0; max-width: max-content; margin-left: auto; overflow: hidden; }
+.runfrom span { min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.livehead:has(.runfrom:not([hidden])) .wide { display: none; }
 .whatson b { color: var(--text); font-weight: var(--w-semi); }
 .nowplaying { display: grid; gap: var(--s-3); }
 .np { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: baseline; gap: var(--s-2) var(--s-4); padding: var(--s-4) var(--s-5); border: 1px solid var(--line); border-radius: var(--r); background: var(--raised); }
