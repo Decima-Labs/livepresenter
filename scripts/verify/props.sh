@@ -6,7 +6,7 @@
 # that corner, inset from the edges, leaving the middle of the slide uncovered, and with `--width 20` sits wider, while
 # a width past 50 or one without a corner is refused; `live clear --props` takes the prop down and leaves the words, and
 # `live clear --all` takes the words, the message and the prop down together; and in the app, Add to props on a picture in Media
-# puts it on the Live column's props shelf, a click on its tile puts it up and a second click takes it down, the
+# puts it on the props shelf, the media bin's Props tab, a click on its tile puts it up and a second click takes it down, the
 # prop's place picker moves the prop that is up into a corner, F4 and the Clear panel's Props key (ProPresenter's
 # Clear props) take it down and unpress its tile, a prop put up from the CLI gets a pressed tile, and Remove from props
 # takes the tile off the shelf

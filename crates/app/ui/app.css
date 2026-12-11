@@ -168,6 +168,9 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 @container (max-width: 560px) { .binhelp { display: none; } }
 .bintiles { flex: 1; min-height: 0; overflow: auto; padding: 0 var(--edge) var(--s-4); }
 .bintiles .bin { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
+.binpane { flex: 1; min-height: 0; overflow: auto; padding: 0 var(--edge) var(--s-4); }
+.binpane .props { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
+#timersNone[hidden] { display: none; }
 .tile.chosen .pic { box-shadow: 0 0 0 2px var(--accent); }
 .tile[data-kind=audio] .pic::before { content: "Sound"; }
 /* Where a drag from the bin or the Finder lands: a line between two playlist items, or a ring round what it goes onto. */
@@ -693,7 +696,7 @@ svg[hidden] { display: none; }
 .lookrow { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-3); }
 .lookrow .tog[aria-pressed=true] { border-color: transparent; background: var(--accent); color: var(--accent-ink); }
 .lookrow .tog[aria-pressed=true] .lamp { background: var(--next); }
-.lookhead, .propshelf .lab, #stageLayHead { margin-bottom: var(--s-3); }
+.lookhead, #stageLayHead { margin-bottom: var(--s-3); }
 .lookhead { flex-wrap: nowrap; align-items: center; gap: var(--s-3); }
 .lookhead .lab { margin: 0; }
 .lookform { display: flex; flex-direction: column; gap: var(--s-5); margin-top: var(--s-6); }

@@ -163,10 +163,18 @@
       <div class="binsize" id="binSize" role="separator" tabindex="0" aria-orientation="horizontal" aria-label="Media bin height" aria-controls="binTiles" aria-valuemin="120" aria-valuemax="600" aria-valuenow="200" title="Drag to make the media bin taller or shorter"></div>
       <div class="binbar">
         <button class="fold" type="button" id="binFold" aria-expanded="true" aria-controls="binTiles"><span class="chev" aria-hidden="true"></span>Media bin</button>
-        <div class="seg-ctl" role="group" aria-label="What the bin shows" id="binTabs"><button type="button" data-bintab="media" aria-pressed="true">Media</button><button type="button" data-bintab="audio" aria-pressed="false">Audio</button></div>
+        <div class="seg-ctl" role="group" aria-label="What the bin shows" id="binTabs"><button type="button" data-bintab="media" aria-pressed="true">Media</button><button type="button" data-bintab="audio" aria-pressed="false">Audio</button><button type="button" data-bintab="props" aria-pressed="false">Props</button><button type="button" data-bintab="timers" aria-pressed="false">Timers</button></div>
         <span class="small binhelp" id="binHelp"></span>
       </div>
       <div class="bintiles" id="binTiles"></div>
+      <div class="binpane" id="binProps" hidden>
+        <div class="props" id="propShelf" role="group" aria-label="Props"></div>
+        <p class="small" id="propWhat" role="status"></p>
+      </div>
+      <div class="binpane" id="binTimers" hidden>
+        <section class="livetimers" id="liveTimers" aria-label="Timers counting" hidden><div class="timrows" id="liveTimerRows"></div></section>
+        <div class="empty-state" id="timersNone"><b>No timers counting</b><span>Start one from Timers in the toolbar.</span></div>
+      </div>
     </section>
 
     <aside class="col livecol" aria-label="On screen now">
@@ -237,15 +245,6 @@
           <section class="stagepick" aria-labelledby="stageLayHead">
             <h3 class="lab" id="stageLayHead">Stage layout</h3>
             <div class="row"><select class="input grow" id="stageLayoutPick" aria-labelledby="stageLayHead" disabled><option value="">Built-in</option></select><button class="btn sm" type="button" id="stageLayoutsBtn" title="Arrange the stage screen's parts and save them as named layouts">Edit…</button></div>
-          </section>
-          <section class="livetimers" id="liveTimers" aria-labelledby="liveTimersHead" hidden>
-            <h3 class="lab" id="liveTimersHead">Timers</h3>
-            <div class="timrows" id="liveTimerRows"></div>
-          </section>
-          <section class="propshelf" aria-labelledby="propsHead">
-            <h3 class="lab" id="propsHead">Props</h3>
-            <div class="props" id="propShelf" role="group" aria-labelledby="propsHead"></div>
-            <p class="small" id="propWhat" role="status"></p>
           </section>
           <div class="meter" id="meter" title="How loud the sound the engine plays is now: walk-in music and video sound together"><span class="small">Sound</span><div class="rail" role="meter" id="meterBar" aria-label="Sound level" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-60"><div class="fill" id="meterFill"></div></div><span class="small db" id="meterDb">Silent</span></div>
         </div>

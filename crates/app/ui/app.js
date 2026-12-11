@@ -1570,14 +1570,17 @@ function binTile(button, kind) {
 function binHelpText() {
   const cue = app.pick.kind === "cue" ? app.pick.cue : null;
   const item = cue?.kind === "media" ? named("media", cue.media) : null;
+  if (bin.tab === "props" || bin.tab === "timers") return "";
   if (item && (item.kind === "audio") === (bin.tab === "audio") && item.kind !== "audio" && cueKey(liveCue()?.cue) !== cueKey(cue)) return `Click again to show ${item.name} on every screen.`;
-  return bin.chosen.size > 1 ? `${bin.chosen.size} chosen. Drag one to bring them all.` : "Drag onto the playlist or a slide. Command-click chooses several.";
+  return bin.chosen.size > 1 ? `${bin.chosen.size} chosen. Drag one to bring them all.` : "Drag onto the playlist or a slide.";
 }
 
 // The media bin: a tile per picture, video and live input, or per sound, each dragged onto the playlist or a
-// slide; Command- or Shift-click chooses several to drag at once.
+// slide; Command- or Shift-click chooses several to drag at once. Its Props and Timers tabs hold the props shelf
+// and the timers counting, the other tiles an operator presses during a service.
+const BIN_TABS = ["media", "audio", "props", "timers"];
 const bin = {
-  tab: localStorage.getItem("binTab") === "audio" ? "audio" : "media",
+  tab: BIN_TABS.includes(localStorage.getItem("binTab")) ? localStorage.getItem("binTab") : "media",
   shut: localStorage.getItem("binShut") === "1",
   height: Number(localStorage.getItem("binHeight")) || Math.min(200, Math.round(innerHeight * 0.25)),
   chosen: new Map(),
@@ -1589,14 +1592,18 @@ function renderBin() {
   app.drawn.bin = drawn;
   $("#mediaBin").classList.toggle("shut", bin.shut);
   $("#binFold").setAttribute("aria-expanded", String(!bin.shut));
-  $("#binTiles").hidden = bin.shut;
+  const tiles = bin.tab === "media" || bin.tab === "audio";
+  $("#binTiles").hidden = bin.shut || !tiles;
+  $("#binProps").hidden = bin.shut || bin.tab !== "props";
+  $("#binTimers").hidden = bin.shut || bin.tab !== "timers";
   $("#binSize").hidden = bin.shut;
   for (const button of document.querySelectorAll("#binTabs [data-bintab]")) button.setAttribute("aria-pressed", String(button.dataset.bintab === bin.tab));
+  if (!tiles) return markShelf();
   const sound = bin.tab === "audio";
   const inputs = sound ? [] : (app.inputs ?? []).map((input) => binCard({ kind: "input", input: input.input }, "Live input", "input"));
   const media = shelfList("media").filter((item) => (item.kind === "audio") === sound).map((item) => binCard({ kind: "media", media: item.id }, item.kind[0].toUpperCase() + item.kind.slice(1), item.kind, item));
-  const tiles = [...inputs, ...media];
-  $("#binTiles").replaceChildren(tiles.length ? el("div", { className: "bin" }, ...tiles)
+  const cards = [...inputs, ...media];
+  $("#binTiles").replaceChildren(cards.length ? el("div", { className: "bin" }, ...cards)
     : emptyState(sound ? "No sound yet" : "No pictures or video yet", "Drag files here from the Finder to bring them into the library."));
   markShelf();
 }
@@ -3673,10 +3680,11 @@ function putClock(clock, reading) {
   clock.classList.toggle("over", (reading?.seconds ?? 0) < 0);
 }
 
-// The Live column's row per started timer; clicking one opens the Timers sheet.
+// The media bin's Timers tab has a row per started timer; clicking one opens the Timers sheet.
 function renderLiveTimers() {
   const ids = app.timers.map((t) => `${t.timer}:${t.name}`).join("|");
   $("#liveTimers").hidden = !app.timers.length;
+  $("#timersNone").hidden = !!app.timers.length;
   if ($("#liveTimerRows").dataset.ids !== ids) {
     $("#liveTimerRows").dataset.ids = ids;
     $("#liveTimerRows").replaceChildren(...app.timers.map((t) => {
