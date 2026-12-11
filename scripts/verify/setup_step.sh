@@ -18,6 +18,9 @@ export LIVEPRESENTER_CUT=1
 # live cue again, Clear All clears it. Every engine a loop starts hears only the device the loop names with
 # LIVEPRESENTER_MIDI_DEVICE, and none unless it names one.
 export LIVEPRESENTER_MIDI_DEVICE="no MIDI device in loops"
+# An engine plays walk-in music through this Mac's speakers unless LIVEPRESENTER_AUDIO_SINK names a file, so every
+# engine a loop starts writes its sound to nothing; a loop that listens names a file of its own.
+export LIVEPRESENTER_AUDIO_SINK="${LIVEPRESENTER_AUDIO_SINK:-/dev/null}"
 
 # setup_failed <exit code> <what it printed> <command>
 setup_failed() {
