@@ -107,10 +107,12 @@ wait_for --within 120 "the speech model to be ready" ready \
   || { fail "the speech model never got ready: $("$cli" singer heard 2>&1 | head -c 300)"; exit 1; }
 cue amazing-grace 0
 "$cli" singer choose "$dante" --channel 2 > /dev/null 2>> "$log"
-moves="$(follow verse 60 amazing-grace@4)"
+# Each follow ends once it reaches its last slide, so a long wait costs nothing when the lines come on time; a busy
+# Mac has heard the verse's last line more than 60 s after the singing began.
+moves="$(follow verse 100 amazing-grace@4)"
 [ "$moves" = "amazing-grace@0 amazing-grace@1 amazing-grace@3 amazing-grace@4" ] \
   && ok "the live slide follows each line sung, never back and never onto the switched-off tag: $moves" || fail "following the verse: $moves"
-moves="$(follow again 40 amazing-grace@6)"
+moves="$(follow again 80 amazing-grace@6)"
 [ "$moves" = "amazing-grace@4 amazing-grace@5 amazing-grace@6" ] \
   && ok "the first verse sung again goes to its second place in the song: $moves" || fail "the first verse again: $moves"
 
