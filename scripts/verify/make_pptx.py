@@ -307,6 +307,13 @@ def main():
         many = " ".join(f'a{i}="0"' for i in range(300))
         parts["ppt/slides/slide2.xml"] = parts["ppt/slides/slide2.xml"].replace("<p:nvGrpSpPr/>", f"<p:nvGrpSpPr {many}/>")
         write(parts, out)
+    elif kind in ("flood", "flood-comment"):
+        many = " ".join(f'a{i}="0"' for i in range(80_000))
+        body = parts["ppt/slides/slide2.xml"].replace("<p:nvGrpSpPr/>", f"<p:nvGrpSpPr {many}/>")
+        if kind == "flood-comment":
+            body = body.replace("?><p:sld", "?><!--'--><p:sld", 1)
+        parts["ppt/slides/slide2.xml"] = body
+        write(parts, out)
     elif kind == "deep-xml":
         parts["_rels/.rels"] = parts["_rels/.rels"].replace("</Relationships>", "<a>" * 1000 + "</a>" * 1000 + "</Relationships>")
         write(parts, out)

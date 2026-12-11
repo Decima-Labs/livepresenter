@@ -18,6 +18,7 @@ use roxmltree::{Document, Node};
 
 use crate::ffmpeg::{IMAGE_CODECS, Tools};
 use crate::render::SANS;
+use crate::xml::Error as XmlError;
 use crate::zip::Zip;
 
 const XML_MAX_BYTES: u64 = 8 << 20;
@@ -30,11 +31,6 @@ const SHAPES_MAX: usize = 10_000;
 /// How many times over a slide's shapes may cover it, so a few kilobytes can't ask for hours of
 /// filling.
 const COVER_MAX: u64 = 64;
-/// More attributes than this on one element is refused before parsing, since the parser checks
-/// each for a repeat of the others.
-const ATTRIBUTES_MAX: usize = 256;
-/// The parser recurses once per level of nesting, so a few hundred bytes nested deeper than this
-/// would overflow its thread's stack and take the engine down; real decks stay under 40.
 const XML_DEPTH_MAX: usize = 100;
 const IMPORT_WITHIN: Duration = Duration::from_secs(300);
 const EMU_PER_POINT: f32 = 12_700.0;
@@ -719,55 +715,44 @@ fn decode(segment: &str) -> Option<String> {
 }
 
 fn parse(text: &str) -> Result<Document<'_>> {
-    let (attributes, depth) = shape(text);
+    let document = crate::xml::parse(text, XML_NODES_MAX).map_err(|error| match error {
+        XmlError::TooManyAttributes => anyhow!(
+            "a part of it has an element with more than {} attributes",
+            crate::xml::ATTRIBUTES_MAX
+        ),
+        XmlError::Malformed => anyhow!("a part of it isn't XML LivePresenter reads"),
+    })?;
     ensure!(
-        attributes <= ATTRIBUTES_MAX,
-        "a part of it has an element with more than {ATTRIBUTES_MAX} attributes"
-    );
-    ensure!(
-        depth <= XML_DEPTH_MAX,
+        depth(&document) <= XML_DEPTH_MAX,
         "a part of it nests elements more than {XML_DEPTH_MAX} deep"
     );
-    crate::xml::parse(text, XML_NODES_MAX)
-        .map_err(|_| anyhow!("a part of it isn't XML LivePresenter reads"))
+    Ok(document)
 }
 
-/// Upper bounds, found without parsing, on the attributes of any one tag (its `=` signs outside
-/// quotes) and on how deep elements nest (comments and CDATA are counted as markup, so only ever
-/// over).
-fn shape(text: &str) -> (usize, usize) {
-    let (mut most, mut count, mut quote) = (0, 0, None);
-    let (mut depth, mut deepest) = (0_usize, 0);
-    let mut tag: Option<bool> = None;
-    let mut last = 0;
-    let mut bytes = text.bytes().peekable();
-    while let Some(byte) = bytes.next() {
-        match (tag, quote, byte) {
-            (_, Some(open), _) if byte == open => quote = None,
-            (None, None, b'<') => {
-                count = 0;
-                let opens = !matches!(bytes.peek(), Some(b'/' | b'?' | b'!'));
-                if opens {
-                    depth += 1;
-                    deepest = deepest.max(depth);
-                } else if bytes.peek() == Some(&b'/') {
-                    depth = depth.saturating_sub(1);
-                }
-                tag = Some(opens);
+fn depth(document: &Document<'_>) -> usize {
+    let (mut level, mut deepest) = (0_usize, 0_usize);
+    let mut node = document.root();
+    loop {
+        if let Some(first) = node.first_child() {
+            node = first;
+            level += 1;
+        } else {
+            while node.next_sibling().is_none() {
+                let Some(parent) = node.parent() else {
+                    return deepest;
+                };
+                node = parent;
+                level -= 1;
             }
-            (Some(_), None, b'"' | b'\'') => quote = Some(byte),
-            (Some(_), None, b'=') => count += 1,
-            (Some(opens), None, b'>') => {
-                if opens && last == b'/' {
-                    depth = depth.saturating_sub(1);
-                }
-                (tag, most) = (None, most.max(count));
-            }
-            _ => {}
+            let Some(next) = node.next_sibling() else {
+                return deepest;
+            };
+            node = next;
         }
-        last = byte;
+        if node.is_element() {
+            deepest = deepest.max(level);
+        }
     }
-    (most.max(count), deepest)
 }
 
 fn child<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
