@@ -8,6 +8,7 @@
 # part way through each leave no engine running once run_loops.sh returns.
 # Paths: ^scripts/check/run_loops\.sh$
 # Paths: ^scripts/pre-pr\.sh$
+# Paths: ^scripts/check/loop_pool\.py$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/loops-silent.sh [--bin <dir>]: plays a tone from stand-in loops on the built engine, through run_loops.sh and on their own, and proves none reaches the Mac's sound output and no engine outlives its loop; run cargo build -p livepresenter-engine -p livepresenter-cli first"
@@ -100,7 +101,7 @@ made killed "" 'kill -KILL $$'
 made fails "" 'exit 1'
 made stopped "" 'while :; do sleep 1; done'
 
-loops() { "$scratch/no-sink" "$root/scripts/check/run_loops.sh" --dir "$scratch/loops" --load 10000 "$@"; }
+loops() { "$scratch/no-sink" "$root/scripts/check/run_loops.sh" --dir "$scratch/loops" --slots "$scratch/slots" --free 10000 "$@"; }
 # silent <name> <how it ran> <exit>: the stand-in played and the engine never started the Mac's sound output.
 silent() {
   if [ "$3" = 0 ] && [ -e "$scratch/$1.playing" ] && [ ! -e "$scratch/speaker" ]; then
@@ -138,7 +139,7 @@ outlived killed "is killed with KILL"
 loops fails.sh > /dev/null 2> "$evidence/fails.err"
 outlived fails "fails without stopping it"
 
-"$scratch/no-sink" "$root/scripts/check/run_loops.sh" --dir "$scratch/loops" --load 10000 stopped.sh > /dev/null 2> "$evidence/stopped.err" &
+"$scratch/no-sink" "$root/scripts/check/run_loops.sh" --dir "$scratch/loops" --slots "$scratch/slots" --free 10000 stopped.sh > /dev/null 2> "$evidence/stopped.err" &
 runner=$!
 wait_for --within 60 "the stopped stand-in to play" '[ -e "$scratch/stopped.playing" ] || ! kill -0 "$runner" 2> /dev/null'
 stop_pid "$runner"
