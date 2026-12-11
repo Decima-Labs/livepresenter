@@ -1874,10 +1874,18 @@ async fn landed_on(shared: &Shared, place: PlaylistPlace, media: MediaId) -> Res
 
 /// Turns Next and Back into the slide they reach, so what is kept live is that slide, and a clear
 /// of chosen layers into the plain clear of the live slide it comes to, if any. Next that lands on
-/// a sound item plays it and is answered at once.
+/// a sound item plays it and is answered at once. Next with the logo up over the whole screen
+/// takes the logo down, showing the slide under it again, and steps on only from the press after.
 async fn resolved(shared: &Shared, command: Command) -> Result<Command, Response> {
     let step = match command {
-        Command::Live(LiveCmd::Next(_)) => Step::Next,
+        Command::Live(LiveCmd::Next(_)) => {
+            if let Some(logo) = covering_logo(shared).await? {
+                return Ok(Command::Live(LiveCmd::ClearProp(ClearProp {
+                    media: Some(logo),
+                })));
+            }
+            Step::Next
+        }
         Command::Live(LiveCmd::Back(_)) => Step::Back,
         Command::Live(LiveCmd::Clear(Clear {
             layers: Some(layers),
@@ -1898,6 +1906,19 @@ async fn resolved(shared: &Shared, command: Command) -> Result<Command, Response
         }
         Err(stepless) => Err(problem(ProblemCode::SlideNotFound, stepless.why())),
     }
+}
+
+/// The logo, when it is up as a prop over the whole screen rather than set in a corner.
+async fn covering_logo(shared: &Shared) -> Result<Option<MediaId>, Response> {
+    let Some(logo) = shared.settings.get().logo else {
+        return Ok(None);
+    };
+    let state = ask(&shared.proxy, None, UserEvent::State).await?;
+    Ok(state
+        .props
+        .iter()
+        .any(|prop| prop.media == logo && prop.place.is_none())
+        .then_some(logo))
 }
 
 /// Takes the message, prop and lower third off when asked, and says whether the live slide goes too: words for

@@ -72,7 +72,7 @@ kbd { font: var(--w-medium) var(--t-xs) var(--font); padding: 1px var(--s-2); bo
 .top { display: flex; align-items: center; gap: var(--s-6); padding: 0 var(--s-6) 0 var(--s-8); min-width: 0; border-bottom: 1px solid var(--line); background: var(--panel); }
 .brand { display: flex; align-items: center; gap: var(--s-4); }
 .wordmark { font: var(--w-bold) var(--t-lg)/1 var(--display); font-stretch: 85%; letter-spacing: .01em; text-transform: uppercase; white-space: nowrap; }
-@media (max-width: 1180px) { .brand, #movesSum { display: none; } }
+@media (max-width: 1180px) { .brand, #movesSum, .livehead .wide { display: none; } }
 .tools { display: flex; gap: var(--s-1); padding-left: var(--s-4); margin-left: var(--s-2); border-left: 1px solid var(--line); }
 .tool { display: flex; flex-direction: column; align-items: center; justify-content: center; gap: var(--s-2); min-width: 64px; height: 56px; padding: 0 var(--s-5); border-radius: var(--r); color: var(--text-2); font-size: var(--t-md); font-weight: var(--w-medium); white-space: nowrap; transition: background .15s, color .15s; }
 .tool:hover:not(:disabled) { background: var(--hover); color: var(--text); }
@@ -681,6 +681,7 @@ svg[hidden] { display: none; }
   .onairstrip { min-height: 24px; }
   .livecol.more { -webkit-mask-image: linear-gradient(to bottom, currentColor calc(100% - 16px), transparent); mask-image: linear-gradient(to bottom, currentColor calc(100% - 16px), transparent); }
   .livecol .btn { height: 34px; }
+  .livehead .btn.sm { height: 20px; padding-block: 0; }
   .clearall { height: 32px; }
   .layer { height: 36px; }
   .nextrow { grid-template-columns: 40% minmax(0, 1fr); }

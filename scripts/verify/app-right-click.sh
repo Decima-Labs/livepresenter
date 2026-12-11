@@ -4,9 +4,11 @@
 # that slide; a passage's Edit words… opens it on its words, and Save makes it a song of its own in the playlist; a layout's opens the
 # layout editor on that layout, a timer's Edit timer… that timer, and a run-sheet header's Edit header… its name. A
 # picture's slide, its media-bin tile and its playlist row offer Use as logo, Add to props, Rename… and Delete, which
-# reach the engine, the bin tile's Rename… typed in the bin itself; a missing file's row offers Relink…, which brings a file back under its id. The logo button and
-# the logo up on the program monitor offer Change logo… and Clear logo, and with no logo the button offers the
-# pictures to choose from, or a file.
+# reach the engine, the bin tile's Rename… typed in the bin itself; a missing file's row offers Relink…, which brings
+# a file back under its id. The logo button offers Change logo… and Stop using as logo. The logo up on the program
+# monitor offers Take the logo off the screens (F12) first; its Change logo… swaps the logo on the screens for the new
+# one, and Stop using as logo takes it off the screens too, rather than leaving a logo up that is no longer the logo.
+# With no logo the button offers the pictures to choose from, or a file.
 # Paths: ^crates/app/ui/(app|layouts)\.js$
 # Paths: ^crates/app/ui/index\.html$
 # Paths: ^scripts/verify/app-right-click\.sh$
@@ -56,6 +58,7 @@ card() { printf 'd.$$("#cueSlides .card")[%s]' "$1"; }
 picked() { printf '{const c=document.createElement("canvas");c.width=c.height=16;const g=c.getContext("2d");g.fillStyle="%s";g.fillRect(0,0,16,16);const blob=await new Promise(r=>c.toBlob(r,"image/png"));const dt=new DataTransfer();dt.items.add(new File([blob],"%s.png",{type:"image/png"}));const i=d.$("%s");i.files=dt.files;i.dispatchEvent(new Event("change",{bubbles:true}));}' "$2" "$3" "$1"; }
 menu_of() { ui "$1" menu; }
 media() { "$cli" media list 2>> "$log" | python3 -I -c 'import json,sys; print(" ".join(sorted(m["id"] + "=" + m["name"] for m in json.load(sys.stdin)["media"])))'; }
+upprops() { "$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; print(" ".join(p["media"] for p in json.load(sys.stdin).get("props", [])) or "none")'; }
 logo() { "$cli" settings show 2>> "$log" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("logo") or "none")'; }
 items() { "$cli" playlist show sunday 2>> "$log" | python3 -I -c 'import json,sys; print(" ".join(i["kind"] + ":" + (i.get("song") or i.get("media") or i.get("title") or i.get("layout") or i.get("timer") or i.get("bible")) for i in json.load(sys.stdin)["items"]))'; }
 
@@ -108,12 +111,19 @@ ask timer 'd.$("#sheetLayouts").close();'"$(row 5)"'await d.until(s=>s.slides===
 ask logo-menu 'd.$("#sheetTimers").close();'"$(right 'd.$("#logoBtn")')"
 ask logo-change "$(choose 'Change logo…')"'await d.until(s=>s.menu[0]==="Use as logo");'
 ask logo-blue "$(choose 'Blue sky')"'await d.until(s=>s.menu.length===0)'
-[ "$(menu_of logo-menu)" = '["Change logo…", "Clear logo"]' ] && [ "$(menu_of logo-change)" = '["Use as logo", "Blue sky", "gone", "From a file…"]' ] && wait_for "the logo to be blue" '[ "$(logo)" = blue ]' logo \
-  && ok "the logo button's right-click offers Change logo… and Clear logo, and Change logo… lists the other pictures, making the one chosen the logo" \
+[ "$(menu_of logo-menu)" = '["Change logo…", "Stop using as logo"]' ] && [ "$(menu_of logo-change)" = '["Use as logo", "Blue sky", "gone", "From a file…"]' ] && wait_for "the logo to be blue" '[ "$(logo)" = blue ]' logo \
+  && ok "the logo button's right-click offers Change logo… and Stop using as logo, and Change logo… lists the other pictures, making the one chosen the logo" \
   || fail "changing the logo: engine $(logo), app $(cat "$evidence/logo-menu.json") $(cat "$evidence/logo-change.json")"
 
-ask logo-live 'd.$("#logoBtn").click();await d.until(s=>s.logoOn==="true");'"$(right 'd.$("#program")')$(choose 'Clear logo')"'await d.until(s=>s.menu.length===0)'
-wait_for "the logo to be cleared" '[ "$(logo)" = none ]' logo && ok "right-clicking the logo up on the program monitor offers Clear logo, which leaves no logo" || fail "Clear logo from the program monitor: engine $(logo), app $(cat "$evidence/logo-live.json")"
+ask logo-live 'd.$("#logoBtn").click();await d.until(s=>s.logoOn==="true");'"$(right 'd.$("#program")')"
+[ "$(menu_of logo-live)" = '["Take the logo off the screens (F12)", "Change logo…", "Stop using as logo"]' ] && [ "$(upprops)" = blue ] \
+  && ok "the logo up on the program monitor offers Take the logo off the screens (F12) first, then Change logo… and Stop using as logo" || fail "the program monitor's logo menu: screens $(upprops), app $(cat "$evidence/logo-live.json")"
+ask logo-swap "$(choose 'Change logo…')"'await d.until(s=>s.menu[0]==="Use as logo");'"$(choose 'red')"'await d.until(s=>s.menu.length===0)'
+wait_for "the screens to swap to the new logo" '[ "$(logo)" = red ] && [ "$(upprops)" = red ]' 'echo "logo $(logo), screens $(upprops)"' \
+  && ok "Change logo… while the logo is up swaps it on the screens for the new one" || fail "changing the logo while up: logo $(logo), screens $(upprops), app $(cat "$evidence/logo-swap.json")"
+ask logo-stop 'await d.until(s=>s.logoOn==="true");'"$(right 'd.$("#program")')$(choose 'Stop using as logo')"'await d.until(s=>s.menu.length===0)'
+wait_for "the logo to be unset and off the screens" '[ "$(logo)" = none ] && [ "$(upprops)" = none ]' 'echo "logo $(logo), screens $(upprops)"' \
+  && ok "Stop using as logo while the logo is up leaves no logo and takes it off the screens" || fail "Stop using as logo from the program monitor: logo $(logo), screens $(upprops), app $(cat "$evidence/logo-stop.json")"
 
 ask logo-none 'd.$("#clearAll").click();await d.hold(300);d.$("#logoBtn").click();await d.until(s=>s.menu.length>0);d.$("#logoFile").click=()=>{};'"$(choose 'From a file…')$(picked '#logoFile' '#ffff00' 'Church crest')"'await d.until(s=>s.menu.length===0)'
 [ "$(ui logo-none logoOff)" = False ] && wait_for "the picked file to be the logo" '[ "$(logo)" = church-crest ]' logo && [[ "$(media)" == *"church-crest=Church crest"* ]] \
