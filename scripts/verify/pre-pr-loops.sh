@@ -29,8 +29,10 @@ note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 
-# made <name> <seconds a line> <exit> [header]: a loop that marks itself running, prints three lines in
-# two pieces each, a second or more apart, notes on each line which loops run beside it, and exits as told.
+# made <name> <seconds a line> <exit> [header] [gather]: a loop that marks itself running, prints three lines in
+# two pieces each, a second or more apart, notes on each line which loops run beside it, and exits as told. Given
+# gather, it first waits up to 30s for that many group- loops to be running, so loops a loaded Mac starts seconds
+# apart still overlap when the pool runs them together, and loops it holds back never do.
 made() {
   setup_to "$loops/$1" cat <<EOF
 #!/bin/bash
@@ -38,6 +40,7 @@ ${4:-# Proves: a made-up loop}
 runs="$loops/runs"
 touch "\$runs/$1.on"
 echo "$1" >> "\$runs/started"
+if [ -n "${5:-}" ]; then for _ in \$(seq 300); do [ "\$(ls "\$runs" | grep -c '^group-.*\.on\$')" -ge ${5:-0} ] && break; sleep 0.1; done; fi
 for n in 1 2 3; do printf '%s line ' "$1"; ls "\$runs" | grep '\.on\$' | grep -v '^$1\.on\$' >> "\$runs/$1.beside"; echo -- >> "\$runs/$1.beside"; sleep $2; echo "\$n"; done
 rm "\$runs/$1.on"
 exit $3
@@ -45,30 +48,30 @@ EOF
   setup chmod +x "$loops/$1"
 }
 setup mkdir -p "$loops/runs"
-for n in 1 2 3 4 5 6 7 8; do made "quick-$n.sh" 1 0; done
+for n in 1 2 3 4 5 6 7 8; do made "quick-$n.sh" 1 0; made "group-$n.sh" 1 0 "# Proves: a made-up loop" 8; done
 made timed.sh 1 0 "# Runs alone: it times itself"
 # Each run takes slots in a pool of its own, as full or as free as the step says, so the Mac's real loops never hold it up.
 setup mkdir -p "$loops/slots"
-# beside: the most quick loops any one quick loop saw running beside it at once, as each line it prints notes those
-# then beside it, then --.
-beside() { cat "$loops/runs/"quick-*.sh.beside 2>/dev/null | awk '/^--$/ { if (n > m) m = n; n = 0; next } /^quick-/ { n++ } END { print m + 0 }'; }
+# beside [kind]: the most loops of a kind (quick by default) any one of them saw running beside it at once, as each
+# line it prints notes those then beside it, then --.
+beside() { cat "$loops/runs/"${1:-quick}-*.sh.beside 2>/dev/null | awk -v kind="^${1:-quick}-" '/^--$/ { if (n > m) m = n; n = 0; next } $0 ~ kind { n++ } END { print m + 0 }'; }
 run() { rm -f "$loops/runs/"*; "$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --times "$loops/times" --free 10000 "$@" > /dev/null 2> "$evidence/$tag.err"; }
 
 tag=together; started=$SECONDS
-run timed.sh quick-1.sh quick-2.sh quick-3.sh quick-4.sh quick-5.sh quick-6.sh quick-7.sh quick-8.sh; code=$?
+run timed.sh group-1.sh group-2.sh group-3.sh group-4.sh group-5.sh group-6.sh group-7.sh group-8.sh; code=$?
 took=$((SECONDS - started))
 # What the loops saw beside them, not how long they took, which a loaded Mac stretches past any fixed limit.
-most="$(beside)"
+most="$(beside group)"
 [ "$code" = 0 ] && [ "${most:-0}" = 7 ] \
   && ok "eight loops ran at once: one saw the other seven running beside it (${took}s on this Mac's load)" \
-  || fail "the most quick loops any one saw beside it is ${most:-0}, not 7 (exit $code, ${took}s), so they didn't run eight at once: $(tail -5 "$evidence/together.err")"
-[ -s "$loops/runs/timed.sh.beside" ] && ! grep -qv '^--$' "$loops/runs/timed.sh.beside" && grep -q '^quick-' "$loops/runs/quick-1.sh.beside" \
+  || fail "the most of the eight loops any one saw beside it is ${most:-0}, not 7 (exit $code, ${took}s), so they didn't run eight at once: $(tail -5 "$evidence/together.err")"
+[ -s "$loops/runs/timed.sh.beside" ] && ! grep -qv '^--$' "$loops/runs/timed.sh.beside" && grep -q '^group-' "$loops/runs/group-1.sh.beside" \
   && ok "the loop whose header says \"# Runs alone:\" ran with no other loop running" \
-  || fail "beside the alone loop: $(cat "$loops/runs/timed.sh.beside" 2>/dev/null); beside quick-1: $(cat "$loops/runs/quick-1.sh.beside" 2>/dev/null)"
+  || fail "beside the alone loop: $(cat "$loops/runs/timed.sh.beside" 2>/dev/null); beside group-1: $(cat "$loops/runs/group-1.sh.beside" 2>/dev/null)"
 python3 -I - "$evidence/together.err" <<'PY' && ok "each loop's output prints in one piece, its lines together" || fail "the output interleaves: $(head -20 "$evidence/together.err")"
 import re, sys
 lines = open(sys.argv[1]).read().splitlines()
-blocks = [l for l in lines if re.match(r"(quick-\d|timed)\.sh line \d$", l)]
+blocks = [l for l in lines if re.match(r"(group-\d|timed)\.sh line \d$", l)]
 assert len(blocks) == 27, blocks
 for i in range(0, 27, 3):
     name = blocks[i].split(" ")[0]
