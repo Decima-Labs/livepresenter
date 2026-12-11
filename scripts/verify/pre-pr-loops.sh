@@ -3,7 +3,7 @@
 # checks that eight loops run six at a time, one seeing five others beside it and none more; that two runs at once
 # never run more than six loops between them; that two runs at once with four of the pool's six slots held elsewhere
 # share the other two, never running more than two loops between them; that no loop starts while the Mac's load is over
-# 18, and a run waiting on it says so and stops on TERM; that once another process holds four slots a
+# 28, and a run waiting on it says so and stops on TERM; that once another process holds four slots a
 # run starts first a loop it has never timed and then the ones that last took longest, longest first, and keeps the time each took; that a run
 # whose parent, as pre-pr is, ends with TERM, and a run killed with KILL, each leave nothing their loop started running,
 # in its group or out of it; that a loop whose header
@@ -210,13 +210,13 @@ ran="$(cat "$evidence/full-a.err" "$evidence/full-b.err" | grep -c '^pre-pr: loo
   && ok "two runs at once with four slots held elsewhere ran their eight loops two at a time between them, in the two left" \
   || fail "two runs with four slots held: exits $code_a $code_b, $ran of 8 loops passed, the most any saw beside it is ${most:-0}, not 1: $(tail -3 "$evidence/full-a.err" "$evidence/full-b.err")"
 
-# A run on a Mac whose 1-minute load is 19 starts no loop and says why, and a TERM stops it; at 18 the loop runs.
+# A run on a Mac whose 1-minute load is 29 starts no loop and says why, and a TERM stops it; at 28 the loop runs.
 tag=loaded
 rm -f "${loops:?}/runs/"*
-"$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --times "$loops/times" --load 19 quick-1.sh > /dev/null 2> "$evidence/$tag.err" &
+"$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --times "$loops/times" --load 29 quick-1.sh > /dev/null 2> "$evidence/$tag.err" &
 loaded_run=$!
 end=$((SECONDS + 30))
-until grep -q "waits while this Mac's 1-minute load is 19, over 18" "$evidence/$tag.err" 2> /dev/null || [ "$SECONDS" -ge "$end" ]; do sleep 0.2; done
+until grep -q "waits while this Mac's 1-minute load is 29, over 28" "$evidence/$tag.err" 2> /dev/null || [ "$SECONDS" -ge "$end" ]; do sleep 0.2; done
 hold 3
 kill -TERM "$loaded_run" 2> /dev/null
 end=$((SECONDS + 30))
@@ -226,16 +226,25 @@ if kill -0 "$loaded_run" 2> /dev/null; then
   stop_pid -KILL "$loaded_run"
 else
   wait "$loaded_run"; code=$?
-  [ "$code" = 1 ] && [ ! -e "$loops/runs/started" ] && grep -q "waits while this Mac's 1-minute load is 19, over 18" "$evidence/$tag.err" \
-    && ok "at a load of 19 the run started no loop, said it waits on the load, and stopped on TERM" \
-    || fail "at a load of 19: exit $code, started $(cat "$loops/runs/started" 2> /dev/null || echo nothing): $(tail -3 "$evidence/$tag.err")"
+  [ "$code" = 1 ] && [ ! -e "$loops/runs/started" ] && grep -q "waits while this Mac's 1-minute load is 29, over 28" "$evidence/$tag.err" \
+    && ok "at a load of 29 the run started no loop, said it waits on the load, and stopped on TERM" \
+    || fail "at a load of 29: exit $code, started $(cat "$loops/runs/started" 2> /dev/null || echo nothing): $(tail -3 "$evidence/$tag.err")"
 fi
 tag=at-limit
 rm -f "${loops:?}/runs/"*
-"$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --times "$loops/times" --load 18 quick-1.sh > /dev/null 2> "$evidence/$tag.err"; code=$?
-[ "$code" = 0 ] && grep -qx quick-1.sh "$loops/runs/started" \
-  && ok "at a load of 18 the loop ran" \
-  || fail "at a load of 18: exit $code, started $(cat "$loops/runs/started" 2> /dev/null || echo nothing): $(tail -3 "$evidence/$tag.err")"
+"$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --times "$loops/times" --load 28 quick-1.sh > /dev/null 2> "$evidence/$tag.err" &
+limit_run=$!
+end=$((SECONDS + 60))
+while kill -0 "$limit_run" 2> /dev/null && [ "$SECONDS" -lt "$end" ]; do sleep 0.2; done
+if kill -0 "$limit_run" 2> /dev/null; then
+  fail "at a load of 28 the run still waits 60 s on: $(tail -1 "$evidence/$tag.err")"
+  stop_pid "$limit_run"
+else
+  wait "$limit_run"; code=$?
+  [ "$code" = 0 ] && grep -qx quick-1.sh "$loops/runs/started" \
+    && ok "at a load of 28 the loop ran" \
+    || fail "at a load of 28: exit $code, started $(cat "$loops/runs/started" 2> /dev/null || echo nothing): $(tail -3 "$evidence/$tag.err")"
+fi
 
 # A loop that leaves a child in its group and one in a group of its own, as an engine and a reopened app are, and
 # then waits: a run whose parent ends with TERM, as pre-pr does when it is stopped, and a run killed with KILL, each
