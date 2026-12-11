@@ -18,6 +18,11 @@ if ! "$plan"; then
   [ -z "$(git status --porcelain)" ] || { echo "pre-pr: commit or stash every change first; the check proves exactly what will be pushed" >&2; exit 1; }
 fi
 sha="$(git rev-parse HEAD)"
+# A branch behind main passes checks that never saw what main gained since, and main goes red when both land
+if ! "$plan" && ! "$all"; then
+  git fetch -q origin +refs/heads/main:refs/remotes/origin/main || { echo "pre-pr: couldn't fetch origin's main, so it can't tell whether ${sha:0:9} is behind it" >&2; exit 1; }
+  git merge-base --is-ancestor refs/remotes/origin/main "$sha" || { echo "pre-pr: ${sha:0:9} is behind origin/main ($(git rev-parse --short refs/remotes/origin/main)), so its checks would miss what main gained since; run git rebase origin/main, then scripts/pre-pr.sh again" >&2; exit 1; }
+fi
 
 if "$all"; then base="$(git hash-object -t tree /dev/null)"
 elif git rev-parse -q --verify origin/main >/dev/null; then base="$(git merge-base "$sha" origin/main)"
