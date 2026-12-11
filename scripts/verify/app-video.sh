@@ -109,15 +109,18 @@ ask unlooped 'd.$("#player [data-loop=\"0\"]").click();await d.until(s=>s.loop==
 [ "$(status 's["video"].get("looping", False)')" = false ] \
   && ok "Stop at end turns looping off again" || fail "stop at end: engine $(status 's.get("video")'), app $(cat "$evidence/unlooped.json")"
 
-was=$(status 's["video"]')
+# The video runs on between reading where it was and Clear all, and again between Undo and reading where it is, as
+# long as a loaded Mac makes each. Undo waits 2 s first, with the toast held by its focus, so a video that ran on off
+# screen would come back at least 2 s past what the time on screen allows.
+from="$(now_ms)"; was=$(status 's["video"]')
 ask cleared 'd.$("#clearAll").click();await d.until(s=>s.state.startsWith("Not on screen"))'
 [ "$(status 's["live"]["type"]')" = '"nothing"' ] && [ "$(ui cleared rewindDisabled)" = True ] && [ "$(ui cleared pp)" = Play ] && [ "$(ui cleared scrubOff)" = true ] \
   && ok "after Clear all the player shows the video is off screen again" || fail "after clearing: $(cat "$evidence/cleared.json")"
 
-ask undone 'd.$("#toastUndo").click();await d.until(s=>!s.state.startsWith("Not on screen")&&s.pp==="Pause")'
-back=$(status 's.get("video")')
-python3 -I -c 'import json,sys; w,b=(json.loads(a) for a in sys.argv[1:]); sys.exit(0 if b and b["playing"]==w["playing"] and abs(b["position_ms"]-w["position_ms"])<=1000 else 1)' "$was" "$back" \
-  && ok "Undo puts the cleared video back within a second of where it was, playing or held as it was" || fail "after Undo: was $was, now $back, app $(cat "$evidence/undone.json")"
+ask undone 'd.$("#toastUndo").focus();await d.hold(2000);d.$("#toastUndo").click();await d.until(s=>!s.state.startsWith("Not on screen")&&s.pp==="Pause")'
+back=$(status 's.get("video")'); ran=$(($(now_ms) - from - 2000))
+python3 -I -c 'import json,sys; w,b=(json.loads(a) for a in sys.argv[1:3]); ran=int(sys.argv[3]); sys.exit(0 if b and b["playing"]==w["playing"] and w["position_ms"]-1000<=b["position_ms"]<=w["position_ms"]+max(ran,0)+1000 else 1)' "$was" "$back" "$ran" \
+  && ok "Undo puts the cleared video back where it was, playing or held as it was" || fail "after Undo: was $was, now $back with ${ran} ms on screen between, app $(cat "$evidence/undone.json")"
 
 "$cli" live clear > /dev/null 2>> "$log"
 "$cli" playlist create sunday "Sunday" > /dev/null 2>> "$log" && "$cli" playlist add sunday '{"kind":"media","media":"clip"}' > /dev/null 2>> "$log" || fail "making a playlist with the video"
