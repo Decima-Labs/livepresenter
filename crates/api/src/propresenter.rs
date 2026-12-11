@@ -62,11 +62,8 @@ pub enum ProError {
     TooBig,
     #[error("it is a ProPresenter 6 file, but it is damaged")]
     Pro6,
-    #[error(
-        "an element in it has more than {} attributes",
-        crate::xml::ATTRIBUTES_MAX
-    )]
-    TooManyAttributes,
+    #[error("it is a ProPresenter 6 file, but {0}")]
+    Xml(crate::xml::Error),
     #[error("it isn't a ProPresenter 7 presentation, or it is damaged")]
     Malformed,
     #[error(

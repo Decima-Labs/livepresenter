@@ -314,6 +314,15 @@ def main():
             body = body.replace("?><p:sld", "?><!--'--><p:sld", 1)
         parts["ppt/slides/slide2.xml"] = body
         write(parts, out)
+    elif kind in ("nested-namespaces", "wide-namespaces"):
+        levels, per = (4000, 1) if kind == "nested-namespaces" else (100, 255)
+        opens = "".join(
+            "<e" + "".join(f' xmlns:p{n * per + m}="u"' for m in range(per)) + ">" for n in range(levels)
+        )
+        parts["ppt/slides/slide2.xml"] = parts["ppt/slides/slide2.xml"].replace(
+            "<p:nvGrpSpPr/>", opens + "</e>" * levels + "<p:nvGrpSpPr/>"
+        )
+        write(parts, out)
     elif kind == "deep-xml":
         parts["_rels/.rels"] = parts["_rels/.rels"].replace("</Relationships>", "<a>" * 1000 + "</a>" * 1000 + "</Relationships>")
         write(parts, out)

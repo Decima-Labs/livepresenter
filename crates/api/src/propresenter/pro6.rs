@@ -19,8 +19,8 @@ const NODES_MAX: u32 = 400_000;
 pub(super) fn presentation(bytes: &[u8]) -> Result<Presentation, ProError> {
     let text = std::str::from_utf8(bytes).map_err(|_| ProError::Pro6)?;
     let document = crate::xml::parse(text, NODES_MAX).map_err(|error| match error {
-        crate::xml::Error::TooManyAttributes => ProError::TooManyAttributes,
         crate::xml::Error::Malformed => ProError::Pro6,
+        error => ProError::Xml(error),
     })?;
     let root = document.root_element();
     if !root.has_tag_name("RVPresentationDocument") {

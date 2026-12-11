@@ -31,7 +31,6 @@ const SHAPES_MAX: usize = 10_000;
 /// How many times over a slide's shapes may cover it, so a few kilobytes can't ask for hours of
 /// filling.
 const COVER_MAX: u64 = 64;
-const XML_DEPTH_MAX: usize = 100;
 const IMPORT_WITHIN: Duration = Duration::from_secs(300);
 const EMU_PER_POINT: f32 = 12_700.0;
 /// The smallest and largest slide sides the .pptx format allows, in EMU.
@@ -716,15 +715,13 @@ fn decode(segment: &str) -> Option<String> {
 
 fn parse(text: &str) -> Result<Document<'_>> {
     let document = crate::xml::parse(text, XML_NODES_MAX).map_err(|error| match error {
-        XmlError::TooManyAttributes => anyhow!(
-            "a part of it has an element with more than {} attributes",
-            crate::xml::ATTRIBUTES_MAX
-        ),
         XmlError::Malformed => anyhow!("a part of it isn't XML LivePresenter reads"),
+        error => anyhow!("a part of it is refused: {error}"),
     })?;
     ensure!(
-        depth(&document) <= XML_DEPTH_MAX,
-        "a part of it nests elements more than {XML_DEPTH_MAX} deep"
+        depth(&document) <= crate::xml::DEPTH_MAX,
+        "a part of it nests elements more than {} deep",
+        crate::xml::DEPTH_MAX
     );
     Ok(document)
 }
