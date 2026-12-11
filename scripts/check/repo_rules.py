@@ -611,6 +611,34 @@ def page_clipboard_only(files: list[pathlib.Path], problems: list[str]) -> None:
                             "Mac; a Tauri command or plugin can't be stubbed there, so call navigator.clipboard from the page")
 
 
+SECURITY_ADDS = re.compile(r"\bsecurity\s+(add-[a-z-]+|import)\b(.*)")
+NAMED_KEYCHAIN = re.compile(r"keychain", re.IGNORECASE)
+KEYCHAIN_OPTION = re.compile(r"(^|\s)-k\s+\S*keychain", re.IGNORECASE)
+
+
+def security_adds_name_their_keychain(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        if rel(path) == "scripts/check/repo_rules.py":
+            continue
+        try:
+            text = read(path)
+        except (UnicodeDecodeError, OSError):
+            continue
+        for number, line in enumerate(text.splitlines(), 1):
+            if not (found := SECURITY_ADDS.search(line)):
+                continue
+            verb, rest = found.group(1), found.group(2)
+            words = rest.strip().rstrip("'\";)|&`").split()
+            if verb.endswith("-password"):
+                named = bool(words) and not words[-1].startswith("-") and NAMED_KEYCHAIN.search(words[-1])
+            else:
+                named = KEYCHAIN_OPTION.search(rest)
+            if not named:
+                problems.append(f"{rel(path)}:{number}: `security {verb}` with no keychain path writes to the default keychain, "
+                                "and with none, as under a scratch HOME, puts a \"Keychain Not Found\" dialog on this Mac's screen; "
+                                + ("end it with the keychain's path, as \"$keychain\"" if verb.endswith("-password") else "name the keychain with -k \"$keychain\""))
+
+
 ENDLESS_RANDOM = re.compile(r"(<\s*|\bcat\s+)/dev/u?random\b")
 
 
@@ -853,7 +881,7 @@ def main() -> int:
     for check in (unsafe_code, no_agent_files, one_way_to_merge, no_tests, no_workflows, clean_repo, executables, headless_loops, loops_hide_cameras, loops_play_no_sound, loops_name_their_build,
                   no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, loops_stop_on_setup, loops_wait_for_conditions, loops_stop_with_stop_pid, loops_remove_their_temp_files,
                   loops_hold_fixed_ports_serially,
-                  loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs,
+                  loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs, security_adds_name_their_keychain,
                    page_clipboard_only, random_reads_end, counts_agree, one_undo_owner, one_settings_writer, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens,
                   relative_hooks_path, harness_state_is_private):
         check(files, problems)
