@@ -49,10 +49,19 @@ async fn now(State(shared): State<Shared>, body: Body) -> Response {
     .await
 }
 
+/// Lets a verify loop that asks for each pass itself pass less often than every 30 seconds.
+pub const EVERY_ENV: &str = "LIVEPRESENTER_SYNC_EVERY_S";
+const EVERY: std::time::Duration = std::time::Duration::from_secs(30);
+
 /// Passes every 30 seconds while the library is shared; a pass that fails is logged and tried
 /// again at the next.
 pub(super) async fn every_pass(shared: Shared) {
-    let mut ticks = tokio::time::interval(std::time::Duration::from_secs(30));
+    let every = std::env::var(EVERY_ENV)
+        .ok()
+        .and_then(|seconds| seconds.parse::<u64>().ok())
+        .filter(|seconds| (1..=3600).contains(seconds))
+        .map_or(EVERY, std::time::Duration::from_secs);
+    let mut ticks = tokio::time::interval(every);
     ticks.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
     loop {
         ticks.tick().await;
