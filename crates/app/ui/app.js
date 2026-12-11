@@ -59,6 +59,8 @@ const app = {
   resume: null,
   libraryLoading: false,
   libraryEdits: 0,
+  // Settings writes saveSettings has sent and the engine hasn't answered yet.
+  settingsWrites: 0,
   shelf: "playlists",
   // The playlist folders the operator has folded shut, kept between launches.
   folded: new Set(),
@@ -2757,6 +2759,21 @@ async function loadInputs() {
   renderShelf();
 }
 
+// Every settings write goes through here. A library read under way while the engine keeps one may hold the
+// settings from before it, and drawing those undoes it, such as Per slide going back to Whole passage, so
+// loadLibrary drops that read and this reads the library again once the write is answered.
+async function saveSettings(settings) {
+  app.settingsWrites += 1;
+  try {
+    app.settings = await invoke("settings_set", { settings });
+    return app.settings;
+  } finally {
+    app.settingsWrites -= 1;
+    app.libraryEdits += 1;
+    loadLibrary();
+  }
+}
+
 async function loadLibrary() {
   if (app.libraryLoading) return;
   app.libraryLoading = true;
@@ -2781,6 +2798,7 @@ async function loadLibrary() {
   // A rename or delete that landed while the shelves were being read is newer than what they said,
   // so that answer is dropped and the shelves read again.
   if (app.libraryEdits !== edits) return loadLibrary();
+  if (app.settingsWrites) return;
   if (same) {
     if (settings) offerWelcome();
     return;
@@ -2961,7 +2979,7 @@ async function closeWelcome() {
   }
   if (!app.settings || app.settings.welcomed) return;
   try {
-    app.settings = await invoke("settings_set", { settings: { ...app.settings, welcomed: true } });
+    await saveSettings({ ...app.settings, welcomed: true });
   } catch (fault) {
     showError(faultText(fault));
   }
@@ -6391,7 +6409,7 @@ $("#themeEditBtn").addEventListener("click", () => { const theme = themeById(app
 async function setSongTheme(theme) {
   const { song_theme: _, ...rest } = app.settings ?? {};
   try {
-    app.settings = await invoke("settings_set", { settings: { ...rest, ...(theme ? { song_theme: theme } : {}) } });
+    await saveSettings({ ...rest, ...(theme ? { song_theme: theme } : {}) });
     if (app.pick.kind === "cue" && app.pick.cue?.kind === "song") loadSlides(app.pick.cue);
   } catch (fault) {
     toast(`The songs' theme wasn't changed: ${faultText(fault)}`);
@@ -6811,7 +6829,7 @@ function keepPeople(people) {
 
 async function keepSettings(change, what) {
   try {
-    app.settings = await invoke("settings_set", { settings: { ...app.settings, ...change } });
+    await saveSettings({ ...app.settings, ...change });
   } catch (fault) {
     toast(`${what} wasn't changed: ${faultText(fault)}`);
   }
@@ -7740,7 +7758,7 @@ async function logoFromFile(file) {
 async function setLogo(media) {
   const up = logoLive() ? app.logo : null;
   try {
-    app.settings = await invoke("settings_set", { settings: { ...app.settings, logo: media } });
+    await saveSettings({ ...app.settings, logo: media });
     app.logo = media;
     if (up && up !== media) {
       if (media) await send({ area: "live", type: "show_prop", media });
@@ -9141,7 +9159,7 @@ async function saveLicence() {
   }
   const { ccli_licence: _, ...rest } = app.settings ?? {};
   try {
-    app.settings = await invoke("settings_set", { settings: { ...rest, ...(typed ? { ccli_licence: number } : {}) } });
+    await saveSettings({ ...rest, ...(typed ? { ccli_licence: number } : {}) });
     $("#licenceNote").textContent = "Saved";
   } catch (fault) {
     sheetError($("#licenceErr"), fault);
@@ -9816,7 +9834,7 @@ async function identifyScreens() {
 async function setStreamTheme(theme) {
   const { stream_theme: _, ...rest } = app.settings ?? {};
   try {
-    app.settings = await invoke("settings_set", { settings: { ...rest, ...(theme ? { stream_theme: theme } : {}) } });
+    await saveSettings({ ...rest, ...(theme ? { stream_theme: theme } : {}) });
   } catch (fault) {
     toast(`The stream's theme wasn't changed: ${faultText(fault)}`);
   }
@@ -10151,7 +10169,7 @@ function saveFits() {
       return [o, { ...fit, mask: keptMask(fit.mask) }];
     }));
     try {
-      app.settings = await invoke("settings_set", { settings: { ...app.settings, outputs } });
+      await saveSettings({ ...app.settings, outputs });
       app.fitKept = JSON.stringify(app.settings.outputs ?? {});
       $("#fitNote").textContent = "";
       app.frameFor = "";
@@ -10190,7 +10208,7 @@ function saveBrightness() {
     const outputs = Object.fromEntries(Object.keys(FIT_OUTPUTS).map((o) => [o, keptFit(o)]));
     for (const [o, v] of Object.entries(app.brightDraft ?? {})) outputs[o].colour = { ...outputs[o].colour, brightness: v };
     try {
-      app.settings = await invoke("settings_set", { settings: { ...app.settings, outputs } });
+      await saveSettings({ ...app.settings, outputs });
       app.brightDraft = {};
       $("#brightNote").textContent = "";
       app.frameFor = "";
@@ -10321,7 +10339,7 @@ for (const group of ["#perSlide", "#bibleLook", "#bibleLayout"]) $$(`${group} bu
   if (group !== "#perSlide") return;
   const { verses_per_slide: _, ...rest } = app.settings ?? {};
   const settings = { ...rest, ...(button.dataset.per ? { verses_per_slide: Number(button.dataset.per) } : {}) };
-  invoke("settings_set", { settings }).then((kept) => { app.settings = kept; }, (fault) => console.warn("Per slide wasn't kept", fault));
+  saveSettings(settings).catch((fault) => console.warn("Per slide wasn't kept", fault));
 }));
 $("#clearAll").addEventListener("click", () => clearAll());
 $("#logoBtn").addEventListener("click", (event) => (logoReady() ? toggleLogo() : logoMenu(menuAt(event, $("#logoBtn")))));
