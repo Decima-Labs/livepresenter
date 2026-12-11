@@ -1,14 +1,14 @@
 #!/bin/bash
 set -uo pipefail
-usage="usage: scripts/check/run_loops.sh [--dir <dir>] [--slots <dir>] [--free <cores>] [--times <file>] <loop>...: runs each scripts/verify/<loop> (or <dir>/<loop>) as pre-pr.sh does, as many at a time as the Mac has room for in the pool scripts/check/loop_pool.py keeps for every pre-pr on it (in <dir>, with <cores> free, for a test), longest first by the time each last took to pass (kept in <file>; for the loops in scripts/verify, in livepresenter-loops/times in this user's own temporary folder, and otherwise in the run's own folder), then each loop whose header has a \"# Runs alone:\" line with nothing beside it; a loop whose header has a \"# Serial: port <n>\" line holds a lock on that port Mac-wide while it runs, so no other loop naming the port, from this run or another, runs beside it; prints each loop's output whole as it ends, and exits 1 naming each loop that failed"
-# The folders and the free cores are flags, never the environment, so nothing a shell exports can hand pre-pr.sh
+usage="usage: scripts/check/run_loops.sh [--dir <dir>] [--slots <dir>] [--load <load>] [--times <file>] <loop>...: runs each scripts/verify/<loop> (or <dir>/<loop>) as pre-pr.sh does, side by side in the pool scripts/check/loop_pool.py keeps for every pre-pr on the Mac, which runs six loops at most between them and starts none while the Mac's 1-minute load is over 18 (in <dir>, reading <load> as the load, for a test), longest first by the time each last took to pass (kept in <file>; for the loops in scripts/verify, in livepresenter-loops/times in this user's own temporary folder, and otherwise in the run's own folder), then each loop whose header has a \"# Runs alone:\" line with nothing beside it; a loop whose header has a \"# Serial: port <n>\" line holds a lock on that port Mac-wide while it runs, so no other loop naming the port, from this run or another, runs beside it; prints each loop's output whole as it ends, and exits 1 naming each loop that failed"
+# The folders and the load are flags, never the environment, so nothing a shell exports can hand pre-pr.sh
 # stand-in loops in place of the real ones, or a pool of its own.
-dir=scripts/verify slots="" free="" times=""
+dir=scripts/verify slots="" load="" times=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --dir) [ "$#" -ge 2 ] || { echo "$usage" >&2; exit 2; }; dir="$2"; shift 2 ;;
     --slots) [ "$#" -ge 2 ] || { echo "$usage" >&2; exit 2; }; slots="$2"; shift 2 ;;
-    --free) [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "$usage" >&2; exit 2; }; free="$2"; shift 2 ;;
+    --load) [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "$usage" >&2; exit 2; }; load="$2"; shift 2 ;;
     --times) [ "$#" -ge 2 ] || { echo "$usage" >&2; exit 2; }; times="$2"; shift 2 ;;
     *) break ;;
   esac
@@ -17,12 +17,13 @@ done
 # Each loop has its own scratch home, engine, ports and MIDI device, so loops beside each other never
 # see each other. A loop that times itself against the wall clock can't share the Mac, so it says so
 # in its header and runs alone.
-# A loop takes a slot in the shared pool, so the loops of every pre-pr on the Mac together fit the cores it has
-# free beside its own builds. A run keeps one loop waiting on the pool, so it takes whatever room comes free.
+# A loop takes a slot in the shared pool, so the loops of every pre-pr on the Mac run six at most between them, and
+# none starts while the Mac is busy. A run keeps one loop waiting on the pool, so it takes whatever slot comes free.
 # The slowest loops start first, so the run doesn't end waiting on one that started last. Each loop's last passing
 # time, not counting its wait for a slot, is kept in $times; a loop never timed goes first.
 pool="$(cd "$(dirname "$0")" && pwd)/loop_pool.py"
-export dir pool slots free
+run=$$
+export dir pool slots load run
 # An engine plays walk-in music through this Mac's speakers unless LIVEPRESENTER_AUDIO_SINK names a file; a loop
 # that listens names its own.
 export LIVEPRESENTER_AUDIO_SINK=/dev/null
@@ -101,8 +102,8 @@ one() {
   # puts them back as its subprocess does: a loop's writer into a pipe whose reader has gone ends, and a write past the
   # file size limit kills the writer.
   LIVEPRESENTER_LOOP="$mark" python3 -I -c 'import os, signal, sys; signal.signal(signal.SIGPIPE, signal.SIG_DFL); signal.signal(signal.SIGXFSZ, signal.SIG_DFL); os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' ${locks[@]+"${locks[@]}"} \
-    python3 -I "$pool" --slots "$slots" ${free:+--free "$free"} --unless "$logs/failed" --ran "$logs/$loop.ran" \
-    --took "$logs/$loop.took" --go "$logs/$loop.go" -- "$dir/$loop" > "$logs/$loop.log" 2>&1 < /dev/null &
+    python3 -I "$pool" --slots "$slots" --run "$run" --tell 3 ${load:+--load "$load"} --unless "$logs/failed" --ran "$logs/$loop.ran" \
+    --took "$logs/$loop.took" --go "$logs/$loop.go" -- "$dir/$loop" 3>&2 > "$logs/$loop.log" 2>&1 < /dev/null &
   group=$!
   echo "$group" > "$logs/$loop.group"
   if wait "$group"; then status=passed; else status=failed; touch "$logs/failed" "$logs/$loop.failed"; fi
@@ -159,9 +160,10 @@ end_left() {
 
 # stopped <signal>: stops the runner and each loop's shell, so no new loop starts, then ends every running loop's
 # group, so a run that is stopped leaves no engine behind.
-runner=""
+runner="" watcher=""
 stopped() {
   local one
+  trap '' TERM INT HUP
   touch "$logs/failed"
   [ -z "$runner" ] || kill -TERM "$runner" 2> /dev/null
   for one in "$logs"/*.one; do [ ! -s "$one" ] || kill -TERM "$(cat "$one")" 2> /dev/null; done
@@ -172,7 +174,12 @@ stopped() {
 trap 'stopped TERM' TERM
 trap 'stopped INT' INT
 trap 'stopped HUP' HUP
-trap 'rm -rf "${logs:?}"' EXIT
+trap '[ -z "$watcher" ] || kill "$watcher" 2> /dev/null; rm -rf "${logs:?}"' EXIT
+# A run whose pre-pr ends first, even killed with KILL, stops as a TERM stops it, so no loop outlives the pre-pr that
+# started it. Each loop's pool ends what its loop started should this run itself be killed with KILL.
+parent=$PPID
+( while kill -0 "$parent" 2> /dev/null; do sleep 1; done; kill -TERM "$run" 2> /dev/null ) &
+watcher=$!
 
 together=() alone=()
 for loop in "$@"; do
