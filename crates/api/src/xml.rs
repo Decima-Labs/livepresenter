@@ -9,7 +9,7 @@ use roxmltree::{Document, ParsingOptions};
 
 pub const ATTRIBUTES_MAX: usize = 256;
 pub const DEPTH_MAX: usize = 100;
-pub const NAMESPACES_MAX: usize = 256;
+pub const NAMESPACES_MAX: usize = 32;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, thiserror::Error)]
 pub enum Error {

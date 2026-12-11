@@ -323,6 +323,22 @@ def main():
             "<p:nvGrpSpPr/>", opens + "</e>" * levels + "<p:nvGrpSpPr/>"
         )
         write(parts, out)
+    elif kind in ("sibling-namespaces", "sibling-namespaces-within"):
+        within = kind.endswith("within")
+        root = " ".join(f'xmlns:p{i}="u"' for i in range(12 if within else 29))
+        siblings = "<e xmlns:q=\"u\"/>" * (1000 if within else 190_000)
+        body = parts["ppt/slides/slide2.xml"].replace("<p:sld ", f"<p:sld {root} ", 1)
+        body = body.replace("<p:nvGrpSpPr/>", siblings + "<p:nvGrpSpPr/>", 1)
+        parts["ppt/slides/slide2.xml"] = body
+        write(parts, out)
+    elif kind in ("deep-xml-comment", "deep-xml-plain"):
+        deep = parts["ppt/slides/slide2.xml"].replace(
+            "<p:nvGrpSpPr/>", "<a>" * 1000 + "</a>" * 1000 + "<p:nvGrpSpPr/>", 1
+        )
+        if kind == "deep-xml-comment":
+            deep = deep.replace("?><p:sld", "?><!--'--><p:sld", 1)
+        parts["ppt/slides/slide2.xml"] = deep
+        write(parts, out)
     elif kind == "deep-xml":
         parts["_rels/.rels"] = parts["_rels/.rels"].replace("</Relationships>", "<a>" * 1000 + "</a>" * 1000 + "</Relationships>")
         write(parts, out)

@@ -714,42 +714,10 @@ fn decode(segment: &str) -> Option<String> {
 }
 
 fn parse(text: &str) -> Result<Document<'_>> {
-    let document = crate::xml::parse(text, XML_NODES_MAX).map_err(|error| match error {
+    crate::xml::parse(text, XML_NODES_MAX).map_err(|error| match error {
         XmlError::Malformed => anyhow!("a part of it isn't XML LivePresenter reads"),
         error => anyhow!("a part of it is refused: {error}"),
-    })?;
-    ensure!(
-        depth(&document) <= crate::xml::DEPTH_MAX,
-        "a part of it nests elements more than {} deep",
-        crate::xml::DEPTH_MAX
-    );
-    Ok(document)
-}
-
-fn depth(document: &Document<'_>) -> usize {
-    let (mut level, mut deepest) = (0_usize, 0_usize);
-    let mut node = document.root();
-    loop {
-        if let Some(first) = node.first_child() {
-            node = first;
-            level += 1;
-        } else {
-            while node.next_sibling().is_none() {
-                let Some(parent) = node.parent() else {
-                    return deepest;
-                };
-                node = parent;
-                level -= 1;
-            }
-            let Some(next) = node.next_sibling() else {
-                return deepest;
-            };
-            node = next;
-        }
-        if node.is_element() {
-            deepest = deepest.max(level);
-        }
-    }
+    })
 }
 
 fn child<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {

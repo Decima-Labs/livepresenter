@@ -1,5 +1,5 @@
 #!/bin/bash
-# Proves: A file built to keep the XML parser busy for minutes is refused in well under 5 s, saying why, and keeps nothing: one element of 80000 attributes, plain and behind a comment holding a quote (`<!--'-->`), 4000 elements nested one inside the next each declaring a new namespace prefix, and 100 levels of 255 declarations each, as a PowerPoint deck and as a ProPresenter 6 `.pro6` (the attribute flood and the 4000 nested prefixes); an OpenLyrics song with 300 attributes on its root is refused and one with 100 imports; a `.pro6` with 250 attributes on an element still imports, and the engine still answers after them all
+# Proves: Importing made-up files into the built engine through the CLI, each import answered within 5 s: a PowerPoint deck is refused, saying why, when it has one element of 80000 attributes (plain or behind a comment holding a quote, `<!--'-->`), 4000 elements nested one inside the next each declaring a new namespace prefix, 100 levels of 255 declarations each, elements nested 1000 deep (plain or behind that comment), or a root declaring 32 namespace prefixes followed by 190000 siblings each declaring a namespace prefix, and none of them is kept; a ProPresenter 6 `.pro6` is refused the same way for 80000 attributes (plain or behind that comment), 4000 nested prefixes and the 32-prefix root with 190000 siblings; an OpenLyrics song with 300 attributes on its root is refused saying an element has more than 256 attributes; a `.pro6` with 250 attributes on an element, a `.pro6` and a deck whose root declares 15 namespace prefixes, and an OpenLyrics song with 100 attributes on its root still import; and the engine still answers after them all
 # Paths: ^crates/engine/src/pptx\.rs$
 # Paths: ^crates/api/src/xml\.rs$
 # Paths: ^crates/engine/src/openlyrics\.rs$
@@ -52,30 +52,39 @@ trap cleanup EXIT
   shasum -a 256 "$engine" "$cli"
 } > "$evidence/revision.txt"
 
-for kind in flood flood-comment nested-namespaces wide-namespaces; do
+for kind in flood flood-comment nested-namespaces wide-namespaces sibling-namespaces sibling-namespaces-within deep-xml-plain deep-xml-comment good; do
   setup python3 -I "$root/scripts/verify/make_pptx.py" "$kind" "$files/$kind.pptx"
 done
 setup python3 -I - "$files" <<'PY'
 import base64, os, sys
 
-def pro6(attributes, lead="", nested=0):
+def pro6(attributes, lead="", nested=0, root_ns=0, siblings=0):
+    root = " ".join(f'xmlns:p{i}="u"' for i in range(root_ns))
+    kids = '<e xmlns:q="u"/>' * siblings
     many = " ".join(f'a{i}="0"' for i in range(attributes))
     opens = "".join(f'<e xmlns:p{i}="u">' for i in range(nested))
     return (
         f'<?xml version="1.0" encoding="utf-8"?>\n{lead}<RVPresentationDocument height="768" width="1024" versionNumber="600" '
-        f'CCLISongTitle="Flood Hymn" selectedArrangementID="" {many}>'
+        f'CCLISongTitle="Flood Hymn" selectedArrangementID="" {many} {root}>' 
         '<array rvXMLIvarName="groups"><RVSlideGrouping name="Verse 1" uuid="G-1" color="0 0 0 0"><array rvXMLIvarName="slides">'
         '<RVDisplaySlide backgroundColor="0 0 0 1" UUID="S-1" notes="" label=""><array rvXMLIvarName="cues"/>'
         '<array rvXMLIvarName="displayElements"><RVTextElement displayName="Default" UUID="E-1" typeID="0">'
         '<RVRect3D rvXMLIvarName="position">{0 0 0 1024 768}</RVRect3D>'
         f'<NSString rvXMLIvarName="PlainText">{base64.b64encode(b"A made-up line").decode()}</NSString>'
         '</RVTextElement></array></RVDisplaySlide></array></RVSlideGrouping></array>'
-        f'{opens}{"</e>" * nested}<array rvXMLIvarName="arrangements"/></RVPresentationDocument>'
+        f'{opens}{"</e>" * nested}{kids}<array rvXMLIvarName="arrangements"/></RVPresentationDocument>'
     ).encode()
 
-for name, attributes, lead, nested in (("flood", 80_000, "", 0), ("flood-comment", 80_000, "<!--'-->", 0), ("nested-namespaces", 0, "", 4000), ("within", 250, "", 0)):
+for name, kw in (
+    ("flood", dict(attributes=80_000)),
+    ("flood-comment", dict(attributes=80_000, lead="<!--'-->")),
+    ("nested-namespaces", dict(attributes=0, nested=4000)),
+    ("sibling-namespaces", dict(attributes=0, root_ns=32, siblings=190_000)),
+    ("sibling-namespaces-within", dict(attributes=0, root_ns=15, siblings=1000)),
+    ("within", dict(attributes=250)),
+):
     with open(os.path.join(sys.argv[1], f"{name}.pro6"), "wb") as out:
-        out.write(pro6(attributes, lead, nested))
+        out.write(pro6(**kw))
 
 head = '<?xml version="1.0" encoding="UTF-8"?>\n<song xmlns="http://openlyrics.info/namespace/2009/song" version="0.9" '
 for name, attributes in (("lyrics-flood", 300), ("lyrics-within", 100)):
@@ -111,15 +120,29 @@ refused_fast() {
 
 attributes="more than 256 attributes"
 nesting="nest more than 100 deep"
-namespaces="more than 256 namespaces"
+namespaces="more than 32 namespaces"
 refused_fast pptx-flood "$attributes" "a deck with an element of 80000 attributes" media import "$files/flood.pptx" --id flood
 refused_fast pptx-flood-comment "$attributes" "a deck with an element of 80000 attributes behind a comment holding a quote" media import "$files/flood-comment.pptx" --id flood-comment
 refused_fast pptx-nested "$nesting" "a deck with 4000 nested elements each declaring a new namespace prefix" media import "$files/nested-namespaces.pptx" --id nested-namespaces
 refused_fast pptx-wide "$namespaces" "a deck with 100 levels of 255 namespace declarations each" media import "$files/wide-namespaces.pptx" --id wide-namespaces
-[ ! -e "$home/media/flood" ] && [ ! -e "$home/media/flood-comment" ] && [ ! -e "$home/media/nested-namespaces" ] && [ ! -e "$home/media/wide-namespaces" ] && ok "no deck was kept" || fail "a refused deck was kept"
+refused_fast pptx-siblings "$namespaces" "a deck whose root declares 32 namespace prefixes, followed by 190000 siblings each declaring a namespace prefix" media import "$files/sibling-namespaces.pptx" --id sibling-namespaces
+refused_fast pptx-deep "$nesting" "a deck with elements nested 1000 deep" media import "$files/deep-xml-plain.pptx" --id deep-xml-plain
+refused_fast pptx-deep-comment "$nesting" "a deck with elements nested 1000 deep behind a comment holding a quote" media import "$files/deep-xml-comment.pptx" --id deep-xml-comment
+[ ! -e "$home/media/flood" ] && [ ! -e "$home/media/flood-comment" ] && [ ! -e "$home/media/nested-namespaces" ] && [ ! -e "$home/media/wide-namespaces" ] && [ ! -e "$home/media/sibling-namespaces" ] && [ ! -e "$home/media/deep-xml-plain" ] && [ ! -e "$home/media/deep-xml-comment" ] && ok "no refused deck was kept" || fail "a refused deck was kept"
 refused_fast pro6-flood "$attributes" "a .pro6 with an element of 80000 attributes" song import-pro "$files/flood.pro6"
 refused_fast pro6-flood-comment "$attributes" "a .pro6 with an element of 80000 attributes behind a comment holding a quote" song import-pro "$files/flood-comment.pro6"
 refused_fast pro6-nested "$nesting" "a .pro6 with 4000 nested elements each declaring a new namespace prefix" song import-pro "$files/nested-namespaces.pro6"
+refused_fast pro6-siblings "$namespaces" "a .pro6 whose root declares 32 namespace prefixes, followed by 190000 siblings each declaring a namespace prefix" song import-pro "$files/sibling-namespaces.pro6"
+
+"$cli" media import "$files/good.pptx" --id good > "$evidence/import-good.json" 2> "$evidence/import-good.err"
+code=$?
+[ "$code" = 0 ] && ok "a plain generated deck imports" || fail "the plain deck: exit $code $(head -c 300 "$evidence/import-good.err")"
+"$cli" media import "$files/sibling-namespaces-within.pptx" --id siblings-within > "$evidence/import-siblings-within.json" 2> "$evidence/import-siblings-within.err"
+code=$?
+[ "$code" = 0 ] && ok "a deck whose root declares 15 namespace prefixes still imports" || fail "the deck with 15 namespace prefixes: exit $code $(head -c 300 "$evidence/import-siblings-within.err")"
+"$cli" song import-pro "$files/sibling-namespaces-within.pro6" > "$evidence/pro6-siblings-within.out" 2> "$evidence/pro6-siblings-within.err"
+code=$?
+[ "$code" = 0 ] && ok "a .pro6 whose root declares 15 namespace prefixes still imports" || fail "the .pro6 with 15 namespace prefixes: exit $code $(head -c 300 "$evidence/pro6-siblings-within.out") $(head -c 300 "$evidence/pro6-siblings-within.err")"
 
 "$cli" song import-pro "$files/within.pro6" > "$evidence/pro6-within.out" 2> "$evidence/pro6-within.err"
 code=$?
@@ -128,7 +151,7 @@ code=$?
 
 "$cli" song import "$files/lyrics-flood.xml" > "$evidence/lyrics-flood.out" 2> "$evidence/lyrics-flood.err"
 code=$?
-[ "$code" = 1 ] && ok "an OpenLyrics song with 300 attributes on its root is refused" || fail "the OpenLyrics song with 300 attributes: exit $code $(head -c 300 "$evidence/lyrics-flood.out") $(head -c 300 "$evidence/lyrics-flood.err")"
+[ "$code" = 1 ] && grep -qF "$attributes" "$evidence/lyrics-flood.err" && ok "an OpenLyrics song with 300 attributes on its root is refused, saying an element has more than 256 attributes" || fail "the OpenLyrics song with 300 attributes: exit $code $(head -c 300 "$evidence/lyrics-flood.out") $(head -c 300 "$evidence/lyrics-flood.err")"
 "$cli" song import "$files/lyrics-within.xml" > "$evidence/lyrics-within.out" 2> "$evidence/lyrics-within.err"
 code=$?
 [ "$code" = 0 ] && grep -qF '"id":"lyrics-flood"' "$evidence/lyrics-within.out" \
