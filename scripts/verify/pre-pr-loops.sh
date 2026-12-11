@@ -1,7 +1,8 @@
 #!/bin/bash
 # Proves: Runs `scripts/check/run_loops.sh`, which pre-pr.sh hands its loops to, on made-up loops in a scratch folder. It
 # checks that eight loops, with the pool showing cores free, run at once, one seeing the other seven beside it; that two runs at once
-# on a full Mac share its pool's two open slots, never running more than two loops between them; that a loop whose header
+# on a full Mac share its pool's two open slots, never running more than two loops between them; that on a full Mac a
+# run starts first a loop it has never timed and then the ones that last took longest, longest first, and keeps the time each took; that a loop whose header
 # says "# Runs alone:" ran with no other loop running; that two runs at once, as two worktrees' pre-pr runs are,
 # never run two loops whose headers name the same port in "# Serial: port <n>" beside each other; that each loop's output prints in one piece; and that a failing
 # loop fails the run naming it, "FAILED at loop <name>", while the output of the loops that passed still prints; that a
@@ -34,7 +35,8 @@ made() {
 ${4:-# Proves: a made-up loop}
 runs="$loops/runs"
 touch "\$runs/$1.on"
-for n in 1 2 3; do printf '%s line ' "$1"; ls "\$runs" | grep '\.on\$' | grep -v '^$1\.on\$' >> "\$runs/$1.beside"; sleep $2; echo "\$n"; done
+echo "$1" >> "\$runs/started"
+for n in 1 2 3; do printf '%s line ' "$1"; ls "\$runs" | grep '\.on\$' | grep -v '^$1\.on\$' >> "\$runs/$1.beside"; echo -- >> "\$runs/$1.beside"; sleep $2; echo "\$n"; done
 rm "\$runs/$1.on"
 exit $3
 EOF
@@ -45,17 +47,20 @@ for n in 1 2 3 4 5 6 7 8; do made "quick-$n.sh" 1 0; done
 made timed.sh 1 0 "# Runs alone: it times itself"
 # Each run takes slots in a pool of its own, as full or as free as the step says, so the Mac's real loops never hold it up.
 setup mkdir -p "$loops/slots"
-run() { rm -f "$loops/runs/"*; "$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --free 10000 "$@" > /dev/null 2> "$evidence/$tag.err"; }
+# beside: the most quick loops any one quick loop saw running beside it at once, as each line it prints notes those
+# then beside it, then --.
+beside() { cat "$loops/runs/"quick-*.sh.beside 2>/dev/null | awk '/^--$/ { if (n > m) m = n; n = 0; next } /^quick-/ { n++ } END { print m + 0 }'; }
+run() { rm -f "$loops/runs/"*; "$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --times "$loops/times" --free 10000 "$@" > /dev/null 2> "$evidence/$tag.err"; }
 
 tag=together; started=$SECONDS
 run timed.sh quick-1.sh quick-2.sh quick-3.sh quick-4.sh quick-5.sh quick-6.sh quick-7.sh quick-8.sh; code=$?
 took=$((SECONDS - started))
 # What the loops saw beside them, not how long they took, which a loaded Mac stretches past any fixed limit.
-most="$(for n in 1 2 3 4 5 6 7 8; do sort -u "$loops/runs/quick-$n.sh.beside" 2>/dev/null | grep -c '^quick-'; done | sort -n | tail -1)"
+most="$(beside)"
 [ "$code" = 0 ] && [ "${most:-0}" = 7 ] \
   && ok "eight loops ran at once: one saw the other seven running beside it (${took}s on this Mac's load)" \
   || fail "the most quick loops any one saw beside it is ${most:-0}, not 7 (exit $code, ${took}s), so they didn't run eight at once: $(tail -5 "$evidence/together.err")"
-[ ! -s "$loops/runs/timed.sh.beside" ] && [ -s "$loops/runs/quick-1.sh.beside" ] \
+[ -s "$loops/runs/timed.sh.beside" ] && ! grep -qv '^--$' "$loops/runs/timed.sh.beside" && grep -q '^quick-' "$loops/runs/quick-1.sh.beside" \
   && ok "the loop whose header says \"# Runs alone:\" ran with no other loop running" \
   || fail "beside the alone loop: $(cat "$loops/runs/timed.sh.beside" 2>/dev/null); beside quick-1: $(cat "$loops/runs/quick-1.sh.beside" 2>/dev/null)"
 python3 -I - "$evidence/together.err" <<'PY' && ok "each loop's output prints in one piece, its lines together" || fail "the output interleaves: $(head -20 "$evidence/together.err")"
@@ -76,9 +81,9 @@ made serial-b.sh 1 0 "# Serial: port $port, a made-up loop that holds it"
 tag=serial
 rm -f "${loops:?}/runs/"*
 started=$SECONDS
-"$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --free 10000 serial-a.sh quick-1.sh > /dev/null 2> "$evidence/serial-a.err" &
+"$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --times "$loops/times" --free 10000 serial-a.sh quick-1.sh > /dev/null 2> "$evidence/serial-a.err" &
 first_run=$!
-"$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --free 10000 serial-b.sh > /dev/null 2> "$evidence/serial-b.err"; code_b=$?
+"$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --times "$loops/times" --free 10000 serial-b.sh > /dev/null 2> "$evidence/serial-b.err"; code_b=$?
 wait "$first_run"; code_a=$?
 took=$((SECONDS - started))
 [ "$code_a$code_b" = 00 ] && ! grep -q serial- "$loops/runs/serial-a.sh.beside" "$loops/runs/serial-b.sh.beside" 2>/dev/null \
@@ -153,17 +158,42 @@ fi
 # open slots are all they get between them, so no loop ever sees more than one beside it, and both still finish.
 tag=full
 rm -f "${loops:?}/runs/"*
-"$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --free 0 quick-1.sh quick-2.sh quick-3.sh quick-4.sh > /dev/null 2> "$evidence/full-a.err" &
+"$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --times "$loops/times" --free 0 quick-1.sh quick-2.sh quick-3.sh quick-4.sh > /dev/null 2> "$evidence/full-a.err" &
 first_run=$!
-"$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --free 0 quick-5.sh quick-6.sh quick-7.sh quick-8.sh > /dev/null 2> "$evidence/full-b.err"; code_b=$?
+"$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --times "$loops/times" --free 0 quick-5.sh quick-6.sh quick-7.sh quick-8.sh > /dev/null 2> "$evidence/full-b.err"; code_b=$?
 wait "$first_run"; code_a=$?
-most="$(for n in 1 2 3 4 5 6 7 8; do sort -u "$loops/runs/quick-$n.sh.beside" 2>/dev/null | grep -c '^quick-'; done | sort -n | tail -1)"
+most="$(beside)"
 ran="$(cat "$evidence/full-a.err" "$evidence/full-b.err" | grep -c '^pre-pr: loop quick-[1-8].sh passed')"
 [ "$code_a$code_b" = 00 ] && [ "$ran" = 8 ] && [ "${most:-0}" = 1 ] \
   && ok "two runs at once on a full Mac ran their eight loops two at a time between them, in the pool's two open slots" \
   || fail "two runs on a full Mac: exits $code_a $code_b, $ran of 8 loops passed, the most any saw beside it is ${most:-0}, not 1: $(tail -3 "$evidence/full-a.err" "$evidence/full-b.err")"
 
-made broken.sh 0 1
+# On a full Mac, with slow.sh last taking 100 s, mid.sh 50 s and the quick loops 3 s, a run given mid.sh, slow.sh and
+# fresh.sh, never timed, after six quick loops starts fresh.sh and slow.sh first, in the pool's two open slots, then mid.sh
+# in the first slot to come free, as fresh.sh ends, ahead of the six loops waiting with it, and keeps the time each took.
+made slow.sh 2 0
+made mid.sh 1 0
+made fresh.sh 1 0
+setup_to "$loops/times" printf '%s\n' "slow.sh 100" "mid.sh 50" "quick-1.sh 3" "quick-2.sh 3" "quick-3.sh 3" "quick-4.sh 3" "quick-5.sh 3" "quick-6.sh 3"
+tag=longest
+rm -f "${loops:?}/runs/"*
+"$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --times "$loops/times" --free 0 quick-1.sh quick-2.sh quick-3.sh quick-4.sh quick-5.sh quick-6.sh mid.sh slow.sh fresh.sh > /dev/null 2> "$evidence/longest.err"; code=$?
+first="$(head -2 "$loops/runs/started" | sort | tr '\n' ' ')$(sed -n 3p "$loops/runs/started")"
+kept="$(awk '$1 == "fresh.sh" || $1 == "slow.sh" { print $1, $2 }' "$loops/times" | sort | tr '\n' ' ')"
+[ "$code" = 0 ] && [ "$first" = "fresh.sh slow.sh mid.sh" ] && [[ "$kept" =~ ^"fresh.sh "[0-9]+" slow.sh "[0-9]+" "$ ]] \
+  && ok "on a full Mac the run started the loop it had never timed and the one that last took longest first, then the next longest, and kept each one's time ($kept)" \
+  || fail "longest first: exit $code, started $(tr '\n' ' ' < "$loops/runs/started"), kept $kept: $(tail -3 "$evidence/longest.err")"
+
+# A run of made-up loops given no --times keeps their times to itself, never in the Mac-wide file pre-pr orders by.
+made untimed.sh 0 0
+tag=untimed
+rm -f "${loops:?}/runs/"*
+"$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --free 10000 untimed.sh > /dev/null 2> "$evidence/$tag.err"; code=$?
+[ "$code" = 0 ] && ! grep -q '^untimed\.sh ' /tmp/livepresenter-loop-times 2> /dev/null \
+  && ok "a run of made-up loops given no --times left the Mac-wide times alone" \
+  || fail "made-up loops' times: exit $code, the Mac-wide file has $(grep '^untimed\.sh ' /tmp/livepresenter-loop-times 2> /dev/null)"
+
+made broken.sh 1 1
 tag=failing
 run quick-1.sh broken.sh; code=$?
 [ "$code" = 1 ] && grep -q "^pre-pr: FAILED at loop broken.sh$" "$evidence/failing.err" && grep -q "^quick-1.sh line 3$" "$evidence/failing.err" \

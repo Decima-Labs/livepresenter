@@ -1,14 +1,15 @@
 #!/bin/bash
 set -uo pipefail
-usage="usage: scripts/check/run_loops.sh [--dir <dir>] [--slots <dir>] [--free <cores>] <loop>...: runs each scripts/verify/<loop> (or <dir>/<loop>) as pre-pr.sh does, as many at a time as the Mac has room for in the pool scripts/check/loop_pool.py keeps for every pre-pr on it (in <dir>, with <cores> free, for a test), then each loop whose header has a \"# Runs alone:\" line with nothing beside it; a loop whose header has a \"# Serial: port <n>\" line holds a lock on that port Mac-wide while it runs, so no other loop naming the port, from this run or another, runs beside it; prints each loop's output whole as it ends, and exits 1 naming each loop that failed"
+usage="usage: scripts/check/run_loops.sh [--dir <dir>] [--slots <dir>] [--free <cores>] [--times <file>] <loop>...: runs each scripts/verify/<loop> (or <dir>/<loop>) as pre-pr.sh does, as many at a time as the Mac has room for in the pool scripts/check/loop_pool.py keeps for every pre-pr on it (in <dir>, with <cores> free, for a test), longest first by the time each last took to pass (kept in <file>; for the loops in scripts/verify, in /tmp/livepresenter-loop-times, and otherwise in the run's own folder), then each loop whose header has a \"# Runs alone:\" line with nothing beside it; a loop whose header has a \"# Serial: port <n>\" line holds a lock on that port Mac-wide while it runs, so no other loop naming the port, from this run or another, runs beside it; prints each loop's output whole as it ends, and exits 1 naming each loop that failed"
 # The folders and the free cores are flags, never the environment, so nothing a shell exports can hand pre-pr.sh
 # stand-in loops in place of the real ones, or a pool of its own.
-dir=scripts/verify slots="" free=""
+dir=scripts/verify slots="" free="" times=""
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --dir) [ "$#" -ge 2 ] || { echo "$usage" >&2; exit 2; }; dir="$2"; shift 2 ;;
     --slots) [ "$#" -ge 2 ] || { echo "$usage" >&2; exit 2; }; slots="$2"; shift 2 ;;
     --free) [[ "${2:-}" =~ ^[0-9]+$ ]] || { echo "$usage" >&2; exit 2; }; free="$2"; shift 2 ;;
+    --times) [ "$#" -ge 2 ] || { echo "$usage" >&2; exit 2; }; times="$2"; shift 2 ;;
     *) break ;;
   esac
 done
@@ -17,15 +18,19 @@ done
 # see each other. A loop that times itself against the wall clock can't share the Mac, so it says so
 # in its header and runs alone.
 # A loop takes a slot in the Mac-wide pool, so the loops of every pre-pr on the Mac together fit the cores it has
-# free beside its own builds. Each run waits on the pool with as many loops as the Mac has cores, which costs
-# nothing while they wait, so a run takes whatever room comes free.
+# free beside its own builds. A run keeps one loop waiting on the pool, so it takes whatever room comes free.
+# The slowest loops start first, so the run doesn't end waiting on one that started last. Each loop's last passing
+# time, not counting its wait for a slot, is kept Mac-wide in $times; a loop never timed goes first.
 pool="$(cd "$(dirname "$0")" && pwd)/loop_pool.py"
 export dir pool slots free
 # An engine plays walk-in music through this Mac's speakers unless LIVEPRESENTER_AUDIO_SINK names a file; a loop
 # that listens names its own.
 export LIVEPRESENTER_AUDIO_SINK=/dev/null
 logs="$(mktemp -d "${TMPDIR:-/tmp}/run-loops.XXXXXX")" || exit 2
-export logs
+# Only the real loops' times are kept Mac-wide: made-up loops in a --dir keep theirs in this run's folder unless
+# --times names a file, so a test never hands pre-pr an order of its own.
+[ -n "$times" ] || { [ "$dir" = scripts/verify ] && times=/tmp/livepresenter-loop-times || times="$logs/times"; }
+export logs times
 
 # end_group <group>: stops whatever the loop that leads <group> left running, such as its engine: TERM, then KILL
 # for what is still there after 20 s.
@@ -71,11 +76,13 @@ export -f end_strays
 # a fixed port names it in
 # "# Serial: port <n>" and runs holding /tmp/livepresenter-port-<n>.lock, which every pre-pr on this Mac shares,
 # so two hooks from two worktrees never race for the port; ports lock in ascending order so two loops can't deadlock.
+# Such a loop lets the next one start at once, so a run never stands waiting on another run's port.
 one() {
   local loop="$1" started status group port locks mark
   [ ! -e "$logs/failed" ] || return 0
   started=$SECONDS
   locks=()
+  ! grep -q '^# Serial: port' "$dir/$loop" || touch "$logs/$loop.go"
   for port in $(sed -nE 's/^# Serial: port ([0-9]+).*/\1/p' "$dir/$loop" | sort -nu); do locks+=(lockf -k "/tmp/livepresenter-port-$port.lock"); done
   echo "$$" > "$logs/$loop.one"
   mark="$(uuidgen)"
@@ -87,8 +94,8 @@ one() {
   # puts them back as its subprocess does: a loop's writer into a pipe whose reader has gone ends, and a write past the
   # file size limit kills the writer.
   LIVEPRESENTER_LOOP="$mark" python3 -I -c 'import os, signal, sys; signal.signal(signal.SIGPIPE, signal.SIG_DFL); signal.signal(signal.SIGXFSZ, signal.SIG_DFL); os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' ${locks[@]+"${locks[@]}"} \
-    python3 -I "$pool" ${slots:+--slots "$slots"} ${free:+--free "$free"} --unless "$logs/failed" --ran "$logs/$loop.ran" -- "$dir/$loop" \
-    > "$logs/$loop.log" 2>&1 < /dev/null &
+    python3 -I "$pool" ${slots:+--slots "$slots"} ${free:+--free "$free"} --unless "$logs/failed" --ran "$logs/$loop.ran" \
+    --took "$logs/$loop.took" --go "$logs/$loop.go" -- "$dir/$loop" > "$logs/$loop.log" 2>&1 < /dev/null &
   group=$!
   echo "$group" > "$logs/$loop.group"
   if wait "$group"; then status=passed; else status=failed; touch "$logs/failed" "$logs/$loop.failed"; fi
@@ -97,23 +104,45 @@ one() {
   rm -f "$logs/$loop.group" "$logs/$loop.mark" "$logs/$loop.one"
   # A loop the pool skipped, as another failed while it waited, never ran, so it isn't reported.
   [ "$status" = failed ] || [ -e "$logs/$loop.ran" ] || return 0
+  [ "$status" = failed ] || lockf -k "$times.lock" /bin/sh -c '{ awk -v n="$1" '"'"'$1 != n'"'"' "$2" 2>/dev/null; echo "$1 $3"; } > "$2.new" && mv -f "$2.new" "$2"' \
+    _ "$loop" "$times" "$(cat "$logs/$loop.took")" 2>/dev/null || true
   lockf -k "$logs/print" /bin/sh -c 'cat "$1"; echo "pre-pr: loop $2 $3 in $4s"' _ "$logs/$loop.log" "$loop" "$status" "$((SECONDS - started))" >&2
 }
 export -f one
 
-# runs <loop>...: runs the loops through xargs, at most <parallel> at once, and waits where a TERM, INT or HUP
-# can reach this shell at once.
+# longest: the loops on stdin, longest first by $times, a loop never timed before them all, ties in the order given.
+longest() {
+  awk -v times="$times" 'BEGIN { while ((getline line < times) > 0) { split(line, f, " "); took[f[1]] = f[2] } }
+    { print (($0 in took) ? took[$0] : 1e9) "\t" NR "\t" $0 }' | sort -t "$(printf '\t')" -k1,1nr -k2,2n | cut -f3
+}
+# start: runs the loops on stdin side by side, starting each once the one before it has its slot or has ended, so
+# the pool gives this run's slots out in that order.
+start() {
+  local loop
+  while IFS= read -r loop; do
+    bash -c 'one "$1"' _ "$loop" &
+    while [ ! -e "$logs/$loop.go" ] && kill -0 "$!" 2> /dev/null; do sleep 0.2; done
+  done
+  wait
+}
+
+# runs <parallel>|all <loop>...: runs the loops longest first, at most <parallel> at once, or all side by side with
+# each starting once the one before it has its slot, and waits where a TERM, INT or HUP can reach this shell at once.
 runs() {
   local parallel="$1"
   shift
   [ "$#" -gt 0 ] || return 0
-  printf '%s\n' "$@" | xargs -P "$parallel" -n 1 bash -c 'one "$1"' _ &
+  if [ "$parallel" = all ]; then
+    printf '%s\n' "$@" | longest | start &
+  else
+    printf '%s\n' "$@" | longest | xargs -P "$parallel" -n 1 bash -c 'one "$1"' _ &
+  fi
   runner=$!
   wait "$runner"
 }
 
-# stopped <signal>: stops xargs and each loop's runner, so no new loop starts, then ends every running loop's group,
-# so a run that is stopped leaves no engine behind.
+# stopped <signal>: stops the runner and each loop's shell, so no new loop starts, then ends every running loop's
+# group, so a run that is stopped leaves no engine behind.
 runner=""
 stopped() {
   local one group mark
@@ -134,7 +163,7 @@ together=() alone=()
 for loop in "$@"; do
   if grep -q '^# Runs alone:' "$dir/$loop"; then alone+=("$loop"); else together+=("$loop"); fi
 done
-runs "$(sysctl -n hw.ncpu)" "${together[@]+"${together[@]}"}"
+runs all "${together[@]+"${together[@]}"}"
 runs 1 "${alone[@]+"${alone[@]}"}"
 
 [ -e "$logs/failed" ] || exit 0
