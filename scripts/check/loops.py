@@ -46,6 +46,9 @@ BOOT = "app-first-launch.sh"
 # A top-level function of a page script: `function name(`, `async function name(` or `const name = (...) =>`.
 JS_FUNCTION = re.compile(r"^(?:async\s+)?function\s*\*?\s*([\w$]+)\s*\("
                          r"|^(?:const|let)\s+([\w$]+)\s*=\s*(?:async\s+)?(?:\([^)\n]*\)|[\w$]+)\s*=>")
+# The selector reads each change line by line: one NUL byte makes git take a file for binary and print no lines at all,
+# so every diff it reads is forced to text.
+TEXT_DIFF = ("diff", "--text", "--no-renames")
 HUNK = re.compile(r"^@@ -(\d+)(?:,(\d+))? \+(\d+)(?:,(\d+))? @@", re.M)
 # How many lines either side of a call to a changed function an element it is wired to is named on, as in
 # `$("#pptxImport").addEventListener("click", () => importNow(...))`.
@@ -253,7 +256,7 @@ def changed_text(base: str, sha: str, path: str) -> set[str]:
         now = git("show", f"{sha}:{path}").decode(errors="replace")
     except subprocess.CalledProcessError:
         now = ""
-    lines = git("diff", f"-U{BESIDE}", "--no-renames", base, sha, "--", path).decode(errors="replace").splitlines()
+    lines = git(*TEXT_DIFF, f"-U{BESIDE}", base, sha, "--", path).decode(errors="replace").splitlines()
     found: set[str] = set()
     for at, line in enumerate(lines):
         if line.startswith(("---", "+++")) or not line.startswith(("-", "+")) or not words(line[1:]):
@@ -282,7 +285,7 @@ def expecting(sha: str, texts: set[str]) -> set[str]:
 def changed_ids(base: str, sha: str, path: str) -> set[str]:
     """The ids of the elements on the lines a change adds or takes out. A line that swaps a value the engine sends for
     fixed text takes out no text a loop holds, yet a loop that reads that element sees it change."""
-    lines = git("diff", "-U0", "--no-renames", base, sha, "--", path).decode(errors="replace").splitlines()
+    lines = git(*TEXT_DIFF, "-U0", base, sha, "--", path).decode(errors="replace").splitlines()
     return {"#" + "".join(found) for line in lines if line.startswith(("-", "+")) and not line.startswith(("---", "+++"))
             for found in IDS.findall(line[1:])}
 
@@ -328,7 +331,7 @@ def page_reach(base: str, sha: str, path: str, scripts: dict[str, str]) -> tuple
         before = ""
     old: set[int] = set()
     new: set[int] = set()
-    for hunk in HUNK.finditer(git("diff", "-U0", "--no-renames", base, sha, "--", path).decode(errors="replace")):
+    for hunk in HUNK.finditer(git(*TEXT_DIFF, "-U0", base, sha, "--", path).decode(errors="replace")):
         a, b, c, d = (int(n) if n is not None else 1 for n in hunk.groups())
         old |= set(range(a, a + b))
         new |= set(range(c, c + d))
