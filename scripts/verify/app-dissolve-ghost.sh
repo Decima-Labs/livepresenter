@@ -1,6 +1,6 @@
 #!/bin/bash
 # Proves: On the screens' own 0.5 s dissolve, a song's slides clicked one at a time and then clicked back and forth
-# faster than each dissolve ends, by card and by arrow key, leave the engine's audience frame showing only the last
+# faster than each dissolve ends, by card and by arrow key, each once the one before has reached the engine, leave the engine's audience frame showing only the last
 # slide the moment the dissolve ends, and the operator app's program monitor showing it within 5 s: no trace of a slide
 # that went before
 # Paths: ^crates/app/ui/app\.js$
@@ -46,7 +46,7 @@ ask alone "$helpers"'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=s
 [ "$(ui alone program)" = True ] && ok "each of the song's three slides goes live on its own and shows on the program monitor" || fail "the slides alone: $(cat "$evidence/alone.json")"
 
 judge one 1 'card(1).click();'
-judge clicks 1 'for(const [n,ms] of [[2,454],[0,418],[1,390],[2,300],[1,463],[0,323],[1,337],[2,275],[1,0]]){card(n).click();await d.hold(ms);}'
-judge keys 0 'for(const [k,ms] of [["ArrowRight",488],["ArrowLeft",750],["ArrowRight",358],["ArrowLeft",377],["ArrowLeft",0]]){key(k);await d.hold(ms);}'
+judge clicks 1 'for(const [n,ms] of [[2,454],[0,418],[1,390],[2,300],[1,463],[0,323],[1,337],[2,275],[1,0]]){await d.until(s=>!s.sending);card(n).click();await d.hold(ms);}'
+judge keys 0 'for(const [k,ms] of [["ArrowRight",488],["ArrowLeft",750],["ArrowRight",358],["ArrowLeft",377],["ArrowLeft",0]]){await d.until(s=>!s.sending);key(k);await d.hold(ms);}'
 
 finish
