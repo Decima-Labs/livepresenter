@@ -810,7 +810,7 @@ def harness_state_is_private(files: list[pathlib.Path], problems: list[str]) -> 
     """pre-pr's own state lives where only this user can write, never at a fixed path in /tmp."""
     for path in files:
         name = rel(path)
-        if not name.startswith(HARNESS):
+        if not name.startswith(HARNESS) or path.suffix not in {".sh", ".py"}:
             continue
         for number, line in enumerate(read(path).splitlines(), 1):
             if FIXED_TMP.search(line):

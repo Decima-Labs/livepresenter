@@ -480,6 +480,9 @@ plant "hand-rolled stop over two lines" "stop it with \`stop_pid <pid>\`" "scrip
 plant "until with its own deadline" "d.until takes no deadline" "scripts/verify/app-live.sh" "ask planted 'await d.until(s=>s.rows.map(r=>r.t).includes(\"x\"),5000)'"
 plant "timer of a loop's own in the app" "not a timer of its own" "scripts/verify/app-library.sh" "ask planted 'await new Promise(z=>setTimeout(z,300))'"
 plant "pre-pr state at a fixed path in /tmp" "names a fixed path in /tmp" "scripts/check/run_loops.sh" 'times=/tmp/livepresenter-loop-times'
+# A file beside the harness that isn't UTF-8, as Python's cache of an imported module is, isn't a script to read: it is
+# refused for having no loop, not by a rule that can't decode it.
+plant "file beside the harness that isn't text" "no loop's \`# Paths:\` header matches it" "scripts/check/planted.bin" $'\xcb'
 plant "default port opened with no Serial line" "add \`# Serial: port 1026" "scripts/verify/text-slide.sh" '"$cli" network on > /dev/null'
 plant "socket bound to a fixed port with no Serial line" "add \`# Serial: port 4100" "scripts/verify/text-slide.sh" $'python3 -I -c \'import socket; s=socket.socket(); s.bind(("127.0.0.1", 4100)); s.listen()\' &'
 allowed "fixed port its header names" "scripts/verify/app-companion.sh" '"$cli" network on --port 1026 > /dev/null'
