@@ -39,13 +39,15 @@ except OSError:
 }
 # stub <file>: an RTMP server that takes only the key's stream and copies it to <file>; its log holds the key, so it
 # stays in the scratch folder. Under load the previous stub can still hold the port after it exits, so this waits
-# until the port is bindable before listening, and fails at once if ffmpeg dies before it listens.
+# until the port is bindable before listening, and fails at once if ffmpeg dies before it listens. ffmpeg -listen 1 stops
+# listening once it takes a connection, and the app, reconnecting, can connect before the wait looks, so any socket
+# the stub holds on the port means it listened.
 stub() {
   wait_for --within 60 "port $port free for the RTMP stub" 'port_bindable' "lsof -nP -iTCP:$port || true"
   : > "$scratch/stub.log"
   "$ffmpeg" -nostdin -hide_banner -loglevel info -y -listen 1 -i "rtmp://127.0.0.1:$port/live/$key" -c copy -f flv "$1" >> "$scratch/stub.log" 2>&1 &
   stub_pid=$!
-  wait_for --within 60 "the RTMP stub" 'kill -0 "$stub_pid" 2> /dev/null && lsof -nP -a -p "$stub_pid" -iTCP:'"$port"' -sTCP:LISTEN > /dev/null' 'kill -0 "$stub_pid" 2> /dev/null || tail -c 300 "$scratch/stub.log"; lsof -nP -iTCP:'"$port"' || true'
+  wait_for --within 60 "the RTMP stub" 'kill -0 "$stub_pid" 2> /dev/null && lsof -nP -a -p "$stub_pid" -iTCP:'"$port"' > /dev/null' 'kill -0 "$stub_pid" 2> /dev/null || tail -c 300 "$scratch/stub.log"; lsof -nP -iTCP:'"$port"' || true'
 }
 
 scratch_keychain "$keychain"
