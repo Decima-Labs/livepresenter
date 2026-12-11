@@ -15,7 +15,7 @@
 # absolute core.hooksPath (as a worktree rewrite leaves it) is refused in setup.sh by the repo rules, that pre-pr refuses
 # until setup runs, that setup.sh puts the relative .githooks path back, and then the relative value is accepted. Last it starts
 # two `main-run.sh` runs at once and checks each builds into a target folder of its own, and that `merge.sh` refuses
-# an unformatted head, merging nothing, and merges a clean head by its exact commit
+# an unformatted head, merging nothing, and merges a clean head by its exact commit. Each check runs in a worktree of the scratch copy of its own, eight at a time
 # Paths: ^scripts/merge\.sh$
 # Paths: ^scripts/main-run\.sh$
 # Paths: ^scripts/check/repo_rules\.py$
@@ -29,10 +29,13 @@ usage="usage: scripts/verify/repo-rules.sh: copies the repo to a scratch folder,
 root="$(git rev-parse --show-toplevel)" || exit 2
 evidence="$root/evidence/repo-rules/$(date +%Y%m%d-%H%M%S)-$$"
 mkdir -p "$evidence"
-scratch="$(mktemp -d "${TMPDIR:-/tmp}/repo-rules.XXXXXX")"
-trap 'rm -rf "${scratch:?}"' EXIT
+top="$(mktemp -d "${TMPDIR:-/tmp}/repo-rules.XXXXXX")"
+trap 'rm -rf "${top:?}"' EXIT
+scratch="$top/repo"
+trees="$top/trees"
+remote="$top/remote.git"
+mkdir -p "$scratch" "$trees"
 log="$evidence/steps.log"
-failures=0
 note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 
 git -C "$root" ls-files -z --cached --others --exclude-standard | (cd "$root" && xargs -0 tar -cf -) | tar -xf - -C "$scratch"
@@ -41,6 +44,7 @@ git -C "$scratch" config user.name "loop"
 git -C "$scratch" config user.email "loop@example.invalid"
 git -C "$scratch" config commit.gpgsign false
 git -C "$scratch" config core.hooksPath .githooks
+git -C "$scratch" config gc.auto 0
 git -C "$scratch" add -A
 if git -C "$scratch" commit -q -m "Start the scratch copy" > "$evidence/baseline.log" 2>&1; then
   note "ok   the clean repo commits through the hook"
@@ -49,41 +53,344 @@ else
   exit 1
 fi
 
-plant() {
-  local label="$1" expect="$2" file="$3" content="$4"
-  mkdir -p "$(dirname "$scratch/$file")"
-  printf '%s\n' "$content" >> "$scratch/$file"
-  git -C "$scratch" add -A
-  local out="$evidence/${label// /-}.log"
-  if git -C "$scratch" commit -q -m "Plant the $label" > "$out" 2>&1; then
+# An absolute hooksPath (what a worktree rewrite leaves in the shared config) must go back to relative.
+git -C "$scratch" config core.hooksPath "$scratch/.githooks"
+if [ "$(git -C "$scratch" config --get core.hooksPath)" = "$scratch/.githooks" ]; then
+  note "ok   planted an absolute hooksPath (red until setup puts relative back)"
+else
+  note "FAIL could not plant an absolute hooksPath"
+fi
+(cd "$scratch" && scripts/pre-pr.sh) > "$evidence/hooks-abs-pre-pr.log" 2>&1 || true
+if grep -q "run scripts/setup.sh first" "$evidence/hooks-abs-pre-pr.log"; then
+  note "ok   pre-pr refuses an absolute hooksPath and names setup.sh"
+else
+  note "FAIL pre-pr did not name setup for absolute hooksPath: $(tail -5 "$evidence/hooks-abs-pre-pr.log")"
+fi
+(cd "$scratch" && scripts/setup.sh) > "$evidence/hooks-abs-setup.log" 2>&1 || true
+if [ "$(git -C "$scratch" config --get core.hooksPath)" = ".githooks" ] && grep -q "core.hooksPath was" "$evidence/hooks-abs-setup.log"; then
+  note "ok   setup.sh puts relative .githooks back after an absolute rewrite"
+else
+  note "FAIL setup.sh left hooksPath=$(git -C "$scratch" config --get core.hooksPath): $(tail -3 "$evidence/hooks-abs-setup.log")"
+fi
+if [ "$(git -C "$scratch" config --get core.hooksPath)" = ".githooks" ]; then
+  note "ok   relative hooksPath stays after the absolute rewrite was repaired (green)"
+else
+  note "FAIL hooksPath is $(git -C "$scratch" config --get core.hooksPath) after repair"
+fi
+
+# A push of a commit pre-pr never passed is refused, even from a branch other than the one checked out.
+git init -q --bare "$remote"
+git -C "$scratch" remote add origin "$remote"
+git -C "$scratch" rev-parse HEAD > "$(git -C "$scratch" rev-parse --absolute-git-dir)/pre-pr-passed"
+git -C "$scratch" switch -q -c unproven
+git -C "$scratch" commit -q --allow-empty -m unproven --no-verify
+git -C "$scratch" switch -q -
+out="$evidence/push-unproven.log"
+if git -C "$scratch" push -q origin unproven:refs/heads/feature > "$out" 2>&1; then
+  note "FAIL a commit with no pre-pr pass was pushed from another branch"
+elif grep -q "run scripts/pre-pr.sh on" "$out"; then
+  note "ok   pushing an unproven commit from another branch refused: $(grep -m1 "pre-pr" "$out")"
+else
+  note "FAIL the unproven push was refused for the wrong reason: $(tail -1 "$out")"
+fi
+
+# Every check from here runs in a worktree of the scratch repo of its own, so they run side by side, as many at
+# once as there are slots; each check's verdict is its "ok" or "FAIL" line in the log.
+width="${REPO_RULES_JOBS:-8}"
+mkfifo "$top/slots"
+exec 3<> "$top/slots"
+for _ in $(seq 1 "$width"); do printf x >&3; done
+checks=0
+# spawn <function> <args...>: runs one check in the background once a slot is free, and frees the slot after.
+spawn() {
+  local slot
+  read -r -n 1 -u 3 slot
+  checks=$((checks + 1))
+  { ("$@") || note "FAIL $1 $2 stopped before its verdict (exit $?)"; printf x >&3; } &
+}
+# fresh <branch>|-: a new worktree of the scratch repo at main for this check, on a new branch or detached.
+fresh() {
+  local tree="$trees/$checks"
+  if [ "$1" = - ]; then git -C "$scratch" worktree add -q --detach "$tree" main
+  else git -C "$scratch" worktree add -q -b "$1" "$tree" main
+  fi > /dev/null 2>&1 || { note "FAIL couldn't add a worktree at $tree for $1"; return 1; }
+  echo "$tree"
+}
+# stubs <folder>: gh, which logs what it was asked to gh.log there, and gitleaks, which by GUARD_MODE commits or
+# edits a file while pre-pr runs, and is otherwise the real one.
+stubs() {
+  mkdir -p "$1"
+  printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/gh.log"\n' "$1" > "$1/gh"
+  printf '#!/bin/bash\ncase "$GUARD_MODE" in\n  race) echo planted > guard-race.txt && git add guard-race.txt && git commit -q --no-verify -m "Commit while pre-pr runs" ;;\n  dirty) echo planted >> README.md ;;\nesac\nexec %q "$@"\n' "$(command -v gitleaks)" > "$1/gitleaks"
+  chmod +x "$1/gh" "$1/gitleaks"
+}
+
+guard() { spawn guard_in "$@"; }
+guard_in() {
+  local label="$1" mode="$2" expect="$3" tree stub="$top/stubs-$2" out="$evidence/guard-$2.log" status
+  tree="$(fresh "guard-$mode")" || return
+  stubs "$stub"
+  echo "guard $mode" >> "$tree/README.md"
+  git -C "$tree" commit -q --no-verify -am "Change the readme for the $mode guard"
+  (cd "$tree" && GUARD_MODE="$mode" PATH="$stub:$PATH" scripts/pre-pr.sh) > "$out" 2>&1
+  status=$?
+  if git -C "$remote" rev-parse -q --verify "refs/heads/guard-$mode" >/dev/null || [ -s "$stub/gh.log" ] \
+    || [ -e "$(git -C "$tree" rev-parse --absolute-git-dir)/pre-pr-passed" ]; then
+    note "FAIL $label: pre-pr pushed or marked a commit it didn't check (exit $status)"
+  elif [ "$status" -ne 0 ] && grep -q -- "$expect" "$out"; then
+    note "ok   $label refused: $(grep -m1 -- "$expect" "$out")"
+  else
+    note "FAIL $label refused for the wrong reason: $(tail -1 "$out")"
+  fi
+}
+
+# pre-pr must build what the changed loops run into the tree's own target/debug, whatever target dir
+# the shell names, or the loops would prove a binary from before the change.
+guard_build() {
+  local tree stub="$top/stubs-build" built
+  tree="$(fresh guard-build)" || return
+  stubs "$stub"
+  # The stand-in cargo fails the build it logs, so pre-pr stops there rather than run the two loops on no binaries.
+  printf '#!/bin/bash\nprintf "%%s|%%s\\n" "$CARGO_TARGET_DIR" "$*" >> "%s/cargo.log"\n[ "$1" != build ]\n' "$stub" > "$stub/cargo"
+  chmod +x "$stub/cargo"
+  echo "# guard build" >> "$tree/scripts/verify/media-video.sh"
+  echo "# guard build" >> "$tree/scripts/verify/app-library.sh"
+  git -C "$tree" commit -q --no-verify -am "Change two loops for the build guard"
+  (cd "$tree" && CARGO_TARGET_DIR="$tree/elsewhere" PATH="$stub:$PATH" scripts/pre-pr.sh) > "$evidence/guard-build.log" 2>&1
+  built="$(grep '|build ' "$stub/cargo.log" 2>/dev/null)"
+  if [ "$(grep -c . <<< "$built")" = 1 ] && [[ "$built" == "$(git -C "$tree" rev-parse --show-toplevel)/target|build --locked "* && "$built" == *" -p livepresenter-engine"* && "$built" == *" -p livepresenter-cli"* && "$built" == *" -p livepresenter-app"* ]]; then
+    note "ok   pre-pr builds every package the changed loops run, into the tree's own target dir"
+  else
+    note "FAIL pre-pr's build for media-video and app-library: ${built:-none} (want $tree/target, engine, cli and app)"
+  fi
+}
+
+# A branch rebased onto a newer main must still reach GitHub from pre-pr, but never over a push it hasn't seen.
+lease() {
+  local label="$1" tree="$2" stub="$3" out="$evidence/lease-${1// /-}.log"
+  (cd "$tree" && PATH="$stub:$PATH" scripts/pre-pr.sh) > "$out" 2>&1
+  echo "$?|$out"
+}
+leases() {
+  local tree stub="$top/stubs-lease" first rebased other stale
+  tree="$(fresh rebased)" || return
+  stubs "$stub"
+  echo "lease" >> "$tree/README.md"
+  git -C "$tree" commit -q --no-verify -am "Change the readme for the lease check"
+  first="$(lease "first push" "$tree" "$stub")"
+  # A main of its own to move past the branch, as main is where the other checks start from.
+  git -C "$tree" switch -q -c newer-main main
+  echo "newer main" >> "$tree/CONTRIBUTING.md"
+  git -C "$tree" commit -q --no-verify -am "Move main past the branch"
+  git -C "$tree" switch -q rebased
+  git -C "$tree" rebase -q newer-main
+  rebased="$(lease "rebased push" "$tree" "$stub")"
+  if [ "${first%%|*}" = 0 ] && [ "${rebased%%|*}" = 0 ] && [ "$(git -C "$remote" rev-parse refs/heads/rebased)" = "$(git -C "$tree" rev-parse HEAD)" ]; then
+    note "ok   pre-pr pushes a branch rebased onto a newer main over its last push"
+  else
+    note "FAIL pre-pr didn't push the rebased branch: $(tail -1 "${rebased#*|}")"
+  fi
+  other="$(git -C "$tree" commit-tree -p HEAD -m "Pushed from another clone" "HEAD^{tree}")"
+  git -C "$remote" fetch -q "$scratch" "+$other:refs/heads/rebased"
+  git -C "$tree" commit -q --no-verify --amend -m "Change the readme again for the lease check"
+  stale="$(lease "stale push" "$tree" "$stub")"
+  if [ "$(git -C "$remote" rev-parse refs/heads/rebased)" != "$other" ]; then
+    note "FAIL pre-pr pushed over a commit another clone pushed that it never saw"
+  elif [ "${stale%%|*}" != 0 ] && grep -q "as this clone last saw it" "${stale#*|}"; then
+    note "ok   pre-pr refuses to push over a push it never saw: $(grep -m1 "last saw" "${stale#*|}")"
+  else
+    note "FAIL pre-pr's stale push was refused for the wrong reason: $(tail -1 "${stale#*|}")"
+  fi
+}
+
+# Two main-runs at once must each build into a target folder of their own, or one swaps the other's binaries
+# under its loops. A stand-in pre-pr records the target folder each run's worktree sees.
+main_runs() {
+  local tree targets="$evidence/main-run-targets.txt" first_run
+  tree="$(fresh main-runs)" || return
+  printf '#!/bin/bash\n(cd target && pwd -P) >> "$MAIN_RUN_TARGETS"\nsleep 3\n' > "$tree/scripts/pre-pr.sh"
+  git -C "$tree" commit -q --no-verify -am "Stand in for pre-pr to record the target folder"
+  git -C "$remote" fetch -q "$scratch" "+main-runs:refs/heads/main"
+  (cd "$tree" && MAIN_RUN_TARGETS="$targets" scripts/main-run.sh) > "$evidence/main-run-a.log" 2>&1 &
+  first_run=$!
+  (cd "$tree" && MAIN_RUN_TARGETS="$targets" scripts/main-run.sh) > "$evidence/main-run-b.log" 2>&1
+  wait "$first_run"
+  if [ "$(sort -u "$targets" 2>/dev/null | grep -c "^$(cd "$scratch/target/main-run" && pwd -P)/[0-9]$")" = 2 ]; then
+    note "ok   two main-runs at once build into target folders of their own: $(tr '\n' ' ' < "$targets")"
+  else
+    note "FAIL two main-runs at once shared a target folder: $(tr '\n' ' ' < "$targets" 2>/dev/null)"
+  fi
+}
+
+# merge.sh refuses a head rustfmt rejects and merges nothing; a clean head merges by its exact commit.
+merge_try() {
+  local tree="$1" stub="$2" label="$3" change="$4" head
+  git -C "$tree" switch -q -C "merge-$label" main
+  (cd "$tree" && eval "$change")
+  git -C "$tree" commit -q --no-verify -am "Plant a $label head"
+  head="$(git -C "$tree" rev-parse HEAD)"
+  git -C "$remote" fetch -q "$scratch" "+merge-$label:refs/pull/7/head"
+  rm -f "$stub/gh.log"
+  (cd "$tree" && MERGE_HEAD="$head" PATH="$stub:$PATH" scripts/merge.sh 7) > "$evidence/merge-$label.log" 2>&1
+  echo "$?|$head"
+}
+merges() {
+  local tree stub="$top/merge-stubs" unformatted clean
+  tree="$(fresh -)" || return
+  mkdir -p "$stub"
+  printf '#!/bin/bash\nif [ "$1" = api ]; then echo "$MERGE_HEAD"; else printf "%%s\\n" "$*" >> "%s/gh.log"; fi\n' "$stub" > "$stub/gh"
+  printf '#!/bin/bash\n[ "$1" = fmt ] && exec %q "$@"\nexit 0\n' "$(command -v cargo)" > "$stub/cargo"
+  chmod +x "$stub/gh" "$stub/cargo"
+  unformatted="$(merge_try "$tree" "$stub" unformatted 'printf "fn  planted( ){}\n" >> crates/api/src/lib.rs')"
+  if [ "${unformatted%%|*}" != 0 ] && ! grep -q "pr merge" "$stub/gh.log" 2>/dev/null && grep -q "isn't formatted; run cargo fmt --all" "$evidence/merge-unformatted.log"; then
+    note "ok   merge.sh refuses an unformatted head and merges nothing: $(grep -m1 "refused" "$evidence/merge-unformatted.log")"
+  else
+    note "FAIL merge.sh let an unformatted head through (exit ${unformatted%%|*}): $(cat "$stub/gh.log" 2>/dev/null) $(tail -1 "$evidence/merge-unformatted.log")"
+  fi
+  clean="$(merge_try "$tree" "$stub" clean 'echo merge >> README.md')"
+  if [ "${clean%%|*}" = 0 ] && [ "$(cat "$stub/gh.log" 2>/dev/null)" = "pr merge 7 --merge --admin --match-head-commit ${clean#*|}" ]; then
+    note "ok   merge.sh merges a head that passes by its exact commit"
+  else
+    note "FAIL merge.sh didn't merge a clean head by its commit (exit ${clean%%|*}): $(cat "$stub/gh.log" 2>/dev/null) $(tail -1 "$evidence/merge-clean.log")"
+  fi
+}
+
+# A wait outlasts a slow step on a loaded Mac, and one that runs out says what it last saw.
+waits() { spawn waits_in "$@"; }
+waits_in() {
+  local label="$1" expect="$2" status="$3" out="$evidence/waits-${1// /-}.log"
+  shift 3
+  (cd "$evidence" && log="$out.steps" bash -c 'source "$0/scripts/verify/setup_step.sh"; ready=$((SECONDS + 6)); "$@"' "$scratch" "$@") > "$out" 2>&1
+  local got=$?
+  [ "$got" = "$status" ] && grep -q -- "$expect" "$out" && { note "ok   $label: $(grep -m1 -- "$expect" "$out" | cut -c1-200)"; return; }
+  note "FAIL $label: exit $got, $(tail -c 300 "$out")"
+}
+
+# The slowest checks start first, so none is left running alone at the end.
+spawn leases
+guard "a commit while pre-pr runs" race "HEAD moved"
+guard "an edit while pre-pr runs" dirty "the tree changed"
+spawn guard_build
+spawn main_runs
+spawn merges
+waits "a step slower than a fixed 5 s" "ready after" 0 eval 'wait_for "the slow step" "[ \$SECONDS -ge \$ready ]" && echo "ready after $SECONDS s"'
+waits "a step that never comes" "waited 2s for the missing step; last saw: still loading" 1 wait_for --within 2 "the missing step" 'echo still loading; false'
+
+# pre-pr runs only the loops a change touches, and every loop when it can't tell.
+every="$(cd "$scratch" && ls scripts/verify/*.sh | sed 's#^scripts/verify/##' | grep -vxE 'app_drive.sh|setup_step.sh' | LC_ALL=C sort | tr '\n' ' ')"
+picks() { spawn picks_in "$@"; }
+picks_in() {
+  local label="$1" want="$2" change="$3" tree got
+  local out="$evidence/plan-${label// /-}.log"
+  tree="$(fresh -)" || return
+  (cd "$tree" && eval "$change") >> "$out" 2>&1
+  git -C "$tree" add -A
+  git -C "$tree" commit -q --no-verify -m "Plant $label" >> "$out" 2>&1
+  got="$(cd "$tree" && scripts/pre-pr.sh --plan 2>> "$out" | LC_ALL=C sort | tr '\n' ' ')"
+  [ "$want" = every ] && want="$every"
+  # "has: <loop>..." wants those loops among fewer than every loop that opens the app, where the rest is whatever else
+  # reads what the change touches, which grows as loops are added.
+  local has=""
+  if [[ "$want" == has:* ]]; then
+    has=yes
+    for loop in ${want#has:}; do grep -qw -- "$loop" <<<"$got" || has=""; done
+    [ "$(wc -w <<<"$got")" -lt "$(wc -w <<<"$app_loops")" ] || has=""
+  fi
+  if [ "$got" = "$want" ] || [ -n "$has" ]; then
+    note "ok   $label runs: ${got:-no loop}"
+  else
+    note "FAIL $label runs: ${got:-no loop}; want: ${want:-no loop}"
+  fi
+}
+layouts_only="app-controls.sh app-import.sh app-layouts.sh app-library.sh app-live.sh app-looks.sh app-macros.sh app-screens.sh app-setup.sh app-sync.sh app-video.sh app-window.sh bundle.sh layout-draw.sh layouts.sh mcp.sh "
+picks "a layouts-only change" "$layouts_only" 'echo "// planted" >> crates/engine/src/layouts.rs; echo "// planted" >> crates/engine/src/server/layout_routes.rs'
+picks "a change to the CLI's layouts commands" "app-layouts.sh layout-draw.sh layouts.sh " 'echo "// planted" >> crates/cli/src/layouts.rs'
+picks "a docs-only change" "" 'echo planted >> README.md'
+picks "a path nothing names" every 'mkdir -p planted && echo planted > planted/notes.txt'
+picks "a shared crate" every 'echo "// planted" >> crates/api/src/lib.rs'
+# Every loop whose `# Paths:` match a file: the engine-wide ones, and any that names the file itself.
+loops_for() { (cd "$scratch" && awk -v path="$1" 'FNR == 1 { hit = 0 } !hit && /^# Paths: / { n = split(substr($0, 10), p, " "); for (i = 1; i <= n; i++) if (path ~ p[i]) { f = FILENAME; sub(".*/", "", f); print f; hit = 1; break } }' scripts/verify/*.sh); }
+bring_loops="$(loops_for crates/api/src/propresenter/bring.rs | LC_ALL=C sort | tr '\n' ' ')"
+picks "a shared crate's module the engine never compiles" "$bring_loops" 'echo "// planted" >> crates/api/src/propresenter/bring.rs'
+picks "that module once the engine turns its feature on" every 'sed -i "" "s/^livepresenter-api.workspace = true$/livepresenter-api = { workspace = true, features = [\"bring\"] }/" crates/engine/Cargo.toml && echo "// planted" >> crates/api/src/propresenter/bring.rs'
+render_loops="$(loops_for crates/engine/src/render.rs | LC_ALL=C sort | tr '\n' ' ')"
+picks "an engine change" "$render_loops" 'echo "// planted" >> crates/engine/src/render.rs'
+owns() { line="# Owns: $2" awk 'NR == 2 { print; print ENVIRON["line"]; next } 1' "scripts/verify/$1" > owns.new && cat owns.new > "scripts/verify/$1" && rm owns.new; }
+cli_layouts='^crates/cli/src/layouts\.rs$'
+render_rs='^crates/engine/src/render\.rs$'
+picks "a loop owning the CLI's layouts commands beside the others" "app-layouts.sh layout-draw.sh layouts.sh themes.sh " 'owns themes.sh "$cli_layouts" && echo "// planted" >> crates/cli/src/layouts.rs'
+picks "an engine file newly owned by one loop beside its change" "$render_loops" 'owns themes.sh "$render_rs" && echo "// planted" >> crates/engine/src/render.rs'
+picks "a helper the loops that read it" "app-import.sh app-library.sh media-pptx.sh sermon-notes.sh " 'echo "# planted" >> scripts/verify/make_pptx.py'
+picks "an engine file renamed onto the layouts files" "$( { loops_for crates/engine/src/home.rs; tr ' ' '\n' <<<"$layouts_only"; } | grep . | LC_ALL=C sort -u | tr '\n' ' ')" 'git rm -q crates/engine/src/layouts.rs && git mv crates/engine/src/home.rs crates/engine/src/layouts.rs'
+# index.html loads every file in crates/app/ui/ into the page, so each loop that opens the app runs for its markup and styles.
+app_loops="$(cd "$scratch" && grep -lF app_drive.sh scripts/verify/*.sh | sed 's#^scripts/verify/##' | grep -vxE 'app_drive.sh|repo-rules.sh' | tr '\n' ' ')"
+page_loops() { { loops_for "$1"; tr ' ' '\n' <<<"$app_loops"; printf '%s\n' "${@:2}"; } | grep . | LC_ALL=C sort -u | tr '\n' ' '; }
+# A page script runs the loop that opens the app on an empty home, the loops that name it but don't open the app, and
+# the loops that read what it touches.
+script_loops() { { loops_for "$1" | while IFS= read -r loop; do grep -qF app_drive.sh "$scratch/scripts/verify/$loop" || echo "$loop"; done; echo app-first-launch.sh; printf '%s\n' "${@:2}"; } | grep . | LC_ALL=C sort -u | tr '\n' ' '; }
+picks "a page file's styles" "$(page_loops crates/app/ui/app.css)" 'echo "/* planted */" >> crates/app/ui/app.css'
+picks "a comment at the end of a page script" "$(script_loops crates/app/ui/stagelayouts.js)" 'echo "// planted" >> crates/app/ui/stagelayouts.js'
+picks "a message a loop expects word for word" "$(script_loops crates/app/ui/app.js app-import.sh app-library.sh)" 'sed -i.bak "s/goes into Media or Audio; this takes/goes into Media or onto Audio; this takes/" crates/app/ui/app.js && rm -f crates/app/ui/app.js.bak'
+# importNow stops at once, as #685 broke it: only the button wired to it names #pptxImport, in another function.
+broken='import pathlib; p = pathlib.Path("crates/app/ui/app.js"); t = p.read_text(); at = t.index("{", t.index("async function importNow(")) + 1; p.write_text(t[:at] + "\n  return;" + t[at:])'
+picks "a function a loop reaches through the button wired to it" "has: app-audio-import.sh app-first-launch.sh app-import.sh" 'python3 -I -c "$broken"'
+row='import pathlib; p = pathlib.Path("crates/app/ui/index.html"); lines = p.read_text().splitlines(keepends=True); at = next(i for i, l in enumerate(lines) if "<span class=\"k\">Pictures and video</span>" in l); lines.insert(at + 1, "        <div><span class=\"grow\"><span class=\"k\">Planted kind</span></span></div>\n"); p.write_text("".join(lines))'
+picks "a row added to a list a loop reads" "$(page_loops crates/app/ui/index.html)" 'python3 -I -c "$row"'
+key='import pathlib; p = pathlib.Path("crates/app/ui/app.js"); lines = p.read_text().splitlines(keepends=True); at = next(i for i, l in enumerate(lines) if "// presentation clicker sends Page Down" in l); lines.insert(at, "  { group: \"Playlist\", keys: [\"Alt+p\"], label: \"Planted playlist key\", run: () => {} },\n"); p.write_text("".join(lines))'
+picks "a key added between comments" "$(script_loops crates/app/ui/app.js app-keys.sh)" 'python3 -I -c "$key"'
+picks "a value a loop reads by its id swapped for fixed text" "$(script_loops crates/app/ui/app.js app-decklink.sh app-setup.sh decklink.sh ndi.sh phone-stage.sh)" 'sed -i.bak "s/ndi.runtime.version ?? \"Installed\"/\"Installed\"/" crates/app/ui/app.js && rm -f crates/app/ui/app.js.bak'
+picks "a symlink among the layouts files" every 'rm crates/cli/src/layouts.rs && ln -s ../../engine/src/server.rs crates/cli/src/layouts.rs'
+picks "a name ending in a line break" every 'echo planted > "crates/cli/src/layouts.rs"$'"'"'\n'"'"
+
+# The selector reads the tree through one git command, not a `git show` per file: one per file was about 560 commands
+# and 15 s a select under load, which every pre-pr run and each plan step above pays. A stand-in git counts them.
+select_git() {
+  local tree calls stub="$top/count-git"
+  tree="$(fresh select-git)" || return
+  mkdir -p "$stub"
+  printf '#!/bin/bash\necho "$1" >> %q\nexec %q "$@"\n' "$stub/calls" "$(command -v git)" > "$stub/git"
+  chmod +x "$stub/git"
+  echo planted > "$tree/planted-nowhere.txt"
+  git -C "$tree" add -A
+  git -C "$tree" commit -q --no-verify -m "Plant a file nothing names"
+  (cd "$tree" && PATH="$stub:$PATH" python3 -I scripts/check/loops.py select main select-git) > "$evidence/select-git.log" 2>&1
+  calls="$(wc -l < "$stub/calls" | tr -d ' ')"
+  if [ "$calls" -le 50 ]; then
+    note "ok   a select over a one-file change starts $calls git commands, not one per file"
+  else
+    note "FAIL a select over a one-file change starts $calls git commands, more than 50; read the tree through one git cat-file --batch"
+  fi
+}
+spawn select_git
+
+plant() { spawn plant_in "$@"; }
+plant_in() {
+  local label="$1" expect="$2" file="$3" content="$4" tree out="$evidence/${1// /-}.log"
+  tree="$(fresh -)" || return
+  mkdir -p "$(dirname "$tree/$file")"
+  printf '%s\n' "$content" >> "$tree/$file"
+  git -C "$tree" add -A
+  if git -C "$tree" commit -q -m "Plant the $label" > "$out" 2>&1; then
     note "FAIL $label was committed"
-    failures=$((failures + 1))
-    git -C "$scratch" reset -q --hard HEAD~1
   elif grep -q -- "$expect" "$out"; then
     note "ok   $label refused: $(grep -m1 -- "$expect" "$out")"
   else
     note "FAIL $label refused for the wrong reason: $(tail -1 "$out")"
-    failures=$((failures + 1))
   fi
-  git -C "$scratch" reset -q --hard HEAD
-  git -C "$scratch" clean -qfd
 }
 
 # allowed <label> <file> <content>: appends the content, and fails unless the commit goes through.
-allowed() {
-  local label="$1" file="$2" content="$3"
-  printf '%s\n' "$content" >> "$scratch/$file"
-  git -C "$scratch" add -A
-  local out="$evidence/${label// /-}.log"
-  if git -C "$scratch" commit -q -m "Plant the $label" > "$out" 2>&1; then
+allowed() { spawn allowed_in "$@"; }
+allowed_in() {
+  local label="$1" file="$2" content="$3" tree out="$evidence/${1// /-}.log"
+  tree="$(fresh -)" || return
+  printf '%s\n' "$content" >> "$tree/$file"
+  git -C "$tree" add -A
+  if git -C "$tree" commit -q -m "Plant the $label" > "$out" 2>&1; then
     note "ok   $label is allowed"
-    git -C "$scratch" reset -q --hard HEAD~1
   else
     note "FAIL $label was refused: $(tail -1 "$out")"
-    failures=$((failures + 1))
   fi
-  git -C "$scratch" reset -q --hard HEAD
-  git -C "$scratch" clean -qfd
 }
 
 token="ghp_$(head -c 4096 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' | head -c 36)"
@@ -153,8 +460,27 @@ plant "default port opened with no Serial line" "add \`# Serial: port 1026" "scr
 plant "socket bound to a fixed port with no Serial line" "add \`# Serial: port 4100" "scripts/verify/text-slide.sh" $'python3 -I -c \'import socket; s=socket.socket(); s.bind(("127.0.0.1", 4100)); s.listen()\' &'
 allowed "fixed port its header names" "scripts/verify/app-companion.sh" '"$cli" network on --port 1026 > /dev/null'
 
+subject() { spawn subject_in "$@"; }
+subject_in() {
+  local label="$1" message="$2" tree
+  local out="$evidence/subject-${label// /-}.log"
+  tree="$(fresh -)" || return
+  if git -C "$tree" commit -q --allow-empty -m "$message" > "$out" 2>&1; then
+    note "FAIL commit subject \"$message\" was accepted"
+  elif grep -q "commit-msg:" "$out"; then
+    note "ok   $label refused: $(grep -m1 "commit-msg:" "$out")"
+  else
+    note "FAIL $label refused for the wrong reason: $(tail -1 "$out")"
+  fi
+}
+subject "vague subject" "wip"
+subject "lower-case subject" "fix the thing in the engine"
+subject "fixup commit" "fixup! Show a text slide"
+subject "long subject" "Make the engine render the audience frame with a lot more words than anyone needs to read"
+
 # A loop whose setup write fails stops there, naming the error, rather than checking what isn't there.
-stops() {
+stops() { spawn stops_in "$@"; }
+stops_in() {
   local label="$1" expect="$2"
   shift 2
   local out="$evidence/stops-${label// /-}.log" folder="$evidence/stops-${label// /-}"
@@ -165,7 +491,6 @@ stops() {
     note "ok   $label stops the loop: $(grep -m1 "setup failed" "$out" | cut -c1-200)"
   else
     note "FAIL $label: exit $status, $(tail -c 300 "$out")"
-    failures=$((failures + 1))
   fi
 }
 stops "a write into a missing folder" "No such file or directory" setup_to missing/song.json printf x
@@ -174,320 +499,10 @@ stops "a helper's write past what the disk holds" "File too large" eval 'as() { 
 stops "an append past what the disk holds" "killed by SIGXFSZ" setup_append big.json head -c 100000 /dev/zero
 stops "a mktemp in a missing folder" "No such file or directory" setup_into made mktemp -d missing/home.XXXXXX
 
-# A wait outlasts a slow step on a loaded Mac, and one that runs out says what it last saw.
-waits() {
-  local label="$1" expect="$2" status="$3" out="$evidence/waits-${1// /-}.log"
-  shift 3
-  (cd "$evidence" && log="$out.steps" bash -c 'source "$0/scripts/verify/setup_step.sh"; ready=$((SECONDS + 6)); "$@"' "$scratch" "$@") > "$out" 2>&1
-  local got=$?
-  [ "$got" = "$status" ] && grep -q -- "$expect" "$out" && { note "ok   $label: $(grep -m1 -- "$expect" "$out" | cut -c1-200)"; return; }
-  note "FAIL $label: exit $got, $(tail -c 300 "$out")"
-  failures=$((failures + 1))
-}
-waits "a step slower than a fixed 5 s" "ready after" 0 eval 'wait_for "the slow step" "[ \$SECONDS -ge \$ready ]" && echo "ready after $SECONDS s"'
-waits "a step that never comes" "waited 2s for the missing step; last saw: still loading" 1 wait_for --within 2 "the missing step" 'echo still loading; false'
-
-subject() {
-  local label="$1" message="$2"
-  local out="$evidence/subject-${label// /-}.log"
-  if git -C "$scratch" commit -q --allow-empty -m "$message" > "$out" 2>&1; then
-    note "FAIL commit subject \"$message\" was accepted"
-    failures=$((failures + 1))
-    git -C "$scratch" reset -q --hard HEAD~1
-  elif grep -q "commit-msg:" "$out"; then
-    note "ok   $label refused: $(grep -m1 "commit-msg:" "$out")"
-  else
-    note "FAIL $label refused for the wrong reason: $(tail -1 "$out")"
-    failures=$((failures + 1))
-  fi
-}
-subject "vague subject" "wip"
-subject "lower-case subject" "fix the thing in the engine"
-subject "fixup commit" "fixup! Show a text slide"
-subject "long subject" "Make the engine render the audience frame with a lot more words than anyone needs to read"
-
-# An absolute hooksPath (what a worktree rewrite leaves in the shared config) must go back to relative.
-git -C "$scratch" config core.hooksPath "$scratch/.githooks"
-if [ "$(git -C "$scratch" config --get core.hooksPath)" = "$scratch/.githooks" ]; then
-  note "ok   planted an absolute hooksPath (red until setup puts relative back)"
-else
-  note "FAIL could not plant an absolute hooksPath"
-  failures=$((failures + 1))
-fi
-(cd "$scratch" && scripts/pre-pr.sh) > "$evidence/hooks-abs-pre-pr.log" 2>&1 || true
-if grep -q "run scripts/setup.sh first" "$evidence/hooks-abs-pre-pr.log"; then
-  note "ok   pre-pr refuses an absolute hooksPath and names setup.sh"
-else
-  note "FAIL pre-pr did not name setup for absolute hooksPath: $(tail -5 "$evidence/hooks-abs-pre-pr.log")"
-  failures=$((failures + 1))
-fi
-(cd "$scratch" && scripts/setup.sh) > "$evidence/hooks-abs-setup.log" 2>&1 || true
-if [ "$(git -C "$scratch" config --get core.hooksPath)" = ".githooks" ] && grep -q "core.hooksPath was" "$evidence/hooks-abs-setup.log"; then
-  note "ok   setup.sh puts relative .githooks back after an absolute rewrite"
-else
-  note "FAIL setup.sh left hooksPath=$(git -C "$scratch" config --get core.hooksPath): $(tail -3 "$evidence/hooks-abs-setup.log")"
-  failures=$((failures + 1))
-fi
-if [ "$(git -C "$scratch" config --get core.hooksPath)" = ".githooks" ]; then
-  note "ok   relative hooksPath stays after the absolute rewrite was repaired (green)"
-else
-  note "FAIL hooksPath is $(git -C "$scratch" config --get core.hooksPath) after repair"
-  failures=$((failures + 1))
-fi
-
-remote="$scratch/.remote.git"
-git init -q --bare "$remote"
-git -C "$scratch" remote add origin "$remote"
-git -C "$scratch" rev-parse HEAD > "$(git -C "$scratch" rev-parse --absolute-git-dir)/pre-pr-passed"
-git -C "$scratch" switch -q -c unproven
-git -C "$scratch" commit -q --allow-empty -m unproven --no-verify
-git -C "$scratch" switch -q -
-out="$evidence/push-unproven.log"
-if git -C "$scratch" push -q origin unproven:refs/heads/feature > "$out" 2>&1; then
-  note "FAIL a commit with no pre-pr pass was pushed from another branch"
-  failures=$((failures + 1))
-elif grep -q "run scripts/pre-pr.sh on" "$out"; then
-  note "ok   pushing an unproven commit from another branch refused: $(grep -m1 "pre-pr" "$out")"
-else
-  note "FAIL the unproven push was refused for the wrong reason: $(tail -1 "$out")"
-  failures=$((failures + 1))
-fi
-
-git_dir="$(git -C "$scratch" rev-parse --absolute-git-dir)"
-guards="$git_dir/guards"
-mkdir -p "$guards"
-echo /.remote.git >> "$git_dir/info/exclude"
-printf '#!/bin/bash\nprintf "%%s\\n" "$*" >> "%s/gh.log"\n' "$guards" > "$guards/gh"
-printf '#!/bin/bash\ncase "$GUARD_MODE" in\n  race) echo planted > guard-race.txt && git add guard-race.txt && git commit -q --no-verify -m "Commit while pre-pr runs" ;;\n  dirty) echo planted >> README.md ;;\nesac\nexec %q "$@"\n' "$(command -v gitleaks)" > "$guards/gitleaks"
-chmod +x "$guards/gh" "$guards/gitleaks"
-guard() {
-  local label="$1" mode="$2" expect="$3"
-  local out="$evidence/guard-$mode.log"
-  git -C "$scratch" switch -q -C "guard-$mode" main
-  echo "guard $mode" >> "$scratch/README.md"
-  git -C "$scratch" commit -q --no-verify -am "Change the readme for the $mode guard"
-  rm -f "${guards:?}/gh.log" "${git_dir:?}/pre-pr-passed"
-  (cd "$scratch" && GUARD_MODE="$mode" PATH="$guards:$PATH" scripts/pre-pr.sh) > "$out" 2>&1
-  local status=$?
-  if git -C "$remote" rev-parse -q --verify "refs/heads/guard-$mode" >/dev/null || [ -s "$guards/gh.log" ] || [ -e "$git_dir/pre-pr-passed" ]; then
-    note "FAIL $label: pre-pr pushed or marked a commit it didn't check (exit $status)"
-    failures=$((failures + 1))
-  elif [ "$status" -ne 0 ] && grep -q -- "$expect" "$out"; then
-    note "ok   $label refused: $(grep -m1 -- "$expect" "$out")"
-  else
-    note "FAIL $label refused for the wrong reason: $(tail -1 "$out")"
-    failures=$((failures + 1))
-  fi
-  git -C "$scratch" reset -q --hard HEAD
-  git -C "$scratch" clean -qfd
-  git -C "$scratch" switch -q main
-}
-# pre-pr must build what the changed loops run into the tree's own target/debug, whatever target dir
-# the shell names, or the loops would prove a binary from before the change.
-printf '#!/bin/bash\nprintf "%%s|%%s\\n" "$CARGO_TARGET_DIR" "$*" >> "%s/cargo.log"\n' "$guards" > "$guards/cargo"
-chmod +x "$guards/cargo"
-git -C "$scratch" switch -q -C guard-build main
-echo "# guard build" >> "$scratch/scripts/verify/media-video.sh"
-echo "# guard build" >> "$scratch/scripts/verify/app-library.sh"
-git -C "$scratch" commit -q --no-verify -am "Change two loops for the build guard"
-rm -f "${guards:?}/cargo.log"
-(cd "$scratch" && CARGO_TARGET_DIR="$scratch/elsewhere" PATH="$guards:$PATH" scripts/pre-pr.sh) > "$evidence/guard-build.log" 2>&1
-built="$(grep '|build ' "$guards/cargo.log" 2>/dev/null)"
-if [ "$(grep -c . <<< "$built")" = 1 ] && [[ "$built" == "$(git -C "$scratch" rev-parse --show-toplevel)/target|build --locked "* && "$built" == *" -p livepresenter-engine"* && "$built" == *" -p livepresenter-cli"* && "$built" == *" -p livepresenter-app"* ]]; then
-  note "ok   pre-pr builds every package the changed loops run, into the tree's own target dir"
-else
-  note "FAIL pre-pr's build for media-video and app-library: ${built:-none} (want $scratch/target, engine, cli and app)"
-  failures=$((failures + 1))
-fi
-git -C "$scratch" reset -q --hard HEAD
-git -C "$scratch" clean -qfd
-git -C "$scratch" switch -q main
-guard "a commit while pre-pr runs" race "HEAD moved"
-guard "an edit while pre-pr runs" dirty "the tree changed"
-
-# A branch rebased onto a newer main must still reach GitHub from pre-pr, but never over a push it hasn't seen.
-lease() {
-  local label="$1" out="$evidence/lease-${1// /-}.log"
-  (cd "$scratch" && PATH="$guards:$PATH" scripts/pre-pr.sh) > "$out" 2>&1
-  echo "$?|$out"
-}
-git -C "$scratch" switch -q -C rebased main
-echo "lease" >> "$scratch/README.md"
-git -C "$scratch" commit -q --no-verify -am "Change the readme for the lease check"
-first="$(lease "first push")"
-git -C "$scratch" switch -q main
-echo "newer main" >> "$scratch/CONTRIBUTING.md"
-git -C "$scratch" commit -q --no-verify -am "Move main past the branch"
-git -C "$scratch" switch -q rebased
-git -C "$scratch" rebase -q main
-rebased="$(lease "rebased push")"
-if [ "${first%%|*}" = 0 ] && [ "${rebased%%|*}" = 0 ] && [ "$(git -C "$remote" rev-parse refs/heads/rebased)" = "$(git -C "$scratch" rev-parse HEAD)" ]; then
-  note "ok   pre-pr pushes a branch rebased onto a newer main over its last push"
-else
-  note "FAIL pre-pr didn't push the rebased branch: $(tail -1 "${rebased#*|}")"
-  failures=$((failures + 1))
-fi
-other="$(git -C "$scratch" commit-tree -p HEAD -m "Pushed from another clone" "HEAD^{tree}")"
-git -C "$remote" fetch -q "$scratch" "+$other:refs/heads/rebased"
-git -C "$scratch" commit -q --no-verify --amend -m "Change the readme again for the lease check"
-stale="$(lease "stale push")"
-if [ "$(git -C "$remote" rev-parse refs/heads/rebased)" != "$other" ]; then
-  note "FAIL pre-pr pushed over a commit another clone pushed that it never saw"
-  failures=$((failures + 1))
-elif [ "${stale%%|*}" != 0 ] && grep -q "as this clone last saw it" "${stale#*|}"; then
-  note "ok   pre-pr refuses to push over a push it never saw: $(grep -m1 "last saw" "${stale#*|}")"
-else
-  note "FAIL pre-pr's stale push was refused for the wrong reason: $(tail -1 "${stale#*|}")"
-  failures=$((failures + 1))
-fi
-git -C "$scratch" switch -q main
-
-# pre-pr runs only the loops a change touches, and every loop when it can't tell.
-every="$(cd "$scratch" && ls scripts/verify/*.sh | sed 's#^scripts/verify/##' | grep -vxE 'app_drive.sh|setup_step.sh' | LC_ALL=C sort | tr '\n' ' ')"
-picks() {
-  local label="$1" want="$2" change="$3"
-  local out="$evidence/plan-${label// /-}.log"
-  git -C "$scratch" switch -q -C plan main
-  (cd "$scratch" && eval "$change") >> "$out" 2>&1
-  git -C "$scratch" add -A
-  git -C "$scratch" commit -q --no-verify -m "Plant $label" >> "$out" 2>&1
-  local got
-  got="$(cd "$scratch" && scripts/pre-pr.sh --plan 2>> "$out" | LC_ALL=C sort | tr '\n' ' ')"
-  [ "$want" = every ] && want="$every"
-  # "has: <loop>..." wants those loops among fewer than every loop that opens the app, where the rest is whatever else
-  # reads what the change touches, which grows as loops are added.
-  local has=""
-  if [[ "$want" == has:* ]]; then
-    has=yes
-    for loop in ${want#has:}; do grep -qw -- "$loop" <<<"$got" || has=""; done
-    [ "$(wc -w <<<"$got")" -lt "$(wc -w <<<"$app_loops")" ] || has=""
-  fi
-  if [ "$got" = "$want" ] || [ -n "$has" ]; then
-    note "ok   $label runs: ${got:-no loop}"
-  else
-    note "FAIL $label runs: ${got:-no loop}; want: ${want:-no loop}"
-    failures=$((failures + 1))
-  fi
-  git -C "$scratch" reset -q --hard HEAD
-  git -C "$scratch" clean -qfd
-  git -C "$scratch" switch -q main
-}
-layouts_only="app-controls.sh app-import.sh app-layouts.sh app-library.sh app-live.sh app-looks.sh app-macros.sh app-screens.sh app-setup.sh app-sync.sh app-video.sh app-window.sh bundle.sh layout-draw.sh layouts.sh mcp.sh "
-picks "a layouts-only change" "$layouts_only" 'echo "// planted" >> crates/engine/src/layouts.rs; echo "// planted" >> crates/engine/src/server/layout_routes.rs'
-picks "a change to the CLI's layouts commands" "app-layouts.sh layout-draw.sh layouts.sh " 'echo "// planted" >> crates/cli/src/layouts.rs'
-picks "a docs-only change" "" 'echo planted >> README.md'
-picks "a path nothing names" every 'mkdir -p planted && echo planted > planted/notes.txt'
-picks "a shared crate" every 'echo "// planted" >> crates/api/src/lib.rs'
-# Every loop whose `# Paths:` match a file: the engine-wide ones, and any that names the file itself.
-loops_for() { (cd "$scratch" && for loop in scripts/verify/*.sh; do
-  while IFS= read -r pattern; do
-    if grep -qE -- "$pattern" <<<"$1"; then printf '%s\n' "${loop##*/}"; break; fi
-  done < <(sed -n 's/^# Paths: //p' "$loop" | tr ' ' '\n' | grep .)
-done); }
-bring_loops="$(loops_for crates/api/src/propresenter/bring.rs | LC_ALL=C sort | tr '\n' ' ')"
-picks "a shared crate's module the engine never compiles" "$bring_loops" 'echo "// planted" >> crates/api/src/propresenter/bring.rs'
-picks "that module once the engine turns its feature on" every 'sed -i "" "s/^livepresenter-api.workspace = true$/livepresenter-api = { workspace = true, features = [\"bring\"] }/" crates/engine/Cargo.toml && echo "// planted" >> crates/api/src/propresenter/bring.rs'
-render_loops="$(loops_for crates/engine/src/render.rs | LC_ALL=C sort | tr '\n' ' ')"
-picks "an engine change" "$render_loops" 'echo "// planted" >> crates/engine/src/render.rs'
-owns() { line="# Owns: $2" awk 'NR == 2 { print; print ENVIRON["line"]; next } 1' "scripts/verify/$1" > owns.new && cat owns.new > "scripts/verify/$1" && rm owns.new; }
-cli_layouts='^crates/cli/src/layouts\.rs$'
-render_rs='^crates/engine/src/render\.rs$'
-picks "a loop owning the CLI's layouts commands beside the others" "app-layouts.sh layout-draw.sh layouts.sh themes.sh " 'owns themes.sh "$cli_layouts" && echo "// planted" >> crates/cli/src/layouts.rs'
-picks "an engine file newly owned by one loop beside its change" "$render_loops" 'owns themes.sh "$render_rs" && echo "// planted" >> crates/engine/src/render.rs'
-picks "a helper the loops that read it" "app-import.sh app-library.sh media-pptx.sh sermon-notes.sh " 'echo "# planted" >> scripts/verify/make_pptx.py'
-picks "an engine file renamed onto the layouts files" "$( { loops_for crates/engine/src/home.rs; tr ' ' '\n' <<<"$layouts_only"; } | grep . | LC_ALL=C sort -u | tr '\n' ' ')" 'git rm -q crates/engine/src/layouts.rs && git mv crates/engine/src/home.rs crates/engine/src/layouts.rs'
-# index.html loads every file in crates/app/ui/ into the page, so each loop that opens the app runs for its markup and styles.
-app_loops="$(cd "$scratch" && grep -lF app_drive.sh scripts/verify/*.sh | sed 's#^scripts/verify/##' | grep -vxE 'app_drive.sh|repo-rules.sh' | tr '\n' ' ')"
-page_loops() { { loops_for "$1"; tr ' ' '\n' <<<"$app_loops"; printf '%s\n' "${@:2}"; } | grep . | LC_ALL=C sort -u | tr '\n' ' '; }
-# A page script runs the loop that opens the app on an empty home, the loops that name it but don't open the app, and
-# the loops that read what it touches.
-script_loops() { { loops_for "$1" | while IFS= read -r loop; do grep -qF app_drive.sh "$scratch/scripts/verify/$loop" || echo "$loop"; done; echo app-first-launch.sh; printf '%s\n' "${@:2}"; } | grep . | LC_ALL=C sort -u | tr '\n' ' '; }
-picks "a page file's styles" "$(page_loops crates/app/ui/app.css)" 'echo "/* planted */" >> crates/app/ui/app.css'
-picks "a comment at the end of a page script" "$(script_loops crates/app/ui/stagelayouts.js)" 'echo "// planted" >> crates/app/ui/stagelayouts.js'
-picks "a message a loop expects word for word" "$(script_loops crates/app/ui/app.js app-import.sh app-library.sh)" 'sed -i.bak "s/goes into Media or Audio; this takes/goes into Media or onto Audio; this takes/" crates/app/ui/app.js && rm -f crates/app/ui/app.js.bak'
-# importNow stops at once, as #685 broke it: only the button wired to it names #pptxImport, in another function.
-broken='import pathlib; p = pathlib.Path("crates/app/ui/app.js"); t = p.read_text(); at = t.index("{", t.index("async function importNow(")) + 1; p.write_text(t[:at] + "\n  return;" + t[at:])'
-picks "a function a loop reaches through the button wired to it" "has: app-audio-import.sh app-first-launch.sh app-import.sh" 'python3 -I -c "$broken"'
-row='import pathlib; p = pathlib.Path("crates/app/ui/index.html"); lines = p.read_text().splitlines(keepends=True); at = next(i for i, l in enumerate(lines) if "<span class=\"k\">Pictures and video</span>" in l); lines.insert(at + 1, "        <div><span class=\"grow\"><span class=\"k\">Planted kind</span></span></div>\n"); p.write_text("".join(lines))'
-picks "a row added to a list a loop reads" "$(page_loops crates/app/ui/index.html)" 'python3 -I -c "$row"'
-key='import pathlib; p = pathlib.Path("crates/app/ui/app.js"); lines = p.read_text().splitlines(keepends=True); at = next(i for i, l in enumerate(lines) if "// presentation clicker sends Page Down" in l); lines.insert(at, "  { group: \"Playlist\", keys: [\"Alt+p\"], label: \"Planted playlist key\", run: () => {} },\n"); p.write_text("".join(lines))'
-picks "a key added between comments" "$(script_loops crates/app/ui/app.js app-keys.sh)" 'python3 -I -c "$key"'
-picks "a value a loop reads by its id swapped for fixed text" "$(script_loops crates/app/ui/app.js app-decklink.sh app-setup.sh decklink.sh ndi.sh phone-stage.sh)" 'sed -i.bak "s/ndi.runtime.version ?? \"Installed\"/\"Installed\"/" crates/app/ui/app.js && rm -f crates/app/ui/app.js.bak'
-picks "a symlink among the layouts files" every 'rm crates/cli/src/layouts.rs && ln -s ../../engine/src/server.rs crates/cli/src/layouts.rs'
-picks "a name ending in a line break" every 'echo planted > "crates/cli/src/layouts.rs"$'"'"'\n'"'"
-
-# The selector reads the tree through one git command, not a `git show` per file: one per file was about 560 commands
-# and 15 s a select under load, which every pre-pr run and each plan step above pays. A stand-in git counts them.
-mkdir -p "$scratch/.git/count-git"
-printf '#!/bin/bash\necho "$1" >> %q\nexec %q "$@"\n' "$scratch/.git/count-git/calls" "$(command -v git)" > "$scratch/.git/count-git/git"
-chmod +x "$scratch/.git/count-git/git"
-git -C "$scratch" switch -q -C plan main
-echo planted > "$scratch/planted-nowhere.txt"
-git -C "$scratch" add -A
-git -C "$scratch" commit -q --no-verify -m "Plant a file nothing names"
-(cd "$scratch" && PATH="$scratch/.git/count-git:$PATH" python3 -I scripts/check/loops.py select main plan) > "$evidence/select-git.log" 2>&1
-calls="$(wc -l < "$scratch/.git/count-git/calls" | tr -d ' ')"
-if [ "$calls" -le 50 ]; then
-  note "ok   a select over a one-file change starts $calls git commands, not one per file"
-else
-  note "FAIL a select over a one-file change starts $calls git commands, more than 50; read the tree through one git cat-file --batch"
-  failures=$((failures + 1))
-fi
-git -C "$scratch" switch -q main
-
-# Two main-runs at once must each build into a target folder of their own, or one swaps the other's binaries
-# under its loops. A stand-in pre-pr records the target folder each run's worktree sees.
-git -C "$scratch" switch -q -C main-runs main
-printf '#!/bin/bash\n(cd target && pwd -P) >> "$MAIN_RUN_TARGETS"\nsleep 3\n' > "$scratch/scripts/pre-pr.sh"
-git -C "$scratch" commit -q --no-verify -am "Stand in for pre-pr to record the target folder"
-git -C "$remote" fetch -q "$scratch" "+main-runs:refs/heads/main"
-git -C "$scratch" switch -q main
-targets="$evidence/main-run-targets.txt"
-(cd "$scratch" && MAIN_RUN_TARGETS="$targets" scripts/main-run.sh) > "$evidence/main-run-a.log" 2>&1 &
-first_run=$!
-(cd "$scratch" && MAIN_RUN_TARGETS="$targets" scripts/main-run.sh) > "$evidence/main-run-b.log" 2>&1
-wait "$first_run"
-if [ "$(sort -u "$targets" 2>/dev/null | grep -c "^$(cd "$scratch/target/main-run" && pwd -P)/[0-9]$")" = 2 ]; then
-  note "ok   two main-runs at once build into target folders of their own: $(tr '\n' ' ' < "$targets")"
-else
-  note "FAIL two main-runs at once shared a target folder: $(tr '\n' ' ' < "$targets" 2>/dev/null)"
-  failures=$((failures + 1))
-fi
-
-# merge.sh refuses a head rustfmt rejects and merges nothing; a clean head merges by its exact commit.
-merges="$git_dir/merge-guards"
-mkdir -p "$merges"
-printf '#!/bin/bash\nif [ "$1" = api ]; then echo "$MERGE_HEAD"; else printf "%%s\\n" "$*" >> "%s/gh.log"; fi\n' "$merges" > "$merges/gh"
-printf '#!/bin/bash\n[ "$1" = fmt ] && exec %q "$@"\nexit 0\n' "$(command -v cargo)" > "$merges/cargo"
-chmod +x "$merges/gh" "$merges/cargo"
-merge_try() {
-  local label="$1" change="$2" head
-  git -C "$scratch" switch -q -C "merge-$label" main
-  (cd "$scratch" && eval "$change")
-  git -C "$scratch" commit -q --no-verify -am "Plant a $label head"
-  head="$(git -C "$scratch" rev-parse HEAD)"
-  git -C "$remote" fetch -q "$scratch" "+merge-$label:refs/pull/7/head"
-  rm -f "$merges/gh.log"
-  (cd "$scratch" && MERGE_HEAD="$head" PATH="$merges:$PATH" scripts/merge.sh 7) > "$evidence/merge-$label.log" 2>&1
-  echo "$?|$head"
-  git -C "$scratch" switch -q main
-}
-unformatted="$(merge_try unformatted 'printf "fn  planted( ){}\n" >> crates/api/src/lib.rs')"
-if [ "${unformatted%%|*}" != 0 ] && ! grep -q "pr merge" "$merges/gh.log" 2>/dev/null && grep -q "isn't formatted; run cargo fmt --all" "$evidence/merge-unformatted.log"; then
-  note "ok   merge.sh refuses an unformatted head and merges nothing: $(grep -m1 "refused" "$evidence/merge-unformatted.log")"
-else
-  note "FAIL merge.sh let an unformatted head through (exit ${unformatted%%|*}): $(cat "$merges/gh.log" 2>/dev/null) $(tail -1 "$evidence/merge-unformatted.log")"
-  failures=$((failures + 1))
-fi
-clean="$(merge_try clean 'echo merge >> README.md')"
-if [ "${clean%%|*}" = 0 ] && [ "$(cat "$merges/gh.log" 2>/dev/null)" = "pr merge 7 --merge --admin --match-head-commit ${clean#*|}" ]; then
-  note "ok   merge.sh merges a head that passes by its exact commit"
-else
-  note "FAIL merge.sh didn't merge a clean head by its commit (exit ${clean%%|*}): $(cat "$merges/gh.log" 2>/dev/null) $(tail -1 "$evidence/merge-clean.log")"
-  failures=$((failures + 1))
-fi
-
-if grep -rqF "$token" "$evidence"; then note "FAIL the planted secret appears in the evidence"; failures=$((failures + 1)); fi
-if [ "$failures" -eq 0 ]; then note "repo-rules: passed; evidence in ${evidence#"$root"/}"; exit 0; fi
+wait
+exec 3>&-
+if grep -rqF "$token" "$evidence"; then note "FAIL the planted secret appears in the evidence"; fi
+failures="$(grep -c '^[0-9:]* FAIL' "$log")"
+if [ "$failures" -eq 0 ]; then note "repo-rules: passed, $checks checks side by side, $width at a time; evidence in ${evidence#"$root"/}"; exit 0; fi
 note "repo-rules: $failures step(s) failed; evidence in ${evidence#"$root"/}"
 exit 1
