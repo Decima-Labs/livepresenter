@@ -71,7 +71,7 @@ It needs a clean tree and checks exactly what you committed. It runs:
 - when the API or CLI changes, the schema drift check and a check that every operation in `schema/openapi.json` has its `livepresenter` command;
 - the loops whose headers name the paths you changed.
 
-The loops of every `pre-pr.sh` on the Mac share one pool, `scripts/check/loop_pool.py`. Two of its slots are always open; the rest open while `ps` shows cores free beyond a reserve for the Mac's own builds. Several hooks at once then take turns instead of overloading the Mac, and a hook on an idle Mac runs many loops at once.
+The loops of every `pre-pr.sh` on the Mac share one pool, `scripts/check/loop_pool.py`. Two of its slots are always open; the rest open while `ps` shows cores free beyond a reserve for the Mac's own builds. Several hooks at once then take turns instead of overloading the Mac, and a hook on an idle Mac runs many loops at once. Each hook starts its slowest loops first, by the time each last took to pass, kept in `/tmp/livepresenter-loop-times`, so it doesn't end waiting on a slow loop that started last.
 
 Each step is timed. The push hook refuses a push until `pre-pr.sh` has passed on that exact commit. Once it passes, `pre-pr.sh` pushes your branch and posts a `pre-pr` success status on that commit.
 
