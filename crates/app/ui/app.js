@@ -1572,7 +1572,7 @@ function binHelpText() {
   const item = cue?.kind === "media" ? named("media", cue.media) : null;
   if (bin.tab === "props" || bin.tab === "timers") return "";
   if (item && (item.kind === "audio") === (bin.tab === "audio") && item.kind !== "audio" && cueKey(liveCue()?.cue) !== cueKey(cue)) return `Click again to show ${item.name} on every screen.`;
-  return bin.chosen.size > 1 ? `${bin.chosen.size} chosen. Drag one to bring them all.` : "Drag onto the playlist or a slide. Command-click chooses several.";
+  return bin.chosen.size > 1 ? `${bin.chosen.size} chosen. Drag one to bring them all.` : "Drag onto the playlist or a slide.";
 }
 
 // The media bin: a tile per picture, video and live input, or per sound, each dragged onto the playlist or a
