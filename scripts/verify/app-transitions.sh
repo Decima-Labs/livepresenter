@@ -37,13 +37,15 @@ start_app main && ok "the app loaded its UI and runs the loop's script" || { fai
 
 # edges <name>: the colour near the top of the audience frame at its left and right, clear of the words.
 edges() {
-  local out="$evidence/frame-$1.png"
-  "$cli" frame --screen audience --out "$out" > /dev/null 2>> "$log"
+  "$cli" frame --screen audience --out "$evidence/frame-$1.png" > /dev/null 2>> "$log"
+  edges_of "$evidence/frame-$1.png"
+}
+# edges_of <png>...: the same for each saved frame, a line each, or none for a frame that was never saved.
+edges_of() {
   python3 -I -B -c '
 import sys
 sys.path.insert(0, sys.argv[1])
 from png_stats import decode
-width, height, rows = decode(open(sys.argv[2], "rb").read())
 def colour(x):
     r, g, b = rows[height // 8][x * 4:x * 4 + 3]
     if max(r, g, b) < 60:
@@ -57,18 +59,31 @@ def colour(x):
     if 40 < b < 215 and r < 40 and g < 40:
         return "dim-blue"
     return f"other({r},{g},{b})"
-print(colour(width // 20), colour(width * 19 // 20))
-' "$root/scripts/verify" "$out" 2>> "$log" || echo none
+for path in sys.argv[2:]:
+    try:
+        width, height, rows = decode(open(path, "rb").read())
+    except (OSError, ValueError):
+        print("none")
+        continue
+    print(colour(width // 20), colour(width * 19 // 20))
+' "$root/scripts/verify" "$@" 2>> "$log"
 }
-# watch <name> <pattern>: reads the frame up to 16 times as it moves, and says whether one read had both edges match
-# the pattern, such as "dark|dim-red", and no read mixed two colours.
+# watch <name> <pattern>: saves the frame 24 times as it moves, a capture starting every 0.1 s and running beside the
+# rest, so one a busy Mac slows doesn't push the others past the part of the move looked for; and says whether one read
+# had both edges match the pattern, such as "dark|dim-red", and no read mixed two colours.
 watch() {
-  local seen="" read matched=1
-  for i in $(seq 1 16); do
-    read="$(edges "$1-$i")"
+  local seen="" read matched=1 captures=() frames=()
+  for i in $(seq 1 24); do
+    frames+=("$evidence/frame-$1-$i.png")
+    "$cli" frame --screen audience --out "$evidence/frame-$1-$i.png" > /dev/null 2>> "$log" &
+    captures+=("$!")
+    hold 0.1
+  done
+  wait "${captures[@]}"
+  while read -r read; do
     seen+="$read|"
     [[ "$read" =~ ^($2)\ ($2)$ ]] && matched=0
-  done
+  done < <(edges_of "${frames[@]}")
   echo "$seen"
   [ "$matched" = 0 ] && [[ "$seen" != *other* ]]
 }
