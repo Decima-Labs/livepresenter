@@ -76,7 +76,7 @@ function renderLookRow(ready) {
   }
   const name = looks.find((look) => look.id === showing)?.name ?? "Mixed";
   $("#lookChip").hidden = showing === "everything";
-  $("#lookChipText").textContent = `Look: ${name}`;
+  put($("#lookChipText"), `Look: ${name}`);
   $("#lookChip").title = `The screens show the ${name} look, not Everything`;
   $("#lookChipX").disabled = !ready;
 }
