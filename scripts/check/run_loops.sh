@@ -47,8 +47,10 @@ one() {
   locks=()
   for port in $(sed -nE 's/^# Serial: port ([0-9]+).*/\1/p' "$dir/$loop" | sort -nu); do locks+=(lockf -k "/tmp/livepresenter-port-$port.lock"); done
   echo "$$" > "$logs/$loop.one"
-  # The group's leader becomes the port locks, which run the loop, so they and all the loop starts end with the group
-  python3 -I -c 'import os, sys; os.setpgid(0, 0); os.execvp(sys.argv[1], sys.argv[1:])' ${locks[@]+"${locks[@]}"} "$dir/$loop" > "$logs/$loop.log" 2>&1 < /dev/null &
+  # The group's leader becomes the port locks, which run the loop, so they and all the loop starts end with the group.
+  # Python ignores SIGPIPE and SIGXFSZ, and an exec keeps that, so it puts them back as its subprocess does: a loop's
+  # writer into a pipe whose reader has gone ends, and a write past the file size limit kills the writer.
+  python3 -I -c 'import os, signal, sys; signal.signal(signal.SIGPIPE, signal.SIG_DFL); signal.signal(signal.SIGXFSZ, signal.SIG_DFL); os.setpgid(0, 0); os.execvp(sys.argv[1], sys.argv[1:])' ${locks[@]+"${locks[@]}"} "$dir/$loop" > "$logs/$loop.log" 2>&1 < /dev/null &
   group=$!
   echo "$group" > "$logs/$loop.group"
   if wait "$group"; then status=passed; else status=failed; touch "$logs/failed" "$logs/$loop.failed"; fi

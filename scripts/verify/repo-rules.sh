@@ -363,12 +363,22 @@ select_git() {
 }
 spawn select_git
 
-plant() { spawn plant_in "$@"; }
+# plant <label> <expect> <file> <content>: appends the content, and fails unless the commit is refused naming <expect>.
+# dropped <label> <expect> <file> <line>: the same for taking every copy of the whole line <line> out of the file.
+plant() { spawn plant_in "$1" "$2" "$3" "$4" add; }
+dropped() { spawn plant_in "$1" "$2" "$3" "$4" drop; }
 plant_in() {
-  local label="$1" expect="$2" file="$3" content="$4" tree out="$evidence/${1// /-}.log"
+  local label="$1" expect="$2" file="$3" content="$4" how="$5" tree out="$evidence/${1// /-}.log"
   tree="$(fresh -)" || return
   mkdir -p "$(dirname "$tree/$file")"
-  printf '%s\n' "$content" >> "$tree/$file"
+  if [ "$how" = add ]; then
+    printf '%s\n' "$content" >> "$tree/$file"
+  else
+    grep -qxF -- "$content" "$tree/$file" || { note "FAIL $label: $file has no line $content to take out"; return; }
+    grep -vxF -- "$content" "$tree/$file" > "$tree/dropped.new"
+    cat "$tree/dropped.new" > "$tree/$file"
+    rm "$tree/dropped.new"
+  fi
   git -C "$tree" add -A
   if git -C "$tree" commit -q -m "Plant the $label" > "$out" 2>&1; then
     note "FAIL $label was committed"
@@ -414,11 +424,8 @@ plant "loop that starts the engine before setup_step.sh" "so source scripts/veri
 plant "loop that takes the sound sink away" "never takes LIVEPRESENTER_AUDIO_SINK away" "scripts/verify/bundle.sh" 'env -u LIVEPRESENTER_AUDIO_SINK "$engine" --home "$home" &'
 plant "loop that unsets the sound sink" "never takes LIVEPRESENTER_AUDIO_SINK away" "scripts/verify/bundle.sh" 'unset LIVEPRESENTER_HOME LIVEPRESENTER_AUDIO_SINK'
 plant "loop that clears the environment" "never takes LIVEPRESENTER_AUDIO_SINK away" "scripts/verify/bundle.sh" 'env -i PATH="$PATH" "$engine" --home "$home" &'
-# Deletes a line, then plants a blank one, so the commit refuses only what the line's loss breaks.
-for file in scripts/verify/setup_step.sh scripts/check/run_loops.sh; do
-  grep -v '^export LIVEPRESENTER_AUDIO_SINK=' "$scratch/$file" > "$scratch/dropped.new" && cat "$scratch/dropped.new" > "$scratch/$file" && rm "$scratch/dropped.new"
-  plant "${file##*/} that sends loops' sound to the speakers" "keep \`export LIVEPRESENTER_AUDIO_SINK=" "$file" ""
-done
+dropped "setup_step.sh that sends loops' sound to the speakers" "keep \`export LIVEPRESENTER_AUDIO_SINK=" scripts/verify/setup_step.sh 'export LIVEPRESENTER_AUDIO_SINK="${LIVEPRESENTER_AUDIO_SINK:-/dev/null}"'
+dropped "run_loops.sh that sends loops' sound to the speakers" "keep \`export LIVEPRESENTER_AUDIO_SINK=" scripts/check/run_loops.sh 'export LIVEPRESENTER_AUDIO_SINK=/dev/null'
 plant "quarantined launch" "anything on this Mac's desktop" "scripts/verify/bundle.sh" '  setup xattr -r -w com.apple.quarantine "0083;$(printf %x "$(date +%s)");Safari;" "$apps/LivePresenter.app"'
 plant "app opened on the desktop" "anything on this Mac's desktop" "scripts/verify/bundle.sh" 'open -a "$apps/LivePresenter.app"'
 plant "app opened in a command substitution" "anything on this Mac's desktop" "scripts/verify/bundle.sh" 'shown="$(open -a "$apps/LivePresenter.app")"'
