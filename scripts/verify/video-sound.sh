@@ -1,7 +1,7 @@
 #!/bin/bash
 # Proves: A live video with an AAC soundtrack plays its sound with its picture, into a file in place of the speakers:
-# cueing it makes no sound, play sends its 440 Hz first half through the chosen output by its place in FFmpeg's list,
-# pause silences it and ends its decoder, play carries the sound on, a seek to 4 s plays its 1000 Hz second half, the
+# cueing it makes no sound, play sends its 440 Hz first 3 s through the chosen output by its place in FFmpeg's list,
+# pause silences it and ends its decoder, play carries the sound on, a seek to 4 s plays its 1000 Hz rest, the
 # meter in `live status` reads it, `media volume 50` turns it to a quarter at once, and stop ends it with the picture; set
 # to loop it keeps its soundtrack through the loop point with no silent hole while the picture's decoder starts again,
 # then falls silent under walk-in music and comes back when the music stops, while a video that doesn't loop still
@@ -101,7 +101,9 @@ devices() {
   printf '%s\n' '{ "SPAudioDataType": [ { "_items": [ { "_name": "Studio Display Speakers", "coreaudio_default_audio_output_device": "spaudio_yes", "coreaudio_device_output": 8 }'"$desk"' ] } ] }' > "$devices/profiler.json"
 }
 
-make -f lavfi -i "testsrc2=s=320x180:r=30:d=6" -f lavfi -i "aevalsrc=0.5*sin(2*PI*if(lt(t\,3)\,440\,1000)*t):s=48000:d=6" -c:v mpeg4 -c:a aac -ac 2 -shortest "$files/talk.mp4"
+# 8 s long, so from the seek to 4 s the volume step still has 4 s of sound to hear after the meter and CLI calls, which
+# took 1.5 s on a Mac at load 46 and outran a 6 s clip.
+make -f lavfi -i "testsrc2=s=320x180:r=30:d=8" -f lavfi -i "aevalsrc=0.5*sin(2*PI*if(lt(t\,3)\,440\,1000)*t):s=48000:d=8" -c:v mpeg4 -c:a aac -ac 2 -shortest "$files/talk.mp4"
 make -f lavfi -i "testsrc2=s=320x180:r=30:d=2" -c:v mpeg4 "$files/quiet.mp4"
 make -f lavfi -i "sine=frequency=660:sample_rate=48000:duration=30,volume=2.5" -ac 2 -c:a flac "$files/walk.flac"
 devices yes
@@ -150,7 +152,7 @@ wait_for "the soundtrack to start again" '[ -n "$(soundtracks)" ]' 'soundtracks'
 sought="$(size)"
 wait_for "half a second from 4 s" '[ "$(size)" -ge $((sought + 192000)) ]' 'size' \
   && tones sought "$sought" && holds "$evidence/tones-sought.json" "sum(w['1000'] > 0.3 and w['440'] < 0.05 for w in r['windows']) >= 6" \
-  && ok "seek moves the sound with the picture: from 4 s it is the 1000 Hz half" || fail "sought: $(head -c 400 "$evidence/tones-sought.json")"
+  && ok "seek moves the sound with the picture: from 4 s it is the 1000 Hz rest" || fail "sought: $(head -c 400 "$evidence/tones-sought.json")"
 "$cli" live status > "$evidence/meter.json" 2>> "$log"
 holds "$evidence/meter.json" "r['sound']['peak_db'] > -20" && ok "the meter in live status reads the video's sound ($(cat "$evidence/meter.json"))" \
   || fail "the meter while a video plays: $(head -c 300 "$evidence/meter.json")"
@@ -171,10 +173,10 @@ cue talk
 "$cli" live loop on > /dev/null 2>> "$log" || fail "live loop on: $(tail -n 2 "$log")"
 "$cli" live play > /dev/null 2>> "$log" || fail "playing the loop: $(tail -n 2 "$log")"
 wait_for "the loop's sound" '[ "$(size)" -ge $((stopped + 192000)) ]' 'size'
-# Past one 6 s loop: the soundtrack must come round with no silent hole while the picture restarts.
+# Past one 8 s loop: the soundtrack must come round with no silent hole while the picture restarts.
 looped_from="$(size)"
-wait_for --within 20 "the soundtrack to pass one loop" '[ "$(size)" -ge $((looped_from + 384000 * 7)) ]' 'size' \
-  || fail "the looping soundtrack never reached past 6 s"
+wait_for --within 20 "the soundtrack to pass one loop" '[ "$(size)" -ge $((looped_from + 384000 * 9)) ]' 'size' \
+  || fail "the looping soundtrack never reached past 8 s"
 tones looped "$looped_from"
 python3 -I - "$evidence/tones-looped.json" > "$evidence/looped.txt" 2>> "$log" <<'EOF'
 import json, sys
@@ -187,7 +189,7 @@ solo = sorted(x["peak"] for x in heard)[len(heard) // 2]
 inner = [x for x in w if heard[0]["ms"] + 100 <= x["ms"] <= heard[-1]["ms"] - 100]
 dips = [(x["ms"], round(x["peak"] / solo, 2)) for x in inner if x["peak"] < solo * 0.4]
 print(f"{(heard[-1]['ms'] - heard[0]['ms']) / 1000:.1f} s heard, dips {dips[:5]}")
-sys.exit(0 if heard[-1]["ms"] - heard[0]["ms"] > 6500 and not dips else 1)
+sys.exit(0 if heard[-1]["ms"] - heard[0]["ms"] > 8500 and not dips else 1)
 EOF
 [ $? = 0 ] && ok "a looping video's soundtrack comes round with no silent hole ($(cat "$evidence/looped.txt"))" \
   || fail "the loop's soundtrack: $(cat "$evidence/looped.txt")"
