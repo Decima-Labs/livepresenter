@@ -8951,7 +8951,8 @@ function screenOutputs(screen) {
 
 function outputsText(list) {
   if (list === null) return "unknown";
-  return list.map((o) => o.text).join(", ") || "no DeckLink or NDI";
+  // The audience window on this Mac is the usual output when nothing is sent to a card or NDI.
+  return list.map((o) => o.text).join(", ") || "this Mac's window";
 }
 
 function renderOutputs() {
