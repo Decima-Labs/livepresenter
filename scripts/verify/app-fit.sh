@@ -30,6 +30,46 @@ snap='return {tag,link:$("#link").dataset.state||"",width:innerWidth,height:inne
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 known="$root/scripts/verify/app-fit.known"
 
+# The four sizes run side by side, each in a copy of this loop that APP_FIT_SIZE sends to one size with its own
+# engine, made-up library and app; this one waits for them and checks what they found against app-fit.known.
+if [ -z "${APP_FIT_SIZE:-}" ]; then
+  copies=()
+  trap 'stop_pid ${copies[@]+"${copies[@]}"}; cleanup' EXIT
+  sizes=(1024x600 1280x800 1440x900 1920x1080)
+  for size in "${sizes[@]}"; do
+    APP_FIT_SIZE="$size" APP_FIT_FOUND="$evidence/found-${size%x*}.txt" \
+      bash "$root/scripts/verify/app-fit.sh" --bin "$bin" > "$evidence/at-${size%x*}.log" 2>&1 &
+    copies+=("$!")
+  done
+  broken=0
+  for n in "${!sizes[@]}"; do
+    wait "${copies[$n]}"
+    code=$?
+    at="$evidence/at-${sizes[$n]%x*}.log"
+    case "$code" in
+      0) ok "every step at ${sizes[$n]} passed; $(grep -o 'evidence in .*' "$at" | tail -1)" ;;
+      2) note "the copy at ${sizes[$n]} couldn't run: $(tail -1 "$at")"; broken=1 ;;
+      *) fail "at ${sizes[$n]}: $(grep -E 'FAIL|waited' "$at" | head -3 | tr '\n' ' ')see ${at#"$root"/}" ;;
+    esac
+  done
+  copies=()
+  [ "$broken" = 0 ] || exit 2
+  cat "$evidence"/found-*.txt > "$evidence/found.txt"
+  python3 -I - "$evidence/found.txt" "$known" <<'PY' >> "$log" 2>&1 && ok "every page fits as well as app-fit.known says, and no better" || fail "pages fit differently from app-fit.known; see steps.log"
+import sys
+found = set(open(sys.argv[1]).read().splitlines())
+known = {line for line in open(sys.argv[2]).read().splitlines() if line and not line.startswith("#")}
+for line in sorted(found - known):
+    print(f"FIT new, fix it: {line}")
+for line in sorted(known - found):
+    print(f"FIT gone, remove it from scripts/verify/app-fit.known: {line}")
+sys.exit(1 if found ^ known else 0)
+PY
+  if [ "$failures" -eq 0 ]; then note "$loop: passed; evidence in ${evidence#"$root"/}"; exit 0; fi
+  note "$loop: $failures step(s) failed; evidence in ${evidence#"$root"/}"
+  exit 1
+fi
+
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
 setup mkdir -p "$home/bibles"
 setup python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
@@ -71,24 +111,19 @@ setup_to /dev/null "$cli" playlist add list-0 '{"kind":"header","title":"Message
 setup_to /dev/null "$cli" playlist add list-0 '{"kind":"placeholder","title":"Sermon"}'
 
 fit="$(tr '\n' ' ' < "$root/scripts/verify/fit.js")"
-found="$evidence/found.txt"
+size="$APP_FIT_SIZE" found="${APP_FIT_FOUND:?the copy at one size writes what it finds to APP_FIT_FOUND}"
 : > "$found"
-first=1
-for size in 1024x600 1280x800 1440x900 1920x1080; do
-  width="${size%x*}"
-  look=dark
-  [ "$width" = 1280 ] && look=light
-  start_app "$width" "LIVEPRESENTER_APP_SIZE=$size" && ok "the app runs the loop's script at $size" || { fail "the app never ran the loop's script at $size: $(tail -3 "$evidence/app.log")"; exit 1; }
-  ask "link-$width" "$fit;app.props=[\"prop-0\",\"prop-1\",\"prop-2\"];setAppearance(\"$look\");await d.until(s=>s.link===\"up\")"
-  [ "$(ui "link-$width" width)" = "$width" ] && [ "$(ui "link-$width" height)" = "$((${size#*x} - 32))" ] || { fail "the window is $(ui "link-$width" width)x$(ui "link-$width" height) inside, not $size less its 32-point title bar"; continue; }
-  if [ "$first" = 1 ]; then
-    ask sample 'buildSample();await d.until(s=>s.groups.includes("Sample service"))'
-    [ "$(ui sample error)" = "" ] && ok "made the sample service beside the six long-named playlists" || fail "the sample service: $(cat "$evidence/sample.json")"
-    first=0
-  fi
-  ask "tour-$width" 'const t=await window.__tour(d,true);for(const [page,markup] of Object.entries(t.html))await d.report({tag:"page",width:innerWidth,page,markup});window.__fitOut={pages:t.pages}'
-  [ "$(ui "tour-$width" error)" = "" ] || { fail "the tour at $size: $(ui "tour-$width" error)"; continue; }
-  python3 -I - "$evidence/tour-$width.json" "$width" "$report" "$evidence/pages/$width" "$root/crates/app/ui" >> "$found" <<'PY'
+width="${size%x*}"
+look=dark
+[ "$width" = 1280 ] && look=light
+start_app "$width" "LIVEPRESENTER_APP_SIZE=$size" && ok "the app runs the loop's script at $size" || { fail "the app never ran the loop's script at $size: $(tail -3 "$evidence/app.log")"; exit 1; }
+ask "link-$width" "$fit;app.props=[\"prop-0\",\"prop-1\",\"prop-2\"];setAppearance(\"$look\");await d.until(s=>s.link===\"up\")"
+[ "$(ui "link-$width" width)" = "$width" ] && [ "$(ui "link-$width" height)" = "$((${size#*x} - 32))" ] || { fail "the window is $(ui "link-$width" width)x$(ui "link-$width" height) inside, not $size less its 32-point title bar"; finish; }
+ask sample 'buildSample();await d.until(s=>s.groups.includes("Sample service"))'
+[ "$(ui sample error)" = "" ] && ok "made the sample service beside the six long-named playlists" || fail "the sample service: $(cat "$evidence/sample.json")"
+ask "tour-$width" 'const t=await window.__tour(d,true);for(const [page,markup] of Object.entries(t.html))await d.report({tag:"page",width:innerWidth,page,markup});window.__fitOut={pages:t.pages}'
+[ "$(ui "tour-$width" error)" = "" ] || { fail "the tour at $size: $(ui "tour-$width" error)"; finish; }
+python3 -I - "$evidence/tour-$width.json" "$width" "$report" "$evidence/pages/$width" "$root/crates/app/ui" >> "$found" <<'PY' || fail "couldn't read the tour at $size or keep its pages"
 import json, os, re, sys
 tour, width, report, out, ui = sys.argv[1:]
 for page, problems in sorted(json.load(open(tour))["pages"].items()):
@@ -102,18 +137,5 @@ for line in open(report):
         markup = markup.replace("<head>", f'<head><base href="file://{ui}/">', 1)
         open(os.path.join(out, seen["page"].replace(" ", "-") + ".html"), "w").write(markup)
 PY
-  ok "checked $(ls "$evidence/pages/$width" | wc -l | tr -d ' ') pages at $size"
-done
-
-python3 -I - "$found" "$known" <<'PY' >> "$log" 2>&1 && ok "every page fits as well as app-fit.known says, and no better" || fail "pages fit differently from app-fit.known; see steps.log"
-import sys
-found = set(open(sys.argv[1]).read().splitlines())
-known = {line for line in open(sys.argv[2]).read().splitlines() if line and not line.startswith("#")}
-for line in sorted(found - known):
-    print(f"FIT new, fix it: {line}")
-for line in sorted(known - found):
-    print(f"FIT gone, remove it from scripts/verify/app-fit.known: {line}")
-sys.exit(1 if found ^ known else 0)
-PY
-
+ok "checked $(ls "$evidence/pages/$width" | wc -l | tr -d ' ') pages at $size"
 finish
