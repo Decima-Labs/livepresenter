@@ -208,12 +208,12 @@
       <div class="heard" id="heard" role="status" aria-label="What the lead vocal is singing" hidden><span class="k">Heard</span><span class="n" id="heardWords"></span><span class="sure" id="heardSure" title="How sure the speech model is of these words"></span><button class="check" type="button" id="singerSwitch" aria-pressed="false" title="When on, a clearer match in this playlist's songs goes live from the words heard, or another group of the live song when the singer skips" hidden>Switch</button></div>
       <div class="onairstrip" id="onAirStrip" role="status" aria-label="On air besides the slide"></div>
       <section class="clears" id="clears" aria-label="Clear" data-whole>
-        <button class="clearall" type="button" id="clearAll" disabled title="Every screen to its blank look (F1, or Esc twice); Z puts it back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m9.5 9.5 5 5M14.5 9.5l-5 5"/></svg><span>Clear all</span><kbd>F1</kbd></button>
-        <button class="layer" type="button" id="clearWords" aria-pressed="false" disabled title="Take the slide's words off, keep the background"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h10M7 14h7"/></svg><span id="clearWordsText">Slide</span><kbd>F2</kbd></button>
-        <button class="layer" type="button" id="clearMediaBtn" disabled title="Take the picture or video off; words stay up"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/><circle cx="16" cy="9.5" r="1.3"/></svg><span>Media</span><kbd>F3</kbd></button>
-        <button class="layer" type="button" id="clearPropBtn" disabled title="Take the props off"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.5 5.2 5.7.7-4.2 3.9 1.1 5.6L12 16.1l-5.1 2.8 1.1-5.6-4.2-3.9 5.7-.7z"/></svg><span>Props</span><kbd>F4</kbd></button>
-        <button class="layer" type="button" id="clearMsgBtn" disabled title="Take the message off"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v10H8l-4 4z"/></svg><span>Messages</span><kbd>F6</kbd></button>
-        <button class="layer" type="button" id="clearAudioBtn" disabled title="Fade the music out over two seconds"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg><span>Audio</span><kbd>F5</kbd></button>
+        <button class="clearall" type="button" id="clearAll" disabled title="Every screen to its blank look (F1, or Esc twice); Z puts it back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m9.5 9.5 5 5M14.5 9.5l-5 5"/></svg><span class="two"><span>Clear all</span><small id="clearAllMusic" hidden>and fades music</small></span><kbd>F1</kbd></button>
+        <button class="layer" type="button" id="clearWords" disabled title="Take the words off and keep the background (F2); Z brings them back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h10M7 14h7"/></svg><span>Clear words</span><kbd>F2</kbd></button>
+        <button class="layer" type="button" id="clearMediaBtn" disabled title="Take the picture or video off and keep the words (F3)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/><circle cx="16" cy="9.5" r="1.3"/></svg><span>Clear media</span><kbd>F3</kbd></button>
+        <button class="layer" type="button" id="clearPropBtn" disabled title="Take the props off (F4)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.5 5.2 5.7.7-4.2 3.9 1.1 5.6L12 16.1l-5.1 2.8 1.1-5.6-4.2-3.9 5.7-.7z"/></svg><span>Clear props</span><kbd>F4</kbd></button>
+        <button class="layer" type="button" id="clearAudioBtn" disabled title="Fade the music out over two seconds (F5)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg><span>Fade audio</span><kbd>F5</kbd></button>
+        <button class="layer" type="button" id="clearMsgBtn" disabled title="Take the message off (F6)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v10H8l-4 4z"/></svg><span>Clear message</span><kbd>F6</kbd></button>
       </section>
       <details class="screensdrawer" id="screensDrawer">
         <summary class="lab">Screens</summary>
@@ -317,6 +317,7 @@
       <button type="button" data-pane="ndi" aria-current="false">NDI</button>
       <button type="button" data-pane="record" aria-current="false">Record &amp; stream</button>
       <button type="button" data-pane="sound" aria-current="false">Sound</button>
+      <button type="button" data-pane="clears" aria-current="false">Clears</button>
       <div class="sep"></div>
       <button type="button" data-pane="themes" aria-current="false">Themes</button>
       <button type="button" data-pane="bibles" aria-current="false">Bibles</button>
@@ -592,6 +593,13 @@
         <div class="kvlist boxed">
           <div><span class="k grow">Operator screen</span><span class="v"><span class="seg-ctl" role="group" aria-label="Appearance" id="lookSeg"><button type="button" data-appearance="">Match the Mac</button><button type="button" data-appearance="dark">Dark</button><button type="button" data-appearance="light">Light</button></span></span></div>
           <div><span class="k grow">Slide thumbnails</span><span class="v"><span class="seg-ctl" role="group" aria-label="Slide thumbnails" id="thumbSeg"><button type="button" data-thumbs="small">Small</button><button type="button" data-thumbs="">Medium</button><button type="button" data-thumbs="large">Large</button></span></span></div>
+        </div>
+      </section>
+      <section class="spane" id="pane-clears" hidden>
+        <h1>Clears</h1>
+        <p class="lead">Choose what the clear buttons in the live column do.</p>
+        <div class="kvlist boxed">
+          <div><span class="grow"><label class="k" for="clearFadesMusic">Clear all also fades the music</label><br><span class="v">Clear all (F1) fades the walk-in music out over two seconds as it clears the screens. Off, the music plays on until Fade audio (F5).</span></span><input type="checkbox" role="switch" class="switch" id="clearFadesMusic"></div>
         </div>
       </section>
       <section class="spane" id="pane-lock" hidden>

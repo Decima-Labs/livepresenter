@@ -194,7 +194,7 @@ swap="$("$cli" media swap board clip 2>&1)"
   || fail "Replace… with another kind: engine $(media board kind), swap said $swap, app $(cat "$evidence/kind.json") $(grep -m1 '"tag":"kind-accept"' "$report")"
 
 "$cli" media settings board --rotation half --flip > /dev/null 2>> "$log" || fail "turning the picture before replacing it"
-ask replaced 'await d.until(()=>named("media","board")?.flip===true);'"$(replace "$sky")"'await d.until(s=>s.toast!=="")'
+ask replaced 'await d.until(()=>named("media","board")?.flip===true);'"$(replace "$sky")"'await d.until(s=>s.toast.startsWith("Replaced"))'
 "$cli" live cue '{"kind":"media","media":"board"}' > /dev/null 2>> "$log"
 items="$("$cli" playlist show sunday 2>> "$log" | python3 -I -c 'import json,sys; print(" ".join(i.get("media","") for i in json.load(sys.stdin)["items"]))')"
 wait_for "the new file live" 'shot sky && near "$(at sky 960 540)" 0000ff' 'at sky 960 540' \

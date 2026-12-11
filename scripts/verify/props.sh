@@ -16,7 +16,7 @@
 # Paths: ^crates/app/ui/
 loop=props
 usage="usage: scripts/verify/props.sh [--bin <dir>]: imports a made-up logo picture with clear parts, puts it up as a prop over live words with the CLI and from the app's props shelf, headless, and proves from the audience and stream frames that it sits above the words on the screens whose look shows props, stays up through live clear and comes down with prop clear, and that a video or an unknown item is refused"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const t=(s)=>($(s)||{}).textContent||"";return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),propSet:v("#propSet")?t("#propSet"):"",tiles:$$("#propShelf .prop").map(b=>b.dataset.prop).join(","),pressed:$$("#propShelf .prop[aria-pressed=true]").map(b=>b.dataset.prop).join(","),tilesOff:$$("#propShelf .prop:disabled").length,key:$("#clearPropBtn").title,keyOff:$("#clearPropBtn").disabled,what:t("#propWhat")}'
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const t=(s)=>($(s)||{}).textContent||"";return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),propSet:v("#propSet")?t("#propSet"):"",tiles:$$("#propShelf .prop").map(b=>b.dataset.prop).join(","),pressed:$$("#propShelf .prop[aria-pressed=true]").map(b=>b.dataset.prop).join(","),tilesOff:$$("#propShelf .prop:disabled").length,key:$("#clearPropBtn").title,keyOff:($("#clearPropBtn").dataset.up!=="true"),what:t("#propWhat")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
 ffmpeg="$ffmpeg_cache/bin/ffmpeg"

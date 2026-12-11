@@ -2,7 +2,7 @@
 # Proves: Launches the engine on a scratch home and the operator app headless against it, through `app_drive.sh`. It
 # checks that the live column has Clear words, Freeze and All screens; that the Words overlay picture is the engine's
 # stream screen with the live words on it; that Clear words takes the words off the audience and stream screens while
-# what is live stays, and Words back returns them; that Freeze holds the screens, says FROZEN and says in full how to turn it off; that All screens
+# what is live stays, F2 again leaves them off, and Z returns them; that Freeze holds the screens, says FROZEN and says in full how to turn it off; that All screens
 # puts the audience picture on the stage, and off gives it its slides view again; that the Looks row shows Everything
 # in use, Room only takes every layer off the stream, Words only leaves the slides, messages and lower thirds on both
 # screens, a look no preset matches presses none, and Everything puts every layer back; and that clicking a screen's picture
@@ -17,8 +17,8 @@
 # Paths: ^crates/cli/
 # Paths: ^crates/app/
 loop=app-screens
-usage="usage: scripts/verify/app-screens.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives the live column's screen controls: the Words overlay picture is the engine's stream screen, Clear slide (F2) takes the words off the audience and stream screens and Slide back (F2 again) returns them, Freeze holds the screens, All screens puts the audience picture on the stage, and clicking a screen's picture opens Setup › Screens"
-snap='const text=(s)=>($(s)||{textContent:""}).textContent;const pressed=(s)=>($(s)||{getAttribute:()=>""}).getAttribute("aria-pressed");return {tag,cardFit:[...document.querySelectorAll(".scard")].filter(a=>a.querySelector(".slide > .frame")).map(a=>{const f=a.querySelector(".slide > .frame").getBoundingClientRect(),b=a.querySelector(".slide").getBoundingClientRect();return a.dataset.screen+(f.width<=b.width+1&&f.height<=b.height+1?" fits":" spills "+Math.round(f.width)+"x"+Math.round(f.height))}).join(", "),link:$("#link").dataset.state||"",onair:text("#onair"),whatson:text("#whatson"),words:($("#miniWords")||{dataset:{}}).dataset.state||"",stage:($("#miniStage")||{dataset:{}}).dataset.state||"",wordsSrc:(($("#miniWords canvas")||{dataset:{}}).dataset.frame??"").slice(-48),clearWords:text("#clearWordsText"),clearWordsDisabled:($("#clearWords")||{}).disabled,freeze:pressed("#freezeTog"),freezeDisabled:($("#freezeTog")||{}).disabled,all:pressed("#allTog"),looks:$$("#lookRow [aria-pressed=true]").map(b=>b.dataset.look).join(","),setup:!$("#setup").hidden,pane:($(".snav [aria-current=true]")||{dataset:{}}).dataset.pane||"",whatsonFits:$("#whatson").scrollWidth<=$("#whatson").clientWidth}'
+usage="usage: scripts/verify/app-screens.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives the live column's screen controls: the Words overlay picture is the engine's stream screen, Clear words (F2) takes the words off the audience and stream screens, F2 again leaves them off and Z returns them, Freeze holds the screens, All screens puts the audience picture on the stage, and clicking a screen's picture opens Setup › Screens"
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;const pressed=(s)=>($(s)||{getAttribute:()=>""}).getAttribute("aria-pressed");return {tag,cardFit:[...document.querySelectorAll(".scard")].filter(a=>a.querySelector(".slide > .frame")).map(a=>{const f=a.querySelector(".slide > .frame").getBoundingClientRect(),b=a.querySelector(".slide").getBoundingClientRect();return a.dataset.screen+(f.width<=b.width+1&&f.height<=b.height+1?" fits":" spills "+Math.round(f.width)+"x"+Math.round(f.height))}).join(", "),link:$("#link").dataset.state||"",onair:text("#onair"),whatson:text("#whatson"),words:($("#miniWords")||{dataset:{}}).dataset.state||"",stage:($("#miniStage")||{dataset:{}}).dataset.state||"",wordsSrc:(($("#miniWords canvas")||{dataset:{}}).dataset.frame??"").slice(-48),clearWords:($("#clearWords")||{dataset:{}}).dataset.up==="true"?"up":"off",clearWordsLabel:text("#clearWords span"),clearWordsDisabled:($("#clearWords")||{}).disabled,freeze:pressed("#freezeTog"),freezeDisabled:($("#freezeTog")||{}).disabled,all:pressed("#allTog"),looks:$$("#lookRow [aria-pressed=true]").map(b=>b.dataset.look).join(","),setup:!$("#setup").hidden,pane:($(".snav [aria-current=true]")||{dataset:{}}).dataset.pane||"",whatsonFits:$("#whatson").scrollWidth<=$("#whatson").clientWidth}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 mac='{"id":"1","name":"Built-in Retina Display","width":3024,"height":1964,"x":0,"y":0,"main":true}'
@@ -38,8 +38,8 @@ stage_drawn() { printf 'await d.until(s=>s.stage==="shown");const count=()=>{con
 px() { grep -m1 "\"tag\":\"$1-px\"" "$report" | python3 -I -c 'import json,sys; f=json.load(sys.stdin); print(f["w"], f["h"], f["lit"])'; }
 
 ask idle 'await d.until(s=>s.link==="up"&&s.onair==="CLEAR")'
-[ "$(ui idle clearWords)" = "Slide" ] && [ "$(ui idle freeze)" = false ] && [ "$(ui idle all)" = false ] && [ "$(ui idle freezeDisabled)" = False ] \
-  && ok "the live column has the Clear panel's Slide key, Freeze and All screens, each off" || fail "the screen controls: $(cat "$evidence/idle.json")"
+[ "$(ui idle clearWordsLabel)" = "Clear words" ] && [ "$(ui idle clearWords)" = off ] && [ "$(ui idle freeze)" = false ] && [ "$(ui idle all)" = false ] && [ "$(ui idle freezeDisabled)" = False ] \
+  && ok "the live column has the Clear panel's Clear words key, Freeze and All screens, each off" || fail "the screen controls: $(cat "$evidence/idle.json")"
 
 "$cli" live show "Welcome to the morning service" > /dev/null 2>> "$log"
 ask shown 'await d.until(s=>s.onair==="LIVE");'"$(words_lit shown 'lit>2000')"
@@ -53,16 +53,18 @@ read -r w h stage_lit < <(px stage-shown)
   && ok "the Stage picture in the live column draws the stage screen, not black: ${w}x$h, $stage_lit pixels away from black" \
   || fail "the Stage picture is black or missing: ${w}x$h, $stage_lit pixels away from black, app $(cat "$evidence/stage-shown.json")"
 
-ask cleared 'd.$("#clearWords").click();await d.until(s=>s.clearWords==="Slide back");'"$(words_lit cleared "lit<${shown_lit:-0}/4")"
+ask cleared 'd.$("#clearWords").click();await d.until(s=>s.clearWords==="off");'"$(words_lit cleared "lit<${shown_lit:-0}/4")"
 read -r _ _ cleared_lit < <(px cleared)
 [ "$(status 's["screens"]["look"]["audience"]["slide"], s["screens"]["look"]["stream"]["slide"], s["screens"]["look"]["audience"]["media"]')" = '[false, false, true]' ] \
   && [ "$(status 's["live"]["type"]')" = '"text"' ] && [[ "$(ui cleared whatson)" == *"words cleared"* ]] && [ "${cleared_lit:-0}" -lt $(( ${shown_lit:-0} / 4 )) ] \
-  && ok "Clear slide takes the words off the audience and stream screens, keeps what is live, and the overlay picture empties: $shown_lit to $cleared_lit lit pixels" \
-  || fail "Clear slide: engine $(status 's.get("screens")'), $cleared_lit lit, app $(cat "$evidence/cleared.json")"
+  && ok "Clear words takes the words off the audience and stream screens, keeps what is live, and the overlay picture empties: $shown_lit to $cleared_lit lit pixels" \
+  || fail "Clear words: engine $(status 's.get("screens")'), $cleared_lit lit, app $(cat "$evidence/cleared.json")"
 
-ask back 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"F2",bubbles:true,cancelable:true}));await d.until(s=>s.clearWords==="Slide")'
+ask again 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"F2",bubbles:true,cancelable:true}));await d.hold(800)'
+[ "$(status 's["screens"]["look"]["audience"]["slide"]')" = false ] && ok "F2 again leaves the words off, as a clear only clears" || fail "F2 pressed twice: engine $(status 's.get("screens")')"
+ask back 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"z",bubbles:true,cancelable:true}));await d.until(s=>s.clearWords==="up")'
 [ -z "$(ui back error)" ] && [ "$(status 's.get("screens")')" = null ] && [[ "$(ui back whatson)" != *"words cleared"* ]] \
-  && ok "F2 again puts the slide back on every screen, as Clear Slide toggles in ProPresenter" || fail "F2 for Slide back: engine $(status 's.get("screens")'), app $(cat "$evidence/back.json")"
+  && ok "Z puts the words back on every screen" || fail "Z for the words: engine $(status 's.get("screens")'), app $(cat "$evidence/back.json")"
 
 ask frozen 'd.$("#freezeTog").click();await d.until(s=>s.freeze==="true"&&s.onair==="FROZEN")'
 [ "$(status 's["screens"]["frozen"]')" = true ] && [[ "$(ui frozen whatson)" == Frozen.*"Turn Freeze off"* ]] && [ "$(ui frozen whatsonFits)" = True ] \
@@ -87,9 +89,9 @@ ask room 'd.$("#lookRow [data-look=room]").click();await d.until(s=>s.looks==="r
 ask wordsonly 'd.$("#lookRow [data-look=words]").click();await d.until(s=>s.looks==="words")'
 [ "$(status '[sorted(k for k, v in s["screens"]["look"][screen].items() if v) for screen in ("audience", "stream")]')" = '[["lower_third", "message", "slide"], ["lower_third", "message", "slide"]]' ] \
   && ok "Words only leaves the slides, messages and lower thirds on both screens" || fail "Words only: engine $(status 's.get("screens")'), app $(cat "$evidence/wordsonly.json")"
-ask unmatched 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"F2",bubbles:true,cancelable:true}));await d.until(s=>s.clearWords==="Slide back")'
+ask unmatched 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"F2",bubbles:true,cancelable:true}));await d.until(s=>s.clearWords==="off")'
 [ "$(ui unmatched looks)" = "" ] && ok "a look no preset matches, Words only with the slide cleared, presses none" || fail "the Looks row after F2: $(cat "$evidence/unmatched.json")"
-ask everything 'd.$("#lookRow [data-look=everything]").click();await d.until(s=>s.looks==="everything"&&s.clearWords==="Slide")'
+ask everything 'd.$("#lookRow [data-look=everything]").click();await d.until(s=>s.looks==="everything"&&s.clearWords==="up")'
 [ -z "$(ui everything error)" ] && [ "$(status 's.get("screens")')" = null ] \
   && ok "Everything puts every layer back on both screens" || fail "Everything: engine $(status 's.get("screens")'), app $(cat "$evidence/everything.json")"
 

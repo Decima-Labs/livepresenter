@@ -1,7 +1,7 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home and the operator app headless against it, through `app_drive.sh`.
-# It checks ⌘/ opens Keyboard shortcuts, which lists every key the app binds by group in ProPresenter's words (F1
-# Clear all, F2 Clear slide, F3 Clear media, F4 Clear props, F5 Clear audio, F6 Clear message, F7 Clear
+# It checks ⌘/ opens Keyboard shortcuts, which lists every key the app binds by group, with ProPresenter's keys (F1
+# Clear all, F2 Clear words, F3 Clear media, F4 Clear props, F5 Fade audio, F6 Clear message, F7 Clear
 # announcements, F12 Logo, the slide keys, ↓ and ↑ through the list, ⌘B for the Bible, ⌘E for the editor, Tab and ⇧F10,
 # the song group keys, and the keys that work only
 # in a box), read from the same table the key handlers use; that Done closes it; that ? opens it too, but types
@@ -31,7 +31,7 @@ python3 -I - "$evidence/sheet.json" <<'PY' && ok "⌘/ opens Keyboard shortcuts 
 import json, sys
 seen = json.load(open(sys.argv[1]))["keys"]
 want = [
-    "Clear", "Clear all = F1", "Clear all, pressed twice = Esc", "Clear slide = F2", "Clear media = F3", "Clear props = F4", "Clear audio = F5", "Clear message = F6", "Clear announcements = F7", "Clear lower third = F8", "Logo = F12", "Unfreeze the screens = U",
+    "Clear", "Clear all = F1", "Clear all, pressed twice = Esc", "Clear words = F2", "Clear media = F3", "Clear props = F4", "Fade audio = F5", "Clear message = F6", "Clear announcements = F7", "Clear lower third = F8", "Logo = F12", "Unfreeze the screens = U",
     "Slides", "Next slide, or the picked item's first when nothing is up; after the last, the next item or the background = → or Space or Page Down", "Previous slide = ← or Page Up", "Go to the slide with that number, counting from 1 = 0–9 then ↩", "Show the slide picked with Jump to, or the picture picked with a click = ↩",
     "Playlist", "Move the open playlist item up = ⌥↑", "Move the open playlist item down = ⌥↓", "Add the picked song to the playlist beside the library, after its live item, to run next = ⇧↩", "Add the picked song to the playlist beside the library, after its open item = ↩", "Undo the last playlist add, replace or move, group transition, or turn of what's on screen = ⌘Z",
     "Put back", "Show again what Put back took down = ⇧Z", "Put back what was showing before, up to five changes back, or a look its toast offers = Z or ⌘Z",
