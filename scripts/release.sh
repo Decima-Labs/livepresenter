@@ -1,6 +1,6 @@
 #!/bin/bash
 set -euo pipefail
-usage="usage: scripts/release.sh <version> [--dry-run]: builds LivePresenter.app on this Mac (engine, app, CLI, LGPL FFmpeg, fonts), signs it with Developer ID, notarizes and staples it and its disk image (with the livepresenter-notary profile in the signing keychain; NOTARY_PROFILE names another, ASC_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID use an App Store Connect key instead), refuses either unless Gatekeeper accepts it as Notarized Developer ID, writes SHA256SUMS and release notes to dist/<version>/, proves the shipped disk image with scripts/verify/bundle.sh --dmg (mount, headless engine, spctl -a -vv, no windows, API/CLI/MCP smoke), then publishes GitHub release v<version>, a pre-release when the version ends -beta.N, with the app packed and signed as an update with the key in LIVEPRESENTER_UPDATE_KEY (~/.config/livepresenter-signing/update-key.pem), and moves the update feed on the updates release forward to it: beta.json for a beta, stable.json and, unless it offers a later beta, beta.json for a stable release, refusing a version older than the feed already offers; --dry-run stops before publishing and needs no tag or green main"
+usage="usage: scripts/release.sh <version> [--dry-run]: builds LivePresenter.app on this Mac (engine, app, CLI, LGPL FFmpeg, fonts), signs it with Developer ID, notarizes and staples it and its disk image (with the one App Store Connect key ~/.config/livepresenter-signing/AuthKey_<key id>.p8 and the issuer ID in asc-issuer-id beside it, each readable by you alone; ASC_KEY_PATH, ASC_KEY_ID and ASC_ISSUER_ID name others, and NOTARY_PROFILE a notarytool profile in the signing keychain instead), refuses either unless Gatekeeper accepts it as Notarized Developer ID, writes SHA256SUMS and release notes to dist/<version>/, proves the shipped disk image with scripts/verify/bundle.sh --dmg (mount, headless engine, spctl -a -vv, no windows, API/CLI/MCP smoke), then publishes GitHub release v<version>, a pre-release when the version ends -beta.N, with the app packed and signed as an update with the key in LIVEPRESENTER_UPDATE_KEY (~/.config/livepresenter-signing/update-key.pem), and moves the update feed on the updates release forward to it: beta.json for a beta, stable.json and, unless it offers a later beta, beta.json for a stable release, refusing a version older than the feed already offers; --dry-run stops before publishing and needs no tag or green main"
 [ "$(uname -s)" = Darwin ] || { echo "release: needs a Mac (codesign, notarytool, Gatekeeper)" >&2; exit 2; }
 [ "$#" -ge 1 ] && [ "$#" -le 2 ] || { echo "$usage" >&2; exit 2; }
 version="$1"
@@ -111,10 +111,38 @@ if [ -z "$identity" ]; then
   identity="$(security find-identity -v -p codesigning "$keychain" | sed -nE 's/^ *[0-9]+\) [0-9A-F]{40} "(Developer ID Application: [^"]+)"$/\1/p' | sort -u)"
   [ "$(grep -c . <<<"$identity")" = 1 ] || fail "found $(grep -c . <<<"$identity") Developer ID Application identities; set LIVEPRESENTER_SIGN_IDENTITY to the one to sign with, or LIVEPRESENTER_SIGN_KEYCHAIN to the keychain that holds it; searched $keychain"
 fi
-if [ -n "${ASC_KEY_PATH:-}" ]; then
-  notary=(--key "$ASC_KEY_PATH" --key-id "${ASC_KEY_ID:?set ASC_KEY_ID with ASC_KEY_PATH}" --issuer "${ASC_ISSUER_ID:?set ASC_ISSUER_ID with ASC_KEY_PATH}")
+# notarytool takes the issuer ID only in its argv; it names the team, not a secret, and nothing here prints it
+signing_dir="${LIVEPRESENTER_SIGNING_DIR:-$HOME/.config/livepresenter-signing}"
+private() {
+  [ ! -L "$1" ] && [ -f "$1" ] || fail "$1 must be a plain file, not a link or anything else"
+  [ "$(stat -f %Su:%Lp "$1")" = "$(id -un):600" ] || fail "$1 must be yours and readable by you alone: chmod 600 it"
+}
+if [ -n "${NOTARY_PROFILE:-}" ]; then
+  notary=(--keychain-profile "$NOTARY_PROFILE" --keychain "$keychain")
+  step "notarizing with the $NOTARY_PROFILE profile in $keychain"
 else
-  notary=(--keychain-profile "${NOTARY_PROFILE:-livepresenter-notary}" --keychain "$keychain")
+  key="${ASC_KEY_PATH:-}"
+  if [ -z "$key" ]; then
+    keys=("$signing_dir"/AuthKey_*.p8)
+    [ -e "${keys[0]}" ] || fail "no App Store Connect key in $signing_dir; put its AuthKey_<key id>.p8 there, or set ASC_KEY_PATH, or NOTARY_PROFILE to a notarytool profile in $keychain"
+    [ "${#keys[@]}" = 1 ] || fail "found ${#keys[@]} App Store Connect keys in $signing_dir; set ASC_KEY_PATH to the one to notarize with"
+    key="${keys[0]}"
+  fi
+  private "$key"
+  key_id="${ASC_KEY_ID:-}"
+  if [ -z "$key_id" ]; then
+    [[ "$(basename "$key")" =~ ^AuthKey_([A-Z0-9]+)\.p8$ ]] || fail "$key isn't named AuthKey_<key id>.p8; set ASC_KEY_ID with it"
+    key_id="${BASH_REMATCH[1]}"
+  fi
+  issuer="${ASC_ISSUER_ID:-}"
+  if [ -z "$issuer" ]; then
+    [ -e "$signing_dir/asc-issuer-id" ] || fail "no App Store Connect issuer ID; put it in $signing_dir/asc-issuer-id, readable by you alone, or set ASC_ISSUER_ID"
+    private "$signing_dir/asc-issuer-id"
+    issuer="$(tr -d '[:space:]' < "$signing_dir/asc-issuer-id")"
+    [ -n "$issuer" ] || fail "$signing_dir/asc-issuer-id is empty; put the App Store Connect issuer ID in it"
+  fi
+  notary=(--key "$key" --key-id "$key_id" --issuer "$issuer")
+  step "notarizing with App Store Connect key $key_id ($key)"
 fi
 
 out="$root/dist/$version"
