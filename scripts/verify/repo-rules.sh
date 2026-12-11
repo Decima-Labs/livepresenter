@@ -7,7 +7,7 @@
 # append and a `mktemp`) and checks each stops the loop with exit 2 and `setup failed: <error>`. It checks `wait_for`
 # outlasts a step that takes 6 s, longer than the fixed 5 s waits it replaced, and that one which runs out fails
 # naming what it last saw. Then it proves `pre-pr.sh --plan` picks only the loops that own a layouts change, none for
-# docs, every loop that opens the app for a file its page loads, the loops that read a helper when it changes, the old header's loops beside a narrowed one, the loop that
+# docs, every loop that opens the app for the page's markup or styles but for a page script only the first-launch loop and the loops that read the elements and functions it touches (as #685's importNow, wired to #pptxImport), the loops that read a helper when it changes, the old header's loops beside a narrowed one, the loop that
 # expects a message word for word when the message changes, the loops that read a list when a row goes into it, the loops
 # that read an element by its id when a line naming it changes, and every loop for a path nothing names, a shared crate and a symlink, but only the loops that name a module of
 # the shared crate behind a feature the engine never turns on, and every loop again once the engine turns it on, and that a
@@ -353,7 +353,15 @@ picks() {
   local got
   got="$(cd "$scratch" && scripts/pre-pr.sh --plan 2>> "$out" | LC_ALL=C sort | tr '\n' ' ')"
   [ "$want" = every ] && want="$every"
-  if [ "$got" = "$want" ]; then
+  # "has: <loop>..." wants those loops among fewer than every loop that opens the app, where the rest is whatever else
+  # reads what the change touches, which grows as loops are added.
+  local has=""
+  if [[ "$want" == has:* ]]; then
+    has=yes
+    for loop in ${want#has:}; do grep -qw -- "$loop" <<<"$got" || has=""; done
+    [ "$(wc -w <<<"$got")" -lt "$(wc -w <<<"$app_loops")" ] || has=""
+  fi
+  if [ "$got" = "$want" ] || [ -n "$has" ]; then
     note "ok   $label runs: ${got:-no loop}"
   else
     note "FAIL $label runs: ${got:-no loop}; want: ${want:-no loop}"
@@ -387,15 +395,23 @@ picks "a loop owning the CLI's layouts commands beside the others" "app-layouts.
 picks "an engine file newly owned by one loop beside its change" "$render_loops" 'owns themes.sh "$render_rs" && echo "// planted" >> crates/engine/src/render.rs'
 picks "a helper the loops that read it" "app-import.sh app-library.sh media-pptx.sh sermon-notes.sh " 'echo "# planted" >> scripts/verify/make_pptx.py'
 picks "an engine file renamed onto the layouts files" "$( { loops_for crates/engine/src/home.rs; tr ' ' '\n' <<<"$layouts_only"; } | grep . | LC_ALL=C sort -u | tr '\n' ' ')" 'git rm -q crates/engine/src/layouts.rs && git mv crates/engine/src/home.rs crates/engine/src/layouts.rs'
-# index.html loads every file in crates/app/ui/ into the page, so each loop that opens the app runs for any of them.
-page_loops() { { loops_for "$1"; (cd "$scratch" && grep -lF app_drive.sh scripts/verify/*.sh | sed 's#^scripts/verify/##' | grep -vxE 'app_drive.sh|repo-rules.sh'); printf '%s\n' "${@:2}"; } | grep . | LC_ALL=C sort -u | tr '\n' ' '; }
-picks "a page file one loop used to own" "$(page_loops crates/app/ui/stagelayouts.js)" 'echo "// planted" >> crates/app/ui/stagelayouts.js'
-picks "a message a loop expects word for word" "$(page_loops crates/app/ui/app.js)" 'sed -i.bak "s/goes into Media or Audio; this takes/goes into Media or onto Audio; this takes/" crates/app/ui/app.js && rm -f crates/app/ui/app.js.bak'
+# index.html loads every file in crates/app/ui/ into the page, so each loop that opens the app runs for its markup and styles.
+app_loops="$(cd "$scratch" && grep -lF app_drive.sh scripts/verify/*.sh | sed 's#^scripts/verify/##' | grep -vxE 'app_drive.sh|repo-rules.sh' | tr '\n' ' ')"
+page_loops() { { loops_for "$1"; tr ' ' '\n' <<<"$app_loops"; printf '%s\n' "${@:2}"; } | grep . | LC_ALL=C sort -u | tr '\n' ' '; }
+# A page script runs the loop that opens the app on an empty home, the loops that name it but don't open the app, and
+# the loops that read what it touches.
+script_loops() { { loops_for "$1" | while IFS= read -r loop; do grep -qF app_drive.sh "$scratch/scripts/verify/$loop" || echo "$loop"; done; echo app-first-launch.sh; printf '%s\n' "${@:2}"; } | grep . | LC_ALL=C sort -u | tr '\n' ' '; }
+picks "a page file's styles" "$(page_loops crates/app/ui/app.css)" 'echo "/* planted */" >> crates/app/ui/app.css'
+picks "a comment at the end of a page script" "$(script_loops crates/app/ui/stagelayouts.js)" 'echo "// planted" >> crates/app/ui/stagelayouts.js'
+picks "a message a loop expects word for word" "$(script_loops crates/app/ui/app.js app-import.sh app-library.sh)" 'sed -i.bak "s/goes into Media or Audio; this takes/goes into Media or onto Audio; this takes/" crates/app/ui/app.js && rm -f crates/app/ui/app.js.bak'
+# importNow stops at once, as #685 broke it: only the button wired to it names #pptxImport, in another function.
+broken='import pathlib; p = pathlib.Path("crates/app/ui/app.js"); t = p.read_text(); at = t.index("{", t.index("async function importNow(")) + 1; p.write_text(t[:at] + "\n  return;" + t[at:])'
+picks "a function a loop reaches through the button wired to it" "has: app-audio-import.sh app-first-launch.sh app-import.sh" 'python3 -I -c "$broken"'
 row='import pathlib; p = pathlib.Path("crates/app/ui/index.html"); lines = p.read_text().splitlines(keepends=True); at = next(i for i, l in enumerate(lines) if "<span class=\"k\">Pictures and video</span>" in l); lines.insert(at + 1, "        <div><span class=\"grow\"><span class=\"k\">Planted kind</span></span></div>\n"); p.write_text("".join(lines))'
 picks "a row added to a list a loop reads" "$(page_loops crates/app/ui/index.html)" 'python3 -I -c "$row"'
 key='import pathlib; p = pathlib.Path("crates/app/ui/app.js"); lines = p.read_text().splitlines(keepends=True); at = next(i for i, l in enumerate(lines) if "// presentation clicker sends Page Down" in l); lines.insert(at, "  { group: \"Playlist\", keys: [\"Alt+p\"], label: \"Planted playlist key\", run: () => {} },\n"); p.write_text("".join(lines))'
-picks "a key added between comments" "$(page_loops crates/app/ui/app.js)" 'python3 -I -c "$key"'
-picks "a value a loop reads by its id swapped for fixed text" "$(page_loops crates/app/ui/app.js bundle.sh decklink.sh ndi.sh phone-stage.sh)" 'sed -i.bak "s/ndi.runtime.version ?? \"Installed\"/\"Installed\"/" crates/app/ui/app.js && rm -f crates/app/ui/app.js.bak'
+picks "a key added between comments" "$(script_loops crates/app/ui/app.js app-keys.sh)" 'python3 -I -c "$key"'
+picks "a value a loop reads by its id swapped for fixed text" "$(script_loops crates/app/ui/app.js app-decklink.sh app-setup.sh decklink.sh ndi.sh phone-stage.sh)" 'sed -i.bak "s/ndi.runtime.version ?? \"Installed\"/\"Installed\"/" crates/app/ui/app.js && rm -f crates/app/ui/app.js.bak'
 picks "a symlink among the layouts files" every 'rm crates/cli/src/layouts.rs && ln -s ../../engine/src/server.rs crates/cli/src/layouts.rs'
 picks "a name ending in a line break" every 'echo planted > "crates/cli/src/layouts.rs"$'"'"'\n'"'"
 
