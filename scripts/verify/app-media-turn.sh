@@ -75,7 +75,9 @@ wait_for "the picture live as it came" 'white plain 100,100 1820,100' 'marks pla
   && ok "the picture goes live as it came, its white corner at the top left, the readout says As it came and As it came is off" \
   || fail "the picture as it came: frame $(marks plain 100,100 1820,100), app $(cat "$evidence/picked.json")"
 
-ask menu "$tile$(right 'tile("board")')"
+# A turn says so in a toast only while the picture is on screen, which the app hears from the engine after the frame
+# shows it; on a busy Mac that can come after the turn.
+ask menu "await d.until(()=>onScreen(\"media\").includes(\"board\"));$tile$(right 'tile("board")')"
 ask right "$hide$(choose 'Rotate 90° right')$tall"'await d.until(s=>s.toast!=="")'
 menu="$(ui menu menu)"
 [ "$(python3 -I -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1])[:4], ensure_ascii=False))' "$menu")" = '["board", "Rotate 90° left", "Rotate 90° right", "Flip horizontally"]' ] \
