@@ -77,7 +77,15 @@ if status != "101":
 pending = rest.partition(b"\r\n\r\n")[2]
 
 
+closed = False
+
+
+# send: sends one frame, unless the engine has closed the connection, as it does once it refuses a message; on a busy
+# Mac that can come before the client has sent the rest, and what the engine said before it closed is still to read.
 def send(opcode, payload):
+    global closed
+    if closed:
+        return
     mask = os.urandom(4)
     size = len(payload)
     if size < 126:
@@ -86,7 +94,10 @@ def send(opcode, payload):
         frame = struct.pack("!BBH", 0x80 | opcode, 0x80 | 126, size)
     else:
         frame = struct.pack("!BBQ", 0x80 | opcode, 0x80 | 127, size)
-    sock.sendall(frame + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+    try:
+        sock.sendall(frame + mask + bytes(b ^ mask[i % 4] for i, b in enumerate(payload)))
+    except (BrokenPipeError, ConnectionResetError):
+        closed = True
 
 
 def take(count):
