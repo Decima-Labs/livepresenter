@@ -27,6 +27,9 @@ fn engine_name() -> String {
     format!("{ENGINE}{}", std::env::consts::EXE_SUFFIX)
 }
 
+/// The engine lives in a Helpers folder beside the app, not in Contents/MacOS, where macOS would
+/// list it as the app it shares the bundle with, a regular app, and flash a second LivePresenter
+/// in the Dock each time it starts.
 fn engine_program() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     let helpers = crate::bundled::bundle_dir()?.with_file_name(HELPERS);
@@ -52,6 +55,7 @@ pub fn start_engine(home: Option<PathBuf>) {
     std::thread::spawn(move || {
         let mut ours: Option<Child> = None;
         loop {
+            // An engine this app started is reaped once it dies, as a zombie would still look alive.
             if !HELD.load(Ordering::SeqCst)
                 && ours
                     .as_mut()
@@ -89,7 +93,7 @@ pub fn restart_engine(home: &Path) -> Result<(), String> {
     let name = engine_name();
     let ours = process_name(pid)
         .and_then(|named| Path::new(&named).file_name().map(std::ffi::OsStr::to_owned))
-        .is_some_and(|named| named.eq_ignore_ascii_case(&name));
+        .is_some_and(|named| same_name(&named, &name));
     if !ours {
         return Ok(());
     }
@@ -98,6 +102,16 @@ pub fn restart_engine(home: &Path) -> Result<(), String> {
     } else {
         Err(NOT_STOPPED.to_owned())
     }
+}
+
+#[cfg(unix)]
+fn same_name(named: &std::ffi::OsStr, engine: &str) -> bool {
+    named == engine
+}
+
+#[cfg(windows)]
+fn same_name(named: &std::ffi::OsStr, engine: &str) -> bool {
+    named.eq_ignore_ascii_case(engine)
 }
 
 #[cfg(target_os = "linux")]
@@ -142,8 +156,11 @@ fn kill(pid: u32) -> bool {
     system_tool("taskkill.exe")
         .args(["/F", "/PID", &pid.to_string()])
         .status()
-        .is_ok_and(|status| status.success())
+        .is_ok_and(|status| status.success() || status.code() == Some(PROCESS_GONE))
 }
+
+#[cfg(windows)]
+const PROCESS_GONE: i32 = 128;
 
 #[cfg(windows)]
 fn system_tool(name: &str) -> Command {
@@ -190,6 +207,7 @@ fn spawn_engine(program: &Path, home: &Path) -> Option<Child> {
         Some((out, err)) => (Stdio::from(out), Stdio::from(err)),
         None => (Stdio::null(), Stdio::null()),
     };
+    // The engine still stays offscreen when LIVEPRESENTER_HEADLESS is set.
     let mut engine = Command::new(program);
     engine
         .arg("--home")
@@ -200,5 +218,18 @@ fn spawn_engine(program: &Path, home: &Path) -> Option<Child> {
         .stderr(err);
     #[cfg(windows)]
     engine.creation_flags(NO_CONSOLE_WINDOW);
-    engine.spawn().ok()
+    match engine.spawn() {
+        Ok(child) => Some(child),
+        Err(error) => {
+            log_line(&format!("couldn't start {}: {error}", program.display()));
+            None
+        }
+    }
+}
+
+fn log_line(line: &str) {
+    use std::io::Write as _;
+    if let Some(mut log) = engine_log() {
+        let _ = writeln!(log, "livepresenter-app: {line}");
+    }
 }
