@@ -155,28 +155,46 @@ pushing="$(shot pushing audience)"
 [ "$(cut -d' ' -f1,3 <<< "$pushing")" = "blue red" ] && ok "part way through a push, the blue picture is going off to the left as red comes in from the right" || fail "the audience screen part way through a push: $pushing"
 wait_for "the push to end" '[ "$(shot pushed audience)" = "red red red" ]' && ok "once the push is over the audience screen is red" || fail "after the push: $(shot pushed audience)"
 
-# rgb <name> <screen>: the red, green and blue at the middle of the screen's middle row.
-rgb() {
-  local out="$evidence/frame-$1.png"
-  "$cli" frame --screen "$2" --out "$out" > /dev/null 2>> "$log"
-  python3 -I -B - "$root/scripts/verify" "$out" 2>> "$log" <<'PY' || echo "0 0 0"
+# rgb_of <png>...: the red, green and blue at the middle of each frame's middle row, a line each, or none for a frame
+# that was never saved.
+rgb_of() {
+  python3 -I -B - "$root/scripts/verify" "$@" 2>> "$log" <<'PY'
 import sys
 sys.path.insert(0, sys.argv[1])
 from png_stats import decode
-width, height, rows = decode(open(sys.argv[2], "rb").read())
-print(*rows[height // 2][width // 2 * 4:width // 2 * 4 + 3])
+for path in sys.argv[2:]:
+    try:
+        width, height, rows = decode(open(path, "rb").read())
+        print(*rows[height // 2][width // 2 * 4:width // 2 * 4 + 3])
+    except (OSError, ValueError):
+        print("none none none")
 PY
+}
+# rgb <name> <screen>: the same for the screen as it is now.
+rgb() {
+  "$cli" frame --screen "$2" --out "$evidence/frame-$1.png" > /dev/null 2>> "$log"
+  rgb_of "$evidence/frame-$1.png"
 }
 expect black 0 '"audience":{"kind":"fade_through_black","ms":3000}' "live transition sets the audience screen to a 3 s fade through black" live transition audience fade-through-black --ms 3000
 quiet live cue "$blue"
+# A capture starts every 0.1 s and they run side by side, so one a busy Mac slows doesn't push the rest past the dark
+# middle of the fade; they are read once all have ended.
+captures=()
+frames=()
+for i in $(seq 1 32); do
+  frames+=("$evidence/frame-black-$i.png")
+  "$cli" frame --screen audience --out "$evidence/frame-black-$i.png" > /dev/null 2>> "$log" &
+  captures+=("$!")
+  hold 0.1
+done
+wait "${captures[@]}"
 dark=0; mixed=0; reads=""
-for i in $(seq 1 16); do
-  read -r r g b <<< "$(rgb "black-$i" audience)"
+while read -r r g b; do
   reads+="$r,$g,$b "
+  [ "$r" = none ] && continue
   [ "$r" -lt 150 ] && [ "$b" -lt 150 ] && dark=1
   [ "$r" -gt 30 ] && [ "$b" -gt 30 ] && mixed=1
-  hold 0.2
-done
+done < <(rgb_of "${frames[@]}")
 [ "$dark" = 1 ] && [ "$mixed" = 0 ] && ok "part way through a fade through black, red goes dark before blue comes up, never the two mixed ($reads)" || fail "the audience screen through a fade through black: $reads"
 wait_for "the fade through black to end" '[ "$(shot faded audience)" = "blue blue blue" ]' && ok "once the fade through black is over the audience screen is blue" || fail "after the fade through black: $(shot faded audience)"
 
