@@ -611,9 +611,10 @@ def page_clipboard_only(files: list[pathlib.Path], problems: list[str]) -> None:
                             "Mac; a Tauri command or plugin can't be stubbed there, so call navigator.clipboard from the page")
 
 
-SECURITY_ADDS = re.compile(r"\bsecurity\s+(add-[a-z-]+|import)\b(.*)")
+SECURITY_ADDS = re.compile(r"\bsecurity(?:\s+-[a-z]+(?:\s+[^-\s]\S*)?)*?\s+(add-[a-z-]+|import)\b(.*)")
 NAMED_KEYCHAIN = re.compile(r"keychain", re.IGNORECASE)
 KEYCHAIN_OPTION = re.compile(r"(^|\s)-k\s+\S*keychain", re.IGNORECASE)
+PASSWORD_VALUED = {f"-{letter}" for letter in "acCdDGjlpPrstTwX"}
 
 
 def security_adds_name_their_keychain(files: list[pathlib.Path], problems: list[str]) -> None:
@@ -630,7 +631,8 @@ def security_adds_name_their_keychain(files: list[pathlib.Path], problems: list[
             verb, rest = found.group(1), found.group(2)
             words = rest.strip().rstrip("'\";)|&`").split()
             if verb.endswith("-password"):
-                named = bool(words) and not words[-1].startswith("-") and NAMED_KEYCHAIN.search(words[-1])
+                named = (bool(words) and not words[-1].startswith("-") and NAMED_KEYCHAIN.search(words[-1])
+                         and (len(words) < 2 or words[-2] not in PASSWORD_VALUED))
             else:
                 named = KEYCHAIN_OPTION.search(rest)
             if not named:
