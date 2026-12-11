@@ -101,7 +101,7 @@ made killed "" 'kill -KILL $$'
 made fails "" 'exit 1'
 made stopped "" 'while :; do sleep 1; done'
 
-loops() { "$scratch/no-sink" "$root/scripts/check/run_loops.sh" --dir "$scratch/loops" --slots "$scratch/slots" --free 10000 "$@"; }
+loops() { "$scratch/no-sink" "$root/scripts/check/run_loops.sh" --dir "$scratch/loops" --slots "$scratch/slots" --load 0 "$@"; }
 # silent <name> <how it ran> <exit>: the stand-in played and the engine never started the Mac's sound output.
 silent() {
   if [ "$3" = 0 ] && [ -e "$scratch/$1.playing" ] && [ ! -e "$scratch/speaker" ]; then
@@ -139,7 +139,7 @@ outlived killed "is killed with KILL"
 loops fails.sh > /dev/null 2> "$evidence/fails.err"
 outlived fails "fails without stopping it"
 
-"$scratch/no-sink" "$root/scripts/check/run_loops.sh" --dir "$scratch/loops" --slots "$scratch/slots" --free 10000 stopped.sh > /dev/null 2> "$evidence/stopped.err" &
+"$scratch/no-sink" "$root/scripts/check/run_loops.sh" --dir "$scratch/loops" --slots "$scratch/slots" --load 0 stopped.sh > /dev/null 2> "$evidence/stopped.err" &
 runner=$!
 wait_for --within 60 "the stopped stand-in to play" '[ -e "$scratch/stopped.playing" ] || ! kill -0 "$runner" 2> /dev/null'
 stop_pid "$runner"
