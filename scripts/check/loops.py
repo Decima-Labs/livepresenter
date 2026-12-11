@@ -313,11 +313,15 @@ def line_ids(line: str) -> set[str]:
     return {"#" + "".join(found) for found in IDS.findall(line)}
 
 
-def page_reach(base: str, sha: str, path: str, scripts: dict[str, str]) -> tuple[set[str], set[str]]:
-    """What a change to a page script touches: the ids of the elements its changed functions name, those a changed
-    statement names on its first line or beside a changed line, as a table of keys or a listener does, and those named
-    beside each use of a changed function in any page script; and the changed functions with the ones that use them,
-    by name."""
+Wired = tuple[set[str], set[str]]
+Reach = dict[str, tuple[Wired, Wired]]
+
+
+def page_reach(base: str, sha: str, path: str, scripts: dict[str, str]) -> tuple[set[str], Reach]:
+    """What a change to a page script touches: the ids a changed statement outside a function names on its first line
+    or beside a changed line, as a table of keys or a listener does; and for each changed function, the ids it names
+    and those named beside each use of it in any page script, with the functions that use it, by name; and the same
+    gathered through every function that uses those, and so on."""
     try:
         before = git("show", f"{base}:{path}").decode(errors="replace")
     except subprocess.CalledProcessError:
@@ -329,7 +333,7 @@ def page_reach(base: str, sha: str, path: str, scripts: dict[str, str]) -> tuple
         old |= set(range(a, a + b))
         new |= set(range(c, c + d))
     ids: set[str] = set()
-    functions: set[str] = set()
+    own: dict[str, set[str]] = {}
     for text, changed in ((before, old), (scripts.get(path, ""), new)):
         lines = text.splitlines()
         for name, first, last in js_blocks(text):
@@ -337,26 +341,40 @@ def page_reach(base: str, sha: str, path: str, scripts: dict[str, str]) -> tuple
             if not hit:
                 continue
             if name:
-                ids |= {i for line in lines[first - 1:last] for i in line_ids(line)}
-                functions.add(name)
+                own.setdefault(name, set()).update(i for line in lines[first - 1:last] for i in line_ids(line))
             else:
                 near = {n for at in hit for n in range(at - WIRED, at + WIRED + 1) if first <= n <= last} | {first}
                 ids |= {i for n in near for i in line_ids(lines[n - 1])}
-    if not functions:
-        return ids, functions
-    used = re.compile(r"(?<![\w$.])(?:" + "|".join(re.escape(f) for f in sorted(functions)) + r")(?![\w$])")
-    users: set[str] = set()
-    for text in scripts.values():
-        lines = text.splitlines()
-        for name, first, last in js_blocks(text):
-            if name in functions:
-                continue
-            for at in range(first - 1, last):
-                if used.search(lines[at]):
-                    ids |= {i for line in lines[max(first - 1, at - WIRED):min(last, at + WIRED + 1)] for i in line_ids(line)}
-                    if name:
-                        users.add(name)
-    return ids, functions | users
+    blocks = [(text.splitlines(), js_blocks(text)) for text in scripts.values()] if own else []
+
+    def wired(functions: set[str], skip: set[str]) -> Wired:
+        used = re.compile(r"(?<![\w$.])(?:" + "|".join(re.escape(f) for f in sorted(functions)) + r")(?![\w$])")
+        found: set[str] = set()
+        users: set[str] = set()
+        for lines, found_blocks in blocks:
+            for name, first, last in found_blocks:
+                if name in skip:
+                    continue
+                for at in range(first - 1, last):
+                    if used.search(lines[at]):
+                        found |= {i for line in lines[max(first - 1, at - WIRED):min(last, at + WIRED + 1)] for i in line_ids(line)}
+                        if name:
+                            users.add(name)
+        return found, users
+
+    reach: Reach = {}
+    for function, named in own.items():
+        found, users = wired({function}, set(own))
+        near = (named | found, users)
+        far_ids, far_users, seen, frontier = set(near[0]), set(users), set(own) | users, users - set(own)
+        while frontier:
+            more_ids, more = wired(frontier, seen)
+            far_ids |= more_ids
+            frontier = more - seen
+            seen |= frontier
+            far_users |= frontier
+        reach[function] = (near, (far_ids, far_users))
+    return ids, reach
 
 
 def page_scripts(sha: str) -> dict[str, str]:
@@ -420,8 +438,23 @@ def select(base: str, sha: str) -> list[str]:
                 if PAGE_SCRIPT.search(path):
                     if scripts is None:
                         scripts = page_scripts(sha)
-                    ids, functions = page_reach(base, sha, path, scripts)
-                    reads = (reading(sha, ids) | calling(sha, functions)) & {n for n, loop in loops.items() if DRIVER in loop.reads}
+                    ids, reach = page_reach(base, sha, path, scripts)
+                    drivers = {n for n, loop in loops.items() if DRIVER in loop.reads}
+                    reads = reading(sha, ids) & drivers
+                    # A changed function no loop reaches, through its own elements or calls or those of the functions
+                    # that use it, runs the loops reached through everything that uses those in turn; and if none is,
+                    # it could break anything the page does, so every loop that drives the page runs.
+                    for function, ((found, users), (far_ids, far_users)) in sorted(reach.items()):
+                        hit = (reading(sha, found) | calling(sha, {function} | users)) & drivers
+                        if not hit:
+                            hit = (reading(sha, far_ids) | calling(sha, far_users)) & drivers
+                            print(f"loops: {' '.join(sorted(hit)) or 'none'}, because {path} changes {function}, "
+                                  "which no loop reaches but through the functions that use its users", file=sys.stderr)
+                        if not hit:
+                            print(f"loops: every loop that drives the page, because {path} changes {function}, "
+                                  "which no loop reads an element of or calls", file=sys.stderr)
+                            hit = drivers
+                        reads |= hit
                     if reads - picked:
                         print(f"loops: {' '.join(sorted(reads - picked))}, because they read an element or call a "
                               f"function {path} changes or wires to a change", file=sys.stderr)
