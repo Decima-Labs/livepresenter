@@ -2,8 +2,9 @@
 # Proves: With words up and the operator app run headless at 1280x800, the Live header shows no look or freeze chip
 # while the screens show Everything unfrozen. Picking Room only in the Screens drawer takes the stream's layers off in
 # the engine, puts a "Look: Room only" chip in the header and a toast reading "Stream now shows the room only. Z puts
-# back Everything.", and Z then puts Everything back. A look's toast stays 6 s, after which Z no longer changes the
-# look, and the chip's × returns to Everything. Freezing puts a "Frozen" chip in the header and a banner across the
+# back Everything.", and Z then puts Everything back. A look's toast stays 6 s, and Z still puts the look back after
+# it, as Put back keeps looks with slides on one stack: Room only, then new words, then Z twice puts back the words
+# and then Everything, in that order. The chip's × returns to Everything. Freezing puts a "Frozen" chip in the header and a banner across the
 # Live monitor reading "Frozen. The room and stream hold this frame. Unfreeze (U)"; U, the chip's × and the banner's
 # button each unfreeze the engine, and the banner and chip go. With both chips up and walk-in music playing at 1024x600,
 # every clear button stays in sight.
@@ -48,9 +49,22 @@ ask words-lasted 'await d.until(s=>s.lasted>0)'
 lasted=$(ui words-lasted lasted)
 [ "$lasted" -ge 5800 ] && [ "$lasted" -le 6600 ] && [[ "$(ui words-lasted look)" == "Look: Words only"* ]] \
   && ok "a look's toast stays 6 s (${lasted} ms)" || fail "the Words only toast stayed ${lasted} ms, not 6 s: $(cat "$evidence/words-lasted.json")"
-ask words-gone "await d.until(s=>s.toast===\"\");$(press document '{key:"z"}')await d.hold(800)"
-[[ "$(ui words-gone look)" == "Look: Words only"* ]] && [ "$(screens)" = "some live" ] && ok "once the toast has gone Z leaves the look as it is" || fail "Z after the toast: $(cat "$evidence/words-gone.json")"
-ask words-x 'd.$("#lookChipX").click();await d.until(s=>s.look==="")'
+ask words-gone "await d.until(s=>s.toast===\"\");$(press document '{key:"z"}')await d.until(s=>s.look===\"\")"
+[ "$(screens)" = "stream live" ] && ok "once the toast has gone Z still puts Everything back, as Put back keeps the look" || fail "Z after the toast: engine $(screens), app $(cat "$evidence/words-gone.json")"
+
+# Put back is one stack for looks and slides: a look, then a slide, comes back off in that order.
+words() { "$cli" live status 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print((json.load(sys.stdin).get("live") or {}).get("text", ""))' 2>> "$log"; }
+ask stack-room 'await d.until(s=>s.toast==="");d.$("#lookRow [data-look=room]").click();await d.until(s=>s.look!=="")'
+setup_to /dev/null "$cli" live show "Be thou my vision"
+ask stack-words 'await d.until(()=>app.live?.text==="Be thou my vision")'
+ask stack-z1 "$(press document '{key:"z"}')"'await d.until(()=>app.live?.text==="Amazing grace")'
+stack_z1="$(words) $(screens)"
+ask stack-z2 "$(press document '{key:"z"}')"'await d.until(s=>s.look==="")'
+[ "$stack_z1" = "Amazing grace dark live" ] && [ "$(words) $(screens)" = "Amazing grace stream live" ] \
+  && ok "after Room only and then new words, Z puts back the words with Room only still on, and Z again puts back Everything" \
+  || fail "Z twice after a look and new words: first $stack_z1, then $(words) $(screens), app $(cat "$evidence/stack-z2.json")"
+
+ask words-x 'd.$("#lookRow [data-look=words]").click();await d.until(s=>s.look!=="");d.$("#lookChipX").click();await d.until(s=>s.look==="")'
 [ "$(screens)" = "stream live" ] && [ "$(ui words-x look)" = "" ] && ok "the look chip's × returns the screens to Everything" || fail "after the look chip's ×: engine $(screens), app $(cat "$evidence/words-x.json")"
 
 for way in key chip banner; do

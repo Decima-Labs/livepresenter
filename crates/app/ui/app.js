@@ -1976,13 +1976,12 @@ async function moveItem(playlist, from, to, undoable = true) {
 // A playlist add, replace or move, a group's transition or a turn of what's on screen can be taken back only while
 // its toast shows, and only until something goes live. `back` says whether it put things back, and a toast
 // then names what it reversed. Only this and dropPlUndo set app.plUndo (scripts/check/repo_rules.py), so
-// every undo ends with its toast. `z` lets Z take it back too, as for a look; `ms` is how long its toast stays.
-function offerPlUndo(text, back, undone, { z = false, ms } = {}) {
+// every undo ends with its toast; `ms` is how long its toast stays. Z is Put back's alone (see putBack).
+function offerPlUndo(text, back, undone, { ms } = {}) {
   const run = async () => {
     app.plUndo = null;
     if (await back()) toast(undone);
   };
-  run.z = z;
   app.plUndo = run;
   toast(text, run, () => {
     if (app.plUndo === run) app.plUndo = null;
@@ -8247,14 +8246,14 @@ function unfreeze() {
   if (app.screens?.frozen && !$("#unfreezeBtn").disabled) send({ area: "live", type: "unfreeze" });
 }
 
-// What the screens show, as Put back keeps and restores it: the slide, the words on or off, the
-// message, the props and the lower third. A video's place is kept to seek back to, but moving
+// What the screens show, as Put back keeps and restores it: the slide, the look (with the words on or
+// off), the message, the props and the lower third. A video's place is kept to seek back to, but moving
 // through a video isn't a change of its own.
 function screensNow() {
   const live = app.live?.type === "text" || app.live?.type === "cue" ? app.live : { type: "nothing" };
   return {
     live,
-    words: !wordsCleared(),
+    screens: { look: app.screens.look, stage_layout: app.screens.stage_layout ?? null, stage_two_layout: app.screens.stage_two_layout ?? null },
     message: app.message ? { message: app.message.message, values: app.message.values ?? {} } : null,
     props: app.upProps.map((prop) => ({ media: prop.media, ...(prop.place ? { place: prop.place } : {}) })),
     lowerThird: app.lowerThird,
@@ -8268,10 +8267,15 @@ function liveOf(live) {
 }
 
 function pictureKey(shown) {
-  return JSON.stringify([liveOf(shown.live), shown.words, shown.message, shown.props, shown.lowerThird]);
+  return JSON.stringify([liveOf(shown.live), shown.screens, shown.message, shown.props, shown.lowerThird]);
 }
 
-function pictureName(shown) {
+// A change that only switched the look is named by its look, so Z after Room only says it put back Everything.
+function pictureName(shown, beside) {
+  const look = lookShowing(shown.screens);
+  if (beside && liveOf(shown.live) === liveOf(beside.live) && look !== lookShowing(beside.screens)) {
+    return everyLook().find((one) => one.id === look)?.name ?? "the screens as they were";
+  }
   const live = shown.live;
   if (live.type === "cue") return `${cueLabel(live.cue)}, slide ${live.index + 1}`;
   if (live.type === "text") return "the typed words";
@@ -8289,7 +8293,7 @@ function keepShown(now, state) {
   const before = was.live.type === "cue" ? cueKey(was.live.cue) : null;
   const after = now.live.type === "cue" ? cueKey(now.live.cue) : null;
   if (before && after && before !== after && state.live?.type === "cue") {
-    toast(`Showing ${pictureName(now)}. Z puts back ${pictureName(was)}.`, true, null, "Undo", PUT_BACK_TOAST_MS);
+    toast(`Showing ${pictureName(now, was)}. Z puts back ${pictureName(was, now)}.`, true, null, "Undo", PUT_BACK_TOAST_MS);
   }
 }
 
@@ -8306,9 +8310,10 @@ function picturesTo(now, want) {
       commands.push({ area: "live", type: "seek", position_ms: want.video.position_ms }, { area: "live", type: want.video.playing ? "play" : "pause" });
     }
   }
-  if (now.words !== want.words) {
-    const { audience, stream } = app.screens.look;
-    commands.push({ area: "live", type: "set_look", audience: { ...audience, slide: want.words }, stream: { ...stream, slide: want.words } });
+  if (!same(now.screens, want.screens)) {
+    const look = lookShowing(want.screens);
+    const { audience, stream, stage } = want.screens.look;
+    commands.push(look ? { area: "live", type: "use_look", look } : { area: "live", type: "set_look", audience, stream, stage });
   }
   if (!same(now.message, want.message)) {
     commands.push(want.message ? { area: "live", type: "show_message", ...want.message } : { area: "live", type: "clear_message" });
@@ -8345,8 +8350,8 @@ async function putBack(back = true) {
     app[to] = [...app[to], was].slice(-PUT_BACK_DEPTH);
     const next = app[from].at(-1);
     toast(back
-      ? `Put back ${pictureName(want)}. ${next ? `Z puts back ${pictureName(next)}; ` : ""}⇧Z shows ${pictureName(was)} again.`
-      : `Showing ${pictureName(want)} again. Z puts back ${pictureName(was)}.`, false, null, "Undo", PUT_BACK_TOAST_MS);
+      ? `Put back ${pictureName(want, was)}. ${next ? `Z puts back ${pictureName(next, want)}; ` : ""}⇧Z shows ${pictureName(was, want)} again.`
+      : `Showing ${pictureName(want, was)} again. Z puts back ${pictureName(was, want)}.`, false, null, "Undo", PUT_BACK_TOAST_MS);
   }
   renderButtons();
 }
@@ -10716,7 +10721,7 @@ const KEYS = [
   { group: "Playlist", keys: ["Enter"], label: "Add the picked song to the playlist beside the library, after its open item", run: () => addPicked(false), when: canAddPicked },
   { group: "Playlist", keys: ["Mod+z"], label: "Undo the last playlist add, replace or move, group transition, or turn of what's on screen", run: undoMove, when: () => app.mode === "run" && !!app.plUndo },
   { group: "Put back", keys: ["Shift+z"], label: "Show again what Put back took down", run: () => putBack(false), when: () => app.mode === "run" },
-  { group: "Put back", keys: ["z", "Mod+z"], label: "Put back what was showing before, up to five changes back, or a look its toast offers", run: () => (app.plUndo?.z ? undoMove() : putBack()), when: () => app.mode === "run", button: "#putBackBtn" },
+  { group: "Put back", keys: ["z", "Mod+z"], label: "Put back what was showing before, a slide or a look, up to five changes back", run: () => putBack(), when: () => app.mode === "run", button: "#putBackBtn" },
   // ProPresenter's group hot keys. Z stays Undo, as it comes first.
   { group: "Song groups", caps: ["A–Z"], label: "Next group whose name starts with the letter, like C for Chorus", match: (event) => /^[a-z]$/i.test(event.key) && slideKeysHere() && groupSlide(event.key.toLowerCase()) >= 0, run: showGroup },
   { group: "Song groups", caps: ["1–9"], label: "That verse", match: (event) => /^[1-9]$/.test(event.key) && slideKeysHere() && groupSlide(event.key) >= 0, run: showGroup },
