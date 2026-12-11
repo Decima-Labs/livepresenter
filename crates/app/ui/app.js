@@ -59,6 +59,8 @@ const app = {
   warnedPlaylist: null,
   // The slide a clear took off, which Next goes on from while nothing is live.
   resume: null,
+  // The playlist slide a picture, video or live input went up over, which Next goes back to.
+  setAside: null,
   libraryLoading: false,
   libraryEdits: 0,
   // Settings writes saveSettings has sent and the engine hasn't answered yet.
@@ -7068,14 +7070,23 @@ function renderButtons() {
 function renderNext(cue, aim) {
   const items = named("playlists", app.liveFrom?.playlist)?.items;
   const logo = !!cue && logoLive();
-  const key = JSON.stringify(aim >= 0 ? ["aim", cueKey(app.pick.cue), aim, app.slides?.list?.length]
-    : cue ? [cueKey(cue.cue), cue.index, app.liveSlides && app.liveSlidesRead, app.liveFrom, app.soundAt, items, logo] : [cueKey(app.resume?.cue)]);
+  const over = cue ?? app.resume;
+  const back = aim < 0 && over && !over.from && !logo ? app.setAside : null;
+  const key = JSON.stringify([aim >= 0 ? ["aim", cueKey(app.pick.cue), aim, app.slides?.list?.length]
+    : cue ? [cueKey(cue.cue), cue.index, app.liveSlides && app.liveSlidesRead, app.liveFrom, app.soundAt, items, logo] : [cueKey(app.resume?.cue)], back && [cueKey(back.cue), back.index]]);
   if (app.aheadFor !== key) {
     app.aheadFor = key;
+    const backTo = back && `${cueLabel(back.cue)}, slide ${back.index + 1}`;
     app.ahead = aim >= 0 ? aimedAhead(aim)
       : logo ? { say: "Take down logo", slide: app.liveSlides?.[cue.index] ?? null, logo: `Logo is up. Next takes it down and returns to ${slideName(cue)}.` }
+      : back ? { say: `Back to ${backTo}`, slide: null, crossing: true, tip: `Next goes back to ${backTo}.` }
       : !cue && app.resume ? { say: `carries on from ${cueLabel(app.resume.cue)}`, slide: null } : null;
-    if (aim < 0 && cue && app.liveSlides && !logo) aheadOf(cue).then((ahead) => {
+    if (back) invoke("slides", { cue: back.cue }).then((list) => {
+      if (app.aheadFor !== key || !list?.slides[back.index]) return;
+      app.ahead = { ...app.ahead, slide: list.slides[back.index] };
+      drawNext();
+    }).catch(() => {});
+    else if (aim < 0 && cue && app.liveSlides && !logo) aheadOf(cue).then((ahead) => {
       if (app.aheadFor !== key) return;
       app.ahead = ahead;
       drawNext();
@@ -7116,7 +7127,7 @@ function drawNext() {
   const crossing = !!ahead?.crossing;
   const say = !ahead ? "Next" : ahead.end ? ahead.say : `Next · ${ahead.say}${ahead.skips ? ` (skips ${ahead.skips} empty)` : ""}`;
   put($("#nextSay"), say);
-  $("#nextBtn").title = `${ahead?.logo ?? `${say}.`} ${$("#nextBtn").dataset.keys}`;
+  $("#nextBtn").title = `${ahead?.logo ?? ahead?.tip ?? `${say}.`} ${$("#nextBtn").dataset.keys}`;
   put($("#nextLab"), ahead?.logo ? "UNDER THE LOGO" : crossing ? "NEXT ITEM" : "NEXT");
   $("#nextBtn").classList.toggle("crossing", crossing);
   $("#nextMon").classList.toggle("crossing", crossing);
@@ -7983,6 +7994,9 @@ function took(state) {
   // After a clear, Next goes on from the slide it took off, as Space does in ProPresenter.
   if (app.live?.type === "cue" && state?.live?.type === "nothing") app.resume = app.live;
   else if (state?.live?.type !== "nothing") app.resume = null;
+  const now = state?.live;
+  if (now?.type === "cue" && !now.from && (now.cue.kind === "media" || now.cue.kind === "input")) app.setAside = app.live?.type === "cue" && app.live.from ? app.live : app.setAside;
+  else if (now?.type === "cue" || now?.type === "text") app.setAside = null;
   if ((state?.live && state.live.type !== "nothing" && wentUp(state.live) !== wentUp(app.live)) || (state && wentUpBeside(state))) dropPlUndo();
   app.live = state?.live ?? null;
   app.message = state?.message ?? null;
