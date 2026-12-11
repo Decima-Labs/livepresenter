@@ -5,7 +5,7 @@
 
 A loop holds one of the six slot files in <dir> (run_loops.sh names one folder for every pre-pr on the Mac) while it
 runs, so the loops of every pre-pr on the Mac run six at most between them. A loop takes no slot while the Mac's
-1-minute load is over 18, half a load for each core of the 36-core Studio, as the Mac's other sessions and Houston's
+1-minute load is over 28, under one load for each core of the 36-core Studio, as the Mac's other sessions and Houston's
 own timed checks need the rest; it waits, saying so each minute on file descriptor <fd>, the run's own output, as the loop's
 is kept until it ends. --load fixes the load it reads, for a test.
 
@@ -30,7 +30,7 @@ import time
 from typing import IO
 
 SLOTS = 6
-MAX_LOAD = 18.0
+MAX_LOAD = 28.0
 SAY_EVERY = 60.0
 GRACE = 20.0
 
