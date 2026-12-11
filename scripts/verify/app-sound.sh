@@ -30,7 +30,9 @@ read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL 
 files="$scratch/files"
 setup mkdir -p "$files"
 setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=6,volume=4" -ac 2 -c:a aac -b:a 192k "$files/walk-in.m4a"
-setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=660:sample_rate=48000:duration=6" -ac 2 -c:a aac -b:a 192k "$files/hymn.m4a"
+# hymn plays from its button through several steps to Pause, which a busy Mac takes well over 6 s to reach, so it
+# lasts long enough that Pause still lands on it.
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=660:sample_rate=48000:duration=15" -ac 2 -c:a aac -b:a 192k "$files/hymn.m4a"
 for pic in logo:0xb23a48 cross:0x2a9d8f; do
   setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "color=c=${pic#*:}:s=320x180" -frames:v 1 "$files/${pic%%:*}.png"
 done
@@ -86,7 +88,7 @@ wait_for "the engine to finish the fade" '[ "$(playing)" = None ]' '"$cli" audio
 [ "$(ui all-faded rows)" = '["welcome"]' ] && ok "the Media shelf holds the video and leaves the sounds to the Audio shelf" || fail "the Media shelf: $(cat "$evidence/all-faded.json")"
 
 ask bin 'd.$("#shelves [data-shelf=audio]").click();await d.until(s=>s.tracks.length===2&&s.bar==="Not playing"&&s.pp==="Play")'
-[ "$(ui bin tracks)" = '["hymn|0:06", "walk-in|0:06"]' ] && ok "the Audio shelf lists each sound with its length" || fail "the Audio shelf: $(cat "$evidence/bin.json")"
+[ "$(ui bin tracks)" = '["hymn|0:15", "walk-in|0:06"]' ] && ok "the Audio shelf lists each sound with its length" || fail "the Audio shelf: $(cat "$evidence/bin.json")"
 ask binpick 'd.$$("#shelf .track").find(b=>b.querySelector(".t").textContent==="hymn").click();await d.until(s=>s.picked==="hymn"&&!d.$("#audioAdd").disabled);await d.hold(1000)'
 [ "$(playing)" = None ] && [ "$(ui binpick bar)" = "Not playing" ] && [ "$(ui binpick cue)" = hymn ] && [ "$(ui binpick addTo)" = True ] \
   && ok "clicking a track picks it, plays nothing and opens it in the header, so its Add to playlist adds hymn" || fail "clicking a track: engine $(playing), app $(cat "$evidence/binpick.json")"
@@ -106,7 +108,7 @@ wait_for "the bin's Stop to fade the sound out" '[ "$(playing)" = None ]' '"$cli
 ask binplay 'd.$$("#shelf .track").find(b=>b.querySelector(".t").textContent==="hymn").parentElement.querySelector(":scope > button.rowplay").click();await d.until(s=>s.bar==="hymn \u00b7 1 of 2"&&s.on==="hymn"&&s.pp==="Pause"&&s.left!=="")'
 ask counted 'const from=d.snap("").left;await d.hold(1000);await d.until(s=>s.left!==""&&s.left!==from)'
 started="$(secs "$(ui binplay left)")"; counted="$(secs "$(ui counted left)")"
-[ "$(queued)" = hymn,walk-in ] && [ "$started" -ge 4 ] && [ "$started" -le 6 ] && [ "$counted" -lt "$started" ] \
+[ "$(queued)" = hymn,walk-in ] && [ "$started" -ge 13 ] && [ "$started" -le 15 ] && [ "$counted" -lt "$started" ] \
   && ok "a track's play button plays the shelf through from it, round to the top, with a countdown from $(ui binplay left) to $(ui counted left)" || fail "playing from the Audio shelf: engine $(queued), app $(cat "$evidence/binplay.json") then $(cat "$evidence/counted.json")"
 width="$(ui counted npw)"
 [ "$(ui counted np)" = '["audio|hymn"]' ] && [ "$(ui counted npleft)" = "$(ui counted left)" ] && [ -n "$width" ] && [ "$width" != 0% ] \
