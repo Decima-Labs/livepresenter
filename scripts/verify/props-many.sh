@@ -156,10 +156,10 @@ keep_picture() {
 nth() { printf '{const f=d.$$("#macSteps select")[%s];f.value="%s";f.dispatchEvent(new Event("input"))}' "$1" "$2"; }
 pick() { printf 'd.$("%s").value="%s";d.$("%s").dispatchEvent(new Event("change"));' "$1" "$2" "$1"; }
 
-ask shelf 'await d.until(s=>s.link==="up"&&s.pressed==="church-logo,bug"&&s.tilesOff===0);'"$(picture 'section.propshelf' shelf)"
+ask shelf 'd.$("#shelves [data-shelf=media]").click();d.$("#binTabs [data-bintab=props]").click();await d.until(s=>s.link==="up"&&s.pressed==="church-logo,bug"&&s.tilesOff===0);'"$(picture '#binProps' shelf)"
 keep_picture shelf
 [ "$(ui shelf what)" = "Church logo and Bug are up. Click one to take it down, or press F4 for all." ] && [ "$(ui shelf key)" = "Take all 2 props off" ] \
-  && ok "with two props up both tiles are pressed and the Live column names both" || fail "the shelf with two up: $(cat "$evidence/shelf.json")"
+  && ok "with two props up both tiles are pressed and the Props tab names both" || fail "the shelf with two up: $(cat "$evidence/shelf.json")"
 ask one-off 'd.$("#propShelf [data-prop=bug]").click();await d.until(s=>s.pressed==="church-logo")'
 [ "$(up)" = "church-logo" ] && [ "$(ui one-off what)" = "Church logo is up. Click it or press F4 to take it down." ] \
   && ok "a click on the bug's tile takes the bug down alone" || fail "one tile off: up $(up), app $(cat "$evidence/one-off.json")"
