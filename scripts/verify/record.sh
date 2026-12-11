@@ -82,6 +82,12 @@ record_api() {
     ${2:+--data-binary "$2"} "http://127.0.0.1:$port/v1/record"
 }
 status() { record_api GET > "$evidence/status-$1.json" 2>> "$log"; }
+# caught_up: whether the recording has sent frames to catch up and sends no more than a few a second beyond the clock's.
+caught_up() {
+  status catch-a && hold 1 && status catch-b \
+    && python3 -I -c 'import json,sys; a, b = (json.load(open(f))["recording"]["frames_held"] for f in sys.argv[1:]); sys.exit(0 if 0 < a and b - a <= 5 else 1)' \
+      "$evidence/status-catch-a.json" "$evidence/status-catch-b.json" 2>> "$log"
+}
 # Encoders this loop's engines started, by the socket in their own temp folder, so another run's encoder or an
 # engine's started since don't count, and one a killed engine left behind still does.
 recorders() { pgrep -f "f32le -ac 2 -ar 48000 -i unix:$sockets/" 2>/dev/null; }
@@ -214,6 +220,10 @@ if record_api POST '{"format":"h264"}' > "$evidence/start-stall.json" 2>> "$log"
   hold 12
   kill -CONT $encoder
   hold 4
+  # FFmpeg then works through the frames held back while it was paused, which a busy Mac takes many seconds over, so
+  # the recording stops once the frames held stop climbing, not after a fixed wait that cuts the catch-up short.
+  wait_for --within 90 "the encoder to catch up on the frames held while it was paused" caught_up \
+    "cat '$evidence/status-catch-a.json' '$evidence/status-catch-b.json'" || :
   record_api DELETE > "$evidence/stop-stall.json" 2>> "$log"
   file="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["last_file"] or "")' "$evidence/stop-stall.json" 2>> "$log")"
   if [ -s "$file" ]; then
