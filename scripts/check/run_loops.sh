@@ -78,9 +78,11 @@ one() {
   mark="$(uuidgen)"
   echo "$mark" > "$logs/$loop.mark"
   # The group's leader becomes the port locks, which run the loop, so they and all the loop starts end with the group.
+  # It leads a session of its own as well, with no terminal: a loop in a group of its own that reads the terminal of
+  # the shell that ran pre-pr, as security unlock-keychain does for a password when there is one, is stopped for good.
   # Python ignores SIGPIPE and SIGXFSZ, and an exec keeps that, so it puts them back as its subprocess does: a loop's
   # writer into a pipe whose reader has gone ends, and a write past the file size limit kills the writer.
-  LIVEPRESENTER_LOOP="$mark" python3 -I -c 'import os, signal, sys; signal.signal(signal.SIGPIPE, signal.SIG_DFL); signal.signal(signal.SIGXFSZ, signal.SIG_DFL); os.setpgid(0, 0); os.execvp(sys.argv[1], sys.argv[1:])' ${locks[@]+"${locks[@]}"} "$dir/$loop" > "$logs/$loop.log" 2>&1 < /dev/null &
+  LIVEPRESENTER_LOOP="$mark" python3 -I -c 'import os, signal, sys; signal.signal(signal.SIGPIPE, signal.SIG_DFL); signal.signal(signal.SIGXFSZ, signal.SIG_DFL); os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' ${locks[@]+"${locks[@]}"} "$dir/$loop" > "$logs/$loop.log" 2>&1 < /dev/null &
   group=$!
   echo "$group" > "$logs/$loop.group"
   if wait "$group"; then status=passed; else status=failed; touch "$logs/failed" "$logs/$loop.failed"; fi

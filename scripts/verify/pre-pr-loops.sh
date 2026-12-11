@@ -5,7 +5,8 @@
 # never run two loops whose headers name the same port in "# Serial: port <n>" beside each other; that each loop's output prints in one piece; and that a failing
 # loop fails the run naming it, "FAILED at loop <name>", while the output of the loops that passed still prints; that a
 # loop's writer into a closed pipe dies of SIGPIPE and one past the file size limit of SIGXFSZ; that a loop's child
-# in a process group of its own ends with the loop; and
+# in a process group of its own ends with the loop; that a loop which asks the terminal for a password, run from one,
+# finds none rather than stopping the run for good; and
 # that a folder of stand-in loops exported in the environment is never run, since only the --dir flag names one.
 # Paths: ^scripts/check/run_loops\.sh$
 # Paths: ^scripts/pre-pr\.sh$
@@ -117,6 +118,31 @@ if [ "$code" = 0 ] && [ -n "$escaped" ] && ! kill -0 "$escaped" 2>/dev/null; the
 else
   fail "a loop's child in a process group of its own: exit $code, pid ${escaped:-none} $(ps -o pid=,pgid=,command= -p "${escaped:-0}")"
   [ -z "$escaped" ] || kill "$escaped" 2>/dev/null
+fi
+
+# A loop that asks the terminal for a password, as security unlock-keychain does when there is one, run from a
+# terminal: in a process group of its own the read would stop it for good, and the run with it.
+setup_to "$loops/terminal.sh" cat <<'EOF'
+#!/bin/bash
+# Proves: a made-up loop that reads a password from the terminal when it has one
+if { exec 3< /dev/tty; } 2> /dev/null; then read -r -t 5 _ <&3; echo "read the terminal: $?"; exit 1; fi
+echo "no terminal"
+EOF
+setup chmod +x "$loops/terminal.sh"
+tag=terminal
+rm -f "$loops/runs/"*
+script -q /dev/null "$root/scripts/check/run_loops.sh" --dir "$loops" --load 10000 terminal.sh > "$evidence/$tag.err" 2>&1 < /dev/null &
+watched=$!
+end=$((SECONDS + 30))
+while kill -0 "$watched" 2> /dev/null && [ "$SECONDS" -lt "$end" ]; do sleep 0.2; done
+if kill -0 "$watched" 2> /dev/null; then
+  fail "a loop that asks the terminal for a password: the run still waits after 30 s: $(ps -o pid=,stat=,command= -p "$(pgrep -f "$loops/terminal.sh" | paste -sd, -)" 2> /dev/null)"
+  stop_pid -HUP "$watched"
+else
+  wait "$watched"; code=$?
+  [ "$code" = 0 ] && grep -q "no terminal" "$evidence/$tag.err" \
+    && ok "a loop that asks the terminal for a password, run from one, finds none and the run goes on" \
+    || fail "a loop that asks the terminal for a password: exit $code, $(tr -d '\r' < "$evidence/$tag.err" | tail -3)"
 fi
 
 made broken.sh 0 1
