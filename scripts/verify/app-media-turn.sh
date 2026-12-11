@@ -55,7 +55,10 @@ tile='const tile=(n)=>d.$$("#shelf .tile").find(b=>b.querySelector(".t").textCon
 wide='await d.until(s=>/^640x360$/.test(s.thumb));'
 tall='await d.until(s=>/^\d+x\d+$/.test(s.thumb)&&+s.thumb.split("x")[1]>+s.thumb.split("x")[0]);'
 # replace <file js>: picks that file in board's Replace… file dialog, as the operator would, keeping the dialog's accept list.
-replace() { printf '%s' "$tile$(right 'tile("board")')"'d.$("#replaceFile").click=()=>{};'"$(choose 'Replace…')"'d.accept=d.$("#replaceFile").accept;{const dt=new DataTransfer();dt.items.add('"$1"');const i=d.$("#replaceFile");i.files=dt.files;i.dispatchEvent(new Event("change",{bubbles:true}));}'; }
+# It hides the toast before, so a wait for the toast that follows sees Replace's own, never the step before's.
+# hide: hides the toast and holds the clock of the next, as hideToast lets go of every hold.
+hide='hideToast();holdToast("loop");'
+replace() { printf '%s' "$hide$tile$(right 'tile("board")')"'d.$("#replaceFile").click=()=>{};'"$(choose 'Replace…')"'d.accept=d.$("#replaceFile").accept;{const dt=new DataTransfer();dt.items.add('"$1"');const i=d.$("#replaceFile");i.files=dt.files;i.dispatchEvent(new Event("change",{bubbles:true}));}'; }
 # An all-blue picture, a file called a picture that isn't one, and one called a video.
 sky='await new Promise(r=>{const c=document.createElement("canvas");c.width=64;c.height=36;const g=c.getContext("2d");g.fillStyle="#0000ff";g.fillRect(0,0,64,36);g.fillStyle="#ffffff";g.fillRect(0,0,8,8);c.toBlob(b=>r(new File([b],"sky.png",{type:"image/png"})),"image/png")})'
 broken='new File([new TextEncoder().encode("not a picture at all")],"broken.png",{type:"image/png"})'
@@ -63,7 +66,9 @@ film='new File([new TextEncoder().encode("a video")],"film.mp4",{type:"video/mp4
 
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
 
-ask picked "$tile"'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=media]").click();await d.until(()=>tile("board"));tile("board").click();await d.until(s=>s.set&&!s.busy);'"$wide"
+# The toast's clock is held from here until the step that watches a toast go, as the pointer holds it on the toast: on a
+# busy Mac a turn's thumbnail can take longer than its toast stays, and the ⌘Z and Undo after it need the toast up.
+ask picked "$hide$tile"'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=media]").click();await d.until(()=>tile("board"));tile("board").click();await d.until(s=>s.set&&!s.busy);'"$wide"
 "$cli" live cue '{"kind":"media","media":"board"}' > /dev/null 2>> "$log" || fail "cueing the picture"
 wait_for "the picture live as it came" 'white plain 100,100 1820,100' 'marks plain 100,100 1820,100' \
   && [ "$(ui picked turn)" = "As it came" ] && [ "$(ui picked reset)" = True ] \
@@ -71,7 +76,7 @@ wait_for "the picture live as it came" 'white plain 100,100 1820,100' 'marks pla
   || fail "the picture as it came: frame $(marks plain 100,100 1820,100), app $(cat "$evidence/picked.json")"
 
 ask menu "$tile$(right 'tile("board")')"
-ask right "$(choose 'Rotate 90° right')$tall"'await d.until(s=>s.toast!=="")'
+ask right "$hide$(choose 'Rotate 90° right')$tall"'await d.until(s=>s.toast!=="")'
 menu="$(ui menu menu)"
 [ "$(python3 -I -c 'import json,sys; print(json.dumps(json.loads(sys.argv[1])[:4], ensure_ascii=False))' "$menu")" = '["board", "Rotate 90° left", "Rotate 90° right", "Flip horizontally"]' ] \
   && [[ "$menu" == *'"Replace…"'* ]] && [[ "$menu" != *'"As it came"'* ]] && [ "$(ui right thumb)" = 202x360 ] && [ "$(media board rotation flip)" = "right False" ] \
@@ -102,7 +107,7 @@ ask left 'd.$("#mediaSet [data-turn=left]").click();await d.until(s=>s.turn==="F
   && ok "the Rotate 90° left button turns what shows a quarter back, its corner now bottom right, and the thumbnail stands up again" \
   || fail "the Rotate 90° left button: engine $(media board rotation flip), frame $(marks left 1190,980 1190,100), app $(cat "$evidence/left.json")"
 
-ask reset 'd.$("#mediaSet [data-turn=reset]").click();await d.until(s=>s.turn==="As it came"&&!s.busy&&s.toast!=="");'"$wide"
+ask reset "$hide"'d.$("#mediaSet [data-turn=reset]").click();await d.until(s=>s.turn==="As it came"&&!s.busy&&s.toast!=="");'"$wide"
 [ "$(media board rotation flip)" = "none False" ] && [ "$(ui reset reset)" = True ] && [ "$(ui reset toast)" = "Put board back as it came. ⌘Z turns it back." ] \
   && wait_for "the live picture as it came again" 'white reset 100,100 1820,100' 'marks reset 100,100 1820,100' \
   && ok "As it came undoes every turn and the flip at once, then turns itself off" \
@@ -170,7 +175,7 @@ ask held "await d.until(()=>onScreen(\"media\").includes(\"board\"));$(replace "
 
 "$cli" live clear > /dev/null 2>> "$log"
 "$cli" prop show board --corner top-right > /dev/null 2>> "$log" || fail "showing the logo as a corner prop"
-ask bug "await d.until(()=>app.live?.type!==\"cue\"&&onScreen(\"media\").includes(\"board\"));$(replace "$sky")"'await d.until(s=>s.toast!=="");const replacing=d.snap("").toast;hideToast();'"$(right 'tile("board")')$(choose 'Delete')"'await d.until(s=>s.toast!=="");d.report({tag:"bug-replace",toast:replacing});'
+ask bug "await d.until(()=>app.live?.type!==\"cue\"&&onScreen(\"media\").includes(\"board\"));$(replace "$sky")"'await d.until(s=>s.toast!=="");const replacing=d.snap("").toast;'"$hide""$(right 'tile("board")')$(choose 'Delete')"'await d.until(s=>s.toast!=="");d.report({tag:"bug-replace",toast:replacing});'
 [ "$(grep -m1 '"tag":"bug-replace"' "$report" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["toast"])')" = "board is on screen now, so it can't be replaced." ] \
   && [ "$(ui bug toast)" = "board is on screen now, so it can't be deleted." ] && [ "$(ids)" = "board clip mark" ] \
   && ok "Replace… and Delete are both refused while the picture is up as the logo in a corner prop" \
@@ -203,7 +208,7 @@ wait_for "the new file live" 'shot sky && near "$(at sky 960 540)" 0000ff' 'at s
   && ok "Replace… brings the new file in under the picture's id and name, as it came, its corner top left, keeping its playlist place and the logo, and the toast says the turn went and Undo brings it back" \
   || fail "Replace…: engine $(media board name rotation flip), playlist $items, logo $(logo), frame $(at sky 960 540) $(at sky 100 100) $(at sky 100 980), app $(cat "$evidence/replaced.json")"
 
-ask onair 'await d.until(()=>onScreen("media").includes("board"));d.$("#toastUndo").click();await d.until(s=>s.toast.startsWith("board is on screen now"))'
+ask onair 'await d.until(()=>onScreen("media").includes("board"));d.$("#toastUndo").click();holdToast("loop");await d.until(s=>s.toast.startsWith("board is on screen now"));holdToast("loop")'
 "$cli" live clear > /dev/null 2>> "$log"
 ask putback 'await d.until(()=>!onScreen("media").includes("board"));d.$("#toastUndo").click();await d.until(s=>s.toast==="Put back board, flipped and turned upside down")'
 "$cli" live cue '{"kind":"media","media":"board"}' > /dev/null 2>> "$log"
@@ -214,7 +219,7 @@ ask putback 'await d.until(()=>!onScreen("media").includes("board"));d.$("#toast
   || fail "Undo of Replace…: engine $(ids) $(media board name rotation flip), frame $(at back 960 540) $(marks back 100,980 100,100), app $(cat "$evidence/onair.json") $(cat "$evidence/putback.json")"
 
 "$cli" live clear > /dev/null 2>> "$log"
-ask expired "await d.until(()=>!onScreen(\"media\").includes(\"board\"));$(replace "$sky")"'await d.until(s=>s.toast==="Replaced board and put it as it came. Undo puts the old one back, flipped and turned upside down.");await d.until(s=>s.toast==="")'
+ask expired "await d.until(()=>!onScreen(\"media\").includes(\"board\"));$(replace "$sky")releaseToast(\"loop\");"'await d.until(s=>s.toast==="Replaced board and put it as it came. Undo puts the old one back, flipped and turned upside down.");await d.until(s=>s.toast==="")'
 wait_for "the old file to go with the toast" '[ "$(ids)" = "board clip mark" ]' 'ids' \
   && "$cli" live cue '{"kind":"media","media":"board"}' > /dev/null 2>> "$log" && wait_for "the new file live" 'shot new && near "$(at new 960 540)" 0000ff' 'at new 960 540' \
   && ok "the old file is kept only while the replace toast shows, and goes with it" \
