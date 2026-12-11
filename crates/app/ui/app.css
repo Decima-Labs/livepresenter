@@ -280,6 +280,15 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .livehead { position: relative; display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-4); row-gap: var(--s-5); }
 .livehead h2 { margin: 0; font-size: var(--t-md); font-weight: var(--w-semi); color: var(--text-2); }
 .onair { font: var(--w-bold) var(--t-2xs) var(--font); letter-spacing: .08em; color: var(--live-ink); background: var(--live); padding: var(--s-2) var(--s-4); border-radius: var(--r-sm); }
+.logotog { display: inline-flex; align-items: center; gap: var(--s-3); height: 26px; padding: 0 var(--s-3) 0 var(--s-1); border-radius: var(--r-sm); border: 1px solid var(--line); background: var(--raised); color: var(--text-2); font: var(--w-semi) var(--t-xs) var(--font); white-space: nowrap; }
+.logotog .pic { position: relative; display: grid; place-items: center; width: 32px; height: 18px; border-radius: var(--r-xs); overflow: hidden; background: var(--bg); }
+.logotog .pic svg { width: 12px; height: 12px; }
+.logotog .pic img { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain; background: var(--bg); }
+.logotog kbd { font-size: var(--t-2xs); padding: 0; border: 0; background: none; color: var(--text-3); }
+.logotog:hover:not(:disabled) { border-color: var(--line-2); background: var(--hover); }
+.logotog:disabled { color: var(--text-3); cursor: default; }
+.logotog[aria-pressed=true] { border-color: transparent; background: var(--live); color: var(--live-ink); box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px var(--live); }
+.logotog[aria-pressed=true] kbd { color: inherit; }
 .onair.off { background: var(--raised); color: var(--text-3); box-shadow: inset 0 0 0 1px var(--line); }
 .recpill { display: inline-flex; align-items: center; gap: var(--s-2); font: var(--w-bold) var(--t-2xs) var(--font); font-variant-numeric: tabular-nums; color: var(--live); padding: var(--s-2) var(--s-4); border-radius: var(--r-sm); box-shadow: inset 0 0 0 1px var(--live); white-space: nowrap; }
 .recpill[data-state=connecting], .recpill[data-state=reconnecting] { color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn); }
@@ -650,6 +659,10 @@ input[type=range]:is(:focus-visible, :where(.keyed) :is(:focus, [data-ring])) { 
 svg[hidden] { display: none; }
 /* The Clear panel: Clear all across the top, then one key per layer, as volunteers know it from ProPresenter. */
 .clears { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); padding: var(--s-4); border-radius: var(--r-lg); background: var(--bg); border: 1px solid var(--line); }
+/* Five layer keys under Clear all: three across, then two. */
+.clears { grid-template-columns: repeat(6, minmax(0, 1fr)); }
+.clears .layer { grid-column: span 2; }
+.clears #clearMsgBtn, .clears #clearAudioBtn { grid-column: span 3; }
 .clears kbd { font-size: var(--t-2xs); padding: 0 var(--s-2); border: 0; background: none; color: var(--text-3); }
 .clearall { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: var(--s-4); height: 38px; border-radius: var(--r); font-weight: var(--w-semi); white-space: nowrap; background: var(--live); color: var(--live-ink); transition: transform .12s var(--ease), filter .15s; }
 .clearall kbd { color: inherit; }
@@ -681,6 +694,9 @@ svg[hidden] { display: none; }
   .liverow .mini .lbl .dot { display: none; }
   .np { padding: var(--s-2) var(--s-4); }
   .onchip { height: 24px; }
+  .logotog { height: 20px; padding-right: var(--s-1); }
+  .logotog .pic { height: 14px; }
+  .logotog .wide { display: none; }
   .onairstrip { min-height: 24px; }
   .livecol.more { -webkit-mask-image: linear-gradient(to bottom, currentColor calc(100% - 16px), transparent); mask-image: linear-gradient(to bottom, currentColor calc(100% - 16px), transparent); }
   .livecol .btn { height: 34px; }

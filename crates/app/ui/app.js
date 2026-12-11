@@ -6944,7 +6944,8 @@ function renderButtons() {
   const logo = app.logo && named("media", app.logo);
   $("#logoBtn").disabled = !up || app.sending;
   $("#logoBtn").setAttribute("aria-pressed", String(logoLive()));
-  $("#logoBtn").title = logo ? "Show logo (F12). Puts your logo over everything; press again to go back." : "Choose a picture to be the logo; then F12 shows it";
+  $("#logoBtn").title = logo ? `${logoLive() ? "Take" : "Put"} ${logo.name} ${logoLive() ? "off" : "on"} every screen (F12); right-click to change it` : "Choose a picture to be the logo; then F12 shows it";
+  renderLogoPic();
   renderScreenControls();
   renderClears();
   renderStageNote();
@@ -7666,6 +7667,16 @@ function skippedBetween(was, now) {
   return (named("playlists", now.playlist)?.items ?? []).slice(was.at + 1, now.at)
     .filter((cue) => cue.kind !== "header" && !(cue.kind === "media" && named("media", cue.media)?.kind === "audio"))
     .map(cueLabel);
+}
+
+// The Live header's Logo toggle shows the logo's own picture, or a shield while there is none.
+function renderLogoPic() {
+  const pic = $("#logoPic");
+  const id = app.logo && named("media", app.logo) ? app.logo : "";
+  if (pic.dataset.logo === id) return;
+  pic.dataset.logo = id;
+  pic.querySelector("img")?.remove();
+  if (id) mediaThumb(id).then((url) => url && pic.dataset.logo === id && pic.append(el("img", { src: url, alt: "" })));
 }
 
 // The church's logo: a picture from Media, chosen with Use as logo and kept in the engine's settings.
