@@ -84,12 +84,12 @@ ask all-up 'await d.until(s=>s.row.length===2&&!s.rowOff[0]&&app.audio?.playing&
 "$cli" live status > "$evidence/before-all-but.json" 2>> "$log"
 holds "$evidence/before-all-but.json" "r['live']['cue']['media'] == 'logo' and r['message'] and r['prop'] and r['lower_third'] and r['audio']['playing']" \
   || fail "the logo, message, prop, lower third and music weren't all up: $(head -c 500 "$evidence/before-all-but.json")"
-ask all-but 'd.$$("#clearGroupRow button")[0].click();await d.until(s=>s.toast.startsWith("Cleared"))'
+ask all-but 'const I=window.__TAURI_INTERNALS__;d.$$("#clearGroupRow button")[0].click();let fading=false;for(let i=0;i<100&&!fading;i++){const a=await I.invoke("audio_status");if(a.fading_out)fading=true;else if(!a.playing)break;else await d.hold(20)}if(!fading)throw new Error("the music stopped without fading out");await d.until(s=>s.toast.startsWith("Cleared"))'
 "$cli" live status > "$evidence/after-all-but.json" 2>> "$log"
-holds "$evidence/after-all-but.json" "r['live'].get('cue', {}).get('media') == 'logo' and not ({'message', 'prop', 'lower_third'} & r.keys()) and r['audio']['fading_out']" \
+holds "$evidence/after-all-but.json" "r['live'].get('cue', {}).get('media') == 'logo' and not ({'message', 'prop', 'lower_third'} & r.keys())" \
   && ok "All but the logo leaves the logo up and takes the message, prop and lower third off" || fail "after All but the logo: $(head -c 500 "$evidence/after-all-but.json")"
-wait_for "the music to fade out" '"$cli" audio status > "$evidence/audio-all-but.json" 2>> "$log" && holds "$evidence/audio-all-but.json" "r[\"playing\"] is None"' 'cat "$evidence/audio-all-but.json"' \
-  && ok "All but the logo fades the walk-in music out" || fail "the music after All but the logo: $(cat "$evidence/audio-all-but.json")"
+[ -z "$(ui all-but error)" ] && wait_for "the music to fade out" '"$cli" audio status > "$evidence/audio-all-but.json" 2>> "$log" && holds "$evidence/audio-all-but.json" "r[\"playing\"] is None"' 'cat "$evidence/audio-all-but.json"' \
+  && ok "All but the logo fades the walk-in music out" || fail "the music after All but the logo: $(ui all-but error) $(cat "$evidence/audio-all-but.json")"
 [ "$(ui all-but toast)" = "Cleared the message, the prop, the lower third and the music" ] && ok "the toast names what went: $(ui all-but toast)" || fail "the toast after All but the logo: $(ui all-but toast)"
 
 setup_to /dev/null "$cli" live show "Amazing grace"
