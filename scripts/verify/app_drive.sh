@@ -160,10 +160,15 @@ start_app() {
   grep -q "\"tag\":\"ready-$name\",\"booted\":true" "$report" || { fail "the app's page loaded but app.js never ran"; return 1; }
 }
 
-# page_errors: notes each error the page threw that nothing caught, and fails if there was one.
+# page_errors: notes each error the page threw that nothing caught, and fails if there was one. WebKit reports a resize
+# that a ResizeObserver's callback makes as this error, though it only means the callback sees it a frame later, so
+# that one line, word for word, isn't an error of the app's.
 page_errors() {
-  grep -q '"tag":"page-error"' "$report" || return 1
-  fail "the app's page threw: $(grep '"tag":"page-error"' "$report" | head -3 | tr '\n' ' ')"
+  local thrown
+  thrown="$(grep '"tag":"page-error"' "$report" \
+    | grep -vxF '{"tag":"page-error","error":"ResizeObserver loop completed with undelivered notifications. at tauri://localhost/:0"}')"
+  [ -n "$thrown" ] || return 1
+  fail "the app's page threw: $(head -3 <<< "$thrown" | tr '\n' ' ')"
 }
 
 

@@ -797,20 +797,95 @@ def marked(base: str, sha: str, path: str, scripts: dict[str, str]) -> Reached |
     return names | ids, wide, own
 
 
-def driven(sha: str, path: str, reach: Reach, drivers: set[str], fallback: bool = True) -> set[str]:
+def written(scripts: dict[str, str], functions: set[str], tree: list[Element]) -> tuple[set[str], set[str]] | None:
+    """What the functions write to: the names their bodies find an element by, as `$("#id")` or a selector in a
+    string, with every name within the elements of the markup holding one, for any loop; and every name in those
+    elements' regions, for a loop that measures the page. None when no name they find is in the markup."""
+    names: set[str] = set()
+    for text in scripts.values():
+        lines = text.splitlines()
+        for name, first, last in js_blocks(text):
+            if name not in functions:
+                continue
+            for line in lines[first - 1:last]:
+                names |= line_ids(line)
+                for literal in JS_STRING.finditer(line):
+                    body = next((g for g in literal.groups() if g is not None), "")
+                    names |= set(re.findall(r"[.#][A-Za-z_][\w-]*", body))
+    at = [n for n, element in enumerate(tree) if element.names & names]
+    if not at:
+        return None
+    return names | {x for n in at for i in inside(tree, n) for x in tree[i].names}, laid_out(tree, at)
+
+
+def using(scripts: dict[str, str], functions: set[str]) -> set[str]:
+    """The page's functions whose bodies use any of the functions by name."""
+    used = re.compile(r"(?<![\w$.])(?:" + "|".join(re.escape(f) for f in sorted(functions)) + r")(?![\w$])")
+    found: set[str] = set()
+    for text in scripts.values():
+        lines = text.splitlines()
+        for name, first, last in js_blocks(text):
+            if name and name not in functions and any(used.search(line) for line in lines[first - 1:last]):
+                found.add(name)
+    return found
+
+
+def pressing(sha: str, scripts: dict[str, str], functions: set[str]) -> set[str]:
+    """The loops at sha that press a key the page's table of keys runs any of the functions on, as `key:"F1"`."""
+    used = re.compile(r"(?<![\w$.])(?:" + "|".join(re.escape(f) for f in sorted(functions)) + r")(?![\w$])")
+    keys: set[str] = set()
+    for text in scripts.values():
+        for line in text.splitlines():
+            entry = re.search(r"\bkeys:\s*\[([^\]]*)\]", line)
+            if entry and used.search(line[entry.end():]):
+                keys |= {k.rsplit("+", 1)[-1] or "+" for k in re.findall(r'"([^"]+)"', entry.group(1))}
+    if not keys:
+        return set()
+    patterns = [arg for key in sorted(keys) for form in ('key:"', 'key: "') for arg in ("-e", f'{form}{key}"')]
+    hits = subprocess.run(["git", "grep", "-l", "-F", *patterns, sha, "--", f"{VERIFY}*.sh"],
+                          capture_output=True).stdout.decode()
+    return {line.split(":", 1)[1][len(VERIFY):] for line in hits.splitlines()} - {PLANTER}
+
+
+def driven(sha: str, path: str, reach: Reach, drivers: set[str], measuring: set[str], scripts: dict[str, str],
+           fallback: bool = True) -> set[str]:
     """The loops that drive the page and reach each function: through its own elements or calls or those of the
-    functions that use it; failing those, through everything that uses those in turn; and if none does and the
-    function itself may have broken, it could break anything the page does, so every loop that drives the page."""
+    functions that use it. Failing those, the loops that reach any function that uses its users, and so on; and when
+    the function itself may have broken, whichever picks fewer loops of those and of where it writes, or where the
+    nearest functions that use it, in turn, do: the loops that read a name within the elements of the markup they find
+    and those that measure their regions, with the loops that press a key that runs it, one of those functions, or one
+    that uses them, since a key can run it with no element read. If neither picks a loop and the function itself may
+    have broken, it could break anything the page does, so every loop that drives the page."""
     reads: set[str] = set()
+    tree: list[Element] | None = None
     for function, ((found, users), (far_ids, far_users)) in sorted(reach.items()):
         hit = (reading(sha, found) | calling(sha, {function} | users)) & drivers
         if not hit:
-            hit = (reading(sha, far_ids) | calling(sha, far_users)) & drivers
-            print(f"loops: {' '.join(sorted(hit)) or 'none'}, because {path} reaches {function}, "
-                  "which no loop reaches but through the functions that use its users", file=sys.stderr)
+            far = (reading(sha, far_ids) | calling(sha, far_users)) & drivers
+            writes: set[str] = set()
+            if fallback:
+                tree = tree if tree is not None else markup_tree(shown(sha, MARKUP)) or []
+                wide, level, seen = None, {function}, {function}
+                while wide is None and level:
+                    wide = written(scripts, level, tree)
+                    level = using(scripts, level) - seen
+                    seen |= level
+                writes = (read_by(sha, wide[0]) & drivers) | (read_by(sha, wide[1]) & measuring) if wide else set()
+                if writes:
+                    writes |= pressing(sha, scripts, seen) & drivers
+            if far and (not writes or len(far) <= len(writes)):
+                hit = far
+                print(f"loops: {' '.join(sorted(hit))}, because {path} reaches {function}, which no loop reaches but "
+                      "through the functions that use its users", file=sys.stderr)
+            elif writes:
+                hit = writes
+                print(f"loops: {' '.join(sorted(hit))}, because {path} reaches {function}, which no loop reaches but "
+                      "where it or the nearest functions that use it write, or by a key that runs one of those or a "
+                      "function that uses them", file=sys.stderr)
         if not hit and fallback:
-            print(f"loops: every loop that drives the page, because {path} reaches {function}, "
-                  "which no loop reads an element of or calls", file=sys.stderr)
+            print(f"loops: every loop that drives the page, because {path} reaches {function}, which no loop reads an "
+                  "element of or calls, through any function that uses it, and where it and the functions that use it "
+                  "write is in no element of the markup a loop reads", file=sys.stderr)
             hit = drivers
         reads |= hit
     return reads
@@ -833,7 +908,7 @@ def page_loops(base: str, sha: str, path: str, scripts: dict[str, str], loops: T
     measuring = {n for n in drivers if loops[n].measures}
     reads = read_by(sha, names) & drivers
     reads |= measuring if wide is None else read_by(sha, wide) & measuring
-    return reads | driven(sha, path, reach_of(own, scripts), drivers, fallback=path == MARKUP)
+    return reads | driven(sha, path, reach_of(own, scripts), drivers, measuring, scripts, fallback=path == MARKUP)
 
 
 def select(base: str, sha: str) -> list[str]:
@@ -885,7 +960,8 @@ def select(base: str, sha: str) -> list[str]:
                     if PAGE_SCRIPT.search(path):
                         ids, reach = page_reach(base, sha, path, scripts)
                         reads = reading(sha, ids) & drivers
-                        reads |= driven(sha, path, reach, drivers)
+                        measuring = {n for n in drivers if loops[n].measures}
+                        reads |= driven(sha, path, reach, drivers, measuring, scripts)
                     else:
                         reads = page_loops(base, sha, path, scripts, loops, drivers)
                     if reads - picked:
