@@ -108,12 +108,14 @@ spawn() {
   checks=$((checks + 1))
   { ("$@") || note "FAIL $1 $2 stopped before its verdict (exit $?)"; printf x >&3; } &
 }
-# fresh <branch>|-: a new worktree of the scratch repo at main for this check, on a new branch or detached.
+# fresh <branch>|-: a new worktree of the scratch repo at main for this check, on a new branch or detached. The adds
+# take turns: git worktree add reads every other worktree's admin folder, and fails ("failed to read
+# .git/worktrees/10/commondir") on one that another add has only half made.
 fresh() {
-  local tree="$trees/$checks"
-  if [ "$1" = - ]; then git -C "$scratch" worktree add -q --detach "$tree" main
-  else git -C "$scratch" worktree add -q -b "$1" "$tree" main
-  fi > /dev/null 2>&1 || { note "FAIL couldn't add a worktree at $tree for $1"; return 1; }
+  local tree="$trees/$checks" err
+  if [ "$1" = - ]; then err=$(lockf "$top/adds" git -C "$scratch" worktree add -q --detach "$tree" main 2>&1)
+  else err=$(lockf "$top/adds" git -C "$scratch" worktree add -q -b "$1" "$tree" main 2>&1)
+  fi || { note "FAIL couldn't add a worktree at $tree for $1: $err"; return 1; }
   echo "$tree"
 }
 # stubs <folder>: gh, which logs what it was asked to gh.log there, and gitleaks, which by GUARD_MODE commits or
