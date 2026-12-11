@@ -32,9 +32,9 @@ fn engine_name() -> String {
     format!("{ENGINE}{}", std::env::consts::EXE_SUFFIX)
 }
 
-/// The engine lives in a Helpers folder beside the app, not in Contents/MacOS, where macOS would
-/// list it as the app it shares the bundle with, a regular app, and flash a second LivePresenter
-/// in the Dock each time it starts.
+/// The bundled engine, in `Contents/Helpers` with the FFmpeg and DeckLink shim it runs. In
+/// `Contents/MacOS` macOS would list it as the app it shares the bundle with, a regular app, and
+/// flash a second LivePresenter in the Dock each time it starts.
 fn engine_program() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     let helpers = crate::bundled::bundle_dir()?.with_file_name(HELPERS);
@@ -69,6 +69,9 @@ pub fn start_engine(home: Option<PathBuf>) {
                 ours = absent(&home)
                     .then(|| spawn_engine(&program, &home))
                     .flatten();
+                if ours.is_some() {
+                    clear_start_failure();
+                }
             }
             std::thread::sleep(WATCH);
         }
@@ -229,6 +232,12 @@ fn spawn_engine(program: &Path, home: &Path) -> Option<Child> {
             log_start_failure(&format!("couldn't start {}: {error}", program.display()));
             None
         }
+    }
+}
+
+fn clear_start_failure() {
+    if let Ok(mut last) = LAST_FAILURE.lock() {
+        *last = None;
     }
 }
 
