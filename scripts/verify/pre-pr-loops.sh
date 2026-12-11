@@ -3,7 +3,8 @@
 # checks that eight loops which each take 3 s, and one that runs alone after them, finish in under 8 s, so the eight ran at once; that a loop whose header
 # says "# Runs alone:" ran with no other loop running; that two runs at once, as two worktrees' pre-pr runs are,
 # never run two loops whose headers name the same port in "# Serial: port <n>" beside each other; that each loop's output prints in one piece; and that a failing
-# loop fails the run naming it, "FAILED at loop <name>", while the output of the loops that passed still prints; and
+# loop fails the run naming it, "FAILED at loop <name>", while the output of the loops that passed still prints; that a
+# loop's writer into a closed pipe dies of SIGPIPE and one past the file size limit of SIGXFSZ; and
 # that a folder of stand-in loops exported in the environment is never run, since only the --dir flag names one.
 # Paths: ^scripts/check/run_loops\.sh$
 # Paths: ^scripts/pre-pr\.sh$
@@ -79,6 +80,25 @@ took=$((SECONDS - started))
   && ok "two runs at once never ran their two loops naming port $port beside each other (${took}s), while a loop naming none ran beside one" \
   || fail "the serial loops: exits $code_a $code_b in ${took}s; beside a: $(cat "$loops/runs/serial-a.sh.beside" 2>/dev/null); beside b: $(cat "$loops/runs/serial-b.sh.beside" 2>/dev/null)"
 rm -f "/tmp/livepresenter-port-${port:?}.lock"
+
+# A loop gets the signals a shell gives what it runs: a writer into a closed pipe dies of SIGPIPE (141), and one past
+# the file size limit of SIGXFSZ (153), rather than spinning or seeing a write error.
+setup_to "$loops/signals.sh" cat <<EOF
+#!/bin/bash
+# Proves: a made-up loop that reads how a closed pipe and a full file end its writers
+yes | head -c 1 > /dev/null
+pipe=\${PIPESTATUS[0]}
+(ulimit -f 1; head -c 100000 /dev/zero > "$loops/runs/big")
+size=\$?
+echo "pipe \$pipe size \$size"
+[ "\$pipe" = 141 ] && [ "\$size" = 153 ]
+EOF
+setup chmod +x "$loops/signals.sh"
+tag=signals
+run signals.sh; code=$?
+[ "$code" = 0 ] \
+  && ok "a loop's writer into a closed pipe dies of SIGPIPE, and one past the file size limit of SIGXFSZ" \
+  || fail "a loop's signals: exit $code, $(grep -m1 '^pipe ' "$evidence/signals.err")"
 
 made broken.sh 0 1
 tag=failing
