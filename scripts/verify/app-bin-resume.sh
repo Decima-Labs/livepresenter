@@ -57,7 +57,7 @@ run live next
 [ "$(now)" = "harbour 2 sunday/0" ] && ok "put up again and cleared, the picture still leaves Next going back to the slide it covered" || fail "Next after clearing the picture: $(now)"
 
 run live show "Typed from elsewhere"
-ask typed 'await d.until(s=>s.live==="null");'"$tile"'await d.until(s=>s.nextUp!=="")'
+ask typed 'await d.until(s=>s.live==="null");'"$tile"'await d.until(s=>s.live.includes("bumper")&&s.nextUp==="End of item")'
 "$cli" live next > /dev/null 2>> "$log" && fail "Next over the picture on typed words went on: $(now)"
 [ "$(now)" = "bumper 0 -/-" ] && [ "$(ui typed nextUp)" = "End of item" ] && ok "over typed words the picture leaves Next nothing to go back to" || fail "over typed words: $(now) $(cat "$evidence/typed.json")"
 
