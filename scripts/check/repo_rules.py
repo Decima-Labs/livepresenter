@@ -616,6 +616,23 @@ def one_undo_owner(files: list[pathlib.Path], problems: list[str]) -> None:
                                 "says what it put back; call offerPlUndo(text, back, undone) and let it clear app.plUndo")
 
 
+
+SETTINGS_SET = re.compile(r"""invoke\(\s*["'`]settings_set["'`]""")
+
+
+def one_settings_writer(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        name = rel(path)
+        if not (name.startswith("crates/app/ui/") and path.suffix == ".js"):
+            continue
+        inside = None
+        for number, line in enumerate(path.read_text().splitlines(), 1):
+            if found := TOP_FUNCTION.match(line):
+                inside = found.group(1)
+            if SETTINGS_SET.search(line) and inside != "saveSettings":
+                problems.append(f"{name}:{number}: write settings with saveSettings(settings), so a library read that crossed "
+                                "the write is read again rather than putting back the settings from before it")
+
 APP_ICON = "crates/app/icons/icon.png"
 
 
@@ -776,7 +793,7 @@ def main() -> int:
                   no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, loops_stop_on_setup, loops_wait_for_conditions, loops_stop_with_stop_pid, loops_remove_their_temp_files,
                   loops_hold_fixed_ports_serially,
                   loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs,
-                  page_clipboard_only, random_reads_end, counts_agree, one_undo_owner, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens,
+                   page_clipboard_only, random_reads_end, counts_agree, one_undo_owner, one_settings_writer, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens,
                   relative_hooks_path):
         check(files, problems)
     for problem in problems:

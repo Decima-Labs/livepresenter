@@ -20,7 +20,7 @@
 # shows slide 4 on the program monitor and the stream picture (a plant holds the pictures through the drive harness, and
 # the monitor was seen blank without the fix); that a Bible asks for a reference and says when one isn't a passage,
 # Shift+Enter in the reference box puts its first slide live, words typed in its place list the verses that have them, clicking one opens that passage and words no verse has say
-# so, and Per slide 1 verse opens a slide per verse and puts that live, Theme Bible Large puts the passage live in
+# so, and Per slide 1 verse opens a slide per verse and puts that live, even with a library read crossing its write, Theme Bible Large puts the passage live in
 # bible-large, and Lower Screen and Full Screen in their scripture looks, Second translation offers only the other Bible, sets it beside the first on each slide card and
 # live, and Stacked puts it under the first, picking another translation keeps the typed passage and opens it there, Per slide is kept in the engine's settings and comes back pressed after the app restarts, and As many as
 # fit clears it; that a picture's slide card shows the picture; that a playlist item whose picture was deleted is badged Missing on the shelf and on its playlist,
@@ -426,7 +426,9 @@ ask ref-live 'd.$$("#cueSlides .card")[0].click();await d.until(s=>s.live===0)'
   && [ "$(ui ref-live liveRows)" = '["Loop Made-Up Translation"]' ] \
   && ok "clicking the passage's first slide puts John 3:16-18 live from that translation" \
   || fail "after clicking the passage the engine shows $(field "$evidence/after-ref.json" live cue) and the app $(ui ref-live liveRows)"
-ask per-one 'd.$("#perSlide [data-per=\"1\"]").click();await d.until(s=>s.slides.length===3);d.$$("#cueSlides .card")[1].click();await d.until(s=>s.live===1)'
+# A library read that starts before the Per slide write and is answered after it holds the settings from before;
+# the drive harness holds the write 300 ms and each settings read's answer 1.5 s so the two always cross.
+ask per-one 'const real=window.__TAURI_INTERNALS__.invoke,late=(ms,v)=>d.hold(ms).then(()=>v);await d.until(()=>!app.libraryLoading);d.invoke=(c,a,o)=>c==="settings_set"?late(300).then(()=>real(c,a,o)):c==="settings"?real(c,a,o).then(v=>late(1500,v)):real(c,a,o);loadLibrary();d.$("#perSlide [data-per=\"1\"]").click();await d.hold(4000);delete d.invoke;const per=$("#perSlide [aria-pressed=true]")?.dataset.per;if(per!=="1")throw new Error("Per slide went back to "+JSON.stringify(per)+" when a library read crossed its write");await d.until(s=>s.slides.length===3);d.$$("#cueSlides .card")[1].click();await d.until(s=>s.live===1)'
 "$cli" live status > "$evidence/after-per.json" 2>> "$log"
 [ "$(ui per-one slides)" = '["1Made-up verse 16 of the third chapter, written for the loop and nothing else.", "2Made-up verse 17 of the third chapter, written for the loop and nothing else.", "3Made-up verse 18 of the third chapter, written for the loop and nothing else."]' ] \
   && [[ "$(field "$evidence/after-per.json" live cue)" == *'"verses_per_slide": 1}' ]] \

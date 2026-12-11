@@ -125,6 +125,7 @@ plant "quoted serde error in MCP" "quotes what the caller sent" "crates/mcp/src/
 plant "XML parsed around the helper" "only through livepresenter_api::xml::parse" "crates/engine/src/pptx.rs" 'fn planted(t: &str) -> bool { roxmltree::Document::parse(t).is_ok() }'
 plant "XML tree through an alias" "only through livepresenter_api::xml::parse" "crates/engine/src/pptx.rs" $'use roxmltree::Document as Tree;\nfn planted(t: &str) -> bool { Tree::parse(t).is_ok() }'
 plant "XML read with quick-xml" "stream XML only through" "crates/engine/src/pptx.rs" 'fn planted(t: &str) -> bool { quick_xml::Reader::from_str(t).read_event().is_ok() }'
+plant "settings written around saveSettings" "write settings with saveSettings" "crates/app/ui/cleargroups.js" 'invoke("settings_set", { settings: {} });'
 plant "UI function declared twice" "share one global scope" "crates/app/ui/slidecanvas.js" 'function renderEditor() {}'
 plant "plan file" "plans, notes and drafts stay out" "notes.md" "# what I'll do next"
 plant "old brand in the README" "is from Decima Labs" "README.md" "Free presentation software from UP""2LIVE."
