@@ -2,11 +2,12 @@
 # Proves: In the operator app, run headless with the engine on a scratch keychain, Setup's Record & stream entry
 # leads to the Stream section, which asks for a server and stream key before Go live works. Saving them keeps the key in the Keychain, empties the key field and
 # offers Forget. Go live streams to a local RTMP stub that takes only that key, and the health line says Live with the
-# time, the bitrate sent against the target, the frames dropped and the reconnects; when the stub goes away and comes
-# back, the line counts a reconnect and says Live again. Back in the show, a STREAM pill by On Air counts the time
-# beside the REC pill, and the Live header still fits Brightness and the transition button. End stream stops it, and the stub received H.264 and AAC
-# stereo that ffprobe reads. Forget takes the key out of the Keychain. No log or evidence holds the key, and no
-# keychain dialog opens during the run.
+# time, the bitrate sent against the target, the frames dropped and the reconnects; when the stub goes away the loop waits
+# for its port to free before the next stub listens, and when that stub comes back the line counts a reconnect and says
+# Live again. Back in the show, a STREAM pill by On Air counts the time beside the REC pill, and the Live header still
+# fits Brightness and the transition button. End stream stops it, and the stub received H.264 and AAC stereo that
+# ffprobe reads. Forget takes the key out of the Keychain. No log or evidence holds the key, and no keychain dialog
+# opens during the run.
 # Paths: ^crates/app/
 # Paths: ^crates/engine/src/stream\.rs$
 # Paths: ^crates/engine/src/rtmp\.rs$
@@ -27,12 +28,24 @@ trap 'stop "$stub_pid"; security delete-keychain "$keychain" 2> /dev/null; clean
 key="live_$(python3 -I -c 'import secrets; print(secrets.token_hex(10))')"
 port="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
 holds() { python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if eval(sys.argv[2]) else 1)' "$@" 2>> "$log"; }
+# port_bindable: true once this shell can bind 127.0.0.1:$port. !LISTEN is not enough — after the previous
+# stub exits the port can sit in TIME_WAIT and ffmpeg's listen then fails with Address already in use.
+port_bindable() {
+  python3 -I -c 'import socket,sys; s=socket.socket();
+try:
+  s.bind(("127.0.0.1", int(sys.argv[1]))); s.close()
+except OSError:
+  raise SystemExit(1)' "$port"
+}
 # stub <file>: an RTMP server that takes only the key's stream and copies it to <file>; its log holds the key, so it
-# stays in the scratch folder
+# stays in the scratch folder. Under load the previous stub can still hold the port after it exits, so this waits
+# until the port is bindable before listening, and fails at once if ffmpeg dies before it listens.
 stub() {
+  wait_for --within 60 "port $port free for the RTMP stub" 'port_bindable' "lsof -nP -iTCP:$port || true"
+  : > "$scratch/stub.log"
   "$ffmpeg" -nostdin -hide_banner -loglevel info -y -listen 1 -i "rtmp://127.0.0.1:$port/live/$key" -c copy -f flv "$1" >> "$scratch/stub.log" 2>&1 &
   stub_pid=$!
-  wait_for "the RTMP stub" "lsof -nP -a -p $stub_pid -iTCP:$port -sTCP:LISTEN > /dev/null" "lsof -nP -iTCP:$port -sTCP:LISTEN"
+  wait_for --within 60 "the RTMP stub" 'kill -0 "$stub_pid" 2> /dev/null && lsof -nP -a -p "$stub_pid" -iTCP:'"$port"' -sTCP:LISTEN > /dev/null' 'kill -0 "$stub_pid" 2> /dev/null || tail -c 300 "$scratch/stub.log"; lsof -nP -iTCP:'"$port"' || true'
 }
 
 scratch_keychain "$keychain"
@@ -63,6 +76,8 @@ setup_to /dev/null "$cli" record stop
 ask setup 'd.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=record]").click();await d.until(s=>s.pane&&!s.rec)'
 
 stop "$stub_pid"
+wait_for --within 60 "the first RTMP stub's port to free" 'port_bindable' "lsof -nP -iTCP:$port || true" \
+  || fail "the first RTMP stub's port stayed taken after it was stopped"
 ask lost 'await d.until(s=>s.state!=="live")'
 stub "$scratch/second.flv" || fail "the second RTMP stub never listened"
 ask back 'await d.until(s=>s.state==="live"&&s.health.includes(" · 1 reconnect")&&!/ · 0 of /.test(s.health))'
