@@ -1,10 +1,10 @@
 #!/usr/bin/env python3
 """Runs one verification loop once the Mac has room for it, in a pool every pre-pr on this Mac shares.
 
-  python3 -I scripts/check/loop_pool.py [--slots <dir>] [--free <cores>] [--unless <file>] [--ran <file>] [--took <file>] [--go <file>] -- <loop> [<arg>...]
+  python3 -I scripts/check/loop_pool.py --slots <dir> [--free <cores>] [--unless <file>] [--ran <file>] [--took <file>] [--go <file>] -- <loop> [<arg>...]
 
-A loop holds one of the slot files in <dir> (/tmp/livepresenter-loop-slots by default, one folder for the whole
-Mac) while it runs. The first two slots are always open, so each hook gets on even when the Mac is full. Each slot
+A loop holds one of the slot files in <dir> (run_loops.sh names one folder for every pre-pr on the Mac) while it
+runs. The first two slots are always open, so each hook gets on even when the Mac is full. Each slot
 past them opens only while the cores that no process is using cover a loop and a reserve kept for the Mac's own
 builds and the person at it, counting a core for each loop started in the last few seconds, since a new process
 takes that long to show its share in `ps`. A loop takes about two thirds of a core, from twenty side by side.
@@ -70,7 +70,7 @@ def take(slots: str, free: float | None) -> IO[str]:
 
 def main() -> int:
     parser = argparse.ArgumentParser(usage=__doc__.splitlines()[2].strip())
-    parser.add_argument("--slots", default="/tmp/livepresenter-loop-slots")
+    parser.add_argument("--slots", required=True)
     parser.add_argument("--free", type=float)
     parser.add_argument("--unless")
     parser.add_argument("--ran")
