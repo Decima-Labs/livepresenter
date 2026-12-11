@@ -47,8 +47,7 @@ function lookWhat(look) {
 
 // The look the screens show, as the engine tells Companion: the church's own whose every screen matches,
 // else a built-in one whose audience and stream match.
-function lookShowing() {
-  const screens = app.screens;
+function lookShowing(screens = app.screens) {
   const mine = ownLooks().find((look) => sameLayers(look.audience, screens.look.audience) && sameLayers(look.stream, screens.look.stream)
     && look.stage === screens.look.stage && (look.stage_layout ?? null) === (screens.stage_layout ?? null)
     && (look.stage_two_layout ?? null) === (screens.stage_two_layout ?? null));
@@ -88,19 +87,14 @@ const LOOK_SAYS = {
   stream: "The room's screen now shows nothing; the stream shows everything.",
 };
 
-// A look picked in the row says what it changed for 6 s, and Z or the toast's Undo puts the screens
-// back as they were, so a misclick on Room only doesn't quietly take the words off the stream.
+// A look picked in the row says what it changed for 6 s. Put back keeps the look with the rest of what the
+// screens show, so Z or the toast's Undo puts it back as it does a slide, a misclick on Room only included.
 async function pickLook(look) {
   const was = lookShowing();
   if (was === look.id) return;
-  const before = app.screens.look;
   if (await send({ area: "live", type: "use_look", look: look.id })) return;
-  const back = everyLook().find((one) => one.id === was);
-  const backName = back?.name ?? "the screens as they were";
-  offerPlUndo(`${LOOK_SAYS[look.id] ?? `The screens now show ${look.name}.`} Z puts back ${backName}.`,
-    async () => !(await send(back ? { area: "live", type: "use_look", look: back.id }
-      : { area: "live", type: "set_look", audience: before.audience, stream: before.stream, stage: before.stage })),
-    `Put back ${backName}.`, { z: true, ms: 6000 });
+  const backName = everyLook().find((one) => one.id === was)?.name ?? "the screens as they were";
+  toast(`${LOOK_SAYS[look.id] ?? `The screens now show ${look.name}.`} Z puts back ${backName}.`, true, null, "Undo", 6000);
 }
 
 // A new look starts from what the screens show now, so setting the screens by hand and saving keeps it.

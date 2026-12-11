@@ -78,7 +78,7 @@ Press **?** in the app to see these keys at any time. This list is the same one 
 | Undo the last playlist add, replace or move, group transition, or turn of what's on screen | ⌘Z |
 | **Put back** | |
 | Show again what Put back took down | ⇧Z |
-| Put back what was showing before, up to five changes back, or a look its toast offers | Z or ⌘Z |
+| Put back what was showing before, a slide or a look, up to five changes back | Z or ⌘Z |
 | **Song groups** | |
 | Next group whose name starts with the letter, like C for Chorus | A–Z |
 | That verse | 1–9 |
