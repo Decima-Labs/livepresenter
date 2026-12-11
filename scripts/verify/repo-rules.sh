@@ -86,18 +86,19 @@ allowed() {
   git -C "$scratch" clean -qfd
 }
 
-token="ghp_$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 36)"
+token="ghp_$(head -c 4096 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' | head -c 36)"
 
 plant "workflow" "no GitHub Actions workflows" ".github/workflows/planted.yml" $'name: planted\non: push\npermissions: {}\njobs:\n  a:\n    runs-on: ubuntu-latest\n    steps:\n      - run: true'
 plant "workflow as yaml" "no GitHub Actions workflows" ".github/workflows/planted.yaml" $'on: pull_request\njobs: {a: {runs-on: self-hosted, steps: [{run: "true"}]}}'
 plant "unsafe split over lines" "unsafe code outside" "crates/cli/src/main.rs" $'fn planted() {\n    unsafe\n    { std::hint::unreachable_unchecked() }\n}'
 plant "unsafe in engine" "unsafe code outside" "crates/engine/src/render.rs" 'fn planted() { unsafe { std::hint::unreachable_unchecked() } }'
 plant "merge around merge.sh" "merge only with scripts/merge.sh" "docs/landing.md" $'Land it:\n\n    gh pr'' merge 7 --merge --admin'
+plant "random bytes read to the end" "read a fixed number of bytes from /dev/urandom" "scripts/setup.sh" "key=\"\$(tr -dc A-Za-z0-9 <"" /dev/urandom | head -c 8)\""
 plant "unit test" "no unit tests" "crates/api/src/lib.rs" $'#[test]\nfn planted() {}'
 plant "agent instructions file" "no agent instruction files" "CLAUDE.md" "planted"
 plant "secret" "gitleaks found a secret" "crates/cli/src/planted.txt" "github_token = \"$token\""
 plant "secret in the lockfile" "gitleaks found a secret" "Cargo.lock" "# github_token = \"$token\""
-plant "secret hiding behind the updater key" "gitleaks found a secret" "crates/cli/src/planted.txt" "api_key = \"dW50cnVzdGVkIGNvbW1lbnQ6IExpdmVQcmVzZW50ZXIgdXBkYXRlcw$(LC_ALL=C tr -dc 'A-Za-z0-9' < /dev/urandom | head -c 100)\""
+plant "secret hiding behind the updater key" "gitleaks found a secret" "crates/cli/src/planted.txt" "api_key = \"dW50cnVzdGVkIGNvbW1lbnQ6IExpdmVQcmVzZW50ZXIgdXBkYXRlcw$(head -c 4096 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' | head -c 100)\""
 
 plant "windowed loop" "LIVEPRESENTER_HEADLESS=1" "scripts/verify/planted.sh" $'#!/bin/bash\nengine=target/debug/livepresenterd\n"$engine" --home "$home" &'
 plant "loop with no build named" "say which packages it runs" "scripts/verify/planted.sh" $'#!/bin/bash\nexport LIVEPRESENTER_HEADLESS=1\nbin=target/debug\n"$bin/livepresenterd" --home "$home" &'
