@@ -11,8 +11,8 @@ loop that opens the app on an empty home, any loop that doesn't open the app but
 what it touches: the elements its changed functions name, those a changed statement names on its first line or beside
 the change, those named beside each call to a changed function in any page script, and the changed functions and
 their callers by name. A loop also runs when its own script changes, and
-when a helper in scripts/verify/ that it reads changes. It runs too when it holds word for word on-screen text a
-change takes out, or the text on a line beside one the change adds or takes out, so a loop that reads a message or a
+when a helper in scripts/verify/ that it reads changes, by its file name or, for a Python helper, an import of it.
+It runs too when it holds word for word on-screen text a change takes out, or the text on a line beside one the change adds or takes out, so a loop that reads a message or a
 list runs when that changes, and when it reads an element by an id a changed line names, so a loop that reads a value
 the page fills in runs when the fill changes. SHARED paths run every loop and UNTESTED paths none, except a module
 of crates/api behind a feature the engine never turns on, which the engine can't compile in, so it runs the loops its
@@ -115,17 +115,25 @@ def headers(name: str, text: str, problems: list[str]) -> dict[str, list[re.Patt
     return found
 
 
+def named(helper: str) -> re.Pattern[str]:
+    """How a script names a helper: by its file name, or a Python helper by an import of its module."""
+    name = helper[len(VERIFY):]
+    module = re.escape(name[:-len(".py")]) if name.endswith(".py") and "/" not in name else None
+    return re.compile(re.escape(name) + (rf"|\b(?:from|import)\s+{module}\b" if module else ""))
+
+
 def table(files: list[str], read: Callable[[str], str]) -> tuple[Table, list[str]]:
     problems: list[str] = []
     names = loops_in(files)
     helpers = [f for f in files if f.startswith(VERIFY) and f[len(VERIFY):] not in names]
     text = {f: read(f) for f in helpers + [VERIFY + n for n in names]}
+    by = {h: named(h) for h in helpers}
     loops: Table = {}
     for name in names:
         reached = {VERIFY + name}
         grew = name != PLANTER
         while grew:
-            more = {h for h in helpers if h not in reached and any(h[len(VERIFY):] in text[r] for r in reached)}
+            more = {h for h in helpers if h not in reached and any(by[h].search(text[r]) for r in reached)}
             reached |= more
             grew = bool(more)
         found = headers(name, text[VERIFY + name], problems)

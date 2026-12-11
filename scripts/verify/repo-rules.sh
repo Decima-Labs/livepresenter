@@ -7,7 +7,7 @@
 # append and a `mktemp`) and checks each stops the loop with exit 2 and `setup failed: <error>`. It checks `wait_for`
 # outlasts a step that takes 6 s, longer than the fixed 5 s waits it replaced, and that one which runs out fails
 # naming what it last saw. Then it proves `pre-pr.sh --plan` picks only the loops that own a layouts change, none for
-# docs, every loop that opens the app for the page's markup or styles but for a page script only the first-launch loop and the loops that read the elements and functions it touches (as #685's importNow, wired to #pptxImport), the loops that read a helper when it changes, the old header's loops beside a narrowed one, the loop that
+# docs, every loop that opens the app for the page's markup or styles but for a page script only the first-launch loop and the loops that read the elements and functions it touches (as #685's importNow, wired to #pptxImport), the loops that read or import a helper when it changes, the old header's loops beside a narrowed one, the loop that
 # expects a message word for word when the message changes, the loops that read a list when a row goes into it, the loops
 # that read an element by its id when a line naming it changes, and every loop for a path nothing names, a shared crate and a symlink, but only the loops that name a module of
 # the shared crate behind a feature the engine never turns on, and every loop again once the engine turns it on, and that a
@@ -336,6 +336,10 @@ picks "a message a loop expects word for word" "$(script_loops crates/app/ui/app
 # importNow stops at once, as #685 broke it: only the button wired to it names #pptxImport, in another function.
 broken='import pathlib; p = pathlib.Path("crates/app/ui/app.js"); t = p.read_text(); at = t.index("{", t.index("async function importNow(")) + 1; p.write_text(t[:at] + "\n  return;" + t[at:])'
 picks "a function a loop reaches through the button wired to it" "has: app-audio-import.sh app-first-launch.sh app-import.sh" 'python3 -I -c "$broken"'
+# A Python helper the loops import by module name, as `from png_stats import decode`, without naming its file: all
+# of them, among fewer than every loop that opens the app.
+importers="has: $(cd "$scratch" && grep -lE '(from|import) png_stats' scripts/verify/*.sh | sed 's#^scripts/verify/##' | grep -vx repo-rules.sh | tr '\n' ' ')"
+picks "a helper the loops that import it" "$importers" 'echo "# planted" >> scripts/verify/png_stats.py'
 row='import pathlib; p = pathlib.Path("crates/app/ui/index.html"); lines = p.read_text().splitlines(keepends=True); at = next(i for i, l in enumerate(lines) if "<span class=\"k\">Pictures and video</span>" in l); lines.insert(at + 1, "        <div><span class=\"grow\"><span class=\"k\">Planted kind</span></span></div>\n"); p.write_text("".join(lines))'
 picks "a row added to a list a loop reads" "$(page_loops crates/app/ui/index.html)" 'python3 -I -c "$row"'
 key='import pathlib; p = pathlib.Path("crates/app/ui/app.js"); lines = p.read_text().splitlines(keepends=True); at = next(i for i, l in enumerate(lines) if "// presentation clicker sends Page Down" in l); lines.insert(at, "  { group: \"Playlist\", keys: [\"Alt+p\"], label: \"Planted playlist key\", run: () => {} },\n"); p.write_text("".join(lines))'
