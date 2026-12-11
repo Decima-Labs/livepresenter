@@ -74,7 +74,7 @@ cleanup() {
 }
 trap cleanup EXIT
 field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
-no_windows() { swift "$root/scripts/verify/windows.swift" "$1" > "$evidence/windows-$2.json" 2>>"$log" && python3 -I -c 'import json,sys; sys.exit(0 if not json.load(open(sys.argv[1]))["windows"] else 1)' "$evidence/windows-$2.json"; }
+no_windows() { windows "$1" > "$evidence/windows-$2.json" 2>>"$log" && python3 -I -c 'import json,sys; sys.exit(0 if not json.load(open(sys.argv[1]))["windows"] else 1)' "$evidence/windows-$2.json"; }
 
 if [ -z "$dmg" ]; then
   version="$(cd "$root" && cargo metadata --format-version 1 --no-deps --offline | python3 -I -c 'import json, sys; print(json.load(sys.stdin)["packages"][0]["version"])')"
