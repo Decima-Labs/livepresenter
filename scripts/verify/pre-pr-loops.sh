@@ -8,7 +8,9 @@
 # loop fails the run naming it, "FAILED at loop <name>", while the output of the loops that passed still prints; that a
 # loop's writer into a closed pipe dies of SIGPIPE and one past the file size limit of SIGXFSZ; that a loop's child
 # in a process group of its own ends with the loop; that a loop which asks the terminal for a password, run from one,
-# finds none rather than stopping the run for good; and
+# finds none rather than stopping the run for good; that a "# Runs alone:" loop with a quote and a space in its name
+# runs, and fails the run when it fails; that a loop whose shell dies before its verdict fails the run naming it and
+# leaves nothing running; and
 # that a folder of stand-in loops exported in the environment is never run, since only the --dir flag names one.
 # Paths: ^scripts/check/run_loops\.sh$
 # Paths: ^scripts/check/loop_pool\.py$
@@ -200,6 +202,35 @@ run quick-1.sh broken.sh; code=$?
   && ! grep -q "FAILED at loop quick-1.sh" "$evidence/failing.err" \
   && ok "a failing loop fails the run naming it, and the loop that passed still prints" \
   || fail "a failing loop: exit $code, $(tail -5 "$evidence/failing.err")"
+
+# A "# Runs alone:" loop whose name holds a quote and a space, as nothing stops a loop's name holding, runs whole and
+# fails the run when it fails.
+setup_to "$loops/it's alone.sh" printf '%s\n' '#!/bin/bash' '# Runs alone: a made-up loop with a quote in its name' "echo \"it's alone.sh line 3\"" 'exit 1'
+setup chmod +x "$loops/it's alone.sh"
+tag=quoted
+run "it's alone.sh"; code=$?
+[ "$code" = 1 ] && grep -q "^it's alone.sh line 3$" "$evidence/$tag.err" && grep -q "^pre-pr: FAILED at loop it's alone.sh$" "$evidence/$tag.err" \
+  && ok "a loop that runs alone with a quote and a space in its name ran and failed the run" \
+  || fail "a loop named it's alone.sh: exit $code, $(tail -3 "$evidence/$tag.err")"
+
+# A loop's shell that dies before its verdict, killed or out of memory: the run fails naming the loop, and ends the
+# loop it left running.
+made orphan.sh 10 0
+tag=orphaned
+setup mkdir -p "$loops/tmp"
+rm -f "${loops:?}/runs/"*
+TMPDIR="$loops/tmp" "$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --times "$loops/times" --free 10000 orphan.sh > /dev/null 2> "$evidence/$tag.err" &
+orphaned_run=$!
+end=$((SECONDS + 30))
+until [ -s "$(echo "$loops"/tmp/run-loops.*/orphan.sh.group)" ] || [ "$SECONDS" -ge "$end" ]; do sleep 0.2; done
+group="$(cat "$loops"/tmp/run-loops.*/orphan.sh.group 2> /dev/null)"
+stop_pid -KILL "$(cat "$loops"/tmp/run-loops.*/orphan.sh.one 2> /dev/null)"
+wait "$orphaned_run"; code=$?
+left="$(ps -o pid=,command= -g "${group:-0}" 2> /dev/null)"
+[ "$code" = 1 ] && [ -n "$group" ] && [ -z "$left" ] && grep -q "^pre-pr: FAILED at loop orphan.sh$" "$evidence/$tag.err" \
+  && ok "a loop whose shell died before its verdict failed the run naming it, and left nothing running" \
+  || fail "a loop whose shell died: exit $code, group ${group:-none} left running: ${left:-nothing}; $(tail -3 "$evidence/$tag.err")"
+[ -z "$group" ] || kill -KILL -- "-$group" 2> /dev/null
 
 tag=exported
 (cd "$root" && LIVEPRESENTER_LOOPS="$loops" scripts/check/run_loops.sh quick-1.sh > /dev/null 2> "$evidence/$tag.err"); code=$?

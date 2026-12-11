@@ -72,14 +72,15 @@ export -f end_strays
 
 # one <loop>: waits for a slot in the pool, runs the loop into its own log as the leader of a process group of its
 # own, ends the group and then what carries the loop's mark, so nothing the loop started outlives it however it
-# ended, then prints the log in one piece under a lock. Once a loop has failed, no new loop starts. A loop that binds
+# ended, then prints the log in one piece under a lock, and marks the loop done. Once a loop has failed, no new loop
+# starts. A loop that binds
 # a fixed port names it in
 # "# Serial: port <n>" and runs holding /tmp/livepresenter-port-<n>.lock, which every pre-pr on this Mac shares,
 # so two hooks from two worktrees never race for the port; ports lock in ascending order so two loops can't deadlock.
 # Such a loop lets the next one start at once, so a run never stands waiting on another run's port.
 one() {
   local loop="$1" started status group port locks mark
-  [ ! -e "$logs/failed" ] || return 0
+  [ ! -e "$logs/failed" ] || { touch "$logs/$loop.done"; return 0; }
   started=$SECONDS
   locks=()
   ! grep -q '^# Serial: port' "$dir/$loop" || touch "$logs/$loop.go"
@@ -103,10 +104,11 @@ one() {
   end_strays "$mark"
   rm -f "$logs/$loop.group" "$logs/$loop.mark" "$logs/$loop.one"
   # A loop the pool skipped, as another failed while it waited, never ran, so it isn't reported.
-  [ "$status" = failed ] || [ -e "$logs/$loop.ran" ] || return 0
+  [ "$status" = failed ] || [ -e "$logs/$loop.ran" ] || { touch "$logs/$loop.done"; return 0; }
   [ "$status" = failed ] || lockf -k "$times.lock" /bin/sh -c '{ awk -v n="$1" '"'"'$1 != n'"'"' "$2" 2>/dev/null; echo "$1 $3"; } > "$2.new" && mv -f "$2.new" "$2"' \
     _ "$loop" "$times" "$(cat "$logs/$loop.took")" 2>/dev/null || true
   lockf -k "$logs/print" /bin/sh -c 'cat "$1"; echo "pre-pr: loop $2 $3 in $4s"' _ "$logs/$loop.log" "$loop" "$status" "$((SECONDS - started))" >&2
+  touch "$logs/$loop.done"
 }
 export -f one
 
@@ -126,8 +128,9 @@ start() {
   wait
 }
 
-# runs <parallel>|all <loop>...: runs the loops longest first, at most <parallel> at once, or all side by side with
-# each starting once the one before it has its slot, and waits where a TERM, INT or HUP can reach this shell at once.
+# runs one|all <loop>...: runs the loops longest first, one at a time, or all side by side with each starting once
+# the one before it has its slot, and waits where a TERM, INT or HUP can reach this shell at once. Each name reaches
+# its loop whole, quotes and spaces and all.
 runs() {
   local parallel="$1"
   shift
@@ -135,22 +138,28 @@ runs() {
   if [ "$parallel" = all ]; then
     printf '%s\n' "$@" | longest | start &
   else
-    printf '%s\n' "$@" | longest | xargs -P "$parallel" -n 1 bash -c 'one "$1"' _ &
+    printf '%s\n' "$@" | longest | while IFS= read -r loop; do bash -c 'one "$1"' _ "$loop"; done &
   fi
   runner=$!
   wait "$runner"
+}
+
+# end_left: ends the group of each loop, and what carries its mark, whose shell didn't live to end them.
+end_left() {
+  local group mark
+  for group in "$logs"/*.group; do [ ! -s "$group" ] || end_group "$(cat "$group")"; done
+  for mark in "$logs"/*.mark; do [ ! -s "$mark" ] || end_strays "$(cat "$mark")"; done
 }
 
 # stopped <signal>: stops the runner and each loop's shell, so no new loop starts, then ends every running loop's
 # group, so a run that is stopped leaves no engine behind.
 runner=""
 stopped() {
-  local one group mark
+  local one
   touch "$logs/failed"
   [ -z "$runner" ] || kill -TERM "$runner" 2> /dev/null
   for one in "$logs"/*.one; do [ ! -s "$one" ] || kill -TERM "$(cat "$one")" 2> /dev/null; done
-  for group in "$logs"/*.group; do [ ! -s "$group" ] || end_group "$(cat "$group")"; done
-  for mark in "$logs"/*.mark; do [ ! -s "$mark" ] || end_strays "$(cat "$mark")"; done
+  end_left
   echo "pre-pr: loops stopped by SIG$1" >&2
   exit 1
 }
@@ -164,8 +173,16 @@ for loop in "$@"; do
   if grep -q '^# Runs alone:' "$dir/$loop"; then alone+=("$loop"); else together+=("$loop"); fi
 done
 runs all "${together[@]+"${together[@]}"}"
-runs 1 "${alone[@]+"${alone[@]}"}"
+runs one "${alone[@]+"${alone[@]}"}"
 
+# A loop's shell that dies, killed or out of memory, leaves no verdict, so the run fails naming the loop rather than
+# passing without it, and ends what it left running.
+end_left
+for loop in "$@"; do
+  [ -e "$logs/$loop.done" ] && continue
+  echo "pre-pr: loop $loop never reached a verdict: the shell running it ended first" >&2
+  touch "$logs/failed" "$logs/$loop.failed"
+done
 [ -e "$logs/failed" ] || exit 0
 for loop in "$@"; do
   [ ! -e "$logs/$loop.failed" ] || echo "pre-pr: FAILED at loop $loop" >&2
