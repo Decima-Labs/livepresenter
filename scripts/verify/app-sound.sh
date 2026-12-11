@@ -111,7 +111,7 @@ started="$(secs "$(ui binplay left)")"; counted="$(secs "$(ui counted left)")"
 width="$(ui counted npw)"
 [ "$(ui counted np)" = '["audio|hymn"]' ] && [ "$(ui counted npleft)" = "$(ui counted left)" ] && [ -n "$width" ] && [ "$width" != 0% ] \
   && ok "the Live column shows hymn playing, $(ui counted npleft) left and its bar at $width" || fail "the Live column's audio: $(cat "$evidence/counted.json")"
-ask paused 'd.$("#audioPlay").click();await d.until(s=>s.pp==="Play"&&s.bar==="hymn \u00b7 1 of 2 \u00b7 Paused");for(let p=-1;p!==app.audio.playing.position_ms;){p=app.audio.playing.position_ms;await d.hold(600);}'
+ask paused 'd.$("#audioPlay").click();await d.until(s=>s.pp==="Play"&&s.bar==="hymn \u00b7 1 of 2 \u00b7 Paused");const I=window.__TAURI_INTERNALS__;let e={playing:{position_ms:-1}};for(let p=-2;p!==e.playing.position_ms;){p=e.playing.position_ms;await d.hold(300);e=await I.invoke("audio_status")}await d.until(()=>app.audio?.playing?.position_ms===e.playing.position_ms)'
 held_at="$(held)"
 ask held 'await d.hold(2000);await d.until(s=>s.pp==="Play")'
 [ "${held_at%% *}" = True ] && [ "$(held)" = "$held_at" ] && [ "$(ui held left)" = "$(ui paused left)" ] \
