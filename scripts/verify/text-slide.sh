@@ -67,7 +67,7 @@ status_of() {
 "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
 if wait_for_engine; then ok "engine ready (pid $engine_pid)"; else fail "engine never wrote engine.json; see engine.log"; exit 1; fi
-swift "$root/scripts/verify/windows.swift" "$engine_pid" > "$evidence/engine-windows.json" 2>>"$log"
+windows "$engine_pid" > "$evidence/engine-windows.json" 2>>"$log"
 registered="$(python3 -I "$root/scripts/verify/app_kind.py" "$engine_pid")"
 if python3 -I -c 'import json,sys; w=json.load(open(sys.argv[1])); sys.exit(0 if w=={"windows":[],"hidden":[]} else 1)' "$evidence/engine-windows.json" && [[ "$registered" =~ ^(BackgroundOnly)?$ ]]; then
   ok "the headless engine has no window and no Dock icon"

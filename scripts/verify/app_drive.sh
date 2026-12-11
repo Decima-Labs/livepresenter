@@ -125,7 +125,7 @@ ask() {
 # no_windows <tag>: a window on the real desktop stops the app and the loop there and then.
 no_windows() {
   [ -n "$app_pid" ] || return 0
-  swift "$root/scripts/verify/windows.swift" "$app_pid" > "$evidence/windows.json" 2>> "$log"
+  windows "$app_pid" > "$evidence/windows.json" 2>> "$log"
   python3 -I -c 'import json,sys; sys.exit(0 if not json.load(open(sys.argv[1]))["windows"] else 1)' "$evidence/windows.json" && return 0
   fail "$1: the app put a window on screen: $(cat "$evidence/windows.json")"
   stop "$app_pid"
@@ -169,7 +169,7 @@ page_errors() {
 
 # finish: checks no window reached the screen and the app is alive without errors, then exits.
 finish() {
-  swift "$root/scripts/verify/windows.swift" "$app_pid" > "$evidence/windows.json" 2>> "$log"
+  windows "$app_pid" > "$evidence/windows.json" 2>> "$log"
   python3 -I -c 'import json,sys; sys.exit(0 if not json.load(open(sys.argv[1]))["windows"] else 1)' "$evidence/windows.json" \
     && ok "the app never put a window on screen" || fail "the app has a window on screen: $(cat "$evidence/windows.json")"
   kill -0 "$app_pid" 2>/dev/null && ok "the app is still running" || fail "the app exited: $(tail -3 "$evidence/app.log")"

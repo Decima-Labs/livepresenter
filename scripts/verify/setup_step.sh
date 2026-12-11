@@ -112,6 +112,19 @@ stop_pid() {
   done
   return 0
 }
+#   windows <pid>   prints the windows <pid> has, on screen and hidden, as windows.swift reads them. It runs a build
+#       of windows.swift kept in target/verify-tools under its hash, made once under a lock, since `swift
+#       windows.swift` compiles it afresh, over a second of CPU, on every step of every loop that drives the app.
+windows() {
+  local source bin
+  source="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)/windows.swift"
+  bin="$(cd "$(dirname "${BASH_SOURCE[0]}")/../.." && pwd)/target/verify-tools/windows-$(shasum -a 256 "$source" | cut -c1-16)"
+  if [ ! -x "$bin" ]; then
+    mkdir -p "${bin%/*}" || return 1
+    lockf -k "$bin.lock" /bin/sh -c '[ -x "$2" ] || { swiftc -O -o "$2.part" "$1" && mv -f "$2.part" "$2"; }' _ "$source" "$bin" || return 1
+  fi
+  "$bin" "$1"
+}
 #   no_cameras <folder>   makes empty camera and sound input lists in <folder> and points every engine
 #       started from here at them, so a loop never lists or opens the Mac's own cameras or microphones, and points
 #       the speech model's fetch at a closed loopback port, so no loop fetches it from the internet. An engine
