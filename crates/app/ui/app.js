@@ -3038,7 +3038,10 @@ function renderThemes() {
 }
 
 function livePicture(shown, frame) {
-  const words = shown && (app.live.type === "text" || app.live.slide?.kind === "text") ? shown.text : "";
+  // The engine frame is what the screens show. Typed lyrics under it only stand in until a frame
+  // arrives; once it does, leave them off so a dissolving or keyed frame can't stack glyphs on the
+  // Live preview the way the stage and words minis already avoid.
+  const words = !frame && shown && (app.live.type === "text" || app.live.slide?.kind === "text") ? shown.text : "";
   const picture = slide(words, shown ? themeById(shown.theme) : null, shown ? "" : app.live !== null ? "Nothing on screen\nClick a slide to put it up" : "Not connected\nThe engine isn't answering");
   if (frame) picture.append(frameCanvas(frame));
   return picture;
