@@ -94,7 +94,8 @@ ask disabled "$(menu_pick 2 'Disable slide')"'await d.until(s=>s.cards[2]==="off
   && ok "Disable slide on the third slide disables it in the engine, and NEXT moves past it" || fail "disabling: engine $(offs), app $(cat "$evidence/disabled.json")"
 [ "$(ui disabled say)" = "Next · Chorus" ] \
   && ok "the Next monitor reads the live song again after the edit and names the Chorus, not the slide just disabled" || fail "Next after disabling the live song's next slide: $(cat "$evidence/disabled.json")"
-ask enabled "$(menu_pick 1 'Enable slide')"'await d.until(s=>s.cards[1]!=="off")'
+# The app empties the slide list while it fetches the edited song, so the wait asks for all four cards back.
+ask enabled "$(menu_pick 1 'Enable slide')"'await d.until(s=>s.cards.length===4&&s.cards[1]!=="off")'
 [ "$(offs)" = "verse-1=[2] chorus=[]" ] && [ "$(ui enabled cards)" = '["on+live", "on+next", "off", "on"]' ] \
   && ok "Enable slide on the second slide enables it in the engine" || fail "enabling: engine $(offs), app $(cat "$evidence/enabled.json")"
 
