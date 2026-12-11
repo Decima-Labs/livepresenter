@@ -250,7 +250,7 @@ pub fn update_install(app: AppHandle) {
             return;
         };
         if let Err(reason) = install(&app, update).await {
-            crate::bundled::hold_engine(false);
+            crate::engine_process::hold_engine(false);
             updates.set(Status::Failed { reason });
         }
     });
@@ -305,12 +305,12 @@ async fn install(app: &AppHandle, update: Update) -> Result<(), String> {
                 updates.set(Status::Installing {
                     version: version.clone(),
                 });
-                crate::bundled::hold_engine(true);
+                crate::engine_process::hold_engine(true);
                 // The last look, as close to stopping the engine as it can be
                 if quiet(home.clone()).await {
                     break;
                 }
-                crate::bundled::hold_engine(false);
+                crate::engine_process::hold_engine(false);
             }
         } else {
             quiet_since = None;
@@ -421,7 +421,7 @@ async fn stop_engine(home: &Path) -> Result<(), String> {
             .status();
     }
     let started = Instant::now();
-    while !crate::bundled::absent(home) {
+    while !crate::engine_process::absent(home) {
         if started.elapsed() > ENGINE_STOP {
             return Err(
                 "The engine didn't stop, so the update waits; quit LivePresenter and try again"
