@@ -33,13 +33,41 @@ end_group() {
 }
 export -f end_group
 
+# strays <mark>: the pids of whatever carries LIVEPRESENTER_LOOP=<mark> in its environment, which each loop hands all
+# it starts, even what left its group, as the app does when it reopens after an update. ps reads the environment of
+# every program of this account but the system's own, so it sees every LivePresenter program.
+strays() {
+  local line
+  while IFS= read -r line; do
+    line="${line#"${line%%[! ]*}"}"
+    [[ "$line" == *" LIVEPRESENTER_LOOP=$1"* ]] && echo "${line%% *}"
+  done < <(ps -axwwE -o pid=,command=)
+  return 0
+}
+export -f strays
+
+# end_strays <mark>: stops what still carries the loop's mark once its group has ended: TERM, then KILL for what
+# is still there after 20 s.
+end_strays() {
+  local mark="$1" end=$((SECONDS + 20)) pids
+  pids="$(strays "$mark")"
+  [ -n "$pids" ] || return 0
+  kill -TERM $pids 2> /dev/null
+  while [ -n "$(strays "$mark")" ] && [ "$SECONDS" -lt "$end" ]; do sleep 0.2; done
+  pids="$(strays "$mark")"
+  [ -z "$pids" ] || kill -KILL $pids 2> /dev/null
+  return 0
+}
+export -f end_strays
+
 # one <loop>: waits for the load to drop under the ceiling, runs the loop into its own log as the leader of a
-# process group of its own, ends the group, so nothing the loop started outlives it however it ended, then prints
+# process group of its own, ends the group and then what carries the loop's mark, so nothing the loop started
+# outlives it however it ended, then prints
 # the log in one piece under a lock. Once a loop has failed, no new loop starts. A loop that binds a fixed port names
 # it in "# Serial: port <n>" and runs holding /tmp/livepresenter-port-<n>.lock, which every pre-pr on this Mac shares,
 # so two hooks from two worktrees never race for the port; ports lock in ascending order so two loops can't deadlock.
 one() {
-  local loop="$1" started status group port locks
+  local loop="$1" started status group port locks mark
   [ ! -e "$logs/failed" ] || return 0
   while [ "$(sysctl -n vm.loadavg | awk '{print int($2)}')" -ge "$ceiling" ]; do sleep 5; done
   [ ! -e "$logs/failed" ] || return 0
@@ -47,15 +75,18 @@ one() {
   locks=()
   for port in $(sed -nE 's/^# Serial: port ([0-9]+).*/\1/p' "$dir/$loop" | sort -nu); do locks+=(lockf -k "/tmp/livepresenter-port-$port.lock"); done
   echo "$$" > "$logs/$loop.one"
+  mark="$(uuidgen)"
+  echo "$mark" > "$logs/$loop.mark"
   # The group's leader becomes the port locks, which run the loop, so they and all the loop starts end with the group.
   # Python ignores SIGPIPE and SIGXFSZ, and an exec keeps that, so it puts them back as its subprocess does: a loop's
   # writer into a pipe whose reader has gone ends, and a write past the file size limit kills the writer.
-  python3 -I -c 'import os, signal, sys; signal.signal(signal.SIGPIPE, signal.SIG_DFL); signal.signal(signal.SIGXFSZ, signal.SIG_DFL); os.setpgid(0, 0); os.execvp(sys.argv[1], sys.argv[1:])' ${locks[@]+"${locks[@]}"} "$dir/$loop" > "$logs/$loop.log" 2>&1 < /dev/null &
+  LIVEPRESENTER_LOOP="$mark" python3 -I -c 'import os, signal, sys; signal.signal(signal.SIGPIPE, signal.SIG_DFL); signal.signal(signal.SIGXFSZ, signal.SIG_DFL); os.setpgid(0, 0); os.execvp(sys.argv[1], sys.argv[1:])' ${locks[@]+"${locks[@]}"} "$dir/$loop" > "$logs/$loop.log" 2>&1 < /dev/null &
   group=$!
   echo "$group" > "$logs/$loop.group"
   if wait "$group"; then status=passed; else status=failed; touch "$logs/failed" "$logs/$loop.failed"; fi
   end_group "$group"
-  rm -f "$logs/$loop.group" "$logs/$loop.one"
+  end_strays "$mark"
+  rm -f "$logs/$loop.group" "$logs/$loop.mark" "$logs/$loop.one"
   lockf -k "$logs/print" /bin/sh -c 'cat "$1"; echo "pre-pr: loop $2 $3 in $4s"' _ "$logs/$loop.log" "$loop" "$status" "$((SECONDS - started))" >&2
 }
 export -f one
@@ -75,11 +106,12 @@ runs() {
 # so a run that is stopped leaves no engine behind.
 runner=""
 stopped() {
-  local one group
+  local one group mark
   touch "$logs/failed"
   [ -z "$runner" ] || kill -TERM "$runner" 2> /dev/null
   for one in "$logs"/*.one; do [ ! -s "$one" ] || kill -TERM "$(cat "$one")" 2> /dev/null; done
   for group in "$logs"/*.group; do [ ! -s "$group" ] || end_group "$(cat "$group")"; done
+  for mark in "$logs"/*.mark; do [ ! -s "$mark" ] || end_strays "$(cat "$mark")"; done
   echo "pre-pr: loops stopped by SIG$1" >&2
   exit 1
 }
