@@ -568,6 +568,21 @@ def page_clipboard_only(files: list[pathlib.Path], problems: list[str]) -> None:
                             "Mac; a Tauri command or plugin can't be stubbed there, so call navigator.clipboard from the page")
 
 
+ENDLESS_RANDOM = re.compile(r"(<\s*|\bcat\s+)/dev/u?random\b")
+
+
+def random_reads_end(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        name = rel(path)
+        if path.suffix != ".sh":
+            continue
+        for number, line in enumerate(path.read_text().splitlines(), 1):
+            if ENDLESS_RANDOM.search(line):
+                problems.append(f"{name}:{number}: read a fixed number of bytes from /dev/urandom, as "
+                                "\"head -c 4096 /dev/urandom | tr ...\"; a filter reading it to the end never stops when the "
+                                "shell that started pre-pr ignores SIGPIPE, as an agent's shell does, so the hook hangs")
+
+
 COUNTED_PLURAL = re.compile(r"\$\{[^}]*\} (slides|items|files|verses|songs|books|tracks|pictures|playlists|sounds|videos|translations)\b")
 
 
@@ -761,7 +776,7 @@ def main() -> int:
                   no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, loops_stop_on_setup, loops_wait_for_conditions, loops_stop_with_stop_pid, loops_remove_their_temp_files,
                   loops_hold_fixed_ports_serially,
                   loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs,
-                  page_clipboard_only, counts_agree, one_undo_owner, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens,
+                  page_clipboard_only, random_reads_end, counts_agree, one_undo_owner, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens,
                   relative_hooks_path):
         check(files, problems)
     for problem in problems:
