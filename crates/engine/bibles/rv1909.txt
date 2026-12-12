@@ -2,10 +2,10 @@ Reina-Valera 1909 (rv1909.lpb)
 
 Licence: public domain. The Spanish translation of Casiodoro de Reina and Cipriano de Valera,
 in its 1909 revision. eBible.org's page for it, https://ebible.org/Scriptures/details.php?id=spaRV1909,
-read on 3 Dec 2026, says "Public Domain" and "Dominio Público" and sets no conditions.
+read on 12 Dec 2026, says "Public Domain" and "Dominio Público" and sets no conditions.
 
 Source: https://ebible.org/Scriptures/spaRV1909_usfm.zip
-sha256 56937c2be9ad278aed91370d6a15a98fe976f275d0cbaa6e26910291d949c7a5,
+sha256 25da82e20aafba5a1c4e7bc3ab4805e098a72fcbe2ded4c05dc17539c9e7dfc1,
 source files dated 10 Aug 2015.
 
 The licence, as copr.htm in that zip states it:
