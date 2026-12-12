@@ -3077,7 +3077,7 @@ function renderLive() {
     ? [el("b", {}, "Frozen."), " Turn Freeze off to send changes."]
     : shown
     ? [el("b", {}, shown.what), theme ? ` in ${theme.name}` : "", ...(wordsCleared() ? [" · ", el("b", {}, "words cleared")] : [])]
-    : [known ? "Clear. Type words and show them." : app.link === "looking" || app.link === "up" ? "Waiting for the engine." : "The screens aren't answering."]));
+    : [known ? "Clear. Type words and show them." : app.link === "looking" || app.link === "up" ? "Waiting for the engine." : app.link === "refused" ? "Can't reach the screens." : app.link === "badToken" ? "The screens didn't accept this computer's key." : "The screens aren't answering."]));
   $("#whatson").dataset.live = shown ? "live" : known ? "clear" : "unknown";
   announce("live", !known ? "" : frozen ? "Screens frozen" : shown ? `Live: ${shown.what}` : "Screens clear");
   renderSource();

@@ -217,13 +217,13 @@ viewer="$(token_for viewer --scope live:view --scope library:read)"
 start_app badbyte "LIVEPRESENTER_TOKEN=$viewer"$'\377'
 ask badbyte 'await d.until(s=>s.link==="badToken");d.$("#clearAll").click();await d.hold(800)'
 "$cli" live status > "$evidence/after-badbyte.json" 2>> "$log"
-[ "$(ui badbyte link)" = badToken ] && [ "$(ui badbyte onair)" = "Not connected" ] && [ "$(ui badbyte badge)" = "onair off" ] && [ "$(ui badbyte well)" = "program idle" ] && [ "$(ui badbyte whatsonText)" = "The screens aren't answering." ] && [ "$(ui badbyte wellColour)" = "$(ui badbyte lineColour)" ] && [[ "$(ui badbyte empties)" == "Not connected / The screens aren't answering |"* ]] && [ "$(field "$evidence/after-badbyte.json" live type)" = text ] \
+[ "$(ui badbyte link)" = badToken ] && [ "$(ui badbyte onair)" = "Not connected" ] && [ "$(ui badbyte badge)" = "onair off" ] && [ "$(ui badbyte well)" = "program idle" ] && [ "$(ui badbyte whatsonText)" = "The screens didn't accept this computer's key." ] && [ "$(ui badbyte wellColour)" = "$(ui badbyte lineColour)" ] && [[ "$(ui badbyte empties)" == "Not connected / The screens aren't answering |"* ]] && [ "$(field "$evidence/after-badbyte.json" live type)" = text ] \
   && ok "a LIVEPRESENTER_TOKEN that isn't UTF-8 is called invalid, never swapped for the engine's own token, and the badge says NOT CONNECTED in STARTING's neutral grey, not red" \
   || fail "with a non-UTF-8 token the app shows $(cat "$evidence/badbyte.json") and the engine $(field "$evidence/after-badbyte.json" live)"
 
 start_app newline "LIVEPRESENTER_TOKEN=$viewer"$'\n'
 ask newline 'await d.until(s=>s.link==="badToken")'
-[ "$(ui newline link)" = badToken ] \
+[ "$(ui newline link)" = badToken ] && [ "$(ui newline whatsonText)" = "The screens didn't accept this computer's key." ] \
   && ok "a token with a stray newline is called invalid, not an engine it can't reach" \
   || fail "with a newline in the token the app shows $(cat "$evidence/newline.json")"
 grep -qF "$viewer" "$report" "$evidence/app.log" && fail "a token reached the evidence" || ok "no token reached the report or the app's log"
@@ -247,7 +247,7 @@ ask frozen-light 'document.documentElement.dataset.theme="light";await d.hold(35
 barred="$(token_for barred --scope library:read)"
 start_app refused "LIVEPRESENTER_TOKEN=$barred"
 ask refused 'await d.until(s=>s.link==="refused");await d.hold(350)'
-[ "$(ui refused link)" = refused ] && [ "$(ui refused onair)" = "Not connected" ] && [ "$(ui refused badge)" = "onair off" ] && [ "$(ui refused well)" = "program idle" ] && [ "$(ui refused whatsonText)" = "The screens aren't answering." ] && [ "$(ui refused wellColour)" = "$(ui refused lineColour)" ] && [[ "$(ui refused empties)" == "Not connected / The screens aren't answering |"* ]] \
+[ "$(ui refused link)" = refused ] && [ "$(ui refused onair)" = "Not connected" ] && [ "$(ui refused badge)" = "onair off" ] && [ "$(ui refused well)" = "program idle" ] && [ "$(ui refused whatsonText)" = "Can't reach the screens." ] && [ "$(ui refused wellColour)" = "$(ui refused lineColour)" ] && [[ "$(ui refused empties)" == "Not connected / The screens aren't answering |"* ]] \
   && ok "a key the engine answers 403 says NOT CONNECTED in STARTING's neutral grey, not STARTING and not red" \
   || fail "with a key the engine answers 403 the app shows $(cat "$evidence/refused.json")"
 
