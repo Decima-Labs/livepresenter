@@ -771,11 +771,21 @@ def app_icon_drawn(files: list[pathlib.Path], problems: list[str]) -> None:
 
 WINDOWS_ICON = "crates/app/icons/icon.ico"
 WINDOWS_ICON_SIZES = (16, 24, 32, 48, 256)
+WINDOWS_ICON_SLACK = 3
 
 
 def windows_icon_drawn(files: list[pathlib.Path], problems: list[str]) -> None:
     path = ROOT / WINDOWS_ICON
-    redo = f"draw each of {', '.join(map(str, WINDOWS_ICON_SIZES))} px from crates/app/icons/icon.svg into it"
+    redo = "draw it again with scripts/app-icon-ico.py, which renders each size straight from crates/app/icons/icon.svg"
+    try:
+        drawer = importlib.util.spec_from_file_location("app_icon_ico", ROOT / "scripts/app-icon-ico.py")
+        if drawer is None or drawer.loader is None:
+            raise ImportError("scripts/app-icon-ico.py is missing")
+        icon_ico = importlib.util.module_from_spec(drawer)
+        drawer.loader.exec_module(icon_ico)
+    except ImportError as error:
+        problems.append(f"{WINDOWS_ICON}: can't render icon.svg to compare ({error}); pip install cairosvg pillow")
+        return
     if path not in files:
         problems.append(f"{WINDOWS_ICON}: missing, so tauri-build can't make the Windows app; {redo}")
         return
@@ -803,6 +813,12 @@ def windows_icon_drawn(files: list[pathlib.Path], problems: list[str]) -> None:
         colour, most = Counter(pixels).most_common(1)[0]
         if most * 10 > len(pixels) * 9:
             problems.append(f"{WINDOWS_ICON}: its {side} px picture is {most * 100 // len(pixels)}% one colour ({colour.hex()}); {redo}")
+        want = icon_ico.drawn(side).tobytes()
+        got = b"".join(pixels)
+        off = max((abs(a - b) for a, b in zip(want, got)), default=0) if len(want) == len(got) else 255
+        if off > WINDOWS_ICON_SLACK:
+            problems.append(f"{WINDOWS_ICON}: its {side} px picture is up to {off} levels off icon.svg rendered at {side} px, "
+                            f"so it was shrunk from a larger picture or isn't the mark; {redo}")
         found.append(side)
     if sorted(found) != sorted(WINDOWS_ICON_SIZES):
         problems.append(f"{WINDOWS_ICON}: holds {sorted(found)} px, but Windows needs exactly {list(WINDOWS_ICON_SIZES)}; {redo}")
