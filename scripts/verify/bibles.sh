@@ -1,6 +1,8 @@
 #!/bin/bash
 # Proves: Puts a made-up translation (written by `make_bible.py`) in a scratch home beside the nine bundled ones
-# (built by `scripts/bundled-bibles.sh`, which refuses a cached source zip changed to say something else in John 3:16,
+# (built by `scripts/bundled-bibles.sh`, which refuses a cached source zip that doesn't match its pinned SHA-256. The tampered KJV zip
+# copies every other entry's bytes unchanged and changes John 3:16 to say QUOTEME, but John's entry is deflated and recompressing it changes
+# its compressed bytes even when the text is unchanged, so that step proves the hash check, not a separate check of the text,
 # and a cached folder holding a link or an extra file, and an engine that dies at start fails with status 1 and leaves
 # no work folder; the release notes count the bundled translations; with `--out`, as `release.sh` runs it, it builds
 # byte for byte the same files into a new folder of its own, refusing one that exists and never answering with a
@@ -51,8 +53,22 @@ evidence="$root/evidence/bibles/$(date +%Y%m%d-%H%M%S)-$$"
 setup mkdir -p "$evidence"
 tmp="${TMPDIR:-/tmp}"
 setup_into home mktemp -d "${tmp%/}/bibles-home.XXXXXX"
+real_cache="${HOME}/Library/Caches/livepresenter"
+cache_state() {
+  [ -d "$1" ] || { echo none; return; }
+  (cd "$1" && find bible-sources bibles-* -type f 2> /dev/null | LC_ALL=C sort | while read -r file; do
+    printf '%s %s\n' "$(shasum -a 256 < "$file" | cut -d' ' -f1)" "$file"
+  done)
+}
+real_before="$(cache_state "$real_cache")"
+cache_unchanged() { [ "$(cache_state "$1")" = "$2" ]; }
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_BIBLES_DIR LIVEPRESENTER_CACHES
-bundled_dir="$("$root/scripts/bundled-bibles.sh" --bin "$bin")" || { echo "bibles: the bundled translations aren't ready; scripts/bundled-bibles.sh says why" >&2; rm -rf "${home:?}"; exit 2; }
+main_caches="$home/main-caches"
+setup mkdir -p "$main_caches/bible-sources"
+for zip in "$real_cache"/bible-sources/*.zip; do
+  [ -f "$zip" ] && setup cp "$zip" "$main_caches/bible-sources/"
+done
+bundled_dir="$(LIVEPRESENTER_CACHES="$main_caches" "$root/scripts/bundled-bibles.sh" --bin "$bin")" || { echo "bibles: the bundled translations aren't ready; scripts/bundled-bibles.sh says why" >&2; rm -rf "${home:?}"; exit 2; }
 export LIVEPRESENTER_HOME="$home" LIVEPRESENTER_BIBLES_DIR="$bundled_dir"
 log="$evidence/steps.log"
 failures=0
@@ -83,21 +99,53 @@ field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := 
 caches="$home/caches"
 setup mkdir -p "$caches/bible-sources"
 for zip in "$(dirname "$bundled_dir")"/bible-sources/*.zip; do
-  case "$zip" in */eng-kjv_*) ;; *) ln "$zip" "$caches/bible-sources/" ;; esac
+  case "$zip" in */eng-kjv_*) continue ;; esac
+  cp "$zip" "$caches/bible-sources/"
 done
-kjv_zip="$(ls "$(dirname "$bundled_dir")"/bible-sources/eng-kjv_*.zip)"
-python3 -I - "$kjv_zip" "$caches/bible-sources/$(basename "$kjv_zip")" <<'PY'
-import sys, zipfile
-with zipfile.ZipFile(sys.argv[1]) as real, zipfile.ZipFile(sys.argv[2], "w", zipfile.ZIP_DEFLATED) as fake:
-    for item in real.infolist():
-        data = real.read(item)
-        if item.filename.endswith("JHNeng-kjv.usfm"):
-            data = data.replace(b"For God so loved", b"For QUOTEME so loved")
-        fake.writestr(item, data)
+kjv_zip="$(dirname "$bundled_dir")/bible-sources/eng-kjv_usfm-$(grep -o 'eng-kjv|[0-9a-f]\{12\}' "$root/scripts/bundled-bibles.sh" | cut -d'|' -f2).zip"
+setup python3 -I - "$kjv_zip" "$caches/bible-sources/$(basename "$kjv_zip")" <<'PY'
+import struct, sys, zipfile, zlib
+source, target = sys.argv[1], sys.argv[2]
+raw = open(source, "rb").read()
+pieces, offsets, shift = [], {}, 0
+for item in zipfile.ZipFile(source).infolist():
+    start = item.header_offset
+    name_len, extra_len = struct.unpack_from("<HH", raw, start + 26)
+    data_start = start + 30 + name_len + extra_len
+    header, data = raw[start:data_start], raw[data_start:data_start + item.compress_size]
+    if item.filename.endswith("JHNeng-kjv.usfm"):
+        text = zlib.decompress(data, -15)
+        changed = text.replace(b'For|strong="G1063"\\+w* \\+w God|strong="G2316"', b'For|strong="G1063"\\+w* \\+w QUOTEME|strong="G2316"', 1)
+        assert changed != text
+        packer = zlib.compressobj(9, zlib.DEFLATED, -15)
+        data = packer.compress(changed) + packer.flush()
+        header = header[:14] + struct.pack("<III", zlib.crc32(changed), len(data), len(changed)) + header[26:]
+    offsets[item.filename] = start + shift
+    shift += len(data) - item.compress_size
+    pieces.append(header + data)
+body = b"".join(pieces)
+directory = b""
+pos = raw.find(b"PK\x01\x02")
+while raw[pos:pos + 4] == b"PK\x01\x02":
+    record = bytearray(raw[pos:pos + 46])
+    name_len, extra_len, comment_len = struct.unpack_from("<HHH", record, 28)
+    name = raw[pos + 46:pos + 46 + name_len].decode()
+    if name.endswith("JHNeng-kjv.usfm"):
+        text = zipfile.ZipFile(source).read(name)
+        changed = text.replace(b'For|strong="G1063"\\+w* \\+w God|strong="G2316"', b'For|strong="G1063"\\+w* \\+w QUOTEME|strong="G2316"', 1)
+        packer = zlib.compressobj(9, zlib.DEFLATED, -15)
+        data = packer.compress(changed) + packer.flush()
+        record[16:28] = struct.pack("<III", zlib.crc32(changed), len(data), len(changed))
+    record[42:46] = struct.pack("<I", offsets[name])
+    directory += bytes(record) + raw[pos + 46:pos + 46 + name_len + extra_len + comment_len]
+    pos += 46 + name_len + extra_len + comment_len
+tail = bytearray(raw[pos:])
+tail[16:20] = struct.pack("<I", len(body))
+open(target, "wb").write(body + directory + bytes(tail))
 PY
 LIVEPRESENTER_CACHES="$caches" "$root/scripts/bundled-bibles.sh" --bin "$bin" > "$evidence/tampered.out" 2> "$evidence/tampered.err"
 code=$?
-[ "$code" = 1 ] && grep -qF "eng-kjv_usfm-9d37aa78180c.zip doesn't match its pinned SHA-256; delete it to download it again" "$evidence/tampered.err" \
+[ "$code" = 1 ] && grep -qF "$(basename "$kjv_zip") doesn't match its pinned SHA-256; delete it to download it again" "$evidence/tampered.err" \
   && ! ls -d "$caches"/bibles-* > /dev/null 2>&1 \
   && ok "a cached source zip changed after download is refused and nothing is built from it" \
   || fail "a tampered cached zip: exit $code $(tail -c 300 "$evidence/tampered.err")"
@@ -132,7 +180,7 @@ code=$?
   && ok "a cached folder holding an extra translation is refused" || fail "an extra cached file: exit $code $(head -c 200 "$evidence/extra.out") $(tail -c 300 "$evidence/extra.err")"
 fake_zip="$caches/bible-sources/$(basename "$kjv_zip")"
 rm -f "${fake_zip:?}"
-setup ln "$kjv_zip" "$fake_zip"
+setup cp "$kjv_zip" "$fake_zip"
 LIVEPRESENTER_CACHES="$caches" "$root/scripts/bundled-bibles.sh" --bin "$bin" --out "$home/out" > "$evidence/out.out" 2> "$evidence/out.err"
 code=$?
 same=yes
@@ -469,6 +517,21 @@ wait_gone "$engine_pid"
 kill -0 "$engine_pid" 2>/dev/null && { stop_engine; code=running; } || { wait "$engine_pid"; code=$?; engine_pid=""; }
 [ "$code" != running ] && [ "$code" != 0 ] && grep -qF "reinstall LivePresenter" "$evidence/broken-bundled.log" \
   && ok "a broken bundled translation stops the engine and says to reinstall" || fail "a broken bundled translation: exit $code $(tail -c 300 "$evidence/broken-bundled.log")"
+
+cache_unchanged "$real_cache" "$real_before" \
+  && ok "nothing in $real_cache was written, changed or removed: its source zips and built folders are as they were" \
+  || fail "the loop changed $real_cache: $(diff <(echo "$real_before") <(cache_state "$real_cache") | head -c 300)"
+stand_in="$home/stand-in-cache"
+setup mkdir -p "$stand_in/bible-sources" "$stand_in/bibles-planted"
+setup_to "$stand_in/bible-sources/eng-kjv_usfm-planted.zip" printf 'zip'
+stand_before="$(cache_state "$stand_in")"
+setup_to "$stand_in/bibles-planted/kjv.lpb" printf 'written by a run pointed at the real cache'
+! cache_unchanged "$stand_in" "$stand_before" \
+  && ok "the check on the real cache sees a file written into it" || fail "the check on the real cache missed a file written into a stand-in for it"
+stand_before="$(cache_state "$stand_in")"
+setup_to "$stand_in/bible-sources/eng-kjv_usfm-planted.zip" printf 'changed'
+! cache_unchanged "$stand_in" "$stand_before" \
+  && ok "the check on the real cache sees a source zip changed in place" || fail "the check on the real cache missed a source zip changed in place"
 
 if [ "$failures" -eq 0 ]; then
   note "bibles: passed; evidence in ${evidence#"$root"/}"

@@ -4,8 +4,8 @@ Licence: public domain. "World English Bible" is a trademark of eBible.org: a ch
 may not carry the name. This file keeps the words unchanged, so it does.
 
 Source: https://ebible.org/Scriptures/eng-web_usfm.zip
-sha256 9d0fc1372e34140da9fad77175fd3da69adee997f5f6c21b5db3e74811625966,
-source files dated 24 Nov 2026.
+sha256 984d0b408d89bad316f591e10f333b6f8184462fba6e57cd9de557970c7c5fc1,
+source files dated 7 Dec 2026.
 
 The licence, as copr.htm in that zip states it:
 
