@@ -105,6 +105,11 @@ if touches 'Cargo\.(toml|lock)$|^deny\.toml$'; then
   step "cargo deny" cargo deny --locked check
   step "cargo audit" cargo audit --deny warnings
 fi
+if ! git diff --quiet "$base" "$sha" -- Cargo.lock; then
+  linux=x86_64-unknown-linux-gnu
+  rustup target list --installed 2>/dev/null | grep -qx "$linux" || { echo "pre-pr: Rust's standard library for $linux isn't installed, so the Linux compile can't run; add it with: rustup target add $linux" >&2; exit 1; }
+  step "Linux compile (ab_glyph for $linux)" cargo check --locked -p ab_glyph --target "$linux"
+fi
 if touches '^crates/(api|cli)/|^schema/'; then
   schema_now() { cargo run -q --locked -p livepresenter-cli -- openapi | diff -u schema/openapi.json - >&2 || { echo "pre-pr: schema/openapi.json is stale; regenerate it with: cargo run -q -p livepresenter-cli -- openapi > schema/openapi.json" >&2; return 1; }; }
   cli_leaves() {
