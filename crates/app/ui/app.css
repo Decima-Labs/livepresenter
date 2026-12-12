@@ -63,6 +63,11 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 /* A click on a button or label never paints its words as selected text, as on a Mac. */
 button, summary, label, .btn, [role=button], [role=tab], [role=menuitem] { -webkit-user-select: none; user-select: none; }
 :is(:focus-visible, :where(.keyed) :is(:focus, [data-ring])) { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-sm); }
+* { scrollbar-width: thin; scrollbar-color: var(--text-3) transparent; }
+::-webkit-scrollbar { width: var(--s-5); height: var(--s-5); background: transparent; }
+::-webkit-scrollbar-thumb { border: var(--s-1) solid transparent; border-radius: var(--r-pill); background: var(--text-3) padding-box; }
+::-webkit-scrollbar-corner { background: transparent; }
+:is(.bintiles, .binpane, .scroll, .livecol, dialog.sheet > .body, .insp, .snav) { scrollbar-gutter: stable; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 kbd { font: var(--w-medium) var(--t-xs) var(--font); padding: 1px var(--s-2); border-radius: var(--r-xs); border: 1px solid var(--line-2); color: var(--text-2); background: var(--raised); }
 .spacer { flex: 1; }
