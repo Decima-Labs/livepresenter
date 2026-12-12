@@ -60,13 +60,33 @@ start_engine() {
   engine_pid=$!
   wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 }
-# shim_ffmpeg <hang|none>: an ffmpeg that, asked for the sound device list, prints one device and hangs, or prints nothing and fails
+# children: the engine's child processes, one per line, with their state
+children() { ps -axo pid=,ppid=,stat=,command= | awk -v p="$engine_pid" '$2 == p'; }
+zombies() { children | awk '$3 ~ /^Z/'; }
+
+# shim_ffmpeg <hang|none|flood|late|pause|header|slow>: an ffmpeg that, asked for the sound device list, prints one
+# device and hangs, prints nothing and fails, prints the list and then floods stderr, waits 1.5 s before the list,
+# pauses 1.5 s between the header and the device, prints only the header and hangs, or prints a second device 0.5 s
+# after the first
 shim_ffmpeg() {
   setup python3 -I -c '
 import shlex, sys
 real, path, kind, name = sys.argv[1:5]
-listing = "[AudioToolbox @ 0x7a73808300] CoreAudio devices:\n[AudioToolbox @ 0x7a73808300] [0]  " + name + ", HangDeviceUID\n"
-body = "printf %s " + shlex.quote(listing) + " >&2\nexec /bin/sleep 4321\n" if kind == "hang" else "exit 1\n"
+tag = "[AudioToolbox @ 0x7a73808300] "
+header = "printf %s " + shlex.quote(tag + "CoreAudio devices:\n") + " >&2\n"
+device = "printf %s " + shlex.quote(tag + "[0]  " + name + ", HangDeviceUID\n") + " >&2\n"
+second = "printf %s " + shlex.quote(tag + "[1]  " + name + ", SecondUID\n") + " >&2\n"
+hang = "exec /bin/sleep 4321\n"
+bodies = {
+  "hang": header + device + hang,
+  "none": "exit 1\n",
+  "flood": header + device + "exec /usr/bin/yes flood >&2\n",
+  "late": "/bin/sleep 1.5\n" + header + device + hang,
+  "pause": header + "/bin/sleep 1.5\n" + device + hang,
+  "header": header + hang,
+  "slow": header + device + "/bin/sleep 0.5\n" + second + hang,
+}
+body = bodies[kind]
 open(path, "w").write("#!/bin/sh\ncase \" $* \" in\n  *\" -list_devices \"*)\n" + body + "  ;;\nesac\nexec " + shlex.quote(real) + " \"$@\"\n")
 ' "$ffmpeg_cache/bin/ffmpeg" "$shim/ffmpeg" "$1" "$speaker"
   setup chmod 755 "$shim/ffmpeg"
@@ -94,6 +114,52 @@ took=$((SECONDS - started))
 [ "$code" != 0 ] && [ "$took" -le 5 ] && grep -q "couldn't list the sound devices" "$evidence/outputs-none.err" "$evidence/outputs-none.json" \
   && ok "with an FFmpeg that prints no list, audio outputs says it couldn't, in $took s" \
   || fail "audio outputs with an FFmpeg that prints no list: exit $code after $took s; $(head -c 300 "$evidence/outputs-none.json") $(head -c 300 "$evidence/outputs-none.err")"
+
+listed() { python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if [o["name"] for o in r["outputs"]] == sys.argv[2:] else 1)' "$@"; }
+
+shim_ffmpeg flood
+started=$SECONDS
+perl -e 'alarm 30; exec @ARGV' -- "$cli" audio outputs > "$evidence/outputs-flood.json" 2> "$evidence/outputs-flood.err"
+code=$?
+took=$((SECONDS - started))
+sleep 0.5
+left="$(children)"
+[ "$code" = 0 ] && [ "$took" -le 25 ] && listed "$evidence/outputs-flood.json" "$speaker" 2>> "$log" && [ -z "$left" ] \
+  && ok "with an FFmpeg that prints the list and then floods stderr, audio outputs lists $speaker in $took s and the FFmpeg is killed and reaped" \
+  || fail "audio outputs with a flooding FFmpeg: exit $code after $took s; children left: ${left:-none}; $(head -c 300 "$evidence/outputs-flood.json") $(head -c 300 "$evidence/outputs-flood.err")"
+pkill -f '^/usr/bin/yes flood$' 2>/dev/null || true
+
+for case in late pause slow; do
+  shim_ffmpeg "$case"
+  started_ms="$(python3 -I -c 'import time; print(time.time())')"
+  "$cli" audio outputs > "$evidence/outputs-$case.json" 2> "$evidence/outputs-$case.err"
+  code=$?
+  ended_ms="$(python3 -I -c 'import time; print(time.time())')"
+  elapsed="$(python3 -I -c 'import sys; print(int((float(sys.argv[2]) - float(sys.argv[1])) * 1000))' "$started_ms" "$ended_ms")"
+  want=("$speaker")
+  [ "$case" = slow ] && want=("$speaker" "$speaker")
+  kept=1
+  [ "$case" = slow ] && [ "$(python3 -I -c 'import sys; print(int((float(sys.argv[2]) - float(sys.argv[1])) * 1000))' "$started_ms" "$ended_ms")" -lt 1100 ] && kept=0
+  [ "$code" = 0 ] && [ "$kept" = 1 ] && listed "$evidence/outputs-$case.json" "${want[@]}" 2>> "$log" \
+    && ok "with an FFmpeg that $case, audio outputs lists ${want[*]} in $elapsed ms" \
+    || fail "audio outputs with an FFmpeg that $case: exit $code after $elapsed ms; $(head -c 300 "$evidence/outputs-$case.json") $(head -c 300 "$evidence/outputs-$case.err")"
+done
+
+shim_ffmpeg header
+started=$SECONDS
+"$cli" audio outputs > "$evidence/outputs-header.json" 2> "$evidence/outputs-header.err"
+code=$?
+took=$((SECONDS - started))
+[ "$code" != 0 ] && grep -q "couldn't list the sound devices" "$evidence/outputs-header.err" "$evidence/outputs-header.json" \
+  && ok "with an FFmpeg that prints only the header, audio outputs says it couldn't, in $took s" \
+  || fail "audio outputs with an FFmpeg that prints only the header: exit $code after $took s; $(head -c 300 "$evidence/outputs-header.json") $(head -c 300 "$evidence/outputs-header.err")"
+
+shim_ffmpeg hang
+for i in 1 2 3 4 5 6; do "$cli" audio outputs > /dev/null 2>&1; done
+sleep 0.5
+z="$(zombies)"
+[ -z "$z" ] && ok "after repeated audio outputs, none of the engine's children is a zombie" \
+  || fail "zombie children of the engine after repeated audio outputs: $z"
 
 if [ "$failures" -eq 0 ]; then
   note "audio-list-hang: passed; evidence in ${evidence#"$root"/}"

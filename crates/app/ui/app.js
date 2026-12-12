@@ -8718,6 +8718,20 @@ function displayPicker(screen, up) {
     ...(displays.fault ? [el("p", { className: "fault", role: "status" }, faultText(displays.fault))] : []));
 }
 
+let soundRetrying = false;
+
+async function retrySound() {
+  if (soundRetrying) return;
+  soundRetrying = true;
+  renderSound();
+  const shown = Date.now();
+  await loadSound();
+  setTimeout(() => {
+    soundRetrying = false;
+    renderSound();
+  }, Math.max(0, 400 - (Date.now() - shown)));
+}
+
 async function loadSound() {
   try {
     app.sound = await invoke("audio_outputs");
@@ -8739,7 +8753,7 @@ function renderSound() {
     const channels = sound.outputs?.find((o) => o.device === chosen?.device)?.channels ?? 2;
     pair.hidden = !!sound.fault || channels < 4;
     // Sound outputs are read again every ten seconds, so the lists are drawn only when they change.
-    const drawn = JSON.stringify([sound.fault ? "fault" : sound.outputs, chosen, unset, pair.hidden]);
+    const drawn = JSON.stringify([sound.fault ? "fault" : sound.outputs, chosen, unset, pair.hidden, soundRetrying]);
     if (select.dataset.drawn === drawn) return;
     select.dataset.drawn = drawn;
     if (!pair.hidden) {
@@ -8748,8 +8762,9 @@ function renderSound() {
     }
     if (sound.fault) {
       select.replaceChildren();
-      const retry = el("button", { type: "button", className: "retry" }, "Try again");
-      retry.addEventListener("click", loadSound);
+      const retry = el("button", { type: "button", className: "retry" }, soundRetrying ? "Trying…" : "Try again");
+      retry.disabled = soundRetrying;
+      retry.addEventListener("click", retrySound);
       state.replaceChildren("Couldn't load sound settings. ", retry);
       return;
     }

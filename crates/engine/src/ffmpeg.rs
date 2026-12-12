@@ -60,6 +60,7 @@ const CONVERT_WITHIN: Duration = Duration::from_secs(60);
 const PROBE_MAX_BYTES: u64 = 1 << 20;
 const LOG_MAX_BYTES: u64 = 64 * 1024;
 const SOUND_LIST_QUIET: Duration = Duration::from_millis(750);
+const SOUND_LIST_WITHIN: Duration = Duration::from_secs(8);
 const SOUND_LIST_HEADER: &str = "CoreAudio devices:";
 
 /// What [`Tools::recorder`] makes of the frames and sound.
@@ -594,7 +595,7 @@ impl Tools {
             ])
             .args(["-ar", "48000", "-i", "/dev/null", "-f", "audiotoolbox"])
             .args(["-list_devices", "true", "-"]);
-        read_sound_list(command, PROBE_WITHIN, SOUND_LIST_QUIET)
+        read_sound_list(command, SOUND_LIST_WITHIN, SOUND_LIST_QUIET)
     }
 }
 
@@ -629,6 +630,9 @@ fn read_sound_list(mut command: Command, within: Duration, quiet: Duration) -> R
     let deadline = Instant::now() + within;
     let mut log = Vec::new();
     loop {
+        if Instant::now() >= deadline {
+            break;
+        }
         let left = deadline.saturating_duration_since(Instant::now());
         let wait = if sound_list_printed(&log) {
             quiet.min(left)
