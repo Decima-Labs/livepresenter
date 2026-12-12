@@ -1,6 +1,8 @@
 #!/bin/bash
 # Proves: Puts a made-up translation (written by `make_bible.py`) in a scratch home beside the nine bundled ones
-# (built by `scripts/bundled-bibles.sh`, which refuses a cached source zip changed to say something else in John 3:16,
+# (built by `scripts/bundled-bibles.sh`, which refuses a cached source zip that doesn't match its pinned SHA-256. The tampered KJV zip
+# copies every other entry's bytes unchanged and changes John 3:16 to say QUOTEME, but John's entry is deflated and recompressing it changes
+# its compressed bytes even when the text is unchanged, so that step proves the hash check, not a separate check of the text,
 # and a cached folder holding a link or an extra file, and an engine that dies at start fails with status 1 and leaves
 # no work folder; the release notes count the bundled translations; with `--out`, as `release.sh` runs it, it builds
 # byte for byte the same files into a new folder of its own, refusing one that exists and never answering with a
@@ -82,20 +84,50 @@ field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := 
 # other five, so nothing is downloaded.
 caches="$home/caches"
 setup mkdir -p "$caches/bible-sources"
-pinned="$(grep -o '[0-9a-f]\{64\}' "$root/scripts/bundled-bibles.sh")"
 for zip in "$(dirname "$bundled_dir")"/bible-sources/*.zip; do
   case "$zip" in */eng-kjv_*) continue ;; esac
-  grep -qxF "$(shasum -a 256 "$zip" | cut -d' ' -f1)" <<< "$pinned" && ln "$zip" "$caches/bible-sources/"
+  cp "$zip" "$caches/bible-sources/"
 done
 kjv_zip="$(dirname "$bundled_dir")/bible-sources/eng-kjv_usfm-$(grep -o 'eng-kjv|[0-9a-f]\{12\}' "$root/scripts/bundled-bibles.sh" | cut -d'|' -f2).zip"
 python3 -I - "$kjv_zip" "$caches/bible-sources/$(basename "$kjv_zip")" <<'PY'
-import sys, zipfile
-with zipfile.ZipFile(sys.argv[1]) as real, zipfile.ZipFile(sys.argv[2], "w", zipfile.ZIP_DEFLATED) as fake:
-    for item in real.infolist():
-        data = real.read(item)
-        if item.filename.endswith("JHNeng-kjv.usfm"):
-            data = data.replace(b"For God so loved", b"For QUOTEME so loved")
-        fake.writestr(item, data)
+import struct, sys, zipfile, zlib
+source, target = sys.argv[1], sys.argv[2]
+raw = open(source, "rb").read()
+pieces, offsets, shift = [], {}, 0
+for item in zipfile.ZipFile(source).infolist():
+    start = item.header_offset
+    name_len, extra_len = struct.unpack_from("<HH", raw, start + 26)
+    data_start = start + 30 + name_len + extra_len
+    header, data = raw[start:data_start], raw[data_start:data_start + item.compress_size]
+    if item.filename.endswith("JHNeng-kjv.usfm"):
+        text = zlib.decompress(data, -15)
+        changed = text.replace(b'For|strong="G1063"\\+w* \\+w God|strong="G2316"', b'For|strong="G1063"\\+w* \\+w QUOTEME|strong="G2316"', 1)
+        assert changed != text
+        packer = zlib.compressobj(9, zlib.DEFLATED, -15)
+        data = packer.compress(changed) + packer.flush()
+        header = header[:14] + struct.pack("<III", zlib.crc32(changed), len(data), len(changed)) + header[26:]
+    offsets[item.filename] = start + shift
+    shift += len(data) - item.compress_size
+    pieces.append(header + data)
+body = b"".join(pieces)
+directory = b""
+pos = raw.find(b"PK\x01\x02")
+while raw[pos:pos + 4] == b"PK\x01\x02":
+    record = bytearray(raw[pos:pos + 46])
+    name_len, extra_len, comment_len = struct.unpack_from("<HHH", record, 28)
+    name = raw[pos + 46:pos + 46 + name_len].decode()
+    if name.endswith("JHNeng-kjv.usfm"):
+        text = zipfile.ZipFile(source).read(name)
+        changed = text.replace(b'For|strong="G1063"\\+w* \\+w God|strong="G2316"', b'For|strong="G1063"\\+w* \\+w QUOTEME|strong="G2316"', 1)
+        packer = zlib.compressobj(9, zlib.DEFLATED, -15)
+        data = packer.compress(changed) + packer.flush()
+        record[16:28] = struct.pack("<III", zlib.crc32(changed), len(data), len(changed))
+    record[42:46] = struct.pack("<I", offsets[name])
+    directory += bytes(record) + raw[pos + 46:pos + 46 + name_len + extra_len + comment_len]
+    pos += 46 + name_len + extra_len + comment_len
+tail = bytearray(raw[pos:])
+tail[16:20] = struct.pack("<I", len(body))
+open(target, "wb").write(body + directory + bytes(tail))
 PY
 LIVEPRESENTER_CACHES="$caches" "$root/scripts/bundled-bibles.sh" --bin "$bin" > "$evidence/tampered.out" 2> "$evidence/tampered.err"
 code=$?
@@ -134,7 +166,7 @@ code=$?
   && ok "a cached folder holding an extra translation is refused" || fail "an extra cached file: exit $code $(head -c 200 "$evidence/extra.out") $(tail -c 300 "$evidence/extra.err")"
 fake_zip="$caches/bible-sources/$(basename "$kjv_zip")"
 rm -f "${fake_zip:?}"
-setup ln "$kjv_zip" "$fake_zip"
+setup cp "$kjv_zip" "$fake_zip"
 LIVEPRESENTER_CACHES="$caches" "$root/scripts/bundled-bibles.sh" --bin "$bin" --out "$home/out" > "$evidence/out.out" 2> "$evidence/out.err"
 code=$?
 same=yes
