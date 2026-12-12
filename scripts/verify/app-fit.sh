@@ -122,11 +122,18 @@ ask "link-$width" "$fit;app.props=[\"prop-0\",\"prop-1\",\"prop-2\"];setAppearan
 [ "$(ui "link-$width" width)" = "$width" ] && [ "$(ui "link-$width" height)" = "$((${size#*x} - 32))" ] || { fail "the window is $(ui "link-$width" width)x$(ui "link-$width" height) inside, not $size less its 32-point title bar"; finish; }
 ask sample 'buildSample();await d.until(s=>s.groups.includes("Sample service"))'
 [ "$(ui sample error)" = "" ] && ok "made the sample service beside the six long-named playlists" || fail "the sample service: $(cat "$evidence/sample.json")"
-ask "frozen-$width" 'd.$("#freezeTog").click();await d.until(()=>!d.$("#frozenBanner").hidden);const w=d.$("#frozenBanner .word"),b=d.$("#unfreezeBtn").getBoundingClientRect(),r=w.getBoundingClientRect();d.report({tag:"frozen-seen-'"$width"'",word:w.textContent,whole:w.scrollWidth<=w.clientWidth&&r.right<=b.left});d.$("#freezeTog").click();await d.until(()=>d.$("#frozenBanner").hidden)'
+ask "frozen-$width" 'd.$("#freezeTog").click();await d.until(()=>!d.$("#frozenBanner").hidden);const w=d.$("#frozenBanner .word"),n=d.$("#frozenBanner").getBoundingClientRect(),b=d.$("#unfreezeBtn").getBoundingClientRect(),r=w.getBoundingClientRect(),shown=(q)=>getComputedStyle(d.$(q)).display!=="none";d.report({tag:"frozen-seen-'"$width"'",word:w.textContent,whole:w.scrollWidth<=w.clientWidth&&r.right<=b.left,wide:n.width-parseFloat(getComputedStyle(d.$("#frozenBanner")).paddingLeft)-parseFloat(getComputedStyle(d.$("#frozenBanner")).paddingRight)>=235,rest:shown("#frozenBanner .rest"),cap:shown("#unfreezeBtn .cap"),edge:Math.round(n.right-b.right),button:d.$("#unfreezeBtn").innerText.trim()});d.$("#freezeTog").click();await d.until(()=>d.$("#frozenBanner").hidden)'
 grep -m1 "\"tag\":\"frozen-seen-$width\"" "$report" > "$evidence/frozen-seen-$width.json"
-[ "$(field "$evidence/frozen-seen-$width.json" word)" = "Frozen." ] && [ "$(field "$evidence/frozen-seen-$width.json" whole)" = True ] \
-  && ok "at $size the monitor's frozen banner shows Frozen. whole, clear of Unfreeze" \
-  || fail "at $size the frozen banner cuts Frozen.: $(cat "$evidence/frozen-seen-$width.json")"
+want_rest="$(field "$evidence/frozen-seen-$width.json" wide)"
+want_cap=False; [ "$width" -gt 1180 ] && want_cap=True
+[ "$(field "$evidence/frozen-seen-$width.json" word)" = "Frozen." ] && [ "$(field "$evidence/frozen-seen-$width.json" whole)" = True ] && [ "$(field "$evidence/frozen-seen-$width.json" rest)" = "$want_rest" ] && [ "$(field "$evidence/frozen-seen-$width.json" cap)" = "$want_cap" ] && [ "$(field "$evidence/frozen-seen-$width.json" edge)" -le 6 ] \
+  && ok "at $size the monitor's frozen banner shows Frozen. whole, clear of Unfreeze, which sits at its right edge, with the rest of the sentence only once there is 235px for it and (U) only above 1180px" \
+  || fail "at $size the frozen banner is wrong: $(cat "$evidence/frozen-seen-$width.json")"
+if [ "$width" -eq 1024 ]; then
+  [ "$(field "$evidence/frozen-seen-$width.json" rest)" = False ] && [ "$(field "$evidence/frozen-seen-$width.json" button)" = Unfreeze ] \
+    && ok "at 1024 the frozen banner shows only Frozen. and Unfreeze, with no cut-off word" \
+    || fail "at 1024 the frozen banner shows more than Frozen. and Unfreeze: $(cat "$evidence/frozen-seen-$width.json")"
+fi
 ask "tour-$width" 'const t=await window.__tour(d,true);for(const [page,markup] of Object.entries(t.html))await d.report({tag:"page",width:innerWidth,page,markup});window.__fitOut={pages:t.pages}'
 [ "$(ui "tour-$width" error)" = "" ] || { fail "the tour at $size: $(ui "tour-$width" error)"; finish; }
 python3 -I - "$evidence/tour-$width.json" "$width" "$report" "$evidence/pages/$width" "$root/crates/app/ui" >> "$found" <<'PY' || fail "couldn't read the tour at $size or keep its pages"
