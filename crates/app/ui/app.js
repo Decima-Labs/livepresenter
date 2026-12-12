@@ -8430,6 +8430,10 @@ function setAppearance(mode) {
   for (const button of document.querySelectorAll("#lookSeg [data-appearance]")) button.setAttribute("aria-pressed", String(button.dataset.appearance === (mode ?? "")));
 }
 
+function systemLook(platform) {
+  return /^mac/i.test(platform) ? "Match the Mac" : "Match the system";
+}
+
 function chooseAppearance(mode) {
   if (mode) localStorage.setItem("appearance", mode);
   else localStorage.removeItem("appearance");
@@ -11400,6 +11404,7 @@ $("#ccliImport").addEventListener("click", () => { $("#importFile").accept = IMP
 $("#ccliExport").addEventListener("click", exportUsage);
 
 setAppearance(localStorage.getItem("appearance"));
+$("#lookSystem").textContent = systemLook(navigator.userAgentData?.platform || navigator.platform || "");
 app.folded = new Set(storedNames(localStorage.getItem("folded")));
 app.plShut = new Set(storedNames(localStorage.getItem("plShut")));
 app.dock = localStorage.getItem("dock");
