@@ -49,6 +49,11 @@ wait_for --within 10 "the music to fade out" '"$cli" audio status 2>> "$log" | g
 ask msg-x 'd.$("#onAirStrip [data-chip=message] .x").click();await d.until(s=>!s.chips.some(c=>c.startsWith("message=")))'
 ! status | grep -qF '"message":{' && ok "the message chip's × takes the message down" || fail "after the message ×: engine $(status), app $(cat "$evidence/msg-x.json")"
 
+ask resized 'const box=document.createElement("div");document.body.append(box);let n=0;const o=new ResizeObserver(()=>{if(n<5)box.style.width=++n*10+"px"});o.observe(box);await d.until(()=>n===5);await d.hold(200);o.disconnect();box.remove()'
+[ "$(ui resized error)" = "" ] && grep -qF '"error":"ResizeObserver loop completed with undelivered notifications.' "$report" \
+  && ok "a resize a ResizeObserver makes, which WebKit reports as a page error, isn't counted as one" \
+  || fail "a ResizeObserver that resizes what it watches: $(cat "$evidence/resized.json"), page errors $(grep -c '"tag":"page-error"' "$report")"
+
 setup_to /dev/null "$cli" timer stop count
 ask none 'd.$("#onAirStrip [data-chip=lower] .x").click();d.$("#onAirStrip [data-chip=props] .x").click();await d.until(s=>s.chips.length===0)'
 [ "$(ui none strip)" = "Only the slide is up" ] && ok "with every layer down the strip reads Only the slide is up" || fail "the empty strip: $(cat "$evidence/none.json")"
