@@ -34,6 +34,8 @@ function keyParts(spec, mac = isMac()) {
 }
 
 const keyCap = (spec) => keyParts(spec).join(isMac() ? "" : "+");
+const enterName = () => (isMac() ? "Return" : "Enter");
+const labelWords = (label) => label.replace(/\bReturn\b/g, enterName());
 const JUSTIFY = { top: "flex-start", middle: "center", bottom: "flex-end" };
 const CANVAS_PX_PER_CQW = 19.2;
 const SHELVES = ["playlists", "songs", "bibles", "media"];
@@ -594,7 +596,7 @@ function rowAdd() {
   const away = dockedAway();
   if (!playlist) return { off: true, title: away ? `${away.name} is put away at this window size` : "Open a playlist item first" };
   const held = heldAt(playlist);
-  return { off: false, title: held < 0 ? `Add at the end of ${playlist.name} (↩)` : `Add after ${cueLabel(playlist.items[held])} in ${playlist.name} (↩)` };
+  return { off: false, title: held < 0 ? `Add at the end of ${playlist.name} (${keyCap("Enter")})` : `Add after ${cueLabel(playlist.items[held])} in ${playlist.name} (${keyCap("Enter")})` };
 }
 
 // A song row dragged onto the docked playlist goes in where it's dropped, and the + Add beside it, shown on hover,
@@ -652,7 +654,7 @@ function renderDock() {
     $("#plDockTitle").textContent = playlist.name;
     $("#plDockTitle").title = playlist.name;
     $("#plDockRows").replaceChildren(...(playlist.items.length ? playlist.items.map((cue, at) => itemRow(playlist, cue, at))
-      : [el("div", { className: "empty-state", id: "plDockEmpty" }, "Drag songs, passages and media here, or press Return on a song.")]));
+      : [el("div", { className: "empty-state", id: "plDockEmpty" }, `Drag songs, passages and media here, or press ${enterName()} on a song.`)]));
   }
   markDock(playlist, rail);
   markShelf();
@@ -2204,7 +2206,7 @@ function markSound(button) {
   const label = on ? "Stop" : "Play";
   if (glyph.ariaLabel === label) return;
   glyph.ariaLabel = label;
-  glyph.title = on ? "Fade it out" : "Play it (Return)";
+  glyph.title = on ? "Fade it out" : `Play it (${enterName()})`;
   glyph.textContent = on ? "■︎" : "▶︎";
 }
 
@@ -3701,8 +3703,8 @@ function addPicked(next) {
   const playlist = dockPlaylist();
   if (!playlist) {
     const away = dockedAway();
-    toast(away ? `${away.name} is put away at this window size, so Return added nothing. Widen the window to add to it.`
-      : "Return adds to the playlist beside the library. Open a playlist item to bring it back.");
+    toast(away ? `${away.name} is put away at this window size, so ${enterName()} added nothing. Widen the window to add to it.`
+      : `${enterName()} adds to the playlist beside the library. Open a playlist item to bring it back.`);
     return;
   }
   const live = app.liveFrom?.playlist === playlist.id && playlist.items[app.liveFrom.at] ? app.liveFrom.at : -1;
@@ -4833,7 +4835,7 @@ function slideNumber(event) {
 
 function renderSlideNo() {
   $("#slideNo").hidden = !app.slideNo;
-  put($("#slideNo"), app.slideNo ? `Slide ${app.slideNo} ↩` : "");
+  put($("#slideNo"), app.slideNo ? `Slide ${app.slideNo} ${keyCap("Enter")}` : "");
 }
 
 function showGroup(event) {
@@ -4870,7 +4872,7 @@ function jumpChip(id, first, end, cue, move, again) {
   const none = !(first < end);
   const jump = groupChip(id, "jump", "button", app.slides.song.sections);
   jump.type = "button";
-  jump.title = `Jump to ${label}${cap ? ` (${cap})` : ""}. Return shows it.${move ? ` Every ${label} slide ${moveVerb(move)}.` : ""}`;
+  jump.title = `Jump to ${label}${cap ? ` (${cap})` : ""}. ${enterName()} shows it.${move ? ` Every ${label} slide ${moveVerb(move)}.` : ""}`;
   if (move) jump.append(el("span", { className: "mv", role: "img", "aria-label": moveText(move), "data-move": moveText(move) }));
   if (cap && !again) jump.append(el("kbd", { className: "kc" }, cap));
   jump.addEventListener("click", () => aimAt(first));
@@ -10896,7 +10898,7 @@ function openShortcuts() {
   for (const k of KEYS) {
     if (k.group !== group) rows.push(el("div", {}, el("span", { className: "k" }, (group = k.group))));
     const caps = capsOf(k).flatMap((cap, n) => [...(n ? [" or "] : []), ...capKbds(cap)]);
-    rows.push(el("div", {}, el("span", { className: "grow" }, k.label), el("span", { className: "v" }, ...caps)));
+    rows.push(el("div", {}, el("span", { className: "grow" }, labelWords(k.label)), el("span", { className: "v" }, ...caps)));
   }
   $("#keysList").replaceChildren(...rows);
   if (!$("#sheetKeys").open) $("#sheetKeys").showModal();
