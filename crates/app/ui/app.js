@@ -13,6 +13,23 @@ const LIBRARY_EVERY_POLLS = 15;
 const FONTS = { sans: '"Mona Sans", system-ui, sans-serif', serif: '"Source Serif 4", Georgia, serif', monospace: '"DM Mono", ui-monospace, monospace' };
 // The engine refuses a font name holding a quote, so wrapping it in quotes is safe.
 const fontFamily = (style) => (style.font_name ? `"${style.font_name}", ` : "") + (FONTS[style.font] ?? FONTS.sans);
+const MAC = navigator.platform.startsWith("Mac");
+const KEY_CAPS = { " ": "Space", ArrowRight: "→", ArrowLeft: "←", ArrowDown: "↓", ArrowUp: "↑", Tab: "⇥", PageDown: "Page Down", PageUp: "Page Up", Escape: "Esc", Enter: "↩", Backspace: "⌫", Delete: "⌦" };
+const PC_KEY_CAPS = { Tab: "Tab", Enter: "Enter", Backspace: "Backspace", Delete: "Delete" };
+const MOD_CAPS = { mac: { Shift: "⇧", Alt: "⌥", Mod: "⌘" }, pc: { Shift: "Shift", Alt: "Alt", Mod: "Ctrl" } };
+
+function keyParts(spec, mac = MAC) {
+  const mods = [];
+  let rest = spec;
+  for (let found = /^(Shift|Alt|Mod)\+(.+)$/.exec(rest); found; found = /^(Shift|Alt|Mod)\+(.+)$/.exec(rest)) {
+    mods.push(MOD_CAPS[mac ? "mac" : "pc"][found[1]]);
+    rest = found[2];
+  }
+  const key = (mac ? undefined : PC_KEY_CAPS[rest]) ?? KEY_CAPS[rest] ?? (/^[a-z]$/.test(rest) ? rest.toUpperCase() : rest);
+  return mac ? [mods.join("") + key] : [...mods, key];
+}
+
+const keyCap = (spec) => keyParts(spec).join(MAC ? "" : "+");
 const JUSTIFY = { top: "flex-start", middle: "center", bottom: "flex-end" };
 const CANVAS_PX_PER_CQW = 19.2;
 const SHELVES = ["playlists", "songs", "bibles", "media"];
@@ -1172,7 +1189,7 @@ async function turnMedia(id, how) {
 }
 
 // The engine mirrors first and turns after, so mirroring what shows turns the other way as well.
-// A turn of what's on screen can be taken back with ⌘Z while its toast shows.
+// A turn of what's on screen can be taken back with Mod+Z while its toast shows.
 async function turnOnce(id, how) {
   while (app.setting) await new Promise((done) => setTimeout(done, 50));
   const item = named("media", id);
@@ -1190,7 +1207,7 @@ async function turnOnce(id, how) {
     return (now?.rotation ?? "none") === was.rotation && !!now?.flip === was.flip;
   };
   const said = { right: `Turned ${item.name} right.`, left: `Turned ${item.name} left.`, flip: `Flipped ${item.name}.`, reset: `Put ${item.name} back as it came.` }[how];
-  offerPlUndo(`${said} ⌘Z ${how === "flip" ? "flips" : "turns"} it back.`, back, asItCame(was) ? `Put ${item.name} back as it came.` : `Put ${item.name} back, ${turnText(was).toLowerCase()}.`);
+  offerPlUndo(`${said} ${keyCap("Mod+Z")} ${how === "flip" ? "flips" : "turns"} it back.`, back, asItCame(was) ? `Put ${item.name} back as it came.` : `Put ${item.name} back, ${turnText(was).toLowerCase()}.`);
 }
 
 const REPLACE_TAKES = { image: ".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff", video: ".mp4,.mov,.m4v", presentation: ".pptx,.pdf" };
@@ -1968,7 +1985,7 @@ async function moveItem(playlist, from, to, undoable = true) {
   if (cue && undoable) {
     const key = cueKey(cue);
     const back = async () => cueKey(named("playlists", playlist)?.items[to]) === key && moveItem(playlist, to, from, false);
-    offerPlUndo(`Moved ${cueLabel(cue)} ${to < from ? "up" : "down"}. ⌘Z moves it back.`, back, `Moved ${cueLabel(cue)} back`);
+    offerPlUndo(`Moved ${cueLabel(cue)} ${to < from ? "up" : "down"}. ${keyCap("Mod+Z")} moves it back.`, back, `Moved ${cueLabel(cue)} back`);
   }
   return true;
 }
@@ -3657,13 +3674,13 @@ async function addToPlaylist(playlist, replace, after = heldAt(playlist), unlive
   storePlaylist(stored);
   if (replace) {
     const putBack = async () => cueKey(named("playlists", playlist.id)?.items[held]) === cueKey(cue) && swapItem(playlist.id, held, was);
-    offerPlUndo(`Put ${cueLabel(cue)} in place of ${old} in ${stored.name}. ⌘Z puts ${old} back.`, putBack, `Put ${old} back in ${stored.name}`);
+    offerPlUndo(`Put ${cueLabel(cue)} in place of ${old} in ${stored.name}. ${keyCap("Mod+Z")} puts ${old} back.`, putBack, `Put ${old} back in ${stored.name}`);
     return;
   }
   const back = async () => cueKey(named("playlists", playlist.id)?.items[landed]) === cueKey(cue) && takeOut(playlist.id, landed);
   const went = before ? `after ${cueLabel(before)}` : "in first";
-  offerPlUndo(unlive ? `Nothing from ${stored.name} is live, so ${cueLabel(cue)} went ${went}. ⌘Z removes it.`
-    : `Added ${cueLabel(cue)}${before ? ` after ${cueLabel(before)}` : ""} in ${stored.name}. ⌘Z removes it.`, back,
+  offerPlUndo(unlive ? `Nothing from ${stored.name} is live, so ${cueLabel(cue)} went ${went}. ${keyCap("Mod+Z")} removes it.`
+    : `Added ${cueLabel(cue)}${before ? ` after ${cueLabel(before)}` : ""} in ${stored.name}. ${keyCap("Mod+Z")} removes it.`, back,
   `Took ${cueLabel(cue)} back out of ${stored.name}`);
 }
 
@@ -4733,7 +4750,7 @@ async function setGroupMove(cue, id, move) {
     if (app.pick.kind === "cue") loadSlides(app.pick.cue);
     return true;
   };
-  offerPlUndo(`Every ${sectionLabel(id)} slide now ${moveVerb(move)}. ⌘Z puts it back.`, back, `Put ${sectionLabel(id)} back to ${movesText(was)}.`);
+  offerPlUndo(`Every ${sectionLabel(id)} slide now ${moveVerb(move)}. ${keyCap("Mod+Z")} puts it back.`, back, `Put ${sectionLabel(id)} back to ${movesText(was)}.`);
 }
 
 // A section's transitions as an undo names them: "Dissolve 1 s and one slide's own".
@@ -4893,7 +4910,7 @@ function tilePicked() {
 }
 
 function editPencil(index) {
-  const pen = el("span", { className: "pen", role: "button", title: "Edit words (⌘E)", ariaLabel: "Edit words" }, "✎");
+  const pen = el("span", { className: "pen", role: "button", title: `Edit words (${keyCap("Mod+E")})`, ariaLabel: "Edit words" }, "✎");
   pen.addEventListener("click", (event) => {
     event.stopPropagation();
     quickEdit(index);
@@ -8350,7 +8367,7 @@ async function putBack(back = true) {
     app[to] = [...app[to], was].slice(-PUT_BACK_DEPTH);
     const next = app[from].at(-1);
     toast(back
-      ? `Put back ${pictureName(want, was)}. ${next ? `Z puts back ${pictureName(next, want)}; ` : ""}⇧Z shows ${pictureName(was, want)} again.`
+      ? `Put back ${pictureName(want, was)}. ${next ? `Z puts back ${pictureName(next, want)}; ` : ""}${keyCap("Shift+Z")} shows ${pictureName(was, want)} again.`
       : `Showing ${pictureName(want, was)} again. Z puts back ${pictureName(was, want)}.`, false, null, "Undo", PUT_BACK_TOAST_MS);
   }
   renderButtons();
@@ -9930,7 +9947,7 @@ function renderFollow() {
   const more = app.followError ? faultText(app.followError) : quiet ? (status.problem ?? "Take over to run the screens from this Mac.") : following && status.waiting ? `Can't show ${status.waiting}` : "";
   put($("#followMore"), more);
   const act = $("#followAct");
-  fill(act, String(following), () => (following ? ["Take over ", el("kbd", {}, "⇧⌘T")] : ["Follow again"]));
+  fill(act, String(following), () => (following ? ["Take over ", ...capKbds(keyParts("Shift+Mod+T"))] : ["Follow again"]));
   act.className = `btn sm${quiet ? " primary" : ""}`;
   act.disabled = !!app.followBusy;
   emptyInto("follow", app.followFault ? ["Can't read whether this Mac is a backup", faultText(app.followFault)] : null);
@@ -10714,7 +10731,7 @@ const KEYS = [
   // ProPresenter's slide number. In a song, 1–9 go to a verse first, below.
   { group: "Slides", caps: ["0–9 then ↩"], label: "Go to the slide with that number, counting from 1", match: (event) => slideKeysHere() && slideNumberKey(event), run: slideNumber },
   { group: "Slides", keys: ["Enter"], label: "Show the slide picked with Jump to, or the picture picked with a click", when: () => !document.activeElement?.closest("button:not(.tile, .jump)") && ((slideKeysHere() && aimedSlide() >= 0) || tilePicked()), run: showPicked },
-  // A playlist add or move's ⌘Z comes before Put back's.
+  // A playlist add or move's Mod+Z comes before Put back's.
   { group: "Playlist", keys: ["Alt+ArrowUp"], label: "Move the open playlist item up", run: () => stepItem(-1), when: () => app.mode === "run" && !!app.pick.from },
   { group: "Playlist", keys: ["Alt+ArrowDown"], label: "Move the open playlist item down", run: () => stepItem(1), when: () => app.mode === "run" && !!app.pick.from },
   { group: "Playlist", keys: ["Shift+Enter"], label: "Add the picked song to the playlist beside the library, after its live item, to run next", run: () => addPicked(true), when: canAddPicked },
@@ -10730,7 +10747,7 @@ const KEYS = [
   { group: "Library", keys: ["ArrowUp"], label: "Pick the item before", run: () => stepRow(-1), when: () => app.mode === "run" },
   { group: "Library", keys: ["Mod+f"], label: "Search the library", run: () => $("#find").select(), when: () => app.mode === "run", anywhere: true },
   { group: "Library", keys: ["Mod+b"], label: "Look up a Bible passage", run: openBibleKey, when: () => app.mode !== "edit" && !locked(), anywhere: true },
-  { group: "Library", keys: ["Mod+=", "Mod++"], caps: ["⌘+"], label: "Bigger slides", run: () => stepThumbs(40), when: () => app.mode === "run", anywhere: true },
+  { group: "Library", keys: ["Mod+=", "Mod++"], caps: ["Mod++"], label: "Bigger slides", run: () => stepThumbs(40), when: () => app.mode === "run", anywhere: true },
   { group: "Library", keys: ["Mod+-"], label: "Smaller slides", run: () => stepThumbs(-40), when: () => app.mode === "run", anywhere: true },
   { group: "Backup Mac", keys: ["Shift+Mod+t"], label: "Take over from the main Mac", run: takeOver, when: () => app.follow?.state === "following", anywhere: true, live: ["Shift+Mod+t"] },
   // Only when the cursor isn't in the words, so Cmd-C and Backspace there still work on text.
@@ -10848,31 +10865,28 @@ function keyFor(event, field, typing, sheet = false) {
   return KEYS.find((k) => (k.field ?? null) === field && hit(k) && reach(k) && allowed(k) && (!k.when || k.when()));
 }
 
-const KEY_CAPS = { " ": "Space", ArrowRight: "→", ArrowLeft: "←", ArrowDown: "↓", ArrowUp: "↑", Tab: "⇥", PageDown: "Page Down", PageUp: "Page Up", Escape: "Esc", Enter: "↩", Backspace: "⌫", Delete: "⌦" };
-function keyCap(spec) {
-  if (spec.startsWith("Shift+")) return `⇧${keyCap(spec.slice(6))}`;
-  if (spec.startsWith("Alt+")) return `⌥${keyCap(spec.slice(4))}`;
-  const mod = spec.startsWith("Mod+");
-  const key = mod ? spec.slice(4) : spec;
-  return (mod ? "⌘" : "") + (KEY_CAPS[key] ?? key.toUpperCase());
+function capsOf(k) {
+  return (k.caps ?? k.keys).map((spec) => keyParts(spec));
 }
 
-function capsOf(k) {
-  return k.caps ?? k.keys.map(keyCap);
-}
+const capKbds = (parts) => parts.map((part) => el("kbd", {}, part));
 
 for (const k of KEYS.filter((k) => k.button)) {
-  $(`${k.button} .caps`).replaceChildren(...capsOf(k).slice(0, 2).map((cap) => el("kbd", {}, cap)));
+  $(`${k.button} .caps`).replaceChildren(...capsOf(k).slice(0, 2).flatMap(capKbds));
   $(k.button).dataset.keys = k.label;
   $(k.button).title = k.label;
 }
+
+for (const [target, words, spec] of [["#plDockUp", "Move the open item up", "Alt+ArrowUp"], ["#plDockDown", "Move the open item down", "Alt+ArrowDown"], ["#edUndo", "Undo", "Mod+Z"], ["#edRedo", "Redo", "Shift+Mod+Z"]]) $(target).title = `${words} (${keyCap(spec)})`;
+$(".sizer").title = `Slide size (${keyCap("Mod+-")} and ${keyCap("Mod++")})`;
+for (const cap of $$("[data-cap]")) cap.replaceChildren(...capKbds(keyParts(cap.dataset.cap)));
 
 function openShortcuts() {
   const rows = [];
   let group = null;
   for (const k of KEYS) {
     if (k.group !== group) rows.push(el("div", {}, el("span", { className: "k" }, (group = k.group))));
-    const caps = capsOf(k).flatMap((cap, n) => [...(n ? [" or "] : []), el("kbd", {}, cap)]);
+    const caps = capsOf(k).flatMap((cap, n) => [...(n ? [" or "] : []), ...capKbds(cap)]);
     rows.push(el("div", {}, el("span", { className: "grow" }, k.label), el("span", { className: "v" }, ...caps)));
   }
   $("#keysList").replaceChildren(...rows);

@@ -10,12 +10,12 @@
 # library's search box; that Esc there empties the box without clearing the screens; and that a clicker's Page Down
 # and Page Up step the slides with the cursor in that box and with a sheet open, F1 clears the screens over a sheet,
 # Esc closes a sheet without clearing them, the Next and Back buttons show the first keys the sheet lists for them, and Space after F1 goes on from the slide after the one cleared, as in
-# ProPresenter.
+# ProPresenter, and that the same key table gives Ctrl, Alt and Shift keycaps off a Mac.
 # Paths: ^crates/app/
 # Paths: ^docs/coming-from-propresenter\.md$
 loop=app-keys
 usage="usage: scripts/verify/app-keys.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then opens Keyboard shortcuts with ⌘/ and checks what it lists, and drives ⌘F and Esc in the search box. Exit 0 passed, 1 a step failed, 2 a problem with the loop itself."
-snap='return {tag,link:$("#link").dataset.state||"",open:$("#sheetKeys").open,keys:$$("#keysList > div").map(d=>[...d.children].map(c=>c.textContent).join(" = ")),focus:document.activeElement?.id||"",find:$("#find").value,clearedToast:$("#toast").classList.contains("on")?$("#toastText").textContent:"",stepper:!$("#nextBtn").disabled,buttons:["#nextBtn","#backBtn"].map(b=>$(b).dataset.keys+" = "+$$(b+" kbd").map(k=>k.textContent).join(" or ")),linkErr:$("#linkErr").hidden?"":$("#linkErr").textContent}'
+snap='return {tag,caps:[true,false].map(mac=>["Mod+Z","Shift+Mod+T","Alt+ArrowUp","Shift+Enter","Mod++"].map(k=>keyParts(k,mac).join(" ")).join(", ")).join(" | "),link:$("#link").dataset.state||"",open:$("#sheetKeys").open,keys:$$("#keysList > div").map(d=>[...d.children].map(c=>c.textContent).join(" = ")),focus:document.activeElement?.id||"",find:$("#find").value,clearedToast:$("#toast").classList.contains("on")?$("#toastText").textContent:"",stepper:!$("#nextBtn").disabled,buttons:["#nextBtn","#backBtn"].map(b=>$(b).dataset.keys+" = "+$$(b+" kbd").map(k=>k.textContent).join(" or ")),linkErr:$("#linkErr").hidden?"":$("#linkErr").textContent}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
@@ -74,6 +74,9 @@ if seen != want:
     sys.exit(1)
 PY
 
+[ "$(ui sheet caps)" = "⌘Z, ⇧⌘T, ⌥↑, ⇧↩, ⌘+ | Ctrl Z, Shift Ctrl T, Alt ↑, Shift Enter, Ctrl +" ] \
+  && ok "shortcut keycaps read ⌘, ⌥ and ⇧ on a Mac and Ctrl, Alt and Shift on Windows and Linux, from the same key table" \
+  || fail "keycaps per platform: $(ui sheet caps)"
 ask pro-link 'd.$("#keysPro").click();await d.until(s=>s.linkErr!=="")'
 [ "$(ui pro-link linkErr)" = "links don't open in a headless run" ] && ok "the sheet's Open ProPresenter guide button asks the app to open the guide" || fail "the guide's link: $(cat "$evidence/pro-link.json")"
 
