@@ -89,7 +89,7 @@ for zip in "$(dirname "$bundled_dir")"/bible-sources/*.zip; do
   cp "$zip" "$caches/bible-sources/"
 done
 kjv_zip="$(dirname "$bundled_dir")/bible-sources/eng-kjv_usfm-$(grep -o 'eng-kjv|[0-9a-f]\{12\}' "$root/scripts/bundled-bibles.sh" | cut -d'|' -f2).zip"
-python3 -I - "$kjv_zip" "$caches/bible-sources/$(basename "$kjv_zip")" <<'PY'
+setup python3 -I - "$kjv_zip" "$caches/bible-sources/$(basename "$kjv_zip")" <<'PY'
 import struct, sys, zipfile, zlib
 source, target = sys.argv[1], sys.argv[2]
 raw = open(source, "rb").read()
