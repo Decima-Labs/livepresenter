@@ -63,6 +63,8 @@ pub enum ImportError {
         "it reads as OpenLyrics but isn't well-formed XML of at most {OPENLYRICS_NODES_MAX} nodes with a title and a verse"
     )]
     NotOpenLyrics,
+    #[error("it reads as OpenLyrics but {0}")]
+    Xml(crate::xml::Error),
     #[error("{0}")]
     Song(#[from] SongError),
 }
