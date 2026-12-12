@@ -11473,6 +11473,7 @@ async function pollUpdate() {
   if (status.state !== "current") app.updateCurrentSince = null;
   else app.updateCurrentSince ??= Date.now();
   app.update = status;
+  $("#aboutUpdates").hidden = status.state !== "unavailable";
   const text = UPDATE_TEXT[status.state];
   const chip = $("#updateChip");
   chip.hidden = !text || (status.state === "current" && Date.now() - app.updateCurrentSince > UPDATE_CURRENT_MS);

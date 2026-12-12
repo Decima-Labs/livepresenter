@@ -12,6 +12,10 @@ mod lock;
 mod looks;
 mod place;
 mod stage_layouts;
+#[cfg(target_os = "macos")]
+mod updates;
+#[cfg(not(target_os = "macos"))]
+#[path = "updates_elsewhere.rs"]
 mod updates;
 
 // One list of commands; a debug build adds the loops' drive report to it.
