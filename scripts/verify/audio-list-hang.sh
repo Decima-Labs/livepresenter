@@ -122,7 +122,7 @@ started=$SECONDS
 perl -e 'alarm 30; exec @ARGV' -- "$cli" audio outputs > "$evidence/outputs-flood.json" 2> "$evidence/outputs-flood.err"
 code=$?
 took=$((SECONDS - started))
-sleep 0.5
+wait_for --within 5 "the flooding FFmpeg to be reaped" '[ -z "$(children)" ]' children
 left="$(children)"
 [ "$code" = 0 ] && [ "$took" -le 25 ] && listed "$evidence/outputs-flood.json" "$speaker" 2>> "$log" && [ -z "$left" ] \
   && ok "with an FFmpeg that prints the list and then floods stderr, audio outputs lists $speaker in $took s and the FFmpeg is killed and reaped" \
@@ -156,7 +156,7 @@ took=$((SECONDS - started))
 
 shim_ffmpeg hang
 for i in 1 2 3 4 5 6; do "$cli" audio outputs > /dev/null 2>&1; done
-sleep 0.5
+wait_for --within 5 "no zombie children of the engine" '[ -z "$(zombies)" ]' zombies
 z="$(zombies)"
 [ -z "$z" ] && ok "after repeated audio outputs, none of the engine's children is a zombie" \
   || fail "zombie children of the engine after repeated audio outputs: $z"
