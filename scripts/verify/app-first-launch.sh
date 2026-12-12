@@ -1,5 +1,6 @@
 #!/bin/bash
-# Proves: Opens the operator app headless on an empty scratch engine home, through `app_drive.sh`, and checks the first
+# Proves: Opens the operator app headless on an empty scratch engine home, through `app_drive.sh`, checks its body text is
+# the bundled Mona Sans, and checks the first
 # launch's welcome card. It offers three ways in: Bring over from ProPresenter, Connect Planning Center and Start empty
 # with a sample service. It is a card, not a sheet, so the keys still work while it's up. Skip for now keeps it from
 # coming back on its own, even on a library still empty after a restart, and the shortcuts sheet's Show welcome brings
@@ -17,7 +18,7 @@
 # Paths: ^crates/cli/src/main\.rs$
 loop=app-first-launch
 usage="usage: scripts/verify/app-first-launch.sh [--bin <dir>]: starts the engine on an empty scratch home and the operator app headless against it, then drives the first launch's welcome card: its three ways in, Skip for now staying skipped across a restart, Help bringing it back, a song brought in another way moving the card on to the screens step, the card tucking into a corner once a slide goes live, the sample service, Planning Center, then a found ProPresenter library brought over in one click and the screens step's suggested audience and stage displays applied. Exit 0 passed, 1 a step failed, 2 a problem with the loop itself."
-snap='const text=(s)=>($(s)||{textContent:""}).textContent;return {tag,onTop:window.onTop||[],link:$("#link").dataset.state||"",welcome:!$("#welcome").hidden,title:text("#welcomeH"),ways:$$("#welcomeWays > div").map(r=>[r.querySelector(".k").textContent,r.querySelector(".v").textContent,r.querySelector("button").textContent,r.querySelector("button").disabled]),why:text("#welcomeScreensWhy"),picks:$$("[data-welcome-screen]").map(s=>[s.dataset.welcomeScreen,s.value]),use:!$("#welcomeUse").hidden&&!$("#welcomeUse").disabled,skip:text("#welcomeSkip"),err:$("#welcomeErr").hidden?"":text("#welcomeErr"),sheet:!!document.querySelector("dialog[open]"),keys:$("#sheetKeys").open,active:(document.activeElement||{}).id||"",setup:!$("#setup").hidden,pane:($(".snav [aria-current=true]")||{dataset:{}}).dataset.pane||"",groups:$$("#shelf .seg").map(e=>e.textContent),offer:!!$("#sampleOffer"),batch:$("#sheetBatch").open,batchDone:!$("#batchDone").disabled,tucked:$("#welcome").classList.contains("tucked"),covers:(()=>{const a=$("#welcome").getBoundingClientRect();return !$("#welcome").hidden&&a.left<$("#run .livecol").getBoundingClientRect().left&&a.right>$("#run .libcol").getBoundingClientRect().right})()}'
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;return {tag,type:["body","#wordsBtn","#linkText"].map(q=>getComputedStyle($(q)).fontFamily.split(",")[0].trim()).join("|")+(document.fonts.check("14px \"Mona Sans\"")?" loaded":" missing"),onTop:window.onTop||[],link:$("#link").dataset.state||"",welcome:!$("#welcome").hidden,title:text("#welcomeH"),ways:$$("#welcomeWays > div").map(r=>[r.querySelector(".k").textContent,r.querySelector(".v").textContent,r.querySelector("button").textContent,r.querySelector("button").disabled]),why:text("#welcomeScreensWhy"),picks:$$("[data-welcome-screen]").map(s=>[s.dataset.welcomeScreen,s.value]),use:!$("#welcomeUse").hidden&&!$("#welcomeUse").disabled,skip:text("#welcomeSkip"),err:$("#welcomeErr").hidden?"":text("#welcomeErr"),sheet:!!document.querySelector("dialog[open]"),keys:$("#sheetKeys").open,active:(document.activeElement||{}).id||"",setup:!$("#setup").hidden,pane:($(".snav [aria-current=true]")||{dataset:{}}).dataset.pane||"",groups:$$("#shelf .seg").map(e=>e.textContent),offer:!!$("#sampleOffer"),batch:$("#sheetBatch").open,batchDone:!$("#batchDone").disabled,tucked:$("#welcome").classList.contains("tucked"),covers:(()=>{const a=$("#welcome").getBoundingClientRect();return !$("#welcome").hidden&&a.left<$("#run .livecol").getBoundingClientRect().left&&a.right>$("#run .libcol").getBoundingClientRect().right})()}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -35,6 +36,9 @@ ask first 'await d.until(s=>s.link==="up"&&s.welcome&&s.ways.length===3&&!s.ways
   && ok "a first launch shows the welcome card with its three ways in, and with no ProPresenter library in Documents offers to choose its folder" \
   || fail "the welcome card: $(cat "$evidence/first.json")"
 
+[ "$(ui first type)" = '"Mona Sans"|"Mona Sans"|"Mona Sans" loaded' ] \
+  && ok "the operator UI's body text, toolbar and footer use the bundled Mona Sans, so it reads the same on every OS" \
+  || fail "the operator UI's type: want Mona Sans, loaded, on body, toolbar and footer; got $(ui first type)"
 ask keys 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"?",bubbles:true,cancelable:true}));await d.until(s=>s.keys)'
 [ "$(ui keys welcome)" = True ] && [ "$(ui keys keys)" = True ] \
   && ok "with the welcome card up, ? still opens Keyboard shortcuts: the card holds up no keys" || fail "a key with the card up: $(cat "$evidence/keys.json")"
