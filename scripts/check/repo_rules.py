@@ -984,19 +984,88 @@ def _closing(text: str, open_at: int) -> int:
     return len(text)
 
 
+def _code_only(text: str) -> str:
+    out = list(text)
+    for s, e, _, _ in rust_texts(text):
+        out[s:e] = " " * (e - s)
+    masked = "".join(out)
+    blank = lambda m: re.sub(r"[^\n]", " ", m.group(0))
+    masked = re.sub(r"/\*[\s\S]*?\*/", blank, masked)
+    return re.sub(r"//[^\n]*", blank, masked)
+
+
+def _cfg_terms(pred: str) -> list[str]:
+    terms, depth, start = [], 0, 0
+    for i, c in enumerate(pred):
+        if c == "(":
+            depth += 1
+        elif c == ")":
+            depth -= 1
+        elif c == "," and depth == 0:
+            terms.append(pred[start:i].strip())
+            start = i + 1
+    if pred[start:].strip():
+        terms.append(pred[start:].strip())
+    return terms
+
+
+def _mac_only(pred: str) -> bool:
+    pred = re.sub(r"\s+", "", pred)
+    if pred == 'target_os="macos"':
+        return True
+    if pred.startswith("all(") and pred.endswith(")"):
+        return any(_mac_only(t) for t in _cfg_terms(pred[4:-1]))
+    if pred.startswith("any(") and pred.endswith(")"):
+        terms = _cfg_terms(pred[4:-1])
+        return bool(terms) and all(_mac_only(t) for t in terms)
+    return False
+
+
+def _paren_end(code: str, open_at: int) -> int:
+    depth = 0
+    for j in range(open_at, len(code)):
+        if code[j] == "(":
+            depth += 1
+        elif code[j] == ")":
+            depth -= 1
+            if depth == 0:
+                return j
+    return len(code) - 1
+
+
 def macos_only_spans(text: str) -> list[tuple[int, int]]:
     spans = []
-    quoted = [(s, e) for s, e, _, _ in rust_texts(text)]
-    for m in re.finditer(r"#\!?\[cfg\(\s*target_os\s*=\s*\"macos\"\s*\)\]", text):
-        line_start = text.rfind("\n", 0, m.start()) + 1
-        if text[line_start:m.start()].strip() or any(s <= m.start() < e for s, e in quoted):
+    code = _code_only(text)
+    for m in re.finditer(r"\bif\s+cfg!\s*\(", code):
+        close = _paren_end(code, m.end() - 1)
+        if not _mac_only(text[m.end():close]):
             continue
-        j = m.end()
+        k = close + 1
+        while k < len(code) and code[k].isspace():
+            k += 1
+        if k < len(code) and code[k] == "{":
+            spans.append((k, _closing(text, k) + 1))
+    for m in re.finditer(r"#!?\[\s*cfg\s*\(", code):
+        line_start = code.rfind("\n", 0, m.start()) + 1
+        if code[line_start:m.start()].strip():
+            continue
+        close = _paren_end(code, m.end() - 1)
+        if not _mac_only(text[m.end():close]):
+            continue
+        end = close + 1
+        while end < len(code) and code[end].isspace():
+            end += 1
+        if end >= len(code) or code[end] != "]":
+            continue
+        if code[m.start() + 1] == "!":
+            spans.append((m.start(), len(text)))
+            continue
+        j = end + 1
         depth_paren = 0
         arrow = False
-        while j < len(text):
-            c = text[j]
-            if c == "=" and text.startswith("=>", j) and depth_paren == 0:
+        while j < len(code):
+            c = code[j]
+            if c == "=" and code.startswith("=>", j) and depth_paren == 0:
                 arrow = True
             elif c == "," and arrow and depth_paren == 0:
                 spans.append((m.start(), j + 1))
@@ -1013,8 +1082,6 @@ def macos_only_spans(text: str) -> list[tuple[int, int]]:
             elif c == ";" and depth_paren == 0:
                 spans.append((m.start(), j + 1))
                 break
-            elif c == "#" and depth_paren == 0 and text.startswith("#[cfg", j) is False and j > m.end() and text[j - 1] == "\n":
-                pass
             j += 1
     return spans
 
