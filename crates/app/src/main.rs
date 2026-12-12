@@ -196,6 +196,10 @@ fn main() -> Result<(), tauri::Error> {
         clippy::disallowed_methods,
         reason = "tauri's generated context calls process::exit"
     )]
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(unused_mut, reason = "only a Mac sets the version from its bundle")
+    )]
     let mut context = tauri::generate_context!();
     // The bundle's Info.plist holds the full version, a beta's included, which the updater compares
     #[cfg(target_os = "macos")]

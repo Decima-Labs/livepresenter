@@ -39,6 +39,7 @@ FACTS = """() => {
     colour: shown ? getComputedStyle(note).color : null,
     grey,
     below: shown && note.getBoundingClientRect().top >= version.getBoundingClientRect().bottom,
+    gap: shown ? note.getBoundingClientRect().top - version.getBoundingClientRect().bottom : null,
     buttons: shown ? note.closest("div").querySelectorAll("button, .btn").length : null,
     icons: shown ? note.closest("div").querySelectorAll("svg, img, .icon").length : null,
     chip: !chip.hidden,

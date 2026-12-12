@@ -1,5 +1,9 @@
 //! Off a Mac the app doesn't update itself yet: there's no signed installer to swap in, so the
 //! status says so and nothing is checked or downloaded.
+#![expect(
+    clippy::needless_pass_by_value,
+    reason = "tauri hands commands their arguments by value"
+)]
 
 use serde::Serialize;
 use tauri::AppHandle;
@@ -12,15 +16,15 @@ pub enum Status {
 }
 
 #[derive(Default)]
-pub struct Updates;
+pub struct Updates {
+    status: Status,
+}
 
 pub fn start(_app: &AppHandle) {}
 
-pub async fn check(_app: &AppHandle, _asked: bool) {}
-
 #[tauri::command]
-pub fn update_status(_updates: tauri::State<'_, Updates>) -> Status {
-    Status::Unavailable
+pub fn update_status(updates: tauri::State<'_, Updates>) -> Status {
+    updates.status.clone()
 }
 
 #[tauri::command]

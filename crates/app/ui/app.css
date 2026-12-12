@@ -84,6 +84,7 @@ kbd { font: var(--w-medium) var(--t-xs) var(--font); padding: 1px var(--s-2); bo
 .chip { display: inline-flex; align-items: center; gap: var(--s-4); height: var(--h-sm); padding: 0 var(--s-6); border-radius: var(--r-pill); border: 1px solid var(--line); background: var(--raised); color: var(--text-2); font-size: var(--t-sm); white-space: nowrap; }
 #updateChip[data-state="available"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); cursor: pointer; }
 #aboutVersion, #aboutUpdates:not([hidden]) { display: block; text-align: right; }
+#aboutUpdates { margin-top: var(--s-2); }
 #updateChip[data-state="failed"] { background: var(--warn-soft); color: var(--warn); cursor: pointer; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--next); flex: none; }
 .dot.off { background: var(--text-3); }
