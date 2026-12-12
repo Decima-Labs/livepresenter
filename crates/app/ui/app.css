@@ -891,8 +891,8 @@ svg[hidden] { display: none; }
 .check[aria-pressed=true] { color: var(--text); border-color: var(--line-2); background: var(--raised); }
 .check::before { content: ""; width: 12px; height: 12px; border-radius: var(--r-xs); border: 1.5px solid currentColor; }
 .check[aria-pressed=true]::before { background: var(--next); border-color: var(--next); box-shadow: inset 0 0 0 2px var(--raised); }
-.code-big { font: var(--w-semi) var(--t-xl)/1.2 ui-monospace, monospace; letter-spacing: .04em; user-select: all; -webkit-user-select: all; }
-.code-key { flex: 1; min-width: 0; font: var(--w-semi) var(--t-md)/1.4 ui-monospace, monospace; overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
+.code-big { font: var(--w-semi) var(--t-xl)/1.2 var(--mono); letter-spacing: .04em; user-select: all; -webkit-user-select: all; }
+.code-key { flex: 1; min-width: 0; font: var(--w-semi) var(--t-md)/1.4 var(--mono); overflow-wrap: anywhere; user-select: all; -webkit-user-select: all; }
 .kvlist.boxed { border: 1px solid var(--line); border-radius: var(--r-lg); background: var(--panel); padding: 0 var(--s-8); }
 #lookSeg, #thumbSeg { min-width: 300px; }
 /* Layout editor */
