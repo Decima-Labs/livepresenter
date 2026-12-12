@@ -189,12 +189,17 @@ done
 keep_times() { python3 -I -c 'import json,os,sys; print(json.dumps({p: os.stat(p).st_mtime_ns for p in sys.argv[1:]}))' "$@"; }
 put_times() { python3 -I -c 'import json,os,sys; [os.utime(p, ns=(t, t)) for p, t in json.loads(sys.argv[1]).items()]' "$1"; }
 swap_times="$(keep_times "$tampered_blob/0.lpchunk" "$tampered_blob/1.lpchunk")"
-setup cp "$tampered_blob/0.lpchunk" "$files/swapped-1"
-setup cp "$tampered_blob/1.lpchunk" "$files/swapped-0"
+setup cp "$tampered_blob/0.lpchunk" "$files/own-0"
+setup cp "$tampered_blob/1.lpchunk" "$files/own-1"
+[ "$(wc -c < "$files/own-0")" = "$(wc -c < "$files/own-1")" ] && ! cmp -s "$files/own-0" "$files/own-1" \
+  && ok "chunks 0 and 1 are the same size with different contents" || fail "chunks 0 and 1 aren't the same size with different contents, so swapping them proves nothing"
 setup mv "$tampered_blob/0.lpchunk" "$files/swap"
 setup mv "$tampered_blob/1.lpchunk" "$tampered_blob/0.lpchunk"
 setup mv "$files/swap" "$tampered_blob/1.lpchunk"
 setup put_times "$swap_times"
+cmp -s "$files/own-0" "$tampered_blob/1.lpchunk" && cmp -s "$files/own-1" "$tampered_blob/0.lpchunk" \
+  && ok "chunks 0 and 1 are swapped, each with the modification time of the place it now sits in" || fail "chunks 0 and 1 weren't swapped"
+for chunk in 0 1; do setup cp "$tampered_blob/$chunk.lpchunk" "$files/swapped-$chunk"; done
 on "$home_a" sync now
 for chunk in 0 1; do
   cmp -s "$files/swapped-$chunk" "$tampered_blob/$chunk.lpchunk" \
