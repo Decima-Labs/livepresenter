@@ -3073,9 +3073,7 @@ function renderLive() {
   const held = shown && !frame && $("#program canvas.frame");
   if (!held && !unchanged("program", known ? liveKey() : `link ${app.link}`, frame)) $("#program").replaceChildren(livePicture(shown, frame));
   const theme = shown && themeById(shown.theme);
-  fill($("#whatson"), JSON.stringify([frozen, shown?.what, theme?.name, wordsCleared(), known, app.link]), () => (frozen
-    ? [el("b", {}, "Frozen."), " Turn Freeze off to send changes."]
-    : shown
+  fill($("#whatson"), JSON.stringify([frozen, shown?.what, theme?.name, wordsCleared(), known, app.link]), () => (shown
     ? [el("b", {}, shown.what), theme ? ` in ${theme.name}` : "", ...(wordsCleared() ? [" · ", el("b", {}, "words cleared")] : [])]
     : [known ? "Clear. Type words and show them." : app.link === "looking" || app.link === "up" ? "Waiting for the engine." : app.link === "refused" ? "Can't reach the screens." : app.link === "badToken" ? "The screens didn't accept this computer's key." : "The screens aren't answering."]));
   $("#whatson").dataset.live = shown ? "live" : known ? "clear" : "unknown";
