@@ -2,7 +2,7 @@
 # Proves: Launches the engine on a scratch home with a stand-in camera and capture card and a made-up list of sound
 # devices, and the operator app headless against it, through `app_drive.sh`. It checks that the Media shelf lists the
 # camera, capture card and an NDI source by name beside the media, that picking the camera and clicking its card puts
-# it live on the screens, that an NDI source's card is named for it and puts it live, that Setup › Sound offers the Mac's default and each output and starts on the default, that choosing the
+# it live on the screens, that an NDI source's card is named for it and puts it live, that Setup › Sound offers the system default and each output and starts on the default, that choosing the
 # desk reaches the engine and Default goes back, that Video sound can take an output of its own and go back to the
 # music's, that a 32-channel desk offers its 16 pairs and channels 3 and 4 reach the engine, and that a chosen desk that is unplugged stays chosen, named as not
 # connected with why nothing plays. Stand-in feeds play in place of real cameras, so no camera is opened, and the
@@ -66,9 +66,9 @@ wait_for "the camera to go live" '[ "$(status)" = "{\"input\": \"CAM-1\", \"kind
   && ok "picking the camera and clicking its card puts it live, with its feed running" || fail "putting the camera live: engine $(status), app $(cat "$evidence/live.json")"
 
 ask sound 'd.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=sound]").click();await d.until(s=>s.pane&&s.options.length===3)'
-[ "$(ui sound options)" = "[\"=The Mac's default (Studio Display Speakers)\", \"AppleUSBAudioEngine:Apple Inc.:Studio Display:0001:10,11=Studio Display Speakers\", \"$desk=Sound Desk\"]" ] \
+[ "$(ui sound options)" = "[\"=The system default (Studio Display Speakers)\", \"AppleUSBAudioEngine:Apple Inc.:Studio Display:0001:10,11=Studio Display Speakers\", \"$desk=Sound Desk\"]" ] \
   && [ "$(ui sound chosen)" = "" ] && [ "$(chosen)" = None ] \
-  && ok "Setup › Sound offers the Mac's default and each output, and starts on the default" || fail "the Sound pane: $(cat "$evidence/sound.json")"
+  && ok "Setup › Sound offers the system default and each output, and starts on the default" || fail "the Sound pane: $(cat "$evidence/sound.json")"
 ask singers 'await d.until(s=>s.singers.length>0)'
 [ "$(ui singers singers)" = '["None"]' ] && ok "the Lead vocal picker lists none of this Mac's own sound inputs" || fail "the Lead vocal picker: $(cat "$evidence/singers.json")"
 # A made-up MIDI device stands in for one on this Mac, or another loop's, which no_cameras keeps out.
@@ -97,7 +97,7 @@ ask unplugged 'd.$(".snav [data-pane=ndi]").click();d.$(".snav [data-pane=sound]
 sound_devices yes
 ask default '{const p=d.$("#soundOutput");p.value="";p.dispatchEvent(new Event("change"));}await d.until(s=>s.chosen===""&&s.state==="")'
 [ "$(chosen)" = None ] && [ -z "$(ui default error)" ] \
-  && ok "choosing the Mac's default clears the choice in the engine" || fail "going back to the default: engine $(chosen), app $(cat "$evidence/default.json")"
+  && ok "choosing the system default clears the choice in the engine" || fail "going back to the default: engine $(chosen), app $(cat "$evidence/default.json")"
 
 video_chosen() { "$cli" audio outputs 2>> "$log" | python3 -I -c 'import json,sys; c=json.load(sys.stdin)["video"]; print(c and c["device"])'; }
 ask video-desk "{const p=d.\$(\"#videoSoundOutput\");if(p.options[0].textContent!==\"Same as the sound output\")throw new Error(\"first choice: \"+p.options[0].textContent);p.value=\"$desk\";p.dispatchEvent(new Event(\"change\"));}"'await d.until(()=>d.$("#videoSoundOutput").value!=="");await d.hold(300)'
