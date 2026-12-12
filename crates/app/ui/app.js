@@ -7148,6 +7148,8 @@ function renderClears() {
     clearPropBtn: !!app.prop,
     clearAudioBtn: musicOn(),
     clearMsgBtn: !!app.message,
+    clearAnnounceBtn: announcementsUp(),
+    clearLowerBtn: !!app.lowerThird,
   };
   for (const [id, on] of Object.entries(up)) {
     $(`#${id}`).disabled = idle || (id === "clearWords" && app.live === null);
@@ -7885,9 +7887,13 @@ async function fadeSound() {
 
 // F7, as ProPresenter's Clear announcements, takes off what the announcement loop put up, which
 // stops the loop; anything else live stays up.
-function clearAnnouncements() {
+function announcementsUp() {
   const from = liveCue()?.from;
-  if (from && named("playlists", from.playlist)?.items[from.at]?.advance_s) clearAll(["slide", "media"]);
+  return Boolean(from && named("playlists", from.playlist)?.items[from.at]?.advance_s);
+}
+
+function clearAnnouncements() {
+  if (announcementsUp()) clearAll(["slide", "media"]);
 }
 
 // F3 takes a video or picture off; words and Bible passages stay up.
@@ -10622,6 +10628,8 @@ $("#clearMediaBtn").addEventListener("click", clearMedia);
 $("#clearPropBtn").addEventListener("click", clearProps);
 $("#clearMsgBtn").addEventListener("click", clearMessage);
 $("#clearAudioBtn").addEventListener("click", fadeAudio);
+$("#clearAnnounceBtn").addEventListener("click", clearAnnouncements);
+$("#clearLowerBtn").addEventListener("click", clearLower);
 $("#clearFadesMusic").checked = clearFadesMusic();
 $("#clearFadesMusic").addEventListener("change", (event) => {
   localStorage.setItem("clearFadesMusic", event.target.checked ? "1" : "0");

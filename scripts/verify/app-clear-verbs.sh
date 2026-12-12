@@ -1,7 +1,7 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home with a made-up song, a picture, walk-in music and a message, and the
 # operator app headless against it. The live column's clear buttons read "Clear all F1", "Clear words F2", "Clear
-# media F3", "Clear props F4", "Fade audio F5" and "Clear message F6" in that order, with no logo among them; each
+# media F3", "Clear props F4", "Fade audio F5", "Clear message F6", "Clear announcements F7" and "Clear lower third F8" in that order, with no logo among them; each
 # stays pressable and is full contrast only while its layer is up, and one pressed with nothing up says so. F2 takes
 # the words off and says "Words cleared. Z brings them back."; F2 again leaves them off, and Z brings them back. With
 # Setup › Clears' "Clear all also fades the music" off, as it starts, Clear all leaves the music playing and says
@@ -40,7 +40,7 @@ up() { python3 -I -c 'import json,sys; u=json.load(open(sys.argv[1]))["up"]; pri
 song='d.$("#shelves [data-shelf=songs]").click();await d.until(s=>s.rows.includes("Harbour Lights"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Harbour Lights").click();await d.until(s=>s.title==="Harbour Lights"&&s.slides>0);d.$$("#cueSlides .card")[0].click();await d.until(s=>s.live===0);'
 
 ask idle 'await d.until(s=>s.link==="up");await d.hold(300)'
-[ "$(ui idle labels)" = '["Clear all F1", "Clear words F2", "Clear media F3", "Clear props F4", "Fade audio F5", "Clear message F6"]' ] && [ "$(ui idle logoIn)" = False ] \
+[ "$(ui idle labels)" = '["Clear all F1", "Clear words F2", "Clear media F3", "Clear props F4", "Fade audio F5", "Clear message F6", "Clear announcements F7", "Clear lower third F8"]' ] && [ "$(ui idle logoIn)" = False ] \
   && ok "the clear buttons are verbs with their keys, in key order, with no logo among them" || fail "the clear buttons: $(cat "$evidence/idle.json")"
 [ "$(up idle)" = "" ] && [ "$(ui idle off)" = "[]" ] && [ "$(ui idle music)" = "" ] \
   && ok "with nothing up every clear is dimmed but pressable, and Clear all says nothing of the music" || fail "the clears with nothing up: $(cat "$evidence/idle.json")"
