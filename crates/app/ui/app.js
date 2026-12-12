@@ -3040,7 +3040,7 @@ function renderThemes() {
 
 function livePicture(shown, frame) {
   const words = shown && (app.live.type === "text" || app.live.slide?.kind === "text") ? shown.text : "";
-  const picture = slide(words, shown ? themeById(shown.theme) : null, shown ? "" : app.live !== null ? "Nothing on screen\nClick a slide to put it up" : app.link === "looking" ? "Waiting for the screens" : "Not connected\nThe engine isn't answering");
+  const picture = slide(words, shown ? themeById(shown.theme) : null, shown ? "" : app.live !== null ? "Nothing on screen\nClick a slide to put it up" : app.link === "looking" || app.link === "up" ? "Waiting for the screens" : "Not connected\nThe screens aren't answering");
   if (frame) picture.append(frameCanvas(frame));
   return picture;
 }
@@ -3071,7 +3071,7 @@ function renderLive() {
   // Until the engine's picture of the new slide is decoded, the monitor keeps the one before, as the
   // screens do. A picture's name is never drawn in its place: the screens never show it.
   const held = shown && !frame && $("#program canvas.frame");
-  if (!held && !unchanged("program", liveKey(), frame)) $("#program").replaceChildren(livePicture(shown, frame));
+  if (!held && !unchanged("program", known ? liveKey() : `link ${app.link}`, frame)) $("#program").replaceChildren(livePicture(shown, frame));
   const theme = shown && themeById(shown.theme);
   fill($("#whatson"), JSON.stringify([frozen, shown?.what, theme?.name, wordsCleared(), known]), () => (frozen
     ? [el("b", {}, "Frozen."), " Turn Freeze off to send changes."]

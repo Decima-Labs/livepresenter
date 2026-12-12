@@ -131,7 +131,7 @@ viewer="$(token_for viewer --scope live:view --scope library:read)"
 start_app badbyte "LIVEPRESENTER_TOKEN=$viewer"$'\377'
 ask badbyte 'await d.until(s=>s.link==="badToken");d.$("#clearAll").click();await d.hold(800)'
 "$cli" live status > "$evidence/after-badbyte.json" 2>> "$log"
-[ "$(ui badbyte link)" = badToken ] && [ "$(ui badbyte onair)" = "NOT CONNECTED" ] && [ "$(ui badbyte badge)" = "onair off" ] && [ "$(ui badbyte well)" = "program idle" ] && [ "$(field "$evidence/after-badbyte.json" live type)" = text ] \
+[ "$(ui badbyte link)" = badToken ] && [ "$(ui badbyte onair)" = "NOT CONNECTED" ] && [ "$(ui badbyte badge)" = "onair off" ] && [ "$(ui badbyte well)" = "program idle" ] && [[ "$(ui badbyte empties)" == "Not connected / The screens aren't answering |"* ]] && [ "$(field "$evidence/after-badbyte.json" live type)" = text ] \
   && ok "a LIVEPRESENTER_TOKEN that isn't UTF-8 is called invalid, never swapped for the engine's own token, and the badge says NOT CONNECTED in STARTING's neutral grey, not red" \
   || fail "with a non-UTF-8 token the app shows $(cat "$evidence/badbyte.json") and the engine $(field "$evidence/after-badbyte.json" live)"
 
@@ -145,7 +145,7 @@ grep -qF "$viewer" "$report" "$evidence/app.log" && fail "a token reached the ev
 start_app last
 stop "$engine_pid"; engine_pid=""
 ask stopped 'await d.until(s=>s.link==="down")'
-[ "$(ui stopped link)" = down ] && [ "$(ui stopped onair)" = "NOT ANSWERING" ] && [ "$(ui stopped badge)" = "onair lost" ] && [ "$(ui stopped well)" = "program lost" ] && [ "$(ui stopped showDisabled)" = True ] \
+[ "$(ui stopped link)" = down ] && [ "$(ui stopped onair)" = "NOT ANSWERING" ] && [ "$(ui stopped badge)" = "onair lost" ] && [[ "$(ui stopped empties)" == "Not connected / The screens aren't answering |"* ]] && [ "$(ui stopped well)" = "program lost" ] && [ "$(ui stopped showDisabled)" = True ] \
   && ok "when the engine stops the app says it isn't running, its badge and monitor say NOT ANSWERING rather than UNKNOWN, and it won't send" \
   || fail "after the engine stopped the app shows $(cat "$evidence/stopped.json")"
 
