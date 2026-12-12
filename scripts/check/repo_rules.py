@@ -877,6 +877,23 @@ def relative_hooks_path(files: list[pathlib.Path], problems: list[str]) -> None:
                         "absolute worktree rewrite is repaired even when a tool is missing")
 
 
+CARRY = "crates/engine/src/sync/carry.rs"
+
+
+def chunk_times_keep_nanoseconds(files: list[pathlib.Path], problems: list[str]) -> None:
+    path = ROOT / CARRY
+    if path not in files:
+        return
+    text = re.sub(r"\s+", " ", path.read_text())
+    if "stat.st_mtime, nanoseconds(stat.st_mtime_nsec), )" not in text:
+        problems.append(f"{CARRY}: Seen::of must keep a chunk's modification time as its seconds and nanoseconds(stat.st_mtime_nsec), "
+                        "or an overwrite within the same second looks unchanged")
+    found = re.search(r"fn nanoseconds\(nanos: impl TryInto<i64>\) -> i64 \{(.*?)\}", text)
+    if not found or found.group(1).strip() != "nanos.try_into().unwrap_or(i64::MAX)":
+        problems.append(f"{CARRY}: nanoseconds() must be nanos.try_into().unwrap_or(i64::MAX), keeping every value that fits and "
+                        "saturating one that doesn't, on the Mac's signed and Linux's unsigned nanoseconds alike")
+
+
 def main() -> int:
     files = tracked()
     problems: list[str] = []
@@ -885,7 +902,8 @@ def main() -> int:
                   loops_hold_fixed_ports_serially,
                   loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs, security_adds_name_their_keychain,
                    page_clipboard_only, random_reads_end, counts_agree, one_undo_owner, one_settings_writer, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens,
-                  relative_hooks_path, harness_state_is_private):
+                  relative_hooks_path, harness_state_is_private,
+                  chunk_times_keep_nanoseconds):
         check(files, problems)
     for problem in problems:
         print(f"repo-rules: {problem}", file=sys.stderr)
