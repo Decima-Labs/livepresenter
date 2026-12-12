@@ -3,8 +3,10 @@
 # launch's welcome card. It offers three ways in: Bring over from ProPresenter, Connect Planning Center and Start empty
 # with a sample service. It is a card, not a sheet, so the keys still work while it's up. Skip for now keeps it from
 # coming back on its own, even on a library still empty after a restart, and the shortcuts sheet's Show welcome brings
-# it back. On Windows and Linux (the platform forced on a Mac) the toolbar's menu lists Find duplicate songs,
-# Keyboard shortcuts, Welcome and Coming from ProPresenter and each one opens; on the Mac it stays hidden. A song brought in some other way while the card offers ways in moves it on to the screens step, and once a
+# it back. On Windows and Linux the toolbar's More button opens a menu of Find duplicate songs, Keyboard shortcuts and
+# Welcome, and each one opens; on the Mac the button stays hidden and the menu bar has them. The menu opens below the
+# button on a mouse click, its label reads More while open, and a second click, Esc, Home and End work. A song brought
+# in some other way while the card offers ways in moves it on to the screens step, and once a
 # slide goes live the card tucks into a corner off the slides until Open brings it back. Start makes Sample service and
 # goes on to the screens step, which with only the Mac's own display says to plug in the projector and changes nothing.
 # Connect goes through the screens step to Setup › Planning Center with the application ID box ready to type in. Then,
@@ -54,15 +56,6 @@ ask help 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"?",bubbles:tr
 [ "$(heads help)" = "$ways" ] \
   && ok "the shortcuts sheet's Show welcome brings the card back" || fail "the card from Help: $(cat "$evidence/help.json")"
 
-native_menu=False; [ "$(uname -s)" = Darwin ] || native_menu=True
-more='const pick=async(label)=>{d.$("#moreBtn").click();await d.until(()=>!d.$("#themeMenu").hidden);[...document.querySelectorAll("#themeMenu .menu-item")].find(b=>b.textContent===label).click()};'
-ask menu "$more"'const nativeShown=!d.$("#moreBtn").hidden;Object.defineProperty(navigator,"platform",{get:()=>"Win32",configurable:true});showMoreMenu();const shown=!d.$("#moreBtn").hidden;d.$("#moreBtn").click();await d.until(()=>!d.$("#themeMenu").hidden);const items=[...document.querySelectorAll("#themeMenu > *")].map(e=>(e.classList.contains("menu-head")?"# ":"")+e.textContent);d.$("#moreBtn").click();await pick("Keyboard shortcuts");await d.until(s=>s.keys);d.$("#sheetKeys").close();await pick("Find duplicate songs…");await d.until(()=>d.$("#sheetDupes").open);const dupes=d.$("#sheetDupes").open;d.$("#sheetDupes").close();d.$("#welcomeSkip").click();await d.until(s=>!s.welcome);await pick("Welcome");await d.until(s=>s.welcome);await pick("Coming from ProPresenter");await d.until(()=>d.$("#toast").classList.contains("on"));d.report({tag:"menu-seen",nativeShown,shown,items,dupes,toast:d.$("#toastText").textContent})'
-grep -m1 '"tag":"menu-seen"' "$report" > "$evidence/menu-seen.json"
-[ "$(field "$evidence/menu-seen.json" nativeShown)" = "$native_menu" ] && [ "$(field "$evidence/menu-seen.json" shown)" = True ] \
-  && [ "$(field "$evidence/menu-seen.json" items)" = '["# Library", "Find duplicate songs…", "# Help", "Keyboard shortcuts", "Welcome", "Coming from ProPresenter"]' ] \
-  && [ "$(field "$evidence/menu-seen.json" dupes)" = True ] && [ "$(ui menu welcome)" = True ] && [[ "$(field "$evidence/menu-seen.json" toast)" == *"headless"* ]] \
-  && ok "on Windows and Linux the toolbar's menu lists Find duplicate songs, Keyboard shortcuts, Welcome and Coming from ProPresenter, and each opens its sheet, card or page; the Mac keeps its menu bar instead" \
-  || fail "the toolbar menu: $(cat "$evidence/menu-seen.json") then $(cat "$evidence/menu.json")"
 
 setup_to "$scratch/elsewhere.cho" printf '{title: Brought In Elsewhere}\n[C]A made-up line from somewhere else\n'
 "$cli" song import "$scratch/elsewhere.cho" > "$evidence/elsewhere-song.json" 2>> "$log"
@@ -159,5 +152,51 @@ setup_to "$scratch/displays.json" printf '[%s,%s,%s]\n' "$mac" "$projector" "$st
 [ "$(field "$evidence/used-settings.json" welcomed)" = True ] && ok "finishing the welcome keeps that it was seen" || fail "settings after Use these: $(cat "$evidence/used-settings.json")"
 "$cli" settings set --verses-per-slide 2 > "$evidence/set-settings.json" 2>> "$log"
 [ "$(field "$evidence/set-settings.json" welcomed)" = True ] && ok "settings set from the command line keeps that the welcome was seen" || fail "after settings set: $(cat "$evidence/set-settings.json")"
+
+menu_a='const mac=navigator.platform.startsWith("Mac"),btn=d.$("#moreBtn"),menu=d.$("#themeMenu");'
+menu_a+='const startup=[btn.hidden,btn.dataset.menu,btn.getClientRects().length>0];'
+menu_a+='const mouse=async(el)=>{const r=el.getBoundingClientRect(),o={bubbles:true,cancelable:true,button:0,'
+menu_a+='clientX:r.left+r.width/2,clientY:r.top+r.height/2};for(const t of ["pointerdown","mousedown","pointerup","mouseup","click"])'
+menu_a+='el.dispatchEvent(new (t.startsWith("pointer")?PointerEvent:MouseEvent)(t,o));await d.hold(150)};'
+menu_a+='const key=(k)=>document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:k,bubbles:true,cancelable:true}));'
+menu_b='const state=()=>{const b=btn.getBoundingClientRect(),m=menu.getBoundingClientRect();return {open:!menu.hidden,'
+menu_b+='below:m.top>=b.bottom,top:m.top,bottom:b.bottom,label:menu.getAttribute("aria-label"),expanded:btn.getAttribute("aria-expanded"),'
+menu_b+='focus:(document.activeElement.id||document.activeElement.textContent).slice(0,40)}};'
+menu_b+='const as=(p)=>{Object.defineProperty(navigator,"platform",{get:()=>p,configurable:true});showMoreMenu();'
+menu_b+='return [btn.hidden,btn.dataset.menu,btn.getClientRects().length]};const onMac=as("MacIntel"),onWin=as("Win32");'
+menu_b+='const box=btn.getBoundingClientRect(),facts={aria:[btn.getAttribute("aria-label"),btn.getAttribute("aria-haspopup")],'
+menu_b+='width:box.width,height:box.height,window:innerWidth,shrink:getComputedStyle(btn).flexShrink};'
+menu_c='await mouse(btn);const opened=state(),items=[...menu.children].map(e=>e.textContent+"|"+e.getAttribute("role")),role=menu.getAttribute("role");'
+menu_c+='key("End");const end=state().focus;key("Home");const home=state().focus;'
+menu_c+='await mouse(btn);const second=state();await d.hold(300);const stays=state().open;'
+menu_c+='await mouse(btn);key("Escape");await d.hold(100);const esc=state(),refocus=document.activeElement.id;'
+menu_d='const pick=async(label)=>{await mouse(btn);[...menu.querySelectorAll(".menu-item")].find(b=>b.textContent===label).click();await d.hold(150)};'
+menu_d+='await pick("Keyboard shortcuts");const keys=d.$("#sheetKeys").open;d.$("#sheetKeys").close();'
+menu_d+='await pick("Find duplicate songs…");const dupes=d.$("#sheetDupes").open;d.$("#sheetDupes").close();'
+menu_d+='await pick("Welcome");const welcome=!d.$("#welcome").hidden;'
+menu_d+='d.report({tag:"menu-seen",mac,startup,onMac,onWin,facts,opened,role,items,end,home,second,stays,esc,refocus,keys,dupes,welcome})'
+start_app menu LIVEPRESENTER_APP_SIZE=1024x600 && ok "the app runs the loop's script again at 1024x600" || { fail "the app never ran the loop's script at 1024x600: $(tail -3 "$evidence/app.log")"; exit 1; }
+ask menu-up 'await d.until(s=>s.link==="up")'
+ask menu "$menu_a$menu_b$menu_c$menu_d"
+grep -m1 '"tag":"menu-seen"' "$report" > "$evidence/menu-seen.json"
+python3 -I - "$evidence/menu-seen.json" <<'PY' && ok "on Windows and Linux the More button is 32px at 1024x600 and opens a menu of Find duplicate songs, Keyboard shortcuts and Welcome below it on a mouse click, labelled More with aria-expanded, Home and End, a second click that closes it for good and Esc; on the Mac it stays hidden" || fail "the toolbar menu: $(cat "$evidence/menu-seen.json")"
+import json, sys
+seen = json.load(open(sys.argv[1]))
+mac = seen["mac"]
+assert seen["startup"] == [mac, "native" if mac else "toolbar", not mac], seen["startup"]
+assert seen["onMac"] == [True, "native", 0], seen["onMac"]
+assert seen["onWin"] == [False, "toolbar", 1], seen["onWin"]
+facts = seen["facts"]
+assert facts["aria"] == ["More", "menu"] and facts["window"] == 1024, facts
+assert facts["width"] >= 24 and facts["height"] >= 24 and facts["shrink"] == "0", facts
+assert seen["opened"]["open"] and seen["opened"]["below"], seen["opened"]
+assert seen["opened"]["label"] == "More" and seen["opened"]["expanded"] == "true", seen["opened"]
+assert seen["role"] == "menu", seen["role"]
+assert seen["items"] == ["Library|presentation", "Find duplicate songs…|menuitem", "Help|presentation", "Keyboard shortcuts|menuitem", "Welcome|menuitem"], seen["items"]
+assert seen["end"] == "Welcome" and seen["home"] == "Find duplicate songs…", (seen["end"], seen["home"])
+assert not seen["second"]["open"] and seen["second"]["expanded"] == "false" and not seen["stays"], (seen["second"], seen["stays"])
+assert not seen["esc"]["open"] and seen["esc"]["expanded"] == "false" and seen["refocus"] == "moreBtn", (seen["esc"], seen["refocus"])
+assert seen["keys"] and seen["dupes"] and seen["welcome"], seen
+PY
 
 finish

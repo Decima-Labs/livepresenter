@@ -6454,6 +6454,7 @@ function menuAt(event, anchor) {
 
 function openMenu(at, items) {
   const menu = $("#themeMenu");
+  menu.setAttribute("aria-label", at.anchor === $("#moreBtn") ? "More" : "Apply a theme");
   menu.replaceChildren(...items.map((item) => {
     if (item.head) return el("div", { className: "menu-head", role: "presentation" }, item.head);
     const button = el("button", { className: "menu-item", type: "button", disabled: !!item.disabled, role: "checked" in item ? "menuitemradio" : "menuitem", ...("checked" in item ? { "aria-checked": String(item.checked) } : {}) },
@@ -6472,6 +6473,7 @@ function openMenu(at, items) {
 function closeMenu(refocus) {
   if ($("#themeMenu").hidden) return;
   $("#themeMenu").hidden = true;
+  if (app.menuFrom === $("#moreBtn")) $("#moreBtn").setAttribute("aria-expanded", "false");
   if (refocus && app.menuFrom?.isConnected) app.menuFrom.focus();
 }
 
@@ -6481,11 +6483,17 @@ $("#themeMenu").addEventListener("keydown", (event) => {
   const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
   if (event.key === "Escape" || event.key === "Tab") closeMenu(true);
   else if (step) items[(at + step + items.length) % items.length]?.focus();
+  else if (event.key === "Home") items[0]?.focus();
+  else if (event.key === "End") items.at(-1)?.focus();
   else return;
   event.preventDefault();
   event.stopPropagation();
 });
-document.addEventListener("pointerdown", (event) => { if (!$("#themeMenu").contains(event.target)) closeMenu(false); }, true);
+document.addEventListener("pointerdown", (event) => {
+  if ($("#themeMenu").contains(event.target)) return;
+  moreClosedByPress = !$("#themeMenu").hidden && app.menuFrom === $("#moreBtn") && $("#moreBtn").contains(event.target);
+  closeMenu(false);
+}, true);
 
 $("#themeUseSectionBtn").addEventListener("click", () => useTheme("section"));
 $("#themeUseSong").addEventListener("click", () => useTheme("song"));
@@ -10873,22 +10881,27 @@ const MORE_MENU = () => [
   { head: "Help" },
   { label: "Keyboard shortcuts", run: openShortcuts },
   { label: "Welcome", run: openWelcome },
-  { label: "Coming from ProPresenter", run: comingFromPropresenter },
 ];
 
 function showMoreMenu() {
-  $("#moreBtn").hidden = navigator.platform.startsWith("Mac");
+  const native = navigator.platform.startsWith("Mac");
+  $("#moreBtn").hidden = native;
+  $("#moreBtn").dataset.menu = native ? "native" : "toolbar";
 }
 
-async function comingFromPropresenter() {
-  try {
-    await invoke("open_link", { link: "propresenter" });
-  } catch (fault) {
-    toast(faultText(fault));
+let moreClosedByPress = false;
+
+$("#moreBtn").addEventListener("click", () => {
+  const wasOpen = moreClosedByPress;
+  moreClosedByPress = false;
+  if (wasOpen) return;
+  if (!$("#themeMenu").hidden && app.menuFrom === $("#moreBtn")) {
+    closeMenu(false);
+    return;
   }
-}
-
-$("#moreBtn").addEventListener("click", (event) => openMenu(menuAt(event, $("#moreBtn")), MORE_MENU()));
+  openMenu(menuAt({}, $("#moreBtn")), MORE_MENU());
+  $("#moreBtn").setAttribute("aria-expanded", "true");
+});
 showMoreMenu();
 
 function openShortcuts() {
