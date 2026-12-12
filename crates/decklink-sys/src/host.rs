@@ -113,6 +113,11 @@ pub(crate) struct Host {
 }
 
 #[cfg(unix)]
+fn allowed(program: &Path, _mac: super::MacOnly) -> &Path {
+    program
+}
+
+#[cfg(unix)]
 impl Host {
     pub(crate) fn start(shim: &Path) -> Result<Self, LoadError> {
         let failed = |why: String| LoadError::Host {
@@ -139,7 +144,7 @@ impl Host {
     }
 
     fn launch(&mut self) -> Result<(), LoadError> {
-        super::mac_only().map_err(|why| LoadError::Host {
+        let mac = super::mac_only().map_err(|why| LoadError::Host {
             path: self.shim.clone(),
             why: why.to_owned(),
         })?;
@@ -159,7 +164,7 @@ impl Host {
             .fd
             .try_clone()
             .map_err(|e| failed(e.to_string()))?;
-        let child = Command::new(&self.program)
+        let child = Command::new(allowed(&self.program, mac))
             .arg(HOST_FLAG)
             .arg(&self.shim)
             .stdin(Stdio::from(OwnedFd::from(theirs)))

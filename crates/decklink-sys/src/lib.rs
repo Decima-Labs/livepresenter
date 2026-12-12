@@ -442,7 +442,11 @@ impl Shim {
 
     /// Loads the shim into a child process, so a driver that crashes can't take this one down.
     pub fn load_isolated(path: &Path) -> Result<Self, LoadError> {
-        let real = checked(path)?;
+        let mac = mac_only().map_err(|why| LoadError::Unsafe {
+            path: path.to_path_buf(),
+            why,
+        })?;
+        let real = checked(path, mac)?;
         Ok(Self {
             calls: Calls::Host(host::Host::start(&real)?),
             path: real,
@@ -861,11 +865,7 @@ fn frame_bytes(width: u32, height: u32, row_bytes: u32) -> Option<usize> {
 
 /// The shim's path once it is safe to load: nobody else can change it, and in a release it is
 /// signed the way this engine is.
-fn checked(path: &Path) -> Result<PathBuf, LoadError> {
-    mac_only().map_err(|why| LoadError::Unsafe {
-        path: path.to_path_buf(),
-        why,
-    })?;
+fn checked(path: &Path, _mac: MacOnly) -> Result<PathBuf, LoadError> {
     let real = trusted_path(path)?;
     if hardened_runtime() {
         signer::signed_like_this_process(&real).map_err(|why| LoadError::Unsafe {
@@ -882,7 +882,7 @@ fn checked(path: &Path) -> Result<PathBuf, LoadError> {
 /// that path and waits, so the loop can swap the on-disk shim and prove the sealed load still
 /// runs the copy.
 fn open_verified(path: &Path) -> Result<(Library, PathBuf), LoadError> {
-    mac_only().map_err(|why| LoadError::Unsafe {
+    let mac = mac_only().map_err(|why| LoadError::Unsafe {
         path: path.to_path_buf(),
         why,
     })?;
@@ -908,7 +908,7 @@ fn open_verified(path: &Path) -> Result<(Library, PathBuf), LoadError> {
         sealed.forget();
         return Err(LoadError::Unsafe { path: real, why });
     }
-    let loaded = open(&sealed.path);
+    let loaded = open(&sealed.path, mac);
     sealed.forget();
     Ok((loaded?, real))
 }
@@ -1006,21 +1006,35 @@ const fn outcome(code: i32) -> Result<(), OutputError> {
     }
 }
 
+mod mac_gate {
+    /// Proof that this is a Mac, the only system where a library's signature is checked before it
+    /// loads. Only [`mac_only`] makes one, and only on a Mac, so code that loads native code has to
+    /// hold one and can't load anything off a Mac.
+    #[derive(Debug, Clone, Copy)]
+    pub(crate) struct MacOnly(());
+
+    /// Whether native code may load here. Only a Mac checks a library's signature, so off a Mac
+    /// nothing loads, whoever owns it.
+    #[cfg(target_os = "macos")]
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "callers use ? on both, and off a Mac this returns Err"
+    )]
+    pub(crate) const fn mac_only() -> Result<MacOnly, &'static str> {
+        Ok(MacOnly(()))
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) const fn mac_only() -> Result<MacOnly, &'static str> {
+        Err("native libraries load only on a Mac, where their signatures are checked")
+    }
+}
+
+pub(crate) use mac_gate::{MacOnly, mac_only};
+
 /// Resolves the path and refuses the shim unless only this user, root or an administrator could
 /// have changed the file or any folder above it. [`open_verified`] then copies those bytes and
 /// loads the copy, so a symlink or a swapped file after this check can't run.
-/// Whether native code may load here. Only a Mac checks a library's signature, so off a Mac
-/// nothing loads, whoever owns it.
-#[cfg(target_os = "macos")]
-pub(crate) const fn mac_only() -> Result<(), &'static str> {
-    Ok(())
-}
-
-#[cfg(not(target_os = "macos"))]
-pub(crate) const fn mac_only() -> Result<(), &'static str> {
-    Err("native libraries load only on a Mac, where their signatures are checked")
-}
-
 pub(crate) fn trusted_path(path: &Path) -> Result<PathBuf, LoadError> {
     let refuse = |why| {
         Err(LoadError::Unsafe {
@@ -1220,7 +1234,7 @@ fn effective_user() -> u32 {
 /// some without close-on-exec, so a child would otherwise hold its parent's files open.
 #[cfg(unix)]
 #[allow(unsafe_code)]
-pub fn close_inherited() {
+pub fn close_inherited() -> std::io::Result<()> {
     let held: Vec<libc::c_int> = std::fs::read_dir("/dev/fd").map_or_else(
         |_| Vec::new(),
         |entries| {
@@ -1235,6 +1249,7 @@ pub fn close_inherited() {
         // inherited and nothing here owns it; closing one already closed only returns EBADF.
         unsafe { libc::close(fd) };
     }
+    Ok(())
 }
 
 /// Ends this process at once when the process that started it is gone, checking every `every`,
@@ -1257,11 +1272,13 @@ pub fn end_with_parent(every: Duration) -> std::io::Result<()> {
 }
 
 #[cfg(windows)]
-pub const fn close_inherited() {}
+pub fn close_inherited() -> std::io::Result<()> {
+    Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+}
 
 #[cfg(windows)]
-pub const fn end_with_parent(_every: Duration) -> std::io::Result<()> {
-    Ok(())
+pub fn end_with_parent(_every: Duration) -> std::io::Result<()> {
+    Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
 }
 
 #[cfg(unix)]
@@ -1272,11 +1289,7 @@ fn quit_now() -> ! {
 }
 
 #[allow(unsafe_code)]
-fn open(path: &Path) -> Result<Library, LoadError> {
-    mac_only().map_err(|why| LoadError::Unsafe {
-        path: path.to_path_buf(),
-        why,
-    })?;
+fn open(path: &Path, _mac: MacOnly) -> Result<Library, LoadError> {
     // SAFETY: loading runs the library's initialisers. `open_verified` only passes a private
     // copy of bytes it already read from a path `trusted_path` accepted, and a release has
     // checked that copy is signed like this process.
