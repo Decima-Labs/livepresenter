@@ -115,7 +115,7 @@ async fn turn_on(
     if door != Door::Local {
         return problem(
             ProblemCode::FarDevice,
-            "only a person on this Mac can open or close the API to the network",
+            "only a person at this computer can open or close the API to the network",
         );
     }
     let on = match object_body::<NetworkOn>(body) {
@@ -157,7 +157,7 @@ async fn turn_off(
     if door != Door::Local {
         return problem(
             ProblemCode::FarDevice,
-            "only a person on this Mac can open or close the API to the network",
+            "only a person at this computer can open or close the API to the network",
         );
     }
     let mut wide = shared.wide.lock().await;
@@ -232,7 +232,7 @@ fn start(shared: &Shared, (listener, socket): (TcpListener, UdpSocket), port: u1
     let osc = super::osc::listen(shared.clone(), socket, number);
     tracing::info!(
         port,
-        "the API is listening on this Mac's network, and for OSC"
+        "the API is listening on this computer's network, and for OSC"
     );
     Wide {
         port,

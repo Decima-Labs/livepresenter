@@ -430,7 +430,7 @@ fn lan_refusal(
     else {
         return Err(refused(
             StatusCode::MISDIRECTED_REQUEST,
-            "open the remote by this Mac's .local name or its address",
+            "open the remote by this computer's .local name or its address",
         ));
     };
     if headers

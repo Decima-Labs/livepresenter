@@ -290,7 +290,7 @@ impl ProblemCode {
             Self::NetworkStoreFailed => {
                 "Whether the API is open to this network couldn't be saved; nothing was changed"
             }
-            Self::FarDevice => "Only computers on this Mac's own network may reach the engine",
+            Self::FarDevice => "Only computers on this computer's own network may reach the engine",
             Self::RemoteOff => "The phone remote is off; turn it on first",
             Self::PhoneNotFound => "No paired phone has that id",
             _ => "The phone remote's settings couldn't be saved; nothing was changed",
@@ -300,14 +300,14 @@ impl ProblemCode {
     const fn follow_title(self) -> &'static str {
         match self {
             Self::Following => {
-                "This Mac is following its main Mac; take over first to run the screens here"
+                "This computer is following its main computer; take over first to run the screens here"
             }
-            Self::FollowOff => "This Mac isn't a backup; follow a main Mac first",
+            Self::FollowOff => "This computer isn't a backup; follow a main computer first",
             Self::FollowRefused => {
-                "The main Mac didn't take that key, or the key can do more than watch; nothing was changed"
+                "The main computer didn't take that key, or the key can do more than watch; nothing was changed"
             }
             Self::FollowUnreachable => {
-                "The main Mac couldn't be reached or gave an answer this Mac can't read; nothing was changed"
+                "The main computer couldn't be reached or gave an answer this computer can't read; nothing was changed"
             }
             _ => "The backup settings couldn't be saved; nothing was changed",
         }
@@ -518,19 +518,19 @@ impl ProblemCode {
                 "That camera or capture card isn't connected; nothing was changed"
             }
             Self::InputFailed => "The camera or capture card didn't start; the screens show black",
-            _ => "The Mac's cameras and capture cards couldn't be read",
+            _ => "This computer's cameras and capture cards couldn't be read",
         }
     }
 
     const fn audio_title(self) -> &'static str {
         match self {
             Self::AudioNoOutput => {
-                "This Mac has no sound output with that device id; nothing was changed"
+                "This computer has no sound output with that device id; nothing was changed"
             }
             Self::AudioNoInput => {
-                "This Mac has no sound input with that device id; nothing was changed"
+                "This computer has no sound input with that device id; nothing was changed"
             }
-            Self::AudioListFailed => "The Mac's sound devices couldn't be read",
+            Self::AudioListFailed => "This computer's sound devices couldn't be read",
             _ => "The music couldn't start; anything already playing plays on",
         }
     }
@@ -579,7 +579,7 @@ impl ProblemCode {
             }
             Self::NdiStoreFailed => "The NDI settings couldn't be saved; nothing was changed",
             Self::DisplayNotFound => {
-                "This Mac has no display with that id; see livepresenter screens displays"
+                "This computer has no display with that id; see livepresenter screens displays"
             }
             _ => "Those NDI source names can't be used; nothing was changed",
         }

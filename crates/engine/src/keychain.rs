@@ -83,7 +83,7 @@ pub(crate) mod imp {
     pub(super) fn store(item: &Item, secret: &[u8]) -> Result<()> {
         open(item)?
             .set_generic_password(item.service, item.account, secret)
-            .with_context(|| format!("saving {} in the Keychain", item.service))
+            .with_context(|| format!("saving {} on this computer", item.service))
     }
 
     pub(super) fn find(item: &Item) -> Result<Option<Vec<u8>>> {
@@ -92,7 +92,7 @@ pub(crate) mod imp {
             Ok((secret, _)) => Ok(Some(secret.as_ref().to_vec())),
             Err(error) if error.code() == NOT_FOUND => Ok(None),
             Err(error) => {
-                Err(error).with_context(|| format!("reading {} from the Keychain", item.service))
+                Err(error).with_context(|| format!("reading the {} saved on this computer", item.service))
             }
         }
     }
@@ -106,7 +106,7 @@ pub(crate) mod imp {
             }
             Err(error) if error.code() == NOT_FOUND => Ok(()),
             Err(error) => {
-                Err(error).with_context(|| format!("removing {} from the Keychain", item.service))
+                Err(error).with_context(|| format!("removing the {} saved on this computer", item.service))
             }
         }
     }
@@ -119,7 +119,7 @@ mod imp {
     use super::Item;
 
     pub(super) fn store(item: &Item, _: &[u8]) -> Result<()> {
-        bail!("{} needs the macOS Keychain", item.service)
+        bail!("{} needs a secure key store, which isn't available on this computer yet", item.service)
     }
 
     pub(super) fn find(_: &Item) -> Result<Option<Vec<u8>>> {

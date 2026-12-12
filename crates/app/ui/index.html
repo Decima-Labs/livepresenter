@@ -517,7 +517,7 @@
       </section>
       <section class="spane" id="pane-follow" hidden>
         <h1>Backup computer</h1>
-        <p class="lead">Make this computer a backup to the one that runs the service. It shows what the main computer shows, on its own screens. If the main fails, take over here with one click or <kbd>⇧⌘T</kbd> and carry on from the same slide. It never takes over on its own.</p>
+        <p class="lead">Make this computer a backup to the one that runs the service. It shows what the main computer shows, on its own screens. If the main fails, take over here with one click and carry on from the same slide. It never takes over on its own.</p>
         <p class="small">On the main computer, open its network with <code>livepresenter network on</code>. Then, in Setup › Remote &amp; Companion, add a remote that only watches. Both computers need the same songs and media, so turn on Cloud sync on both.</p>
         <div class="empty-state" id="followEmpty" hidden><b id="followEmptyHead"></b><span id="followEmptyWhy"></span></div>
         <div class="kvlist boxed" id="followFacts" hidden>
@@ -527,7 +527,7 @@
         </div>
         <form class="kvlist boxed" id="followForm" hidden>
           <div><span class="k grow">Follow a main computer</span></div>
-          <div class="fields"><div class="field"><label for="followAddr">Main computer's address</label><input class="input" id="followAddr" autocomplete="off" spellcheck="false" maxlength="300" required placeholder="Such as http://booth-mac.local:1026"></div>
+          <div class="fields"><div class="field"><label for="followAddr">Main computer's address</label><input class="input" id="followAddr" autocomplete="off" spellcheck="false" maxlength="300" required placeholder="Such as http://booth-computer.local:1026"></div>
             <div class="field"><label for="followKey">Its key that only watches</label><input class="input" type="password" id="followKey" autocomplete="off" spellcheck="false" maxlength="200" required></div>
             <button class="btn primary" type="submit" id="followGo">Follow</button></div>
         </form>

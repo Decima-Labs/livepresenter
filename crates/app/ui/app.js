@@ -883,7 +883,7 @@ function mediaShelf(items, find) {
   });
   const loose = el("div", { className: "bin" }, ...inputRows(), ...items.filter((item) => !item.folder).map(mediaTile));
   loose.dataset.bin = "";
-  return [...naming, ...filed, ...(loose.children.length || (folders.size && !find) ? [loose] : []), el("div", { className: "dropzone" }, "Drop pictures, videos and sounds from the Finder to add them")];
+  return [...naming, ...filed, ...(loose.children.length || (folders.size && !find) ? [loose] : []), el("div", { className: "dropzone" }, "Drop pictures, videos and sounds from your files to add them")];
 }
 
 function binNamer() {
@@ -1617,7 +1617,7 @@ function renderBin() {
   const media = shelfList("media").filter((item) => (item.kind === "audio") === sound).map((item) => binCard({ kind: "media", media: item.id }, item.kind[0].toUpperCase() + item.kind.slice(1), item.kind, item));
   const cards = [...inputs, ...media];
   $("#binTiles").replaceChildren(cards.length ? el("div", { className: "bin" }, ...cards)
-    : emptyState(sound ? "No sound yet" : "No pictures or video yet", "Drag files here from the Finder to bring them into the library."));
+    : emptyState(sound ? "No sound yet" : "No pictures or video yet", "Drag files here to bring them into the library."));
   markShelf();
 }
 

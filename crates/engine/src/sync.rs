@@ -384,7 +384,7 @@ impl Joined {
 /// link along the way is later pointed elsewhere, and a handle to it.
 /// The engine's own home is refused, since no other Mac syncs it.
 fn open_folder(folder: &str, home: Option<&Path>) -> Result<(PathBuf, OwnedFd), Refusal> {
-    let missing = || Refusal::Folder("that folder doesn't exist on this Mac".into());
+    let missing = || Refusal::Folder("that folder doesn't exist on this computer".into());
     if !Path::new(folder).is_absolute() {
         return Err(Refusal::Folder(
             "the folder must be an absolute path".into(),
@@ -394,7 +394,7 @@ fn open_folder(folder: &str, home: Option<&Path>) -> Result<(PathBuf, OwnedFd), 
     let handle = rustix::fs::open(folder, flags, Mode::empty()).map_err(|error| match error {
         Errno::NOENT => missing(),
         Errno::ACCESS | Errno::PERM => Refusal::Folder(
-            "LivePresenter isn't allowed to read that folder; allow it in System Settings › Privacy & Security".into(),
+            "LivePresenter isn't allowed to read that folder; allow it in your computer's privacy settings".into(),
         ),
         Errno::NOTDIR => Refusal::Folder("that's a file, not a folder".into()),
         Errno::NAMETOOLONG => Refusal::Folder("that folder's path is too long".into()),
@@ -409,7 +409,7 @@ fn open_folder(folder: &str, home: Option<&Path>) -> Result<(PathBuf, OwnedFd), 
         && resolved.starts_with(&home)
     {
         return Err(Refusal::Folder(
-            "that's inside LivePresenter's own folder, which no other Mac syncs; pick a folder in iCloud Drive, Dropbox or a shared drive".into(),
+            "that's inside LivePresenter's own folder, which no other computer syncs; pick a folder in iCloud Drive, Dropbox or a shared drive".into(),
         ));
     }
     Ok((resolved, handle))
@@ -426,7 +426,7 @@ fn open_library(parent: &OwnedFd) -> Result<OwnedFd, Refusal> {
     )
     .map_err(|error| match error {
         Errno::NOENT => Refusal::Folder(format!(
-            "there's no {LIBRARY_FOLDER} folder in that folder; give the folder create was given, as this Mac sees it"
+            "there's no {LIBRARY_FOLDER} folder in that folder; give the folder create was given, as this computer sees it"
         )),
         Errno::LOOP | Errno::NOTDIR => Refusal::Folder(format!(
             "{LIBRARY_FOLDER} there is a link or a file, not the folder LivePresenter made"
@@ -532,11 +532,11 @@ fn read_header(library: &OwnedFd) -> Result<Header, Refusal> {
                     .is_ok()
                 {
                     Refusal::Folder(format!(
-                        "iCloud Drive hasn't downloaded {HEADER_FILE} to this Mac yet; wait for it, then join again"
+                        "iCloud Drive hasn't downloaded {HEADER_FILE} to this computer yet; wait for it, then join again"
                     ))
                 } else {
                     Refusal::Folder(format!(
-                        "there's no {HEADER_FILE} in {LIBRARY_FOLDER}; it may not have synced to this Mac yet"
+                        "there's no {HEADER_FILE} in {LIBRARY_FOLDER}; it may not have synced to this computer yet"
                     ))
                 },
             );

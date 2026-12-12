@@ -114,11 +114,11 @@ setup mv "$shared" "$scratch/moved"
 a sync now
 footer stopped 's.sync.startsWith("Library sync stopped")'
 stopped="$shown"
-[[ "$stopped" == "Library sync stopped at "*"isn't on this Mac now; check the service that syncs it · Kept another computer's edit of Harbour Lights (b)"* ]] \
+[[ "$stopped" == "Library sync stopped at "*"isn't on this computer now; check the service that syncs it · Kept another computer's edit of Harbour Lights (b)"* ]] \
   && ok "when the folder is gone the footer says the pass stopped and why" || fail "with the folder gone the footer says '$stopped'"
 popover chipstopped
 [ "$(ui chipstopped chip)" = "Sync stopped · show is safe" ] && [[ "$(ui chipstopped popTitle)" == "Sync stopped at "* ]] \
-  && [[ "$(ui chipstopped popBody)" == *"isn't on this Mac now"*"Nothing on screen depends on it"* ]] \
+  && [[ "$(ui chipstopped popBody)" == *"isn't on this computer now"*"Nothing on screen depends on it"* ]] \
   && ok "when a pass stops the chip warns that the show is safe and the popover says why" || fail "the stopped chip: $(cat "$evidence/chipstopped.json")"
 
 setup mv "$scratch/moved" "$shared"

@@ -308,7 +308,7 @@ fn open_joined(joined: &Joined, key: &[u8; KEY_BYTES]) -> Result<OwnedFd, Refusa
     )
     .map_err(|_| {
         Refusal::Folder(format!(
-            "{} isn't on this Mac now; check the service that syncs it",
+            "{} isn't on this computer now; check the service that syncs it",
             joined.folder.display()
         ))
     })?;

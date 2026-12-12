@@ -63,7 +63,7 @@ fn local_only(door: Door) -> Option<Response> {
     (door != Door::Local).then(|| {
         problem(
             ProblemCode::FarDevice,
-            "only a person on this Mac can set up, take over or stop its backup",
+            "only a person at this computer can set up, take over or stop its backup",
         )
     })
 }
@@ -72,7 +72,7 @@ fn refused(refusal: Refusal) -> Response {
     match refusal {
         Refusal::Off => problem(
             ProblemCode::FollowOff,
-            "this Mac follows no main Mac; livepresenter follow set <address>",
+            "this computer follows no main computer; livepresenter follow set <address>",
         ),
         Refusal::Invalid(why) => problem(ProblemCode::InvalidRequest, &why),
         Refusal::Refused(why) => problem(ProblemCode::FollowRefused, &why),
@@ -240,7 +240,7 @@ pub(super) async fn show_as(shared: &Shared, have: &LiveState, want: &LiveState)
             Some((seconds, running)) => {
                 let Some(stored) = shared.timers.find(&timer) else {
                     missing.get_or_insert_with(|| {
-                        format!("timer: {timer} isn't in this Mac's library")
+                        format!("timer: {timer} isn't in this computer's library")
                     });
                     continue;
                 };

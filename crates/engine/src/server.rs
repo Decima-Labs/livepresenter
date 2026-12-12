@@ -1496,7 +1496,7 @@ fn refusal(
             if !host.is_some_and(remote_routes::own_name) {
                 return Some((
                     ProblemCode::ForeignHost,
-                    "reach the API by this Mac's .local name or its address",
+                    "reach the API by this computer's .local name or its address",
                 ));
             }
         }
@@ -1660,7 +1660,7 @@ fn following(shared: &Shared) -> Option<Response> {
     (shared.follow.mode() == crate::follow::Mode::Following).then(|| {
         problem(
             ProblemCode::Following,
-            "this Mac shows what its main Mac shows; take over first with livepresenter follow take-over",
+            "this computer shows what its main computer shows; take over first with livepresenter follow take-over",
         )
     })
 }
@@ -1696,7 +1696,7 @@ impl Stepless {
     fn why(&self) -> &'static str {
         match self {
             Self::Unanswered(_) | Self::NothingLive => "nothing with slides is live",
-            Self::Gone => "the live item is gone from the library; pick it again on the Mac",
+            Self::Gone => "the live item is gone from the library; pick it again in LivePresenter",
             Self::Edge(Step::Next) => "this is the item's last slide",
             Self::Edge(Step::Back) => "this is the item's first slide",
             Self::PlaylistEdge(Step::Next) => "this is the playlist's last slide",

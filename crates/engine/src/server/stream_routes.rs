@@ -53,7 +53,7 @@ fn far(door: Door) -> Option<Response> {
     (door != Door::Local).then(|| {
         problem(
             ProblemCode::FarDevice,
-            "only a person on this Mac can set or forget where it streams",
+            "only a person at this computer can set or forget where it streams",
         )
     })
 }

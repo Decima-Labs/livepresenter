@@ -469,7 +469,7 @@ impl PlanningCenter {
             return Err(Refusal::Off);
         };
         let joined = String::from_utf8(bytes).map_err(|_| {
-            Refusal::Refused("the Keychain item isn't one this engine wrote; connect again".into())
+            Refusal::Refused("the saved Planning Center token isn't one LivePresenter wrote; connect again".into())
         })?;
         Ok(Credential { joined })
     }
@@ -882,7 +882,7 @@ mod keychain {
     pub(super) fn store(path: Option<&Path>, account: &str, secret: &[u8]) -> Result<()> {
         open(path)?
             .set_generic_password(SERVICE, account, secret)
-            .context("saving the Planning Center token in the Keychain")
+            .context("saving the Planning Center token on this computer")
     }
 
     pub(super) fn load(path: Option<&Path>, account: &str) -> Result<Option<Vec<u8>>> {
@@ -890,7 +890,7 @@ mod keychain {
         match find_generic_password(Some(&[keychain]), SERVICE, account) {
             Ok((password, _)) => Ok(Some(password.to_owned())),
             Err(error) if error.code() == NOT_FOUND => Ok(None),
-            Err(error) => Err(error).context("reading the Planning Center token from the Keychain"),
+            Err(error) => Err(error).context("reading the Planning Center token saved on this computer"),
         }
     }
 
@@ -903,7 +903,7 @@ mod keychain {
             }
             Err(error) if error.code() == NOT_FOUND => Ok(()),
             Err(error) => {
-                Err(error).context("removing the Planning Center token from the Keychain")
+                Err(error).context("removing the Planning Center token saved on this computer")
             }
         }
     }
@@ -916,7 +916,7 @@ mod keychain {
     use anyhow::{Result, bail};
 
     pub(super) fn store(_: Option<&Path>, _: &str, _: &[u8]) -> Result<()> {
-        bail!("Planning Center needs the macOS Keychain")
+        bail!("Planning Center needs a secure key store, which isn't available on this computer yet")
     }
 
     pub(super) fn load(_: Option<&Path>, _: &str) -> Result<Option<Vec<u8>>> {
