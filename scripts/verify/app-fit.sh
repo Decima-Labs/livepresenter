@@ -3,7 +3,8 @@
 # short named arrangement, so a playlist song shows its Arrangement picker) and six playlists with long
 # real-world names, the first ending in a header and a placeholder, three pictures on the props shelf with one up,
 # long-named walk-in music playing, a message with two blanks and a timer, and the operator app headless against it, through `app_drive.sh`, at 1024x600 (a window filling a 13-inch Mac set to Larger Text), 1280x800, 1440x900
-# and 1920x1080. At each size it opens every page an operator reaches (each Run shelf with an item open, an item's
+# and 1920x1080. At each size it freezes the screens and checks the monitor's frozen banner shows Frozen. whole, clear
+# of Unfreeze, then opens every page an operator reaches (each Run shelf with an item open, an item's
 # options, a playlist item's menu, the slide editor, Type words,
 # every Setup pane, every sheet that opens without picking a file, the welcome card) and runs `fit.js` on it, which
 # finds a label or button whose words wrap, words cut off or past their box, a control off the window or over another,
@@ -25,7 +26,7 @@
 # kept in the evidence to render as a picture.
 # Paths: ^crates/app/
 loop=app-fit
-usage="usage: scripts/verify/app-fit.sh [--bin <dir>]: starts the engine with the sample service and long-named songs and playlists and the operator app headless against it at 1024, 1280, 1440 and 1920 wide, opens every page and sheet, and fails on any wrapped, cut-off, spilled, off-window or overlapping control not listed in scripts/verify/app-fit.known, or any listed one that no longer happens. Exit 0 passed, 1 a step failed, 2 a problem with the loop itself."
+usage="usage: scripts/verify/app-fit.sh [--bin <dir>]: starts the engine with the sample service and long-named songs and playlists and the operator app headless against it at 1024, 1280, 1440 and 1920 wide, opens every page and sheet, checks the monitor's frozen banner shows Frozen. whole, and fails on any wrapped, cut-off, spilled, off-window or overlapping control not listed in scripts/verify/app-fit.known, or any listed one that no longer happens. Exit 0 passed, 1 a step failed, 2 a problem with the loop itself."
 snap='return {tag,link:$("#link").dataset.state||"",width:innerWidth,height:innerHeight,groups:$$("#shelf .seg").map(e=>e.textContent),...(window.__fitOut||{})}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 known="$root/scripts/verify/app-fit.known"
@@ -121,6 +122,11 @@ ask "link-$width" "$fit;app.props=[\"prop-0\",\"prop-1\",\"prop-2\"];setAppearan
 [ "$(ui "link-$width" width)" = "$width" ] && [ "$(ui "link-$width" height)" = "$((${size#*x} - 32))" ] || { fail "the window is $(ui "link-$width" width)x$(ui "link-$width" height) inside, not $size less its 32-point title bar"; finish; }
 ask sample 'buildSample();await d.until(s=>s.groups.includes("Sample service"))'
 [ "$(ui sample error)" = "" ] && ok "made the sample service beside the six long-named playlists" || fail "the sample service: $(cat "$evidence/sample.json")"
+ask "frozen-$width" 'd.$("#freezeTog").click();await d.until(()=>!d.$("#frozenBanner").hidden);const w=d.$("#frozenBanner .word"),b=d.$("#unfreezeBtn").getBoundingClientRect(),r=w.getBoundingClientRect();d.report({tag:"frozen-seen-'"$width"'",word:w.textContent,whole:w.scrollWidth<=w.clientWidth&&r.right<=b.left});d.$("#freezeTog").click();await d.until(()=>d.$("#frozenBanner").hidden)'
+grep -m1 "\"tag\":\"frozen-seen-$width\"" "$report" > "$evidence/frozen-seen-$width.json"
+[ "$(field "$evidence/frozen-seen-$width.json" word)" = "Frozen." ] && [ "$(field "$evidence/frozen-seen-$width.json" whole)" = True ] \
+  && ok "at $size the monitor's frozen banner shows Frozen. whole, clear of Unfreeze" \
+  || fail "at $size the frozen banner cuts Frozen.: $(cat "$evidence/frozen-seen-$width.json")"
 ask "tour-$width" 'const t=await window.__tour(d,true);for(const [page,markup] of Object.entries(t.html))await d.report({tag:"page",width:innerWidth,page,markup});window.__fitOut={pages:t.pages}'
 [ "$(ui "tour-$width" error)" = "" ] || { fail "the tour at $size: $(ui "tour-$width" error)"; finish; }
 python3 -I - "$evidence/tour-$width.json" "$width" "$report" "$evidence/pages/$width" "$root/crates/app/ui" >> "$found" <<'PY' || fail "couldn't read the tour at $size or keep its pages"

@@ -66,15 +66,15 @@ ask clear-kinds 'd.$("#macStepKind").value="clear";d.$("#macStepAdd").click();aw
   && ok "Clear's layer picker offers All, Slide, Media and Audio" || fail "Clear layer picker: kinds=$(ui clear-kinds kinds) layers=$(ui clear-kinds clearLayers) $(cat "$evidence/clear-kinds.json")"
 ask clear-kinds-drop 'd.$$("#macSteps > div")[0].querySelector("button").click();await d.until(s=>s.steps.length===0)'
 
-ask ran "$(run speaking)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
+ask ran "$(run speaking)"'await d.until(s=>!s.open&&s.onair==="Live")'
 [ "$(status '[s["live"].get("text"), [t["timer"] for t in s.get("timers", [])]]')" = '["The Good Shepherd", ["speaking"]]' ] \
   && ok "Run on a stored macro runs its steps in the engine and closes the sheet" || fail "running the Speaking macro: engine $(status 's.get("live"), s.get("timers")'), app $(cat "$evidence/ran.json")"
 
-ask frozen "$open_sheet;$(run freeze)"'await d.until(s=>!s.open&&s.onair==="FROZEN");d.$("#macrosBtn").click();await d.until(s=>s.open&&s.rows.includes("Freeze · pinned · on"))'
+ask frozen "$open_sheet;$(run freeze)"'await d.until(s=>!s.open&&s.onair==="Frozen");d.$("#macrosBtn").click();await d.until(s=>s.open&&s.rows.includes("Freeze · pinned · on"))'
 [ "$(status 's["screens"]["frozen"]')" = true ] && [ -z "$(ui frozen error)" ] \
   && ok "the pinned Freeze freezes the screens, and the sheet shows it on" || fail "the pinned Freeze: engine $(status 's.get("screens")'), app $(cat "$evidence/frozen.json")"
 
-ask thawed "$(run freeze)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
+ask thawed "$(run freeze)"'await d.until(s=>!s.open&&s.onair==="Live")'
 [ -z "$(ui thawed error)" ] && [ "$(status 's.get("screens")')" = null ] && ok "running the pinned Freeze again lets the screens follow" || fail "Freeze again: engine $(status 's.get("screens")'), app $(cat "$evidence/thawed.json")"
 
 ask refused "$open_sheet;$(run broken)"'await d.until(s=>s.err!=="")'
@@ -97,7 +97,7 @@ assert made["commands"] == [
 ], made
 PY
 
-ask homemade "$(run clear-freeze)"'await d.until(s=>!s.open&&s.onair==="FROZEN")'
+ask homemade "$(run clear-freeze)"'await d.until(s=>!s.open&&s.onair==="Frozen")'
 [ "$(status 's["live"]["type"]')" = '"nothing"' ] && [ "$(status 's["screens"]["frozen"]')" = true ] \
   && ok "Run on the sheet-made macro clears then freezes" || fail "running Clear freeze: engine $(status 's.get("live"), s.get("screens")'), app $(cat "$evidence/homemade.json")"
 
@@ -142,7 +142,7 @@ PY
 
 setup_to /dev/null "$cli" live unfreeze
 setup_to /dev/null "$cli" live clear
-ask stepped "$(run step-through)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
+ask stepped "$(run step-through)"'await d.until(s=>!s.open&&s.onair==="Live")'
 [ "$(status '[s["live"].get("cue",{}).get("song"), s["live"].get("index"), (s["live"].get("from") or {}).get("playlist"), (s["live"].get("from") or {}).get("at")]')" = '["harbour", 0, "sunday", 0]' ] \
   && ok "Run on Step through shows the playlist item, steps Next, then Back to its first slide" \
   || fail "running Step through: engine $(status 's.get("live")'), app $(cat "$evidence/stepped.json")"
@@ -161,7 +161,7 @@ PY
 [ "$(status '[t["timer"] for t in s.get("timers", [])]')" = '["speaking"]' ] \
   && ok "the speaking timer is running before Pastor reset" || fail "speaking before Pastor reset: $(status 's.get("timers")')"
 
-ask ran-lower "$(run pastor-reset)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
+ask ran-lower "$(run pastor-reset)"'await d.until(s=>!s.open&&s.onair==="Live")'
 [ "$(status '(s.get("lower_third") or {}).get("name"), (s.get("lower_third") or {}).get("second"), [t["timer"] for t in s.get("timers", [])]')" = '["Pastor Dan", "Lead Pastor", []]' ] \
   && ok "Run on Pastor reset puts the lower third up and resets the timer" \
   || fail "running Pastor reset: engine $(status 's.get("lower_third"), s.get("timers")'), app $(cat "$evidence/ran-lower.json")"
@@ -190,7 +190,7 @@ PY
   && ok "the video waits on its first frame with the lower third up before Clip hold" \
   || fail "before Clip hold: $(status 's.get("video"), s.get("lower_third")')"
 
-ask held "$(run clip-hold)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
+ask held "$(run clip-hold)"'await d.until(s=>!s.open&&s.onair==="Live")'
 [ "$(status '(s.get("video") or {}).get("playing"), (s.get("video") or {}).get("position_ms"), s.get("lower_third")')" = '[false, 0, null]' ] \
   && ok "Run on Clip hold plays then holds then rewinds the video and clears the lower third" \
   || fail "running Clip hold: engine $(status 's.get("video"), s.get("lower_third")'), app $(cat "$evidence/held.json")"
@@ -214,7 +214,7 @@ assert made["commands"] == [
 PY
 
 "$cli" live unfreeze > /dev/null 2>> "$log"
-ask ran-stage "$(run stage-wrap)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
+ask ran-stage "$(run stage-wrap)"'await d.until(s=>!s.open&&s.onair==="Live")'
 [ "$(status '(s.get("screens") or {}).get("note"), (s.get("screens") or {}).get("stage_layout")')" = '[null, "band"]' ] \
   && ok "Run on Stage wrap puts the Band layout on the stage and clears the note after setting it" \
   || fail "running Stage wrap: engine $(status 's.get("screens")'), app $(cat "$evidence/ran-stage.json")"
@@ -236,7 +236,7 @@ PY
   && ok "the sheet lists Loop soft stop in the picker's words" \
   || fail "Loop soft stop row words: $(ui looped rows)"
 
-ask ran-loop "$(run loop-soft-stop)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
+ask ran-loop "$(run loop-soft-stop)"'await d.until(s=>!s.open&&s.onair==="Live")'
 [ -z "$(ui ran-loop error)" ] && [ "$(ui ran-loop open)" = False ] \
   && ok "Run on Loop soft stop runs its set_loop steps and closes the sheet" \
   || fail "running Loop soft stop: app $(cat "$evidence/ran-loop.json")"
@@ -249,7 +249,7 @@ import json, sys
 [made] = [m for m in json.load(open(sys.argv[1]))["macros"] if m["id"] == "soft-loop"]
 assert made["commands"] == [{"area": "live", "type": "set_loop", "on": True, "soft": True}], made
 PY
-ask ran-soft "$(run soft-loop)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
+ask ran-soft "$(run soft-loop)"'await d.until(s=>!s.open&&s.onair==="Live")'
 [ -z "$(ui ran-soft error)" ] \
   && ok "Run on Soft loop runs set_loop soft from the sheet" \
   || fail "running Soft loop: app $(cat "$evidence/ran-soft.json")"
@@ -299,7 +299,7 @@ assert made["commands"] == [
 ], made
 PY
 
-ask ran-transition "$(run audience-cut)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
+ask ran-transition "$(run audience-cut)"'await d.until(s=>!s.open&&s.onair==="Live")'
 [ "$(status 's.get("screens", {}).get("transitions")')" = '{"audience": {"kind": "cut", "ms": 500}, "stream": {"kind": "dissolve", "ms": 1000}, "clear": {"kind": "dissolve", "ms": 500}}' ] \
   && ok "Run on Audience cut sets the audience screen to cut and the stream screen to a 1 s dissolve" \
   || fail "running Audience cut: engine $(status 's.get("screens")'), app $(cat "$evidence/ran-transition.json")"
@@ -327,7 +327,7 @@ PY
 [ "$(status '[s["live"].get("text"), (s.get("message") or {}).get("message")]')" = '["Amazing grace", "parking"]' ] \
   && ok "words and the parking message are up before Layer clears" || fail "before Layer clears: $(status 's.get("live"), s.get("message")')"
 
-ask cleared "$(run layer-clears)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
+ask cleared "$(run layer-clears)"'await d.until(s=>!s.open&&s.onair==="Live")'
 [ "$(status '[s["live"]["type"], (s.get("message") or {}).get("message")]')" = '["nothing", "parking"]' ] \
   && ok "Run on Layer clears takes only the words off and leaves the message" \
   || fail "running Layer clears: engine $(status 's.get("live"), s.get("message")'), app $(cat "$evidence/cleared.json")"

@@ -39,7 +39,7 @@ assert kinds == ["song", "scripture", "media"], kinds
 assert sample["items"][1]["passage"] == {"book": "John", "chapter": 3, "verses": {"first": 16, "last": 17}}, sample["items"][1]
 PY
 
-ask live 'd.$$("#cueSlides .card")[0].click();await d.until(s=>s.live===0&&s.onair==="LIVE")'
+ask live 'd.$$("#cueSlides .card")[0].click();await d.until(s=>s.live===0&&s.onair==="Live")'
 "$cli" live status > "$evidence/after-live.json" 2>> "$log"
 [ "$(field "$evidence/after-live.json" live type)" = cue ] && [ "$(field "$evidence/after-live.json" live cue kind)" = song ] && [ "$(field "$evidence/after-live.json" live index)" = 0 ] \
   && ok "clicking the sample's first slide put Amazing Grace live in the engine" \
