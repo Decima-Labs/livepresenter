@@ -344,13 +344,22 @@ picks "a loop owning the CLI's layouts commands beside the others" "app-layouts.
 picks "an engine file newly owned by one loop beside its change" "$render_loops" 'owns themes.sh "$render_rs" && echo "// planted" >> crates/engine/src/render.rs'
 picks "a helper the loops that read it" "app-import.sh app-library.sh media-pptx.sh sermon-notes.sh " 'echo "# planted" >> scripts/verify/make_pptx.py'
 picks "an engine file renamed onto the layouts files" "$( { loops_for crates/engine/src/home.rs; tr ' ' '\n' <<<"$layouts_only"; } | grep . | LC_ALL=C sort -u | tr '\n' ' ')" 'git rm -q crates/engine/src/layouts.rs && git mv crates/engine/src/home.rs crates/engine/src/layouts.rs'
-# index.html loads every file in crates/app/ui/ into the page, so each loop that opens the app runs for its markup and styles.
+# Every loop that opens the app runs for a change to the page's styles or markup whose reach the selector can't tell.
 app_loops="$(cd "$scratch" && grep -lF app_drive.sh scripts/verify/*.sh | sed 's#^scripts/verify/##' | grep -vxE 'app_drive.sh|repo-rules.sh' | tr '\n' ' ')"
 page_loops() { { loops_for "$1"; tr ' ' '\n' <<<"$app_loops"; printf '%s\n' "${@:2}"; } | grep . | LC_ALL=C sort -u | tr '\n' ' '; }
-# A page script runs the loop that opens the app on an empty home, the loops that name it but don't open the app, and
-# the loops that read what it touches.
+# A page script, the styles or the markup run the loop that opens the app on an empty home, the loops that name it but
+# don't open the app, and the loops that read what it touches.
 script_loops() { { loops_for "$1" | while IFS= read -r loop; do grep -qF app_drive.sh "$scratch/scripts/verify/$loop" || echo "$loop"; done; echo app-first-launch.sh; printf '%s\n' "${@:2}"; } | grep . | LC_ALL=C sort -u | tr '\n' ' '; }
-picks "a page file's styles" "$(page_loops crates/app/ui/app.css)" 'echo "/* planted */" >> crates/app/ui/app.css'
+picks "a comment at the end of the styles" "$(script_loops crates/app/ui/app.css)" 'echo "/* planted */" >> crates/app/ui/app.css'
+# The Logo toggle's rule hides it: the loops that measure the Live column, among them the one that sees the toggle.
+hidden='import pathlib; p = pathlib.Path("crates/app/ui/app.css"); t = p.read_text(); p.write_text(t.replace(".logotog { display: inline-flex;", ".logotog { display: none;", 1))'
+picks "a style rule a loop measures" "has: app-logo-toggle.sh app-first-launch.sh" 'python3 -I -c "$hidden"'
+# A design token every rule can read, and a selector naming no class or id: no selector tells their reach.
+token='import pathlib; p = pathlib.Path("crates/app/ui/app.css"); t = p.read_text(); p.write_text(t.replace(":root {", ":root { --planted: 1px;", 1))'
+picks "a design token in the styles" "$(page_loops crates/app/ui/app.css)" 'python3 -I -c "$token"'
+picks "a rule for every button" "$(page_loops crates/app/ui/app.css)" 'echo "button { margin: 1px; }" >> crates/app/ui/app.css'
+# A hidden search box takes no focus, so ⌘F no longer puts the cursor in it: the loop that reads where the focus went.
+picks "a rule that hides a box a loop puts the focus in" "has: app-keys.sh app-first-launch.sh" 'echo "#find { visibility: hidden; }" >> crates/app/ui/app.css'
 picks "a comment at the end of a page script" "$(script_loops crates/app/ui/stagelayouts.js)" 'echo "// planted" >> crates/app/ui/stagelayouts.js'
 picks "a message a loop expects word for word" "$(script_loops crates/app/ui/app.js app-import.sh app-library.sh)" 'sed -i.bak "s/goes into Media or Audio; this takes/goes into Media or onto Audio; this takes/" crates/app/ui/app.js && rm -f crates/app/ui/app.js.bak'
 # The same message changed while app.js gains a NUL byte on its first line, where git looks, so git takes it for binary.
@@ -363,14 +372,22 @@ picks "a function a loop reaches through the button wired to it" "has: app-audio
 # of them, among fewer than every loop that opens the app.
 importers="has: $(cd "$scratch" && grep -lE '(from|import) png_stats' scripts/verify/*.sh | sed 's#^scripts/verify/##' | grep -vx repo-rules.sh | tr '\n' ' ')"
 picks "a helper the loops that import it" "$importers" 'echo "# planted" >> scripts/verify/png_stats.py'
-# quickSong throws at once: no loop reaches it or the functions that use it, but the loops that drive their users do.
+# quickSong throws at once: no loop reaches it or the functions that use it, but the loops that read where those write
+# do.
 quick='import pathlib; p = pathlib.Path("crates/app/ui/app.js"); t = p.read_text(); at = t.index("{", t.index("function quickSong(")) + 1; p.write_text(t[:at] + "\n  throw new Error(\"planted\");" + t[at:])'
 picks "a function reached through the users of its users" "has: app-quick-edit.sh app-right-click.sh" 'python3 -I -c "$quick"'
-# pasteSlides throws at once: no loop reaches it through any chain of users, so every loop that drives the page runs.
+# clearedText throws at once, so clearing throws: no loop calls it or reads an element it names, but clearAll, which
+# uses it, names the Clear all buttons, and the loops that read them or measure their region include each that fails.
+cleared='import pathlib; p = pathlib.Path("crates/app/ui/app.js"); t = p.read_text(); at = t.index("{", t.index("function clearedText(")) + 1; p.write_text(t[:at] + "\n  throw new Error(\"planted\");" + t[at:])'
+picks "a function no loop reaches, by where its users write" "has: app-library.sh app-setup.sh app-sound.sh app-video.sh app-first-launch.sh" 'python3 -I -c "$cleared"'
+# pasteSlides throws at once: no loop reaches it, and only the table of keys uses it, outside any function, so nothing
+# tells where it writes and every loop that drives the page runs.
 thrown='import pathlib; p = pathlib.Path("crates/app/ui/app.js"); t = p.read_text(); at = t.index("{", t.index("function pasteSlides(")) + 1; p.write_text(t[:at] + "\n  throw new Error(\"planted\");" + t[at:])'
 picks "a function no loop reaches" "$(script_loops crates/app/ui/app.js $app_loops)" 'python3 -I -c "$thrown"'
 row='import pathlib; p = pathlib.Path("crates/app/ui/index.html"); lines = p.read_text().splitlines(keepends=True); at = next(i for i, l in enumerate(lines) if "<span class=\"k\">Pictures and video</span>" in l); lines.insert(at + 1, "        <div><span class=\"grow\"><span class=\"k\">Planted kind</span></span></div>\n"); p.write_text("".join(lines))'
-picks "a row added to a list a loop reads" "$(page_loops crates/app/ui/index.html)" 'python3 -I -c "$row"'
+picks "a row added to a list a loop reads" "has: app-import.sh app-first-launch.sh" 'python3 -I -c "$row"'
+head='import pathlib; p = pathlib.Path("crates/app/ui/index.html"); t = p.read_text(); p.write_text(t.replace("</head>", "<meta name=\"planted\" content=\"1\">\n</head>", 1))'
+picks "a tag added to the page's head" "$(page_loops crates/app/ui/index.html)" 'python3 -I -c "$head"'
 key='import pathlib; p = pathlib.Path("crates/app/ui/app.js"); lines = p.read_text().splitlines(keepends=True); at = next(i for i, l in enumerate(lines) if "// presentation clicker sends Page Down" in l); lines.insert(at, "  { group: \"Playlist\", keys: [\"Alt+p\"], label: \"Planted playlist key\", run: () => {} },\n"); p.write_text("".join(lines))'
 picks "a key added between comments" "$(script_loops crates/app/ui/app.js app-keys.sh)" 'python3 -I -c "$key"'
 picks "a value a loop reads by its id swapped for fixed text" "$(script_loops crates/app/ui/app.js app-decklink.sh app-setup.sh decklink.sh ndi.sh phone-stage.sh)" 'sed -i.bak "s/ndi.runtime.version ?? \"Installed\"/\"Installed\"/" crates/app/ui/app.js && rm -f crates/app/ui/app.js.bak'
