@@ -30,7 +30,7 @@ sha="$(printf 'first halfsecond half' | shasum -a 256 | cut -d' ' -f1)"
 setup_to "$repo/crates/engine/src/speech.rs" printf 'pub const MODEL_FILE: &str = "stand-in.bin";\npub const MODEL_SHA256: &str = "%s";\n' "$sha"
 setup git -C "$repo" init -q
 # The first curl to ask finishes after a second, the second after three, each having written half of the file at once
-setup_to "$tools/curl" printf '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done\nmkdir "%s/first" 2>/dev/null && wait=1 || wait=3\nprintf "first half" > "$out"\nsleep "$wait"\nprintf "second half" >> "$out"\n' "$fetches"
+setup_to "$tools/curl" printf '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done\nmkdir "%s/first" 2>/dev/null && wait=1 || wait=3\nprintf "first half" > "$out"\nsleep "$wait"\nprintf "second half" >> "$out"\nprintf "%%s %%s\n" "$(dirname "$out")" "$(ls -i "$out" | cut -d" " -f1)" >> "%s/written"\n' "$fetches" "$fetches"
 setup chmod 755 "$tools/curl"
 
 cache="$scratch/home/Library/Caches/livepresenter/speech"
@@ -44,6 +44,31 @@ wait
   && ok "both print the model's path" || fail "the runs printed $(cat "$evidence/run-a.out") and $(cat "$evidence/run-b.out")"
 [ "$(shasum -a 256 "$cache/stand-in.bin" 2>/dev/null | cut -d' ' -f1)" = "$sha" ] && [ "$(ls "$cache" | wc -l | tr -d ' ')" = 1 ] \
   && ok "the model in the cache is the pinned one and nothing half-fetched is beside it" || fail "the cache holds $(ls "$cache" | tr '\n' ' ')"
+mode="$(stat -f '%Lp' "$cache/stand-in.bin" 2>/dev/null)"
+[ "$(uname)" = Darwin ] || mode="$(stat -c '%a' "$cache/stand-in.bin" 2>/dev/null)"
+[ "$mode" = 644 ] && ok "the cached model is readable by everyone, mode 644" || fail "the cached model's mode is ${mode:-missing}, not 644"
+inode="$(ls -i "$cache/stand-in.bin" 2>/dev/null | cut -d' ' -f1)"
+written="$(sort -u "$fetches/written" 2>/dev/null | tr '\n' ';')"
+[ -n "$inode" ] && grep -qxF "$cache $inode" "$fetches/written" && ok "the cached model is the file curl wrote, in the cache folder, moved into place rather than copied" \
+  || fail "curl wrote ${written:-nothing}, and the cached model is $cache inode ${inode:-missing}"
+
+# A fetch whose bytes are wrong, and one where curl fails: each exits non-zero and leaves the cache empty.
+for bad in wrong fails; do
+  rm -rf "$cache" "$fetches"
+  setup mkdir -p "$fetches"
+  if [ "$bad" = wrong ]; then
+    setup_to "$tools/curl" printf '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done\nprintf "not the model" > "$out"\n'
+  else
+    setup_to "$tools/curl" printf '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done\nprintf "first half" > "$out"\nexit 22\n'
+  fi
+  setup chmod 755 "$tools/curl"
+  (cd "$repo" && HOME="$scratch/home" PATH="$tools:$PATH" bash scripts/speech-model.sh > "$evidence/bad-$bad.out" 2> "$evidence/bad-$bad.err")
+  code=$?
+  left="$(ls -A "$cache" 2>/dev/null | tr '\n' ' ')"
+  [ "$code" != 0 ] && [ -z "$left" ] \
+    && ok "a fetch that $bad exits $code and leaves the cache empty" \
+    || fail "a fetch that $bad: exit $code, cache holds ${left:-nothing}; $(tail -n 2 "$evidence/bad-$bad.err")"
+done
 
 if [ "$failures" -eq 0 ]; then
   note "speech-model-concurrent: passed; evidence in ${evidence#"$root"/}"
