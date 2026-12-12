@@ -82,10 +82,12 @@ field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := 
 # other five, so nothing is downloaded.
 caches="$home/caches"
 setup mkdir -p "$caches/bible-sources"
+pinned="$(grep -o '[0-9a-f]\{64\}' "$root/scripts/bundled-bibles.sh")"
 for zip in "$(dirname "$bundled_dir")"/bible-sources/*.zip; do
-  case "$zip" in */eng-kjv_*) ;; *) ln "$zip" "$caches/bible-sources/" ;; esac
+  case "$zip" in */eng-kjv_*) continue ;; esac
+  grep -qxF "$(shasum -a 256 "$zip" | cut -d' ' -f1)" <<< "$pinned" && ln "$zip" "$caches/bible-sources/"
 done
-kjv_zip="$(ls "$(dirname "$bundled_dir")"/bible-sources/eng-kjv_*.zip)"
+kjv_zip="$(dirname "$bundled_dir")/bible-sources/eng-kjv_usfm-$(grep -o 'eng-kjv|[0-9a-f]\{12\}' "$root/scripts/bundled-bibles.sh" | cut -d'|' -f2).zip"
 python3 -I - "$kjv_zip" "$caches/bible-sources/$(basename "$kjv_zip")" <<'PY'
 import sys, zipfile
 with zipfile.ZipFile(sys.argv[1]) as real, zipfile.ZipFile(sys.argv[2], "w", zipfile.ZIP_DEFLATED) as fake:
@@ -97,7 +99,7 @@ with zipfile.ZipFile(sys.argv[1]) as real, zipfile.ZipFile(sys.argv[2], "w", zip
 PY
 LIVEPRESENTER_CACHES="$caches" "$root/scripts/bundled-bibles.sh" --bin "$bin" > "$evidence/tampered.out" 2> "$evidence/tampered.err"
 code=$?
-[ "$code" = 1 ] && grep -qF "eng-kjv_usfm-9d37aa78180c.zip doesn't match its pinned SHA-256; delete it to download it again" "$evidence/tampered.err" \
+[ "$code" = 1 ] && grep -qF "$(basename "$kjv_zip") doesn't match its pinned SHA-256; delete it to download it again" "$evidence/tampered.err" \
   && ! ls -d "$caches"/bibles-* > /dev/null 2>&1 \
   && ok "a cached source zip changed after download is refused and nothing is built from it" \
   || fail "a tampered cached zip: exit $code $(tail -c 300 "$evidence/tampered.err")"
