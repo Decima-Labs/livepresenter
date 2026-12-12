@@ -11,11 +11,15 @@ if [ -n "$hooks" ] && [ "$hooks" != ".githooks" ]; then
 fi
 git config --local core.hooksPath .githooks
 missing=()
-for tool in cargo gitleaks cargo-deny cargo-audit sccache python3 curl; do
+for tool in cargo rustup gitleaks cargo-deny cargo-audit sccache python3 curl; do
   command -v "$tool" >/dev/null || missing+=("$tool")
 done
 if [ "${#missing[@]}" -gt 0 ]; then
   echo "setup: install ${missing[*]} (macOS: brew install gitleaks cargo-deny cargo-audit sccache)" >&2
   exit 1
 fi
+linux=x86_64-unknown-linux-gnu
+rustup target list --installed 2>/dev/null | grep -qx "$linux" \
+  || rustup target add "$linux" >&2 \
+  || { echo "setup: couldn't add the Rust target $linux, which pre-pr needs to compile the Linux-only crates when Cargo.lock changes; run: rustup target add $linux" >&2; exit 1; }
 echo "setup: hooks on; prove a change with scripts/pre-pr.sh before you push"
