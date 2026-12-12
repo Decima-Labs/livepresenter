@@ -878,13 +878,30 @@ def relative_hooks_path(files: list[pathlib.Path], problems: list[str]) -> None:
 
 
 CARRY = "crates/engine/src/sync/carry.rs"
+CARRY_PROOF = (" This text check isn't exhaustive; scripts/verify/sync-media-folder.sh's swap and same-second steps "
+               "are what catch a wrapper type or a zeroed field however it is written.")
+RUST_TOKEN = re.compile(r"""//[^\n]*|/\*.*?\*/|b?r(#*)".*?"\1|b?"(?:\\.|[^"\\])*"|b?'(?:\\.|[^'\\\n])'""", re.S)
+
+
+def rust_code(text: str) -> str:
+    return RUST_TOKEN.sub(lambda found: '""' if found.group(0).endswith(('"', "#")) else " ", text)
 
 
 def chunk_times_keep_nanoseconds(files: list[pathlib.Path], problems: list[str]) -> None:
     path = ROOT / CARRY
     if path not in files:
         return
-    text = re.sub(r"\s+", " ", path.read_text())
+    text = re.sub(r"\s+", " ", rust_code(path.read_text()))
+    if "pub(super) struct Seen(u64, u64, i64, i64);" not in text:
+        problems.append(f"{CARRY}: Seen must be pub(super) struct Seen(u64, u64, i64, i64), plain integers whose == is "
+                        "theirs, not a wrapper type whose comparison could ignore a field")
+    if ("Self( stat.st_ino, u64::try_from(stat.st_size).unwrap_or_default(), stat.st_mtime, "
+            "nanoseconds(stat.st_mtime_nsec), )") not in text:
+        problems.append(f"{CARRY}: Seen::of must build Self(stat.st_ino, the size, stat.st_mtime, "
+                        "nanoseconds(stat.st_mtime_nsec)), keeping each field as stat found it")
+    if re.search(r"#\s*!?\[\s*cfg|cfg!\s*\(|::\s*\*", text):
+        problems.append(f"{CARRY}: no #[cfg], cfg! or glob import, so no second build of carry.rs can hold "
+                        "a Seen comparison the first doesn't")
     if "stat.st_mtime, nanoseconds(stat.st_mtime_nsec), )" not in text:
         problems.append(f"{CARRY}: Seen::of must keep a chunk's modification time as its seconds and nanoseconds(stat.st_mtime_nsec), "
                         "or an overwrite within the same second looks unchanged")
@@ -917,7 +934,11 @@ def chunk_times_keep_nanoseconds(files: list[pathlib.Path], problems: list[str])
                         "comparing the whole Seen")
     for other in files:
         if other != path and other.suffix == ".rs" and other.is_relative_to(ROOT / "crates/engine/src/sync"):
-            if "carry::Seen" in other.read_text().replace("BTreeMap<String, super::carry::Seen>", ""):
+            other_text = rust_code(other.read_text())
+            if re.search(r"carry\s*::\s*(?:\*|\{)", other_text):
+                problems.append(f"{other.relative_to(ROOT)}: name carry's items one by one, not with a glob or a list, "
+                                "so its Seen can't be reached by a name the rule doesn't see")
+            if "carry::Seen" in other_text.replace("BTreeMap<String, super::carry::Seen>", ""):
                 problems.append(f"{other.relative_to(ROOT)}: carry's Seen is only kept in a map there; comparing it elsewhere skips the one test in {CARRY}")
     found = re.search(r"fn nanoseconds\(nanos: impl TryInto<i64>\) -> i64 \{(.*?)\}", text)
     if not found or found.group(1).strip() != "nanos.try_into().unwrap_or(i64::MAX)":
@@ -936,6 +957,7 @@ def main() -> int:
                   relative_hooks_path, harness_state_is_private,
                   chunk_times_keep_nanoseconds):
         check(files, problems)
+    problems[:] = [problem + CARRY_PROOF if problem.startswith(CARRY) else problem for problem in problems]
     for problem in problems:
         print(f"repo-rules: {problem}", file=sys.stderr)
     return 1 if problems else 0
