@@ -181,6 +181,10 @@ ask held-light 'document.documentElement.dataset.theme="light";await d.hold(350)
 [ "$(ui held-light onair)" = STARTING ] && idle held-light light \
   && ok "in light mode the held STARTING badge is the neutral grey of that theme, with words that read on it" \
   || fail "in light mode, while the first live read is held, the app shows $(cat "$evidence/held-light.json")"
+ask held-os 'delete document.documentElement.dataset.theme;await d.hold(350)'
+idle held-os "" \
+  && ok "with no theme chosen, the default, the held badge and monitor take the colours of the system appearance, with words that read on the badge" \
+  || fail "with no theme chosen, the held badge and monitor: $(cat "$evidence/held-os.json")"
 stop "$proxy_pid"; proxy_pid=""
 
 # A 500 from the state read, before the app first connects and after, is NOT ANSWERING everywhere, never Connected.
@@ -198,6 +202,10 @@ ask unknown-light 'document.documentElement.dataset.theme="light";await d.hold(3
 [ "$(ui unknown-light onair)" = STARTING ] && idle unknown-light light \
   && ok "in light mode, with the link up and no state read, the STARTING badge is the neutral grey of that theme, with words that read on it" \
   || fail "in light mode, with the link up and no state read, the app shows $(cat "$evidence/unknown-light.json")"
+ask unknown-os 'delete document.documentElement.dataset.theme;await d.hold(350)'
+idle unknown-os "" \
+  && ok "with no theme chosen, the default, the unknown badge and monitor take the colours of the system appearance, with words that read on the badge" \
+  || fail "with no theme chosen, the unknown badge and monitor: $(cat "$evidence/unknown-os.json")"
 ask unknown-back 'document.documentElement.dataset.theme="dark";await d.hold(100)'
 ask unknown-done 'app.polling=false'
 setup touch "$broken/fail"
@@ -220,6 +228,10 @@ ask broken-light 'document.documentElement.dataset.theme="light";await d.hold(35
 lost broken-light light && [ "$(ui broken-light onair)" = "NOT ANSWERING" ] && [ "$(ui broken-light badgeColour)" = "rgb(176, 18, 24)" ] \
   && ok "in light mode the NOT ANSWERING badge's words are #b01218" \
   || fail "in light mode the NOT ANSWERING badge: $(cat "$evidence/broken-light.json")"
+ask broken-os 'delete document.documentElement.dataset.theme;await d.hold(350)'
+lost broken-os "" \
+  && ok "with no theme chosen, the default, the broken badge and monitor take the colours of the system appearance, with words that read on the badge" \
+  || fail "with no theme chosen, the broken badge and monitor: $(cat "$evidence/broken-os.json")"
 
 token_for() { "$cli" tokens new "$1" --kind human "${@:2}" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["token"])'; }
 "$cli" live show "Words for a narrow token" > /dev/null 2>> "$log"
@@ -243,6 +255,10 @@ ask badbyte-light 'document.documentElement.dataset.theme="light";await d.hold(3
 [ "$(ui badbyte-light onair)" = "NOT CONNECTED" ] && idle badbyte-light light \
   && ok "in light mode the NOT CONNECTED badge is STARTING's neutral grey of that theme, with words that read on it" \
   || fail "in light mode, with a non-UTF-8 token, the app shows $(cat "$evidence/badbyte-light.json")"
+ask badbyte-os 'delete document.documentElement.dataset.theme;await d.hold(350)'
+idle badbyte-os "" \
+  && ok "with no theme chosen, the default, the badbyte badge and monitor take the colours of the system appearance, with words that read on the badge" \
+  || fail "with no theme chosen, the badbyte badge and monitor: $(cat "$evidence/badbyte-os.json")"
 
 start_app newline "LIVEPRESENTER_TOKEN=$viewer"$'\n'
 ask newline 'await d.until(s=>s.link==="badToken")'
@@ -263,6 +279,10 @@ ask frozen-light 'document.documentElement.dataset.theme="light";await d.hold(35
 [ "$(ui frozen-light onair)" = FROZEN ] && frozenlook frozen-light light \
   && ok "in light mode the frozen badge and monitor are the amber of that theme and the badge's words are readable on it" \
   || fail "with the screens frozen in light mode the app shows $(cat "$evidence/frozen-light.json")"
+ask frozen-os 'delete document.documentElement.dataset.theme;await d.hold(350)'
+frozenlook frozen-os "" \
+  && ok "with no theme chosen, the default, the frozen badge and monitor take the colours of the system appearance, with words that read on the badge" \
+  || fail "with no theme chosen, the frozen badge and monitor: $(cat "$evidence/frozen-os.json")"
 "$cli" live unfreeze > /dev/null 2>> "$log"
 
 # Refused: a key that can't see what's live is answered 403, and the badge says NOT CONNECTED in the neutral grey.
@@ -276,6 +296,10 @@ ask refused-light 'document.documentElement.dataset.theme="light";await d.hold(3
 [ "$(ui refused-light onair)" = "NOT CONNECTED" ] && idle refused-light light \
   && ok "in light mode the refused key's NOT CONNECTED badge is the neutral grey of that theme, with words that read on it" \
   || fail "in light mode, with a key the engine answers 403, the app shows $(cat "$evidence/refused-light.json")"
+ask refused-os 'delete document.documentElement.dataset.theme;await d.hold(350)'
+idle refused-os "" \
+  && ok "with no theme chosen, the default, the refused badge and monitor take the colours of the system appearance, with words that read on the badge" \
+  || fail "with no theme chosen, the refused badge and monitor: $(cat "$evidence/refused-os.json")"
 
 start_app last
 stop "$engine_pid"; engine_pid=""
@@ -287,6 +311,10 @@ ask stopped-light 'document.documentElement.dataset.theme="light";await d.hold(3
 [ "$(ui stopped-light onair)" = "NOT ANSWERING" ] && lost stopped-light light \
   && ok "in light mode, after the engine stops, the NOT ANSWERING badge and monitor are the live red of that theme, with words that read on the badge" \
   || fail "in light mode, after the engine stopped, the app shows $(cat "$evidence/stopped-light.json")"
+ask stopped-os 'delete document.documentElement.dataset.theme;await d.hold(350)'
+lost stopped-os "" \
+  && ok "with no theme chosen, the default, the stopped badge and monitor take the colours of the system appearance, with words that read on the badge" \
+  || fail "with no theme chosen, the stopped badge and monitor: $(cat "$evidence/stopped-os.json")"
 
 
 # Never connected: an app opened while the engine is stopped says so in the badge, the monitor and the footer.
@@ -299,5 +327,9 @@ ask never-light 'document.documentElement.dataset.theme="light";await d.hold(350
 [ "$(ui never-light onair)" = "NOT ANSWERING" ] && lost never-light light \
   && ok "in light mode an app opened with the engine stopped shows the NOT ANSWERING badge and monitor in the live red of that theme, with words that read on the badge" \
   || fail "in light mode, an app opened with the engine stopped shows $(cat "$evidence/never-light.json")"
+ask never-os 'delete document.documentElement.dataset.theme;await d.hold(350)'
+lost never-os "" \
+  && ok "with no theme chosen, the default, the never badge and monitor take the colours of the system appearance, with words that read on the badge" \
+  || fail "with no theme chosen, the never badge and monitor: $(cat "$evidence/never-os.json")"
 
 finish
