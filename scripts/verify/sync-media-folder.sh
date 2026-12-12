@@ -4,7 +4,9 @@
 # a picture added after reaches the other engine, and the engine holding it takes the link away and writes the item
 # again, which arrives byte for byte. With a video's chunks swapped, one overwritten, one overwritten in place at its
 # size, one deleted and its manifest overwritten, the video arrives byte for byte once the engine holding it has
-# passed again, and a pass after that, with nothing changed, opens no chunk but its one spot check. Items the other engine's
+# passed again, and a pass after that, with nothing changed, opens no chunk but its one spot check.
+# A chunk overwritten in place, written again, and overwritten in place again within the same second is written again,
+# for each of four chunks, and the other engine still keeps the video byte for byte. Items the other engine's
 # media library refuses, a page over 40 MiB and one that isn't a picture, are not kept, fetched again every pass or
 # left in its home.
 # Paths: ^crates/engine/src/sync
@@ -12,7 +14,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/sync-media-folder.sh [--bin <dir>]: launches two built engines sharing one library in a scratch folder, tampers with the shared media there as someone with no key could, and proves the engines carry on and recover"
+usage="usage: scripts/verify/sync-media-folder.sh [--bin <dir>]: launches two built engines sharing one library in a scratch folder, tampers with the shared media there as someone with no key could, and proves the engines carry on and recover, and a chunk overwritten in place again within the same second is carried again"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -145,6 +147,44 @@ case "$checked" in
   *"opened=0 spot_checked=0"* | *"opened=0 spot_checked=1"*) ok "a pass with nothing changed opens no chunk but its spot check: ${checked##*carry: }" ;;
   *) fail "a pass with nothing changed opened chunks: ${checked:-no count logged}" ;;
 esac
+
+# A chunk overwritten in place twice within one second, the second time right after engine A wrote it again.
+inplace() { python3 -I -c 'import os,sys; f=open(sys.argv[1], "r+b"); f.write(os.urandom(os.path.getsize(sys.argv[1]))); f.close()' "$1"; }
+twice_tried=0
+for chunk in 0 1 2 4; do
+  twice_chunk="$tampered_blob/$chunk.lpchunk"
+  for attempt in 1 2 3 4 5 6; do
+    setup inplace "$twice_chunk"
+    setup cp "$twice_chunk" "$files/twice-overwritten"
+    on "$home_a" sync now
+    ! cmp -s "$files/twice-overwritten" "$twice_chunk" || { fail "engine A didn't write chunk $chunk of the second video again after it was overwritten in place"; break; }
+    read -r twice_same _ < <(setup python3 -I -c 'import os,sys,random
+p=sys.argv[1]
+before=int(os.stat(p).st_mtime)
+with open(p, "r+b") as f:
+    f.write(random.randbytes(os.path.getsize(p)))
+after=int(os.stat(p).st_mtime)
+print("same" if before == after else "next")' "$twice_chunk")
+    setup cp "$twice_chunk" "$files/twice-overwritten"
+    [ "$twice_same" = same ] && break
+    on "$home_a" sync now
+  done
+  if [ "$twice_same" != same ]; then
+    note "chunk $chunk was never overwritten again in the same second engine A wrote it"
+    continue
+  fi
+  twice_tried=$((twice_tried + 1))
+  on "$home_a" sync now
+  if ! cmp -s "$files/twice-overwritten" "$twice_chunk"; then
+    ok "chunk $chunk, overwritten in place again within the same second engine A wrote it, is written again"
+  else
+    fail "chunk $chunk, overwritten in place again within the same second engine A wrote it, was left as overwritten"
+  fi
+done
+[ "$twice_tried" -gt 0 ] && ok "$twice_tried of the second overwrites landed in the same second" || fail "no second overwrite landed in the same second"
+on "$home_b" sync now
+cmp -s "$files/tampered.mp4" "$home_b/media/x-tampered/source" && ok "after overwrites within the same second, engine B still keeps the second video byte for byte" \
+  || fail "engine B doesn't hold the second video after overwrites within the same second: $(held "$home_b")"
 
 # Items the other engine's media library won't keep, as a peer with the key could send: a page far over the 40 MiB
 # an engine writes, and a page that isn't a picture. Neither is kept, and neither is fetched and assembled every pass.
