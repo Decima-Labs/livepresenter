@@ -5,7 +5,7 @@ letters patent, held by Cambridge University Press, Oxford University Press and 
 covers printing it there or bringing printed copies in.
 
 Source: https://ebible.org/Scriptures/eng-kjv_usfm.zip
-sha256 9d37aa78180ceefd5e4aeeaedceccf16f21484e5eb17d5662e8beff31bc3d8a5,
+sha256 2d88d0a00a0af0862457416c15656f617cfa64fe4c52b68cd8c4127302385508,
 source files dated 15 Nov 2026.
 
 The licence, as copr.htm in that zip states it:

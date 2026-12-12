@@ -9,8 +9,8 @@ Changes: only the verse words are kept, unchanged. Footnotes, headings and the i
 are left out. Covenant Press doesn't necessarily endorse this arrangement of its text.
 
 Source: https://ebible.org/Scriptures/englsv_usfm.zip
-sha256 b5fd551d49086785430ca4d670e2914b53c63fd65cb84717b7b200466305861f,
-source files dated 30 Oct 2026.
+sha256 efa59995034fcb3b873863cbfd52846fbfbf20ddd0fa6aabfd239babfc5c5bda,
+source files dated 7 Dec 2026.
 
 The licence, as copr.htm in that zip states it:
 
