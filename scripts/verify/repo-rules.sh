@@ -1,6 +1,6 @@
 #!/bin/bash
 # Proves: Copies the repo to a scratch folder and plants each broken rule above, including a fake secret (also one that starts like the updater's public key), a workflow
-# and the old brand's name in a file and in a path, and a loop that binds a fixed port its header doesn't name in `# Serial: port <n>`. Each must be refused by the commit hook. It also commits, then
+# and the old brand's name in a file and in a path, an engine message that says this Mac, and a loop that binds a fixed port its header doesn't name in `# Serial: port <n>`. Each must be refused by the commit hook. It also commits, then
 # edits a file, while `pre-pr.sh` runs there, and runs it on a branch that lacks origin's main; each time `pre-pr.sh` must refuse, pushing and marking nothing. It checks
 # `pre-pr.sh` pushes a branch rebased onto a newer main, and refuses to push over a push it never saw. It runs
 # failing writes through `setup_step.sh` (into a missing folder, past a file size limit, from a helper function, an
@@ -530,6 +530,7 @@ plant "hand-rolled stop in a loop" "stop it with \`stop_pid <pid>\`" "scripts/ve
 plant "hand-rolled stop over two lines" "stop it with \`stop_pid <pid>\`" "scripts/verify/sync.sh" $'kill -TERM "$pid_a"\nwait "$pid_a"'
 plant "until with its own deadline" "d.until takes no deadline" "scripts/verify/app-live.sh" "ask planted 'await d.until(s=>s.rows.map(r=>r.t).includes(\"x\"),5000)'"
 plant "timer of a loop's own in the app" "not a timer of its own" "scripts/verify/app-library.sh" "ask planted 'await new Promise(z=>setTimeout(z,300))'"
+plant "an engine message that says this Mac" "says this Mac" "crates/engine/src/server/osc.rs" 'const PLANTED: &str = "This Mac has no sound output";'
 plant "pre-pr state at a fixed path in /tmp" "names a fixed path in /tmp" "scripts/check/run_loops.sh" 'times=/tmp/livepresenter-loop-times'
 # A file beside the harness that isn't UTF-8, as Python's cache of an imported module is, isn't a script to read: it is
 # refused for having no loop, not by a rule that can't decode it.

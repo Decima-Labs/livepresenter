@@ -877,6 +877,24 @@ def relative_hooks_path(files: list[pathlib.Path], problems: list[str]) -> None:
                         "absolute worktree rewrite is repaired even when a tool is missing")
 
 
+ENGINE_STRING_DIRS = ("crates/engine/src/", "crates/api/src/propresenter/", "crates/api/src/problem.rs")
+MAC_IN_STRING = re.compile(r'"[^"\n]*\b[Tt]his Mac\b[^"\n]*"')
+
+
+def engine_strings_say_computer(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in sorted(files):
+        name = rel(path)
+        if path.suffix != ".rs" or not name.startswith(ENGINE_STRING_DIRS):
+            continue
+        for number, line in enumerate(read(path).splitlines(), 1):
+            if line.lstrip().startswith("//") or "tracing::" in line:
+                continue
+            found = MAC_IN_STRING.search(line)
+            if found:
+                problems.append(f"{name}:{number}: {found.group(0)} says this Mac, but the engine's messages reach Windows and Linux "
+                                "operators: say this computer, or the main computer")
+
+
 def main() -> int:
     files = tracked()
     problems: list[str] = []
@@ -885,7 +903,7 @@ def main() -> int:
                   loops_hold_fixed_ports_serially,
                   loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs, security_adds_name_their_keychain,
                    page_clipboard_only, random_reads_end, counts_agree, one_undo_owner, one_settings_writer, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens,
-                  relative_hooks_path, harness_state_is_private):
+                  relative_hooks_path, harness_state_is_private, engine_strings_say_computer):
         check(files, problems)
     for problem in problems:
         print(f"repo-rules: {problem}", file=sys.stderr)
