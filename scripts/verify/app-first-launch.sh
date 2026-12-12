@@ -3,7 +3,8 @@
 # launch's welcome card. It offers three ways in: Bring over from ProPresenter, Connect Planning Center and Start empty
 # with a sample service. It is a card, not a sheet, so the keys still work while it's up. Skip for now keeps it from
 # coming back on its own, even on a library still empty after a restart, and the shortcuts sheet's Show welcome brings
-# it back. A song brought in some other way while the card offers ways in moves it on to the screens step, and once a
+# it back. On Windows and Linux (the platform forced on a Mac) the toolbar's menu lists Find duplicate songs,
+# Keyboard shortcuts, Welcome and Coming from ProPresenter and each one opens; on the Mac it stays hidden. A song brought in some other way while the card offers ways in moves it on to the screens step, and once a
 # slide goes live the card tucks into a corner off the slides until Open brings it back. Start makes Sample service and
 # goes on to the screens step, which with only the Mac's own display says to plug in the projector and changes nothing.
 # Connect goes through the screens step to Setup › Planning Center with the application ID box ready to type in. Then,
@@ -52,6 +53,16 @@ ask again 'await d.until(s=>s.link==="up"&&s.offer);await d.hold(2000)'
 ask help 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"?",bubbles:true,cancelable:true}));await d.until(s=>s.keys);d.$("#keysWelcome").click();await d.until(s=>s.welcome&&!s.keys&&s.ways.length===3&&!s.ways[0][3])'
 [ "$(heads help)" = "$ways" ] \
   && ok "the shortcuts sheet's Show welcome brings the card back" || fail "the card from Help: $(cat "$evidence/help.json")"
+
+native_menu=False; [ "$(uname -s)" = Darwin ] || native_menu=True
+more='const pick=async(label)=>{d.$("#moreBtn").click();await d.until(()=>!d.$("#themeMenu").hidden);[...document.querySelectorAll("#themeMenu .menu-item")].find(b=>b.textContent===label).click()};'
+ask menu "$more"'const nativeShown=!d.$("#moreBtn").hidden;Object.defineProperty(navigator,"platform",{get:()=>"Win32",configurable:true});showMoreMenu();const shown=!d.$("#moreBtn").hidden;d.$("#moreBtn").click();await d.until(()=>!d.$("#themeMenu").hidden);const items=[...document.querySelectorAll("#themeMenu > *")].map(e=>(e.classList.contains("menu-head")?"# ":"")+e.textContent);d.$("#moreBtn").click();await pick("Keyboard shortcuts");await d.until(s=>s.keys);d.$("#sheetKeys").close();await pick("Find duplicate songs…");await d.until(()=>d.$("#sheetDupes").open);const dupes=d.$("#sheetDupes").open;d.$("#sheetDupes").close();d.$("#welcomeSkip").click();await d.until(s=>!s.welcome);await pick("Welcome");await d.until(s=>s.welcome);await pick("Coming from ProPresenter");await d.until(()=>d.$("#toast").classList.contains("on"));d.report({tag:"menu-seen",nativeShown,shown,items,dupes,toast:d.$("#toastText").textContent})'
+grep -m1 '"tag":"menu-seen"' "$report" > "$evidence/menu-seen.json"
+[ "$(field "$evidence/menu-seen.json" nativeShown)" = "$native_menu" ] && [ "$(field "$evidence/menu-seen.json" shown)" = True ] \
+  && [ "$(field "$evidence/menu-seen.json" items)" = '["# Library", "Find duplicate songs…", "# Help", "Keyboard shortcuts", "Welcome", "Coming from ProPresenter"]' ] \
+  && [ "$(field "$evidence/menu-seen.json" dupes)" = True ] && [ "$(ui menu welcome)" = True ] && [[ "$(field "$evidence/menu-seen.json" toast)" == *"headless"* ]] \
+  && ok "on Windows and Linux the toolbar's menu lists Find duplicate songs, Keyboard shortcuts, Welcome and Coming from ProPresenter, and each opens its sheet, card or page; the Mac keeps its menu bar instead" \
+  || fail "the toolbar menu: $(cat "$evidence/menu-seen.json") then $(cat "$evidence/menu.json")"
 
 setup_to "$scratch/elsewhere.cho" printf '{title: Brought In Elsewhere}\n[C]A made-up line from somewhere else\n'
 "$cli" song import "$scratch/elsewhere.cho" > "$evidence/elsewhere-song.json" 2>> "$log"

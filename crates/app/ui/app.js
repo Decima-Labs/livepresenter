@@ -10867,6 +10867,30 @@ for (const k of KEYS.filter((k) => k.button)) {
   $(k.button).title = k.label;
 }
 
+const MORE_MENU = () => [
+  { head: "Library" },
+  { label: "Find duplicate songs…", run: openDuplicates },
+  { head: "Help" },
+  { label: "Keyboard shortcuts", run: openShortcuts },
+  { label: "Welcome", run: openWelcome },
+  { label: "Coming from ProPresenter", run: comingFromPropresenter },
+];
+
+function showMoreMenu() {
+  $("#moreBtn").hidden = navigator.platform.startsWith("Mac");
+}
+
+async function comingFromPropresenter() {
+  try {
+    await invoke("open_link", { link: "propresenter" });
+  } catch (fault) {
+    toast(faultText(fault));
+  }
+}
+
+$("#moreBtn").addEventListener("click", (event) => openMenu(menuAt(event, $("#moreBtn")), MORE_MENU()));
+showMoreMenu();
+
 function openShortcuts() {
   const rows = [];
   let group = null;
