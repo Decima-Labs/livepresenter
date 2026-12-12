@@ -13,12 +13,16 @@ const LIBRARY_EVERY_POLLS = 15;
 const FONTS = { sans: '"Mona Sans", system-ui, sans-serif', serif: '"Source Serif 4", Georgia, serif', monospace: '"DM Mono", ui-monospace, monospace' };
 // The engine refuses a font name holding a quote, so wrapping it in quotes is safe.
 const fontFamily = (style) => (style.font_name ? `"${style.font_name}", ` : "") + (FONTS[style.font] ?? FONTS.sans);
-const MAC = navigator.platform.startsWith("Mac");
+const isMac = () => navigator.platform.startsWith("Mac");
 const KEY_CAPS = { " ": "Space", ArrowRight: "→", ArrowLeft: "←", ArrowDown: "↓", ArrowUp: "↑", Tab: "⇥", PageDown: "Page Down", PageUp: "Page Up", Escape: "Esc", Enter: "↩", Backspace: "⌫", Delete: "⌦" };
 const PC_KEY_CAPS = { Tab: "Tab", Enter: "Enter", Backspace: "Backspace", Delete: "Delete" };
 const MOD_CAPS = { mac: { Shift: "⇧", Alt: "⌥", Mod: "⌘" }, pc: { Shift: "Shift", Alt: "Alt", Mod: "Ctrl" } };
+const PC_MOD_ORDER = ["Ctrl", "Alt", "Shift"];
+const modCaps = () => MOD_CAPS[isMac() ? "mac" : "pc"];
 
-function keyParts(spec, mac = MAC) {
+function keyParts(spec, mac = isMac()) {
+  const then = /^(.+ then )(\w+)$/.exec(spec);
+  if (then) return [then[1] + keyParts(then[2], mac).join(mac ? "" : "+")];
   const mods = [];
   let rest = spec;
   for (let found = /^(Shift|Alt|Mod)\+(.+)$/.exec(rest); found; found = /^(Shift|Alt|Mod)\+(.+)$/.exec(rest)) {
@@ -26,10 +30,10 @@ function keyParts(spec, mac = MAC) {
     rest = found[2];
   }
   const key = (mac ? undefined : PC_KEY_CAPS[rest]) ?? KEY_CAPS[rest] ?? (/^[a-z]$/.test(rest) ? rest.toUpperCase() : rest);
-  return mac ? [mods.join("") + key] : [...mods, key];
+  return mac ? [mods.join("") + key] : [...mods.sort((a, b) => PC_MOD_ORDER.indexOf(a) - PC_MOD_ORDER.indexOf(b)), key];
 }
 
-const keyCap = (spec) => keyParts(spec).join(MAC ? "" : "+");
+const keyCap = (spec) => keyParts(spec).join(isMac() ? "" : "+");
 const JUSTIFY = { top: "flex-start", middle: "center", bottom: "flex-end" };
 const CANVAS_PX_PER_CQW = 19.2;
 const SHELVES = ["playlists", "songs", "bibles", "media"];
@@ -1652,7 +1656,7 @@ function binCard(cue, meta, kind, item = null) {
   tile.classList.toggle("chosen", bin.chosen.has(key));
   if (bin.chosen.has(key)) tile.append(el("span", { className: "sr" }, ", chosen"));
   tile.addEventListener("click", (event) => {
-    if (!event.metaKey && !event.shiftKey) {
+    if (!event.shiftKey && !(isMac() ? event.metaKey : event.ctrlKey)) {
       bin.chosen.clear();
       return;
     }
@@ -5279,7 +5283,7 @@ function renderEditor() {
     const row = el("button", { className: `erow${r.off ? " is-off" : ""}`, type: "button", "aria-current": String(i === cur) },
       slide(r.text, theme), el("span", {}, groupChip(r.id, "grp", "span", e.sections), ...(r.label ? [el("span", { className: "lbl" }, r.label)] : []), el("span", { className: "t" }, r.text)));
     if (e.sel?.has(`${r.at}`)) row.dataset.sel = "";
-    Object.assign(row, { draggable: true, title: "Cmd-click or Shift-click to pick several; drag to move them" });
+    Object.assign(row, { draggable: true, title: pickSeveralHint() });
     row.addEventListener("click", (event) => { clickRow(e, rows, r, event); e.box = null; renderEditor(); });
     row.addEventListener("dragstart", (event) => { slideDrag = r.at; event.dataTransfer?.setData("text/plain", r.text); });
     row.addEventListener("dragend", () => { slideDrag = null; });
@@ -5433,6 +5437,8 @@ function addSlide(copy) {
 
 // A plain click picks one slide, Cmd-click adds or drops one, and Shift-click picks the run of
 // slides from the last one clicked.
+const pickSeveralHint = () => `${modCaps().Mod}-click or ${modCaps().Shift}-click to pick several; drag to move them`;
+
 function clickRow(e, rows, r, event) {
   const key = `${r.at}`;
   if (event.shiftKey) {
@@ -10729,7 +10735,7 @@ const KEYS = [
   { group: "Slides", keys: ["ArrowRight", " ", "PageDown"], label: "Next slide, or the picked item's first when nothing is up; after the last, the next item or the background", run: () => step(1), live: ["PageDown"], button: "#nextBtn" },
   { group: "Slides", keys: ["ArrowLeft", "PageUp"], label: "Previous slide", run: () => step(-1), live: ["PageUp"], button: "#backBtn" },
   // ProPresenter's slide number. In a song, 1–9 go to a verse first, below.
-  { group: "Slides", caps: ["0–9 then ↩"], label: "Go to the slide with that number, counting from 1", match: (event) => slideKeysHere() && slideNumberKey(event), run: slideNumber },
+  { group: "Slides", caps: ["0–9 then Enter"], label: "Go to the slide with that number, counting from 1", match: (event) => slideKeysHere() && slideNumberKey(event), run: slideNumber },
   { group: "Slides", keys: ["Enter"], label: "Show the slide picked with Jump to, or the picture picked with a click", when: () => !document.activeElement?.closest("button:not(.tile, .jump)") && ((slideKeysHere() && aimedSlide() >= 0) || tilePicked()), run: showPicked },
   // A playlist add or move's Mod+Z comes before Put back's.
   { group: "Playlist", keys: ["Alt+ArrowUp"], label: "Move the open playlist item up", run: () => stepItem(-1), when: () => app.mode === "run" && !!app.pick.from },
@@ -10871,15 +10877,18 @@ function capsOf(k) {
 
 const capKbds = (parts) => parts.map((part) => el("kbd", {}, part));
 
-for (const k of KEYS.filter((k) => k.button)) {
-  $(`${k.button} .caps`).replaceChildren(...capsOf(k).slice(0, 2).flatMap(capKbds));
-  $(k.button).dataset.keys = k.label;
-  $(k.button).title = k.label;
+function paintKeyCaps() {
+  for (const k of KEYS.filter((k) => k.button)) {
+    $(`${k.button} .caps`).replaceChildren(...capsOf(k).slice(0, 2).flatMap(capKbds));
+    $(k.button).dataset.keys = k.label;
+    $(k.button).title = k.label;
+  }
+  for (const [target, words, spec] of [["#plDockUp", "Move the open item up", "Alt+ArrowUp"], ["#plDockDown", "Move the open item down", "Alt+ArrowDown"], ["#edUndo", "Undo", "Mod+Z"], ["#edRedo", "Redo", "Shift+Mod+Z"]]) $(target).title = `${words} (${keyCap(spec)})`;
+  $(".sizer").title = `Slide size (${keyCap("Mod+-")} and ${keyCap("Mod++")})`;
+  for (const cap of $$("[data-cap]")) cap.replaceChildren(...capKbds(keyParts(cap.dataset.cap)));
 }
 
-for (const [target, words, spec] of [["#plDockUp", "Move the open item up", "Alt+ArrowUp"], ["#plDockDown", "Move the open item down", "Alt+ArrowDown"], ["#edUndo", "Undo", "Mod+Z"], ["#edRedo", "Redo", "Shift+Mod+Z"]]) $(target).title = `${words} (${keyCap(spec)})`;
-$(".sizer").title = `Slide size (${keyCap("Mod+-")} and ${keyCap("Mod++")})`;
-for (const cap of $$("[data-cap]")) cap.replaceChildren(...capKbds(keyParts(cap.dataset.cap)));
+paintKeyCaps();
 
 function openShortcuts() {
   const rows = [];

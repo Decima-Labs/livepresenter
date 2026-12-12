@@ -10,12 +10,14 @@
 # library's search box; that Esc there empties the box without clearing the screens; and that a clicker's Page Down
 # and Page Up step the slides with the cursor in that box and with a sheet open, F1 clears the screens over a sheet,
 # Esc closes a sheet without clearing them, the Next and Back buttons show the first keys the sheet lists for them, and Space after F1 goes on from the slide after the one cleared, as in
-# ProPresenter, and that the same key table gives Ctrl, Alt and Shift keycaps off a Mac.
+# ProPresenter, and that the sheet, the buttons' hover hints, the keycaps filled into the page, the editor's multi-pick
+# hint and Put back's undo toast read ⌘, ⌥ and ⇧ on a Mac and Ctrl, Alt, Shift (in that order, joined with +) off one,
+# on this platform and again with the platform read as the other.
 # Paths: ^crates/app/
 # Paths: ^docs/coming-from-propresenter\.md$
 loop=app-keys
 usage="usage: scripts/verify/app-keys.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then opens Keyboard shortcuts with ⌘/ and checks what it lists, and drives ⌘F and Esc in the search box. Exit 0 passed, 1 a step failed, 2 a problem with the loop itself."
-snap='return {tag,caps:[true,false].map(mac=>["Mod+Z","Shift+Mod+T","Alt+ArrowUp","Shift+Enter","Mod++"].map(k=>keyParts(k,mac).join(" ")).join(", ")).join(" | "),link:$("#link").dataset.state||"",open:$("#sheetKeys").open,keys:$$("#keysList > div").map(d=>[...d.children].map(c=>c.textContent).join(" = ")),focus:document.activeElement?.id||"",find:$("#find").value,clearedToast:$("#toast").classList.contains("on")?$("#toastText").textContent:"",stepper:!$("#nextBtn").disabled,buttons:["#nextBtn","#backBtn"].map(b=>$(b).dataset.keys+" = "+$$(b+" kbd").map(k=>k.textContent).join(" or ")),linkErr:$("#linkErr").hidden?"":$("#linkErr").textContent}'
+snap='const kbds=(e)=>[...e.querySelectorAll("kbd")].map(k=>k.textContent).join(" ");return {tag,plat:navigator.platform,rows:$$("#keysList > div").filter(d=>/^(Take over|Bigger slides|Go to the slide|Move the open playlist item up|Undo the last)/.test(d.textContent)).map(kbds).join(" | "),titles:["#edUndo","#edRedo","#plDockUp","#plDockDown",".sizer"].map(q=>$(q).title).join(" | "),capFills:$$("[data-cap]").map(kbds).join(" | "),hint:pickSeveralHint(),link:$("#link").dataset.state||"",open:$("#sheetKeys").open,keys:$$("#keysList > div").map(d=>[...d.children].map(c=>c.textContent).join(" = ")),focus:document.activeElement?.id||"",find:$("#find").value,clearedToast:$("#toast").classList.contains("on")?$("#toastText").textContent:"",stepper:!$("#nextBtn").disabled,buttons:["#nextBtn","#backBtn"].map(b=>$(b).dataset.keys+" = "+$$(b+" kbd").map(k=>k.textContent).join(" or ")),linkErr:$("#linkErr").hidden?"":$("#linkErr").textContent}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
@@ -74,9 +76,21 @@ if seen != want:
     sys.exit(1)
 PY
 
-[ "$(ui sheet caps)" = "⌘Z, ⇧⌘T, ⌥↑, ⇧↩, ⌘+ | Ctrl Z, Shift Ctrl T, Alt ↑, Shift Enter, Ctrl +" ] \
-  && ok "shortcut keycaps read ⌘, ⌥ and ⇧ on a Mac and Ctrl, Alt and Shift on Windows and Linux, from the same key table" \
-  || fail "keycaps per platform: $(ui sheet caps)"
+# What the app draws for its keys, read from the screen: the sheet's rows, the buttons' hover hints, the keycaps filled
+# into the page ([data-cap]: Show now's hint and the Backup Mac pane), the editor's multi-pick hint and one undo toast.
+# The Mac's comes from uname, not from the app, so a wrong platform test can't agree with itself.
+native=pc other=mac other_platform=MacIntel
+[ "$(uname -s)" = Darwin ] && native=mac other=pc other_platform=Win32
+drawn() {
+  case "$1" in
+    mac) printf '%s\n' "0–9 then ↩ | ⌥↑ | ⌘Z | ⌘+ | ⇧⌘T" "Undo (⌘Z) | Redo (⇧⌘Z) | Move the open item up (⌥↑) | Move the open item down (⌥↓) | Slide size (⌘- and ⌘+)" "⌘↩ | ⇧⌘T" "⌘-click or ⇧-click to pick several; drag to move them" ;;
+    pc) printf '%s\n' "0–9 then Enter | Alt ↑ | Ctrl Z | Ctrl + | Ctrl Shift T" "Undo (Ctrl+Z) | Redo (Ctrl+Shift+Z) | Move the open item up (Alt+↑) | Move the open item down (Alt+↓) | Slide size (Ctrl+- and Ctrl++)" "Ctrl Enter | Ctrl Shift T" "Ctrl-click or Shift-click to pick several; drag to move them" ;;
+  esac
+}
+saw() { printf '%s\n' "$(ui "$1" rows)" "$(ui "$1" titles)" "$(ui "$1" capFills)" "$(ui "$1" hint)"; }
+[ "$(saw sheet)" = "$(drawn "$native")" ] \
+  && ok "on this $native the sheet, hover hints, page keycaps and multi-pick hint read its own modifiers, Ctrl, Alt, Shift in that order off a Mac" \
+  || fail "keycaps drawn on this $native: $(saw sheet | tr '\n' '/') want $(drawn "$native" | tr '\n' '/')"
 ask pro-link 'd.$("#keysPro").click();await d.until(s=>s.linkErr!=="")'
 [ "$(ui pro-link linkErr)" = "links don't open in a headless run" ] && ok "the sheet's Open ProPresenter guide button asks the app to open the guide" || fail "the guide's link: $(cat "$evidence/pro-link.json")"
 
@@ -113,5 +127,17 @@ ask sheet-f1 "$(press document '{key:"/",metaKey:true}')await d.until(s=>s.open)
   && ok "Esc over a sheet leaves the screens alone, and F1 over a sheet clears them" || fail "clear keys over a sheet: after Esc $after_esc, after F1 $(live_at)"
 ask space-after-clear "d.\$(\"#sheetKeys\").close();await d.until(s=>!s.open);$(press document '{key:" "}')await d.hold(800)"
 [ "$(live_at)" = "steps 2" ] && ok "Space after F1 puts up the slide after the one cleared, as in ProPresenter" || fail "Space after Clear all: live $(live_at)"
+
+
+shows() { if [ "$1" = mac ]; then echo "⇧Z shows"; else echo "Shift+Z shows"; fi; }
+ask putback "$(press document '{key:"z"}')await d.until(s=>s.clearedToast.startsWith(\"Put back\"))"
+[[ "$(ui putback clearedToast)" == *"$(shows "$native")"* ]] && ok "Put back's undo toast names $(shows "$native") on this $native" || fail "Put back's toast on this $native: $(ui putback clearedToast)"
+force="Object.defineProperty(navigator,\"platform\",{configurable:true,get:()=>\"$other_platform\"});paintKeyCaps();"
+ask forced "$force$(press document '{key:"/",ctrlKey:true,metaKey:true}')await d.until(s=>s.open&&s.keys.length>0&&s.plat===\"$other_platform\")"
+[ "$(saw forced)" = "$(drawn "$other")" ] \
+  && ok "with the platform read as $other_platform, the same screens read the $other modifiers" \
+  || fail "keycaps drawn as $other: $(saw forced | tr '\n' '/') want $(drawn "$other" | tr '\n' '/')"
+ask forced-putback "d.\$(\"#sheetKeys\").close();await d.until(s=>!s.open);$(press document '{key:"Z",shiftKey:true}')await d.until(s=>s.clearedToast.startsWith(\"Showing\"));$(press document '{key:"z"}')await d.until(s=>s.clearedToast.startsWith(\"Put back\"))"
+[[ "$(ui forced-putback clearedToast)" == *"$(shows "$other")"* ]] && ok "and Put back's undo toast names $(shows "$other")" || fail "Put back's toast as $other: $(ui forced-putback clearedToast)"
 
 finish
