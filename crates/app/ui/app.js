@@ -8735,6 +8735,7 @@ function renderSound() {
   const mac = sound.outputs?.find((o) => o.default);
   const fill = (select, pair, state, chosen, unset) => {
     select.disabled = !!sound.fault;
+    select.hidden = !!sound.fault;
     const channels = sound.outputs?.find((o) => o.device === chosen?.device)?.channels ?? 2;
     pair.hidden = !!sound.fault || channels < 4;
     // Sound outputs are read again every ten seconds, so the lists are drawn only when they change.
