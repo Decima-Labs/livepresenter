@@ -3046,12 +3046,12 @@ function livePicture(shown, frame) {
 }
 
 const LINK_BADGES = {
-  looking: ["STARTING", "starting"],
-  up: ["STARTING", "starting"],
+  looking: ["STARTING", "idle"],
+  up: ["STARTING", "idle"],
   down: ["NOT ANSWERING", "lost"],
   lost: ["NOT ANSWERING", "lost"],
-  refused: ["NOT CONNECTED", "lost"],
-  badToken: ["NOT CONNECTED", "lost"],
+  refused: ["NOT CONNECTED", "idle"],
+  badToken: ["NOT CONNECTED", "idle"],
 };
 
 function renderLive() {
@@ -3065,7 +3065,7 @@ function renderLive() {
   const frozen = known && app.screens.frozen;
   const [badge, look] = known ? (frozen ? ["FROZEN", "frozen"] : shown ? [logo ? "LOGO" : "LIVE", ""] : ["CLEAR", "clear"]) : LINK_BADGES[app.link];
   put($("#onair"), badge);
-  $("#onair").className = `onair ${look === "clear" || look === "starting" ? "off" : look}`.trim();
+  $("#onair").className = `onair ${look === "clear" || look === "idle" ? "off" : look}`.trim();
   $("#program").className = `program ${look}`.trim();
   const frame = shown && app.frame?.key === liveKey() ? app.frame.url : null;
   // Until the engine's picture of the new slide is decoded, the monitor keeps the one before, as the
