@@ -15,7 +15,7 @@ for tool in cargo rustup gitleaks cargo-deny cargo-audit sccache python3 curl; d
   command -v "$tool" >/dev/null || missing+=("$tool")
 done
 if [ "${#missing[@]}" -gt 0 ]; then
-  echo "setup: install ${missing[*]} (macOS: brew install gitleaks cargo-deny cargo-audit sccache)" >&2
+  echo "setup: install ${missing[*]} (macOS: brew install rustup gitleaks cargo-deny cargo-audit sccache)" >&2
   exit 1
 fi
 linux=x86_64-unknown-linux-gnu
