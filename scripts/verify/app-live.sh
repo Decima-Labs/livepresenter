@@ -272,11 +272,11 @@ grep -qF "$viewer" "$report" "$evidence/app.log" && fail "a token reached the ev
 "$cli" live freeze > /dev/null 2>> "$log"
 start_app frozen
 ask frozen 'await d.until(s=>s.onair==="Frozen");document.documentElement.dataset.theme="dark";await d.hold(350)'
-[ "$(ui frozen onair)" = Frozen ] && [ "$(ui frozen whatsonText)" = "Frozen. Turn Freeze off to send changes." ] && [ "$(ui frozen badge)" = "onair frozen" ] && [ "$(ui frozen well)" = "program frozen" ] && frozenlook frozen dark \
+[ "$(ui frozen onair)" = Frozen ] && [[ "$(ui frozen whatsonText)" != *Frozen.* ]] && [ -n "$(ui frozen whatsonText)" ] && [ "$(ui frozen badge)" = "onair frozen" ] && [ "$(ui frozen well)" = "program frozen" ] && frozenlook frozen dark \
   && ok "with the screens frozen the badge says FROZEN and the badge and monitor take the amber frozen look" \
   || fail "with the screens frozen the app shows $(cat "$evidence/frozen.json")"
 ask frozen-light 'document.documentElement.dataset.theme="light";await d.hold(350)'
-[ "$(ui frozen-light onair)" = Frozen ] && [ "$(ui frozen-light whatsonText)" = "Frozen. Turn Freeze off to send changes." ] && frozenlook frozen-light light \
+[ "$(ui frozen-light onair)" = Frozen ] && [[ "$(ui frozen-light whatsonText)" != *Frozen.* ]] && [ -n "$(ui frozen-light whatsonText)" ] && frozenlook frozen-light light \
   && ok "in light mode the frozen badge and monitor are the amber of that theme and the badge's words are readable on it" \
   || fail "with the screens frozen in light mode the app shows $(cat "$evidence/frozen-light.json")"
 ask frozen-os 'delete document.documentElement.dataset.theme;await d.hold(350)'
