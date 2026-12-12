@@ -13,15 +13,53 @@
 # read is held, and that an app opened with the engine stopped, a bad key, or a state read answering 500 (before the
 # first connection and after) says NOT ANSWERING or NOT CONNECTED in the badge and Not connected / The screens
 # aren't answering on the monitor, with a footer that never says the screens are running, and that the badge is a polite
-# status
+# status; that a key the engine answers 403 says NOT CONNECTED in the neutral grey, that frozen screens give the badge
+# and monitor the amber frozen look, that in light mode NOT ANSWERING's words are #b01218, and that the launch markup,
+# before app.js runs, has the badge say STARTING in the neutral grey look
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/app/
 loop=app-live
 usage="usage: scripts/verify/app-live.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives the app's UI as an operator would: it checks the app finds the engine, lists its themes, sends typed words in the chosen theme and clears them through the API, puts them back on Z until something else goes live, follows changes made elsewhere, and says so when the engine stops"
-snap='return {tag,empties:["#program","#miniWords"].map(q=>(($(q+" .empty")||{}).textContent||"").replace(/\n/g," / ")).join(" | "),link:$("#link").dataset.state||"",onair:$("#onair").textContent,badge:$("#onair").className,role:$("#onair").getAttribute("role")+"/"+$("#onair").getAttribute("aria-live"),foot:$("#footText").textContent,well:$("#program").className,whatson:$("#whatson").dataset.live||"",whatsonText:$("#whatson").textContent,said:$("#said")?.textContent??"none",program:($("#program .txt")||{textContent:""}).textContent,programColor:($("#program .txt")||{style:{}}).style.color||"",themes:[...document.querySelectorAll("#themes .theme")].map(b=>b.dataset.theme),pressed:($("#themes [aria-pressed=true]")||{dataset:{}}).dataset.theme||"",showDisabled:$("#showBtn").disabled,clearDisabled:($("#clearAll").dataset.up!=="true"),toast:$("#toast")?.classList.contains("on")?$("#toastText").textContent+($("#toastUndo").hidden?"":" +undo"):"",err:$("#sendErr").hidden?"":$("#sendErr").textContent,brand:[...$(".brand").children].map(e=>(e.getAttribute("aria-hidden")==="true"?"shown:":"read:")+e.textContent).join(" ")}'
+snap='return {tag,empties:["#program","#miniWords"].map(q=>(($(q+" .empty")||{}).textContent||"").replace(/\n/g," / ")).join(" | "),link:$("#link").dataset.state||"",onair:$("#onair").textContent,badge:$("#onair").className,role:$("#onair").getAttribute("role")+"/"+$("#onair").getAttribute("aria-live"),foot:$("#footText").textContent,well:$("#program").className,badgeColour:getComputedStyle($("#onair")).color,wellColour:getComputedStyle($("#program")).backgroundColor,liveColour:(()=>{const e=document.createElement("i");e.style.color="var(--live)";document.body.append(e);const c=getComputedStyle(e).color;e.remove();return c})(),badgeBg:getComputedStyle($("#onair")).backgroundColor,warnColour:(()=>{const e=document.createElement("i");e.style.background="var(--warn)";document.body.append(e);const c=getComputedStyle(e).backgroundColor;e.remove();return c})(),wellRule:[...document.styleSheets].flatMap(s=>[...s.cssRules]).filter(r=>r.selectorText===".program.frozen").map(r=>r.style.background).join(),theme:document.documentElement.dataset.theme||"",whatson:$("#whatson").dataset.live||"",whatsonText:$("#whatson").textContent,said:$("#said")?.textContent??"none",program:($("#program .txt")||{textContent:""}).textContent,programColor:($("#program .txt")||{style:{}}).style.color||"",themes:[...document.querySelectorAll("#themes .theme")].map(b=>b.dataset.theme),pressed:($("#themes [aria-pressed=true]")||{dataset:{}}).dataset.theme||"",showDisabled:$("#showBtn").disabled,clearDisabled:($("#clearAll").dataset.up!=="true"),toast:$("#toast")?.classList.contains("on")?$("#toastText").textContent+($("#toastUndo").hidden?"":" +undo"):"",err:$("#sendErr").hidden?"":$("#sendErr").textContent,brand:[...$(".brand").children].map(e=>(e.getAttribute("aria-hidden")==="true"?"shown:":"read:")+e.textContent).join(" ")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
+launch="$root/crates/app/ui/index.html"
+python3 -I - "$launch" > "$evidence/launch.json" <<'PY'
+import json, sys
+from html.parser import HTMLParser
+
+class Launch(HTMLParser):
+    def __init__(self):
+        super().__init__()
+        self.badge = None
+        self.well = None
+        self.inside = False
+
+    def handle_starttag(self, tag, attrs):
+        attrs = dict(attrs)
+        if attrs.get("id") == "onair":
+            self.badge = {"class": attrs.get("class"), "text": ""}
+            self.inside = True
+        if attrs.get("id") == "program":
+            self.well = attrs.get("class")
+
+    def handle_endtag(self, tag):
+        if tag == "span":
+            self.inside = False
+
+    def handle_data(self, data):
+        if self.inside:
+            self.badge["text"] += data
+
+page = Launch()
+page.feed(open(sys.argv[1], encoding="utf-8").read())
+print(json.dumps({"badge": page.badge, "well": page.well}))
+PY
+[ "$(field "$evidence/launch.json" badge text)" = STARTING ] && [ "$(field "$evidence/launch.json" badge class)" = "onair off" ] \
+  && ok "before app.js runs, the launch markup's Live badge says STARTING in the neutral grey look" \
+  || fail "before app.js runs, the launch markup shows $(cat "$evidence/launch.json")"
+
 start_engine
 
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
@@ -151,6 +189,12 @@ fivehundred broken-first && [ "$(ui broken-up foot)" = "Screens running" ] && fi
   || fail "a 500 from the state read: first $(cat "$evidence/broken-first.json"), then $(cat "$evidence/broken-up.json"), then $(cat "$evidence/broken-after.json")"
 stop "$proxy_pid"; proxy_pid=""
 
+# In light mode NOT ANSWERING uses the darker --live-text #b01218, so the words pass 4.5:1 on the badge.
+ask broken-light 'document.documentElement.dataset.theme="light";await d.hold(100)'
+[ "$(ui broken-light theme)" = light ] && [ "$(ui broken-light onair)" = "NOT ANSWERING" ] && [ "$(ui broken-light badgeColour)" = "rgb(176, 18, 24)" ] \
+  && ok "in light mode the NOT ANSWERING badge's words are #b01218" \
+  || fail "in light mode the NOT ANSWERING badge: $(cat "$evidence/broken-light.json")"
+
 token_for() { "$cli" tokens new "$1" --kind human "${@:2}" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["token"])'; }
 "$cli" live show "Words for a narrow token" > /dev/null 2>> "$log"
 control="$(token_for operator --scope live:view --scope live:control)"
@@ -176,6 +220,24 @@ ask newline 'await d.until(s=>s.link==="badToken")'
   && ok "a token with a stray newline is called invalid, not an engine it can't reach" \
   || fail "with a newline in the token the app shows $(cat "$evidence/newline.json")"
 grep -qF "$viewer" "$report" "$evidence/app.log" && fail "a token reached the evidence" || ok "no token reached the report or the app's log"
+
+# Frozen: the badge and the monitor take the amber frozen look, not the live red.
+"$cli" live show "Words held by Freeze" > /dev/null 2>> "$log"
+"$cli" live freeze > /dev/null 2>> "$log"
+start_app frozen
+ask frozen 'await d.until(s=>s.onair==="FROZEN")'
+[ "$(ui frozen onair)" = FROZEN ] && [ "$(ui frozen badge)" = "onair frozen" ] && [ "$(ui frozen well)" = "program frozen" ] && [ "$(ui frozen badgeBg)" = "$(ui frozen warnColour)" ] && [ -n "$(ui frozen wellRule)" ] && [ "$(ui frozen wellRule)" = "var(--warn)" ] \
+  && ok "with the screens frozen the badge says FROZEN and the badge and monitor take the amber frozen look" \
+  || fail "with the screens frozen the app shows $(cat "$evidence/frozen.json")"
+"$cli" live unfreeze > /dev/null 2>> "$log"
+
+# Refused: a key that can't see what's live is answered 403, and the badge says NOT CONNECTED in the neutral grey.
+barred="$(token_for barred --scope library:read)"
+start_app refused "LIVEPRESENTER_TOKEN=$barred"
+ask refused 'await d.until(s=>s.link==="refused")'
+[ "$(ui refused link)" = refused ] && [ "$(ui refused onair)" = "NOT CONNECTED" ] && [ "$(ui refused badge)" = "onair off" ] && [ "$(ui refused well)" = "program idle" ] && [[ "$(ui refused empties)" == "Not connected / The screens aren't answering |"* ]] \
+  && ok "a key the engine answers 403 says NOT CONNECTED in STARTING's neutral grey, not STARTING and not red" \
+  || fail "with a key the engine answers 403 the app shows $(cat "$evidence/refused.json")"
 
 start_app last
 stop "$engine_pid"; engine_pid=""
