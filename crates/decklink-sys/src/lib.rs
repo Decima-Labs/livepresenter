@@ -4,7 +4,9 @@
 //! `unsafe` block carries a `SAFETY:` line and its own `#[allow(unsafe_code)]`.
 
 use std::ffi::OsStr;
+#[cfg(unix)]
 use std::io::Write;
+#[cfg(unix)]
 use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
@@ -13,7 +15,15 @@ use libloading::Library;
 
 mod host;
 pub mod ndi;
+#[cfg(target_os = "macos")]
 pub mod photo;
+#[cfg(not(target_os = "macos"))]
+#[path = "photo_elsewhere.rs"]
+pub mod photo;
+#[cfg(target_os = "macos")]
+mod signer;
+#[cfg(not(target_os = "macos"))]
+#[path = "signer_elsewhere.rs"]
 mod signer;
 
 use host::Op;
@@ -432,7 +442,11 @@ impl Shim {
 
     /// Loads the shim into a child process, so a driver that crashes can't take this one down.
     pub fn load_isolated(path: &Path) -> Result<Self, LoadError> {
-        let real = checked(path)?;
+        let mac = mac_only().map_err(|why| LoadError::Unsafe {
+            path: path.to_path_buf(),
+            why,
+        })?;
+        let real = checked(path, mac)?;
         Ok(Self {
             calls: Calls::Host(host::Host::start(&real)?),
             path: real,
@@ -851,7 +865,7 @@ fn frame_bytes(width: u32, height: u32, row_bytes: u32) -> Option<usize> {
 
 /// The shim's path once it is safe to load: nobody else can change it, and in a release it is
 /// signed the way this engine is.
-fn checked(path: &Path) -> Result<PathBuf, LoadError> {
+fn checked(path: &Path, _mac: MacOnly) -> Result<PathBuf, LoadError> {
     let real = trusted_path(path)?;
     if hardened_runtime() {
         signer::signed_like_this_process(&real).map_err(|why| LoadError::Unsafe {
@@ -868,6 +882,10 @@ fn checked(path: &Path) -> Result<PathBuf, LoadError> {
 /// that path and waits, so the loop can swap the on-disk shim and prove the sealed load still
 /// runs the copy.
 fn open_verified(path: &Path) -> Result<(Library, PathBuf), LoadError> {
+    let mac = mac_only().map_err(|why| LoadError::Unsafe {
+        path: path.to_path_buf(),
+        why,
+    })?;
     let real = trusted_path(path)?;
     let bytes = std::fs::read(&real).map_err(|error| {
         if error.kind() == std::io::ErrorKind::NotFound {
@@ -890,7 +908,7 @@ fn open_verified(path: &Path) -> Result<(Library, PathBuf), LoadError> {
         sealed.forget();
         return Err(LoadError::Unsafe { path: real, why });
     }
-    let loaded = open(&sealed.path);
+    let loaded = open(&sealed.path, mac);
     sealed.forget();
     Ok((loaded?, real))
 }
@@ -926,7 +944,14 @@ impl SealedShim {
     }
 }
 
+/// Never seals anything on Windows, where the shim isn't loaded.
+#[cfg(windows)]
+fn sealed_dylib(_bytes: &[u8]) -> Result<SealedShim, String> {
+    Err("isn't loaded on Windows".to_owned())
+}
+
 /// Writes `bytes` into a new file in a new 0700 folder only this process creates.
+#[cfg(unix)]
 fn sealed_dylib(bytes: &[u8]) -> Result<SealedShim, String> {
     let mut dir = std::env::temp_dir();
     dir.push(format!(
@@ -981,6 +1006,32 @@ const fn outcome(code: i32) -> Result<(), OutputError> {
     }
 }
 
+mod mac_gate {
+    /// Proof that this is a Mac, the only system where a library's signature is checked before it
+    /// loads. Only [`mac_only`] makes one, and only on a Mac, so code that loads native code has to
+    /// hold one and can't load anything off a Mac.
+    #[derive(Debug, Clone, Copy)]
+    pub(crate) struct MacOnly(());
+
+    /// Whether native code may load here. Only a Mac checks a library's signature, so off a Mac
+    /// nothing loads, whoever owns it.
+    #[cfg(target_os = "macos")]
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "callers use ? on both, and off a Mac this returns Err"
+    )]
+    pub(crate) const fn mac_only() -> Result<MacOnly, &'static str> {
+        Ok(MacOnly(()))
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    pub(crate) const fn mac_only() -> Result<MacOnly, &'static str> {
+        Err("native libraries load only on a Mac, where their signatures are checked")
+    }
+}
+
+pub(crate) use mac_gate::{MacOnly, mac_only};
+
 /// Resolves the path and refuses the shim unless only this user, root or an administrator could
 /// have changed the file or any folder above it. [`open_verified`] then copies those bytes and
 /// loads the copy, so a symlink or a swapped file after this check can't run.
@@ -1018,12 +1069,28 @@ pub(crate) fn trusted_path(path: &Path) -> Result<PathBuf, LoadError> {
     Ok(real)
 }
 
+#[cfg(unix)]
 const ROOT: u32 = 0;
-const ADMIN_GROUP: u32 = 80;
+#[cfg(target_os = "macos")]
+const TRUSTED_GROUPS: [u32; 2] = [ROOT, 80];
+#[cfg(all(unix, not(target_os = "macos")))]
+const TRUSTED_GROUPS: [u32; 1] = [ROOT];
+
+/// On Windows nothing is trusted until its access lists are checked.
+#[cfg(windows)]
+#[must_use]
+pub fn writable_by_others(
+    _path: &Path,
+    _metadata: &std::fs::Metadata,
+    _folder: bool,
+) -> Option<&'static str> {
+    Some("Windows access lists aren't checked, so nothing there is trusted")
+}
 
 /// Why someone other than this user, root or an administrator could change `path`, if they
 /// could. A sticky folder only lets each owner rename their own entries, so others may write
 /// into it.
+#[cfg(unix)]
 #[must_use]
 pub fn writable_by_others(
     path: &Path,
@@ -1041,7 +1108,7 @@ pub fn writable_by_others(
             "another user owns it"
         });
     }
-    let group_trusted = metadata.gid() == ROOT || metadata.gid() == ADMIN_GROUP;
+    let group_trusted = TRUSTED_GROUPS.contains(&metadata.gid());
     let open = mode & 0o002 != 0 || (mode & 0o020 != 0 && !group_trusted);
     if open && !sticky {
         return Some(if folder {
@@ -1050,18 +1117,21 @@ pub fn writable_by_others(
             "other users can change it"
         });
     }
+    #[cfg(target_os = "macos")]
     let changes = exacl::Perm::WRITE
         | exacl::Perm::APPEND
         | exacl::Perm::DELETE
         | exacl::Perm::DELETE_CHILD
         | exacl::Perm::WRITESECURITY
         | exacl::Perm::CHOWN;
+    #[cfg(not(target_os = "macos"))]
+    let changes = exacl::Perm::WRITE;
     let Ok(entries) = exacl::getfacl(path, None) else {
         return Some("its access list can't be read");
     };
     if entries
         .iter()
-        .any(|entry| entry.allow && entry.perms.intersects(changes))
+        .any(|entry| extended(entry) && entry.allow && entry.perms.intersects(changes))
     {
         return Some(if folder {
             "an access list on a folder above it lets others change it"
@@ -1070,6 +1140,22 @@ pub fn writable_by_others(
         });
     }
     None
+}
+
+/// Whether an access-list entry grants something beyond the mode bits already checked. macOS
+/// lists only those; Linux also lists the mode bits themselves as unnamed owner, group, other and
+/// mask entries.
+#[cfg(target_os = "macos")]
+const fn extended(_entry: &exacl::AclEntry) -> bool {
+    true
+}
+
+#[cfg(all(unix, not(target_os = "macos")))]
+fn extended(entry: &exacl::AclEntry) -> bool {
+    matches!(
+        entry.kind,
+        exacl::AclEntryKind::User | exacl::AclEntryKind::Group
+    ) && !entry.name.is_empty()
 }
 
 /// Refuses a list where two endpoints claim one id or one place on a card, or where a card's
@@ -1102,6 +1188,7 @@ fn consistent(endpoints: &[Endpoint]) -> Result<(), EnumerateError> {
 /// Whether this process runs under the hardened runtime. A release does, with library validation
 /// off so Blackmagic's framework loads, so only the shim signed into its own bundle may load. A
 /// failed query counts as hardened.
+#[cfg(target_os = "macos")]
 #[must_use]
 #[allow(unsafe_code)]
 pub fn hardened_runtime() -> bool {
@@ -1128,6 +1215,15 @@ pub fn hardened_runtime() -> bool {
     result != 0 || status & CS_RUNTIME != 0
 }
 
+/// Off a Mac there is no hardened runtime to ask about, so this counts as hardened, as a failed
+/// query does on a Mac.
+#[cfg(not(target_os = "macos"))]
+#[must_use]
+pub const fn hardened_runtime() -> bool {
+    true
+}
+
+#[cfg(unix)]
 #[allow(unsafe_code)]
 fn effective_user() -> u32 {
     // SAFETY: geteuid takes nothing, can't fail and touches no memory.
@@ -1136,8 +1232,9 @@ fn effective_user() -> u32 {
 
 /// Closes every descriptor above stderr this process was started holding. macOS frameworks open
 /// some without close-on-exec, so a child would otherwise hold its parent's files open.
+#[cfg(unix)]
 #[allow(unsafe_code)]
-pub fn close_inherited() {
+pub fn close_inherited() -> std::io::Result<()> {
     let held: Vec<libc::c_int> = std::fs::read_dir("/dev/fd").map_or_else(
         |_| Vec::new(),
         |entries| {
@@ -1152,10 +1249,12 @@ pub fn close_inherited() {
         // inherited and nothing here owns it; closing one already closed only returns EBADF.
         unsafe { libc::close(fd) };
     }
+    Ok(())
 }
 
 /// Ends this process at once when the process that started it is gone, checking every `every`,
 /// so a child nobody waits on can't run on unwatched.
+#[cfg(unix)]
 pub fn end_with_parent(every: Duration) -> std::io::Result<()> {
     let parent = std::os::unix::process::parent_id();
     if parent == 1 {
@@ -1172,6 +1271,17 @@ pub fn end_with_parent(every: Duration) -> std::io::Result<()> {
         .map(drop)
 }
 
+#[cfg(windows)]
+pub fn close_inherited() -> std::io::Result<()> {
+    Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+}
+
+#[cfg(windows)]
+pub fn end_with_parent(_every: Duration) -> std::io::Result<()> {
+    Err(std::io::Error::from(std::io::ErrorKind::Unsupported))
+}
+
+#[cfg(unix)]
 #[allow(unsafe_code)]
 fn quit_now() -> ! {
     // SAFETY: _exit ends the process at once, from any thread, without running anything else.
@@ -1179,7 +1289,7 @@ fn quit_now() -> ! {
 }
 
 #[allow(unsafe_code)]
-fn open(path: &Path) -> Result<Library, LoadError> {
+fn open(path: &Path, _mac: MacOnly) -> Result<Library, LoadError> {
     // SAFETY: loading runs the library's initialisers. `open_verified` only passes a private
     // copy of bytes it already read from a path `trusted_path` accepted, and a release has
     // checked that copy is signed like this process.

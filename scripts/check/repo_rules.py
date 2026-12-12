@@ -897,6 +897,164 @@ def apple_features_on_apple(files: list[pathlib.Path], problems: list[str]) -> N
                                     "turn it on under [target.'cfg(target_os = \"macos\")'.dependencies] so Windows and Linux still build")
 
 
+STAND_IN = re.compile(r'#\[cfg\(not\(target_os = "macos"\)\)\]\s*#\[path = "([a-z_]+\.rs)"\]\s*(?:pub(?:\([a-z]+\))? )?mod ([a-z_]+);')
+RUST_FN = re.compile(r'^[ \t]*(pub(?:\([a-z]+\))? )?((?:const )?(?:async )?(?:unsafe )?)fn ([a-z_0-9]+)(<[^>]*>)?\(([^)]*)\)\s*(?:->\s*([^{;]+?))?\s*(?:where[^{]*)?\{', re.M)
+PUB_CONST = re.compile(r'^[ \t]*pub(?:\([a-z]+\))? const ([A-Z_0-9]+)\s*:\s*([^=]+?)\s*=', re.M)
+SUCCEEDS = {"Result": re.compile(r"\bOk\b"), "Option": re.compile(r"\bSome\b"), "bool": re.compile(r"\btrue\b|!\s*false\b")}
+
+
+def rust_fns(text: str) -> dict[str, tuple[str, str]]:
+    found: dict[str, tuple[str, str]] = {}
+    for match in RUST_FN.finditer(text):
+        depth, at = 1, match.end()
+        while depth and at < len(text):
+            depth += {"{": 1, "}": -1}.get(text[at], 0)
+            at += 1
+        params = [part.strip() for part in match.group(5).split(",") if part.strip()]
+        types = [part.split(":", 1)[1].strip() if ":" in part else part for part in params]
+        returns = " ".join((match.group(6) or "()").split())
+        signature = f"{(match.group(1) or '').strip()} {match.group(2)}fn {match.group(3)}{match.group(4) or ''}({', '.join(' '.join(t.split()) for t in types)}) -> {returns}"
+        found[match.group(3)] = (signature, text[match.end():at - 1])
+    return found
+
+
+def public(fns: dict[str, tuple[str, str]]) -> dict[str, tuple[str, str]]:
+    return {name: fn for name, fn in fns.items() if fn[0].startswith("pub")}
+
+
+def stand_ins_match_the_mac(files: list[pathlib.Path], problems: list[str]) -> None:
+    for root in (f for f in files if f.suffix == ".rs" and f.name in ("lib.rs", "main.rs", "mod.rs")):
+        for path, name in STAND_IN.findall(root.read_text()):
+            mac, other = root.parent / f"{name}.rs", root.parent / path
+            if not mac.is_file() or not other.is_file():
+                problems.append(f"{rel(root)}: mod {name} needs both {name}.rs for the Mac and {path} for Windows and Linux")
+                continue
+            ours, theirs = public(rust_fns(mac.read_text())), public(rust_fns(other.read_text()))
+            missing = set(ours) - set(theirs)
+            if missing:
+                problems.append(f"{rel(other)}: the Windows and Linux stand-in for {rel(mac)} lacks {', '.join(sorted(missing))}, "
+                                "so only a Mac would build; add each one there, refusing what it can't do off a Mac")
+            for fn in sorted(set(ours) & set(theirs)):
+                if ours[fn][0] != theirs[fn][0]:
+                    problems.append(f"{rel(other)}: {theirs[fn][0]} differs from the Mac's {ours[fn][0]} in {rel(mac)}; "
+                                    "give the stand-in the same signature so both build the same callers")
+            for fn, (signature, body) in sorted(theirs.items()):
+                kind = signature.rsplit("-> ", 1)[1].split("<", 1)[0].strip()
+                if kind in SUCCEEDS and SUCCEEDS[kind].search(body):
+                    problems.append(f"{rel(other)}: {fn} can succeed off a Mac; a stand-in only refuses, so return "
+                                    f"{ {'Result': 'Err', 'Option': 'None', 'bool': 'false'}[kind] } there")
+            mac_consts = dict(PUB_CONST.findall(mac.read_text()))
+            for const, kind in PUB_CONST.findall(other.read_text()):
+                if const in mac_consts and " ".join(mac_consts[const].split()) != " ".join(kind.split()):
+                    problems.append(f"{rel(other)}: const {const} is {kind}, but the Mac's is {mac_consts[const]}")
+            for const in sorted(set(mac_consts) - {c for c, _ in PUB_CONST.findall(other.read_text())}):
+                problems.append(f"{rel(other)}: the stand-in lacks const {const} that {rel(mac)} has")
+
+
+LOADING_CALL = re.compile(
+    r"\bLibrary\s*::\s*(new|open)\b|\blibloading\b|\bdlopen\b|\bdlmopen\b|\bLoadLibrary|\bloadlibrary\b"
+)
+LOADING_HOMES = {
+    "crates/decklink-sys/src/lib.rs": "fn open(path: &Path, _mac: MacOnly)",
+    "crates/decklink-sys/src/ndi.rs": "fn open(path: &Path, _mac: crate::MacOnly)",
+}
+TOKEN_USERS = {
+    "crates/decklink-sys/src/lib.rs": {
+        "checked": "fn checked(path: &Path, _mac: MacOnly)",
+        "open_verified": "let mac = mac_only()",
+        "open": "fn open(path: &Path, _mac: MacOnly)",
+    },
+    "crates/decklink-sys/src/host.rs": {"launch": "allowed(&self.program, mac)"},
+    "crates/decklink-sys/src/ndi.rs": {"load": "let mac = crate::mac_only()", "open": "fn open(path: &Path, _mac: crate::MacOnly)"},
+}
+DISCARDED = re.compile(r"let\s+_\s*=\s*(crate::|super::)?mac_only\(\)|mac_only\(\)\s*\.ok\(")
+
+
+def function_text(text: str, signature: str) -> str | None:
+    at = text.find(signature)
+    if at < 0:
+        return None
+    start = text.index("{", at)
+    depth = 0
+    for i in range(start, len(text)):
+        depth += {"{": 1, "}": -1}.get(text[i], 0)
+        if depth == 0:
+            return text[at:i]
+    return None
+
+
+def loaders_refuse_off_mac(files: list[pathlib.Path], problems: list[str]) -> None:
+    lib = ROOT / "crates/decklink-sys/src/lib.rs"
+    if lib not in files:
+        return
+    text = lib.read_text()
+    gate = re.search(
+        r'#\[cfg\(not\(target_os = "macos"\)\)\]\s*pub\(crate\) const fn mac_only\(\) -> Result<MacOnly, &\'static str> \{(.*?)\n    \}',
+        text,
+        re.S,
+    )
+    if not gate or "Err(" not in gate.group(1) or re.search(r"\bOk\b|MacOnly\s*\(", gate.group(1)):
+        problems.append(f"{rel(lib)}: off a Mac, mac_only() must only return Err, so no DeckLink or NDI library loads "
+                        "where nothing checks its signature")
+    if "pub(crate) struct MacOnly(());" not in text or "mod mac_gate {" not in text:
+        problems.append(f"{rel(lib)}: MacOnly must be a tuple struct with a private field inside mod mac_gate, "
+                        "so only mac_only() can make one")
+    for path in files:
+        if path.suffix != ".rs" or not path.is_file():
+            continue
+        source = path.read_text()
+        name = rel(path)
+        if DISCARDED.search(source):
+            problems.append(f"{name}: mac_only() is discarded with let _ = or .ok(); keep its MacOnly token and pass it "
+                            "to the code that loads")
+        for match in LOADING_CALL.finditer(source):
+            if match.group(0) == "libloading" and name.startswith("crates/decklink-sys/"):
+                continue
+            home = LOADING_HOMES.get(name)
+            body = function_text(source, home) if home else None
+            line_start = source.rfind("\n", 0, match.start()) + 1
+            if source.startswith("use ", line_start) or source.startswith("pub use ", line_start):
+                if name in LOADING_HOMES:
+                    continue
+            if body is None or not (source.index(body) <= match.start() < source.index(body) + len(body)):
+                problems.append(f"{name}: {match.group(0).strip()} loads native code outside the two loaders that need a "
+                                "MacOnly token (decklink-sys lib.rs and ndi.rs open); load only through those")
+    for name, users in TOKEN_USERS.items():
+        path = ROOT / name
+        if path not in files:
+            continue
+        source = path.read_text()
+        for fn, needed in users.items():
+            if needed not in source:
+                problems.append(f"{name}: {fn} must need the MacOnly token from mac_only() ({needed!r} is missing), "
+                                "so off a Mac it can't load or start native code")
+
+
+TRUST_RULES = [
+    ("Linux checks access-list entries beyond the mode bits",
+     r'#\[cfg\(all\(unix, not\(target_os = "macos"\)\)\)\]\s*fn extended\(entry: &exacl::AclEntry\) -> bool \{(.*?)\n\}',
+     lambda body: "AclEntryKind::User" in body and "AclEntryKind::Group" in body and "!entry.name.is_empty()" in body),
+    ("Windows trusts nothing",
+     r"#\[cfg\(windows\)\]\s*#\[must_use\]\s*pub fn writable_by_others\([^{]*\) -> Option<&'static str> \{(.*?)\n\}",
+     lambda body: "Some(" in body and "None" not in body),
+    ("off a Mac hardened_runtime() is true, since nothing loads there anyway",
+     r'#\[cfg\(not\(target_os = "macos"\)\)\]\s*#\[must_use\]\s*pub const fn hardened_runtime\(\) -> bool \{(.*?)\n\}',
+     lambda body: body.strip() == "true"),
+]
+
+
+def native_trust_holds(files: list[pathlib.Path], problems: list[str]) -> None:
+    lib = ROOT / "crates/decklink-sys/src/lib.rs"
+    if lib not in files:
+        return
+    text = lib.read_text()
+    for what, pattern, holds in TRUST_RULES:
+        found = re.search(pattern, text, re.S)
+        if not found or not holds(found.group(1)):
+            problems.append(f"{rel(lib)}: {what}; keep that trust rule, since off a Mac and on Linux and Windows "
+                            "nothing else decides what could be changed by others")
+
+
 def main() -> int:
     files = tracked()
     problems: list[str] = []
@@ -905,7 +1063,10 @@ def main() -> int:
                   loops_hold_fixed_ports_serially,
                   loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs, security_adds_name_their_keychain,
                    page_clipboard_only, random_reads_end, counts_agree, one_undo_owner, one_settings_writer, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens,
-                  relative_hooks_path, harness_state_is_private, apple_features_on_apple):
+                  relative_hooks_path, harness_state_is_private, apple_features_on_apple,
+                  stand_ins_match_the_mac,
+                  loaders_refuse_off_mac,
+                  native_trust_holds):
         check(files, problems)
     for problem in problems:
         print(f"repo-rules: {problem}", file=sys.stderr)
