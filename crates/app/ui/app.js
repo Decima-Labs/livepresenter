@@ -3040,10 +3040,19 @@ function renderThemes() {
 
 function livePicture(shown, frame) {
   const words = shown && (app.live.type === "text" || app.live.slide?.kind === "text") ? shown.text : "";
-  const picture = slide(words, shown ? themeById(shown.theme) : null, shown ? "" : app.live !== null ? "Nothing on screen\nClick a slide to put it up" : "Not connected\nThe engine isn't answering");
+  const picture = slide(words, shown ? themeById(shown.theme) : null, shown ? "" : app.live !== null ? "Nothing on screen\nClick a slide to put it up" : app.link === "looking" ? "Waiting for the screens" : "Not connected\nThe engine isn't answering");
   if (frame) picture.append(frameCanvas(frame));
   return picture;
 }
+
+const LINK_BADGES = {
+  looking: ["STARTING", "starting"],
+  up: ["STARTING", "starting"],
+  down: ["NOT ANSWERING", "lost"],
+  lost: ["NOT ANSWERING", "lost"],
+  refused: ["NOT CONNECTED", "lost"],
+  badToken: ["NOT CONNECTED", "lost"],
+};
 
 function renderLive() {
   const logo = logoLive();
@@ -3054,9 +3063,10 @@ function renderLive() {
   if (shown && !app.wasShown && app.welcome) tuckWelcome(true);
   app.wasShown = Boolean(shown);
   const frozen = known && app.screens.frozen;
-  put($("#onair"), !known ? "UNKNOWN" : frozen ? "FROZEN" : logo ? "LOGO" : shown ? "LIVE" : "CLEAR");
-  $("#onair").className = `onair${shown || frozen ? "" : " off"}`;
-  $("#program").className = `program${shown ? "" : " clear"}`;
+  const [badge, look] = known ? (frozen ? ["FROZEN", "frozen"] : shown ? [logo ? "LOGO" : "LIVE", ""] : ["CLEAR", "clear"]) : LINK_BADGES[app.link];
+  put($("#onair"), badge);
+  $("#onair").className = `onair ${look === "clear" || look === "starting" ? "off" : look}`.trim();
+  $("#program").className = `program ${look}`.trim();
   const frame = shown && app.frame?.key === liveKey() ? app.frame.url : null;
   // Until the engine's picture of the new slide is decoded, the monitor keeps the one before, as the
   // screens do. A picture's name is never drawn in its place: the screens never show it.
