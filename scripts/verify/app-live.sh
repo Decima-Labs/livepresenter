@@ -25,7 +25,7 @@
 # Paths: ^crates/app/
 loop=app-live
 usage="usage: scripts/verify/app-live.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives the app's UI as an operator would: it checks the app finds the engine, lists its themes, sends typed words in the chosen theme and clears them through the API, puts them back on Z until something else goes live, follows changes made elsewhere, and says so when the engine stops"
-snap='const tok=(n)=>{const e=document.createElement("i");e.style.color="var(--"+n+")";document.body.append(e);const c=getComputedStyle(e).color;e.remove();return c};return {tag,empties:["#program","#miniWords"].map(q=>(($(q+" .empty")||{}).textContent||"").replace(/\n/g," / ")).join(" | "),link:$("#link").dataset.state||"",onair:$("#onair").textContent,badge:$("#onair").className,role:$("#onair").getAttribute("role")+"/"+$("#onair").getAttribute("aria-live"),foot:$("#footText").textContent,well:$("#program").className,badgeColour:getComputedStyle($("#onair")).color,wellColour:getComputedStyle($("#program")).backgroundColor,liveColour:tok("live"),liveText:tok("live-text"),warnInk:tok("warn-ink"),lineColour:tok("line"),raisedColour:tok("raised"),text3Colour:tok("text-3"),liveSoft:tok("live-soft"),badgeBg:getComputedStyle($("#onair")).backgroundColor,warnColour:tok("warn"),contrast:(()=>{let bg=[0,0,0];const el=$("#onair"),lum=(c)=>{const [r,g,b]=c.match(/[\d.]+/g).slice(0,3).map(Number).map(v=>{v/=255;return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4)});return .2126*r+.7152*g+.0722*b},a=lum(getComputedStyle(el).color);for(let n=el;n;n=n.parentElement){const c=getComputedStyle(n).backgroundColor.match(/[\d.]+/g);if(!c)continue;const al=c.length>3?+c[3]:1;if(al===0)continue;const v=c.slice(0,3).map(Number);bg=bg.map((x,i)=>v[i]*al+x*(1-al));if(al===1)break}const bb=lum(bg.join(","));return ((Math.max(a,bb)+.05)/(Math.min(a,bb)+.05)).toFixed(2)})(),theme:document.documentElement.dataset.theme||"",whatson:$("#whatson").dataset.live||"",whatsonText:$("#whatson").textContent,said:$("#said")?.textContent??"none",program:($("#program .txt")||{textContent:""}).textContent,programColor:($("#program .txt")||{style:{}}).style.color||"",themes:[...document.querySelectorAll("#themes .theme")].map(b=>b.dataset.theme),pressed:($("#themes [aria-pressed=true]")||{dataset:{}}).dataset.theme||"",showDisabled:$("#showBtn").disabled,clearDisabled:($("#clearAll").dataset.up!=="true"),toast:$("#toast")?.classList.contains("on")?$("#toastText").textContent+($("#toastUndo").hidden?"":" +undo"):"",err:$("#sendErr").hidden?"":$("#sendErr").textContent,brand:[...$(".brand").children].map(e=>(e.getAttribute("aria-hidden")==="true"?"shown:":"read:")+e.textContent).join(" "),caps:getComputedStyle($("#onair")).textTransform}'
+snap='const tok=(n)=>{const e=document.createElement("i");e.style.color="var(--"+n+")";document.body.append(e);const c=getComputedStyle(e).color;e.remove();return c};return {tag,empties:["#program","#miniWords"].map(q=>(($(q+" .empty")||{}).textContent||"").replace(/\n/g," / ")).join(" | "),link:$("#link").dataset.state||"",onair:$("#onair").textContent,badge:$("#onair").className,role:$("#onair").getAttribute("role")+"/"+$("#onair").getAttribute("aria-live"),foot:$("#footText").textContent,well:$("#program").className,badgeColour:getComputedStyle($("#onair")).color,wellColour:getComputedStyle($("#program")).backgroundColor,liveColour:tok("live"),liveText:tok("live-text"),warnInk:tok("warn-ink"),lineColour:tok("line"),raisedColour:tok("raised"),text3Colour:tok("text-3"),liveSoft:tok("live-soft"),badgeBg:getComputedStyle($("#onair")).backgroundColor,warnColour:tok("warn"),contrast:(()=>{let bg=[0,0,0];const el=$("#onair"),lum=(c)=>{const [r,g,b]=c.match(/[\d.]+/g).slice(0,3).map(Number).map(v=>{v/=255;return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4)});return .2126*r+.7152*g+.0722*b},a=lum(getComputedStyle(el).color);const layers=[];for(let n=el;n;n=n.parentElement){const c=getComputedStyle(n).backgroundColor.match(/[\d.]+/g);if(!c)continue;const al=c.length>3?+c[3]:1;if(al===0)continue;layers.push([c.slice(0,3).map(Number),al]);if(al===1)break}for(const [v,al] of layers.reverse())bg=bg.map((x,i)=>v[i]*al+x*(1-al));const bb=lum(bg.join(","));return ((Math.max(a,bb)+.05)/(Math.min(a,bb)+.05)).toFixed(2)})(),theme:document.documentElement.dataset.theme||"",whatson:$("#whatson").dataset.live||"",whatsonText:$("#whatson").textContent,said:$("#said")?.textContent??"none",program:($("#program .txt")||{textContent:""}).textContent,programColor:($("#program .txt")||{style:{}}).style.color||"",themes:[...document.querySelectorAll("#themes .theme")].map(b=>b.dataset.theme),pressed:($("#themes [aria-pressed=true]")||{dataset:{}}).dataset.theme||"",showDisabled:$("#showBtn").disabled,clearDisabled:($("#clearAll").dataset.up!=="true"),toast:$("#toast")?.classList.contains("on")?$("#toastText").textContent+($("#toastUndo").hidden?"":" +undo"):"",err:$("#sendErr").hidden?"":$("#sendErr").textContent,brand:[...$(".brand").children].map(e=>(e.getAttribute("aria-hidden")==="true"?"shown:":"read:")+e.textContent).join(" "),caps:getComputedStyle($("#onair")).textTransform}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 launch="$root/crates/app/ui/index.html"
 python3 -I - "$launch" > "$evidence/launch.json" <<'PY'
@@ -181,6 +181,10 @@ ask held-light 'document.documentElement.dataset.theme="light";await d.hold(350)
 [ "$(ui held-light onair)" = Starting ] && idle held-light light \
   && ok "in light mode the held STARTING badge is the neutral grey of that theme, with words that read on it" \
   || fail "in light mode, while the first live read is held, the app shows $(cat "$evidence/held-light.json")"
+ask held-os 'delete document.documentElement.dataset.theme;await d.hold(350)'
+idle held-os "" \
+  && ok "with no theme chosen, the default, the held badge and monitor take the colours of the system appearance, with words that read on the badge" \
+  || fail "with no theme chosen, the held badge and monitor: $(cat "$evidence/held-os.json")"
 stop "$proxy_pid"; proxy_pid=""
 
 # A 500 from the state read, before the app first connects and after, is NOT ANSWERING everywhere, never Connected.
@@ -198,6 +202,10 @@ ask unknown-light 'document.documentElement.dataset.theme="light";await d.hold(3
 [ "$(ui unknown-light onair)" = Starting ] && idle unknown-light light \
   && ok "in light mode, with the link up and no state read, the STARTING badge is the neutral grey of that theme, with words that read on it" \
   || fail "in light mode, with the link up and no state read, the app shows $(cat "$evidence/unknown-light.json")"
+ask unknown-os 'delete document.documentElement.dataset.theme;await d.hold(350)'
+idle unknown-os "" \
+  && ok "with no theme chosen, the default, the unknown badge and monitor take the colours of the system appearance, with words that read on the badge" \
+  || fail "with no theme chosen, the unknown badge and monitor: $(cat "$evidence/unknown-os.json")"
 ask unknown-back 'document.documentElement.dataset.theme="dark";await d.hold(100)'
 ask unknown-done 'app.polling=false'
 setup touch "$broken/fail"
@@ -220,6 +228,10 @@ ask broken-light 'document.documentElement.dataset.theme="light";await d.hold(35
 lost broken-light light && [ "$(ui broken-light onair)" = "Not answering" ] && [ "$(ui broken-light badgeColour)" = "rgb(176, 18, 24)" ] \
   && ok "in light mode the NOT ANSWERING badge's words are #b01218" \
   || fail "in light mode the NOT ANSWERING badge: $(cat "$evidence/broken-light.json")"
+ask broken-os 'delete document.documentElement.dataset.theme;await d.hold(350)'
+lost broken-os "" \
+  && ok "with no theme chosen, the default, the broken badge and monitor take the colours of the system appearance, with words that read on the badge" \
+  || fail "with no theme chosen, the broken badge and monitor: $(cat "$evidence/broken-os.json")"
 
 token_for() { "$cli" tokens new "$1" --kind human "${@:2}" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["token"])'; }
 "$cli" live show "Words for a narrow token" > /dev/null 2>> "$log"
@@ -243,6 +255,10 @@ ask badbyte-light 'document.documentElement.dataset.theme="light";await d.hold(3
 [ "$(ui badbyte-light onair)" = "Not connected" ] && idle badbyte-light light \
   && ok "in light mode the NOT CONNECTED badge is STARTING's neutral grey of that theme, with words that read on it" \
   || fail "in light mode, with a non-UTF-8 token, the app shows $(cat "$evidence/badbyte-light.json")"
+ask badbyte-os 'delete document.documentElement.dataset.theme;await d.hold(350)'
+idle badbyte-os "" \
+  && ok "with no theme chosen, the default, the badbyte badge and monitor take the colours of the system appearance, with words that read on the badge" \
+  || fail "with no theme chosen, the badbyte badge and monitor: $(cat "$evidence/badbyte-os.json")"
 
 start_app newline "LIVEPRESENTER_TOKEN=$viewer"$'\n'
 ask newline 'await d.until(s=>s.link==="badToken")'
@@ -263,6 +279,10 @@ ask frozen-light 'document.documentElement.dataset.theme="light";await d.hold(35
 [ "$(ui frozen-light onair)" = Frozen ] && [ "$(ui frozen-light whatsonText)" = "Frozen. Turn Freeze off to send changes." ] && frozenlook frozen-light light \
   && ok "in light mode the frozen badge and monitor are the amber of that theme and the badge's words are readable on it" \
   || fail "with the screens frozen in light mode the app shows $(cat "$evidence/frozen-light.json")"
+ask frozen-os 'delete document.documentElement.dataset.theme;await d.hold(350)'
+frozenlook frozen-os "" \
+  && ok "with no theme chosen, the default, the frozen badge and monitor take the colours of the system appearance, with words that read on the badge" \
+  || fail "with no theme chosen, the frozen badge and monitor: $(cat "$evidence/frozen-os.json")"
 "$cli" live unfreeze > /dev/null 2>> "$log"
 
 # Refused: a key that can't see what's live is answered 403, and the badge says NOT CONNECTED in the neutral grey.
@@ -276,6 +296,10 @@ ask refused-light 'document.documentElement.dataset.theme="light";await d.hold(3
 [ "$(ui refused-light onair)" = "Not connected" ] && idle refused-light light \
   && ok "in light mode the refused key's NOT CONNECTED badge is the neutral grey of that theme, with words that read on it" \
   || fail "in light mode, with a key the engine answers 403, the app shows $(cat "$evidence/refused-light.json")"
+ask refused-os 'delete document.documentElement.dataset.theme;await d.hold(350)'
+idle refused-os "" \
+  && ok "with no theme chosen, the default, the refused badge and monitor take the colours of the system appearance, with words that read on the badge" \
+  || fail "with no theme chosen, the refused badge and monitor: $(cat "$evidence/refused-os.json")"
 
 start_app last
 stop "$engine_pid"; engine_pid=""
@@ -287,6 +311,10 @@ ask stopped-light 'document.documentElement.dataset.theme="light";await d.hold(3
 [ "$(ui stopped-light onair)" = "Not answering" ] && lost stopped-light light \
   && ok "in light mode, after the engine stops, the NOT ANSWERING badge and monitor are the live red of that theme, with words that read on the badge" \
   || fail "in light mode, after the engine stopped, the app shows $(cat "$evidence/stopped-light.json")"
+ask stopped-os 'delete document.documentElement.dataset.theme;await d.hold(350)'
+lost stopped-os "" \
+  && ok "with no theme chosen, the default, the stopped badge and monitor take the colours of the system appearance, with words that read on the badge" \
+  || fail "with no theme chosen, the stopped badge and monitor: $(cat "$evidence/stopped-os.json")"
 
 
 # Never connected: an app opened while the engine is stopped says so in the badge, the monitor and the footer.
@@ -299,5 +327,9 @@ ask never-light 'document.documentElement.dataset.theme="light";await d.hold(350
 [ "$(ui never-light onair)" = "Not answering" ] && lost never-light light \
   && ok "in light mode an app opened with the engine stopped shows the NOT ANSWERING badge and monitor in the live red of that theme, with words that read on the badge" \
   || fail "in light mode, an app opened with the engine stopped shows $(cat "$evidence/never-light.json")"
+ask never-os 'delete document.documentElement.dataset.theme;await d.hold(350)'
+lost never-os "" \
+  && ok "with no theme chosen, the default, the never badge and monitor take the colours of the system appearance, with words that read on the badge" \
+  || fail "with no theme chosen, the never badge and monitor: $(cat "$evidence/never-os.json")"
 
 finish
