@@ -668,9 +668,9 @@ svg[hidden] { display: none; }
 /* The Clear panel: Clear all across the top, then one key per layer, as volunteers know it from ProPresenter. */
 .clears { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: var(--s-3); padding: var(--s-4); border-radius: var(--r-lg); background: var(--bg); border: 1px solid var(--line); }
 /* Five layer keys under Clear all: three across, then two. */
-.clears { grid-template-columns: repeat(6, minmax(0, 1fr)); }
-.clears .layer { grid-column: span 2; }
-.clears #clearMsgBtn, .clears #clearAudioBtn { grid-column: span 3; }
+.clears { grid-template-columns: repeat(12, minmax(0, 1fr)); }
+.clears .layer { grid-column: span 3; }
+.clears :is(#clearMsgBtn, #clearAnnounceBtn, #clearLowerBtn) { grid-column: span 4; }
 .clears kbd { font-size: var(--t-2xs); padding: 0 var(--s-2); border: 0; background: none; color: var(--text-3); }
 .clearall { grid-column: 1 / -1; display: flex; align-items: center; justify-content: center; gap: var(--s-4); height: 38px; border-radius: var(--r); font-weight: var(--w-semi); white-space: nowrap; background: var(--live); color: var(--live-ink); transition: transform .12s var(--ease), filter .15s; }
 .clearall kbd { color: inherit; }
@@ -679,6 +679,9 @@ svg[hidden] { display: none; }
 .clearall[data-up=false]:not(:disabled) { background: var(--raised); color: var(--text-3); box-shadow: inset 0 0 0 1px var(--line); }
 .clears .layer[data-up=false]:not(:disabled) { color: var(--text-3); background: none; }
 .clears .layer[data-up=false] svg { opacity: .6; }
+.clears .layer .short { display: none; }
+@media (max-width: 1679px) { .clears :is(#clearMsgBtn, #clearAnnounceBtn, #clearLowerBtn) > span:not(.short) { display: none; } .clears :is(#clearMsgBtn, #clearAnnounceBtn, #clearLowerBtn) .short { display: inline; } }
+@media (max-width: 1365px) { .clears .layer > span:not(.short) { display: none; } .clears .layer .short { display: inline; } }
 @media (max-width: 1180px) { .clears { padding: var(--s-3); gap: var(--s-2); } .clears .layer, .clears .clearall { font-size: var(--t-xs); } }
 .clearall:hover:not(:disabled) { filter: brightness(1.08); }
 .clearall:active:not(:disabled) { transform: scale(.98); }
