@@ -104,7 +104,7 @@ want='["1Lanterns on the harbour wall", "2Tide is turning, hear the call", "3Bri
 [ "$(ui song arr)" = '["Verse 1", "Chorus", "Verse 2", "Chorus"]' ] && [ "$(ui song labels)" = '["Verse 1", "Verse 1", "Chorus", "Verse 2", "Chorus"]' ] \
   && ok "the song shows its arrangement, and each slide its group" || fail "the song's groups: arrangement $(ui song arr), slides $(ui song labels)"
 
-ask song-live 'd.$$("#cueSlides .card")[2].click();await d.until(s=>s.live===2&&s.onair==="LIVE"&&s.nextUp.startsWith("Next · ")&&s.nextPic!=="")'
+ask song-live 'd.$$("#cueSlides .card")[2].click();await d.until(s=>s.live===2&&s.onair==="Live"&&s.nextUp.startsWith("Next · ")&&s.nextPic!=="")'
 "$cli" live status > "$evidence/after-song.json" 2>> "$log"
 [ "$(field "$evidence/after-song.json" live type)" = cue ] && [ "$(field "$evidence/after-song.json" live cue)" = '{"kind": "song", "song": "harbour-lights"}' ] && [ "$(field "$evidence/after-song.json" live index)" = 2 ] \
   && ok "clicking the third slide sent live cue: the engine shows Harbour Lights slide 3" \
@@ -127,9 +127,9 @@ at_next="$(live_index)"
 [ "$at_arrow" = 3 ] && [ "$at_next" = 4 ] && [ "$(ui next nextDisabled)" = False ] && [ "$(ui next nextPic)" = "The background" ] \
   && ok "the right arrow and Next step the engine through the song's slides, and at its last Next says End of song" \
   || fail "stepping forward: engine at $at_arrow then $at_next, want 3 then 4; app $(cat "$evidence/next.json")"
-ask end 'd.$("#nextBtn").click();await d.until(s=>s.onair==="CLEAR")'
+ask end 'd.$("#nextBtn").click();await d.until(s=>s.onair==="Clear")'
 at_end="$("$cli" live status | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["live"]["type"])')"
-ask end-undo "$(key z)"'await d.until(s=>s.live===4&&s.onair==="LIVE")'
+ask end-undo "$(key z)"'await d.until(s=>s.live===4&&s.onair==="Live")'
 [ "$at_end" = nothing ] && [ "$(ui end toast)" = "That was the last slide. Screens cleared to the background." ] && [ "$(live_index)" = 4 ] \
   && ok "Next on the song's last slide clears the screens to the background and says so, and Z puts the slide back" \
   || fail "Next at the end of the song: engine $at_end, app $(cat "$evidence/end.json"), after Z $(live_index)"
@@ -138,9 +138,9 @@ ask end-undo "$(key z)"'await d.until(s=>s.live===4&&s.onair==="LIVE")'
 setup python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["arrangement"].append("chorus"); json.dump(s, open(sys.argv[2], "w"))' "$files/song.json" "$files/song-longer.json"
 "$cli" song update "$files/song-longer.json" > /dev/null 2>> "$log"
 ask edit-ahead 'await d.until(s=>s.nextUp==="Next · Chorus")'
-ask edit-space "$(key " ")"'await d.until(s=>s.onair==="CLEAR"||s.nextUp==="End of song")'
+ask edit-space "$(key " ")"'await d.until(s=>s.onair==="Clear"||s.nextUp==="End of song")'
 at_edit="$(live_index)"
-[ "$(ui edit-ahead nextUp)" = "Next · Chorus" ] && [ "$at_edit" = 5 ] && [ "$(ui edit-space onair)" = LIVE ] && [ "$(ui edit-space toast)" = "" ] \
+[ "$(ui edit-ahead nextUp)" = "Next · Chorus" ] && [ "$at_edit" = 5 ] && [ "$(ui edit-space onair)" = Live ] && [ "$(ui edit-space toast)" = "" ] \
   && ok "after the live song gains a slide mid-service, the Next monitor names it and Space puts it live" \
   || fail "Space after a mid-service edit: engine at $at_edit, want 5; before $(ui edit-ahead nextUp); after $(cat "$evidence/edit-space.json")"
 ask edit-back "$(key ArrowLeft)"'await d.until(s=>s.live===4)'
@@ -237,9 +237,9 @@ at_red="$(live_is)"
 [ "$at_john" = "scripture 0" ] && [ "$at_red" = "media 0" ] && [ "$(ui run-media title)" = "Red card" ] \
   && ok "Page Down past the song's last slide puts the playlist's next item live, then the one after, and the app opens each" \
   || fail "running on through the playlist: engine $at_john then $at_red, want scripture 0 then media 0; app $(cat "$evidence/run-media.json")"
-ask clear-media "$(key F3)"'await d.until(s=>s.onair==="CLEAR")'
+ask clear-media "$(key F3)"'await d.until(s=>s.onair==="Clear")'
 cleared_media="$(live_is)"
-ask undo-media "$(key z)"'await d.until(s=>s.onair==="LIVE")'
+ask undo-media "$(key z)"'await d.until(s=>s.onair==="Live")'
 [ "$cleared_media" = "nothing " ] && [ "$(live_is)" = "media 0" ] \
   && ok "F3, Clear Media, takes the picture off, and Z puts it back" || fail "F3 on a picture: engine $cleared_media, after Z $(live_is)"
 ask run-back "$(key PageUp)"'await d.until(s=>s.title==="John 3:16 LOOP");'"$(key PageUp)"'await d.until(s=>s.title==="Harbour Lights"&&s.live===4)'
@@ -256,9 +256,9 @@ ask reopened-back "$(key PageUp)"'await d.until(s=>s.nextUp.startsWith("Next · 
   || fail "after reopening the app: engine $at_reopened after Page Down, app $(cat "$evidence/reopened.json") then $(cat "$evidence/reopened-back.json")"
 ask keep-words "$(key F3)"'await d.hold(800)'
 kept="$(live_is)"
-ask clear-f1 "$(key F1)"'await d.until(s=>s.onair==="CLEAR")'
+ask clear-f1 "$(key F1)"'await d.until(s=>s.onair==="Clear")'
 cleared_all="$(live_is)"
-ask undo-f1 "$(key z)"'await d.until(s=>s.onair==="LIVE")'
+ask undo-f1 "$(key z)"'await d.until(s=>s.onair==="Live")'
 [ "$kept" = "song 4" ] && [ "$cleared_all" = "nothing " ] && [ "$(live_is)" = "song 4" ] \
   && ok "F3 leaves a song's words up, F1 (Clear All) clears every screen, and Z puts the song back" || fail "F3 then F1: $kept, $cleared_all, after Z $(live_is)"
 
@@ -343,7 +343,7 @@ ask find-ccli "$(shelf songs)$(search 1234567)"
 ask find-none "$(search "Amazing")"
 ask find-esc 'd.$("#find").dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true,cancelable:true}))'
 [ "$(ui find-ccli rows)" = '["Harbour Lights / CCLI 1234567"]' ] && [ "$(ui find-none empty)" = "Nothing matches" ] && [ "$(ui find-none rows)" = '[]' ] \
-  && [ "$(ui find-esc rows)" = '["Harbour Lights / CCLI 1234567"]' ] && [ "$(ui find-esc onair)" = LIVE ] \
+  && [ "$(ui find-esc rows)" = '["Harbour Lights / CCLI 1234567"]' ] && [ "$(ui find-esc onair)" = Live ] \
   && ok "a song is found by its CCLI number, a search with no match says so, and Escape in the box empties it without clearing the screens" \
   || fail "searching songs: $(cat "$evidence/find-ccli.json") $(cat "$evidence/find-none.json") $(cat "$evidence/find-esc.json")"
 ask find-words "$(search "tide TURN")"'await d.until(s=>s.rows.length===1&&s.rows[0].includes("Slide"))'
@@ -364,12 +364,12 @@ ask find-back "$(shelf playlists)"
 before_none="$(live_is)"
 ask logo-none "$(key F12)"'await d.hold(800)'
 no_logo="$(live_is)"
-ask logo-pick "$(shelf media)$(pick "Red card")"'await d.until(s=>s.logoSet==="Use as logo"&&s.onair==="LIVE");d.$("#clearAll").click();await d.until(s=>s.onair==="CLEAR")'
+ask logo-pick "$(shelf media)$(pick "Red card")"'await d.until(s=>s.logoSet==="Use as logo"&&s.onair==="Live");d.$("#clearAll").click();await d.until(s=>s.onair==="Clear")'
 ask logo-set 'd.$("#logoSet").click();await d.until(s=>s.logoSet==="This is the logo"&&!s.logoOff)'
 logo_kept="$("$cli" settings show 2>> "$log" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("logo",""))')"
-ask logo-on "$(key F12)"'await d.until(s=>s.logoOn==="true"&&s.onair==="LOGO")'
+ask logo-on "$(key F12)"'await d.until(s=>s.logoOn==="true"&&s.onair==="Logo")'
 logo_up="$(live_is)|$("$cli" live status | python3 -I -c 'import json,sys; print(" ".join(p["media"] + ("" if p.get("place") is None else " placed") for p in json.load(sys.stdin).get("props", [])))')"
-ask logo-off "$(key F12)"'await d.until(s=>s.onair==="CLEAR"&&s.logoOn==="false");'"$(shelf playlists)"
+ask logo-off "$(key F12)"'await d.until(s=>s.onair==="Clear"&&s.logoOn==="false");'"$(shelf playlists)"
 [ "$no_logo" = "$before_none" ] && [ "$(ui logo-none logoOff)" = False ] && [ "$(ui logo-none logoSet)" = "" ] && [ "$(ui logo-pick logoSet)" = "Use as logo" ] && [ "$(ui logo-set logoSetOff)" = True ] \
   && [ "$logo_kept" = red ] && [ "$logo_up" = "nothing |red" ] && [ "$(live_is)" = "nothing " ] \
   && ok "Use as logo makes a picture the logo, kept in the engine's settings; F12 puts it over every screen as a full-screen prop, the pill reading LOGO, and F12 again takes it off, and with none chosen F12 does nothing" \
@@ -382,8 +382,8 @@ ask media "$(pick "Red card")"'d.$$("#cueSlides .card")[0].click();await d.until
   || fail "the media item: $(ui media slides); engine $(field "$evidence/after-media.json" live)"
 [ "$(ui media cardPic)" = red ] \
   && ok "the picture's slide card shows the picture itself, with no words over it" || fail "the picture's card shows $(ui media cardPic)"
-ask logo-over "$(key F12)"'await d.until(s=>s.logoOn==="true"&&s.onair==="LOGO")'
-ask logo-next 'd.$("#nextBtn").click();await d.until(s=>s.logoOn==="false"&&s.onair==="LIVE")'
+ask logo-over "$(key F12)"'await d.until(s=>s.logoOn==="true"&&s.onair==="Logo")'
+ask logo-next 'd.$("#nextBtn").click();await d.until(s=>s.logoOn==="false"&&s.onair==="Live")'
 [ "$(ui logo-over nextUp)" = "Next · Take down logo" ] && [ "$(ui logo-over nextLab)" = "UNDER THE LOGO" ] && [ "$(ui logo-over nextTitle)" = "Logo is up. Next takes it down and returns to slide 1." ] && [ "$(ui logo-over nextDisabled)" = False ] && [ "$(live_is)" = "media 0" ] \
   && ok "with the logo up over the picture's last slide, Next says it takes the logo down and returns to slide 1, and pressing it does just that" \
   || fail "Next with the logo up: live $(live_is); app $(cat "$evidence/logo-over.json") $(cat "$evidence/logo-next.json")"

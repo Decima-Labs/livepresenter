@@ -5,14 +5,14 @@
 # back Everything.", and Z then puts Everything back. A look's toast stays 6 s, and Z still puts the look back after
 # it, as Put back keeps looks with slides on one stack: Room only, then new words, then Z twice puts back the words
 # and then Everything, in that order. The chip's × returns to Everything. Freezing puts a "Frozen" chip in the header and a banner across the
-# Live monitor reading "Frozen. The room and stream hold this frame. Unfreeze (U)"; U, the chip's × and the banner's
+# Live monitor reading "Frozen. Screens on hold." and an Unfreeze button whose tooltip is "Unfreeze (U)" and whose aria-keyshortcuts is U; U, the chip's × and the banner's
 # button each unfreeze the engine, and the banner and chip go. With both chips up and walk-in music playing at 1024x600,
 # every clear button stays in sight.
 # Paths: ^crates/app/ui/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-looks-freeze
 usage="usage: scripts/verify/app-looks-freeze.sh [--bin <dir>]: starts the engine with words up and the operator app headless at 1280x800, changes the look and freezes from the Screens drawer, and proves the header chips, the frozen banner, the look toast and Z, U and the × buttons"
-snap='const shown=(q)=>!$(q).hidden;const c=$(".livecol").getBoundingClientRect();const out=$$("#clears button").filter(b=>{const r=b.getBoundingClientRect();return !(r.height>0&&r.top>=c.top-1&&r.bottom<=c.bottom+1)}).map(b=>b.id);return {tag,out,link:$("#link").dataset.state||"",ready:!$("#freezeTog").disabled,look:shown("#lookChip")?$("#lookChip").textContent:"",frozen:shown("#frozenChip"),banner:shown("#frozenBanner")?$("#frozenBanner").textContent:"",toast:$("#toast").classList.contains("on")?$("#toastText").textContent:"",lasted:Number(document.body.dataset.lasted||0)}'
+snap='const shown=(q)=>!$(q).hidden;const c=$(".livecol").getBoundingClientRect();const out=$$("#clears button").filter(b=>{const r=b.getBoundingClientRect();return !(r.height>0&&r.top>=c.top-1&&r.bottom<=c.bottom+1)}).map(b=>b.id);return {tag,out,link:$("#link").dataset.state||"",ready:!$("#freezeTog").disabled,look:shown("#lookChip")?$("#lookChip").textContent:"",frozen:shown("#frozenChip"),banner:shown("#frozenBanner")?$("#frozenBanner").textContent:"",tip:$("#unfreezeBtn").title,keys:$("#unfreezeBtn").getAttribute("aria-keyshortcuts")||"",toast:$("#toast").classList.contains("on")?$("#toastText").textContent:"",lasted:Number(document.body.dataset.lasted||0)}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 press() { printf '%s.dispatchEvent(new KeyboardEvent("keydown",Object.assign({bubbles:true,cancelable:true},%s)));' "$1" "$2"; }
@@ -69,8 +69,10 @@ ask words-x 'd.$("#lookRow [data-look=words]").click();await d.until(s=>s.look!=
 
 for way in key chip banner; do
   ask "freeze-$way" 'd.$("#freezeTog").click();await d.until(s=>s.frozen&&s.banner!=="")'
-  [ "$(ui "freeze-$way" banner)" = "Frozen. The room and stream hold this frame.Unfreeze (U)" ] && [ "$(screens)" = "stream frozen" ] \
+  [ "$(ui "freeze-$way" banner)" = "Frozen. Screens on hold.Unfreeze" ] && [ "$(screens)" = "stream frozen" ] \
     || { fail "after Freeze: engine $(screens), app $(cat "$evidence/freeze-$way.json")"; exit 1; }
+  [ "$(ui "freeze-$way" tip)" = "Unfreeze (U)" ] && [ "$(ui "freeze-$way" keys)" = U ] \
+    || { fail "the Unfreeze button's tooltip or aria-keyshortcuts: $(cat "$evidence/freeze-$way.json")"; exit 1; }
   case $way in
     key) undo="$(press document '{key:"u"}')" ;;
     chip) undo='d.$("#frozenChipX").click();' ;;

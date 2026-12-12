@@ -2,8 +2,9 @@
 # Proves: Launches the engine on a scratch home holding the sample service, two dozen songs (each with a long-named and a
 # short named arrangement, so a playlist song shows its Arrangement picker) and six playlists with long
 # real-world names, the first ending in a header and a placeholder, three pictures on the props shelf with one up,
-# long-named walk-in music playing, a message with two blanks and a timer, and the operator app headless against it, through `app_drive.sh`, at 1024x600 (a window filling a 13-inch Mac set to Larger Text), 1280x800, 1440x900
-# and 1920x1080. At each size it opens every page an operator reaches (each Run shelf with an item open, an item's
+# long-named walk-in music playing, a message with two blanks and a timer, and the operator app headless against it, through `app_drive.sh`, at 1024x600 (a window filling a 13-inch Mac set to Larger Text), 1280x800, 1366x768 (the banner only), 1440x900
+# and 1920x1080. At each size, in dark and in light, it freezes the screens and checks the monitor's frozen banner shows Frozen. whole, clear
+# of Unfreeze, with Screens on hold. after them only from 1440 up and never cut off, and U in Unfreeze's tooltip and aria-keyshortcuts, then opens every page an operator reaches (each Run shelf with an item open, an item's
 # options, a playlist item's menu, the slide editor, Type words,
 # every Setup pane, every sheet that opens without picking a file, the welcome card) and runs `fit.js` on it, which
 # finds a label or button whose words wrap, words cut off or past their box, a control off the window or over another,
@@ -25,7 +26,7 @@
 # kept in the evidence to render as a picture.
 # Paths: ^crates/app/
 loop=app-fit
-usage="usage: scripts/verify/app-fit.sh [--bin <dir>]: starts the engine with the sample service and long-named songs and playlists and the operator app headless against it at 1024, 1280, 1440 and 1920 wide, opens every page and sheet, and fails on any wrapped, cut-off, spilled, off-window or overlapping control not listed in scripts/verify/app-fit.known, or any listed one that no longer happens. Exit 0 passed, 1 a step failed, 2 a problem with the loop itself."
+usage="usage: scripts/verify/app-fit.sh [--bin <dir>]: starts the engine with the sample service and long-named songs and playlists and the operator app headless against it at 1024, 1280, 1366, 1440 and 1920 wide, opens every page and sheet, checks the monitor's frozen banner shows Frozen. whole, and fails on any wrapped, cut-off, spilled, off-window or overlapping control not listed in scripts/verify/app-fit.known, or any listed one that no longer happens. Exit 0 passed, 1 a step failed, 2 a problem with the loop itself."
 snap='return {tag,link:$("#link").dataset.state||"",width:innerWidth,height:innerHeight,groups:$$("#shelf .seg").map(e=>e.textContent),...(window.__fitOut||{})}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 known="$root/scripts/verify/app-fit.known"
@@ -35,7 +36,7 @@ known="$root/scripts/verify/app-fit.known"
 if [ -z "${APP_FIT_SIZE:-}" ]; then
   copies=()
   trap 'stop_pid ${copies[@]+"${copies[@]}"}; cleanup' EXIT
-  sizes=(1024x600 1280x800 1440x900 1920x1080)
+  sizes=(1024x600 1280x800 1366x768 1440x900 1920x1080)
   for size in "${sizes[@]}"; do
     APP_FIT_SIZE="$size" APP_FIT_FOUND="$evidence/found-${size%x*}.txt" \
       bash "$root/scripts/verify/app-fit.sh" --bin "$bin" > "$evidence/at-${size%x*}.log" 2>&1 &
@@ -121,6 +122,32 @@ ask "link-$width" "$fit;app.props=[\"prop-0\",\"prop-1\",\"prop-2\"];setAppearan
 [ "$(ui "link-$width" width)" = "$width" ] && [ "$(ui "link-$width" height)" = "$((${size#*x} - 32))" ] || { fail "the window is $(ui "link-$width" width)x$(ui "link-$width" height) inside, not $size less its 32-point title bar"; finish; }
 ask sample 'buildSample();await d.until(s=>s.groups.includes("Sample service"))'
 [ "$(ui sample error)" = "" ] && ok "made the sample service beside the six long-named playlists" || fail "the sample service: $(cat "$evidence/sample.json")"
+for scheme in dark light; do
+  seen="$evidence/frozen-seen-$width-$scheme.json"
+ask "frozen-$width-$scheme" 'setAppearance("'"$scheme"'");d.$("#freezeTog").click();await d.until(()=>!d.$("#frozenBanner").hidden);const w=d.$("#frozenBanner .word"),n=d.$("#frozenBanner").getBoundingClientRect(),b=d.$("#unfreezeBtn").getBoundingClientRect(),r=w.getBoundingClientRect(),shown=(q)=>getComputedStyle(d.$(q)).display!=="none";d.report({tag:"frozen-seen-'"$width-$scheme"'",word:w.textContent,whole:w.scrollWidth<=w.clientWidth&&r.right<=b.left,room:Math.round(n.width-parseFloat(getComputedStyle(d.$("#frozenBanner")).paddingLeft)-parseFloat(getComputedStyle(d.$("#frozenBanner")).paddingRight)),rest:shown("#frozenBanner .rest"),tip:d.$("#unfreezeBtn").title,keys:d.$("#unfreezeBtn").getAttribute("aria-keyshortcuts")||"",edge:Math.round(n.right-b.right),button:d.$("#unfreezeBtn").innerText.trim(),inside:b.left>=n.left-.5&&b.right<=n.right+.5&&b.top>=n.top-.5&&b.bottom<=n.bottom+.5,restText:d.$("#frozenBanner .rest").textContent.trim(),status:d.$("#whatson").textContent.trim(),statusUncut:(()=>{const e=d.$("#whatson");return e.scrollWidth<=e.clientWidth})(),uncut:(()=>{const e=d.$("#frozenBanner .rest");return getComputedStyle(e).textOverflow!=="ellipsis"&&e.scrollWidth<=e.clientWidth})()});d.$("#freezeTog").click();await d.until(()=>d.$("#frozenBanner").hidden)'
+grep -m1 "\"tag\":\"frozen-seen-$width-$scheme\"" "$report" > "$seen"
+want_rest=False; [ "$width" -ge 1440 ] && want_rest=True
+[ "$(field "$seen" word)" = "Frozen." ] && [ "$(field "$seen" whole)" = True ] && [ "$(field "$seen" rest)" = "$want_rest" ] && [ "$(field "$seen" button)" = Unfreeze ] && [ "$(field "$seen" edge)" -le 6 ] \
+  && ok "at $size in $scheme the monitor's frozen banner shows Frozen. whole, clear of Unfreeze at its right edge, with Screens on hold. only from 1440 up" \
+  || fail "at $size in $scheme the frozen banner is wrong: $(cat "$seen")"
+[ "$(field "$seen" rest)" = False ] || { [ "$(field "$seen" uncut)" = True ] && [ "$(field "$seen" restText)" = "Screens on hold." ]; } \
+  && ok "at $size in $scheme the frozen banner's sentence is either hidden or whole, with no ellipsis and no word cut off" \
+  || fail "at $size in $scheme the frozen banner cuts its sentence off: $(cat "$seen")"
+[ "$(field "$seen" inside)" = True ] \
+  && ok "at $size in $scheme the Unfreeze button sits wholly inside the frozen banner, left, right, top and bottom" \
+  || fail "at $size in $scheme the Unfreeze button spills out of the frozen banner: $(cat "$seen")"
+[[ "$(field "$seen" status)" != *"Frozen."* ]] && [ -n "$(field "$seen" status)" ] && [ "$(field "$seen" statusUncut)" = True ] \
+  && ok "at $size in $scheme, while the frozen banner is up, the status line under the monitor leaves Frozen. to the banner and shows what's live whole" \
+  || fail "at $size in $scheme the status line under the frozen monitor repeats Frozen. or is cut off: $(cat "$seen")"
+[ "$(field "$seen" tip)" = "Unfreeze (U)" ] && [ "$(field "$seen" keys)" = U ] \
+  && ok "at $size in $scheme Unfreeze has U in its tooltip and aria-keyshortcuts" \
+  || fail "at $size in $scheme Unfreeze lost its U tooltip or aria-keyshortcuts: $(cat "$seen")"
+done
+if [ "$width" = 1366 ]; then
+  : > "$found"
+  finish
+fi
+ask "look-$width" "setAppearance(\"$look\")"
 ask "tour-$width" 'const t=await window.__tour(d,true);for(const [page,markup] of Object.entries(t.html))await d.report({tag:"page",width:innerWidth,page,markup});window.__fitOut={pages:t.pages}'
 [ "$(ui "tour-$width" error)" = "" ] || { fail "the tour at $size: $(ui "tour-$width" error)"; finish; }
 python3 -I - "$evidence/tour-$width.json" "$width" "$report" "$evidence/pages/$width" "$root/crates/app/ui" >> "$found" <<'PY' || fail "couldn't read the tour at $size or keep its pages"

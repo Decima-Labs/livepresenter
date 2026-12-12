@@ -3040,18 +3040,18 @@ function renderThemes() {
 
 function livePicture(shown, frame) {
   const words = shown && (app.live.type === "text" || app.live.slide?.kind === "text") ? shown.text : "";
-  const picture = slide(words, shown ? themeById(shown.theme) : null, shown ? "" : app.live !== null ? "Nothing on screen\nClick a slide to put it up" : app.link === "looking" || app.link === "up" ? "Waiting for the screens" : "Not connected\nThe screens aren't answering");
+  const picture = slide(words, shown ? themeById(shown.theme) : null, shown ? "" : app.live !== null ? "Nothing on screen\nClick a slide to put it up" : app.link === "looking" || app.link === "up" ? "Waiting for the screens" : `${(LINK_BADGES[app.link] ?? ["Not connected"])[0]}\nThe screens aren't answering`);
   if (frame) picture.append(frameCanvas(frame));
   return picture;
 }
 
 const LINK_BADGES = {
-  looking: ["STARTING", "idle"],
-  up: ["STARTING", "idle"],
-  down: ["NOT ANSWERING", "lost"],
-  lost: ["NOT ANSWERING", "lost"],
-  refused: ["NOT CONNECTED", "idle"],
-  badToken: ["NOT CONNECTED", "idle"],
+  looking: ["Starting", "idle"],
+  up: ["Starting", "idle"],
+  down: ["Not answering", "lost"],
+  lost: ["Not answering", "lost"],
+  refused: ["Not connected", "idle"],
+  badToken: ["Not connected", "idle"],
 };
 
 function renderLive() {
@@ -3063,7 +3063,7 @@ function renderLive() {
   if (shown && !app.wasShown && app.welcome) tuckWelcome(true);
   app.wasShown = Boolean(shown);
   const frozen = known && app.screens.frozen;
-  const [badge, look] = known ? (frozen ? ["FROZEN", "frozen"] : shown ? [logo ? "LOGO" : "LIVE", ""] : ["CLEAR", "clear"]) : LINK_BADGES[app.link];
+  const [badge, look] = known ? (frozen ? ["Frozen", "frozen"] : shown ? [logo ? "Logo" : "Live", ""] : ["Clear", "clear"]) : LINK_BADGES[app.link];
   put($("#onair"), badge);
   $("#onair").className = `onair ${look === "clear" || look === "idle" ? "off" : look}`.trim();
   $("#program").className = `program ${look}`.trim();
@@ -3073,11 +3073,9 @@ function renderLive() {
   const held = shown && !frame && $("#program canvas.frame");
   if (!held && !unchanged("program", known ? liveKey() : `link ${app.link}`, frame)) $("#program").replaceChildren(livePicture(shown, frame));
   const theme = shown && themeById(shown.theme);
-  fill($("#whatson"), JSON.stringify([frozen, shown?.what, theme?.name, wordsCleared(), known]), () => (frozen
-    ? [el("b", {}, "Frozen."), " Turn Freeze off to send changes."]
-    : shown
+  fill($("#whatson"), JSON.stringify([frozen, shown?.what, theme?.name, wordsCleared(), known, app.link]), () => (shown
     ? [el("b", {}, shown.what), theme ? ` in ${theme.name}` : "", ...(wordsCleared() ? [" · ", el("b", {}, "words cleared")] : [])]
-    : [known ? "Clear. Type words and show them." : "Waiting for the engine."]));
+    : [known ? "Clear. Type words and show them." : app.link === "looking" || app.link === "up" ? "Waiting for the engine." : app.link === "refused" ? "Can't reach the screens." : app.link === "badToken" ? "The screens didn't accept this computer's key." : "The screens aren't answering."]));
   $("#whatson").dataset.live = shown ? "live" : known ? "clear" : "unknown";
   announce("live", !known ? "" : frozen ? "Screens frozen" : shown ? `Live: ${shown.what}` : "Screens clear");
   renderSource();

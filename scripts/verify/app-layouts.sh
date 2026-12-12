@@ -88,7 +88,7 @@ ask saved 'd.$("#laySave").click();await d.until(s=>s.ids==="welcome-card")'
   && ok "Save stores the layout in the engine as the editor shows it" || fail "saving: app $(cat "$evidence/saved.json"), engine $("$cli" layout list 2>&1 | head -c 400)"
 [[ ",$(ui saved pick)," == *",welcome-card,"* ]] && ok "the words pane's layout list offers the saved layout" || fail "the words pane's layouts: $(ui saved pick)"
 
-ask shown 'd.$("#sheetLayouts").close();d.$("#layoutPick").value="welcome-card";d.type("#words","Welcome to church");await d.until(s=>!d.$("#showBtn").disabled);d.$("#showBtn").click();await d.until(s=>s.onair==="LIVE")'
+ask shown 'd.$("#sheetLayouts").close();d.$("#layoutPick").value="welcome-card";d.type("#words","Welcome to church");await d.until(s=>!d.$("#showBtn").disabled);d.$("#showBtn").click();await d.until(s=>s.onair==="Live")'
 "$cli" live status > "$evidence/status-shown.json" 2>> "$log"
 "$cli" frame --out "$evidence/frame-shown.png" > /dev/null 2>> "$log"
 [ "$(field "$evidence/status-shown.json" live layout)" = welcome-card ] && near "$(colour "$evidence/frame-shown.png" 960 $((${shape_y:-600} + 100)))" 00ff00 \
@@ -97,7 +97,7 @@ ask shown 'd.$("#sheetLayouts").close();d.$("#layoutPick").value="welcome-card";
 ask announced 'await d.until(s=>s.link==="up");d.$("#layoutsBtn").click();await d.until(s=>s.open&&s.ids==="welcome-card");d.$("#layList [data-layout=welcome-card]").click();await d.until(()=>!d.$("#layAddTo").hidden);d.$("#layAddTo").click();await d.until(()=>d.$("#sheetPlaylist").open);d.type("#plName","Sunday");await d.until(()=>!d.$("#plCreate").disabled);d.$("#plCreate").click();await d.until(()=>!d.$("#sheetPlaylist").open)'
 [ "$("$cli" playlist show sunday 2>> "$log" | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["items"]))')" = '[{"kind": "layout", "layout": "welcome-card"}]' ] && [ "$(ui announced open)" = False ] \
   && ok "Add to playlist in the Layouts sheet makes a playlist with the saved layout in it as an item of its own" || fail "adding the layout to a playlist: engine $("$cli" playlist show sunday 2>&1 | head -c 300), app $(cat "$evidence/announced.json")"
-ask announcement-live 'd.$("#words").value="";d.$("#shelves [data-shelf=playlists]").click();await d.until(()=>d.$("#shelf .item[data-playlist=sunday]"));d.$("#shelf .item[data-playlist=sunday]").click();await d.until(()=>d.$$("#cueSlides .card").length===1);d.$$("#cueSlides .card")[0].click();await d.until(s=>s.onair==="LIVE")'
+ask announcement-live 'd.$("#words").value="";d.$("#shelves [data-shelf=playlists]").click();await d.until(()=>d.$("#shelf .item[data-playlist=sunday]"));d.$("#shelf .item[data-playlist=sunday]").click();await d.until(()=>d.$$("#cueSlides .card").length===1);d.$$("#cueSlides .card")[0].click();await d.until(s=>s.onair==="Live")'
 "$cli" live status > "$evidence/status-announcement.json" 2>> "$log"
 "$cli" frame --out "$evidence/frame-announcement.png" > /dev/null 2>> "$log"
 [ "$(field "$evidence/status-announcement.json" live slide kind)" = layout ] && near "$(colour "$evidence/frame-announcement.png" 960 $((${shape_y:-600} + 100)))" 00ff00 \

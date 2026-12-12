@@ -37,12 +37,12 @@ words_lit() { printf 'await d.until(s=>s.words==="shown");const count=()=>{const
 stage_drawn() { printf 'await d.until(s=>s.stage==="shown");const count=()=>{const i=d.$("#miniStage canvas");if(!i||!i.width)return [0,0,0];const c=document.createElement("canvas");c.width=i.width;c.height=i.height;const g=c.getContext("2d");g.drawImage(i,0,0);const p=g.getImageData(0,0,c.width,c.height).data;let lit=0;for(let k=0;k<p.length;k+=4)if(p[k+3]>0&&p[k]+p[k+1]+p[k+2]>90)lit++;return [i.width,i.height,lit]};const end=Date.now()+30000;let [w,h,lit]=count();while(!(w>0&&lit>w*h/200)&&Date.now()<end){await d.hold(100);[w,h,lit]=count()}d.report({tag:"%s-px",w,h,lit});' "$1"; }
 px() { grep -m1 "\"tag\":\"$1-px\"" "$report" | python3 -I -c 'import json,sys; f=json.load(sys.stdin); print(f["w"], f["h"], f["lit"])'; }
 
-ask idle 'await d.until(s=>s.link==="up"&&s.onair==="CLEAR")'
+ask idle 'await d.until(s=>s.link==="up"&&s.onair==="Clear")'
 [ "$(ui idle clearWordsLabel)" = "Clear words" ] && [ "$(ui idle clearWords)" = off ] && [ "$(ui idle freeze)" = false ] && [ "$(ui idle all)" = false ] && [ "$(ui idle freezeDisabled)" = False ] \
   && ok "the live column has the Clear panel's Clear words key, Freeze and All screens, each off" || fail "the screen controls: $(cat "$evidence/idle.json")"
 
 "$cli" live show "Welcome to the morning service" > /dev/null 2>> "$log"
-ask shown 'await d.until(s=>s.onair==="LIVE");'"$(words_lit shown 'lit>2000')"
+ask shown 'await d.until(s=>s.onair==="Live");'"$(words_lit shown 'lit>2000')"
 read -r w h shown_lit < <(px shown)
 [ "$w $h" = "1920 1080" ] && [ "${shown_lit:-0}" -gt 2000 ] \
   && ok "the Words overlay picture is the engine's 1920x1080 stream screen with the live words on it: $shown_lit lit pixels" \
@@ -66,11 +66,11 @@ ask back 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"z",bubbl
 [ -z "$(ui back error)" ] && [ "$(status 's.get("screens")')" = null ] && [[ "$(ui back whatson)" != *"words cleared"* ]] \
   && ok "Z puts the words back on every screen" || fail "Z for the words: engine $(status 's.get("screens")'), app $(cat "$evidence/back.json")"
 
-ask frozen 'd.$("#freezeTog").click();await d.until(s=>s.freeze==="true"&&s.onair==="FROZEN")'
+ask frozen 'd.$("#freezeTog").click();await d.until(s=>s.freeze==="true"&&s.onair==="Frozen")'
 [ "$(status 's["screens"]["frozen"]')" = true ] && [[ "$(ui frozen whatson)" == Frozen.*"Turn Freeze off"* ]] && [ "$(ui frozen whatsonFits)" = True ] \
   && ok "Freeze holds the screens, and the live column says FROZEN and, uncut, $(ui frozen whatson)" || fail "Freeze: engine $(status 's.get("screens")'), app $(cat "$evidence/frozen.json")"
 
-ask thawed 'd.$("#freezeTog").click();await d.until(s=>s.freeze==="false"&&s.onair==="LIVE")'
+ask thawed 'd.$("#freezeTog").click();await d.until(s=>s.freeze==="false"&&s.onair==="Live")'
 [ -z "$(ui thawed error)" ] && [ "$(status 's.get("screens")')" = null ] \
   && ok "turning Freeze off lets the screens follow again" || fail "unfreezing: engine $(status 's.get("screens")'), app $(cat "$evidence/thawed.json")"
 

@@ -61,7 +61,7 @@ ask typed 'await d.until(s=>s.source.startsWith("Typed"))'
 [ "$(ui typed source)" = "Typed words, not in a playlist" ] && ok "typed words say they are not in a playlist" || fail "typed words: $(cat "$evidence/typed.json")"
 
 "$cli" live clear > /dev/null 2>> "$log"
-ask cleared 'await d.until(s=>s.onair==="CLEAR")'
+ask cleared 'await d.until(s=>s.onair==="Clear")'
 [ "$(ui cleared source)" = "" ] && ok "with the screens clear the line goes" || fail "cleared: $(cat "$evidence/cleared.json")"
 
 finish
