@@ -28,7 +28,7 @@ const ROOT_SHOW: i64 = 10;
 const ROOT_BOOT_VOLUME: i64 = 1;
 const ROOT_HOME: i64 = 2;
 
-const NOT_HERE: &str = "ProPresenter lists it but hasn't got its slides on this Mac. Open it in \
+const NOT_HERE: &str = "ProPresenter lists it but hasn't got its slides on this computer. Open it in \
                         ProPresenter so it downloads, then import again";
 const TOO_BIG: &str = "it's over 32 MB, more than any song needs";
 const NESTED: &str = "its playlist folders are nested more than 16 deep";

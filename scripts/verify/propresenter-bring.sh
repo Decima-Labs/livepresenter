@@ -197,7 +197,7 @@ want = {
     "Libraries/Default/Lamplit Shore.pro": (True, "Added Lamplit Shore to Songs. Left out 1 group no arrangement uses: Tag."),
     "Libraries/Default/Harbour Evening.pro6": (True, "Added Harbour Evening to Songs. Left out the slides' design: fonts, colours, backgrounds and layout."),
     "Libraries/Default/Plain Order.pro": (True, "Added Plain Order to Songs."),
-    "Playlists/Presentation › Easter Morning": (True, "Added playlist Easter Morning with 10 items, 3 media cues in Media. Left out 1 header with no name; 1 media or other cue; 1 song not brought over, so a placeholder keeps its place; 1 media file not found on this Mac, so a placeholder keeps its place."),
+    "Playlists/Presentation › Easter Morning": (True, "Added playlist Easter Morning with 10 items, 3 media cues in Media. Left out 1 header with no name; 1 media or other cue; 1 song not brought over, so a placeholder keeps its place; 1 media file not found on this computer, so a placeholder keeps its place."),
     "Playlists/Presentation › Midweek": (True, "Added playlist Midweek with 1 item."),
 }
 bad = [f"{k}: {rows.get(k)}" for k, v in want.items() if rows.get(k) != v]

@@ -844,7 +844,7 @@ impl Tally {
             (
                 self.not_found,
                 "media file",
-                format!(" not found on this Mac{KEPT}"),
+                format!(" not found on this computer{KEPT}"),
             ),
             (
                 self.refused,

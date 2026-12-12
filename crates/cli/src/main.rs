@@ -910,7 +910,7 @@ fn bring(client: &Client, folder: Option<PathBuf>) -> Result<String> {
     let folder = match folder {
         Some(folder) => folder,
         None => propresenter::bring::default_folder().ok_or_else(|| {
-            anyhow::anyhow!("this Mac has no Documents folder; name the ProPresenter folder")
+            anyhow::anyhow!("this computer has no Documents folder; name the ProPresenter folder")
         })?,
     };
     Ok(serde_json::to_string(&propresenter::bring::bring(

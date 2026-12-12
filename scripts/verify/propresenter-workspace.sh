@@ -4,10 +4,10 @@
 # groups and arrangements, including one saved only to the write-ahead log while ProPresenter is open, then each
 # playlist with its folder, its songs pointing at the songs just brought in the arrangement its item picks, its
 # header with its colour, its placeholder, its media cue as a media item from the workspace's Media folder, and a
-# song not on this Mac, a gone media file and a path that climbs out of the workspace as placeholders or left out.
+# song not on this computer, a gone media file and a path that climbs out of the workspace as placeholders or left out.
 # A presentation with no words, as a walk-in loop, sends the picture or video each cue puts up to Media, and a
 # playlist naming it plays them in its order, its gone video as a placeholder; one with no media either is refused.
-# A presentation whose slides aren't on this Mac and a damaged one get a refusal that quotes nothing, while themes
+# A presentation whose slides aren't on this computer and a damaged one get a refusal that quotes nothing, while themes
 # and scope-1 rows are passed over. Naming the workspace's own folder brings the same. ProPresenter's database,
 # log and shared memory are byte for byte as they were, nothing is added beside them, and a second run leaves
 # everything as it is.
@@ -103,13 +103,13 @@ want = {
     "All Songs/Lamplit Shore": (True, "Added Lamplit Shore to Songs. Left out 1 font shown in the nearest of ours: Helvetica; 1 group no arrangement uses: Tag."),
     "All Songs/Late Addition": (True, "Added Late Addition to Songs. Left out 1 font shown in the nearest of ours: Helvetica."),
     "Hymns/Plain Order": (True, "Added Plain Order to Songs. Left out 1 font shown in the nearest of ours: Helvetica."),
-    "Playlists › Easter Morning": (True, "Added playlist Easter Morning with 6 items, 1 media cue in Media. Left out 2 media or other cues; 1 song not brought over, so a placeholder keeps its place; 1 media file not found on this Mac, so a placeholder keeps its place."),
-    "Playlists › Midweek": (True, "Added playlist Midweek with 5 items, 2 media cues in Media. Left out 1 song not brought over, so a placeholder keeps its place; 1 media file not found on this Mac, so a placeholder keeps its place."),
-    "Events/Walk-In Loop": (True, "Added 2 media files to Media for the playlists that play it. Left out 1 media file not found on this Mac, so a placeholder keeps its place."),
+    "Playlists › Easter Morning": (True, "Added playlist Easter Morning with 6 items, 1 media cue in Media. Left out 2 media or other cues; 1 song not brought over, so a placeholder keeps its place; 1 media file not found on this computer, so a placeholder keeps its place."),
+    "Playlists › Midweek": (True, "Added playlist Midweek with 5 items, 2 media cues in Media. Left out 1 song not brought over, so a placeholder keeps its place; 1 media file not found on this computer, so a placeholder keeps its place."),
+    "Events/Walk-In Loop": (True, "Added 2 media files to Media for the playlists that play it. Left out 1 media file not found on this computer, so a placeholder keeps its place."),
 }
 refused = {
     "Events/Blank Deck": "it holds no slides with words",
-    "Hymns/Not Downloaded": "ProPresenter lists it but hasn't got its slides on this Mac",
+    "Hymns/Not Downloaded": "ProPresenter lists it but hasn't got its slides on this computer",
     "All Songs/Damaged": "it's damaged",
 }
 bad = [f"{k}: {rows.get(k)}" for k, v in want.items() if rows.get(k) != v]
@@ -123,7 +123,7 @@ if extra:
     bad.append(f"rows it should pass over: {sorted(extra)}")
 print("ok" if not bad else "; ".join(bad))
 PY
-[ "$(cat "$evidence/bring-check.txt")" = ok ] && ok "each presentation and playlist gets a row saying what was added and left out, the row only in the write-ahead log among them; one not on this Mac and a damaged one are refused quoting nothing; the theme and scope-1 rows are passed over" || fail "the rows: $(cat "$evidence/bring-check.txt")"
+[ "$(cat "$evidence/bring-check.txt")" = ok ] && ok "each presentation and playlist gets a row saying what was added and left out, the row only in the write-ahead log among them; one not on this computer and a damaged one are refused quoting nothing; the theme and scope-1 rows are passed over" || fail "the rows: $(cat "$evidence/bring-check.txt")"
 
 "$cli" song show lamplit-shore > "$evidence/lamplit.out" 2>&1
 python3 -I - "$evidence/lamplit.out" > "$evidence/lamplit-check.txt" <<'PY'
@@ -157,7 +157,7 @@ PY
 
 "$cli" playlist show easter-morning > "$evidence/easter.out" 2>&1
 python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1])); sys.exit(0 if p.get("folder") == "Sundays" and p["items"] == [{"kind": "header", "title": "Welcome", "color": "#0080ff"}, {"kind": "song", "song": "lamplit-shore", "arrangement": "Twice"}, {"kind": "placeholder", "title": "Not Downloaded"}, {"kind": "placeholder", "title": "Sermon"}, {"kind": "media", "media": "walk-in"}, {"kind": "placeholder", "title": "Bumper"}] else 1)' "$evidence/easter.out" \
-  && ok "Easter Morning sits in the Sundays folder with its blue header, the song in the arrangement its item picks, the song not on this Mac and the sermon as placeholders, the walk-in as a media item and the gone bumper as a placeholder" || fail "Easter Morning: $(head -c 400 "$evidence/easter.out")"
+  && ok "Easter Morning sits in the Sundays folder with its blue header, the song in the arrangement its item picks, the song not on this computer and the sermon as placeholders, the walk-in as a media item and the gone bumper as a placeholder" || fail "Easter Morning: $(head -c 400 "$evidence/easter.out")"
 "$cli" playlist show midweek > "$evidence/midweek.out" 2>&1
 python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1])); sys.exit(0 if "folder" not in p and p["items"] == [{"kind": "song", "song": "plain-order"}, {"kind": "media", "media": "deck-still"}, {"kind": "media", "media": "walk-in"}, {"kind": "placeholder", "title": "Gone Loop"}, {"kind": "placeholder", "title": "Blank Deck"}] else 1)' "$evidence/midweek.out" \
   && ok "Midweek, outside any folder, plays Plain Order, then the walk-in loop's still and walk-in in its order with its gone video as a placeholder, and the empty deck as a placeholder" || fail "Midweek: $(head -c 400 "$evidence/midweek.out")"

@@ -47,7 +47,7 @@ async fn take(
     message: &[u8],
 ) -> Result<(), String> {
     if !nearby(peer.ip()) {
-        return Err("it came from outside this Mac's own network".into());
+        return Err("it came from outside this computer's own network".into());
     }
     if network_routes::closed(shared, Door::Network(number))
         .await
