@@ -7937,7 +7937,7 @@ function linkFrom(fault) {
   switch (fault?.kind) {
     case "not_running": case "no_home": return "down";
     case "bad_token": return "badToken";
-    case "refused": return fault.status === 401 || fault.status === 403 ? "refused" : "up";
+    case "refused": return fault.status === 401 || fault.status === 403 ? "refused" : "lost";
     default: return "lost";
   }
 }
