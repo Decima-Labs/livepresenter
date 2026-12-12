@@ -53,8 +53,21 @@ evidence="$root/evidence/bibles/$(date +%Y%m%d-%H%M%S)-$$"
 setup mkdir -p "$evidence"
 tmp="${TMPDIR:-/tmp}"
 setup_into home mktemp -d "${tmp%/}/bibles-home.XXXXXX"
+real_cache="${HOME}/Library/Caches/livepresenter"
+cache_state() {
+  [ -d "$1" ] || { echo none; return; }
+  (cd "$1" && find bible-sources bibles-* -type f 2> /dev/null | LC_ALL=C sort | while read -r file; do
+    printf '%s %s\n' "$(shasum -a 256 < "$file" | cut -d' ' -f1)" "$file"
+  done)
+}
+real_before="$(cache_state "$real_cache")"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_BIBLES_DIR LIVEPRESENTER_CACHES
-bundled_dir="$("$root/scripts/bundled-bibles.sh" --bin "$bin")" || { echo "bibles: the bundled translations aren't ready; scripts/bundled-bibles.sh says why" >&2; rm -rf "${home:?}"; exit 2; }
+main_caches="$home/main-caches"
+setup mkdir -p "$main_caches/bible-sources"
+for zip in "$real_cache"/bible-sources/*.zip; do
+  [ -f "$zip" ] && setup cp "$zip" "$main_caches/bible-sources/"
+done
+bundled_dir="$(LIVEPRESENTER_CACHES="$main_caches" "$root/scripts/bundled-bibles.sh" --bin "$bin")" || { echo "bibles: the bundled translations aren't ready; scripts/bundled-bibles.sh says why" >&2; rm -rf "${home:?}"; exit 2; }
 export LIVEPRESENTER_HOME="$home" LIVEPRESENTER_BIBLES_DIR="$bundled_dir"
 log="$evidence/steps.log"
 failures=0
@@ -503,6 +516,21 @@ wait_gone "$engine_pid"
 kill -0 "$engine_pid" 2>/dev/null && { stop_engine; code=running; } || { wait "$engine_pid"; code=$?; engine_pid=""; }
 [ "$code" != running ] && [ "$code" != 0 ] && grep -qF "reinstall LivePresenter" "$evidence/broken-bundled.log" \
   && ok "a broken bundled translation stops the engine and says to reinstall" || fail "a broken bundled translation: exit $code $(tail -c 300 "$evidence/broken-bundled.log")"
+
+[ "$(cache_state "$real_cache")" = "$real_before" ] \
+  && ok "nothing in $real_cache was written, changed or removed: its source zips and built folders are as they were" \
+  || fail "the loop changed $real_cache: $(diff <(echo "$real_before") <(cache_state "$real_cache") | head -c 300)"
+stand_in="$home/stand-in-cache"
+setup mkdir -p "$stand_in/bible-sources" "$stand_in/bibles-planted"
+setup_to "$stand_in/bible-sources/eng-kjv_usfm-planted.zip" printf 'zip'
+stand_before="$(cache_state "$stand_in")"
+setup_to "$stand_in/bibles-planted/kjv.lpb" printf 'written by a run pointed at the real cache'
+[ "$(cache_state "$stand_in")" != "$stand_before" ] \
+  && ok "the check on the real cache sees a file written into it" || fail "the check on the real cache missed a file written into a stand-in for it"
+stand_before="$(cache_state "$stand_in")"
+setup_to "$stand_in/bible-sources/eng-kjv_usfm-planted.zip" printf 'changed'
+[ "$(cache_state "$stand_in")" != "$stand_before" ] \
+  && ok "the check on the real cache sees a source zip changed in place" || fail "the check on the real cache missed a source zip changed in place"
 
 if [ "$failures" -eq 0 ]; then
   note "bibles: passed; evidence in ${evidence#"$root"/}"
