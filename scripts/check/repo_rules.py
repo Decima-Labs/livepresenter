@@ -769,6 +769,61 @@ def app_icon_drawn(files: list[pathlib.Path], problems: list[str]) -> None:
                         "a blank square in Finder and the Dock; render the mark from crates/app/icons/icon.svg")
 
 
+WINDOWS_ICON = "crates/app/icons/icon.ico"
+WINDOWS_ICON_SIZES = (16, 24, 32, 48, 256)
+WINDOWS_ICON_SLACK = 3
+
+
+def windows_icon_drawn(files: list[pathlib.Path], problems: list[str]) -> None:
+    path = ROOT / WINDOWS_ICON
+    redo = "draw it again with scripts/app-icon-ico.py, which renders each size straight from crates/app/icons/icon.svg"
+    try:
+        drawer = importlib.util.spec_from_file_location("app_icon_ico", ROOT / "scripts/app-icon-ico.py")
+        if drawer is None or drawer.loader is None:
+            raise ImportError("scripts/app-icon-ico.py is missing")
+        icon_ico = importlib.util.module_from_spec(drawer)
+        drawer.loader.exec_module(icon_ico)
+    except ImportError as error:
+        problems.append(f"{WINDOWS_ICON}: can't render icon.svg to compare ({error}); pip install cairosvg pillow")
+        return
+    if path not in files:
+        problems.append(f"{WINDOWS_ICON}: missing, so tauri-build can't make the Windows app; {redo}")
+        return
+    data = path.read_bytes()
+    try:
+        reserved, kind, count = struct.unpack("<HHH", data[:6])
+        entries = [struct.unpack("<BBBBHHII", data[6 + 16 * i:22 + 16 * i]) for i in range(count)]
+    except struct.error:
+        problems.append(f"{WINDOWS_ICON}: not an icon file; {redo}")
+        return
+    if reserved != 0 or kind != 1:
+        problems.append(f"{WINDOWS_ICON}: not an icon file; {redo}")
+        return
+    found = []
+    for width, height, _, _, _, _, size, offset in entries:
+        side = width or 256
+        try:
+            drawn_width, drawn_height, pixels = png_pixels(data[offset:offset + size])
+        except (ValueError, zlib.error, struct.error) as error:
+            problems.append(f"{WINDOWS_ICON}: its {side} px picture is unreadable ({error}); {redo}")
+            continue
+        if (drawn_width, drawn_height) != (side, height or 256):
+            problems.append(f"{WINDOWS_ICON}: says {side} px but holds {drawn_width}x{drawn_height}; {redo}")
+            continue
+        colour, most = Counter(pixels).most_common(1)[0]
+        if most * 10 > len(pixels) * 9:
+            problems.append(f"{WINDOWS_ICON}: its {side} px picture is {most * 100 // len(pixels)}% one colour ({colour.hex()}); {redo}")
+        want = icon_ico.drawn(side).tobytes()
+        got = b"".join(pixels)
+        off = max((abs(a - b) for a, b in zip(want, got)), default=0) if len(want) == len(got) else 255
+        if off > WINDOWS_ICON_SLACK:
+            problems.append(f"{WINDOWS_ICON}: its {side} px picture is up to {off} levels off icon.svg rendered at {side} px, "
+                            f"so it was shrunk from a larger picture or isn't the mark; {redo}")
+        found.append(side)
+    if sorted(found) != sorted(WINDOWS_ICON_SIZES):
+        problems.append(f"{WINDOWS_ICON}: holds {sorted(found)} px, but Windows needs exactly {list(WINDOWS_ICON_SIZES)}; {redo}")
+
+
 UI_TOP_NAME = re.compile(r"^(?:async\s+)?(?:function\*?\s+([A-Za-z_$][\w$]*)|(?:const|let|var|class)\s+([A-Za-z_$][\w$]*))")
 
 
@@ -885,7 +940,8 @@ def main() -> int:
                   loops_hold_fixed_ports_serially,
                   loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs, security_adds_name_their_keychain,
                    page_clipboard_only, random_reads_end, counts_agree, one_undo_owner, one_settings_writer, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens,
-                  relative_hooks_path, harness_state_is_private):
+                  relative_hooks_path, harness_state_is_private,
+                  windows_icon_drawn):
         check(files, problems)
     for problem in problems:
         print(f"repo-rules: {problem}", file=sys.stderr)
