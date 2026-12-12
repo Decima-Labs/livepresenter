@@ -400,11 +400,7 @@ fn open_folder(folder: &str, home: Option<&Path>) -> Result<(PathBuf, OwnedFd), 
         Errno::NAMETOOLONG => Refusal::Folder("that folder's path is too long".into()),
         error => Refusal::Folder(format!("couldn't open that folder: {error}")),
     })?;
-    let resolved = rustix::fs::getpath(&handle)
-        .ok()
-        .and_then(|path| path.into_string().ok())
-        .ok_or_else(missing)?;
-    let resolved = PathBuf::from(resolved);
+    let resolved = path_of(&handle).ok_or_else(missing)?;
     if let Some(home) = home.and_then(|home| fs::canonicalize(home).ok())
         && resolved.starts_with(&home)
     {
@@ -413,6 +409,18 @@ fn open_folder(folder: &str, home: Option<&Path>) -> Result<(PathBuf, OwnedFd), 
         ));
     }
     Ok((resolved, handle))
+}
+
+#[cfg(target_os = "macos")]
+fn path_of(handle: &OwnedFd) -> Option<PathBuf> {
+    let path = rustix::fs::getpath(handle).ok()?;
+    path.into_string().ok().map(PathBuf::from)
+}
+
+#[cfg(target_os = "linux")]
+fn path_of(handle: &OwnedFd) -> Option<PathBuf> {
+    use std::os::fd::AsRawFd;
+    fs::read_link(format!("/proc/self/fd/{}", handle.as_raw_fd())).ok()
 }
 
 /// Everything in the library's folder is reached through this handle, never by path, so a link or
