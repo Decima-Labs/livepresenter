@@ -378,7 +378,7 @@ fn ended(code: Option<i32>) -> String {
         .map_or_else(|| "it couldn't be drawn".into(), Refusal::reason)
 }
 
-/// How much memory the child holds, by `ps`, since nothing on macOS caps it.
+/// How much memory the child holds, by `ps`, since nothing on the system caps it.
 pub(crate) fn memory(pid: u32) -> Option<u64> {
     let out = Command::new("/bin/ps")
         .args(["-o", "rss=", "-p", &pid.to_string()])

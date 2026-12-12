@@ -51,6 +51,7 @@ pub mod sync;
 pub mod theme;
 pub mod timers;
 pub mod usage;
+pub mod wording;
 pub mod xml;
 
 use std::borrow::Cow;

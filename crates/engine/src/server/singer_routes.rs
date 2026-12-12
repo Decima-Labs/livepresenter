@@ -1,4 +1,4 @@
-//! The sound input and channel the lead vocal arrives on ([`crate::singer`]): listing the Mac's
+//! The sound input and channel the lead vocal arrives on ([`crate::singer`]): listing the computer's
 //! inputs with the chosen one's level, choosing one, and turning Switch on or off so heard words can
 //! put another playlist song or group live.
 

@@ -1,5 +1,5 @@
 //! A playlist bundle: one file holding a playlist with the songs, imported themes and media it
-//! uses, to carry it to another Mac's library. It is a zip whose `bundle.json` part is a
+//! uses, to carry it to another computer's library. It is a zip whose `bundle.json` part is a
 //! [`BundleManifest`] and whose `media/<id>/` parts are each media item's files as the engine
 //! keeps them.
 
@@ -89,7 +89,7 @@ pub(crate) fn add_paths(
         routes::BUNDLES.into(),
         json!({ "post": {
             "operationId": "playlist_import",
-            "summary": "Imports a bundle another Mac exported: its playlist, and the songs, imported themes and media it carries that the library doesn't hold; what the library holds already is kept as it is. Refused whole, with nothing added, when any of it doesn't check out or the playlist's id is taken",
+            "summary": "Imports a bundle another computer exported: its playlist, and the songs, imported themes and media it carries that the library doesn't hold; what the library holds already is kept as it is. Refused whole, with nothing added, when any of it doesn't check out or the playlist's id is taken",
             "x-scope": "library:write",
             "x-cli": "playlist import",
             "requestBody": { "required": true, "content": { "application/zip": { "schema": { "type": "string", "contentMediaType": "application/zip", "maxLength": BUNDLE_MAX_BYTES } } } },
@@ -103,7 +103,7 @@ pub(crate) fn add_paths(
         routes::PLAYLIST_BUNDLE.into(),
         json!({ "get": {
             "operationId": "playlist_export",
-            "summary": "A bundle of the playlist with the songs, imported themes and media it uses, to import on another Mac; refused while it names a song or media item the library doesn't hold",
+            "summary": "A bundle of the playlist with the songs, imported themes and media it uses, to import on another computer; refused while it names a song or media item the library doesn't hold",
             "x-scope": "library:read",
             "x-cli": "playlist export",
             "parameters": [{

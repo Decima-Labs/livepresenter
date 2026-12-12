@@ -1,4 +1,4 @@
-//! A phone photo, JPEG or HEIF, read by the Mac's own decoder, `ImageIO`. It reads a HEIF photo's
+//! A phone photo, JPEG or HEIF, read by the computer's own decoder, `ImageIO`. It reads a HEIF photo's
 //! tiles and a photo's orientation itself and scales while it decodes, so a photo needs no
 //! FFmpeg run at all. The photo is untrusted, so the engine calls this only in a child process.
 

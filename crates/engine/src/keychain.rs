@@ -1,4 +1,4 @@
-//! Secrets kept in the login keychain, or in the keychain `LIVEPRESENTER_KEYCHAIN` names, which the
+//! Secrets kept in the login store of saved secrets, or in the store `LIVEPRESENTER_KEYCHAIN` names, which the
 //! verify loops point at a scratch one.
 
 use std::path::PathBuf;
@@ -25,20 +25,20 @@ impl Item {
     }
 
     /// # Errors
-    /// The keychain can't be opened or written.
+    /// The store of saved secrets can't be opened or written.
     pub fn store(&self, secret: &[u8]) -> Result<()> {
         imp::store(self, secret)
     }
 
     /// The secret, or None when none is kept.
     /// # Errors
-    /// The keychain can't be opened or read.
+    /// The store of saved secrets can't be opened or read.
     pub fn find(&self) -> Result<Option<Vec<u8>>> {
         imp::find(self)
     }
 
     /// # Errors
-    /// The keychain can't be opened, or the secret can't be removed.
+    /// The store of saved secrets can't be opened, or the secret can't be removed.
     pub fn forget(&self) -> Result<()> {
         imp::forget(self)
     }

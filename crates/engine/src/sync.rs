@@ -2,6 +2,7 @@
 //! tokens, and the library's header in the synced folder, which lets a code be checked without
 //! the folder ever holding the key.
 
+use livepresenter_api::wording::THIS_COMPUTER;
 use std::fmt::Write as _;
 use std::fs;
 use std::io::{ErrorKind, Read as _, Write as _};
@@ -382,9 +383,9 @@ impl Joined {
 
 /// The folder with no links left in its path, so the library stays where it was made even if a
 /// link along the way is later pointed elsewhere, and a handle to it.
-/// The engine's own home is refused, since no other Mac syncs it.
+/// The engine's own home is refused, since no other computer syncs it.
 fn open_folder(folder: &str, home: Option<&Path>) -> Result<(PathBuf, OwnedFd), Refusal> {
-    let missing = || Refusal::Folder("that folder doesn't exist on this computer".into());
+    let missing = || Refusal::Folder(format!("that folder doesn't exist on {THIS_COMPUTER}"));
     if !Path::new(folder).is_absolute() {
         return Err(Refusal::Folder(
             "the folder must be an absolute path".into(),
@@ -426,7 +427,7 @@ fn open_library(parent: &OwnedFd) -> Result<OwnedFd, Refusal> {
     )
     .map_err(|error| match error {
         Errno::NOENT => Refusal::Folder(format!(
-            "there's no {LIBRARY_FOLDER} folder in that folder; give the folder create was given, as this computer sees it"
+            "there's no {LIBRARY_FOLDER} folder in that folder; give the folder create was given, as {THIS_COMPUTER} sees it"
         )),
         Errno::LOOP | Errno::NOTDIR => Refusal::Folder(format!(
             "{LIBRARY_FOLDER} there is a link or a file, not the folder LivePresenter made"
@@ -532,11 +533,11 @@ fn read_header(library: &OwnedFd) -> Result<Header, Refusal> {
                     .is_ok()
                 {
                     Refusal::Folder(format!(
-                        "iCloud Drive hasn't downloaded {HEADER_FILE} to this computer yet; wait for it, then join again"
+                        "iCloud Drive hasn't downloaded {HEADER_FILE} to {THIS_COMPUTER} yet; wait for it, then join again"
                     ))
                 } else {
                     Refusal::Folder(format!(
-                        "there's no {HEADER_FILE} in {LIBRARY_FOLDER}; it may not have synced to this computer yet"
+                        "there's no {HEADER_FILE} in {LIBRARY_FOLDER}; it may not have synced to {THIS_COMPUTER} yet"
                     ))
                 },
             );

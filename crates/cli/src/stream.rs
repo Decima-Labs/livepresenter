@@ -10,12 +10,12 @@ use crate::record::Feed;
 pub enum StreamAction {
     /// Where streams go, whether one is going, and its bitrate, dropped frames and reconnects
     Status,
-    /// Set the server to stream to; the stream key is read from standard input and kept in the Keychain
+    /// Set the server to stream to; the stream key is read from standard input and kept among the saved secrets
     Set {
         /// The server's address, such as `rtmps://live.example.com/app`
         url: String,
     },
-    /// Forget the server and take its stream key out of the Keychain
+    /// Forget the server and take its stream key from the saved secrets
     Forget,
     /// Start streaming a screen, with the mixed sound, to the server set
     Start {

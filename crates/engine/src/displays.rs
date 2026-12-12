@@ -1,6 +1,6 @@
-//! The Mac's displays and which one each screen goes to, kept in the home's displays.json. A
-//! display is kept by macOS's number for it and by its name, size and place, so it's found again
-//! when it's plugged back in under a new number. While it's gone the screen goes nowhere: macOS
+//! The computer's displays and which one each screen goes to, kept in the home's displays.json. A
+//! display is kept by the system's number for it and by its name, size and place, so it's found again
+//! when it's plugged back in under a new number. While it's gone the screen goes nowhere: the system
 //! would otherwise move it onto the operator's own display.
 
 use std::path::{Path, PathBuf};
@@ -13,13 +13,13 @@ use serde::{Deserialize, Serialize};
 use winit::event_loop::ActiveEventLoop;
 use winit::monitor::MonitorHandle;
 
-/// A JSON file listing displays, read in place of asking the Mac, which is how the loops plug
+/// A JSON file listing displays, read in place of asking the computer, which is how the loops plug
 /// displays in and out without any on the machine they run on.
 pub const DISPLAYS_ENV: &str = "LIVEPRESENTER_DISPLAYS";
 const FAKE_MAX_BYTES: u64 = 64 << 10;
 
 /// Where each screen goes. The audience screen not chosen yet fills the first display that isn't
-/// the Mac's own, as a projector plugged in for the first service is where it belongs, and goes in
+/// the computer's own, as a projector plugged in for the first service is where it belongs, and goes in
 /// a window while there is none; each stage screen and the stream screen go nowhere until given a
 /// display, as most rooms show the stage on DeckLink or NDI and the stream only when a lobby or
 /// back-wall display is set.
@@ -229,7 +229,7 @@ pub fn find<'a>(kept: &KeptDisplay, displays: &'a [Display]) -> Option<&'a Displ
     }
 }
 
-/// The Mac's displays, each with the monitor a window is put on, which a made-up list lacks.
+/// The computer's displays, each with the monitor a window is put on, which a made-up list lacks.
 ///
 /// # Errors
 /// The made-up list named by `LIVEPRESENTER_DISPLAYS` couldn't be read.

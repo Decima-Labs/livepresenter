@@ -1,6 +1,7 @@
-//! Following a main Mac as its backup: the main's address and whether this Mac follows it, kept
-//! in follow.json, the main's key in the Keychain, and asking the main what it shows.
+//! Following a main computer as its backup: the main's address and whether this computer follows it, kept
+//! in follow.json, the main's key among the saved secrets, and asking the main what it shows.
 
+use livepresenter_api::wording::THIS_COMPUTER;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -43,7 +44,7 @@ pub struct Kept {
 
 #[derive(Debug, Default)]
 struct Heard {
-    /// The main's key, once read from the Keychain, so it isn't read at every beat.
+    /// The main's key, once read from the saved secrets, so it isn't read at every beat.
     key: Option<String>,
     at: Option<Instant>,
     waiting: Option<String>,
@@ -142,7 +143,7 @@ impl Follow {
     }
 
     /// # Errors
-    /// This Mac isn't a backup, or follow.json can't be saved.
+    /// This computer isn't a backup, or follow.json can't be saved.
     pub fn switch(&self, mode: Mode) -> Result<FollowStatus, Refusal> {
         let mut kept = self.kept.get();
         if kept.mode == Mode::Off {
@@ -226,7 +227,7 @@ impl Follow {
     }
 }
 
-/// The main's name as its address gives it: `booth-mac` for `http://booth-mac.local:1026`.
+/// The main's name as its address gives it: `booth-computer` for `http://booth-computer.local:1026`.
 fn main_name(address: &str) -> String {
     let host = address.strip_prefix("http://").unwrap_or(address);
     let host = host.rsplit_once(':').map_or(host, |(host, _)| host);
@@ -312,7 +313,7 @@ fn ask<T: DeserializeOwned>(address: &str, key: &str, path: &str) -> Result<T, R
         .read_json()
         .map_err(|_| {
             Refusal::Unreachable(
-                "the main gave an answer this computer can't read; are both on the same LivePresenter version?".into(),
+                format!("the main gave an answer {THIS_COMPUTER} can't read; are both on the same LivePresenter version?"),
             )
         })
 }

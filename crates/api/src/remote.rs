@@ -1,5 +1,5 @@
 //! The phone remote: a page on the church's network that a phone pairs with using a short PIN
-//! shown on this Mac. A paired phone that runs the screens steps the live cue on and back and
+//! shown on this computer. A paired phone that runs the screens steps the live cue on and back and
 //! clears them; one that only watches sees what is live.
 
 use schemars::{JsonSchema, SchemaGenerator};
@@ -60,7 +60,7 @@ pub enum RemoteStatus {
     On {
         /// The port phones reach the page on.
         port: u16,
-        /// The address to open on a phone on the same network, such as `http://booth-mac.local:1025`.
+        /// The address to open on a phone on the same network, such as `http://booth-computer.local:1025`.
         address: String,
         /// The phones paired now.
         phones: Vec<PairedPhone>,

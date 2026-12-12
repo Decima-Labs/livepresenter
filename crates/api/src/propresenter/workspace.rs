@@ -28,7 +28,11 @@ const ROOT_SHOW: i64 = 10;
 const ROOT_BOOT_VOLUME: i64 = 1;
 const ROOT_HOME: i64 = 2;
 
+#[cfg(not(target_os = "macos"))]
 const NOT_HERE: &str = "ProPresenter lists it but hasn't got its slides on this computer. Open it in \
+                        ProPresenter so it downloads, then import again";
+#[cfg(target_os = "macos")]
+const NOT_HERE: &str = "ProPresenter lists it but hasn't got its slides on this Mac. Open it in \
                         ProPresenter so it downloads, then import again";
 const TOO_BIG: &str = "it's over 32 MB, more than any song needs";
 const NESTED: &str = "its playlist folders are nested more than 16 deep";
@@ -162,7 +166,7 @@ impl Workspace {
     /// The `.pro` bytes `ProPresenter` would have saved the presentation as.
     ///
     /// # Errors
-    /// Its slides aren't on this Mac, or its row is too big or damaged.
+    /// Its slides aren't on this computer, or its row is too big or damaged.
     pub fn pro(&self, presentation: &Presentation) -> Result<Vec<u8>, String> {
         Ok(pro(&self.root(presentation)?))
     }
@@ -172,7 +176,7 @@ impl Workspace {
     /// over.
     ///
     /// # Errors
-    /// Its slides aren't on this Mac, or its row is too big or damaged.
+    /// Its slides aren't on this computer, or its row is too big or damaged.
     pub fn deck(&self, presentation: &Presentation) -> Result<Vec<DeckCue>, String> {
         let root = self.root(presentation)?;
         Ok(cues(&root)
@@ -320,7 +324,7 @@ impl Workspace {
         }
     }
 
-    /// The picture, video or sound a cue plays: the first path it saves that's still on this Mac,
+    /// The picture, video or sound a cue plays: the first path it saves that's still on this computer,
     /// or else the first it saves.
     fn media_of(&self, cue: &LoroValue) -> Option<PathBuf> {
         let files: Vec<PathBuf> = urls(cue)
@@ -335,7 +339,7 @@ impl Workspace {
             .cloned()
     }
 
-    /// Where on this Mac a path the library saved points.
+    /// Where on this computer a path the library saved points.
     fn resolve(&self, url: Url<'_>) -> Option<PathBuf> {
         let below = |from: PathBuf, path: &str| {
             let path = Path::new(path);

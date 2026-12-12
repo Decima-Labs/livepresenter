@@ -1,4 +1,4 @@
-//! The Mac's displays, and which one each screen goes to: like a projector set up once in the
+//! The computer's displays, and which one each screen goes to: like a projector set up once in the
 //! booth, the choice is kept by the display, found again when it's plugged back in, and while
 //! it's gone the screen goes nowhere rather than onto the operator's own display.
 
@@ -11,11 +11,11 @@ use crate::routes;
 /// The longest display id the engine takes.
 pub const DISPLAY_ID_MAX: usize = 64;
 
-/// A display connected to this Mac.
+/// A display connected to this computer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Display {
-    /// macOS's number for the display while it stays connected.
+    /// The system's number for the display while it stays connected.
     pub id: String,
     pub name: String,
     /// Its size in pixels.
@@ -24,11 +24,11 @@ pub struct Display {
     /// Where its top left corner sits in the arrangement of displays, in pixels.
     pub x: i32,
     pub y: i32,
-    /// Whether it is the Mac's main display, with the menu bar: the operator's own screen.
+    /// Whether it is the computer's main display, with the menu bar: the operator's own screen.
     pub main: bool,
 }
 
-/// A screen that can go to one of the Mac's displays.
+/// A screen that can go to one of the computer's displays.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum DisplayScreen {
@@ -61,7 +61,7 @@ impl DisplayScreen {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "to", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Placement {
-    /// A window the operator can move, wherever macOS puts it.
+    /// A window the operator can move, wherever the system puts it.
     Window,
     /// The display with this id, filling it unless `full_screen` is false.
     Display { display: String, full_screen: bool },
@@ -101,12 +101,12 @@ pub struct ScreenDisplay {
     pub chosen: Chosen,
     /// Whether the screen is put anywhere now: false while it's off or its display is unplugged.
     pub shown: bool,
-    /// The display it fills or sits on now; null in a window macOS places, or when not shown.
+    /// The display it fills or sits on now; null in a window the system places, or when not shown.
     pub on: Option<String>,
     pub full_screen: bool,
 }
 
-/// The Mac's displays and where each screen goes.
+/// The computer's displays and where each screen goes.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Displays {
@@ -156,7 +156,7 @@ pub(crate) fn add_paths(
         json!({
             "get": {
                 "operationId": "screen_displays",
-                "summary": "List the Mac's displays and where each screen goes",
+                "summary": "List the computer's displays and where each screen goes",
                 "x-scope": "live:view",
                 "x-cli": "screens displays",
                 "responses": listed("The displays"),

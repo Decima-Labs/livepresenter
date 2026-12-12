@@ -137,28 +137,28 @@ enum Action {
     /// What songs, passages and media open as
     #[command(subcommand)]
     Library(LibraryAction),
-    /// Sharing the library with other engines through a folder this Mac syncs
+    /// Sharing the library with other engines through a folder this computer syncs
     #[command(subcommand)]
     Sync(sync::SyncAction),
     /// Pulling service plans from Planning Center into playlists
     #[command(subcommand)]
     PlanningCenter(planning_center::PlanningCenterAction),
-    /// The API on this Mac's network, for Companion or a second Mac, each with a token of its own
+    /// The API on this computer's network, for Companion or a second computer, each with a token of its own
     #[command(subcommand)]
     Network(network::NetworkAction),
-    /// MIDI in: a note or program change from a pad or keyboard on this Mac runs a stored macro
+    /// MIDI in: a note or program change from a pad or keyboard on this computer runs a stored macro
     #[command(subcommand)]
     Midi(midi::MidiAction),
     /// Following the singer: the sound input and channel the lead vocal arrives on, such as Dante
     #[command(subcommand)]
     Singer(singer::SingerAction),
-    /// Recording a screen, with the mixed sound, to a movie file on this Mac
+    /// Recording a screen, with the mixed sound, to a movie file on this computer
     #[command(subcommand)]
     Record(record::RecordAction),
     /// Streaming a screen, with the mixed sound, to an RTMP or RTMPS server
     #[command(subcommand)]
     Stream(stream::StreamAction),
-    /// A backup Mac: follow the main Mac's live screens, and take over when it fails
+    /// A backup computer: follow the main computer's live screens, and take over when it fails
     #[command(subcommand)]
     Follow(follow::FollowAction),
     /// Bringing a ProPresenter library over
@@ -910,7 +910,10 @@ fn bring(client: &Client, folder: Option<PathBuf>) -> Result<String> {
     let folder = match folder {
         Some(folder) => folder,
         None => propresenter::bring::default_folder().ok_or_else(|| {
-            anyhow::anyhow!("this computer has no Documents folder; name the ProPresenter folder")
+            anyhow::anyhow!(
+                "{} has no Documents folder; name the ProPresenter folder",
+                livepresenter_api::wording::THIS_COMPUTER
+            )
         })?,
     };
     Ok(serde_json::to_string(&propresenter::bring::bring(

@@ -1,6 +1,7 @@
 //! Streaming a screen with the mixed sound ([`crate::stream`]): where streams go, starting one
-//! and stopping it. Only a person at this Mac sets or forgets the server and its key.
+//! and stopping it. Only a person at this computer sets or forgets the server and its key.
 
+use livepresenter_api::wording::THIS_COMPUTER;
 use std::sync::Arc;
 
 use axum::extract::rejection::JsonRejection;
@@ -53,7 +54,7 @@ fn far(door: Door) -> Option<Response> {
     (door != Door::Local).then(|| {
         problem(
             ProblemCode::FarDevice,
-            "only a person at this computer can set or forget where it streams",
+            &format!("only a person at {THIS_COMPUTER} can set or forget where it streams"),
         )
     })
 }

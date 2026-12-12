@@ -159,7 +159,7 @@ impl Tool {
             }),
             Self::SyncNow => json!({
                 "name": self.name(),
-                "description": "Sync the library with the church's shared folder now rather than at the next pass: send this Mac's changes and take the others'",
+                "description": "Sync the library with the church's shared folder now rather than at the next pass: send this computer's changes and take the others'",
                 "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
                 "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
             }),

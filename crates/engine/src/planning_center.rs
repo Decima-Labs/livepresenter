@@ -1,5 +1,5 @@
-//! Planning Center Services: a personal access token kept in the macOS Keychain, the next plans
-//! of each service type, and a plan's items. The token's secret lives only in the Keychain and
+//! Planning Center Services: a personal access token saved on this computer, the next plans
+//! of each service type, and a plan's items. The token's secret lives only among the saved secrets and
 //! in the Authorization header of a request to Planning Center; it is never logged or answered.
 
 use std::path::PathBuf;
@@ -28,7 +28,7 @@ const ACCOUNT: &str = "personal-access-token";
 const HOST: &str = "https://api.planningcenteronline.com";
 /// Lets a verify loop point the engine at a stand-in Planning Center; only loopback is taken.
 pub const URL_ENV: &str = "LIVEPRESENTER_PLANNING_CENTER_URL";
-/// Lets a verify loop keep the token in a scratch keychain instead of the login keychain.
+/// Lets a verify loop keep the token in a scratch store of saved secrets instead of the login one.
 pub const KEYCHAIN_ENV: &str = "LIVEPRESENTER_KEYCHAIN";
 const API_VERSION: &str = "2018-11-01";
 const BODY_MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -170,11 +170,11 @@ pub struct PlanningCenter {
     links: Mutex<Vec<LinkedPlan>>,
     keychain: Option<PathBuf>,
     host: String,
-    /// The Keychain account, one per engine home, so one home's token never serves another.
+    /// The account for the saved secret, one per engine home, so one home's token never serves another.
     account: String,
     organization: Mutex<Option<Label>>,
     live: Mutex<LiveSetting>,
-    /// Held while the file and the Keychain item change together; never across a network call.
+    /// Held while the file and the saved item change together; never across a network call.
     changing: Mutex<()>,
 }
 
@@ -298,7 +298,7 @@ impl PlanningCenter {
     }
 
     /// # Errors
-    /// The Keychain item or the file couldn't be removed.
+    /// The saved item or the file couldn't be removed.
     pub fn disconnect(&self) -> Result<PlanningCenterStatus, Refusal> {
         let _changing = self.changing();
         remove_if_present(&self.file).map_err(Refusal::Store)?;
@@ -457,7 +457,7 @@ impl PlanningCenter {
             if keychain::load(self.keychain.as_deref(), &self.account)
                 .is_ok_and(|bytes| bytes.is_none())
             {
-                tracing::warn!("the Planning Center token isn't in the Keychain; now off");
+                tracing::warn!("the Planning Center token isn't among the saved secrets; now off");
                 if let Err(error) = remove_if_present(&self.file) {
                     tracing::warn!(
                         error = format!("{error:#}"),

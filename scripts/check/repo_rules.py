@@ -877,22 +877,198 @@ def relative_hooks_path(files: list[pathlib.Path], problems: list[str]) -> None:
                         "absolute worktree rewrite is repaired even when a tool is missing")
 
 
-ENGINE_STRING_DIRS = ("crates/engine/src/", "crates/api/src/propresenter/", "crates/api/src/problem.rs")
-MAC_IN_STRING = re.compile(r'"[^"\n]*\b[Tt]his Mac\b[^"\n]*"')
+import re
+
+MAC_WORD = re.compile(
+    r"(?i)(?<![a-z0-9])(?:macs?|macos|macintosh|macbook|keychain|finder|system settings|apple silicon)(?![a-z])"
+    r"|(?-i:-mac\b)|(?-i:-Mac\b)"
+)
+PATH_LITERALS = {
+    ("crates/app/src/bundled.rs", "Contents/MacOS"),
+    ("crates/cli/src/install.rs", "LivePresenter.app/Contents/MacOS/"),
+    ("crates/decklink-sys/src/ndi.rs", "/Library/NDI SDK for Apple/lib/macOS"),
+}
+
+
+def rust_texts(text: str) -> list[tuple[int, int, str, str]]:
+    out = []
+    i, n = 0, len(text)
+    while i < n:
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            if text.startswith("///", i) and not text.startswith("////", i) or text.startswith("//!", i):
+                out.append((i, j, text[i + 3:j], "doc"))
+            i = j
+            continue
+        if text.startswith("/*", i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if text.startswith("/*", j):
+                    depth, j = depth + 1, j + 2
+                elif text.startswith("*/", j):
+                    depth, j = depth - 1, j + 2
+                else:
+                    j += 1
+            i = j
+            continue
+        if text[i] == "'":
+            m = re.match(r"'(\\.|[^\\'])'", text[i:])
+            i += m.end() if m else 1
+            continue
+        raw = re.match(r"(?:b?r)(#*)\"", text[i:])
+        if raw and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
+            end = '"' + raw.group(1)
+            j = text.find(end, i + raw.end())
+            j = n if j < 0 else j
+            out.append((i, j + len(end), text[i + raw.end():j], "str"))
+            i = j + len(end)
+            continue
+        if text[i] == '"' or text.startswith('b"', i) and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
+            start = i + (2 if text[i] == "b" else 1)
+            j, buf = start, []
+            while j < n and text[j] != '"':
+                if text[j] == "\\":
+                    buf.append(text[j:j + 2])
+                    j += 2
+                    continue
+                buf.append(text[j])
+                j += 1
+            out.append((i, j + 1, "".join(buf), "str"))
+            i = j + 1
+            continue
+        i += 1
+    return out
+
+
+def joined_texts(text: str) -> list[tuple[int, str, str]]:
+    pieces = rust_texts(text)
+    out: list[tuple[int, str, str]] = []
+    docs: list[tuple[int, str]] = []
+    for start, end, body, kind in pieces:
+        if kind == "doc":
+            docs.append((start, body))
+            continue
+        out.append((start, re.sub(r"\\\r?\n\s*", "", body), "str"))
+    run: list[tuple[int, str]] = []
+    def flush() -> None:
+        if len(run) > 1:
+            out.append((run[0][0], " ".join(b.strip() for _, b in run), "doc"))
+    for start, body in docs:
+        if run:
+            between = text[text.find("\n", run[-1][0]):start]
+            if between.count("\n") > 1 or between.strip("\n ").strip() not in ("///", "//!"):
+                flush()
+                run = []
+        run.append((start, body))
+        out.append((start, body, "doc"))
+    flush()
+    for m in re.finditer(r"\bconcat!\s*[\(\[]", text):
+        inside = [(s, b) for s, e, b, k in pieces if k == "str" and m.end() <= s]
+        close = _closing(text, m.end() - 1)
+        parts = [re.sub(r"\\\r?\n\s*", "", b) for s, b in inside if s < close]
+        if len(parts) > 1:
+            out.append((m.start(), "".join(parts), "concat"))
+    return out
+
+
+def _closing(text: str, open_at: int) -> int:
+    depth = 0
+    for j in range(open_at, len(text)):
+        if text[j] in "([{":
+            depth += 1
+        elif text[j] in ")]}":
+            depth -= 1
+            if depth == 0:
+                return j
+    return len(text)
+
+
+def macos_only_spans(text: str) -> list[tuple[int, int]]:
+    spans = []
+    for m in re.finditer(r"#\!?\[cfg\(\s*target_os\s*=\s*\"macos\"\s*\)\]", text):
+        j = m.end()
+        depth_paren = 0
+        arrow = False
+        while j < len(text):
+            c = text[j]
+            if c == "=" and text.startswith("=>", j) and depth_paren == 0:
+                arrow = True
+            elif c == "," and arrow and depth_paren == 0:
+                spans.append((m.start(), j + 1))
+                break
+            if c in "([":
+                depth_paren += 1
+            elif c in ")]":
+                depth_paren -= 1
+                if depth_paren < 0:
+                    break
+            elif c == "{" and depth_paren == 0:
+                spans.append((m.start(), _closing(text, j) + 1))
+                break
+            elif c == ";" and depth_paren == 0:
+                spans.append((m.start(), j + 1))
+                break
+            elif c == "#" and depth_paren == 0 and text.startswith("#[cfg", j) is False and j > m.end() and text[j - 1] == "\n":
+                pass
+            j += 1
+    return spans
+
+
+def _inside_env_name(shown: str, hit) -> bool:
+    a, b = hit.start(), hit.end()
+    while a > 0 and (shown[a - 1].isupper() or shown[a - 1].isdigit() or shown[a - 1] == "_"):
+        a -= 1
+    while b < len(shown) and (shown[b].isupper() or shown[b].isdigit() or shown[b] == "_"):
+        b += 1
+    token = shown[a:b]
+    return "_" in token and token.isupper()
+
+
+def mac_words_in_rust(name: str, text: str) -> list[tuple[int, str]]:
+    found = []
+    spans = macos_only_spans(text)
+    consts = {}
+    for m in re.finditer(r"\bconst\s+([A-Z][A-Z0-9_]*)\s*:\s*&(?:'static\s+)?str\s*=\s*", text):
+        consts[m.group(1)] = m.end()
+    pieces = rust_texts(text)
+    values = {}
+    for cname, at in consts.items():
+        for s, e, b, k in pieces:
+            if k == "str" and s == at:
+                value = re.sub(r"\\\r?\n\s*", "", b)
+                if (name, value) not in PATH_LITERALS:
+                    values[cname] = value
+    for start, body, kind in joined_texts(text):
+        if any(a <= start < b for a, b in spans):
+            continue
+        if kind == "str":
+            before = text[max(0, start - 40):start]
+            if re.search(r"target_os\s*=\s*$", before) and body == "macos":
+                continue
+            if (name, body) in PATH_LITERALS:
+                continue
+        shown = body
+        if kind == "str":
+            for cname, value in values.items():
+                if re.search(r"\{\s*" + cname + r"\s*[}:]", body):
+                    shown = shown + " " + value
+        hit = next((h for h in MAC_WORD.finditer(shown)
+                        if not _inside_env_name(shown, h)), None)
+        if hit:
+            found.append((text.count("\n", 0, start) + 1, hit.group(0)))
+    return found
 
 
 def engine_strings_say_computer(files: list[pathlib.Path], problems: list[str]) -> None:
     for path in sorted(files):
         name = rel(path)
-        if path.suffix != ".rs" or not name.startswith(ENGINE_STRING_DIRS):
+        if path.suffix != ".rs" or not name.startswith("crates/"):
             continue
-        for number, line in enumerate(read(path).splitlines(), 1):
-            if line.lstrip().startswith("//") or "tracing::" in line:
-                continue
-            found = MAC_IN_STRING.search(line)
-            if found:
-                problems.append(f"{name}:{number}: {found.group(0)} says this Mac, but the engine's messages reach Windows and Linux "
-                                "operators: say this computer, or the main computer")
+        for number, word in mac_words_in_rust(name, read(path)):
+            problems.append(f"{name}:{number}: {word!r} names a Mac, macOS, the Keychain, the Finder, System Settings or Apple Silicon, "
+                            "but the engine's messages, OpenAPI summaries, CLI help and doc comments reach Windows and Linux operators: "
+                            "say this computer, the main computer, or saved")
 
 
 def main() -> int:

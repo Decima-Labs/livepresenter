@@ -9,7 +9,7 @@ use livepresenter_api::sync::{SyncCreate, SyncJoin};
 pub enum SyncAction {
     /// Say whether this engine shares its library, and through which folder
     Status,
-    /// Start a shared library in a folder this Mac syncs, such as one in iCloud Drive or Dropbox, and print the code to join it with, once
+    /// Start a shared library in a folder this computer syncs, such as one in iCloud Drive or Dropbox, and print the code to join it with, once
     Create {
         #[arg(long)]
         folder: PathBuf,

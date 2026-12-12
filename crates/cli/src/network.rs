@@ -7,7 +7,7 @@ use livepresenter_api::network::NetworkOn;
 pub enum NetworkAction {
     /// Say whether other computers on this network can reach the API, and the address they use
     Status,
-    /// Let Companion or a second Mac on this network reach the API, each with a token from `tokens new`.
+    /// Let Companion or a second computer on this network reach the API, each with a token from `tokens new`.
     /// A lighting desk sends OSC to the same port: a command's route as the address, such as
     /// /v1/live/next, then its token, then the command's JSON body if it has one
     On {
@@ -15,7 +15,7 @@ pub enum NetworkAction {
         #[arg(long)]
         port: Option<u16>,
     },
-    /// Close the API to other computers, so only apps on this Mac reach it
+    /// Close the API to other computers, so only apps on this computer reach it
     Off,
 }
 

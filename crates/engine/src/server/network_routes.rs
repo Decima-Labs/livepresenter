@@ -1,5 +1,5 @@
-//! The API on the church's network, for Companion or a second Mac. It is the same API this Mac's
-//! apps reach, on a listener of its own that only a person on this Mac can open, and its guard
+//! The API on the church's network, for Companion or a second computer. It is the same API this computer's
+//! apps reach, on a listener of its own that only a person on this computer can open, and its guard
 //! ([`super::Door::Network`]) takes no request without a token of the computer's own. The same
 //! port takes OSC over UDP from a lighting desk ([`super::osc`]).
 
@@ -145,7 +145,11 @@ async fn turn_on(
         *wide = Some(start(&shared, sockets, port));
     }
     drop(wide);
-    tracing::info!(by = caller.id, port, "opened the API to this Mac's network");
+    tracing::info!(
+        by = caller.id,
+        port,
+        "opened the API to this computer's network"
+    );
     Json(described(&shared).await).into_response()
 }
 
@@ -171,7 +175,7 @@ async fn turn_off(
             "the API is closed to the network now, but network.json couldn't be saved, so it opens again when the engine restarts; see the engine log",
         );
     }
-    tracing::info!(by = caller.id, "closed the API to this Mac's network");
+    tracing::info!(by = caller.id, "closed the API to this computer's network");
     Json(NetworkStatus::Off).into_response()
 }
 

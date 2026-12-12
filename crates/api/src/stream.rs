@@ -1,5 +1,5 @@
 //! Streaming a screen with the mixed sound to an RTMP or RTMPS server, such as a video
-//! site's. The stream key is kept in the Keychain and never shown or logged.
+//! site's. The stream key is kept among the saved secrets and never shown or logged.
 
 use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
@@ -20,7 +20,7 @@ pub const KBPS_DEFAULT: u32 = 6000;
 pub struct StreamDestination {
     /// The server's address without the key, such as `rtmps://a.rtmps.youtube.com/live2`.
     pub url: String,
-    /// The stream key; kept in the Keychain and never sent back.
+    /// The stream key; kept among the saved secrets and never sent back.
     pub key: String,
 }
 
@@ -79,7 +79,7 @@ pub struct Streaming {
 pub struct StreamStatus {
     /// The server's address; null until one is set.
     pub url: Option<String>,
-    /// Whether a stream key is kept in the Keychain.
+    /// Whether a stream key is kept among the saved secrets.
     pub key_kept: bool,
     /// Null while nothing is streaming.
     pub streaming: Option<Streaming>,
@@ -132,7 +132,7 @@ pub(crate) fn add_paths(
         json!({
             "put": {
                 "operationId": "stream_destination_set",
-                "summary": "Set the server to stream to and its stream key, which goes in the Keychain",
+                "summary": "Set the server to stream to and its stream key, which goes among the saved secrets",
                 "x-scope": "admin",
                 "x-cli": "stream set",
                 "requestBody": body(generator.subschema_for::<StreamDestination>().to_value()),
@@ -140,7 +140,7 @@ pub(crate) fn add_paths(
             },
             "delete": {
                 "operationId": "stream_destination_forget",
-                "summary": "Forget the server and remove its stream key from the Keychain",
+                "summary": "Forget the server and remove its stream key from the saved secrets",
                 "x-scope": "admin",
                 "x-cli": "stream forget",
                 "responses": ok("Nowhere to stream"),

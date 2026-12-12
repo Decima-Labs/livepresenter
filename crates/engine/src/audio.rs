@@ -1,7 +1,7 @@
 //! Walk-in music: FFmpeg decodes each track in its own process, a thread here mixes them, each
 //! dissolving into the next with equal-power gains, and writes the mix in real time to FFmpeg's
 //! sound output, or to the file `LIVEPRESENTER_AUDIO_SINK` names, which is how the loops listen
-//! without a sound reaching the Mac's speakers.
+//! without a sound reaching the computer's speakers.
 
 use std::collections::{BTreeMap, HashMap};
 use std::f64::consts::FRAC_PI_2;
@@ -33,10 +33,10 @@ const AHEAD: Duration = Duration::from_millis(100);
 /// Decoded chunks a track keeps waiting: half a second.
 const WAITING: usize = 50;
 /// How long before its crossfade the next track's decoder starts, so its sound is waiting when the crossfade begins
-/// even when FFmpeg is slow to start on a busy Mac.
+/// even when FFmpeg is slow to start on a busy computer.
 const LEAD: Duration = Duration::from_secs(2);
 /// How long a new track may take to decode its first chunk before play gives up; longer than a
-/// busy Mac needs to start FFmpeg, shorter than an operator waits for Next.
+/// busy computer needs to start FFmpeg, shorter than an operator waits for Next.
 const READY: Duration = Duration::from_secs(5);
 /// How long the meter holds a peak before a quieter one takes its place.
 const PEAK_HOLD: Duration = Duration::from_millis(100);
@@ -254,7 +254,7 @@ impl Drop for Audio {
     }
 }
 
-/// Where a mix plays: the sound output and its channels, None for the Mac's default, and where
+/// Where a mix plays: the sound output and its channels, None for the computer's default, and where
 /// else it goes as it's written.
 #[derive(Debug, Default)]
 pub struct Destination {
@@ -637,7 +637,7 @@ impl Voice {
     }
 
     /// Waits until `heard`, when the chunk mixed now reaches the room, for a chunk the decoder hasn't
-    /// made yet. The mix runs ahead of the clock, so a decoder slow to start or held up on a busy Mac
+    /// made yet. The mix runs ahead of the clock, so a decoder slow to start or held up on a busy computer
     /// would otherwise leave gaps of silence in sound that comes in time.
     fn wait_chunk(&mut self, heard: Instant) {
         if self.primed.is_some() || self.ended {

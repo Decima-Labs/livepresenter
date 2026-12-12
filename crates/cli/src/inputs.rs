@@ -4,7 +4,7 @@ use livepresenter_api::client::Client;
 
 #[derive(Debug, Clone, Copy, Subcommand)]
 pub enum InputAction {
-    /// List the cameras and capture cards connected to this Mac as JSON; show one live with
+    /// List the cameras and capture cards connected to this computer as JSON; show one live with
     /// `livepresenter live cue '{"kind":"input","input":"<input>"}'`
     List,
 }

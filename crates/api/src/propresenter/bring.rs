@@ -2,6 +2,7 @@
 //! point at the songs just brought. What each song left out is said beside it. The library is
 //! either the workspace `ProPresenter` keeps in Application Support or a folder of files.
 
+use crate::wording::THIS_COMPUTER;
 use std::collections::{HashMap, HashSet};
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -110,7 +111,7 @@ pub enum BringError {
     Client(#[from] ClientError),
 }
 
-/// Where `ProPresenter` 7 keeps its library on this Mac: its workspace when there is one, as
+/// Where `ProPresenter` 7 keeps its library on this computer: its workspace when there is one, as
 /// in every version since it stopped saving files.
 #[must_use]
 pub fn default_folder() -> Option<PathBuf> {
@@ -122,7 +123,7 @@ fn library() -> Option<PathBuf> {
     workspace::find(&folder).map(|_| folder)
 }
 
-/// The folders `ProPresenter` 7 and 6 keep their libraries in on this Mac, those that are there.
+/// The folders `ProPresenter` 7 and 6 keep their libraries in on this computer, those that are there.
 /// A workspace is the library, any files in Documents left from before it.
 #[must_use]
 pub fn usual_folders() -> Vec<PathBuf> {
@@ -382,7 +383,7 @@ struct MediaFiles {
 
 impl MediaFiles {
     /// The file a cue plays: at the path `ProPresenter` saved when it's still there, or else the
-    /// file of the same name under the folder being brought, as when the library moved Macs.
+    /// file of the same name under the folder being brought, as when the library moved computers.
     fn find(&self, saved: &Path) -> Option<PathBuf> {
         let here = |path: &Path| {
             std::fs::symlink_metadata(path)
@@ -485,6 +486,10 @@ fn relative(folder: &Path, path: &Path) -> String {
 }
 
 /// What a file left in iCloud Drive and not downloaded yet is said to be, with how to fix it.
+#[cfg(not(target_os = "macos"))]
+pub const IN_ICLOUD: &str = "it's in iCloud, not downloaded yet. In your files, right-click the \
+                             ProPresenter folder and choose Download Now, then import again";
+#[cfg(target_os = "macos")]
 pub const IN_ICLOUD: &str = "it's in iCloud, not downloaded yet. In Finder, right-click the \
                              ProPresenter folder and choose Download Now, then import again";
 
@@ -844,7 +849,7 @@ impl Tally {
             (
                 self.not_found,
                 "media file",
-                format!(" not found on this computer{KEPT}"),
+                format!(" not found on {THIS_COMPUTER}{KEPT}"),
             ),
             (
                 self.refused,

@@ -20,7 +20,7 @@ macro_rules! sound_codecs {
 
 pub const DIR_ENV: &str = "LIVEPRESENTER_FFMPEG_DIR";
 /// When set, H.264 and HEVC recording (and H.264 streaming) skip `VideoToolbox` and use software
-/// encoders (`libopenh264` / `libkvazaar`), as when the Mac's encoder won't start.
+/// encoders (`libopenh264` / `libkvazaar`), as when the computer's encoder won't start.
 pub const NO_VIDEOTOOLBOX_ENV: &str = "LIVEPRESENTER_NO_VIDEOTOOLBOX";
 pub const VIDEO_DEVICES: &str = "AVFoundation video devices:";
 const H264_VIDEOTOOLBOX: &str = "h264_videotoolbox";
@@ -253,7 +253,7 @@ impl Tools {
         Ok(rgba)
     }
 
-    /// Starts decoding `file`'s first video stream, with `VideoToolbox` where the Mac can, as
+    /// Starts decoding `file`'s first video stream, with `VideoToolbox` where the computer can, as
     /// `width` x `height` RGBA frames at a steady `rate` on the child's standard output, starting
     /// `from` a point in it, mirrored left to right when `flip` and then turned by `rotation`.
     pub fn stream(
@@ -288,7 +288,7 @@ impl Tools {
         command.spawn().context("starting FFmpeg")
     }
 
-    /// FFmpeg's list of the Mac's cameras, capture cards and screens, one
+    /// FFmpeg's list of the computer's cameras, capture cards and screens, one
     /// `[index] name  [uid:id]` a line under `AVFoundation video devices:`. Nothing is captured.
     pub fn video_devices(&self) -> Result<String> {
         let mut command = quiet(&self.ffmpeg);
@@ -313,7 +313,7 @@ impl Tools {
         Ok(log)
     }
 
-    /// Starts capturing the camera or capture card macOS knows as `unique_id` at `rate` frames a
+    /// Starts capturing the camera or capture card the system knows as `unique_id` at `rate` frames a
     /// second, as `width` x `height` RGBA frames on the child's standard output.
     pub fn camera(&self, unique_id: &str, rate: &str, width: u32, height: u32) -> Result<Child> {
         let mut command = quiet(&self.ffmpeg);
@@ -441,7 +441,7 @@ impl Tools {
         command.spawn().context("starting FFmpeg")
     }
 
-    /// Listens to `channel`, counting from 1, of the sound input macOS knows as `unique_id`, as
+    /// Listens to `channel`, counting from 1, of the sound input the system knows as `unique_id`, as
     /// 16 kHz mono 16-bit samples on the child's standard output.
     pub fn voice(&self, unique_id: &str, channel: u16) -> Result<Child> {
         let mut command = quiet(&self.ffmpeg);
@@ -554,7 +554,7 @@ impl Tools {
 
     /// Starts FFmpeg sending `channels` of `f32` samples at [`SOUND_RATE`], written to its
     /// standard input, to the first channels of the sound output at `device` in
-    /// [`Self::sound_devices`]' list, or the Mac's default for none.
+    /// [`Self::sound_devices`]' list, or the computer's default for none.
     pub fn speaker(&self, device: Option<u32>, channels: u16) -> Result<Child> {
         let mut command = quiet(&self.ffmpeg);
         command
@@ -574,7 +574,7 @@ impl Tools {
         command.spawn().context("starting FFmpeg's sound output")
     }
 
-    /// FFmpeg's list of the Mac's sound devices, inputs among them, one `[index] name, id` a line.
+    /// FFmpeg's list of the computer's sound devices, inputs among them, one `[index] name, id` a line.
     /// Nothing is played: the input is empty.
     pub fn sound_devices(&self) -> Result<String> {
         let mut command = quiet(&self.ffmpeg);
@@ -715,7 +715,7 @@ fn h264_video(command: &mut Command, encoder: &str, bitrate: &str, kind: StreamK
 }
 
 /// `-c:v` and picture options for HEVC: `VideoToolbox` keeps realtime NV12; software uses yuv420p
-/// with a fast Kvazaar preset so the Mac keeps up at 30 frames a second.
+/// with a fast Kvazaar preset so the computer keeps up at 30 frames a second.
 fn hevc_video(command: &mut Command, encoder: &str, bitrate: &str) {
     command.args(["-c:v", encoder, "-b:v", bitrate, "-tag:v", "hvc1"]);
     if encoder == HEVC_VIDEOTOOLBOX {

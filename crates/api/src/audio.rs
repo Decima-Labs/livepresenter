@@ -1,4 +1,4 @@
-//! Walk-in music: a list of sound items from the media library played through the Mac's sound
+//! Walk-in music: a list of sound items from the media library played through the computer's sound
 //! output, one dissolving into the next, until it's stopped with a fade.
 
 use std::borrow::Cow;
@@ -126,14 +126,14 @@ pub struct AudioStatus {
     pub paused: bool,
 }
 
-/// A sound output on this Mac that walk-in music can play through.
+/// A sound output on this computer that walk-in music can play through.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AudioOutput {
-    /// macOS's id for the device, which stays the same when it's unplugged and plugged back in.
+    /// The system's id for the device, which stays the same when it's unplugged and plugged back in.
     pub device: String,
     pub name: String,
-    /// Whether it is the Mac's default sound output.
+    /// Whether it is the computer's default sound output.
     pub default: bool,
     /// How many channels it plays, two to a pair.
     pub channels: u16,
@@ -151,11 +151,11 @@ pub struct ChosenOutput {
     pub pair: u16,
 }
 
-/// The Mac's sound outputs and the one walk-in music and video sound play through.
+/// The computer's sound outputs and the one walk-in music and video sound play through.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AudioOutputs {
-    /// Walk-in music's; null plays through the Mac's default output.
+    /// Walk-in music's; null plays through the computer's default output.
     pub chosen: Option<ChosenOutput>,
     /// Video sound's; null follows walk-in music's.
     #[serde(default)]
@@ -167,7 +167,7 @@ pub struct AudioOutputs {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct AudioOutputChoice {
-    /// A `device` from the list of outputs; null is the Mac's default output for walk-in music,
+    /// A `device` from the list of outputs; null is the computer's default output for walk-in music,
     /// and for video sound follows walk-in music's.
     pub device: Option<String>,
     /// Choose video sound's output rather than walk-in music's.
@@ -206,7 +206,7 @@ pub(crate) fn add_paths(
         routes::AUDIO_PLAY.into(),
         json!({ "post": {
             "operationId": "audio_play",
-            "summary": "Play sound items in turn through the Mac's sound output, each dissolving into the next, in place of any playing",
+            "summary": "Play sound items in turn through the computer's sound output, each dissolving into the next, in place of any playing",
             "x-scope": "live:control",
             "x-cli": "audio play",
             "requestBody": body(generator.subschema_for::<AudioPlay>().to_value()),
@@ -247,7 +247,7 @@ pub(crate) fn add_paths(
         json!({
             "get": {
                 "operationId": "audio_outputs",
-                "summary": "List the Mac's sound outputs and the one walk-in music and video sound play through",
+                "summary": "List the computer's sound outputs and the one walk-in music and video sound play through",
                 "x-scope": "live:view",
                 "x-cli": "audio outputs",
                 "responses": listed("The outputs"),
