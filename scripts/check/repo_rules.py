@@ -986,7 +986,11 @@ def _closing(text: str, open_at: int) -> int:
 
 def macos_only_spans(text: str) -> list[tuple[int, int]]:
     spans = []
+    quoted = [(s, e) for s, e, _, _ in rust_texts(text)]
     for m in re.finditer(r"#\!?\[cfg\(\s*target_os\s*=\s*\"macos\"\s*\)\]", text):
+        line_start = text.rfind("\n", 0, m.start()) + 1
+        if text[line_start:m.start()].strip() or any(s <= m.start() < e for s, e in quoted):
+            continue
         j = m.end()
         depth_paren = 0
         arrow = False
