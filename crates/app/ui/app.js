@@ -354,7 +354,7 @@ function wordsCleared() {
 }
 
 // Each transition the app offers, as "kind:ms"; Clear is offered a cut or a fade.
-const MOVES = [["cut", "Cut"], ["dissolve:500", "Dissolve 0.5 s"], ["dissolve:1000", "Dissolve 1 s"], ["dissolve:2000", "Dissolve 2 s"], ["fade_through_black:1000", "Through black 1 s"], ["fade_through_black:2000", "Through black 2 s"], ["push:500", "Push 0.5 s"], ["push:1000", "Push 1 s"], ["wipe:500", "Wipe 0.5 s"], ["wipe:1000", "Wipe 1 s"]];
+const MOVES = [["cut", "Cut"], ["dissolve:500", "Dissolve 0.5 s"], ["dissolve:1000", "Dissolve 1 s"], ["dissolve:2000", "Dissolve 2 s"], ["fade_through_black:500", "Through black 0.5 s"], ["fade_through_black:1000", "Through black 1 s"], ["fade_through_black:2000", "Through black 2 s"], ["push:500", "Push 0.5 s"], ["push:1000", "Push 1 s"], ["wipe:500", "Wipe 0.5 s"], ["wipe:1000", "Wipe 1 s"]];
 // A prop cuts, dissolves or wipes in; any other kind would move the slide under it.
 const PROP_MOVES = [["cut", "Cut"], ["dissolve:500", "Dissolve 0.5 s"], ["dissolve:1000", "Dissolve 1 s"], ["wipe:500", "Wipe 0.5 s"], ["wipe:1000", "Wipe 1 s"]];
 const CLEAR_MOVES = [["cut", "Cut"], ["dissolve:500", "Fade 0.5 s"], ["dissolve:1000", "Fade 1 s"], ["dissolve:2000", "Fade 2 s"]];
@@ -3039,7 +3039,10 @@ function renderThemes() {
 }
 
 function livePicture(shown, frame) {
-  const words = shown && (app.live.type === "text" || app.live.slide?.kind === "text") ? shown.text : "";
+  // The engine frame is what the screens show. Typed lyrics under it only stand in until a frame
+  // arrives; once it does, leave them off so a dissolving or keyed frame can't stack glyphs on the
+  // Live preview the way the stage and words minis already avoid.
+  const words = !frame && shown && (app.live.type === "text" || app.live.slide?.kind === "text") ? shown.text : "";
   const picture = slide(words, shown ? themeById(shown.theme) : null, shown ? "" : app.live !== null ? "Nothing on screen\nClick a slide to put it up" : "Not connected\nThe engine isn't answering");
   if (frame) picture.append(frameCanvas(frame));
   return picture;
@@ -8970,7 +8973,8 @@ function screenOutputs(screen) {
 
 function outputsText(list) {
   if (list === null) return "unknown";
-  return list.map((o) => o.text).join(", ") || "no DeckLink or NDI";
+  // The audience window on this Mac is the usual output when nothing is sent to a card or NDI.
+  return list.map((o) => o.text).join(", ") || "this Mac's window";
 }
 
 function renderOutputs() {

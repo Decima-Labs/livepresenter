@@ -194,7 +194,7 @@ impl JsonSchema for TransitionMs {
 pub enum TransitionKind {
     /// Straight to the next.
     Cut,
-    /// The next fades in over the last.
+    /// Both slides crossfade: the last fades out as the next fades in.
     #[default]
     Dissolve,
     /// The next slides in from the right, pushing the last off to the left.

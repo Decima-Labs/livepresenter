@@ -74,7 +74,7 @@ wait_for "verse 1 to come back" '[ "$(moves verse-1)" = "- | - wipe:500 -" ]' "m
 ask chip-set "$(right "$(chip 'Verse 1')")$(choose 'Dissolve 2 s')"'await d.until(s=>s.chips.includes("Verse 1 · Dissolve 2 s"));'"$(right "$(chip 'Chorus')")$(choose 'Push 1 s')"'await d.until(s=>s.chips.includes("Chorus · Push 1 s"))'
 ask reopened "$(right "$(chip 'Verse 1')")"
 wait_for "the chorus to push" '[ "$(moves chorus)" = "push:1000 | - -" ]' "moves chorus" && [ "$(moves verse-1)" = "dissolve:2000 | - - -" ] \
-  && [ "$(menu reopened)" = "$verse / Screen's transition / Cut / Dissolve 0.5 s / Dissolve 1 s / ✓ Dissolve 2 s / Through black 1 s / Through black 2 s / Push 0.5 s / Push 1 s / Wipe 0.5 s / Wipe 1 s" ] \
+  && [ "$(menu reopened)" = "$verse / Screen's transition / Cut / Dissolve 0.5 s / Dissolve 1 s / ✓ Dissolve 2 s / Through black 0.5 s / Through black 1 s / Through black 2 s / Push 0.5 s / Push 1 s / Wipe 0.5 s / Wipe 1 s" ] \
   && ok "a group chip lists the transitions for its group, sets it, reads \"Verse 1 · Dissolve 2 s\" after, and ticks the group's transition" \
   || fail "a group chip's transitions: verse $(moves verse-1), chorus $(moves chorus), app $(cat "$evidence/chip-set.json") $(cat "$evidence/reopened.json")"
 
