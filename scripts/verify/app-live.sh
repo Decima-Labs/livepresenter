@@ -14,7 +14,8 @@
 # first connection and after) says NOT ANSWERING or NOT CONNECTED in the badge and Not connected / The screens
 # aren't answering on the monitor, with a footer that never says the screens are running, and that the badge is a polite
 # status; that a key the engine answers 403 says NOT CONNECTED in the neutral grey, that frozen screens give the badge
-# and monitor the amber frozen look, that in light mode NOT ANSWERING's words are #b01218, and that the launch markup,
+# and monitor the amber frozen look in the dark and light themes with words that read on it, that the idle monitor stays the neutral line colour and the
+# lost one the live red, that a link that is up with no state read yet says STARTING in grey, that in light mode NOT ANSWERING's words are #b01218, and that the launch markup,
 # before app.js runs, has the badge say STARTING in the neutral grey look
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
@@ -22,7 +23,7 @@
 # Paths: ^crates/app/
 loop=app-live
 usage="usage: scripts/verify/app-live.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then drives the app's UI as an operator would: it checks the app finds the engine, lists its themes, sends typed words in the chosen theme and clears them through the API, puts them back on Z until something else goes live, follows changes made elsewhere, and says so when the engine stops"
-snap='return {tag,empties:["#program","#miniWords"].map(q=>(($(q+" .empty")||{}).textContent||"").replace(/\n/g," / ")).join(" | "),link:$("#link").dataset.state||"",onair:$("#onair").textContent,badge:$("#onair").className,role:$("#onair").getAttribute("role")+"/"+$("#onair").getAttribute("aria-live"),foot:$("#footText").textContent,well:$("#program").className,badgeColour:getComputedStyle($("#onair")).color,wellColour:getComputedStyle($("#program")).backgroundColor,liveColour:(()=>{const e=document.createElement("i");e.style.color="var(--live)";document.body.append(e);const c=getComputedStyle(e).color;e.remove();return c})(),badgeBg:getComputedStyle($("#onair")).backgroundColor,warnColour:(()=>{const e=document.createElement("i");e.style.background="var(--warn)";document.body.append(e);const c=getComputedStyle(e).backgroundColor;e.remove();return c})(),wellRule:[...document.styleSheets].flatMap(s=>[...s.cssRules]).filter(r=>r.selectorText===".program.frozen").map(r=>r.style.background).join(),theme:document.documentElement.dataset.theme||"",whatson:$("#whatson").dataset.live||"",whatsonText:$("#whatson").textContent,said:$("#said")?.textContent??"none",program:($("#program .txt")||{textContent:""}).textContent,programColor:($("#program .txt")||{style:{}}).style.color||"",themes:[...document.querySelectorAll("#themes .theme")].map(b=>b.dataset.theme),pressed:($("#themes [aria-pressed=true]")||{dataset:{}}).dataset.theme||"",showDisabled:$("#showBtn").disabled,clearDisabled:($("#clearAll").dataset.up!=="true"),toast:$("#toast")?.classList.contains("on")?$("#toastText").textContent+($("#toastUndo").hidden?"":" +undo"):"",err:$("#sendErr").hidden?"":$("#sendErr").textContent,brand:[...$(".brand").children].map(e=>(e.getAttribute("aria-hidden")==="true"?"shown:":"read:")+e.textContent).join(" ")}'
+snap='const tok=(n)=>{const e=document.createElement("i");e.style.color="var(--"+n+")";document.body.append(e);const c=getComputedStyle(e).color;e.remove();return c};return {tag,empties:["#program","#miniWords"].map(q=>(($(q+" .empty")||{}).textContent||"").replace(/\n/g," / ")).join(" | "),link:$("#link").dataset.state||"",onair:$("#onair").textContent,badge:$("#onair").className,role:$("#onair").getAttribute("role")+"/"+$("#onair").getAttribute("aria-live"),foot:$("#footText").textContent,well:$("#program").className,badgeColour:getComputedStyle($("#onair")).color,wellColour:getComputedStyle($("#program")).backgroundColor,liveColour:tok("live"),liveText:tok("live-text"),warnInk:tok("warn-ink"),lineColour:tok("line"),badgeBg:getComputedStyle($("#onair")).backgroundColor,warnColour:tok("warn"),contrast:(()=>{const el=$("#onair"),lum=(c)=>{const [r,g,b]=c.match(/[\d.]+/g).slice(0,3).map(Number).map(v=>{v/=255;return v<=.03928?v/12.92:Math.pow((v+.055)/1.055,2.4)});return .2126*r+.7152*g+.0722*b},a=lum(getComputedStyle(el).color),b=lum(getComputedStyle(el).backgroundColor);return ((Math.max(a,b)+.05)/(Math.min(a,b)+.05)).toFixed(2)})(),theme:document.documentElement.dataset.theme||"",whatson:$("#whatson").dataset.live||"",whatsonText:$("#whatson").textContent,said:$("#said")?.textContent??"none",program:($("#program .txt")||{textContent:""}).textContent,programColor:($("#program .txt")||{style:{}}).style.color||"",themes:[...document.querySelectorAll("#themes .theme")].map(b=>b.dataset.theme),pressed:($("#themes [aria-pressed=true]")||{dataset:{}}).dataset.theme||"",showDisabled:$("#showBtn").disabled,clearDisabled:($("#clearAll").dataset.up!=="true"),toast:$("#toast")?.classList.contains("on")?$("#toastText").textContent+($("#toastUndo").hidden?"":" +undo"):"",err:$("#sendErr").hidden?"":$("#sendErr").textContent,brand:[...$(".brand").children].map(e=>(e.getAttribute("aria-hidden")==="true"?"shown:":"read:")+e.textContent).join(" ")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 launch="$root/crates/app/ui/index.html"
 python3 -I - "$launch" > "$evidence/launch.json" <<'PY'
@@ -165,8 +166,8 @@ proxy_pid=$!
 wait_for "the held proxy to start" '[ -f "$held/engine.json" ]'
 setup touch "$held/slow"
 start_app held "LIVEPRESENTER_HOME=$held"
-ask held 'await d.until(s=>s.link==="looking"&&s.empties!=="")'
-[ "$(ui held onair)" = STARTING ] && [ "$(ui held badge)" = "onair off" ] && [ "$(ui held well)" = "program idle" ] && [[ "$(ui held empties)" == "Waiting for the screens |"* ]] && [ "$(ui held foot)" = "Starting the screens" ] \
+ask held 'await d.until(s=>s.link==="looking"&&s.empties!=="");await d.hold(350)'
+[ "$(ui held onair)" = STARTING ] && [ "$(ui held badge)" = "onair off" ] && [ "$(ui held well)" = "program idle" ] && [[ "$(ui held empties)" == "Waiting for the screens |"* ]] && [ "$(ui held foot)" = "Starting the screens" ] && [ "$(ui held wellColour)" = "$(ui held lineColour)" ] \
   && ok "while the first live read is held the badge says STARTING in grey over a quiet monitor waiting for the screens" \
   || fail "while the first live read is held the app shows $(cat "$evidence/held.json")"
 stop "$proxy_pid"; proxy_pid=""
@@ -178,15 +179,20 @@ proxy_pid=$!
 wait_for "the failing proxy to start" '[ -f "$broken/engine.json" ]'
 setup touch "$broken/fail"
 start_app broken "LIVEPRESENTER_HOME=$broken"
-ask broken-first 'await d.until(s=>s.link==="lost")'
+ask broken-first 'await d.until(s=>s.link==="lost");await d.hold(350)'
 setup rm "$broken/fail"
 ask broken-up 'await d.until(s=>s.link==="up")'
+ask unknown 'while(app.polling)await d.hold(20);app.polling=true;app.live=null;renderLive();renderLink();await d.hold(350)'
+ask unknown-done 'app.polling=false'
 setup touch "$broken/fail"
-ask broken-after 'await d.until(s=>s.link==="lost")'
-fivehundred() { [ "$(ui "$1" onair)" = "NOT ANSWERING" ] && [ "$(ui "$1" well)" = "program lost" ] && [[ "$(ui "$1" empties)" == "Not connected / The screens aren't answering |"* ]] && [[ "$(ui "$1" foot)" == "Screens not answering"* ]]; }
-fivehundred broken-first && [ "$(ui broken-up foot)" = "Screens running" ] && fivehundred broken-after \
+ask broken-after 'await d.until(s=>s.link==="lost");await d.hold(350)'
+fivehundred() { [ "$(ui "$1" onair)" = "NOT ANSWERING" ] && [ "$(ui "$1" well)" = "program lost" ] && [[ "$(ui "$1" empties)" == "Not connected / The screens aren't answering |"* ]] && [[ "$(ui "$1" foot)" == "Screens not answering"* ]] && [ "$(ui "$1" wellColour)" = "$(ui "$1" liveColour)" ] && [ "$(ui "$1" badgeColour)" = "$(ui "$1" liveText)" ]; }
+fivehundred broken-first && [ "$(ui broken-up foot)" = "Screens running" ] && [ "$(ui broken-up onair)" = CLEAR ] && fivehundred broken-after \
   && ok "a 500 from the state read says NOT ANSWERING in the badge, monitor and footer before the first connection and after one" \
   || fail "a 500 from the state read: first $(cat "$evidence/broken-first.json"), then $(cat "$evidence/broken-up.json"), then $(cat "$evidence/broken-after.json")"
+[ "$(ui unknown link)" = up ] && [ "$(ui unknown onair)" = STARTING ] && [ "$(ui unknown badge)" = "onair off" ] && [ "$(ui unknown well)" = "program idle" ] && [ "$(ui unknown wellColour)" = "$(ui unknown lineColour)" ] \
+  && ok "with the link up and the first state not yet read the badge says STARTING in grey over a quiet monitor, as before the link came up" \
+  || fail "with the link up and no state read the app shows $(cat "$evidence/unknown.json")"
 stop "$proxy_pid"; proxy_pid=""
 
 # In light mode NOT ANSWERING uses the darker --live-text #b01218, so the words pass 4.5:1 on the badge.
@@ -210,7 +216,7 @@ viewer="$(token_for viewer --scope live:view --scope library:read)"
 start_app badbyte "LIVEPRESENTER_TOKEN=$viewer"$'\377'
 ask badbyte 'await d.until(s=>s.link==="badToken");d.$("#clearAll").click();await d.hold(800)'
 "$cli" live status > "$evidence/after-badbyte.json" 2>> "$log"
-[ "$(ui badbyte link)" = badToken ] && [ "$(ui badbyte onair)" = "NOT CONNECTED" ] && [ "$(ui badbyte badge)" = "onair off" ] && [ "$(ui badbyte well)" = "program idle" ] && [[ "$(ui badbyte empties)" == "Not connected / The screens aren't answering |"* ]] && [ "$(field "$evidence/after-badbyte.json" live type)" = text ] \
+[ "$(ui badbyte link)" = badToken ] && [ "$(ui badbyte onair)" = "NOT CONNECTED" ] && [ "$(ui badbyte badge)" = "onair off" ] && [ "$(ui badbyte well)" = "program idle" ] && [ "$(ui badbyte wellColour)" = "$(ui badbyte lineColour)" ] && [[ "$(ui badbyte empties)" == "Not connected / The screens aren't answering |"* ]] && [ "$(field "$evidence/after-badbyte.json" live type)" = text ] \
   && ok "a LIVEPRESENTER_TOKEN that isn't UTF-8 is called invalid, never swapped for the engine's own token, and the badge says NOT CONNECTED in STARTING's neutral grey, not red" \
   || fail "with a non-UTF-8 token the app shows $(cat "$evidence/badbyte.json") and the engine $(field "$evidence/after-badbyte.json" live)"
 
@@ -224,33 +230,38 @@ grep -qF "$viewer" "$report" "$evidence/app.log" && fail "a token reached the ev
 # Frozen: the badge and the monitor take the amber frozen look, not the live red.
 "$cli" live show "Words held by Freeze" > /dev/null 2>> "$log"
 "$cli" live freeze > /dev/null 2>> "$log"
+readable() { python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1]) >= 4.5 else 1)' "$1"; }
 start_app frozen
-ask frozen 'await d.until(s=>s.onair==="FROZEN")'
-[ "$(ui frozen onair)" = FROZEN ] && [ "$(ui frozen badge)" = "onair frozen" ] && [ "$(ui frozen well)" = "program frozen" ] && [ "$(ui frozen badgeBg)" = "$(ui frozen warnColour)" ] && [ -n "$(ui frozen wellRule)" ] && [ "$(ui frozen wellRule)" = "var(--warn)" ] \
+ask frozen 'await d.until(s=>s.onair==="FROZEN");await d.hold(350)'
+[ "$(ui frozen onair)" = FROZEN ] && [ "$(ui frozen badge)" = "onair frozen" ] && [ "$(ui frozen well)" = "program frozen" ] && [ "$(ui frozen badgeBg)" = "$(ui frozen warnColour)" ] && [ "$(ui frozen wellColour)" = "$(ui frozen warnColour)" ] && [ "$(ui frozen badgeColour)" = "$(ui frozen warnInk)" ] && readable "$(ui frozen contrast)" \
   && ok "with the screens frozen the badge says FROZEN and the badge and monitor take the amber frozen look" \
   || fail "with the screens frozen the app shows $(cat "$evidence/frozen.json")"
+ask frozen-light 'document.documentElement.dataset.theme="light";await d.hold(350)'
+[ "$(ui frozen-light theme)" = light ] && [ "$(ui frozen-light onair)" = FROZEN ] && [ "$(ui frozen-light badgeBg)" = "$(ui frozen-light warnColour)" ] && [ "$(ui frozen-light wellColour)" = "$(ui frozen-light warnColour)" ] && [ "$(ui frozen-light badgeColour)" = "$(ui frozen-light warnInk)" ] && readable "$(ui frozen-light contrast)" \
+  && ok "in light mode the frozen badge and monitor are the amber of that theme and the badge's words are readable on it" \
+  || fail "with the screens frozen in light mode the app shows $(cat "$evidence/frozen-light.json")"
 "$cli" live unfreeze > /dev/null 2>> "$log"
 
 # Refused: a key that can't see what's live is answered 403, and the badge says NOT CONNECTED in the neutral grey.
 barred="$(token_for barred --scope library:read)"
 start_app refused "LIVEPRESENTER_TOKEN=$barred"
-ask refused 'await d.until(s=>s.link==="refused")'
-[ "$(ui refused link)" = refused ] && [ "$(ui refused onair)" = "NOT CONNECTED" ] && [ "$(ui refused badge)" = "onair off" ] && [ "$(ui refused well)" = "program idle" ] && [[ "$(ui refused empties)" == "Not connected / The screens aren't answering |"* ]] \
+ask refused 'await d.until(s=>s.link==="refused");await d.hold(350)'
+[ "$(ui refused link)" = refused ] && [ "$(ui refused onair)" = "NOT CONNECTED" ] && [ "$(ui refused badge)" = "onair off" ] && [ "$(ui refused well)" = "program idle" ] && [ "$(ui refused wellColour)" = "$(ui refused lineColour)" ] && [[ "$(ui refused empties)" == "Not connected / The screens aren't answering |"* ]] \
   && ok "a key the engine answers 403 says NOT CONNECTED in STARTING's neutral grey, not STARTING and not red" \
   || fail "with a key the engine answers 403 the app shows $(cat "$evidence/refused.json")"
 
 start_app last
 stop "$engine_pid"; engine_pid=""
-ask stopped 'await d.until(s=>s.link==="down")'
-[ "$(ui stopped link)" = down ] && [ "$(ui stopped onair)" = "NOT ANSWERING" ] && [ "$(ui stopped badge)" = "onair lost" ] && [[ "$(ui stopped empties)" == "Not connected / The screens aren't answering |"* ]] && [ "$(ui stopped well)" = "program lost" ] && [ "$(ui stopped showDisabled)" = True ] \
+ask stopped 'await d.until(s=>s.link==="down");await d.hold(350)'
+[ "$(ui stopped link)" = down ] && [ "$(ui stopped onair)" = "NOT ANSWERING" ] && [ "$(ui stopped badge)" = "onair lost" ] && [[ "$(ui stopped empties)" == "Not connected / The screens aren't answering |"* ]] && [ "$(ui stopped well)" = "program lost" ] && [ "$(ui stopped wellColour)" = "$(ui stopped liveColour)" ] && [ "$(ui stopped badgeColour)" = "$(ui stopped liveText)" ] && [ "$(ui stopped showDisabled)" = True ] \
   && ok "when the engine stops the app says it isn't running, its badge and monitor say NOT ANSWERING rather than UNKNOWN, and it won't send" \
   || fail "after the engine stopped the app shows $(cat "$evidence/stopped.json")"
 
 
 # Never connected: an app opened while the engine is stopped says so in the badge, the monitor and the footer.
 start_app never
-ask never 'await d.until(s=>s.link==="down")'
-[ "$(ui never onair)" = "NOT ANSWERING" ] && [ "$(ui never badge)" = "onair lost" ] && [ "$(ui never well)" = "program lost" ] && [[ "$(ui never empties)" == "Not connected / The screens aren't answering |"* ]] && [[ "$(ui never foot)" == "Screens stopped"* ]] && [ "$(ui never role)" = status/polite ] \
+ask never 'await d.until(s=>s.link==="down");await d.hold(350)'
+[ "$(ui never onair)" = "NOT ANSWERING" ] && [ "$(ui never badge)" = "onair lost" ] && [ "$(ui never well)" = "program lost" ] && [ "$(ui never wellColour)" = "$(ui never liveColour)" ] && [ "$(ui never badgeColour)" = "$(ui never liveText)" ] && [[ "$(ui never empties)" == "Not connected / The screens aren't answering |"* ]] && [[ "$(ui never foot)" == "Screens stopped"* ]] && [ "$(ui never role)" = status/polite ] \
   && ok "an app opened with the engine stopped says NOT ANSWERING, \"Not connected / The screens aren't answering\" and Screens stopped, never Waiting, and its badge is a polite status" \
   || fail "an app opened with the engine stopped shows $(cat "$evidence/never.json")"
 
