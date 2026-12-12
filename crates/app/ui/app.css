@@ -67,6 +67,7 @@ button, summary, label, .btn, [role=button], [role=tab], [role=menuitem] { -webk
 kbd { font: var(--w-medium) var(--t-xs) var(--font); padding: 1px var(--s-2); border-radius: var(--r-xs); border: 1px solid var(--line-2); color: var(--text-2); background: var(--raised); }
 .spacer { flex: 1; }
 .small { font-size: var(--t-sm); color: var(--text-3); }
+.small .retry { font: inherit; color: inherit; background: none; border: 0; padding: 0; text-decoration: underline; cursor: pointer; }
 
 .app { height: 100vh; min-height: 560px; display: grid; grid-template-rows: 64px 1fr 32px; }
 .top { display: flex; align-items: center; gap: var(--s-6); padding: 0 var(--s-6) 0 var(--s-8); min-width: 0; border-bottom: 1px solid var(--line); background: var(--panel); }

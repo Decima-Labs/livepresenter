@@ -6,6 +6,7 @@
 use std::io::Read;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
+use std::sync::mpsc::{self, RecvTimeoutError};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -58,6 +59,8 @@ const PROBE_WITHIN: Duration = Duration::from_secs(20);
 const CONVERT_WITHIN: Duration = Duration::from_secs(60);
 const PROBE_MAX_BYTES: u64 = 1 << 20;
 const LOG_MAX_BYTES: u64 = 64 * 1024;
+const SOUND_LIST_QUIET: Duration = Duration::from_millis(750);
+const SOUND_LIST_HEADER: &str = "CoreAudio devices:";
 
 /// What [`Tools::recorder`] makes of the frames and sound.
 #[derive(Debug, Clone, Copy)]
@@ -591,12 +594,62 @@ impl Tools {
             ])
             .args(["-ar", "48000", "-i", "/dev/null", "-f", "audiotoolbox"])
             .args(["-list_devices", "true", "-"]);
-        let (status, _, log) = finish(command, PROBE_WITHIN, 0)?;
-        if !status.success() {
-            bail!("FFmpeg couldn't list the sound devices");
-        }
-        Ok(String::from_utf8_lossy(&log).into_owned())
+        read_sound_list(command, PROBE_WITHIN, SOUND_LIST_QUIET)
     }
+}
+
+fn sound_list_printed(log: &[u8]) -> bool {
+    let text = String::from_utf8_lossy(log);
+    text.split_once(SOUND_LIST_HEADER)
+        .is_some_and(|(_, devices)| devices.lines().any(|line| line.contains("] [")))
+}
+
+/// Reads FFmpeg's sound device list as it is printed and stops FFmpeg once nothing more of it comes
+/// for `quiet`. FFmpeg goes on to open the default output, which on some Macs hangs for many
+/// seconds before it fails, so waiting for it to exit would outlast the caller.
+fn read_sound_list(mut command: Command, within: Duration, quiet: Duration) -> Result<String> {
+    let mut child = command.spawn().context("starting FFmpeg")?;
+    let Some(mut stderr) = child.stderr.take() else {
+        let _ = child.kill();
+        let _ = child.wait();
+        bail!("FFmpeg's log couldn't be read");
+    };
+    let (chunks, received) = mpsc::channel::<Vec<u8>>();
+    std::thread::spawn(move || {
+        let mut buffer = [0_u8; 4096];
+        while let Ok(read) = stderr.read(&mut buffer) {
+            let Some(bytes) = buffer.get(..read).filter(|bytes| !bytes.is_empty()) else {
+                break;
+            };
+            if chunks.send(bytes.to_vec()).is_err() {
+                break;
+            }
+        }
+    });
+    let deadline = Instant::now() + within;
+    let mut log = Vec::new();
+    loop {
+        let left = deadline.saturating_duration_since(Instant::now());
+        let wait = if sound_list_printed(&log) {
+            quiet.min(left)
+        } else {
+            left
+        };
+        match received.recv_timeout(wait) {
+            Ok(bytes) => {
+                if (log.len() as u64) < LOG_MAX_BYTES {
+                    log.extend_from_slice(&bytes);
+                }
+            }
+            Err(RecvTimeoutError::Timeout | RecvTimeoutError::Disconnected) => break,
+        }
+    }
+    let _ = child.kill();
+    let _ = child.wait();
+    if !sound_list_printed(&log) {
+        bail!("FFmpeg couldn't list the sound devices");
+    }
+    Ok(String::from_utf8_lossy(&log).into_owned())
 }
 
 /// A file that is sound alone.
