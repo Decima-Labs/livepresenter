@@ -168,6 +168,7 @@ grep -m1 '"tag":"slowpoll-seen"' "$report" > "$evidence/slowpoll-seen.json"
 stop "$proxy_pid"; proxy_pid=""
 
 # While the first live read is held the badge says STARTING over a quiet monitor waiting for the screens.
+heading() { local e; e="$(ui "$1" empties)"; [ "${e%% / *}" = "$(ui "$1" onair)" ]; }
 readable() { python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1]) >= 4.5 else 1)' "$1"; }
 idle() { [ "$(ui "$1" theme)" = "$2" ] && [ "$(ui "$1" badge)" = "onair off" ] && [ "$(ui "$1" badgeBg)" = "$(ui "$1" raisedColour)" ] && [ "$(ui "$1" badgeColour)" = "$(ui "$1" text3Colour)" ] && [ "$(ui "$1" wellColour)" = "$(ui "$1" lineColour)" ] && readable "$(ui "$1" contrast)"; }
 lost() { [ "$(ui "$1" theme)" = "$2" ] && [ "$(ui "$1" badge)" = "onair lost" ] && [ "$(ui "$1" badgeBg)" = "$(ui "$1" liveSoft)" ] && [ "$(ui "$1" badgeColour)" = "$(ui "$1" liveText)" ] && [ "$(ui "$1" wellColour)" = "$(ui "$1" liveColour)" ] && readable "$(ui "$1" contrast)"; }
@@ -216,7 +217,7 @@ ask unknown-back 'document.documentElement.dataset.theme="dark";await d.hold(100
 ask unknown-done 'app.polling=false'
 setup touch "$broken/fail"
 ask broken-after 'await d.until(s=>s.link==="lost");document.documentElement.dataset.theme="dark";await d.hold(350)'
-fivehundred() { lost "$1" dark && [ "$(ui "$1" onair)" = "Not answering" ] && [ "$(ui "$1" whatsonText)" = "The screens aren't answering." ] && [ "$(ui "$1" well)" = "program lost" ] && [[ "$(ui "$1" empties)" == "Not connected / The screens aren't answering |"* ]] && [[ "$(ui "$1" foot)" == "Screens not answering"* ]] && [ "$(ui "$1" wellColour)" = "$(ui "$1" liveColour)" ] && [ "$(ui "$1" badgeColour)" = "$(ui "$1" liveText)" ]; }
+fivehundred() { lost "$1" dark && [ "$(ui "$1" onair)" = "Not answering" ] && [ "$(ui "$1" whatsonText)" = "The screens aren't answering." ] && [ "$(ui "$1" well)" = "program lost" ] && [[ "$(ui "$1" empties)" == "Not answering / The screens aren't answering |"* ]] && heading "$1" && [[ "$(ui "$1" foot)" == "Screens not answering"* ]] && [ "$(ui "$1" wellColour)" = "$(ui "$1" liveColour)" ] && [ "$(ui "$1" badgeColour)" = "$(ui "$1" liveText)" ]; }
 fivehundred broken-first && [ "$(ui broken-up foot)" = "Screens running" ] && [ "$(ui broken-up onair)" = Clear ] && fivehundred broken-after \
   && ok "a 500 from the state read says NOT ANSWERING in the badge, monitor and footer before the first connection and after one" \
   || fail "a 500 from the state read: first $(cat "$evidence/broken-first.json"), then $(cat "$evidence/broken-up.json"), then $(cat "$evidence/broken-after.json")"
@@ -254,7 +255,7 @@ viewer="$(token_for viewer --scope live:view --scope library:read)"
 start_app badbyte "LIVEPRESENTER_TOKEN=$viewer"$'\377'
 ask badbyte 'await d.until(s=>s.link==="badToken");document.documentElement.dataset.theme="dark";d.$("#clearAll").click();await d.hold(800)'
 "$cli" live status > "$evidence/after-badbyte.json" 2>> "$log"
-[ "$(ui badbyte link)" = badToken ] && [ "$(ui badbyte whatsonText)" = "The screens didn't accept this computer's key." ] && [ "$(ui badbyte onair)" = "Not connected" ] && [ "$(ui badbyte badge)" = "onair off" ] && [ "$(ui badbyte well)" = "program idle" ] && idle badbyte dark && [[ "$(ui badbyte empties)" == "Not connected / The screens aren't answering |"* ]] && [ "$(field "$evidence/after-badbyte.json" live type)" = text ] \
+[ "$(ui badbyte link)" = badToken ] && [ "$(ui badbyte whatsonText)" = "The screens didn't accept this computer's key." ] && [ "$(ui badbyte onair)" = "Not connected" ] && [ "$(ui badbyte badge)" = "onair off" ] && [ "$(ui badbyte well)" = "program idle" ] && idle badbyte dark && [[ "$(ui badbyte empties)" == "Not connected / The screens aren't answering |"* ]] && heading badbyte && [ "$(field "$evidence/after-badbyte.json" live type)" = text ] \
   && ok "a LIVEPRESENTER_TOKEN that isn't UTF-8 is called invalid, never swapped for the engine's own token, and the badge says NOT CONNECTED in STARTING's neutral grey, not red" \
   || fail "with a non-UTF-8 token the app shows $(cat "$evidence/badbyte.json") and the engine $(field "$evidence/after-badbyte.json" live)"
 ask badbyte-light 'document.documentElement.dataset.theme="light";await d.hold(350)'
@@ -295,7 +296,7 @@ frozenlook frozen-os "" \
 barred="$(token_for barred --scope library:read)"
 start_app refused "LIVEPRESENTER_TOKEN=$barred"
 ask refused 'await d.until(s=>s.link==="refused");document.documentElement.dataset.theme="dark";await d.hold(350)'
-[ "$(ui refused link)" = refused ] && [ "$(ui refused whatsonText)" = "Can't reach the screens." ] && [ "$(ui refused onair)" = "Not connected" ] && [ "$(ui refused badge)" = "onair off" ] && [ "$(ui refused well)" = "program idle" ] && idle refused dark && [[ "$(ui refused empties)" == "Not connected / The screens aren't answering |"* ]] \
+[ "$(ui refused link)" = refused ] && [ "$(ui refused whatsonText)" = "Can't reach the screens." ] && [ "$(ui refused onair)" = "Not connected" ] && [ "$(ui refused badge)" = "onair off" ] && [ "$(ui refused well)" = "program idle" ] && idle refused dark && [[ "$(ui refused empties)" == "Not connected / The screens aren't answering |"* ]] && heading refused \
   && ok "a key the engine answers 403 says NOT CONNECTED in STARTING's neutral grey, not STARTING and not red" \
   || fail "with a key the engine answers 403 the app shows $(cat "$evidence/refused.json")"
 ask refused-light 'document.documentElement.dataset.theme="light";await d.hold(350)'
@@ -310,7 +311,7 @@ idle refused-os "" \
 start_app last
 stop "$engine_pid"; engine_pid=""
 ask stopped 'await d.until(s=>s.link==="down");document.documentElement.dataset.theme="dark";await d.hold(350)'
-[ "$(ui stopped link)" = down ] && [ "$(ui stopped whatsonText)" = "The screens aren't answering." ] && [ "$(ui stopped onair)" = "Not answering" ] && [ "$(ui stopped badge)" = "onair lost" ] && [[ "$(ui stopped empties)" == "Not connected / The screens aren't answering |"* ]] && [ "$(ui stopped well)" = "program lost" ] && lost stopped dark && [ "$(ui stopped showDisabled)" = True ] \
+[ "$(ui stopped link)" = down ] && [ "$(ui stopped whatsonText)" = "The screens aren't answering." ] && [ "$(ui stopped onair)" = "Not answering" ] && [ "$(ui stopped badge)" = "onair lost" ] && [[ "$(ui stopped empties)" == "Not answering / The screens aren't answering |"* ]] && heading stopped && [ "$(ui stopped well)" = "program lost" ] && lost stopped dark && [ "$(ui stopped showDisabled)" = True ] \
   && ok "when the engine stops the app says it isn't running, its badge and monitor say NOT ANSWERING rather than UNKNOWN, and it won't send" \
   || fail "after the engine stopped the app shows $(cat "$evidence/stopped.json")"
 ask stopped-light 'document.documentElement.dataset.theme="light";await d.hold(350)'
@@ -326,7 +327,7 @@ lost stopped-os "" \
 # Never connected: an app opened while the engine is stopped says so in the badge, the monitor and the footer.
 start_app never
 ask never 'await d.until(s=>s.link==="down");document.documentElement.dataset.theme="dark";await d.hold(350)'
-[ "$(ui never onair)" = "Not answering" ] && [ "$(ui never caps)" = uppercase ] && [ "$(ui never whatsonText)" = "The screens aren't answering." ] && [ "$(ui never badge)" = "onair lost" ] && [ "$(ui never well)" = "program lost" ] && lost never dark && [[ "$(ui never empties)" == "Not connected / The screens aren't answering |"* ]] && [[ "$(ui never foot)" == "Screens stopped"* ]] && [ "$(ui never role)" = status/polite ] \
+[ "$(ui never onair)" = "Not answering" ] && [ "$(ui never caps)" = uppercase ] && [ "$(ui never whatsonText)" = "The screens aren't answering." ] && [ "$(ui never badge)" = "onair lost" ] && [ "$(ui never well)" = "program lost" ] && lost never dark && [[ "$(ui never empties)" == "Not answering / The screens aren't answering |"* ]] && heading never && [[ "$(ui never foot)" == "Screens stopped"* ]] && [ "$(ui never role)" = status/polite ] \
   && ok "an app opened with the engine stopped says NOT ANSWERING, \"Not connected / The screens aren't answering\" and Screens stopped, never Waiting, and its badge is a polite status" \
   || fail "an app opened with the engine stopped shows $(cat "$evidence/never.json")"
 ask never-light 'document.documentElement.dataset.theme="light";await d.hold(350)'

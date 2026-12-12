@@ -3040,7 +3040,7 @@ function renderThemes() {
 
 function livePicture(shown, frame) {
   const words = shown && (app.live.type === "text" || app.live.slide?.kind === "text") ? shown.text : "";
-  const picture = slide(words, shown ? themeById(shown.theme) : null, shown ? "" : app.live !== null ? "Nothing on screen\nClick a slide to put it up" : app.link === "looking" || app.link === "up" ? "Waiting for the screens" : "Not connected\nThe screens aren't answering");
+  const picture = slide(words, shown ? themeById(shown.theme) : null, shown ? "" : app.live !== null ? "Nothing on screen\nClick a slide to put it up" : app.link === "looking" || app.link === "up" ? "Waiting for the screens" : `${(LINK_BADGES[app.link] ?? ["Not connected"])[0]}\nThe screens aren't answering`);
   if (frame) picture.append(frameCanvas(frame));
   return picture;
 }
