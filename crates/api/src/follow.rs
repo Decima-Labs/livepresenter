@@ -1,4 +1,4 @@
-//! A backup Mac: it follows the main Mac's live screens over the church's network, showing what
+//! A backup computer: it follows the main computer's live screens over the church's network, showing what
 //! the main shows on its own outputs, until a person takes over on it. It never takes over on its
 //! own, even when the main stops answering.
 
@@ -11,23 +11,23 @@ use crate::routes;
 /// Longer than this since the main last answered, and the backup says it has gone quiet.
 pub const QUIET_AFTER_MS: u64 = 3000;
 
-/// The main Mac to follow, and its key.
+/// The main computer to follow, and its key.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct FollowSet {
-    /// The main's address from its `network status`, such as `http://booth-mac.local:1026`.
+    /// The main's address from its `network status`, such as `http://booth-computer.local:1026`.
     pub address: String,
     /// A key made on the main that only watches: `livepresenter tokens new --kind device --scope
-    /// live:view "Backup Mac"`, or Setup › Remote there. A key that can do more is refused.
+    /// live:view "Backup computer"`, or Setup › Remote there. A key that can do more is refused.
     pub key: String,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 pub enum FollowStatus {
-    /// This Mac runs its own screens.
+    /// This computer runs its own screens.
     Off,
-    /// This Mac shows what the main shows, and its own live controls are locked.
+    /// This computer shows what the main shows, and its own live controls are locked.
     Following {
         /// The main's name, from its address.
         main: String,
@@ -45,7 +45,7 @@ pub enum FollowStatus {
         #[serde(default, skip_serializing_if = "Option::is_none")]
         problem: Option<String>,
     },
-    /// A person took over: this Mac runs its own screens from where the main left them.
+    /// A person took over: this computer runs its own screens from where the main left them.
     TookOver { main: String, address: String },
 }
 
@@ -56,23 +56,23 @@ pub(crate) fn add_paths(
 ) {
     let status = generator.subschema_for::<FollowStatus>().to_value();
     let ok = json!({
-        "200": { "description": "Whether this Mac follows a main Mac, and how that is going", "content": { "application/json": { "schema": status } } },
+        "200": { "description": "Whether this computer follows a main computer, and how that is going", "content": { "application/json": { "schema": status } } },
         "default": problems,
     });
-    let people_only = "Only a person's token on this Mac may call this";
+    let people_only = "Only a person's token on this computer may call this";
     paths.insert(
         routes::FOLLOW.into(),
         json!({
             "get": {
                 "operationId": "follow_status",
-                "summary": "Say whether this Mac follows a main Mac's live screens as its backup, when the main last answered, and anything the backup can't show",
+                "summary": "Say whether this computer follows a main computer's live screens as its backup, when the main last answered, and anything the backup can't show",
                 "x-scope": "live:view",
                 "x-cli": "follow status",
                 "responses": ok.clone(),
             },
             "put": {
                 "operationId": "follow_set",
-                "summary": "Follow a main Mac's live screens as its backup: this Mac's outputs show what the main's show and its own live controls lock until a person takes over. The main is asked first, and a key that can do more than watch is refused",
+                "summary": "Follow a main computer's live screens as its backup: this computer's outputs show what the main's show and its own live controls lock until a person takes over. The main is asked first, and a key that can do more than watch is refused",
                 "description": people_only,
                 "x-scope": "admin",
                 "x-people-only": true,
@@ -96,7 +96,7 @@ pub(crate) fn add_paths(
         json!({
             "post": {
                 "operationId": "follow_take_over",
-                "summary": "Take over from the main: this Mac runs its own screens from the slide the main last showed",
+                "summary": "Take over from the main: this computer runs its own screens from the slide the main last showed",
                 "description": people_only,
                 "x-scope": "live:control",
                 "x-people-only": true,

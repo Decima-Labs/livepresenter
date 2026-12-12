@@ -9,13 +9,13 @@ use livepresenter_api::planning_center::{
 pub enum PlanningCenterAction {
     /// Say whether this engine is connected to Planning Center, and to which church
     Status,
-    /// Connect with a personal access token; the secret is read from standard input, so it stays out of your shell history, and kept in the macOS Keychain
+    /// Connect with a personal access token; the secret is read from standard input, so it stays out of your shell history, and saved on this computer
     Connect {
         /// The token's application id
         #[arg(long)]
         app_id: String,
     },
-    /// Forget the token, taking its secret out of the Keychain; playlists already pulled stay
+    /// Forget the token, taking its secret from the saved secrets; playlists already pulled stay
     Disconnect,
     /// List the next plans of each service type, soonest first
     Plans,

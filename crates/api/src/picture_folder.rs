@@ -1,5 +1,5 @@
-//! A folder of pictures sent to the engine as one presentation: its pictures, in the order Finder
-//! lists them, packed on the fly into an uncompressed zip the engine reads as one page per
+//! A folder of pictures sent to the engine as one presentation: its pictures, in the order your files
+//! list them, packed on the fly into an uncompressed zip the engine reads as one page per
 //! picture. Nothing is written to disk and each file is read once, as it's sent.
 
 use std::fs::File;
@@ -25,7 +25,7 @@ pub enum FolderError {
     TooLarge,
 }
 
-/// The pictures in `folder`, not its subfolders or hidden files, sorted as Finder sorts names,
+/// The pictures in `folder`, not its subfolders or hidden files, sorted as your files sort names,
 /// so 2.jpg comes before 10.jpg.
 ///
 /// # Errors
@@ -61,7 +61,7 @@ pub fn pictures(folder: &Path) -> Result<Vec<PathBuf>, FolderError> {
     Ok(found.into_iter().map(|(_, path)| path).collect())
 }
 
-/// Names compared as Finder does: runs of digits by their value, the rest without case.
+/// Names compared as your files do: runs of digits by their value, the rest without case.
 fn natural(a: &str, b: &str) -> std::cmp::Ordering {
     let (mut a, mut b) = (a.chars().peekable(), b.chars().peekable());
     loop {

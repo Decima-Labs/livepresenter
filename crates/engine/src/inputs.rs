@@ -1,5 +1,5 @@
 //! Cameras and capture cards, read through FFmpeg's `AVFoundation` input, and NDI sources on the
-//! network, shown live on the media layer. macOS's unique id names each camera, and `ndi:` and its
+//! network, shown live on the media layer. the system's unique id names each camera, and `ndi:` and its
 //! name each NDI source, so a cue finds the same one again after a restart.
 
 use std::io::{Read, Write};
@@ -17,7 +17,7 @@ use crate::ffmpeg::{Tools, VIDEO_DEVICES};
 use crate::ndi::Ndi;
 use crate::video::Stream;
 
-/// A folder holding `ffmpeg.txt`, read in place of asking the Mac, and `<index>.mp4` for each
+/// A folder holding `ffmpeg.txt`, read in place of asking the computer, and `<index>.mp4` for each
 /// input listed there, played in place of opening it: the loops never open a real camera.
 pub const INPUTS_ENV: &str = "LIVEPRESENTER_VIDEO_INPUTS";
 /// A camera offers only some rates and FFmpeg won't start on any other, so the common ones are

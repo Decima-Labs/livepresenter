@@ -185,6 +185,12 @@ expect pair-off 4 "(remote_off)" "no PIN is given while the remote is off (remot
 expect on 0 '"state":"on"' "remote on turns it on" remote on --port "$port"
 grep -qF "\"port\":$port" "$evidence/on.out" && grep -qF ".local:$port\"" "$evidence/on.out" \
   && ok "and answers its port and .local address" || fail "remote on: $(cat "$evidence/on.out")"
+if [ "$(uname -s)" != Darwin ]; then
+  host="$(hostname | cut -d. -f1)"
+  case "$host" in "" | *[!A-Za-z0-9-]*) host="this-computer" ;; esac
+  grep -qF "\"address\":\"http://$host.local:$port\"" "$evidence/on.out" && ! grep -qF "this-mac.local" "$evidence/on.out" \
+    && ok "off a Mac, the address names this computer's own host, $host.local, never this-mac.local" || fail "remote address off a Mac: $(cat "$evidence/on.out")"
+fi
 wait_for "the remote to listen on $port" listening && ok "phones reach the page on port $port" || fail "nothing listens on $port"
 
 code="$(lan page GET /)"

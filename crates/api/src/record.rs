@@ -1,4 +1,4 @@
-//! Recording a screen with the mixed sound to a movie file on this Mac. Picture is encoded by
+//! Recording a screen with the mixed sound to a movie file on this computer. Picture is encoded by
 //! `VideoToolbox` when it will, else by software H.264 (`libopenh264`) or HEVC (`libkvazaar`).
 
 use schemars::{JsonSchema, SchemaGenerator};
@@ -56,7 +56,7 @@ pub struct Recording {
     pub seconds: u64,
     /// How large the file is so far.
     pub bytes: u64,
-    /// Frames sent again because the Mac fell behind; each one is a moment the picture held.
+    /// Frames sent again because the computer fell behind; each one is a moment the picture held.
     pub frames_held: u64,
 }
 

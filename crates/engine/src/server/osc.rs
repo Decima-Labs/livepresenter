@@ -3,6 +3,7 @@
 //! first argument is a token of the desk's own, as on the network API, and an optional second
 //! argument is the command's JSON body. Nothing is sent back, so each refusal goes to the log.
 
+use livepresenter_api::wording::THIS_COMPUTER;
 use std::net::{IpAddr, SocketAddr};
 
 use axum::extract::{Extension, State};
@@ -47,7 +48,9 @@ async fn take(
     message: &[u8],
 ) -> Result<(), String> {
     if !nearby(peer.ip()) {
-        return Err("it came from outside this Mac's own network".into());
+        return Err(format!(
+            "it came from outside {THIS_COMPUTER}'s own network"
+        ));
     }
     if network_routes::closed(shared, Door::Network(number))
         .await

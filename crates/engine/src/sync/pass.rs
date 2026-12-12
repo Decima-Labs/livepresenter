@@ -3,6 +3,7 @@
 //! never has two writers for one file, and an item's record with the highest (lamport, device)
 //! wins on every engine.
 
+use livepresenter_api::wording::THIS_COMPUTER;
 use std::collections::{BTreeMap, BTreeSet, VecDeque};
 use std::fs;
 use std::io::Read as _;
@@ -50,7 +51,7 @@ const LAMPORT_MAX: u64 = 1 << 48;
 /// stays well under the size an engine's own file may be.
 const READ_MAX: usize = 100_000;
 const CONFLICTS_MAX: usize = 20;
-/// Far more Macs than a church shares a library between, so the state stays small.
+/// Far more computers than a church shares a library between, so the state stays small.
 const DEVICES_MAX: usize = 1000;
 const NAME_LABEL: &[u8] = b"livepresenter sync v1 name";
 const DATA_LABEL: &[u8] = b"livepresenter sync v1 data";
@@ -308,7 +309,7 @@ fn open_joined(joined: &Joined, key: &[u8; KEY_BYTES]) -> Result<OwnedFd, Refusa
     )
     .map_err(|_| {
         Refusal::Folder(format!(
-            "{} isn't on this Mac now; check the service that syncs it",
+            "{} isn't on {THIS_COMPUTER} now; check the service that syncs it",
             joined.folder.display()
         ))
     })?;
@@ -830,7 +831,7 @@ fn plan(device: &str, memory: &Memory, folder: String, (kind, id, value): Change
 }
 
 /// The most records written at once. Each write waits on the disk, and a big library's first pass
-/// writes thousands, so one at a time takes the whole pass past the CLI's wait on a busy Mac.
+/// writes thousands, so one at a time takes the whole pass past the CLI's wait on a busy computer.
 const WRITERS: usize = 8;
 
 /// Writes each planned record, several at once, and gives each one's file name or why it failed,

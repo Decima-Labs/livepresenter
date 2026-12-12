@@ -883,7 +883,7 @@ function mediaShelf(items, find) {
   });
   const loose = el("div", { className: "bin" }, ...inputRows(), ...items.filter((item) => !item.folder).map(mediaTile));
   loose.dataset.bin = "";
-  return [...naming, ...filed, ...(loose.children.length || (folders.size && !find) ? [loose] : []), el("div", { className: "dropzone" }, "Drop pictures, videos and sounds from the Finder to add them")];
+  return [...naming, ...filed, ...(loose.children.length || (folders.size && !find) ? [loose] : []), el("div", { className: "dropzone" }, "Drop pictures, videos and sounds from your files to add them")];
 }
 
 function binNamer() {
@@ -1617,7 +1617,7 @@ function renderBin() {
   const media = shelfList("media").filter((item) => (item.kind === "audio") === sound).map((item) => binCard({ kind: "media", media: item.id }, item.kind[0].toUpperCase() + item.kind.slice(1), item.kind, item));
   const cards = [...inputs, ...media];
   $("#binTiles").replaceChildren(cards.length ? el("div", { className: "bin" }, ...cards)
-    : emptyState(sound ? "No sound yet" : "No pictures or video yet", "Drag files here from the Finder to bring them into the library."));
+    : emptyState(sound ? "No sound yet" : "No pictures or video yet", "Drag files here to bring them into the library."));
   markShelf();
 }
 
@@ -2873,7 +2873,7 @@ const finderPath = (path) => path.replace(/^\/Users\/[^/]+\/?/, "").split("/").f
 function welcomeWays(folders) {
   const pro = !folders ? [welcomeWay("pro", "Bring over from ProPresenter", "Looking for its library…", "Bring over", () => {})]
     : folders.length ? folders.map((folder) => welcomeWay("pro", "Bring over from ProPresenter", `Every song and playlist in ${finderPath(folder)}`, "Bring over", () => welcomeBring(folder), true))
-      : [welcomeWay("pro", "Bring over from ProPresenter", "Its library isn't in Documents › ProPresenter on this Mac. Choose the folder it's in.", "Choose folder…", welcomeChoose)];
+      : [welcomeWay("pro", "Bring over from ProPresenter", "Its library isn't in Documents › ProPresenter on this computer. Choose the folder it's in.", "Choose folder…", welcomeChoose)];
   if (!folders) pro[0].querySelector("button").disabled = true;
   return [...pro,
     welcomeWay("pco", "Connect Planning Center", "Pull each week's service plan into a playlist, its songs matched to the library.", "Connect…", () => welcomeScreens("pco")),
@@ -2921,7 +2921,7 @@ async function welcomeScreens(then = null) {
 function welcomeScreenRow(screen, label) {
   const displays = app.displays.displays ?? [];
   const select = el("select", { className: "input sm", ariaLabel: `The ${screen} screen shows on` },
-    ...displays.map((d) => el("option", { value: `display:${d.id}` }, d.main ? `${d.name} (this Mac's screen)` : d.name)),
+    ...displays.map((d) => el("option", { value: `display:${d.id}` }, d.main ? `${d.name} (this computer's screen)` : d.name)),
     el("option", { value: "window" }, "A window"),
     el("option", { value: "off" }, "Not shown"));
   select.dataset.welcomeScreen = screen;
@@ -2947,7 +2947,7 @@ function renderWelcome() {
   if (!screens) return;
   const others = (app.displays?.displays ?? []).filter((d) => !d.main);
   $("#welcomeScreensWhy").textContent = !welcome.picks ? "Looking for screens…"
-    : !others.length ? "Only this Mac's screen is connected. Plug in the projector, then open this again from Help."
+    : !others.length ? "Only this computer's screen is connected. Plug in the projector, then open this again from Help."
       : `Found ${others.map((d) => d.name).join(" and ")}. Change any before you use them.`;
   const rows = welcome.picks ? [["audience", "Audience screen"], ["stage", "Stage screen"]].filter(([screen]) => placeOf(screen) !== null) : [];
   $("#welcomeScreenList").replaceChildren(...rows.map(([screen, label]) => welcomeScreenRow(screen, label)));
@@ -8063,16 +8063,16 @@ async function poll() {
 function renderSyncFoot() {
   const sync = app.link !== "up" || app.sync?.fault ? null : app.sync?.status ?? null;
   const at = (time) => new Date(time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  let text = "Everything runs on this Mac";
+  let text = "Everything runs on this computer";
   if (sync === null) text = "Library sync: unknown";
   else if (sync.state === "on" && !sync.last_pass) text = "Library syncs through a shared folder; first pass soon";
   else if (sync.state === "on" && sync.last_pass.problem) text = `Library sync stopped at ${at(sync.last_pass.at)}: ${sync.last_pass.problem}`;
   else if (sync.state === "on") text = `Library synced at ${at(sync.last_pass.at)}`;
   const conflict = sync?.state === "on" ? sync.conflicts[0] : undefined;
   if (conflict && Date.now() - Date.parse(conflict.at) < 86400000) {
-    const whose = conflict.kept === sync.device ? "this Mac's" : "another Mac's";
+    const whose = conflict.kept === sync.device ? "this computer's" : "another computer's";
     // The verdict goes before the title, so a long title can't push it out of sight or fake it.
-    text += ` · Kept ${whose} edit of ${conflict.title ?? `a ${conflict.kind}`}, changed on two Macs at once`;
+    text += ` · Kept ${whose} edit of ${conflict.title ?? `a ${conflict.kind}`}, changed on two computers at once`;
   }
   put($("#syncText"), text);
   $("#syncText").dataset.state = sync?.state ?? "unknown";
@@ -8100,14 +8100,14 @@ function renderSyncChip(sync, at) {
   const did = pass?.done ? ` Last pass sent ${pass.done.pushed} and took in ${pass.done.applied}.` : "";
   put($("#popBody"), {
     unknown: faultText(app.sync?.fault) || "LivePresenter didn't say.",
-    soon: "This Mac shares its library through a folder and keeps it in step on its own.",
+    soon: "This computer shares its library through a folder and keeps it in step on its own.",
     stopped: `${pass?.problem ?? ""} Nothing on screen depends on it; the next pass tries again.`,
-    synced: `Songs, services and themes match the other Macs.${did}`,
+    synced: `Songs, services and themes match the other computers.${did}`,
   }[state]);
   const recent = on ? sync.conflicts.filter((conflict) => Date.now() - Date.parse(conflict.at) < 86400000) : [];
   const arriving = on ? sync.media ?? [] : [];
   $("#popConflicts").replaceChildren(...recent.slice(0, 3).map((conflict) =>
-    el("li", {}, `${conflict.title ?? `A ${conflict.kind}`} was changed on two Macs at once; ${conflict.kept === sync.device ? "this Mac's" : "another Mac's"} edit was kept`)),
+    el("li", {}, `${conflict.title ?? `A ${conflict.kind}`} was changed on two computers at once; ${conflict.kept === sync.device ? "this computer's" : "another computer's"} edit was kept`)),
   ...arriving.slice(0, 3).map((item) =>
     el("li", {}, `${item.name ?? item.id} is still arriving${item.bytes ? `, ${Math.floor((item.have * 100) / item.bytes)}% here` : ""}; it goes live once it's here`)));
 }
@@ -8430,6 +8430,10 @@ function setAppearance(mode) {
   for (const button of document.querySelectorAll("#lookSeg [data-appearance]")) button.setAttribute("aria-pressed", String(button.dataset.appearance === (mode ?? "")));
 }
 
+function systemLook(platform) {
+  return /^mac/i.test(platform) ? "Match the Mac" : "Match the system";
+}
+
 function chooseAppearance(mode) {
   if (mode) localStorage.setItem("appearance", mode);
   else localStorage.removeItem("appearance");
@@ -8699,7 +8703,7 @@ function displayPicker(screen, up) {
   const chosen = at.chosen;
   const select = el("select", { className: "input", disabled: !up, "data-shows-on": screen, ariaLabel: `The ${SCREEN_NAMES[screen]} screen shows on` },
     el("option", { value: "window" }, "A window"),
-    ...displays.displays.map((d) => el("option", { value: `display:${d.id}` }, d.main ? `${d.name} (this Mac's screen)` : d.name)),
+    ...displays.displays.map((d) => el("option", { value: `display:${d.id}` }, d.main ? `${d.name} (this computer's screen)` : d.name)),
     ...(chosen.to === "display" && !chosen.connected ? [el("option", { value: `display:${chosen.display}` }, `${chosen.name} (not connected)`)] : []),
     el("option", { value: "off" }, "Not shown"));
   select.value = chosen.to === "display" ? `display:${chosen.display}` : chosen.to;
@@ -8711,7 +8715,7 @@ function displayPicker(screen, up) {
   select.addEventListener("change", () => place(select.value, true));
   full.addEventListener("click", () => place(select.value, !(chosen.to === "display" && chosen.full_screen)));
   const why = chosen.to === "display" && !chosen.connected ? "Not connected. Nothing shows until it's plugged back in or you choose another display."
-    : displays.windows || chosen.to === "off" ? "" : "Screens don't open windows on this Mac, so this is where it would go.";
+    : displays.windows || chosen.to === "off" ? "" : "Screens don't open windows on this computer, so this is where it would go.";
   return el("div", { className: "shows-on" },
     el("div", { className: "pattern" }, el("span", { className: "k small" }, "Shows on"), select, full),
     ...(why ? [el("p", { className: "small", role: "status" }, why)] : []),
@@ -8756,7 +8760,7 @@ function renderSound() {
     select.value = chosen?.device ?? "";
     put(state, chosen && !chosen.connected ? "Not connected. Nothing plays until it's plugged back in or you choose another output." : "");
   };
-  fill($("#soundOutput"), $("#soundPair"), $("#soundState"), sound.chosen, mac ? `The Mac's default (${mac.name})` : "The Mac's default");
+  fill($("#soundOutput"), $("#soundPair"), $("#soundState"), sound.chosen, mac ? `The system default (${mac.name})` : "The system default");
   fill($("#videoSoundOutput"), $("#videoSoundPair"), $("#videoSoundState"), sound.video, "Same as the sound output");
 }
 
@@ -9146,7 +9150,7 @@ function renderBackups() {
   const error = backups?.error;
   $("#backupErr").hidden = !error;
   $("#backupErr").textContent = !error ? "" : error.code === "sync_on"
-    ? "This library is shared through Cloud sync, so a restore would reach every Mac sharing it. Leave Cloud sync first." : faultText(error);
+    ? "This library is shared through Cloud sync, so a restore would reach every computer sharing it. Leave Cloud sync first." : faultText(error);
   $("#backupList").hidden = $("#backupListHead").hidden = !list?.length;
   $("#backupList").replaceChildren(...(list ?? []).map((backup) => {
     const row = el("div", {}, el("span", { className: "k grow" }, backupTime(backup)), el("span", { className: "v" }, BACKUP_REASONS[backup.reason] ?? backup.reason));
@@ -9735,8 +9739,8 @@ function renderRemotes() {
   $("#netOn").checked = !!network;
   $("#netOn").disabled = !!remote?.busy;
   $("#netNote").textContent = network
-    ? "Type this host and port into Companion. When Companion runs on this Mac, 127.0.0.1 works as the host too."
-    : "Only apps on this Mac can reach LivePresenter. Turn this on for Companion, even when it runs on this Mac.";
+    ? "Type this host and port into Companion. When Companion runs on this computer, 127.0.0.1 works as the host too."
+    : "Only apps on this computer can reach LivePresenter. Turn this on for Companion, even when it runs on this computer.";
   $("#netHostRow").hidden = $("#netPortRow").hidden = !network;
   $("#netHost").textContent = network ? new URL(network.address).hostname : "";
   $("#netPort").textContent = network ? String(network.port) : "";
@@ -9856,7 +9860,7 @@ function renderMidi() {
   renderBand();
   if (!status) return;
   const devices = status.devices;
-  $("#midiDevices").textContent = !devices.length ? "No MIDI device on this Mac" : `Listening to ${devices.join(", ")}`;
+  $("#midiDevices").textContent = !devices.length ? "No MIDI device on this computer" : `Listening to ${devices.join(", ")}`;
   const heard = status.heard;
   $("#midiHeard").textContent = !heard ? "Press a pad or key to see what it sends." : `Last heard: ${midiWords(heard)} from ${heard.device}` + (heard.macro ? `, which ran ${heard.macro}` : "");
   $("#midiLearn").hidden = !heard;
@@ -9927,13 +9931,13 @@ function renderFollow() {
   put($("#followText"), state === "took_over" ? `Running on its own after taking over from ${status.main}`
     : !quiet ? `Following ${status?.main ?? ""}, heard ${followAgo(heard ?? 0)}`
     : heard === undefined ? `${status.main} hasn't answered yet` : `${status.main} stopped answering ${followAgo(heard)}`);
-  const more = app.followError ? faultText(app.followError) : quiet ? (status.problem ?? "Take over to run the screens from this Mac.") : following && status.waiting ? `Can't show ${status.waiting}` : "";
+  const more = app.followError ? faultText(app.followError) : quiet ? (status.problem ?? "Take over to run the screens from this computer.") : following && status.waiting ? `Can't show ${status.waiting}` : "";
   put($("#followMore"), more);
   const act = $("#followAct");
   fill(act, String(following), () => (following ? ["Take over ", el("kbd", {}, "⇧⌘T")] : ["Follow again"]));
   act.className = `btn sm${quiet ? " primary" : ""}`;
   act.disabled = !!app.followBusy;
-  emptyInto("follow", app.followFault ? ["Can't read whether this Mac is a backup", faultText(app.followFault)] : null);
+  emptyInto("follow", app.followFault ? ["Can't read whether this computer is a backup", faultText(app.followFault)] : null);
   $("#followFacts").hidden = !status || state === "off";
   $("#followForm").hidden = !status || state !== "off";
   put($("#followState"), state === "took_over" ? `Took over from ${status.main}. Follow again from the banner in Run.` : following ? $("#followText").textContent : "");
@@ -9956,7 +9960,7 @@ function renderCloudStatus(status) {
   const at = (time) => new Date(time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   if (status.state !== "on") {
     $("#cloudDot").className = "dot off";
-    $("#cloudWhen").textContent = "Off · this Mac keeps its library to itself";
+    $("#cloudWhen").textContent = "Off · this computer keeps its library to itself";
     $("#cloudMacs").textContent = "";
     $("#cloudConflict").parentElement.hidden = $("#cloudFolder").parentElement.hidden = true;
     return;
@@ -9965,12 +9969,12 @@ function renderCloudStatus(status) {
   $("#cloudDot").className = !pass ? "dot off" : pass.problem ? "dot warn" : "dot";
   $("#cloudWhen").textContent = !pass ? "On · first sync soon"
     : pass.problem ? `Stopped at ${at(pass.at)} · ${pass.problem}` : `Last synced at ${at(pass.at)}`;
-  $("#cloudMacs").textContent = status.macs == null ? "" : status.macs === 1 ? "Only this Mac so far" : `${status.macs} Macs`;
-  $("#cloudMacs").title = "Counts each Mac that has sent a change";
+  $("#cloudMacs").textContent = status.macs == null ? "" : status.macs === 1 ? "Only this computer so far" : `${status.macs} computers`;
+  $("#cloudMacs").title = "Counts each computer that has sent a change";
   const conflict = status.conflicts[0];
-  const whose = conflict?.kept === status.device ? "this Mac's" : "another Mac's";
+  const whose = conflict?.kept === status.device ? "this computer's" : "another computer's";
   $("#cloudConflict").textContent = !conflict ? "No conflicts"
-    : `${status.conflicts.length === 1 ? "1 conflict" : `${status.conflicts.length} conflicts`} · kept ${whose} edit of ${conflict.title ?? `a ${conflict.kind}`}, changed on two Macs at once`;
+    : `${status.conflicts.length === 1 ? "1 conflict" : `${status.conflicts.length} conflicts`} · kept ${whose} edit of ${conflict.title ?? `a ${conflict.kind}`}, changed on two computers at once`;
   $("#cloudFolder").textContent = placeName(status.folder);
   $("#cloudConflict").parentElement.hidden = $("#cloudFolder").parentElement.hidden = false;
   renderArriving(status.media ?? []);
@@ -10732,7 +10736,7 @@ const KEYS = [
   { group: "Library", keys: ["Mod+b"], label: "Look up a Bible passage", run: openBibleKey, when: () => app.mode !== "edit" && !locked(), anywhere: true },
   { group: "Library", keys: ["Mod+=", "Mod++"], caps: ["⌘+"], label: "Bigger slides", run: () => stepThumbs(40), when: () => app.mode === "run", anywhere: true },
   { group: "Library", keys: ["Mod+-"], label: "Smaller slides", run: () => stepThumbs(-40), when: () => app.mode === "run", anywhere: true },
-  { group: "Backup Mac", keys: ["Shift+Mod+t"], label: "Take over from the main Mac", run: takeOver, when: () => app.follow?.state === "following", anywhere: true, live: ["Shift+Mod+t"] },
+  { group: "Backup computer", keys: ["Shift+Mod+t"], label: "Take over from the main computer", run: takeOver, when: () => app.follow?.state === "following", anywhere: true, live: ["Shift+Mod+t"] },
   // Only when the cursor isn't in the words, so Cmd-C and Backspace there still work on text.
   { group: "Song editor", keys: ["Mod+e"], label: "Edit the slide's words, and close them; in the song editor, back to Run", run: editKey, when: () => app.mode === "edit" || (app.mode === "run" && (!!app.quick || (app.pick.kind === "cue" && quickable(app.pick.cue)))), anywhere: true },
   { group: "Song editor", keys: ["Mod+c"], label: "Copy the picked slides", run: copySlides, when: () => app.mode === "edit" && !String(getSelection()) },
@@ -10758,7 +10762,7 @@ const KEYS = [
 ];
 
 // While following, a key that would change the screens does nothing; these still work.
-const KEYS_WHILE_FOLLOWING = new Set(["Backup Mac", "Library", "Help", "Search box", "Moving around"]);
+const KEYS_WHILE_FOLLOWING = new Set(["Backup computer", "Library", "Help", "Search box", "Moving around"]);
 
 // WebKit on a Mac tabs only between text boxes unless the Mac's keyboard navigation is on, so Tab is the
 // app's own: it visits every control in page order, and stays inside an open sheet or popover, where Esc
@@ -11400,6 +11404,7 @@ $("#ccliImport").addEventListener("click", () => { $("#importFile").accept = IMP
 $("#ccliExport").addEventListener("click", exportUsage);
 
 setAppearance(localStorage.getItem("appearance"));
+$("#lookSystem").textContent = systemLook(navigator.userAgentData?.platform || navigator.platform || "");
 app.folded = new Set(storedNames(localStorage.getItem("folded")));
 app.plShut = new Set(storedNames(localStorage.getItem("plShut")));
 app.dock = localStorage.getItem("dock");

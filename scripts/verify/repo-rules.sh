@@ -1,6 +1,6 @@
 #!/bin/bash
 # Proves: Copies the repo to a scratch folder and plants each broken rule above, including a fake secret (also one that starts like the updater's public key), a workflow
-# and the old brand's name in a file and in a path, and a loop that binds a fixed port its header doesn't name in `# Serial: port <n>`. Each must be refused by the commit hook. It also commits, then
+# and the old brand's name in a file and in a path, a Mac, macOS, Keychain, Finder, System Settings or Apple Silicon word in any engine, api, cli, app or mcp message, doc comment or log line unless it is under cfg(target_os = "macos"), and a loop that binds a fixed port its header doesn't name in `# Serial: port <n>`. Each must be refused by the commit hook. It also commits, then
 # edits a file, while `pre-pr.sh` runs there, and runs it on a branch that lacks origin's main; each time `pre-pr.sh` must refuse, pushing and marking nothing. It checks
 # `pre-pr.sh` pushes a branch rebased onto a newer main, and refuses to push over a push it never saw. It runs
 # failing writes through `setup_step.sh` (into a missing folder, past a file size limit, from a helper function, an
@@ -530,6 +530,48 @@ plant "hand-rolled stop in a loop" "stop it with \`stop_pid <pid>\`" "scripts/ve
 plant "hand-rolled stop over two lines" "stop it with \`stop_pid <pid>\`" "scripts/verify/sync.sh" $'kill -TERM "$pid_a"\nwait "$pid_a"'
 plant "until with its own deadline" "d.until takes no deadline" "scripts/verify/app-live.sh" "ask planted 'await d.until(s=>s.rows.map(r=>r.t).includes(\"x\"),5000)'"
 plant "timer of a loop's own in the app" "not a timer of its own" "scripts/verify/app-library.sh" "ask planted 'await new Promise(z=>setTimeout(z,300))'"
+plant "an engine message that says this Mac" "names a Mac" "crates/engine/src/server/osc.rs" 'const PLANTED: &str = "This Mac has no sound output";'
+plant "a shouted This Mac" "names a Mac" "crates/engine/src/server/osc.rs" 'const PLANTED: &str = "THIS MAC has no sound output";'
+plant "a lower case this mac" "names a Mac" "crates/engine/src/server/osc.rs" 'const PLANTED: &str = "this mac has no sound output";'
+plant "the Mac's sound devices" "names a Mac" "crates/api/src/problem.rs" $'const PLANTED: &str = "The Mac\'s sound devices couldn\'t be read";'
+plant "the main Mac may do that" "names a Mac" "crates/engine/src/server/follow_routes.rs" 'const PLANTED: &str = "Only the main Mac may do that";'
+plant "a reverted sound devices message" "names a Mac" "crates/api/src/problem.rs" $'const PLANTED: &str = "This Mac\'s sound devices couldn\'t be read";'
+plant "a reverted iCloud message" "names a Mac" "crates/api/src/propresenter/bring.rs" 'const PLANTED: &str = "choose Download Now in Finder, then import again";'
+plant "a reverted follow message" "names a Mac" "crates/engine/src/follow.rs" 'const PLANTED: &str = "the main gave an answer this Mac can read";'
+plant "the Keychain in a message" "names a Mac" "crates/engine/src/keychain.rs" 'const PLANTED: &str = "saved in the Keychain";'
+plant "the Finder in a message" "names a Mac" "crates/engine/src/sync.rs" 'const PLANTED: &str = "open it in the Finder";'
+plant "System Settings in a message" "names a Mac" "crates/engine/src/server/osc.rs" 'const PLANTED: &str = "allow it in System Settings";'
+plant "Apple Silicon in a message" "names a Mac" "crates/engine/src/server/osc.rs" 'const PLANTED: &str = "needs Apple Silicon";'
+plant "a Mac split by concat" "names a Mac" "crates/engine/src/server/osc.rs" 'const PLANTED: &str = concat!("This ", "Mac has no sound output");'
+plant "a Mac behind a line continuation" "names a Mac" "crates/engine/src/server/osc.rs" $'const PLANTED: &str = "This \\\nMac has no sound output";'
+plant "a Mac formatted through a const" "names a Mac" "crates/engine/src/server/osc.rs" $'const BASE: &str = "This Mac has no sound output";\nfn planted() -> String {\n    format!("{BASE}!")\n}'
+plant "a Mac in a tracing line" "names a Mac" "crates/engine/src/server/osc.rs" $'fn planted() {\n    tracing::info!("this Mac woke");\n}'
+plant "a Mac in a doc comment" "names a Mac" "crates/engine/src/server/osc.rs" $'/// Reads this Mac\'s sound devices.\nfn planted() {}'
+plant "a Mac in the api audio code" "names a Mac" "crates/api/src/audio.rs" 'const PLANTED: &str = "This Mac has no sound output";'
+plant "a Mac in the cli" "names a Mac" "crates/cli/src/main.rs" 'const PLANTED: &str = "This Mac has no sound output";'
+plant "a Mac in the app updater" "names a Mac" "crates/app/src/updates.rs" 'const PLANTED: &str = "This Mac has no sound output";'
+plant "a Mac in the mcp server" "names a Mac" "crates/mcp/src/lib.rs" 'const PLANTED: &str = "This Mac has no sound output";'
+plant "a Mac in a message off a Mac" "names a Mac" "crates/engine/src/server/osc.rs" $'#[cfg(not(target_os = "macos"))]\nconst PLANTED: &str = "This Mac has no sound output";'
+plant "a Mac in a unix only message" "names a Mac" "crates/engine/src/server/osc.rs" $'#[cfg(unix)]\nconst PLANTED: &str = "This Mac has no sound output";'
+plant "a Mac in the arm after a macOS arm" "names a Mac" "crates/engine/src/server/osc.rs" $'fn planted(x: u8) -> &\'static str {\n    match x {\n        #[cfg(target_os = "macos")]\n        1 => "This Mac",\n        #[cfg(not(target_os = "macos"))]\n        1 => "This Mac",\n        _ => "",\n    }\n}'
+plant "a Mac in a message for iOS only" "names a Mac" "crates/engine/src/server/osc.rs" $'#[cfg(target_os = "ios")]\nconst PLANTED: &str = "This Mac has no sound output";'
+plant "a Mac behind a macOS cfg_attr" "names a Mac" "crates/engine/src/server/osc.rs" $'#[cfg_attr(target_os = "macos", allow(dead_code))]\nconst PLANTED: &str = "This Mac has no sound output";'
+plant "a Mac behind a macOS cfg in a comment" "names a Mac" "crates/engine/src/server/osc.rs" $'// #[cfg(target_os = "macos")]\nconst PLANTED: &str = "This Mac has no sound output";'
+plant "a Mac in the non-Mac copy of a message" "names a Mac" "crates/api/src/problem.rs" $'#[cfg(not(target_os = "macos"))]\nconst PLANTED: &str = "Couldn\'t read this Mac\'s sound devices.";'
+plant "a Mac in the else arm of an if cfg macOS" "names a Mac" "crates/engine/src/server/osc.rs" $'fn planted() -> &\'static str {\n    if cfg!(target_os = "macos") {\n        "This Mac"\n    } else {\n        "This Mac"\n    }\n}'
+plant "a Mac behind if not cfg macOS" "names a Mac" "crates/engine/src/server/osc.rs" $'fn planted() -> &\'static str {\n    if !cfg!(target_os = "macos") {\n        "This Mac"\n    } else {\n        ""\n    }\n}'
+plant "a Mac behind a cfg any of macOS and Linux" "names a Mac" "crates/engine/src/server/osc.rs" $'#[cfg(any(target_os = "macos", target_os = "linux"))]\nconst PLANTED: &str = "This Mac has no sound output";'
+plant "a Mac in an item beside a macOS only module" "names a Mac" "crates/engine/src/server/osc.rs" $'#[cfg(target_os = "macos")]\nmod planted_mac {\n    pub const A: &str = "This Mac";\n}\nconst PLANTED: &str = "This Mac has no sound output";'
+plant "a Mac after a macOS cfg in a string" "names a Mac" "crates/engine/src/server/osc.rs" $'const SHOWN: &str = "#[cfg(target_os = \"macos\")]";\nconst PLANTED: &str = "This Mac has no sound output";'
+plant "a Mac after a macOS cfg in a raw string" "names a Mac" "crates/engine/src/server/osc.rs" $'const SHOWN: &str = r#"\n#[cfg(target_os = "macos")]\n"#;\nconst PLANTED: &str = "This Mac has no sound output";'
+allowed "a Mac in the if arm of an if cfg macOS" "crates/engine/src/server/osc.rs" $'fn planted() -> &\'static str {\n    if cfg!(target_os = "macos") {\n        "This Mac"\n    } else {\n        "This computer"\n    }\n}'
+allowed "a Mac behind a cfg all of macOS and a feature" "crates/engine/src/server/osc.rs" $'#[cfg(all(target_os = "macos", feature = "ndi"))]\nconst PLANTED: &str = "This Mac has no sound output";'
+allowed "a Mac inside a macOS only module" "crates/engine/src/server/osc.rs" $'#[cfg(target_os = "macos")]\nmod planted_mac {\n    pub const A: &str = "This Mac";\n}'
+allowed "a Mac inside a macOS only impl" "crates/engine/src/server/osc.rs" $'#[cfg(target_os = "macos")]\nimpl Planted {\n    fn said() -> &\'static str {\n        "This Mac"\n    }\n}'
+allowed "a message that says this Mac only on a Mac" "crates/engine/src/server/osc.rs" $'#[cfg(target_os = "macos")]\nconst PLANTED: &str = "This Mac has no sound output";'
+allowed "a Finder message only on a Mac" "crates/engine/src/server/osc.rs" $'#[cfg(target_os = "macos")]\nconst PLANTED: &str = "choose Download Now in Finder";'
+allowed "a macOS only match arm that says this Mac" "crates/engine/src/server/osc.rs" $'fn planted(x: u8) -> &\'static str {\n    match x {\n        #[cfg(target_os = "macos")]\n        1 => "This Mac",\n        #[cfg(not(target_os = "macos"))]\n        1 => "This computer",\n        _ => "",\n    }\n}'
+allowed "a Keychain message in a macOS only function" "crates/engine/src/server/osc.rs" $'#[cfg(target_os = "macos")]\nfn planted() -> &\'static str {\n    "the Mac\'s Keychain"\n}'
 plant "pre-pr state at a fixed path in /tmp" "names a fixed path in /tmp" "scripts/check/run_loops.sh" 'times=/tmp/livepresenter-loop-times'
 # A file beside the harness that isn't UTF-8, as Python's cache of an imported module is, isn't a script to read: it is
 # refused for having no loop, not by a rule that can't decode it.

@@ -475,7 +475,7 @@ pub fn stream(engine: tauri::State<'_, Engine>) -> Result<StreamStatus, Fault> {
     Ok(engine.client()?.stream()?)
 }
 
-/// The key goes from the field to the engine, which keeps it in the Keychain; nothing here keeps it.
+/// The key goes from the field to the engine, which keeps it among the saved secrets; nothing here keeps it.
 #[tauri::command(async)]
 pub fn stream_set(
     engine: tauri::State<'_, Engine>,
@@ -773,7 +773,7 @@ pub fn planning_center(engine: tauri::State<'_, Engine>) -> Result<PlanningCente
 }
 
 /// Hands a personal access token to the engine, which checks it with Planning Center and keeps
-/// its secret in the Keychain; the app never stores it.
+/// its secret among the saved secrets; the app never stores it.
 #[tauri::command(async)]
 pub fn planning_center_connect(
     engine: tauri::State<'_, Engine>,
@@ -887,7 +887,7 @@ impl Report {
     }
 }
 
-/// The Mac's own save dialog for a report. The page only hands over the words; where they go is
+/// The computer's own save dialog for a report. The page only hands over the words; where they go is
 /// the operator's pick, so a page script can't write anywhere else.
 #[tauri::command]
 pub async fn save_report(report: Report, name: String, text: String) -> Result<bool, Fault> {
@@ -936,7 +936,7 @@ impl Link {
     }
 }
 
-/// Opens a page in the Mac's browser. A headless run never does, since nothing a loop starts may
+/// Opens a page in the computer's browser. A headless run never does, since nothing a loop starts may
 /// put a window on screen.
 #[tauri::command(async)]
 pub fn open_link(link: Link) -> Result<(), Fault> {
@@ -979,13 +979,13 @@ pub fn sync_create(
     Ok(engine.client()?.sync_create(&create)?)
 }
 
-/// The folders a sync service already shares between Macs, for the Cloud sync pane to offer.
+/// The folders a sync service already shares between computers, for the Cloud sync pane to offer.
 #[tauri::command]
 pub fn sync_places() -> Vec<SyncPlace> {
     livepresenter_api::sync::sync_places()
 }
 
-/// The Mac's own folder picker, for the folder sync goes through. A headless run never opens it,
+/// The computer's own folder picker, for the folder sync goes through. A headless run never opens it,
 /// since nothing a loop starts may put a window on screen.
 #[tauri::command]
 pub async fn pick_folder() -> Result<Option<String>, Fault> {
@@ -1734,7 +1734,7 @@ fn take_upload(engine: &Engine, key: &str) -> Result<Upload, Fault> {
         .ok_or_else(|| unreadable("the app sent no file"))
 }
 
-/// The Mac's own folder picker, for a folder of pictures to import. A headless run never opens
+/// The computer's own folder picker, for a folder of pictures to import. A headless run never opens
 /// it, since nothing a loop starts may put a window on screen.
 #[tauri::command]
 pub async fn pick_picture_folder() -> Result<Option<String>, Fault> {
@@ -1758,7 +1758,7 @@ pub async fn pick_picture_folder() -> Result<Option<String>, Fault> {
     }
 }
 
-/// The Mac's own folder picker, opened at ProPresenter's library folder when there is one. A
+/// The computer's own folder picker, opened at ProPresenter's library folder when there is one. A
 /// headless run never opens it, since nothing a loop starts may put a window on screen.
 #[tauri::command]
 pub async fn pick_propresenter_folder() -> Result<Option<String>, Fault> {

@@ -376,7 +376,7 @@ impl Songs {
         }
     }
 
-    /// The shelves a shared library syncs; the usage log stays with the Mac that showed the songs.
+    /// The shelves a shared library syncs; the usage log stays with the computer that showed the songs.
     pub fn duplicates(&self) -> livepresenter_api::duplicates::SongDuplicates {
         crate::duplicates::groups(&self.library.all(), &self.playlists.all())
     }

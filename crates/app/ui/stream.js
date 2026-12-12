@@ -36,7 +36,7 @@ function renderStream() {
   const going = str.streaming;
   const url = $("#strUrl");
   if (document.activeElement !== url && !url.dataset.dirty) url.value = str.url || "";
-  $("#strKey").placeholder = str.key_kept ? "Kept in the Keychain" : "";
+  $("#strKey").placeholder = str.key_kept ? "Saved on this computer" : "";
   $("#strForget").hidden = !str.key_kept;
   $("#strUrl").disabled = $("#strKey").disabled = $("#strSave").disabled = $("#strForget").disabled = Boolean(going);
   const btn = $("#strBtn");

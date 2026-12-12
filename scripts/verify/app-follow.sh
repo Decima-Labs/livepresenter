@@ -59,7 +59,7 @@ start_app main && ok "the app loaded its UI and runs the loop's script" || { fai
 press() { printf 'document.dispatchEvent(new KeyboardEvent("keydown",Object.assign({bubbles:true,cancelable:true},%s)));' "$1"; }
 
 ask opened 'await d.until(s=>s.link==="up");d.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=follow]").click();await d.until(s=>s.form)'
-[ "$(ui opened form)" = True ] && [ "$(ui opened banner)" = False ] && ok "Setup › Backup Mac offers to follow a main Mac" || fail "the pane: $(cat "$evidence/opened.json")"
+[ "$(ui opened form)" = True ] && [ "$(ui opened banner)" = False ] && ok "Setup › Backup computer offers to follow a main computer" || fail "the pane: $(cat "$evidence/opened.json")"
 
 ask made-up "d.type(\"#followAddr\",\"$address\");d.type(\"#followKey\",\"lp_dev_$(printf '0%.0s' {1..64})\");d.\$(\"#followGo\").click();await d.until(s=>s.err!==\"\")"
 grep -qF "didn't take the key" "$evidence/made-up.json" && [ "$(follow_state)" = off ] && ok "a key the main never made is refused with the main's reason" || fail "the made-up key: $(cat "$evidence/made-up.json")"

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Proves: Launches two engines on scratch homes sharing a library in a scratch folder, and the operator app headless
 # against the first. Its footer says everything runs on this Mac while sync is off, says when the library last synced
-# once it shares one, names a song both engines changed at once and says the other Mac's edit was kept, says why a
+# once it shares one, names a song both engines changed at once and says the other computer's edit was kept, says why a
 # pass stopped once the folder is gone, waits for a first pass with nothing from before after leaving and joining
 # again, updates at once after Sync now in the app, and says sync is unknown once the engine is gone. A status refresh
 # landing while the app makes a library leaves the pane free and the pairing code shown. The header's sync chip is
@@ -51,7 +51,7 @@ wait_engine "$pid_b" "$home_b"
 
 footer off 's.state==="off"'
 off="$shown"
-[ "$off" = "Everything runs on this Mac" ] && ok "with sync off the footer says everything runs on this Mac" || fail "with sync off the footer says '$off'"
+[ "$off" = "Everything runs on this computer" ] && ok "with sync off the footer says everything runs on this computer" || fail "with sync off the footer says '$off'"
 [ -z "$(ui off chip)" ] && ok "with sync off the header shows no sync chip" || fail "with sync off the header chip says '$(ui off chip)'"
 
 ask icloud 'showPane("cloud"); await d.until(s=>s.places.includes("iCloud")); d.$("#startPlaces button").click(); await d.until(s=>s.startFolder!=="")'
@@ -88,8 +88,8 @@ ask chipesc 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bu
 ask chipsettings 'd.$("#syncChip").click();await d.until(s=>s.pop);d.$("#popSettings").click();await d.until(s=>s.setup&&s.cloudPane)'
 [ "$(ui chipesc pop)" = False ] && [ "$(ui chipsettings pop)" = False ] && [ "$(ui chipsettings cloudPane)" = True ] \
   && ok "Escape closes the sync popover, and Sync settings opens Setup at Cloud sync" || fail "closing the popover: $(cat "$evidence/chipesc.json") $(cat "$evidence/chipsettings.json")"
-[[ "$(ui chipsettings when)" == "Last synced at "* ]] && [ "$(ui chipsettings macs)" = "Only this Mac so far" ] && [ "$(ui chipsettings conflict)" = "No conflicts" ] \
-  && ok "before another Mac sends a change, Cloud sync says when it last synced, only this Mac so far, and no conflicts" || fail "the status line after a first pass: $(cat "$evidence/chipsettings.json")"
+[[ "$(ui chipsettings when)" == "Last synced at "* ]] && [ "$(ui chipsettings macs)" = "Only this computer so far" ] && [ "$(ui chipsettings conflict)" = "No conflicts" ] \
+  && ok "before another computer sends a change, Cloud sync says when it last synced, only this computer so far, and no conflicts" || fail "the status line after a first pass: $(cat "$evidence/chipsettings.json")"
 
 song_as a "Harbour Lights (a)"
 song_as b "Harbour Lights (b)"
@@ -98,27 +98,27 @@ b song update "$files/song-b.json"
 a sync now
 b sync now
 a sync now
-footer conflict 's.sync.includes("two Macs")'
+footer conflict 's.sync.includes("two computers")'
 conflict="$shown"
-[[ "$conflict" == *" · Kept another Mac's edit of Harbour Lights (b), changed on two Macs at once" ]] \
-  && ok "after both engines change the song at once, the footer names it and says the other Mac's edit was kept" || fail "after the conflict the footer says '$conflict'"
+[[ "$conflict" == *" · Kept another computer's edit of Harbour Lights (b), changed on two computers at once" ]] \
+  && ok "after both engines change the song at once, the footer names it and says the other computer's edit was kept" || fail "after the conflict the footer says '$conflict'"
 popover chipconflict
-[[ "$(ui chipconflict popConflicts)" == "Harbour Lights (b) was changed on two Macs at once; another Mac's edit was kept"* ]] \
-  && ok "the sync popover lists the song changed on two Macs at once" || fail "the popover after the conflict: $(cat "$evidence/chipconflict.json")"
+[[ "$(ui chipconflict popConflicts)" == "Harbour Lights (b) was changed on two computers at once; another computer's edit was kept"* ]] \
+  && ok "the sync popover lists the song changed on two computers at once" || fail "the popover after the conflict: $(cat "$evidence/chipconflict.json")"
 ask paneconflict 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));showPane("cloud");await d.until(s=>s.macs!=="")'
-[[ "$(ui paneconflict when)" == "Last synced at "* ]] && [ "$(ui paneconflict macs)" = "2 Macs" ] \
-  && [ "$(ui paneconflict conflict)" = "1 conflict · kept another Mac's edit of Harbour Lights (b), changed on two Macs at once" ] \
-  && ok "after the other Mac's changes, Cloud sync says 2 Macs and names the conflict" || fail "the status line after the conflict: $(cat "$evidence/paneconflict.json")"
+[[ "$(ui paneconflict when)" == "Last synced at "* ]] && [ "$(ui paneconflict macs)" = "2 computers" ] \
+  && [ "$(ui paneconflict conflict)" = "1 conflict · kept another computer's edit of Harbour Lights (b), changed on two computers at once" ] \
+  && ok "after the other computer's changes, Cloud sync says 2 computers and names the conflict" || fail "the status line after the conflict: $(cat "$evidence/paneconflict.json")"
 
 setup mv "$shared" "$scratch/moved"
 a sync now
 footer stopped 's.sync.startsWith("Library sync stopped")'
 stopped="$shown"
-[[ "$stopped" == "Library sync stopped at "*"isn't on this Mac now; check the service that syncs it · Kept another Mac's edit of Harbour Lights (b)"* ]] \
+[[ "$stopped" == "Library sync stopped at "*"isn't on this computer now; check the service that syncs it · Kept another computer's edit of Harbour Lights (b)"* ]] \
   && ok "when the folder is gone the footer says the pass stopped and why" || fail "with the folder gone the footer says '$stopped'"
 popover chipstopped
 [ "$(ui chipstopped chip)" = "Sync stopped · show is safe" ] && [[ "$(ui chipstopped popTitle)" == "Sync stopped at "* ]] \
-  && [[ "$(ui chipstopped popBody)" == *"isn't on this Mac now"*"Nothing on screen depends on it"* ]] \
+  && [[ "$(ui chipstopped popBody)" == *"isn't on this computer now"*"Nothing on screen depends on it"* ]] \
   && ok "when a pass stops the chip warns that the show is safe and the popover says why" || fail "the stopped chip: $(cat "$evidence/chipstopped.json")"
 
 setup mv "$scratch/moved" "$shared"

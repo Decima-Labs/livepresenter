@@ -1,7 +1,7 @@
-//! The Mac's sound outputs, the one walk-in music plays through and the one video sound plays
-//! through, each with its pair of channels, kept in the home's sound.json by macOS's id for it so
+//! The computer's sound outputs, the one walk-in music plays through and the one video sound plays
+//! through, each with its pair of channels, kept in the home's sound.json by the system's id for it so
 //! it's found again when plugged back in. FFmpeg lists inputs too, and playing to one never ends,
-//! so only the devices macOS reports as outputs are offered.
+//! so only the devices the system reports as outputs are offered.
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
@@ -14,7 +14,7 @@ use serde_json::Value;
 
 use crate::ffmpeg::Tools;
 
-/// A folder holding `ffmpeg.txt` and `profiler.json` read in place of asking the Mac, which is
+/// A folder holding `ffmpeg.txt` and `profiler.json` read in place of asking the computer, which is
 /// how the loops give the engine outputs that don't depend on the machine they run on.
 pub const DEVICES_ENV: &str = "LIVEPRESENTER_AUDIO_DEVICES";
 const PROFILER: &str = "/usr/sbin/system_profiler";
@@ -22,7 +22,7 @@ const PROFILER_WITHIN: Duration = Duration::from_secs(20);
 const PROFILER_MAX_BYTES: u64 = 4 << 20;
 pub const DEVICE_MAX: usize = 255;
 
-/// The output chosen for walk-in music, none playing through the Mac's default, and the one for
+/// The output chosen for walk-in music, none playing through the computer's default, and the one for
 /// video sound, none following the music's.
 #[derive(Debug, Clone, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -81,10 +81,10 @@ pub fn pair_fault(pair: u16, device: &AudioOutput) -> Option<String> {
     })
 }
 
-/// The Mac's sound outputs, in FFmpeg's order.
+/// The computer's sound outputs, in FFmpeg's order.
 ///
 /// # Errors
-/// FFmpeg or macOS couldn't list them.
+/// FFmpeg or the system couldn't list them.
 pub fn list(tools: &Tools) -> Result<Vec<Device>> {
     let (ffmpeg, profiler) = match std::env::var_os(DEVICES_ENV) {
         Some(dir) => {
@@ -100,11 +100,11 @@ pub fn list(tools: &Tools) -> Result<Vec<Device>> {
         None => (tools.sound_devices()?, profiler()?),
     };
     let profiler: Value =
-        serde_json::from_str(&profiler).context("macOS's list of sound devices isn't JSON")?;
+        serde_json::from_str(&profiler).context("the system's list of sound devices isn't JSON")?;
     let items = profiler
         .pointer("/SPAudioDataType/0/_items")
         .and_then(Value::as_array)
-        .context("macOS listed no sound devices")?;
+        .context("the system listed no sound devices")?;
     let outputs: Vec<(&str, bool, u16)> = items
         .iter()
         .filter_map(|item| {
@@ -137,7 +137,7 @@ pub fn list(tools: &Tools) -> Result<Vec<Device>> {
 }
 
 /// Where the chosen output sits in FFmpeg's list now, which changes as devices come and go, and
-/// its pair of channels; None for the Mac's default.
+/// its pair of channels; None for the computer's default.
 pub fn route(tools: &Tools, chosen: Option<&KeptOutput>) -> Result<Option<Route>> {
     let Some(chosen) = chosen else {
         return Ok(None);
@@ -163,7 +163,7 @@ pub fn route(tools: &Tools, chosen: Option<&KeptOutput>) -> Result<Option<Route>
     }))
 }
 
-/// What walk-in music and video sound play through, given the Mac's outputs.
+/// What walk-in music and video sound play through, given the computer's outputs.
 pub fn outputs(kept: &Kept, devices: &[Device]) -> AudioOutputs {
     let shown = |chosen: &KeptOutput| {
         let found = devices.iter().find(|d| d.output.device == chosen.device);
@@ -192,7 +192,7 @@ pub fn device_fault(device: &str) -> Option<&'static str> {
         .then_some("a device id has no control characters")
 }
 
-/// `[AudioToolbox @ 0x…] [2]            Mac Studio Speakers, BuiltInSpeakerDevice`
+/// `[AudioToolbox @ 0x…] [2]            Studio Speakers, BuiltInSpeakerDevice`
 fn device_line(line: &str) -> Option<(u32, &str, &str)> {
     let rest = line.strip_prefix("[AudioToolbox @ ")?;
     let rest = rest.split_once("] [")?.1;
@@ -218,9 +218,9 @@ pub(crate) fn profiler() -> Result<String> {
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
     let (status, out, _) = crate::ffmpeg::finish(command, PROFILER_WITHIN, PROFILER_MAX_BYTES)
-        .context("asking macOS for its sound devices")?;
+        .context("asking the system for its sound devices")?;
     if !status.success() || out.len() as u64 > PROFILER_MAX_BYTES {
-        bail!("macOS couldn't list its sound devices");
+        bail!("the system couldn't list its sound devices");
     }
     Ok(String::from_utf8_lossy(&out).into_owned())
 }

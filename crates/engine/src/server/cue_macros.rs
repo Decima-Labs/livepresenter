@@ -20,7 +20,7 @@ pub(super) async fn stepping<F: Future>(steps: F) -> F::Output {
 }
 
 /// The macros `live` runs as it replaces what is up now, the item's before the slide's; none
-/// while a macro's steps put it up or while this Mac follows its main, which runs its own.
+/// while a macro's steps put it up or while this computer follows its main, which runs its own.
 pub(super) async fn due(shared: &Shared, live: &Live) -> Vec<MacroId> {
     let Live::Cue { cue, index, .. } = live else {
         return Vec::new();

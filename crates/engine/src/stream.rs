@@ -1,6 +1,6 @@
 //! Streaming a screen with the mixed sound ([`livepresenter_api::stream`]): the recorder's paced
 //! frames and sound go to FFmpeg for H.264 and AAC in FLV, which [`crate::rtmp`] publishes. The
-//! server's address and key are kept together in the Keychain, the key never in a file or a log.
+//! server's address and key are kept together among the saved secrets, the key never in a file or a log.
 
 use std::path::Path;
 use std::sync::{Arc, Mutex, PoisonError};
@@ -44,7 +44,7 @@ struct Kept {
     url: Option<String>,
 }
 
-/// Where streams go, as last read from or written to the Keychain.
+/// Where streams go, as last read from or written to the saved secrets.
 #[derive(Debug, Clone, Default)]
 struct Destination {
     url: Option<String>,
@@ -57,20 +57,20 @@ pub struct Streamer {
     tap: Recorder,
     kept: Store<Kept>,
     key: Item,
-    /// Every Keychain call for the key, and starting and ending a stream, is made holding this, so
+    /// Every call for a saved secret for the key, and starting and ending a stream, is made holding this, so
     /// forgetting can't race reading the key or a stream starting with it, and the status reads what
-    /// it holds rather than the Keychain.
+    /// it holds rather than the saved secret.
     destination: Mutex<Option<Destination>>,
     going: Mutex<Option<(Arc<Health>, u32)>>,
 }
 
-/// The Keychain item holds the address and the key together, so neither can be kept without the
+/// The saved item holds the address and the key together, so neither can be kept without the
 /// other and a key never goes to an address it wasn't set with.
 fn sealed(url: &str, key: &str) -> Vec<u8> {
     format!("{url}\n{key}").into_bytes()
 }
 
-/// The address and key the Keychain item holds. An item kept before the address went in with it
+/// The address and key the saved item holds. An item kept before the address went in with it
 /// holds only the key, which is never used: anything that can write the user's files can rewrite
 /// stream.json, so its address can't be trusted with the key.
 fn unsealed(secret: Vec<u8>) -> Option<(String, String)> {
@@ -96,7 +96,7 @@ impl Streamer {
         &self.tap
     }
 
-    /// The address and key, read from the Keychain while holding the destination's lock.
+    /// The address and key, read from the saved secrets while holding the destination's lock.
     fn read(&self) -> anyhow::Result<Option<(String, String)>> {
         Ok(self.key.find()?.and_then(unsealed))
     }
@@ -153,7 +153,7 @@ impl Streamer {
         }
     }
 
-    /// Checks the address and key, then keeps both in the Keychain, and the address in
+    /// Checks the address and key, then keeps both among the saved secrets, and the address in
     /// stream.json for those who read it there. Refused while a stream is going, which keeps
     /// the address and key it started with.
     ///
@@ -188,7 +188,7 @@ impl Streamer {
     /// Stops any stream going, so the key goes nowhere more, then forgets the address and key.
     ///
     /// # Errors
-    /// The key couldn't be taken out of the Keychain, or stream.json couldn't be written.
+    /// The key couldn't be taken from the saved secrets, or stream.json couldn't be written.
     pub fn forget(&self) -> Result<StreamStatus, Refusal> {
         let mut destination = self
             .destination

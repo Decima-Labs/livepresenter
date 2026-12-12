@@ -284,7 +284,7 @@ impl Client {
         self.get_json(routes::AUDIO_OUTPUT)
     }
 
-    /// Chooses the output walk-in music and video sound play through, or the Mac's default for
+    /// Chooses the output walk-in music and video sound play through, or the computer's default for
     /// none.
     pub fn audio_output_choose(
         &self,

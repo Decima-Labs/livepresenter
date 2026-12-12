@@ -1,3 +1,4 @@
+use livepresenter_api::wording::THIS_COMPUTER;
 use std::net::{Ipv4Addr, SocketAddr};
 use std::path::PathBuf;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
@@ -127,7 +128,7 @@ async fn reclaim(shared: &Shared, turn: &Turn) {
 }
 pub(super) const UPLOADS_AT_ONCE: usize = 12;
 
-/// How many files are read at once: half the Mac's cores, so the show it is running keeps the
+/// How many files are read at once: half the computer's cores, so the show it is running keeps the
 /// rest, and at most as many as may arrive at once.
 pub(super) fn imports_at_once() -> u32 {
     let half = std::thread::available_parallelism().map_or(1, |cores| cores.get() / 2);
@@ -162,7 +163,7 @@ pub struct Config {
     pub player: Arc<Player>,
     pub walls: Arc<crate::video::Walls>,
     /// Whether the speech model runs on the GPU. Off when headless, so a verify loop never puts
-    /// whisper's work on the GPU that draws this Mac's screen.
+    /// whisper's work on the GPU that draws this computer's screen.
     pub speech_gpu: bool,
 }
 
@@ -232,7 +233,7 @@ struct Shared {
     /// The input and channel the lead vocal arrives on, and the ear that listens to it.
     singer: Arc<crate::settings::Store<crate::singer::Kept>>,
     ear: Arc<crate::singer::Ear>,
-    /// The main Mac this one follows as its backup, if any.
+    /// The main computer this one follows as its backup, if any.
     follow: Arc<crate::follow::Follow>,
     backups: Arc<crate::backups::Backups>,
     planning_center: Arc<crate::planning_center::PlanningCenter>,
@@ -483,7 +484,7 @@ fn output_routes(router: Router<Shared>) -> Router<Shared> {
         )
 }
 
-/// Where a request came in: this Mac's loopback port, or the port open to the church's network.
+/// Where a request came in: this computer's loopback port, or the port open to the church's network.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Door {
     Local,
@@ -1496,7 +1497,7 @@ fn refusal(
             if !host.is_some_and(remote_routes::own_name) {
                 return Some((
                     ProblemCode::ForeignHost,
-                    "reach the API by this Mac's .local name or its address",
+                    &format!("reach the API by {THIS_COMPUTER}'s .local name or its address"),
                 ));
             }
         }
@@ -1655,12 +1656,12 @@ fn forbidden(shared: &Shared, caller: &Caller, command: &Command) -> Option<Resp
     unarmed_agent(shared, caller, scope)
 }
 
-/// Refuses a command while this Mac follows its main, whose screens it shows until a person takes over.
+/// Refuses a command while this computer follows its main, whose screens it shows until a person takes over.
 fn following(shared: &Shared) -> Option<Response> {
     (shared.follow.mode() == crate::follow::Mode::Following).then(|| {
         problem(
             ProblemCode::Following,
-            "this Mac shows what its main Mac shows; take over first with livepresenter follow take-over",
+            &format!("{THIS_COMPUTER} shows what its main computer shows; take over first with livepresenter follow take-over"),
         )
     })
 }
@@ -1696,7 +1697,7 @@ impl Stepless {
     fn why(&self) -> &'static str {
         match self {
             Self::Unanswered(_) | Self::NothingLive => "nothing with slides is live",
-            Self::Gone => "the live item is gone from the library; pick it again on the Mac",
+            Self::Gone => "the live item is gone from the library; pick it again in LivePresenter",
             Self::Edge(Step::Next) => "this is the item's last slide",
             Self::Edge(Step::Back) => "this is the item's first slide",
             Self::PlaylistEdge(Step::Next) => "this is the playlist's last slide",

@@ -113,7 +113,7 @@ wait_for "the stream theme to be kept" '[ "$(stream_theme)" = lower-third ]' str
   && ok "Setup › Screens draws the stream's words in a theme of their own, such as the lower third" || fail "the stream theme: engine $(stream_theme), app $(cat "$evidence/stream-theme.json")"
 
 on='const pick=()=>d.$("[data-screen=audience] .shows-on select");const said=()=>[...d.$$("[data-screen=audience] .shows-on p")].map(p=>p.textContent).join(" ");'
-ask shows-on "$on"'await d.until(()=>pick()&&pick().options.length===4);const options=[...pick().options].map(o=>o.textContent);if(options.join("|")!=="A window|Built-in Retina Display (this Mac'"'"'s screen)|EPSON PJ|Not shown")throw new Error("options: "+options);pick().value="display:2";pick().dispatchEvent(new Event("change"));await d.until(()=>d.$("[data-screen=audience] .shows-on .check[aria-pressed=true]"))'
+ask shows-on "$on"'await d.until(()=>pick()&&pick().options.length===4);const options=[...pick().options].map(o=>o.textContent);if(options.join("|")!=="A window|Built-in Retina Display (this computer'"'"'s screen)|EPSON PJ|Not shown")throw new Error("options: "+options);pick().value="display:2";pick().dispatchEvent(new Event("change"));await d.until(()=>d.$("[data-screen=audience] .shows-on .check[aria-pressed=true]"))'
 "$cli" screens displays > "$evidence/displays.json" 2>> "$log"
 [ -z "$(ui shows-on error)" ] && python3 -I -c 'import json,sys; a=json.load(open(sys.argv[1]))["screens"][0]; sys.exit(0 if a["on"] == "2" and a["full_screen"] else 1)' "$evidence/displays.json" \
   && ok "Shows on lists the Mac's displays, marks its own screen, and picking the projector puts the audience screen full screen on it" \

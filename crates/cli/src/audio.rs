@@ -33,7 +33,7 @@ pub enum AudioAction {
     Pause,
     /// Play the walk-in music on from where it was held
     Resume,
-    /// List the Mac's sound outputs and the one walk-in music and video sound play through, as JSON
+    /// List the computer's sound outputs and the one walk-in music and video sound play through, as JSON
     Outputs,
     /// Choose the sound output walk-in music, and video sound until it has its own, play through
     /// from its next start
@@ -41,7 +41,7 @@ pub enum AudioAction {
         /// A `device` from `livepresenter audio outputs`
         #[arg(required_unless_present = "default", conflicts_with = "default")]
         device: Option<String>,
-        /// Play through the Mac's default sound output
+        /// Play through the computer's default sound output
         #[arg(long)]
         default: bool,
         /// The first of the pair of channels to play on, such as 3 for channels 3 and 4

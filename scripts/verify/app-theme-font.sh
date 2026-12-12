@@ -1,7 +1,7 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home and the operator app headless against it, through `app_drive.sh`. It
 # checks that `theme fonts` lists the fonts installed on this Mac without the bundled ones; that the theme sheet's Font
-# offers them under Installed on this Mac and saving a theme in one keeps its name in the engine; and that the
+# offers them under Installed on this computer and saving a theme in one keeps its name in the engine; and that the
 # audience screen draws words in that font, while a theme naming a font this Mac lacks draws them in its bundled font.
 # A volunteer can make a theme in the church's own font, as ProPresenter allows.
 # Paths: ^crates/app/
@@ -35,7 +35,7 @@ import json, sys
 [t] = [t for t in json.load(open(sys.argv[1]))["themes"] if t["name"] == "Grace Church"]
 assert t["text"]["font_name"] == sys.argv[2], t
 print(t["id"])' "$evidence/themes.json" "$font" 2>> "$log")"
-[ -n "$mine" ] && ok "the theme sheet offers $font under Installed on this Mac, previews it, and saves Grace Church in it" \
+[ -n "$mine" ] && ok "the theme sheet offers $font under Installed on this computer, previews it, and saves Grace Church in it" \
   || fail "saving a theme in $font: app $(head -c 600 "$evidence/saved.json"), engine $(head -c 600 "$evidence/themes.json")"
 
 "$cli" theme export "${mine:-lyrics}" --out "$files/missing.json" > /dev/null 2>> "$log"

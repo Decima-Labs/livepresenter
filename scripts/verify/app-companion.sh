@@ -33,7 +33,7 @@ start_engine
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
 
 ask off 'd.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=remote]").click();await d.until(s=>s.remote!=="");'"$picture"'d.report({tag:"off-px",png:c.toDataURL("image/png")})'
-[ "$(ui off on)" = False ] && [ -z "$(ui off host)" ] && [ -z "$(ui off port)" ] && [[ "$(ui off note)" == "Only apps on this Mac"* ]] && [[ "$(network)" == *'"state":"off"'* ]] \
+[ "$(ui off on)" = False ] && [ -z "$(ui off host)" ] && [ -z "$(ui off port)" ] && [[ "$(ui off note)" == "Only apps on this computer"* ]] && [[ "$(network)" == *'"state":"off"'* ]] \
   && ok "the switch starts off, with the engine closed to the network and no host or port shown" || fail "the switch at first: engine $(network), app $(cat "$evidence/off.json")"
 keep_picture off
 
