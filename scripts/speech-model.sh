@@ -13,8 +13,10 @@ model="$cache/$file"
 if [ ! -f "$model" ] || [ "$(shasum -a 256 "$model" | cut -d' ' -f1)" != "$sha" ]; then
   echo "speech-model: fetching $file (once; cached in $cache)" >&2
   mkdir -p "$cache"
-  curl -sfL --max-time 1800 "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$file" -o "$model.part"
-  [ "$(shasum -a 256 "$model.part" | cut -d' ' -f1)" = "$sha" ] || { rm -f "$model.part"; fail "$file doesn't match its pinned SHA-256; don't use it"; }
-  mv "$model.part" "$model"
+  part="$(mktemp "$model.part.XXXXXX")"
+  trap 'rm -f "$part"' EXIT
+  curl -sfL --max-time 1800 "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$file" -o "$part"
+  [ "$(shasum -a 256 "$part" | cut -d' ' -f1)" = "$sha" ] || fail "$file doesn't match its pinned SHA-256; don't use it"
+  mv "$part" "$model"
 fi
 echo "$model"
