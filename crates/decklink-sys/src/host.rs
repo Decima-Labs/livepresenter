@@ -5,24 +5,35 @@
 //! child sends the ABI's raw answers back and is trusted no more than the shim is.
 
 use std::ffi::OsStr;
+#[cfg(unix)]
 use std::io::{Read, Write};
+#[cfg(unix)]
 use std::os::fd::{AsRawFd, FromRawFd, OwnedFd};
+#[cfg(unix)]
 use std::os::unix::net::UnixStream;
-use std::path::{Path, PathBuf};
+use std::path::Path;
+#[cfg(unix)]
+use std::path::PathBuf;
+#[cfg(unix)]
 use std::process::{Child, Command, Stdio};
-use std::time::{Duration, Instant};
+use std::time::Duration;
+#[cfg(unix)]
+use std::time::Instant;
 
-use super::{
-    ERR_OUT_OF_RANGE, ERR_UNSUPPORTED, LoadError, MAX_HEIGHT, MAX_WIDTH, OK, RawEndpoint,
-    RawHealth, RawMode, RawProfile, Shim,
-};
+#[cfg(unix)]
+use super::{ERR_OUT_OF_RANGE, ERR_UNSUPPORTED, MAX_HEIGHT, MAX_WIDTH, OK, Shim};
+use super::{LoadError, RawEndpoint, RawHealth, RawMode, RawProfile};
 
 pub const HOST_FLAG: &str = "--decklink-host";
 /// One frame of the largest size any card sends, in 8-bit BGRA.
+#[cfg(unix)]
 const FRAME_BYTES: usize = MAX_WIDTH as usize * MAX_HEIGHT as usize * 4;
 /// Longer than the engine waits for an answer, so a slow card is reported as slow first.
+#[cfg(unix)]
 const ANSWER_WITHIN: Duration = Duration::from_secs(20);
+#[cfg(unix)]
 const LONGEST_WAIT: Duration = Duration::from_secs(300);
+#[cfg(unix)]
 const REQUEST_BYTES: usize = 48;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -41,6 +52,7 @@ pub(crate) enum Op {
     Sound,
 }
 
+#[cfg(unix)]
 impl Op {
     const ALL: [Self; 12] = [
         Self::Count,
@@ -89,6 +101,7 @@ impl std::fmt::Display for Crash {
 
 /// The engine's side: the child, started again after a crash once its wait is over. The wait
 /// doubles with each crash, so a driver that crashes every time can't spin the CPU.
+#[cfg(unix)]
 #[derive(Debug)]
 pub(crate) struct Host {
     program: PathBuf,
@@ -99,6 +112,7 @@ pub(crate) struct Host {
     retry_at: Instant,
 }
 
+#[cfg(unix)]
 impl Host {
     pub(crate) fn start(shim: &Path) -> Result<Self, LoadError> {
         let failed = |why: String| LoadError::Host {
@@ -125,6 +139,10 @@ impl Host {
     }
 
     fn launch(&mut self) -> Result<(), LoadError> {
+        super::mac_only().map_err(|why| LoadError::Host {
+            path: self.shim.clone(),
+            why: why.to_owned(),
+        })?;
         let failed = |why: String| LoadError::Host {
             path: self.shim.clone(),
             why,
@@ -228,6 +246,7 @@ impl Host {
     }
 }
 
+#[cfg(unix)]
 impl Drop for Host {
     fn drop(&mut self) {
         if let Some((mut child, _)) = self.child.take() {
@@ -236,12 +255,14 @@ impl Drop for Host {
     }
 }
 
+#[cfg(unix)]
 fn stop(child: &mut Child) {
     let _ = child.kill();
     let _ = child.wait();
 }
 
 /// A load the child refused, said as the child said it, kept to one plain line.
+#[cfg(unix)]
 fn refusal(shim: &Path, said: &[u8]) -> LoadError {
     let (missing, text) = said
         .split_first()
@@ -258,6 +279,7 @@ fn refusal(shim: &Path, said: &[u8]) -> LoadError {
 }
 
 /// One answer: a code, then the raw bytes that go with it.
+#[cfg(unix)]
 fn answer(socket: &mut UnixStream) -> Option<(i32, Vec<u8>)> {
     let mut head = [0_u8; 8];
     socket.read_exact(&mut head).ok()?;
@@ -272,6 +294,7 @@ fn answer(socket: &mut UnixStream) -> Option<(i32, Vec<u8>)> {
     Some((code, raw))
 }
 
+#[cfg(unix)]
 fn send(socket: &mut UnixStream, code: i32, raw: &[u8]) -> std::io::Result<()> {
     let size = u32::try_from(raw.len()).unwrap_or(u32::MAX);
     let mut message = Vec::with_capacity(8 + raw.len());
@@ -293,6 +316,7 @@ pub fn requested() -> Option<std::ffi::OsString> {
 
 /// Runs this process as the DeckLink host for the engine that started it, until the engine
 /// closes the socket or goes away.
+#[cfg(unix)]
 pub fn serve(shim: &OsStr) -> Result<(), String> {
     let path = Path::new(shim);
     let parent = std::os::unix::process::parent_id();
@@ -346,6 +370,7 @@ pub fn serve(shim: &OsStr) -> Result<(), String> {
 }
 
 /// The socket on stdin, refused unless it is one end of a pair the parent made.
+#[cfg(unix)]
 #[allow(unsafe_code)]
 fn parents_socket(parent: u32) -> Result<UnixStream, String> {
     const SOL_LOCAL: libc::c_int = 0;
@@ -374,6 +399,7 @@ fn parents_socket(parent: u32) -> Result<UnixStream, String> {
 /// so the engine would call the crash a shim that isn't answering. A Mach exception handler
 /// inherited from whatever started the engine holds the faulting thread the same way before
 /// any signal is raised, so the host drops those handlers first.
+#[cfg(unix)]
 #[allow(unsafe_code)]
 fn exit_on_fault() {
     extern "C" fn on_fault(signal: libc::c_int) {
@@ -424,6 +450,7 @@ fn drop_inherited_exception_handlers() {
         unsafe { task_set_exception_ports(task, FAULTS, 0, EXCEPTION_DEFAULT, THREAD_STATE_NONE) };
 }
 
+#[cfg(unix)]
 #[allow(unsafe_code)]
 fn quit_now() -> ! {
     // SAFETY: _exit ends the process at once; a driver stuck in a call can't hold it up.
@@ -431,6 +458,7 @@ fn quit_now() -> ! {
 }
 
 /// Shared memory for one frame: unnamed once made, so only the engine and its host hold it.
+#[cfg(unix)]
 #[derive(Debug)]
 struct Shared {
     fd: OwnedFd,
@@ -440,9 +468,11 @@ struct Shared {
 
 // SAFETY: the mapping is plain memory owned by this value; it moves with the Shim to the
 // thread that runs it, and only &mut self writes to it.
+#[cfg(unix)]
 #[allow(unsafe_code)]
 unsafe impl Send for Shared {}
 
+#[cfg(unix)]
 impl Shared {
     #[allow(unsafe_code)]
     fn create() -> Result<Self, String> {
@@ -550,6 +580,7 @@ impl Shared {
     }
 }
 
+#[cfg(unix)]
 impl Drop for Shared {
     #[allow(unsafe_code)]
     fn drop(&mut self) {
@@ -686,4 +717,37 @@ pub(crate) fn take_health(bytes: &[u8]) -> Option<RawHealth> {
         dropped: r.u64()?,
     };
     r.end(raw)
+}
+
+/// On Windows the shim never loads, so there is never a host to start or to be.
+#[cfg(windows)]
+#[derive(Debug)]
+pub(crate) struct Host(std::convert::Infallible);
+
+#[cfg(windows)]
+impl Host {
+    pub(crate) fn start(shim: &Path) -> Result<Self, LoadError> {
+        Err(LoadError::Host {
+            path: shim.to_path_buf(),
+            why: "isn't started on Windows, where DeckLink isn't loaded".to_owned(),
+        })
+    }
+
+    pub(crate) const fn crashes(&self) -> u32 {
+        match self.0 {}
+    }
+
+    pub(crate) fn call(
+        &mut self,
+        _op: Op,
+        _args: [u64; 5],
+        _frame: &[u8],
+    ) -> Result<(i32, Vec<u8>), Crash> {
+        match self.0 {}
+    }
+}
+
+#[cfg(windows)]
+pub fn serve(_shim: &OsStr) -> Result<(), String> {
+    Err("DeckLink isn't loaded on Windows".to_owned())
 }

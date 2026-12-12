@@ -211,6 +211,10 @@ impl Ndi {
     }
 
     pub fn load(path: &Path) -> Result<Self, NdiError> {
+        crate::mac_only().map_err(|why| NdiError::Unsafe {
+            path: path.to_path_buf(),
+            why,
+        })?;
         let real = trusted_path(path).map_err(|error| match error {
             LoadError::Unsafe { why, .. } => NdiError::Unsafe {
                 path: path.to_path_buf(),
@@ -619,6 +623,7 @@ fn read_version(function: VersionFn) -> String {
 
 #[allow(unsafe_code)]
 fn open(path: &Path) -> Option<Library> {
+    crate::mac_only().ok()?;
     // SAFETY: loading runs the library's initialisers. The path is where NDI's installer put its
     // runtime, or one the operator named, and trusted_path refused it if others could change it.
     unsafe { Library::new(OsStr::new(path)) }.ok()
