@@ -1,7 +1,7 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home with a made-up song, a picture, walk-in music and a message, and the
 # operator app headless against it. The live column's clear buttons read "Clear all F1", "Clear words F2", "Clear
-# media F3", "Clear props F4", "Fade audio F5", "Clear message F6", "Clear announcements F7" and "Clear lower third F8" in that order, with the bottom row shortened to "Message", "Announce" and "Lower third" below 1920 wide and the top row to "Words", "Media", "Props" and "Audio" below 1366, so none is cut off at the default size or the 1024x600 minimum, with no logo among them; each
+# media F3", "Clear props F4", "Fade audio F5", "Clear message F6", "Clear announcements F7" and "Clear lower third F8" in that order, with the bottom row shortened to "Message", "Announce" and "Lower third" below 1680 wide and the top row to "Words", "Media", "Props" and "Audio" below 1366, so none is cut off at the default size or the 1024x600 minimum, with no logo among them; each
 # stays pressable and is full contrast only while its layer is up, and one pressed with nothing up says so. F2 takes
 # the words off and says "Words cleared. Z brings them back."; F2 again leaves them off, and Z brings them back. With
 # Setup › Clears' "Clear all also fades the music" off, as it starts, Clear all leaves the music playing and says
@@ -78,5 +78,15 @@ ask compact 'await d.until(s=>s.link==="up");await d.hold(300)'
 [ "$(ui compact width)" = 1024 ] && [ "$(ui compact shown)" = '["Words", "Media", "Props", "Audio", "Message", "Announce", "Lower third"]' ] && [ "$(ui compact cut)" = "[]" ] \
   && [ "$(ui compact labels)" = "$(ui idle labels)" ] \
   && ok "at the 1024x600 minimum the layer keys show their short names, none cut off, with the same full names in their markup" || fail "the clear buttons at 1024x600: $(cat "$evidence/compact.json")"
+
+start_app wide LIVEPRESENTER_APP_SIZE=1680x900 && ok "the app runs the loop's script again at 1680x900" || { fail "the app never ran the loop's script at 1680x900: $(tail -3 "$evidence/app.log")"; exit 1; }
+ask wide 'await d.until(s=>s.link==="up");await d.hold(300)'
+[ "$(ui wide width)" = 1680 ] && [ "$(ui wide shown)" = '["Clear words", "Clear media", "Clear props", "Fade audio", "Clear message", "Clear announcements", "Clear lower third"]' ] && [ "$(ui wide cut)" = "[]" ] \
+  && ok "at 1680 wide, just above the 1679 breakpoint, the bottom row shows its full names, none cut off" || fail "the clear buttons at 1680x900: $(cat "$evidence/wide.json")"
+
+start_app narrow LIVEPRESENTER_APP_SIZE=1679x900 && ok "the app runs the loop's script again at 1679x900" || { fail "the app never ran the loop's script at 1679x900: $(tail -3 "$evidence/app.log")"; exit 1; }
+ask narrow 'await d.until(s=>s.link==="up");await d.hold(300)'
+[ "$(ui narrow width)" = 1679 ] && [ "$(ui narrow shown)" = '["Clear words", "Clear media", "Clear props", "Fade audio", "Message", "Announce", "Lower third"]' ] && [ "$(ui narrow cut)" = "[]" ] \
+  && ok "at 1679 wide the bottom row shows Message, Announce and Lower third, none cut off" || fail "the clear buttons at 1679x900: $(cat "$evidence/narrow.json")"
 
 finish

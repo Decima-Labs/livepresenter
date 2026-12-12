@@ -680,7 +680,7 @@ svg[hidden] { display: none; }
 .clears .layer[data-up=false]:not(:disabled) { color: var(--text-3); background: none; }
 .clears .layer[data-up=false] svg { opacity: .6; }
 .clears .layer .short { display: none; }
-@media (max-width: 1919px) { .clears :is(#clearMsgBtn, #clearAnnounceBtn, #clearLowerBtn) > span:not(.short) { display: none; } .clears :is(#clearMsgBtn, #clearAnnounceBtn, #clearLowerBtn) .short { display: inline; } }
+@media (max-width: 1679px) { .clears :is(#clearMsgBtn, #clearAnnounceBtn, #clearLowerBtn) > span:not(.short) { display: none; } .clears :is(#clearMsgBtn, #clearAnnounceBtn, #clearLowerBtn) .short { display: inline; } }
 @media (max-width: 1365px) { .clears .layer > span:not(.short) { display: none; } .clears .layer .short { display: inline; } }
 @media (max-width: 1180px) { .clears { padding: var(--s-3); gap: var(--s-2); } .clears .layer, .clears .clearall { font-size: var(--t-xs); } }
 .clearall:hover:not(:disabled) { filter: brightness(1.08); }
