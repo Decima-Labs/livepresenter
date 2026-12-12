@@ -13,7 +13,15 @@ use libloading::Library;
 
 mod host;
 pub mod ndi;
+#[cfg(target_os = "macos")]
 pub mod photo;
+#[cfg(not(target_os = "macos"))]
+#[path = "photo_elsewhere.rs"]
+pub mod photo;
+#[cfg(target_os = "macos")]
+mod signer;
+#[cfg(not(target_os = "macos"))]
+#[path = "signer_elsewhere.rs"]
 mod signer;
 
 use host::Op;
@@ -1019,7 +1027,10 @@ pub(crate) fn trusted_path(path: &Path) -> Result<PathBuf, LoadError> {
 }
 
 const ROOT: u32 = 0;
-const ADMIN_GROUP: u32 = 80;
+#[cfg(target_os = "macos")]
+const TRUSTED_GROUPS: [u32; 2] = [ROOT, 80];
+#[cfg(not(target_os = "macos"))]
+const TRUSTED_GROUPS: [u32; 1] = [ROOT];
 
 /// Why someone other than this user, root or an administrator could change `path`, if they
 /// could. A sticky folder only lets each owner rename their own entries, so others may write
@@ -1041,7 +1052,7 @@ pub fn writable_by_others(
             "another user owns it"
         });
     }
-    let group_trusted = metadata.gid() == ROOT || metadata.gid() == ADMIN_GROUP;
+    let group_trusted = TRUSTED_GROUPS.contains(&metadata.gid());
     let open = mode & 0o002 != 0 || (mode & 0o020 != 0 && !group_trusted);
     if open && !sticky {
         return Some(if folder {
@@ -1050,12 +1061,15 @@ pub fn writable_by_others(
             "other users can change it"
         });
     }
+    #[cfg(target_os = "macos")]
     let changes = exacl::Perm::WRITE
         | exacl::Perm::APPEND
         | exacl::Perm::DELETE
         | exacl::Perm::DELETE_CHILD
         | exacl::Perm::WRITESECURITY
         | exacl::Perm::CHOWN;
+    #[cfg(not(target_os = "macos"))]
+    let changes = exacl::Perm::WRITE;
     let Ok(entries) = exacl::getfacl(path, None) else {
         return Some("its access list can't be read");
     };

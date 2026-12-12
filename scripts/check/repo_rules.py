@@ -897,6 +897,23 @@ def apple_features_on_apple(files: list[pathlib.Path], problems: list[str]) -> N
                                     "turn it on under [target.'cfg(target_os = \"macos\")'.dependencies] so Windows and Linux still build")
 
 
+STAND_IN = re.compile(r'#\[cfg\(not\(target_os = "macos"\)\)\]\s*#\[path = "([a-z_]+\.rs)"\]\s*(?:pub(?:\([a-z]+\))? )?mod ([a-z_]+);')
+PUB_FN = re.compile(r'^\s*pub(?:\([a-z]+\))? fn ([a-z_0-9]+)', re.M)
+
+
+def stand_ins_match_the_mac(files: list[pathlib.Path], problems: list[str]) -> None:
+    for root in (f for f in files if f.suffix == ".rs" and f.name in ("lib.rs", "main.rs", "mod.rs")):
+        for path, name in STAND_IN.findall(root.read_text()):
+            mac, other = root.parent / f"{name}.rs", root.parent / path
+            if not mac.is_file() or not other.is_file():
+                problems.append(f"{rel(root)}: mod {name} needs both {name}.rs for the Mac and {path} for Windows and Linux")
+                continue
+            missing = set(PUB_FN.findall(mac.read_text())) - set(PUB_FN.findall(other.read_text()))
+            if missing:
+                problems.append(f"{rel(other)}: the Windows and Linux stand-in for {rel(mac)} lacks {', '.join(sorted(missing))}, "
+                                "so only a Mac would build; add each one there, refusing what it can't do off a Mac")
+
+
 def main() -> int:
     files = tracked()
     problems: list[str] = []
@@ -905,7 +922,8 @@ def main() -> int:
                   loops_hold_fixed_ports_serially,
                   loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs, security_adds_name_their_keychain,
                    page_clipboard_only, random_reads_end, counts_agree, one_undo_owner, one_settings_writer, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens,
-                  relative_hooks_path, harness_state_is_private, apple_features_on_apple):
+                  relative_hooks_path, harness_state_is_private, apple_features_on_apple,
+                  stand_ins_match_the_mac):
         check(files, problems)
     for problem in problems:
         print(f"repo-rules: {problem}", file=sys.stderr)

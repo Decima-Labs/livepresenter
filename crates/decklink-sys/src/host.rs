@@ -380,6 +380,7 @@ fn exit_on_fault() {
         // SAFETY: _exit is async-signal-safe and ends the process without running anything else.
         unsafe { libc::_exit(128 + signal) }
     }
+    #[cfg(target_os = "macos")]
     drop_inherited_exception_handlers();
     let handler: extern "C" fn(libc::c_int) = on_fault;
     for signal in [
@@ -396,6 +397,7 @@ fn exit_on_fault() {
     }
 }
 
+#[cfg(target_os = "macos")]
 #[allow(unsafe_code)]
 fn drop_inherited_exception_handlers() {
     unsafe extern "C" {
