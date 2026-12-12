@@ -91,9 +91,8 @@ pub(crate) mod imp {
         match find_generic_password(Some(&[keychain]), item.service, item.account) {
             Ok((secret, _)) => Ok(Some(secret.as_ref().to_vec())),
             Err(error) if error.code() == NOT_FOUND => Ok(None),
-            Err(error) => {
-                Err(error).with_context(|| format!("reading the {} saved on this computer", item.service))
-            }
+            Err(error) => Err(error)
+                .with_context(|| format!("reading the {} saved on this computer", item.service)),
         }
     }
 
@@ -105,9 +104,8 @@ pub(crate) mod imp {
                 Ok(())
             }
             Err(error) if error.code() == NOT_FOUND => Ok(()),
-            Err(error) => {
-                Err(error).with_context(|| format!("removing the {} saved on this computer", item.service))
-            }
+            Err(error) => Err(error)
+                .with_context(|| format!("removing the {} saved on this computer", item.service)),
         }
     }
 }
@@ -119,7 +117,10 @@ mod imp {
     use super::Item;
 
     pub(super) fn store(item: &Item, _: &[u8]) -> Result<()> {
-        bail!("{} needs a secure key store, which isn't available on this computer yet", item.service)
+        bail!(
+            "{} needs a secure key store, which isn't available on this computer yet",
+            item.service
+        )
     }
 
     pub(super) fn find(_: &Item) -> Result<Option<Vec<u8>>> {

@@ -469,7 +469,10 @@ impl PlanningCenter {
             return Err(Refusal::Off);
         };
         let joined = String::from_utf8(bytes).map_err(|_| {
-            Refusal::Refused("the saved Planning Center token isn't one LivePresenter wrote; connect again".into())
+            Refusal::Refused(
+                "the saved Planning Center token isn't one LivePresenter wrote; connect again"
+                    .into(),
+            )
         })?;
         Ok(Credential { joined })
     }
@@ -890,7 +893,9 @@ mod keychain {
         match find_generic_password(Some(&[keychain]), SERVICE, account) {
             Ok((password, _)) => Ok(Some(password.to_owned())),
             Err(error) if error.code() == NOT_FOUND => Ok(None),
-            Err(error) => Err(error).context("reading the Planning Center token saved on this computer"),
+            Err(error) => {
+                Err(error).context("reading the Planning Center token saved on this computer")
+            }
         }
     }
 
@@ -916,7 +921,9 @@ mod keychain {
     use anyhow::{Result, bail};
 
     pub(super) fn store(_: Option<&Path>, _: &str, _: &[u8]) -> Result<()> {
-        bail!("Planning Center needs a secure key store, which isn't available on this computer yet")
+        bail!(
+            "Planning Center needs a secure key store, which isn't available on this computer yet"
+        )
     }
 
     pub(super) fn load(_: Option<&Path>, _: &str) -> Result<Option<Vec<u8>>> {
