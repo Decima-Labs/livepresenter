@@ -35,6 +35,8 @@ setup chmod 755 "$tools/curl"
 
 cache="$scratch/home/Library/Caches/livepresenter/speech"
 run() { (cd "$repo" && HOME="$scratch/home" PATH="$tools:$PATH" bash scripts/speech-model.sh > "$evidence/run-$1.out" 2> "$evidence/run-$1.err"; echo $? > "$evidence/run-$1.code") & }
+setup mkdir -p "$cache"
+setup_to "$cache/stand-in.bin.part" printf "half of a fetch the old script left"
 run a
 run b
 wait
@@ -44,6 +46,8 @@ wait
   && ok "both print the model's path" || fail "the runs printed $(cat "$evidence/run-a.out") and $(cat "$evidence/run-b.out")"
 [ "$(shasum -a 256 "$cache/stand-in.bin" 2>/dev/null | cut -d' ' -f1)" = "$sha" ] && [ "$(ls "$cache" | wc -l | tr -d ' ')" = 1 ] \
   && ok "the model in the cache is the pinned one and nothing half-fetched is beside it" || fail "the cache holds $(ls "$cache" | tr '\n' ' ')"
+[ ! -e "$cache/stand-in.bin.part" ] \
+  && ok "the .part the old script left in the cache is gone" || fail "the stale $cache/stand-in.bin.part is still there"
 mode="$(stat -f '%Lp' "$cache/stand-in.bin" 2>/dev/null)"
 [ "$(uname)" = Darwin ] || mode="$(stat -c '%a' "$cache/stand-in.bin" 2>/dev/null)"
 [ "$mode" = 644 ] && ok "the cached model is readable by everyone, mode 644" || fail "the cached model's mode is ${mode:-missing}, not 644"
@@ -69,6 +73,20 @@ for bad in wrong fails; do
     && ok "a fetch that $bad exits $code and leaves the cache empty" \
     || fail "a fetch that $bad: exit $code, cache holds ${left:-nothing}; $(tail -n 2 "$evidence/bad-$bad.err")"
 done
+
+# A model already cached and valid, beside a .part the old script left: no fetch, the model untouched, the .part gone.
+rm -rf "$cache" "$fetches"
+setup mkdir -p "$cache" "$fetches"
+setup_to "$tools/curl" printf '#!/bin/sh\necho fetched >> "%s/fetched"\nexit 22\n' "$fetches"
+setup chmod 755 "$tools/curl"
+setup_to "$cache/stand-in.bin" printf 'first halfsecond half'
+setup_to "$cache/stand-in.bin.part" printf "half of a fetch the old script left"
+(cd "$repo" && HOME="$scratch/home" PATH="$tools:$PATH" bash scripts/speech-model.sh > "$evidence/cached.out" 2> "$evidence/cached.err")
+code=$?
+[ "$code" = 0 ] && [ "$(cat "$evidence/cached.out")" = "$cache/stand-in.bin" ] && [ ! -e "$fetches/fetched" ] \
+  && [ "$(shasum -a 256 "$cache/stand-in.bin" | cut -d' ' -f1)" = "$sha" ] && [ ! -e "$cache/stand-in.bin.part" ] \
+  && ok "a valid cached model is used without a fetch, and the stale .part beside it is removed" \
+  || fail "a valid cached model with a stale .part: exit $code, cache holds $(ls -A "$cache" | tr '\n' ' '), $(cat "$fetches/fetched" 2> /dev/null)"
 
 if [ "$failures" -eq 0 ]; then
   note "speech-model-concurrent: passed; evidence in ${evidence#"$root"/}"

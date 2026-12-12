@@ -10,10 +10,10 @@ file="$(pinned MODEL_FILE)" sha="$(pinned MODEL_SHA256)"
 [ -n "$file" ] && [ "${#sha}" = 64 ] || fail "couldn't read MODEL_FILE and MODEL_SHA256 from $source_file"
 cache="$HOME/Library/Caches/livepresenter/speech"
 model="$cache/$file"
+rm -f "$model.part"
 if [ ! -f "$model" ] || [ "$(shasum -a 256 "$model" | cut -d' ' -f1)" != "$sha" ]; then
   echo "speech-model: fetching $file (once; cached in $cache)" >&2
   mkdir -p "$cache"
-  rm -f "$model.part"
   part="$(mktemp "$model.part.XXXXXX")"
   trap 'rm -f "$part"' EXIT
   curl -sfL --max-time 1800 "https://huggingface.co/ggerganov/whisper.cpp/resolve/main/$file" -o "$part"
