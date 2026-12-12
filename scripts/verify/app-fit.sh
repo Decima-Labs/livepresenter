@@ -9,7 +9,7 @@
 # finds a label or button whose words wrap, words cut off or past their box, a control off the window or over another,
 # a panel that scrolls sideways, a panel marked data-whole (the Clear panel) not wholly in sight, a sheet,
 # the welcome card or a boxed Setup card with more than one primary button, a Setup pane whose help sits right of its
-# label, a scroll column without a stable scrollbar gutter, a field named only by its placeholder, an item's actions beside its title instead of under it,
+# label, a scroll column whose reserved scrollbar width isn't the 10px --s-5 token (measured, so an overlay or a wider native bar fails), anything in the Live column running past it or cut off, a field named only by its placeholder, an item's actions beside its title instead of under it,
 # a Library row whose title is cut
 # short, that says Song or stands taller than its title, a playlist header that doesn't fold or whose items aren't
 # indented, uneven gaps between cards or steps numbered with a gap, a top toolbar
@@ -26,7 +26,7 @@
 # Paths: ^crates/app/
 loop=app-fit
 usage="usage: scripts/verify/app-fit.sh [--bin <dir>]: starts the engine with the sample service and long-named songs and playlists and the operator app headless against it at 1024, 1280, 1440 and 1920 wide, opens every page and sheet, and fails on any wrapped, cut-off, spilled, off-window or overlapping control not listed in scripts/verify/app-fit.known, or any listed one that no longer happens. Exit 0 passed, 1 a step failed, 2 a problem with the loop itself."
-snap='return {tag,gutters:CSS.supports("scrollbar-gutter","stable")?[".scroll",".livecol",".snav"].map(q=>$(q)?getComputedStyle($(q)).scrollbarGutter:"missing").join(","):"unsupported",link:$("#link").dataset.state||"",width:innerWidth,height:innerHeight,groups:$$("#shelf .seg").map(e=>e.textContent),...(window.__fitOut||{})}'
+snap='return {tag,liveOver:(()=>{const col=$(".livecol");if(!col)return "no live column";const c=col.getBoundingClientRect(),right=c.left+col.clientLeft+col.clientWidth;return [...col.querySelectorAll("*")].filter(e=>e.offsetWidth&&!e.closest(".slide,.frame,canvas,[hidden]")).filter(e=>{const r=e.getBoundingClientRect(),cs=getComputedStyle(e);return r.right>right+0.5||r.left<c.left-0.5||(cs.overflowX!=="visible"&&e.clientWidth>0&&e.scrollWidth>e.clientWidth+1)}).map(e=>(e.id?"#"+e.id:e.className||e.tagName)+" "+JSON.stringify(e.textContent.trim().slice(0,24))).join("; ")})(),link:$("#link").dataset.state||"",width:innerWidth,height:innerHeight,groups:$$("#shelf .seg").map(e=>e.textContent),...(window.__fitOut||{})}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 known="$root/scripts/verify/app-fit.known"
 
@@ -119,11 +119,8 @@ look=dark
 start_app "$width" "LIVEPRESENTER_APP_SIZE=$size" && ok "the app runs the loop's script at $size" || { fail "the app never ran the loop's script at $size: $(tail -3 "$evidence/app.log")"; exit 1; }
 ask "link-$width" "$fit;app.props=[\"prop-0\",\"prop-1\",\"prop-2\"];setAppearance(\"$look\");await d.until(s=>s.link===\"up\")"
 [ "$(ui "link-$width" width)" = "$width" ] && [ "$(ui "link-$width" height)" = "$((${size#*x} - 32))" ] || { fail "the window is $(ui "link-$width" width)x$(ui "link-$width" height) inside, not $size less its 32-point title bar"; finish; }
-case "$(ui "link-$width" gutters)" in
-  stable,stable,stable) ok "the shelf, Live and Setup columns keep a scrollbar gutter whether or not they scroll, so their width doesn't move" ;;
-  unsupported) ok "this web view has overlay scrollbars only (no scrollbar-gutter), so no column changes width" ;;
-  *) fail "scrollbar gutters at $size: want stable,stable,stable; got $(ui "link-$width" gutters)" ;;
-esac
+[ -z "$(ui "link-$width" liveOver)" ] && ok "nothing in the Live column runs past it or is cut off at $size, Put back's words whole" \
+  || fail "the Live column at $size: $(ui "link-$width" liveOver)"
 ask sample 'buildSample();await d.until(s=>s.groups.includes("Sample service"))'
 [ "$(ui sample error)" = "" ] && ok "made the sample service beside the six long-named playlists" || fail "the sample service: $(cat "$evidence/sample.json")"
 ask "tour-$width" 'const t=await window.__tour(d,true);for(const [page,markup] of Object.entries(t.html))await d.report({tag:"page",width:innerWidth,page,markup});window.__fitOut={pages:t.pages}'

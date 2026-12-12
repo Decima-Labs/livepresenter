@@ -63,7 +63,7 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 /* A click on a button or label never paints its words as selected text, as on a Mac. */
 button, summary, label, .btn, [role=button], [role=tab], [role=menuitem] { -webkit-user-select: none; user-select: none; }
 :is(:focus-visible, :where(.keyed) :is(:focus, [data-ring])) { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-sm); }
-* { scrollbar-width: thin; scrollbar-color: var(--text-3) transparent; }
+@supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: var(--text-3) transparent; } }
 ::-webkit-scrollbar { width: var(--s-5); height: var(--s-5); background: transparent; }
 ::-webkit-scrollbar-thumb { border: var(--s-1) solid transparent; border-radius: var(--r-pill); background: var(--text-3) padding-box; }
 ::-webkit-scrollbar-corner { background: transparent; }
@@ -343,6 +343,7 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .livecol .nav .btn { min-width: 0; height: auto; min-height: 40px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: var(--s-2); text-align: left; }
 .nav .say { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav .caps { display: flex; gap: var(--s-2); }
+@media (max-width: 1180px) { #putBackBtn .caps { display: none; } }
 #nextBtn.crossing { box-shadow: 0 0 0 2px var(--warn); }
 .btn.sm { height: var(--h-sm); padding: 0 var(--s-6); font-size: var(--t-md); }
 .livecol .btn.sm { height: 32px; }
@@ -722,10 +723,10 @@ svg[hidden] { display: none; }
   .livehead .btn.sm { height: 20px; padding-block: 0; }
   .clearall { height: 32px; }
   .layer { height: 36px; }
-  .nextrow { grid-template-columns: 40% minmax(0, 1fr); }
+  .nextrow { grid-template-columns: 36% minmax(0, 1fr); }
   .nav { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto; align-content: start; }
   .nav > .primary { grid-column: 1 / -1; }
-  .livecol .nav .btn { min-height: 34px; }
+  .livecol .nav .btn { min-height: 34px; padding-inline: var(--s-4); }
   .nav .caps { display: none; }
 }
 .toggles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-3); }
