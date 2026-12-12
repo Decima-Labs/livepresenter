@@ -1,7 +1,7 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home with a made-up song, a picture, walk-in music and a message, and the
 # operator app headless against it. The live column's clear buttons read "Clear all F1", "Clear words F2", "Clear
-# media F3", "Clear props F4", "Fade audio F5", "Clear message F6", "Clear announcements F7" and "Clear lower third F8" in that order, with no logo among them; each
+# media F3", "Clear props F4", "Fade audio F5", "Clear message F6", "Clear announcements F7" and "Clear lower third F8" in that order, with the bottom row shortened to "Message", "Announce" and "Lower third" below 1920 wide and the top row to "Words", "Media", "Props" and "Audio" below 1366, so none is cut off at the default size or the 1024x600 minimum, with no logo among them; each
 # stays pressable and is full contrast only while its layer is up, and one pressed with nothing up says so. F2 takes
 # the words off and says "Words cleared. Z brings them back."; F2 again leaves them off, and Z brings them back. With
 # Setup › Clears' "Clear all also fades the music" off, as it starts, Clear all leaves the music playing and says
@@ -12,7 +12,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-clear-verbs
 usage="usage: scripts/verify/app-clear-verbs.sh [--bin <dir>]: starts the engine with a song, a picture, walk-in music and a message, and the operator app headless against it, and checks the clear buttons' labels and order, which are lit, F2's one-way clear and Z, and that Clear all fades the music only with Setup › Clears' switch on"
-snap='const t=(s)=>($(s)||{}).textContent||"";return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item .t").map(e=>e.textContent),title:t("#cueTitle"),slides:$$("#cueSlides .card").length,live:$$("#cueSlides .card").findIndex(e=>e.classList.contains("is-live")),labels:$$("#clears button").map(b=>b.querySelector("span").firstChild.textContent+" "+t("#"+b.id+" kbd")),logoIn:!!$("#clears #logoBtn"),up:Object.fromEntries($$("#clears button").map(b=>[b.id,b.dataset.up])),off:$$("#clears button").filter(b=>b.disabled).map(b=>b.id),music:($("#clearAllMusic")||{hidden:true}).hidden?"":t("#clearAllMusic"),msg:!!app.message,playing:!!app.audio?.playing&&!app.audio.fading_out,toast:$("#toast").classList.contains("on")?t("#toastText")+($("#toastUndo").hidden?"":" +undo"):"",setup:document.body.dataset.mode||"",pane:$(".snav [aria-current=true]")?.dataset.pane||""}'
+snap='const t=(s)=>($(s)||{}).textContent||"";return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item .t").map(e=>e.textContent),title:t("#cueTitle"),slides:$$("#cueSlides .card").length,live:$$("#cueSlides .card").findIndex(e=>e.classList.contains("is-live")),labels:$$("#clears button").map(b=>b.querySelector("span").firstChild.textContent+" "+t("#"+b.id+" kbd")),logoIn:!!$("#clears #logoBtn"),up:Object.fromEntries($$("#clears button").map(b=>[b.id,b.dataset.up])),off:$$("#clears button").filter(b=>b.disabled).map(b=>b.id),music:($("#clearAllMusic")||{hidden:true}).hidden?"":t("#clearAllMusic"),msg:!!app.message,playing:!!app.audio?.playing&&!app.audio.fading_out,toast:$("#toast").classList.contains("on")?t("#toastText")+($("#toastUndo").hidden?"":" +undo"):"",setup:document.body.dataset.mode||"",pane:$(".snav [aria-current=true]")?.dataset.pane||"",width:innerWidth,shown:$$("#clears .layer").map(b=>[...b.children].find(e=>e.tagName==="SPAN"&&getComputedStyle(e).display!=="none")?.textContent),cut:$$("#clears button").filter(b=>{const q=b.getBoundingClientRect();return [...b.querySelectorAll("span")].some(e=>{const r=e.getBoundingClientRect();return r.width>0&&(r.left<q.left||r.right>q.right)})}).map(b=>b.id)}'
 read -r _ _ ffmpeg_cache < <("$(git rev-parse --show-toplevel)/scripts/lgpl-ffmpeg.sh") || { echo "$loop: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
 ffmpeg="$ffmpeg_cache/bin/ffmpeg"
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
@@ -40,7 +40,7 @@ up() { python3 -I -c 'import json,sys; u=json.load(open(sys.argv[1]))["up"]; pri
 song='d.$("#shelves [data-shelf=songs]").click();await d.until(s=>s.rows.includes("Harbour Lights"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Harbour Lights").click();await d.until(s=>s.title==="Harbour Lights"&&s.slides>0);d.$$("#cueSlides .card")[0].click();await d.until(s=>s.live===0);'
 
 ask idle 'await d.until(s=>s.link==="up");await d.hold(300)'
-[ "$(ui idle labels)" = '["Clear all F1", "Clear words F2", "Clear media F3", "Clear props F4", "Fade audio F5", "Clear message F6", "Clear announcements F7", "Clear lower third F8"]' ] && [ "$(ui idle logoIn)" = False ] \
+[ "$(ui idle labels)" = '["Clear all F1", "Clear words F2", "Clear media F3", "Clear props F4", "Fade audio F5", "Clear message F6", "Clear announcements F7", "Clear lower third F8"]' ] && [ "$(ui idle logoIn)" = False ] && [ "$(ui idle cut)" = "[]" ] && [ "$(ui idle shown)" = '["Clear words", "Clear media", "Clear props", "Fade audio", "Message", "Announce", "Lower third"]' ] \
   && ok "the clear buttons are verbs with their keys, in key order, with no logo among them" || fail "the clear buttons: $(cat "$evidence/idle.json")"
 [ "$(up idle)" = "" ] && [ "$(ui idle off)" = "[]" ] && [ "$(ui idle music)" = "" ] \
   && ok "with nothing up every clear is dimmed but pressable, and Clear all says nothing of the music" || fail "the clears with nothing up: $(cat "$evidence/idle.json")"
@@ -71,5 +71,12 @@ ask faded "$song"'await d.until(s=>s.playing);'"$(key F1)"'await d.until(s=>s.to
 wait_for "the music to fade out" '[ "$(playing)" = None ]' playing \
   && [ "$(ui faded toast)" = "Cleared everything and faded the music. Z puts the screens back. +undo" ] \
   && ok "F1 then fades the music and says \"$(ui faded toast)\"" || fail "Clear all with the setting on: playing $(playing), app $(cat "$evidence/faded.json")"
+
+
+start_app compact LIVEPRESENTER_APP_SIZE=1024x600 && ok "the app runs the loop's script again at 1024x600" || { fail "the app never ran the loop's script at 1024x600: $(tail -3 "$evidence/app.log")"; exit 1; }
+ask compact 'await d.until(s=>s.link==="up");await d.hold(300)'
+[ "$(ui compact width)" = 1024 ] && [ "$(ui compact shown)" = '["Words", "Media", "Props", "Audio", "Message", "Announce", "Lower third"]' ] && [ "$(ui compact cut)" = "[]" ] \
+  && [ "$(ui compact labels)" = "$(ui idle labels)" ] \
+  && ok "at the 1024x600 minimum the layer keys show their short names, none cut off, with the same full names in their markup" || fail "the clear buttons at 1024x600: $(cat "$evidence/compact.json")"
 
 finish
