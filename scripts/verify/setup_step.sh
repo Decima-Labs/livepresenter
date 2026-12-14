@@ -164,9 +164,12 @@ keychain_item() {
 }
 no_keychain_dialogs() {
   [ -z "${keychain_watcher:-}" ] || return 0
+  # The agents already running are counted here, before this shell goes on, since a watcher that starts late on a
+  # busy Mac would count a dialog this shell had already raised as one that was there before
+  local before=" $(pgrep -x SecurityAgent | tr "\n" " ") "
   # Its own bash, so $$ there is the watcher, which it leaves out when it stops this shell's children
   bash -c '
-    before=" $(pgrep -x SecurityAgent | tr "\n" " ") "
+    before="$3"
     new() { for agent in $(pgrep -x SecurityAgent); do [[ "$before" == *" $agent "* ]] || echo "$agent"; done; }
     close() { for agent in $(new); do kill -KILL "$agent" 2> /dev/null; done; }
     while kill -0 "$1" 2> /dev/null; do
@@ -187,6 +190,6 @@ no_keychain_dialogs() {
       fi
       sleep 0.2
     done
-  ' keychain-watcher "$$" "${log:-}" > /dev/null &
+  ' keychain-watcher "$$" "${log:-}" "$before" > /dev/null &
   keychain_watcher=$!
 }
