@@ -4644,7 +4644,7 @@ function slideFires(song, cue) {
 // A mark naming the macro a slide or playlist item runs, so the operator knows before it fires.
 function macroMark(id, when) {
   const name = app.macroNames?.get(id) ?? `${id} (deleted)`;
-  return el("span", { className: "mac", title: `Runs the macro ${name} ${when}` }, name);
+  return el("span", { className: "macro-mark", title: `Runs the macro ${name} ${when}` }, name);
 }
 
 // Each shown slide's group and its place in that group, in the order the cue sings the song.
@@ -8063,7 +8063,7 @@ async function poll() {
 function renderSyncFoot() {
   const sync = app.link !== "up" || app.sync?.fault ? null : app.sync?.status ?? null;
   const at = (time) => new Date(time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
-  let text = "Everything runs on this computer";
+  let text = idleFootText();
   if (sync === null) text = "Library sync: unknown";
   else if (sync.state === "on" && !sync.last_pass) text = "Library syncs through a shared folder; first pass soon";
   else if (sync.state === "on" && sync.last_pass.problem) text = `Library sync stopped at ${at(sync.last_pass.at)}: ${sync.last_pass.problem}`;
@@ -8436,6 +8436,10 @@ function hostPlatform() {
 
 function thisComputer(platform = hostPlatform()) {
   return /^mac/i.test(platform) ? "this Mac" : "this computer";
+}
+
+function idleFootText(platform) {
+  return `Everything runs on ${thisComputer(platform)}`;
 }
 
 function onlyThisText(platform) {

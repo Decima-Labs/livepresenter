@@ -53,7 +53,7 @@ wait_engine "$pid_b" "$home_b"
 
 footer off 's.state==="off"'
 off="$shown"
-[ "$off" = "Everything runs on this computer" ] && ok "with sync off the footer says everything runs on this computer" || fail "with sync off the footer says '$off'"
+[ "$off" = "Everything runs on $here_word" ] && ok "with sync off the footer says everything runs on $here_word" || fail "with sync off the footer says '$off'"
 [ -z "$(ui off chip)" ] && ok "with sync off the header shows no sync chip" || fail "with sync off the header chip says '$(ui off chip)'"
 
 ask icloud 'showPane("cloud"); await d.until(s=>s.places.includes("iCloud")); d.$("#startPlaces button").click(); await d.until(s=>s.startFolder!=="")'
