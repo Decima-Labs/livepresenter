@@ -18,15 +18,15 @@ fail() { echo "bundled-bibles: $*" >&2; exit 1; }
 
 # id, name, licence as the app shows it, ebible.org folder, the zip's SHA-256, verses kept.
 # A new SHA-256 means ebible.org rebuilt the zip: read its copr.htm again before pinning it.
-translations="kjv|King James Version|Public domain outside the UK|eng-kjv|9d37aa78180ceefd5e4aeeaedceccf16f21484e5eb17d5662e8beff31bc3d8a5|31102
-web|World English Bible|Public domain|eng-web|9d0fc1372e34140da9fad77175fd3da69adee997f5f6c21b5db3e74811625966|31098
-webbe|World English Bible British Edition|Public domain|engwebpb|cdc786407d28e5426d3312c2915101951eb747474df092b2ad423a67b7384172|31098
-asv|American Standard Version|Public domain|eng-asv|00b7b6c76cb1eb67b22ca51bd5ac13c2df526c13e1c38e78b862a7a2367f7071|31086
-ylt|Young's Literal Translation|Public domain|engylt|c526b4e362fef13916a14765a7e331267f6a1227db58549fc61d3288a930a12b|31102
-bsb|Berean Standard Bible|Public domain|engbsb|75ca91d5a5c69ca4cbdeabdb03ea1a458db20cf3966abe15d86df086acf7fbc4|31086
-lsv|Literal Standard Version|© 2020 Covenant Press, CC BY-SA 4.0|englsv|b5fd551d49086785430ca4d670e2914b53c63fd65cb84717b7b200466305861f|31104
-rv1909|Reina-Valera 1909|Dominio público|spaRV1909|56937c2be9ad278aed91370d6a15a98fe976f275d0cbaa6e26910291d949c7a5|31084
-kor1910|한국어 성경 1910|Public domain|kor|287f2192323d34d65e2713a3adb24c4ab0f86e9e85430156cf630c5f1a55602e|30991"
+translations="kjv|King James Version|Public domain outside the UK|eng-kjv|2d88d0a00a0af0862457416c15656f617cfa64fe4c52b68cd8c4127302385508|31102
+web|World English Bible|Public domain|eng-web|984d0b408d89bad316f591e10f333b6f8184462fba6e57cd9de557970c7c5fc1|31098
+webbe|World English Bible British Edition|Public domain|engwebpb|3126348b0cf5575ddd9da0dd982fd490ee890f880ef39ba4abf5566dc0c579d1|31098
+asv|American Standard Version|Public domain|eng-asv|61922caa2ecb1c052314dfcc2ec57e49fe95dc9e5564e92c17d4ac2ac2a10f63|31086
+ylt|Young's Literal Translation|Public domain|engylt|634cd89957c680f808b661ddff68f49524351989c8e68fc72ecc07a8a73777f3|31102
+bsb|Berean Standard Bible|Public domain|engbsb|6afa872ce853160e8ef3b7c8f7a18fcaf37ee1de97ec1dd1fab272275e860564|31086
+lsv|Literal Standard Version|© 2020 Covenant Press, CC BY-SA 4.0|englsv|efa59995034fcb3b873863cbfd52846fbfbf20ddd0fa6aabfd239babfc5c5bda|31104
+rv1909|Reina-Valera 1909|Dominio público|spaRV1909|25da82e20aafba5a1c4e7bc3ab4805e098a72fcbe2ded4c05dc17539c9e7dfc1|31084
+kor1910|한국어 성경 1910|Public domain|kor|a596d2137afaa9608016ae4a9e59cf735136ec9e78a8efcad9abccf5f32f000e|30991"
 
 root="$(git rev-parse --show-toplevel)"
 bin="$(cd "$bin" && pwd)" || fail "no build at $bin"

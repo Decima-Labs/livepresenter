@@ -6,8 +6,8 @@ English Bible with British and international spelling, and mostly "the LORD" for
 name where the World English Bible has "Yahweh".
 
 Source: https://ebible.org/Scriptures/engwebpb_usfm.zip
-sha256 cdc786407d28e5426d3312c2915101951eb747474df092b2ad423a67b7384172,
-source files dated 24 Nov 2026.
+sha256 3126348b0cf5575ddd9da0dd982fd490ee890f880ef39ba4abf5566dc0c579d1,
+source files dated 7 Dec 2026.
 
 The licence, as copr.htm in that zip states it:
 
