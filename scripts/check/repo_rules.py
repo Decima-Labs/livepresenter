@@ -888,6 +888,13 @@ def chunk_times_keep_nanoseconds(files: list[pathlib.Path], problems: list[str])
     if "stat.st_mtime, nanoseconds(stat.st_mtime_nsec), )" not in text:
         problems.append(f"{CARRY}: Seen::of must keep a chunk's modification time as its seconds and nanoseconds(stat.st_mtime_nsec), "
                         "or an overwrite within the same second looks unchanged")
+    derive = re.search(r"#\[derive\(([^)]*)\)\] pub\(super\) struct Seen\(", text)
+    if not derive or "PartialEq" not in [name.strip() for name in derive.group(1).split(",")]:
+        problems.append(f"{CARRY}: Seen must #[derive(PartialEq)], so a chunk counts as unchanged only when its inode, size, "
+                        "seconds and nanoseconds all match")
+    if re.search(r"impl\s+(?:\S+::)*PartialEq(?:<[^>]*>)?\s+for\s+Seen\b", text):
+        problems.append(f"{CARRY}: Seen must not have a hand-written PartialEq; one that skips a field lets a changed chunk look "
+                        "unchanged, so derive it")
     found = re.search(r"fn nanoseconds\(nanos: impl TryInto<i64>\) -> i64 \{(.*?)\}", text)
     if not found or found.group(1).strip() != "nanos.try_into().unwrap_or(i64::MAX)":
         problems.append(f"{CARRY}: nanoseconds() must be nanos.try_into().unwrap_or(i64::MAX), keeping every value that fits and "

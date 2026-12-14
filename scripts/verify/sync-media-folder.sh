@@ -6,7 +6,8 @@
 # size, one deleted and its manifest overwritten, the video arrives byte for byte once the engine holding it has
 # passed again, and a pass after that, with nothing changed, opens no chunk but its one spot check.
 # A chunk overwritten in place, written again, and overwritten in place again within the same second is written again,
-# for each of four chunks, and the other engine still keeps the video byte for byte. Items the other engine's
+# for each of four chunks, all four within the same second. Two chunks swapped and given back their places'
+# modification times are both written again in one pass. The other engine still keeps the video byte for byte. Items the other engine's
 # media library refuses, a page over 40 MiB and one that isn't a picture, are not kept, fetched again every pass or
 # left in its home.
 # Paths: ^crates/engine/src/sync
@@ -153,6 +154,7 @@ inplace() { python3 -I -c 'import os,sys; f=open(sys.argv[1], "r+b"); f.write(os
 twice_tried=0
 for chunk in 0 1 2 4; do
   twice_chunk="$tampered_blob/$chunk.lpchunk"
+  twice_same=next
   for attempt in 1 2 3 4 5 6; do
     setup inplace "$twice_chunk"
     setup cp "$twice_chunk" "$files/twice-overwritten"
@@ -181,7 +183,24 @@ print("same" if before == after else "next")' "$twice_chunk")
     fail "chunk $chunk, overwritten in place again within the same second engine A wrote it, was left as overwritten"
   fi
 done
-[ "$twice_tried" -gt 0 ] && ok "$twice_tried of the second overwrites landed in the same second" || fail "no second overwrite landed in the same second"
+[ "$twice_tried" = 4 ] && ok "all 4 second overwrites landed in the same second" || fail "only $twice_tried of 4 second overwrites landed in the same second"
+
+# Two chunks of the same size swapped, each left with the modification time its place had, so only the inode tells.
+keep_times() { python3 -I -c 'import json,os,sys; print(json.dumps({p: os.stat(p).st_mtime_ns for p in sys.argv[1:]}))' "$@"; }
+put_times() { python3 -I -c 'import json,os,sys; [os.utime(p, ns=(t, t)) for p, t in json.loads(sys.argv[1]).items()]' "$1"; }
+swap_times="$(keep_times "$tampered_blob/0.lpchunk" "$tampered_blob/1.lpchunk")"
+setup cp "$tampered_blob/0.lpchunk" "$files/swapped-1"
+setup cp "$tampered_blob/1.lpchunk" "$files/swapped-0"
+setup mv "$tampered_blob/0.lpchunk" "$files/swap"
+setup mv "$tampered_blob/1.lpchunk" "$tampered_blob/0.lpchunk"
+setup mv "$files/swap" "$tampered_blob/1.lpchunk"
+setup put_times "$swap_times"
+on "$home_a" sync now
+for chunk in 0 1; do
+  cmp -s "$files/swapped-$chunk" "$tampered_blob/$chunk.lpchunk" \
+    && fail "chunk $chunk, swapped with its neighbour and given back its own modification time, was left in place for a pass" \
+    || ok "chunk $chunk, swapped with its neighbour and given back its own modification time, is written again in one pass"
+done
 on "$home_b" sync now
 cmp -s "$files/tampered.mp4" "$home_b/media/x-tampered/source" && ok "after overwrites within the same second, engine B still keeps the second video byte for byte" \
   || fail "engine B doesn't hold the second video after overwrites within the same second: $(held "$home_b")"
