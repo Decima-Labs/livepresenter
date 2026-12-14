@@ -8725,11 +8725,14 @@ async function retrySound() {
   soundRetrying = true;
   renderSound();
   const shown = Date.now();
-  await loadSound();
-  setTimeout(() => {
-    soundRetrying = false;
-    renderSound();
-  }, Math.max(0, 400 - (Date.now() - shown)));
+  try {
+    await loadSound();
+  } finally {
+    setTimeout(() => {
+      soundRetrying = false;
+      renderSound();
+    }, Math.max(0, 400 - (Date.now() - shown)));
+  }
 }
 
 async function loadSound() {
@@ -8744,7 +8747,7 @@ async function loadSound() {
 
 // A chosen output that is unplugged stays in the list, so the operator sees what is set and why nothing plays.
 function renderSound() {
-  const sound = app.sound;
+  const sound = app.sound && !app.sound.fault && !Array.isArray(app.sound.outputs) ? { fault: app.sound } : app.sound;
   if (!sound) return;
   const mac = sound.outputs?.find((o) => o.default);
   const fill = (select, pair, state, chosen, unset) => {

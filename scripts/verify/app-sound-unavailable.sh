@@ -46,6 +46,18 @@ python3 -I -c 'import json,sys; b=json.load(open(sys.argv[1]))["seen"]["back"]; 
 [ "$(ui trying soundSelect)" = False ] && [ "$(ui trying videoSelect)" = False ] \
   && ok "the output lists stay hidden after a failed retry" || fail "the output lists after a failed retry: $(cat "$evidence/trying.json")"
 
+ask malformed 'const T=window.__TAURI_INTERNALS__;d.invoke=(c,...a)=>c==="audio_outputs"?Promise.resolve({outputs:{not:"a list"}}):T.invoke(c,...a);d.$("#soundState button").click();await d.hold(100);const trying=d.$("#soundState button")?.textContent;let back=null;const t0=performance.now();while(performance.now()-t0<5000){if(d.$("#soundState button")?.textContent==="Try again"){back=Math.round(performance.now()-t0);break}await d.hold(20)}delete d.invoke;d.seen={trying,back}'
+python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1]))["seen"]; print(v); sys.exit(0 if v["back"] is not None else 1)' "$evidence/malformed.json" > "$evidence/malformed-back.txt" \
+  && ok "a malformed answer to Try again brings Try again back ($(cat "$evidence/malformed-back.txt"))" || fail "after a malformed answer to Try again: $(cat "$evidence/malformed.json")"
+[ "$(ui malformed soundSelect)" = False ] && [ "$(ui malformed retrySound)" = "Try again" ] \
+  && ok "after a malformed answer the output lists stay hidden and the button reads Try again" || fail "the rows after a malformed answer: $(cat "$evidence/malformed.json")"
+
+ask thrown 'const real=window.renderLost;const swallow=(e)=>{if(String(e.reason).includes("renderLost threw")){e.preventDefault();e.stopImmediatePropagation()}};window.addEventListener("unhandledrejection",swallow,true);let threw=0;window.renderLost=()=>{threw++;throw new Error("renderLost threw")};d.$("#soundState button").click();await d.hold(100);const trying=d.$("#soundState button")?.textContent;let back=null;const t0=performance.now();while(performance.now()-t0<5000){if(d.$("#soundState button")?.textContent==="Try again"){back=Math.round(performance.now()-t0);break}await d.hold(20)}await d.hold(300);window.renderLost=real;window.removeEventListener("unhandledrejection",swallow,true);d.seen={trying,back,threw}'
+python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1]))["seen"]; print(v); sys.exit(0 if v["threw"] >= 1 and v["trying"] == "Trying…" and v["back"] is not None else 1)' "$evidence/thrown.json" > "$evidence/thrown-back.txt" \
+  && ok "when the page throws while Try again is being answered, Try again comes back ($(cat "$evidence/thrown-back.txt"))" || fail "after the page threw during Try again: $(cat "$evidence/thrown.json")"
+[ "$(ui thrown retrySound)" = "Try again" ] && [ "$(ui thrown retryVideo)" = "Try again" ] \
+  && ok "after a throw both rows read Try again and can be clicked" || fail "the rows after a throw during Try again: $(cat "$evidence/thrown.json")"
+
 setup touch "$ready"
 ask again 'const T=window.__TAURI_INTERNALS__;let n=0;d.invoke=(c,...a)=>{if(c==="audio_outputs")n++;return T.invoke(c,...a)};d.$("#soundState button").click();d.asked=n;delete d.invoke;await d.until(s=>s.options>1)'
 [ "$(ui again asked)" = 1 ] && [ "$(ui again sound)" = "" ] && [ "$(ui again video)" = "" ] && [ "$(ui again retrySound)" = none ] \
