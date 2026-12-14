@@ -213,6 +213,8 @@ cmp -s "$files/tampered.mp4" "$home_b/media/x-tampered/source" && ok "after over
 
 # Items the other engine's media library won't keep, as a peer with the key could send: a page far over the 40 MiB
 # an engine writes, and a page that isn't a picture. Neither is kept, and neither is fetched and assembled every pass.
+manifests_now() { ls "$library/media" | wc -l | tr -d ' '; }
+pages_before="$(manifests_now)"
 on "$home_a" media import "$files/lantern.png" --id x-oversize
 on "$home_a" media import "$files/lantern.png" --id x-undecodable
 setup python3 -I -c 'open(__import__("sys").argv[1], "wb").write(b"\x89PNG" + b"\0" * (41 << 20))' "$home_a/media/x-oversize/page-0.png"
@@ -220,7 +222,10 @@ setup python3 -I -c 'open(__import__("sys").argv[1], "wb").write(b"\x89PNG" + b"
 on "$home_a" playlist add sunday '{"kind":"media","media":"x-oversize"}'
 on "$home_a" playlist add sunday '{"kind":"media","media":"x-undecodable"}'
 on "$home_a" sync now
-for pass in 1 2 3; do on "$home_b" sync now; done
+wait_for --within 120 "engine A to write the manifests of the two pages" '[ "$(manifests_now)" -ge $((pages_before + 2)) ]' manifests_now
+b_tries() { grep -c "media=x-undecodable" "$evidence/engine-b.log"; }
+wait_for --within 60 "engine B to try the page that isn't a picture" 'on "$home_b" sync now; [ "$(b_tries)" -ge 1 ]' b_tries
+for pass in 1 2; do on "$home_b" sync now; done
 case " $(held "$home_b") " in
   *" x-oversize "* | *" x-undecodable "*) fail "engine B kept an item its media library should refuse: $(held "$home_b")" ;;
   *) ok "engine B keeps neither the oversized page nor the one that isn't a picture" ;;
@@ -228,9 +233,9 @@ esac
 grep -q "over 40 MiB" "$evidence/engine-b.log" \
   && fail "engine B fetched and assembled a page its manifest said was over 40 MiB" \
   || ok "engine B fetches nothing of a page its manifest says is over 40 MiB"
-tries="$(grep -c "media=x-undecodable" "$evidence/engine-b.log")"
+tries="$(b_tries)"
 [ "$tries" = 1 ] && ok "engine B assembled the page that isn't a picture once, not every pass" \
-  || fail "engine B tried the page that isn't a picture $tries times over 3 passes, want 1"
+  || fail "engine B tried the page that isn't a picture $tries times, want 1 though two more passes followed"
 left="$(find "$home_b/sync-media" -type f 2>/dev/null | wc -l | tr -d ' ')"
 [ "$left" = 0 ] && ok "no refused item's chunks are left in engine B's home" || fail "$left refused chunks are left in engine B's home"
 
