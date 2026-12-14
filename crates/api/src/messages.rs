@@ -317,7 +317,7 @@ pub struct ClearMessage {}
 pub struct ShownMessage {
     pub message: MessageId,
     pub text: SlideText,
-    /// The values it was shown with, so a backup Mac can show it the same way.
+    /// The values it was shown with, so a backup computer can show it the same way.
     #[serde(default, skip_serializing_if = "Values::is_empty")]
     pub values: Values,
 }

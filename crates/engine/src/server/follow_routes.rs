@@ -1,8 +1,9 @@
-//! A backup Mac's routes, and the beat that shows on this Mac what the main shows
+//! A backup computer's routes, and the beat that shows on this computer what the main shows
 //! ([`crate::follow`]). While following, the beat is the only thing that changes the screens; it
 //! holds the turn for each pass, and taking over takes the turn too, so nothing from the main
 //! lands after a person takes over.
 
+use livepresenter_api::wording::THIS_COMPUTER;
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -63,7 +64,7 @@ fn local_only(door: Door) -> Option<Response> {
     (door != Door::Local).then(|| {
         problem(
             ProblemCode::FarDevice,
-            "only a person on this Mac can set up, take over or stop its backup",
+            &format!("only a person at {THIS_COMPUTER} can set up, take over or stop its backup"),
         )
     })
 }
@@ -72,7 +73,9 @@ fn refused(refusal: Refusal) -> Response {
     match refusal {
         Refusal::Off => problem(
             ProblemCode::FollowOff,
-            "this Mac follows no main Mac; livepresenter follow set <address>",
+            &format!(
+                "{THIS_COMPUTER} follows no main computer; livepresenter follow set <address>"
+            ),
         ),
         Refusal::Invalid(why) => problem(ProblemCode::InvalidRequest, &why),
         Refusal::Refused(why) => problem(ProblemCode::FollowRefused, &why),
@@ -102,13 +105,17 @@ async fn set(
     match set {
         Ok(Ok(status)) => {
             if let FollowStatus::Following { main, .. } = &status {
-                tracing::info!(by = caller.id, main, "following a main Mac as its backup");
+                tracing::info!(
+                    by = caller.id,
+                    main,
+                    "following a main computer as its backup"
+                );
             }
             Json(status).into_response()
         }
         Ok(Err(refusal)) => refused(refusal),
         Err(error) => {
-            tracing::error!(%error, "setting the main Mac stopped");
+            tracing::error!(%error, "setting the main computer stopped");
             problem(ProblemCode::FollowStoreFailed, "see the engine log")
         }
     }
@@ -128,12 +135,12 @@ async fn stop(
     drop(turn);
     match forgot {
         Ok(Ok(status)) => {
-            tracing::info!(by = caller.id, "stopped being a backup Mac");
+            tracing::info!(by = caller.id, "stopped being a backup computer");
             Json(status).into_response()
         }
         Ok(Err(refusal)) => refused(refusal),
         Err(error) => {
-            tracing::error!(%error, "forgetting the main Mac stopped");
+            tracing::error!(%error, "forgetting the main computer stopped");
             problem(ProblemCode::FollowStoreFailed, "see the engine log")
         }
     }
@@ -169,9 +176,9 @@ async fn switched(shared: Shared, caller: Caller, door: Door, body: Body, mode: 
         Ok(status) => {
             drop(turn);
             if mode == Mode::TookOver {
-                tracing::warn!(by = caller.id, "took over from the main Mac");
+                tracing::warn!(by = caller.id, "took over from the main computer");
             } else {
-                tracing::info!(by = caller.id, "following the main Mac again");
+                tracing::info!(by = caller.id, "following the main computer again");
             }
             Json(status).into_response()
         }
@@ -196,10 +203,10 @@ pub(super) async fn every_beat(shared: Shared) {
             }
             Ok(Err(why)) => {
                 if shared.follow.unanswered(why.clone()) {
-                    tracing::warn!(why, "the main Mac didn't answer");
+                    tracing::warn!(why, "the main computer didn't answer");
                 }
             }
-            Err(error) => tracing::error!(%error, "asking the main Mac stopped"),
+            Err(error) => tracing::error!(%error, "asking the main computer stopped"),
         }
     }
 }
@@ -240,7 +247,7 @@ pub(super) async fn show_as(shared: &Shared, have: &LiveState, want: &LiveState)
             Some((seconds, running)) => {
                 let Some(stored) = shared.timers.find(&timer) else {
                     missing.get_or_insert_with(|| {
-                        format!("timer: {timer} isn't in this Mac's library")
+                        format!("timer: {timer} isn't in {THIS_COMPUTER}'s library")
                     });
                     continue;
                 };
@@ -260,7 +267,7 @@ pub(super) async fn show_as(shared: &Shared, have: &LiveState, want: &LiveState)
     missing
 }
 
-/// The commands that make what this Mac shows match what the main shows.
+/// The commands that make what this computer shows match what the main shows.
 fn steps(have: &LiveState, want: &LiveState) -> Vec<(&'static str, LiveCmd)> {
     let mut steps = Vec::new();
     let (here, there) = (&have.screens, &want.screens);
@@ -374,7 +381,7 @@ fn prop_steps<'a>(
 }
 
 /// Each timer to set to the main's reading, or to take off (`None`); one a second off is left
-/// alone, as the two Macs' seconds don't turn over together.
+/// alone, as the two computers' seconds don't turn over together.
 fn timer_steps(
     have: &[TimerReading],
     want: &[TimerReading],
@@ -399,7 +406,7 @@ fn timer_steps(
 }
 
 /// Whether two slides are the same one; what each slide holds is left out, so a song edited on
-/// one Mac and not yet synced to the other isn't put up again at every beat.
+/// one computer and not yet synced to the other isn't put up again at every beat.
 fn same_live(here: &Live, there: &Live) -> bool {
     match (here, there) {
         (Live::Nothing, Live::Nothing) => true,

@@ -3,6 +3,11 @@
 //! bundles it: it loads `libndi` from where NDI's installers put it, through the few C functions
 //! sending video needs, each declared here as NDI's SDK headers declare it.
 
+#[cfg(target_os = "macos")]
+const THIS_COMPUTER: &str = "this Mac";
+#[cfg(not(target_os = "macos"))]
+const THIS_COMPUTER: &str = "this computer";
+
 use std::ffi::{CString, OsStr, c_char, c_void};
 use std::path::{Path, PathBuf};
 use std::ptr::NonNull;
@@ -124,7 +129,7 @@ pub enum NdiError {
     Unsafe { path: PathBuf, why: &'static str },
     #[error("the NDI runtime at {path} can't be loaded or lacks {symbol}")]
     Broken { path: PathBuf, symbol: &'static str },
-    #[error("the NDI runtime won't start on this Mac")]
+    #[error("the NDI runtime won't start on {}", THIS_COMPUTER)]
     Unsupported,
     #[error("an NDI source name is 1 to {MAX_NAME_BYTES} bytes with no control characters")]
     Name,
@@ -299,7 +304,7 @@ impl Ndi {
 }
 
 impl Ndi {
-    /// Starts looking for NDI sources on the network, this Mac's own included. It finds them over
+    /// Starts looking for NDI sources on the network, this computer's own included. It finds them over
     /// the next second or so, so make one early and keep it.
     pub fn finder(&self) -> Result<Finder, NdiError> {
         let create = RawFindCreate {

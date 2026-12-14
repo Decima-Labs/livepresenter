@@ -1,4 +1,4 @@
-//! MIDI from every device on this Mac: each note on and program change is handed to the API,
+//! MIDI from every device on this computer: each note on and program change is handed to the API,
 //! which runs the macro a trigger names, or ProPresenter's MIDI Map for a note none takes
 //! (`server::midi_routes`).
 
@@ -20,7 +20,7 @@ pub struct Heard {
     pub velocity: u8,
 }
 
-/// The MIDI devices this Mac has now, the last message heard, and the playlist and item
+/// The MIDI devices this computer has now, the last message heard, and the playlist and item
 /// ProPresenter's MIDI Map last picked.
 #[derive(Debug, Default)]
 pub struct Seen {
@@ -79,7 +79,7 @@ impl Seen {
 }
 
 /// The one MIDI device the engine lists and hears, by its name, in place of every device on the
-/// Mac: a loop names its made-up device, so a note from a real one never reaches it. Unset, as the
+/// computer: a loop names its made-up device, so a note from a real one never reaches it. Unset, as the
 /// app starts it, the engine hears every device.
 #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const DEVICE_ENV: &str = "LIVEPRESENTER_MIDI_DEVICE";

@@ -92,7 +92,7 @@ pub enum Screen {
 
 #[derive(Debug, Clone, Subcommand)]
 pub enum ScreensAction {
-    /// List this Mac's displays and where each screen goes, as JSON
+    /// List this computer's displays and where each screen goes, as JSON
     Displays,
     /// Put a screen full screen on a display, kept across launches; or in a window, or nowhere
     Display {

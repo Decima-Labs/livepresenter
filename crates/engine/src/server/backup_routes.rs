@@ -102,7 +102,7 @@ async fn restore(
     if matches!(shared.sync.status(), SyncStatus::On { .. }) {
         return problem(
             ProblemCode::SyncOn,
-            "a restore would reach every Mac sharing this library; leave it first with livepresenter sync leave",
+            "a restore would reach every computer sharing this library; leave it first with livepresenter sync leave",
         );
     }
     match shared.backups.restore(&kept(&shared), &backup) {

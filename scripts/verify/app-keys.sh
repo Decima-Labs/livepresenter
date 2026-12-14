@@ -37,7 +37,7 @@ want = [
     "Put back", "Show again what Put back took down = ⇧Z", "Put back what was showing before, a slide or a look, up to five changes back = Z or ⌘Z",
     "Song groups", "Next group whose name starts with the letter, like C for Chorus = A–Z", "That verse = 1–9",
     "Library", "Pick the next item in the list = ↓", "Pick the item before = ↑", "Search the library = ⌘F", "Look up a Bible passage = ⌘B", "Bigger slides = ⌘+", "Smaller slides = ⌘-",
-    "Backup Mac", "Take over from the main Mac = ⇧⌘T",
+    "Backup computer", "Take over from the main computer = ⇧⌘T",
     "Song editor", "Edit the slide's words, and close them; in the song editor, back to Run = ⌘E", "Copy the picked slides = ⌘C", "Paste copied slides after the picked one, in this song or another = ⌘V", "Delete the picked slides = ⌦ or ⌫", "Redo = ⇧⌘Z", "Undo = ⌘Z",
     "Moving around", "The control before = ⇧⇥", "The next control; Return or Space presses it = ⇥", "The focused row or slide's menu = ⇧F10",
     "Help", "Keyboard shortcuts = ? or ⌘/",

@@ -262,7 +262,7 @@ pub enum TimerOp {
     Start(Timer),
     Stop(TimerId),
     Reset(TimerId),
-    /// Reads as the main Mac's timer reads, on a backup following it.
+    /// Reads as the main computer's timer reads, on a backup following it.
     Set {
         timer: Timer,
         seconds: i64,
@@ -348,7 +348,7 @@ pub struct App {
     /// Set while a stage screen is in a window, so its view is sent here.
     staging: Staging,
     next_look: Instant,
-    /// Holds the Mac awake while a screen is up.
+    /// Holds the computer awake while a screen is up.
     awake: crate::awake::Awake,
 }
 
@@ -1361,7 +1361,7 @@ impl App {
 }
 
 impl Screen {
-    /// Draws window `id` again at once, as when macOS says it can be seen again.
+    /// Draws window `id` again at once, as when the system says it can be seen again.
     fn redraw_window(&self, id: WindowId) {
         if let Some(window) = self
             .window
@@ -1735,7 +1735,7 @@ impl ApplicationHandler<UserEvent> for App {
     }
 }
 
-/// Puts a window where `plan` says: hidden, in a window macOS places, or on a display. A display
+/// Puts a window where `plan` says: hidden, in a window the system places, or on a display. A display
 /// with no monitor to put it on, as in a made-up list, hides it.
 fn put(window: &Window, plan: &Plan, listed: &[(Display, Option<MonitorHandle>)]) {
     let monitor = |id: &str| {

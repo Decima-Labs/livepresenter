@@ -59,7 +59,7 @@ ask opened 'await d.until(s=>s.link==="up"&&s.setupBtn);d.$(".modes [data-mode=s
   && [ "$(ui opened nav)" = "Record & stream" ] && ok "Setup › $(ui opened nav) holds Stream; with nothing saved, Go live waits: $(ui opened health)" || fail "the Stream section at first: $(cat "$evidence/opened.json")"
 
 ask saved "d.type(\"#strUrl\",\"rtmp://127.0.0.1:$port/live\");d.type(\"#strKey\",\"$key\");d.\$(\"#strSave\").click();await d.until(s=>s.forget&&s.health===\"Ready to go live\")"
-[ "$(ui saved keyEmpty)" = True ] && [ "$(ui saved keyHint)" = "Kept in the Keychain" ] && [ "$(ui saved ready)" = True ] && [ "$(ui saved url)" = "rtmp://127.0.0.1:$port/live" ] \
+[ "$(ui saved keyEmpty)" = True ] && [ "$(ui saved keyHint)" = "Saved on this computer" ] && [ "$(ui saved ready)" = True ] && [ "$(ui saved url)" = "rtmp://127.0.0.1:$port/live" ] \
   && ok "Save keeps the server, empties the key field and offers Forget" || fail "after Save: $(cat "$evidence/saved.json")"
 # The engine made the item, so its own binary is on the item's access list; the partition list lets it read the item
 security set-generic-password-partition-list -S "unsigned:,apple-tool:,apple:" -k scratch -s "LivePresenter stream" -a "stream key" "$keychain" > /dev/null 2>> "$log" \

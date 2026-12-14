@@ -1,4 +1,4 @@
-//! Cameras and capture cards on this Mac, which a cue shows live on the media layer.
+//! Cameras and capture cards on this computer, which a cue shows live on the media layer.
 
 use std::borrow::Cow;
 
@@ -11,7 +11,7 @@ use crate::routes;
 /// `ndi:` and the longest name NDI allows, 253 bytes.
 pub const INPUT_MAX: usize = 257;
 
-/// macOS's id for a camera or capture card, which stays the same while it's plugged into the
+/// The system's id for a camera or capture card, which stays the same while it's plugged into the
 /// same port, or `ndi:` and the name of an NDI source on the network.
 #[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(try_from = "String", into = "String")]
@@ -61,7 +61,7 @@ impl JsonSchema for InputId {
     }
 }
 
-/// A camera or capture card connected to this Mac.
+/// A camera or capture card connected to this computer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VideoInput {
@@ -69,7 +69,7 @@ pub struct VideoInput {
     pub name: String,
 }
 
-/// The cameras and capture cards connected to this Mac.
+/// The cameras and capture cards connected to this computer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct VideoInputs {
@@ -86,7 +86,7 @@ pub(crate) fn add_paths(
         routes::INPUTS.into(),
         json!({ "get": {
             "operationId": "inputs_list",
-            "summary": "List the cameras and capture cards connected to this Mac, to show live with an input cue",
+            "summary": "List the cameras and capture cards connected to this computer, to show live with an input cue",
             "x-scope": "live:view",
             "x-cli": "input list",
             "responses": {

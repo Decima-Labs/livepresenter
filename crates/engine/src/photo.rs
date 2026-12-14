@@ -1,4 +1,4 @@
-//! A phone photo, JPEG or HEIF, decoded by the Mac's own `ImageIO`, which reads a HEIF photo's
+//! A phone photo, JPEG or HEIF, decoded by the computer's own `ImageIO`, which reads a HEIF photo's
 //! tiles and a photo's orientation itself and scales while it decodes. A photo is untrusted, so
 //! it is decoded in a child process, the engine's own program started with [`FLAG`], as a PDF
 //! is: the file arrives on its stdin, and it answers with the picture's size and raw pixels on

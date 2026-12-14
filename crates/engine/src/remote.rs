@@ -118,7 +118,7 @@ impl Remote {
         {
             tracing::warn!(
                 error = format!("{error:#}"),
-                "couldn't take the phone remote's old password out of the Keychain"
+                "couldn't remove the phone remote's old password from this computer"
             );
         }
         Ok(remote)

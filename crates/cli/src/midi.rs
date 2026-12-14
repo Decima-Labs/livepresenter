@@ -6,7 +6,7 @@ use livepresenter_api::problem::json_fault;
 
 #[derive(Debug, Subcommand)]
 pub enum MidiAction {
-    /// List the MIDI triggers, the MIDI devices on this Mac and the last note or program change heard
+    /// List the MIDI triggers, the MIDI devices on this computer and the last note or program change heard
     Status,
     /// Replace the MIDI triggers with those on standard input, such as
     /// {"triggers":[{"on":{"kind":"note","channel":1,"number":60},"macro":"sermon"}]}; a program

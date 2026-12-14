@@ -7,7 +7,7 @@
 # Paths: ^scripts/verify/app-macro-marks\.sh$
 loop=app-macro-marks
 usage="usage: scripts/verify/app-macro-marks.sh [--bin <dir>]: starts the engine with a macro on a playlist item and one on a song's slide, drives the operator app headless and checks the item's row and the slide's card each name the macro they run, and nothing else carries a mark"
-snap='return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent+"|"+[...b.querySelectorAll(".mac")].map(m=>m.textContent).join(",")).join(";"),cards:$$("#cueSlides .card").map(c=>[...c.querySelectorAll(".mac")].map(m=>m.textContent).join(",")).join(";"),title:($("#cueTitle")||{}).textContent||""}'
+snap='return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent+"|"+[...b.querySelectorAll(".macro-mark")].map(m=>m.textContent).join(",")).join(";"),cards:$$("#cueSlides .card").map(c=>[...c.querySelectorAll(".macro-mark")].map(m=>m.textContent).join(",")).join(";"),title:($("#cueTitle")||{}).textContent||""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine

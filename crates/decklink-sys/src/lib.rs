@@ -1134,7 +1134,7 @@ fn effective_user() -> u32 {
     unsafe { libc::geteuid() }
 }
 
-/// Closes every descriptor above stderr this process was started holding. macOS frameworks open
+/// Closes every descriptor above stderr this process was started holding. The system frameworks open
 /// some without close-on-exec, so a child would otherwise hold its parent's files open.
 #[allow(unsafe_code)]
 pub fn close_inherited() {

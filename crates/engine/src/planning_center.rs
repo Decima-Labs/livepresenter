@@ -1,5 +1,5 @@
-//! Planning Center Services: a personal access token kept in the macOS Keychain, the next plans
-//! of each service type, and a plan's items. The token's secret lives only in the Keychain and
+//! Planning Center Services: a personal access token saved on this computer, the next plans
+//! of each service type, and a plan's items. The token's secret lives only among the saved secrets and
 //! in the Authorization header of a request to Planning Center; it is never logged or answered.
 
 use std::path::PathBuf;
@@ -28,7 +28,7 @@ const ACCOUNT: &str = "personal-access-token";
 const HOST: &str = "https://api.planningcenteronline.com";
 /// Lets a verify loop point the engine at a stand-in Planning Center; only loopback is taken.
 pub const URL_ENV: &str = "LIVEPRESENTER_PLANNING_CENTER_URL";
-/// Lets a verify loop keep the token in a scratch keychain instead of the login keychain.
+/// Lets a verify loop keep the token in a scratch store of saved secrets instead of the login one.
 pub const KEYCHAIN_ENV: &str = "LIVEPRESENTER_KEYCHAIN";
 const API_VERSION: &str = "2018-11-01";
 const BODY_MAX_BYTES: u64 = 4 * 1024 * 1024;
@@ -170,11 +170,11 @@ pub struct PlanningCenter {
     links: Mutex<Vec<LinkedPlan>>,
     keychain: Option<PathBuf>,
     host: String,
-    /// The Keychain account, one per engine home, so one home's token never serves another.
+    /// The account for the saved secret, one per engine home, so one home's token never serves another.
     account: String,
     organization: Mutex<Option<Label>>,
     live: Mutex<LiveSetting>,
-    /// Held while the file and the Keychain item change together; never across a network call.
+    /// Held while the file and the saved item change together; never across a network call.
     changing: Mutex<()>,
 }
 
@@ -298,7 +298,7 @@ impl PlanningCenter {
     }
 
     /// # Errors
-    /// The Keychain item or the file couldn't be removed.
+    /// The saved item or the file couldn't be removed.
     pub fn disconnect(&self) -> Result<PlanningCenterStatus, Refusal> {
         let _changing = self.changing();
         remove_if_present(&self.file).map_err(Refusal::Store)?;
@@ -457,7 +457,7 @@ impl PlanningCenter {
             if keychain::load(self.keychain.as_deref(), &self.account)
                 .is_ok_and(|bytes| bytes.is_none())
             {
-                tracing::warn!("the Planning Center token isn't in the Keychain; now off");
+                tracing::warn!("the Planning Center token isn't among the saved secrets; now off");
                 if let Err(error) = remove_if_present(&self.file) {
                     tracing::warn!(
                         error = format!("{error:#}"),
@@ -469,7 +469,10 @@ impl PlanningCenter {
             return Err(Refusal::Off);
         };
         let joined = String::from_utf8(bytes).map_err(|_| {
-            Refusal::Refused("the Keychain item isn't one this engine wrote; connect again".into())
+            Refusal::Refused(
+                "the saved Planning Center token isn't one LivePresenter wrote; connect again"
+                    .into(),
+            )
         })?;
         Ok(Credential { joined })
     }
@@ -882,7 +885,7 @@ mod keychain {
     pub(super) fn store(path: Option<&Path>, account: &str, secret: &[u8]) -> Result<()> {
         open(path)?
             .set_generic_password(SERVICE, account, secret)
-            .context("saving the Planning Center token in the Keychain")
+            .context("saving the Planning Center token on this computer")
     }
 
     pub(super) fn load(path: Option<&Path>, account: &str) -> Result<Option<Vec<u8>>> {
@@ -890,7 +893,9 @@ mod keychain {
         match find_generic_password(Some(&[keychain]), SERVICE, account) {
             Ok((password, _)) => Ok(Some(password.to_owned())),
             Err(error) if error.code() == NOT_FOUND => Ok(None),
-            Err(error) => Err(error).context("reading the Planning Center token from the Keychain"),
+            Err(error) => {
+                Err(error).context("reading the Planning Center token saved on this computer")
+            }
         }
     }
 
@@ -903,7 +908,7 @@ mod keychain {
             }
             Err(error) if error.code() == NOT_FOUND => Ok(()),
             Err(error) => {
-                Err(error).context("removing the Planning Center token from the Keychain")
+                Err(error).context("removing the Planning Center token saved on this computer")
             }
         }
     }
@@ -916,7 +921,9 @@ mod keychain {
     use anyhow::{Result, bail};
 
     pub(super) fn store(_: Option<&Path>, _: &str, _: &[u8]) -> Result<()> {
-        bail!("Planning Center needs the macOS Keychain")
+        bail!(
+            "Planning Center needs a secure key store, which isn't available on this computer yet"
+        )
     }
 
     pub(super) fn load(_: Option<&Path>, _: &str) -> Result<Option<Vec<u8>>> {

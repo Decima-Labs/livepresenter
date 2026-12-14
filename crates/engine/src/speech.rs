@@ -1,7 +1,7 @@
-//! Turning what the singer sings into words, on this Mac: whisper.cpp's large-v3-turbo model,
+//! Turning what the singer sings into words, on this computer: whisper.cpp's large-v3-turbo model,
 //! fetched once into the engine's folder and checked against its pinned SHA-256 before it is kept
 //! or loaded, runs on the GPU over the last few seconds the ear heard, about once a second. Nothing
-//! heard leaves the Mac.
+//! heard leaves the computer.
 
 use std::collections::VecDeque;
 use std::io::{Read, Write};
