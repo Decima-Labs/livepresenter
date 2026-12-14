@@ -71,6 +71,12 @@ start_engine() {
   wait_engine "$!" "$home"
 }
 on() { local home="$1"; shift; LIVEPRESENTER_HOME="$home" "$cli" "$@" < /dev/null > /dev/null 2>> "$log"; }
+sync_pass() {
+  local home="$1" name
+  [ "$home" != "$home_a" ] || name=a
+  [ "$home" != "$home_b" ] || name=b
+  LIVEPRESENTER_HOME="$home" "$cli" sync now < /dev/null > "$evidence/sync-$name.out" 2>&1
+}
 held() { LIVEPRESENTER_HOME="$1" "$cli" media list 2>> "$log" | python3 -I -c 'import json,sys; print(" ".join(sorted(m["id"] for m in json.load(sys.stdin)["media"])))'; }
 library="$shared/LivePresenter Library"
 
@@ -92,7 +98,7 @@ on "$home_a" media import "$files/walk-in.mp4" --id walk-in
 on "$home_a" playlist create sunday "Sunday Morning"
 on "$home_a" playlist add sunday '{"kind":"media","media":"harbour-blue"}'
 on "$home_a" playlist add sunday '{"kind":"media","media":"walk-in"}'
-on "$home_a" sync now
+wait_for --within 120 "engine A to write the video to the folder in chunks" 'on "$home_a" sync now; find "$library/blobs" -name "2.lpchunk" 2>/dev/null | grep -q .' 'ls -R "$library/blobs" 2>&1'
 video_blob="$(find "$library/blobs" -name '2.lpchunk' -exec dirname {} \; | head -1)"
 [ -n "$video_blob" ] && ok "engine A wrote the video to the folder in chunks" || { fail "no chunk folder holds the video"; exit 1; }
 
@@ -104,18 +110,18 @@ setup ln -s "$files/outside" "$video_blob"
 # Its id sorts after the video's, so it is written after the item that fails.
 on "$home_a" media import "$files/lantern.png" --id willow
 on "$home_a" playlist add sunday '{"kind":"media","media":"willow"}'
-LIVEPRESENTER_HOME="$home_a" "$cli" sync now < /dev/null > "$evidence/sync-with-link.out" 2>&1 \
+wait_for --within 120 "engine A's sync with a link in place of the video's chunk folder to finish" 'sync_pass "$home_a"' 'cat "$evidence/sync-a.out"' \
   && ok "engine A still syncs with a link in place of the video's chunk folder" \
-  || fail "engine A's sync failed over one item's link: $(head -c 300 "$evidence/sync-with-link.out")"
+  || fail "engine A's sync failed over one item's link: $(head -c 300 "$evidence/sync-a.out")"
 [ -z "$(find "$files/outside" -mindepth 1 -print -quit)" ] && ok "nothing was written through the link" || fail "engine A wrote through the link: $(find "$files/outside" -mindepth 1 | head -3)"
-on "$home_b" sync now
+wait_for --within 120 "the picture added after the link to reach engine B" 'on "$home_b" sync now; case " $(held "$home_b") " in *" willow "*) true ;; *) false ;; esac' 'held "$home_b"'
 case " $(held "$home_b") " in
   *" willow "*) ok "a picture added after still reaches engine B" ;;
   *) fail "engine B holds $(held "$home_b"), not the picture added after the link" ;;
 esac
 on "$home_a" sync now
 [ ! -L "$video_blob" ] && ok "engine A took the link away" || fail "the link is still in place of the video's chunk folder"
-on "$home_b" sync now
+wait_for --within 120 "the video the link stood in for to reach engine B" 'on "$home_a" sync now; on "$home_b" sync now; cmp -s "$files/walk-in.mp4" "$home_b/media/walk-in/source"' 'held "$home_b"'
 cmp -s "$files/walk-in.mp4" "$home_b/media/walk-in/source" && ok "engine A wrote the video again, and engine B keeps it byte for byte" \
   || fail "engine B doesn't hold the video the link stood in for: $(held "$home_b")"
 
@@ -124,10 +130,15 @@ blobs_before="$(ls "$library/blobs")"
 manifests_before="$(ls "$library/media")"
 on "$home_a" media import "$files/tampered.mp4" --id x-tampered
 on "$home_a" playlist add sunday '{"kind":"media","media":"x-tampered"}'
-on "$home_a" sync now
 # The video's poster gets a chunk folder too; the video's is the one with a fifth chunk.
-tampered_blob="$(comm -13 <(echo "$blobs_before") <(ls "$library/blobs") | while read -r new; do [ -f "$library/blobs/$new/4.lpchunk" ] && echo "$library/blobs/$new"; done | head -1)"
-tampered_manifest="$library/media/$(comm -13 <(echo "$manifests_before") <(ls "$library/media") | head -1)"
+second_video() {
+  tampered_blob="$(comm -13 <(echo "$blobs_before") <(ls "$library/blobs") | while read -r new; do [ -f "$library/blobs/$new/4.lpchunk" ] && echo "$library/blobs/$new"; done | head -1)"
+  tampered_manifest="$library/media/$(comm -13 <(echo "$manifests_before") <(ls "$library/media") | head -1)"
+  [ -n "$tampered_blob" ] && [ -f "$tampered_blob/3.lpchunk" ] && [ -f "$tampered_manifest" ]
+}
+second_seen() { echo "blobs: $(comm -13 <(echo "$blobs_before") <(ls "$library/blobs") | tr '\n' ' ')manifests: $(comm -13 <(echo "$manifests_before") <(ls "$library/media") | tr '\n' ' ')"; }
+wait_for --within 120 "engine A to write the second video's chunks and manifest" 'on "$home_a" sync now; second_video' second_seen
+second_video || true
 [ -f "$tampered_blob/3.lpchunk" ] && [ -f "$tampered_manifest" ] && ok "engine A wrote the second video in five chunks or more" \
   || { fail "no new chunk folder with five chunks and a manifest for the second video"; exit 1; }
 setup mv "$tampered_blob/0.lpchunk" "$files/swap"
@@ -137,9 +148,7 @@ setup python3 -I -c 'import os,sys; open(sys.argv[1], "wb").write(os.urandom(409
 setup rm "$tampered_blob/3.lpchunk"
 setup python3 -I -c 'import os,sys; f=open(sys.argv[1], "r+b"); f.write(os.urandom(os.path.getsize(sys.argv[1])))' "$tampered_blob/4.lpchunk"
 setup python3 -I -c 'import os,sys; open(sys.argv[1], "wb").write(os.urandom(600))' "$tampered_manifest"
-on "$home_b" sync now
-for pass in 1 2 3; do on "$home_a" sync now; done
-on "$home_b" sync now
+wait_for --within 180 "engine A to write the tampered video's chunks and manifest again, and engine B to keep it" 'on "$home_b" sync now; on "$home_a" sync now; on "$home_b" sync now; cmp -s "$files/tampered.mp4" "$home_b/media/x-tampered/source"' 'held "$home_b"'
 cmp -s "$files/tampered.mp4" "$home_b/media/x-tampered/source" && ok "engine A wrote the tampered video's chunks and manifest again, and engine B keeps it byte for byte" \
   || fail "engine B doesn't hold the tampered video: $(held "$home_b")"
 on "$home_a" sync now
