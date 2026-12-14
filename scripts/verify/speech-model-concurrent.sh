@@ -32,6 +32,9 @@ setup git -C "$repo" init -q
 # The first curl to ask finishes after a second, the second after three, each having written half of the file at once
 setup_to "$tools/curl" printf '#!/bin/sh\nwhile [ "$#" -gt 0 ]; do [ "$1" = -o ] && out="$2"; shift; done\nmkdir "%s/first" 2>/dev/null && wait=1 || wait=3\nprintf "first half" > "$out"\nsleep "$wait"\nprintf "second half" >> "$out"\nprintf "%%s %%s\n" "$(dirname "$out")" "$(ls -i "$out" | cut -d" " -f1)" >> "%s/written"\n' "$fetches" "$fetches"
 setup chmod 755 "$tools/curl"
+# The model is only ever visible in the cache after a rename, so the mode it has when the rename runs is the mode anyone can see it at.
+setup_to "$tools/mv" printf '#!/bin/sh\nif [ "$(uname)" = Darwin ]; then mode="$(stat -f %%Lp "$1")"; else mode="$(stat -c %%a "$1")"; fi\necho "$mode" >> "%s/mv-modes"\nexec /bin/mv "$@"\n' "$fetches"
+setup chmod 755 "$tools/mv"
 
 cache="$scratch/home/Library/Caches/livepresenter/speech"
 run() { (cd "$repo" && HOME="$scratch/home" PATH="$tools:$PATH" bash scripts/speech-model.sh > "$evidence/run-$1.out" 2> "$evidence/run-$1.err"; echo $? > "$evidence/run-$1.code") & }
@@ -48,6 +51,9 @@ wait
   && ok "the model in the cache is the pinned one and nothing half-fetched is beside it" || fail "the cache holds $(ls "$cache" | tr '\n' ' ')"
 [ ! -e "$cache/stand-in.bin.part" ] \
   && ok "the .part the old script left in the cache is gone" || fail "the stale $cache/stand-in.bin.part is still there"
+[ "$(wc -l < "$fetches/mv-modes" 2>/dev/null | tr -d ' ')" = 2 ] && ! grep -qvx 644 "$fetches/mv-modes" \
+  && ok "each run's model was already mode 644 when it was renamed into the cache, so it is never visible at 600" \
+  || fail "the modes the model had at its rename: $(tr '\n' ' ' < "$fetches/mv-modes" 2>/dev/null), want 644 twice"
 mode="$(stat -f '%Lp' "$cache/stand-in.bin" 2>/dev/null)"
 [ "$(uname)" = Darwin ] || mode="$(stat -c '%a' "$cache/stand-in.bin" 2>/dev/null)"
 [ "$mode" = 644 ] && ok "the cached model is readable by everyone, mode 644" || fail "the cached model's mode is ${mode:-missing}, not 644"
