@@ -518,20 +518,41 @@ kill -0 "$engine_pid" 2>/dev/null && { stop_engine; code=running; } || { wait "$
 [ "$code" != running ] && [ "$code" != 0 ] && grep -qF "reinstall LivePresenter" "$evidence/broken-bundled.log" \
   && ok "a broken bundled translation stops the engine and says to reinstall" || fail "a broken bundled translation: exit $code $(tail -c 300 "$evidence/broken-bundled.log")"
 
-cache_unchanged "$real_cache" "$real_before" \
-  && ok "nothing in $real_cache was written, changed or removed: its source zips and built folders are as they were" \
-  || fail "the loop changed $real_cache: $(diff <(echo "$real_before") <(cache_state "$real_cache") | head -c 300)"
+check_untouched() {
+  cache_unchanged "$real_cache" "$real_before" \
+    && ok "nothing in $real_cache was written, changed or removed: its source zips and built folders are as they were" \
+    || fail "the loop changed $real_cache: $(diff <(echo "$real_before") <(cache_state "$real_cache") | head -c 300)"
+}
+check_untouched
+probe_stand_in() {
+  local saved_cache="$real_cache" saved_before="$real_before"
+  real_cache="$stand_in"
+  real_before="$stand_before"
+  check_untouched > /dev/null
+  real_cache="$saved_cache"
+  real_before="$saved_before"
+}
 stand_in="$home/stand-in-cache"
 setup mkdir -p "$stand_in/bible-sources" "$stand_in/bibles-planted"
 setup_to "$stand_in/bible-sources/eng-kjv_usfm-planted.zip" printf 'zip'
 stand_before="$(cache_state "$stand_in")"
 setup_to "$stand_in/bibles-planted/kjv.lpb" printf 'written by a run pointed at the real cache'
-! cache_unchanged "$stand_in" "$stand_before" \
-  && ok "the check on the real cache sees a file written into it" || fail "the check on the real cache missed a file written into a stand-in for it"
+before_failures=$failures
+probe_stand_in
+seen_failures=$failures
+failures=$before_failures
+[ "$seen_failures" -eq $((before_failures + 1)) ] \
+  && ok "the real-cache check, run as it runs on the real cache, fails on a stand-in cache the loop has just written into" \
+  || fail "the real-cache check passed a stand-in cache the loop had just written into"
 stand_before="$(cache_state "$stand_in")"
 setup_to "$stand_in/bible-sources/eng-kjv_usfm-planted.zip" printf 'changed'
-! cache_unchanged "$stand_in" "$stand_before" \
-  && ok "the check on the real cache sees a source zip changed in place" || fail "the check on the real cache missed a source zip changed in place"
+before_failures=$failures
+probe_stand_in
+seen_failures=$failures
+failures=$before_failures
+[ "$seen_failures" -eq $((before_failures + 1)) ] \
+  && ok "the real-cache check, run as it runs on the real cache, fails on a stand-in cache whose source zip was just changed in place" \
+  || fail "the real-cache check passed a stand-in cache whose source zip had just been changed in place"
 
 if [ "$failures" -eq 0 ]; then
   note "bibles: passed; evidence in ${evidence#"$root"/}"
