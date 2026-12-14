@@ -580,7 +580,7 @@ impl Tools {
 
     /// FFmpeg's list of the Mac's sound devices, inputs among them, one `[index] name, id` a line.
     /// Nothing is played: the input is empty.
-    pub fn sound_devices(&self) -> Result<String> {
+    pub fn sound_devices(&self, within: Duration) -> Result<String> {
         let mut command = quiet(&self.ffmpeg);
         command
             .args([
@@ -595,7 +595,7 @@ impl Tools {
             ])
             .args(["-ar", "48000", "-i", "/dev/null", "-f", "audiotoolbox"])
             .args(["-list_devices", "true", "-"]);
-        read_sound_list(command, SOUND_LIST_WITHIN, SOUND_LIST_QUIET)
+        read_sound_list(command, within.min(SOUND_LIST_WITHIN), SOUND_LIST_QUIET)
     }
 }
 

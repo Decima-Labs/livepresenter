@@ -118,15 +118,15 @@ took=$((SECONDS - started))
 listed() { python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if [o["name"] for o in r["outputs"]] == sys.argv[2:] else 1)' "$@"; }
 
 shim_ffmpeg flood
-started=$SECONDS
+started=$(python3 -I -c 'import time; print(time.time())')
 perl -e 'alarm 30; exec @ARGV' -- "$cli" audio outputs > "$evidence/outputs-flood.json" 2> "$evidence/outputs-flood.err"
 code=$?
-took=$((SECONDS - started))
+took_ms=$(python3 -I -c 'import sys,time; print(int((time.time() - float(sys.argv[1])) * 1000))' "$started")
 wait_for --within 5 "the flooding FFmpeg to be reaped" '[ -z "$(children)" ]' children
 left="$(children)"
-[ "$code" = 0 ] && [ "$took" -le 25 ] && listed "$evidence/outputs-flood.json" "$speaker" 2>> "$log" && [ -z "$left" ] \
-  && ok "with an FFmpeg that prints the list and then floods stderr, audio outputs lists $speaker in $took s and the FFmpeg is killed and reaped" \
-  || fail "audio outputs with a flooding FFmpeg: exit $code after $took s; children left: ${left:-none}; $(head -c 300 "$evidence/outputs-flood.json") $(head -c 300 "$evidence/outputs-flood.err")"
+[ "$code" = 0 ] && [ "$took_ms" -le 9000 ] && listed "$evidence/outputs-flood.json" "$speaker" 2>> "$log" && [ -z "$left" ] \
+  && ok "with an FFmpeg that prints the list and then floods stderr, audio outputs lists $speaker in $took_ms ms and the FFmpeg is killed and reaped" \
+  || fail "audio outputs with a flooding FFmpeg: exit $code after $took_ms ms; children left: ${left:-none}; $(head -c 300 "$evidence/outputs-flood.json") $(head -c 300 "$evidence/outputs-flood.err")"
 pkill -f '^/usr/bin/yes flood$' 2>/dev/null || true
 
 for case in late pause slow; do
