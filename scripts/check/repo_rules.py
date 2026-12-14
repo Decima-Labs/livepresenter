@@ -877,12 +877,15 @@ def relative_hooks_path(files: list[pathlib.Path], problems: list[str]) -> None:
                         "absolute worktree rewrite is repaired even when a tool is missing")
 
 
-import re
-
 MAC_WORD = re.compile(
-    r"(?i)(?<![a-z0-9])(?:macs?|macos|macintosh|macbook|imac|keychain|finder|system settings|apple silicon|apple menu|command-q|option key)(?![a-z])"
-    r"|(?i:⌘q)"
+    r"(?i)(?<![a-z0-9])(?:macs?|macos|macintosh|macbook|imac|keychain|finder|system settings|apple silicon|apple menu)(?![a-z])"
     r"|(?-i:-mac\b)|(?-i:-Mac\b)"
+)
+KEY_WORD = re.compile(
+    r"[⌘⌥]"
+    r"|(?i:(?<![a-z0-9])cmd(?![a-z]))"
+    r"|(?i:(?<![a-z])(?:command|option)(?:\s+key|\s*-?\s*click|\s*-?\s*drag))"
+    r"|(?-i:(?<![A-Za-z])(?:Command|Option)\s*[-+]\s*[A-Za-z0-9↑↓←→](?![A-Za-z]))"
 )
 PATH_LITERALS = {
     ("crates/app/src/bundled.rs", "Contents/MacOS"),
@@ -1088,8 +1091,9 @@ def _skip_attrs(code: str, j: int) -> int:
     while True:
         while j < len(code) and code[j].isspace():
             j += 1
-        if code.startswith("#", j) and j + 1 < len(code) and code[j + 1] in "[!":
-            k = code.find("[", j)
+        attr = re.match(r"#\s*!?\s*\[", code[j:])
+        if attr:
+            k = j + attr.end() - 1
             j = _match(code, k) + 1
         else:
             return j
@@ -1132,7 +1136,7 @@ def _enclosing_end(code: str, at: int) -> int:
 def macos_only_spans(text: str) -> list[tuple[int, int]]:
     spans = []
     code = rust_mask(text)
-    for m in re.finditer(r"#(!?)\[\s*cfg\s*\(", code):
+    for m in re.finditer(r"#\s*(!?)\s*\[\s*cfg\s*\(", code):
         close = _match(code, m.end() - 1)
         if not _mac_only(text[m.end():close]):
             continue
@@ -1180,7 +1184,7 @@ def macos_only_spans(text: str) -> list[tuple[int, int]]:
             continue
         for a, b in parts:
             t = cond_code[a:b].strip()
-            if not t.startswith("cfg!"):
+            if not re.match(r"cfg\s*!", t):
                 continue
             off = a + (len(cond_code[a:b]) - len(cond_code[a:b].lstrip()))
             op = cond_code.find("(", off)
@@ -1199,7 +1203,7 @@ def mac_only_files(files) -> set[str]:
         text = read(path)
         code = rust_mask(text)
         base = path.parent if path.stem in ("lib", "main", "mod") else path.parent / path.stem
-        for m in re.finditer(r"#\[\s*cfg\s*\(", code):
+        for m in re.finditer(r"#\s*\[\s*cfg\s*\(", code):
             close = _match(code, m.end() - 1)
             if not _mac_only(text[m.end():close]):
                 continue
@@ -1260,7 +1264,7 @@ def mac_words_in_rust(name: str, text: str) -> list[tuple[int, str]]:
                 if re.search(r"\{\s*" + cname + r"\s*[}:]", body):
                     shown = shown + " " + value
         hit = next((h for h in MAC_WORD.finditer(shown)
-                        if not _inside_env_name(shown, h)), None)
+                        if not _inside_env_name(shown, h)), None) or KEY_WORD.search(shown)
         if hit:
             found.append((text.count("\n", 0, start) + 1, hit.group(0)))
     return found
@@ -1273,86 +1277,227 @@ def engine_strings_say_computer(files: list[pathlib.Path], problems: list[str]) 
         if path.suffix != ".rs" or not name.startswith("crates/") or name in mac_files:
             continue
         for number, word in mac_words_in_rust(name, read(path)):
-            problems.append(f"{name}:{number}: {word!r} names a Mac, macOS, the Keychain, the Finder, System Settings or Apple Silicon, "
+            problems.append(f"{name}:{number}: {word!r} names a Mac, macOS, the Keychain, the Finder, System Settings, Apple Silicon or a Mac-only key, "
                             "but the engine's messages, OpenAPI summaries, CLI help and doc comments reach Windows and Linux operators: "
                             "say this computer, the main computer, or saved")
 
 
-def js_literals(text: str) -> list[tuple[int, str]]:
-    out = []
-    i, n = 0, len(text)
-    BT = "`"
-    DOLLAR_OPEN = "$" + "{"
+JS_REGEX_AFTER = set("(,=:[!&|?{};+-*%<>~^")
+JS_REGEX_WORDS = {"return", "typeof", "case", "do", "else", "in", "of", "new", "delete", "void", "throw", "yield", "await", "instanceof"}
 
-    def quoted(j: int, q: str) -> int:
-        start = j + 1
-        k = start
-        while k < n and text[k] != q and text[k] != "\n":
-            k += 2 if text[k] == "\\" else 1
-        out.append((start, text[start:k]))
-        return k + 1
 
-    def template(j: int) -> int:
-        start = j
-        buf = []
-        while j < n and text[j] != BT:
-            if text[j] == "\\":
+def js_scan(text: str) -> tuple[list[tuple[int, str]], list[tuple[int, str]], str]:
+    n = len(text)
+    literals: list[tuple[int, str]] = []
+    joined: list[tuple[int, str]] = []
+    mask = list(text)
+    BT = "\x60"
+
+    def blank(i: int, j: int) -> None:
+        for k in range(i, min(j, n)):
+            if mask[k] != "\n":
+                mask[k] = " "
+
+    def regex_may_start(i: int) -> bool:
+        k = i - 1
+        while k >= 0 and mask[k].isspace():
+            k -= 1
+        if k < 0 or mask[k] in JS_REGEX_AFTER or mask[k] == "}":
+            return True
+        e = k + 1
+        while k >= 0 and (mask[k].isalnum() or mask[k] in "_$"):
+            k -= 1
+        return "".join(mask[k + 1:e]) in JS_REGEX_WORDS
+
+    def regex_end(i: int) -> int:
+        j, in_class = i + 1, False
+        while j < n and text[j] != "\n":
+            c = text[j]
+            if c == "\\":
                 j += 2
                 continue
-            if text.startswith(DOLLAR_OPEN, j):
-                out.append((start, "".join(buf)))
-                depth, j = 1, j + 2
-                while j < n and depth:
-                    if text[j] == "{":
-                        depth += 1
-                    elif text[j] == "}":
-                        depth -= 1
-                    elif text[j] in "\"'":
-                        j = quoted(j, text[j])
-                        continue
-                    elif text[j] == BT:
-                        j = template(j + 1)
-                        continue
+            if c == "[":
+                in_class = True
+            elif c == "]":
+                in_class = False
+            elif c == "/" and not in_class:
+                j += 1
+                while j < n and (text[j].isalnum() or text[j] == "_"):
                     j += 1
+                return j
+            j += 1
+        return -1
+
+    def quoted(i: int) -> tuple[int, str]:
+        q, k = text[i], i + 1
+        while k < n and text[k] != q and text[k] != "\n":
+            k += 2 if text[k] == "\\" else 1
+        body = text[i + 1:k]
+        literals.append((i + 1, body))
+        blank(i + 1, k)
+        return k + 1, body
+
+    def template(i: int) -> tuple[int, str | None]:
+        j, start, buf, whole, plain = i + 1, i + 1, [], [], True
+        while j < n and text[j] != BT:
+            if text[j] == "\\":
+                buf.append(text[j:j + 2])
+                j += 2
+                continue
+            if text.startswith("$" + "{", j):
+                literals.append((start, "".join(buf)))
+                blank(start, j)
+                whole.append("".join(buf))
+                plain = False
+                j, inner = code(j + 2, True)
+                whole.append(inner if inner is not None else " ")
                 start, buf = j, []
                 continue
             buf.append(text[j])
             j += 1
-        out.append((start, "".join(buf)))
-        return j + 1
+        literals.append((start, "".join(buf)))
+        blank(start, j)
+        whole.append("".join(buf))
+        if not plain:
+            joined.append((i + 1, "".join(whole)))
+        return j + 1, "".join(whole)
 
-    while i < n:
-        c = text[i]
-        if text.startswith("//", i):
-            j = text.find("\n", i)
-            i = n if j < 0 else j
-        elif text.startswith("/*", i):
-            j = text.find("*/", i + 2)
-            i = n if j < 0 else j + 2
-        elif c in "\"'":
-            i = quoted(i, c)
-        elif c == BT:
-            i = template(i + 1)
-        else:
+    def code(i: int, in_expr: bool) -> tuple[int, str | None]:
+        expr_start, depth, chain, chain_at, last_end, lits = i, 0, [], 0, -1, []
+
+        def end_chain() -> None:
+            if len(chain) > 1:
+                joined.append((chain_at, "".join(chain)))
+
+        def sole() -> str | None:
+            if len(lits) != 1:
+                return None
+            at, end, body = lits[0]
+            return body if "".join(mask[expr_start:i]).strip() == "".join(mask[at:end]).strip() else None
+
+        while i < n:
+            c = text[i]
+            if text.startswith("//", i):
+                j = text.find("\n", i)
+                j = n if j < 0 else j
+                blank(i, j)
+                i = j
+                continue
+            if text.startswith("/*", i):
+                j = text.find("*/", i + 2)
+                j = n if j < 0 else j + 2
+                blank(i, j)
+                i = j
+                continue
+            if c in "\"'" + BT:
+                at = i
+                i, body = quoted(i) if c != BT else template(i)
+                if chain and "".join(mask[last_end:at]).strip() == "+":
+                    chain.append(body or " ")
+                else:
+                    end_chain()
+                    chain, chain_at = [body or " "], at
+                last_end = i
+                lits.append((at, i, body))
+                continue
+            if c == "/" and regex_may_start(i):
+                j = regex_end(i)
+                if j > 0:
+                    blank(i + 1, j)
+                    i = j
+                    continue
+            if chain and not c.isspace() and c != "+":
+                end_chain()
+                chain = []
+            if c == "{":
+                depth += 1
+            elif c == "}":
+                if in_expr and depth == 0:
+                    s = sole()
+                    return i + 1, s
+                depth -= 1
             i += 1
-    return out
+        end_chain()
+        return i, None
+
+    code(0, False)
+    return literals, joined, "".join(mask)
 
 
-APP_JS_MAC_COPY = {"this Mac", "Match the Mac", "mac"}
+def js_sites(mask: str) -> list[tuple[int, int, str]]:
+    sites = []
+    for m in re.finditer(r"\bfunction\s*\*?\s*([A-Za-z_$][\w$]*)\s*\(", mask):
+        k = _match(mask, m.end() - 1) + 1
+        while k < len(mask) and mask[k] != "{":
+            k += 1
+        if k < len(mask):
+            sites.append((m.start(), _match(mask, k) + 1, m.group(1)))
+    for m in re.finditer(r"^(?:const|let|var)\s+([A-Za-z_$][\w$]*)\s*=\s*([\[{])", mask, re.M):
+        sites.append((m.start(), _match(mask, m.end() - 1) + 1, m.group(1)))
+    return sites
 
 
-def app_js_says_computer(files: list[pathlib.Path], problems: list[str]) -> None:
+def js_site(sites: list[tuple[int, int, str]], at: int) -> str:
+    inside = [s for s in sites if s[0] <= at < s[1]]
+    return min(inside, key=lambda s: s[1] - s[0])[2] if inside else ""
+
+
+UI_MAC_COPY = {
+    ("crates/app/ui/app.js", "thisComputer"): {"this Mac"},
+    ("crates/app/ui/app.js", "systemLook"): {"Match the Mac"},
+}
+UI_KEY_SITES = {
+    ("crates/app/ui/app.js", "turnOnce"): {"⌘Z"},
+    ("crates/app/ui/app.js", "moveItem"): {"⌘Z"},
+    ("crates/app/ui/app.js", "addToPlaylist"): {"⌘Z"},
+    ("crates/app/ui/app.js", "setGroupMove"): {"⌘Z"},
+    ("crates/app/ui/app.js", "editPencil"): {"⌘E"},
+    ("crates/app/ui/app.js", "renderEditor"): {"Cmd-click"},
+    ("crates/app/ui/app.js", "renderFollow"): {"⇧⌘T"},
+    ("crates/app/ui/app.js", "keyCap"): {"⌥", "⌘"},
+    ("crates/app/ui/app.js", "KEYS"): {"⌘+"},
+}
+
+
+def _key_token(body: str, hit) -> str:
+    a, b = hit.start(), hit.end()
+    while a > 0 and body[a - 1] in "⇧⌃⌥⌘":
+        a -= 1
+    while b < len(body) and body[b] in "⇧⌃⌥⌘":
+        b += 1
+    if body[hit.start()] in "⌘⌥" and b < len(body) and not body[b].isspace():
+        b += 1
+    if body[a:b].lower() == "cmd" and body[b:b + 6] == "-click":
+        b += 6
+    return body[a:b]
+
+
+def ui_text_hit(name: str, site: str, body: str) -> str | None:
+    if body in UI_MAC_COPY.get((name, site), set()):
+        return None
+    hit = next((h for h in MAC_WORD.finditer(body) if not _inside_env_name(body, h)), None)
+    if hit:
+        return hit.group(0)
+    allowed = UI_KEY_SITES.get((name, site), set())
+    key = next((h for h in KEY_WORD.finditer(body) if _key_token(body, h) not in allowed), None)
+    return key.group(0) if key else None
+
+
+def ui_scripts_say_computer(files: list[pathlib.Path], problems: list[str]) -> None:
     for path in sorted(files):
         name = rel(path)
-        if name != "crates/app/ui/app.js":
+        if path.suffix != ".js" or not name.startswith("crates/app/ui/"):
             continue
         text = read(path)
-        for start, body in js_literals(text):
-            if body in APP_JS_MAC_COPY:
-                continue
-            hit = next((h for h in MAC_WORD.finditer(body) if not _inside_env_name(body, h)), None)
-            if hit:
-                problems.append(f"{name}:{text.count(chr(10), 0, start) + 1}: {hit.group(0)!r} names a Mac in a string the operator app shows; say this computer, or take it from thisComputer() so it reads this Mac only on a Mac")
+        literals, joined, mask = js_scan(text)
+        sites = js_sites(mask)
+        seen = set()
+        for start, body in literals + joined:
+            word = ui_text_hit(name, js_site(sites, start), body)
+            line = text.count("\n", 0, start) + 1
+            if word and (line, word) not in seen:
+                seen.add((line, word))
+                problems.append(f"{name}:{line}: {word!r} names a Mac or a Mac-only key in a string the operator app shows; say this computer, take it from thisComputer() so it reads this Mac only on a Mac, or name the key the way #799's key table will")
 
 
 def main() -> int:
@@ -1363,7 +1508,7 @@ def main() -> int:
                   loops_hold_fixed_ports_serially,
                   loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs, security_adds_name_their_keychain,
                    page_clipboard_only, random_reads_end, counts_agree, one_undo_owner, one_settings_writer, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens,
-                  relative_hooks_path, harness_state_is_private, engine_strings_say_computer, app_js_says_computer):
+                  relative_hooks_path, harness_state_is_private, engine_strings_say_computer, ui_scripts_say_computer):
         check(files, problems)
     for problem in problems:
         print(f"repo-rules: {problem}", file=sys.stderr)
