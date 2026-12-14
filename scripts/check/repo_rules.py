@@ -880,11 +880,32 @@ def relative_hooks_path(files: list[pathlib.Path], problems: list[str]) -> None:
 CARRY = "crates/engine/src/sync/carry.rs"
 CARRY_PROOF = (" This text check isn't exhaustive; scripts/verify/sync-media-folder.sh's swap and same-second steps "
                "are what catch a wrapper type or a zeroed field however it is written.")
-RUST_TOKEN = re.compile(r"""//[^\n]*|/\*.*?\*/|b?r(#*)".*?"\1|b?"(?:\\.|[^"\\])*"|b?'(?:\\.|[^'\\\n])'""", re.S)
+RUST_LITERAL = re.compile(r"""b?r(#*)".*?"\1|b?"(?:\\.|[^"\\])*"|b?'(?:\\.|[^'\\\n])'""", re.S)
 
 
 def rust_code(text: str) -> str:
-    return RUST_TOKEN.sub(lambda found: '""' if found.group(0).endswith(('"', "#")) else " ", text)
+    out, at = [], 0
+    while at < len(text):
+        if text.startswith("//", at):
+            at = text.find("\n", at) if "\n" in text[at:] else len(text)
+            out.append(" ")
+        elif text.startswith("/*", at):
+            depth, at = 1, at + 2
+            while at < len(text) and depth:
+                if text.startswith("/*", at):
+                    depth, at = depth + 1, at + 2
+                elif text.startswith("*/", at):
+                    depth, at = depth - 1, at + 2
+                else:
+                    at += 1
+            out.append(" ")
+        elif literal := RUST_LITERAL.match(text, at):
+            out.append('""' if literal.group(0).endswith(('"', "#")) else " ")
+            at = literal.end()
+        else:
+            out.append(text[at])
+            at += 1
+    return "".join(out)
 
 
 def chunk_times_keep_nanoseconds(files: list[pathlib.Path], problems: list[str]) -> None:
