@@ -56,7 +56,7 @@ trap cleanup EXIT
 } > "$evidence/revision.txt"
 
 start_engine() {
-  LIVEPRESENTER_FFMPEG_DIR="$shim" "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
+  LIVEPRESENTER_FFMPEG_DIR="$shim" LIVEPRESENTER_SYSTEM_PROFILER="$profiler_dir/system_profiler" "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
   engine_pid=$!
   wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 }
@@ -64,7 +64,7 @@ start_engine() {
 children() { ps -axo pid=,ppid=,stat=,command= | awk -v p="$engine_pid" '$2 == p'; }
 zombies() { children | awk '$3 ~ /^Z/'; }
 
-# shim_ffmpeg <hang|none|flood|late|pause|header|slow>: an ffmpeg that, asked for the sound device list, prints one
+# shim_ffmpeg <hang|none|flood|late|pause|header|slow|silent>: an ffmpeg that, asked for the sound device list, prints one
 # device and hangs, prints nothing and fails, prints the list and then floods stderr, waits 1.5 s before the list,
 # pauses 1.5 s between the header and the device, prints only the header and hangs, or prints a second device 0.5 s
 # after the first
@@ -85,6 +85,7 @@ bodies = {
   "pause": header + "/bin/sleep 1.5\n" + device + hang,
   "header": header + hang,
   "slow": header + device + "/bin/sleep 0.5\n" + second + hang,
+  "silent": hang,
 }
 body = bodies[kind]
 open(path, "w").write("#!/bin/sh\ncase \" $* \" in\n  *\" -list_devices \"*)\n" + body + "  ;;\nesac\nexec " + shlex.quote(real) + " \"$@\"\n")
@@ -92,10 +93,29 @@ open(path, "w").write("#!/bin/sh\ncase \" $* \" in\n  *\" -list_devices \"*)\n" 
   setup chmod 755 "$shim/ffmpeg"
 }
 
+profiler_dir="$scratch/profiler"
+setup mkdir -p "$profiler_dir"
+shim_profiler() {
+  setup python3 -I -c '
+import json, shlex, sys
+path, kind, name = sys.argv[1:4]
+answer = json.dumps({"SPAudioDataType": [{"_items": [{"_name": name, "coreaudio_default_audio_output_device": "spaudio_yes", "coreaudio_device_output": 8}]}]})
+bodies = {
+  "ok": "printf %s " + shlex.quote(answer) + "\n",
+  "hang": "exec /bin/sleep 4321\n",
+  "fail": "exit 1\n",
+  "helper": "/bin/sleep 4321 &\nexec /bin/sleep 4321\n",
+}
+open(path, "w").write("#!/bin/sh\n" + bodies[kind])
+' "$profiler_dir/system_profiler" "$1" "$speaker"
+  setup chmod 755 "$profiler_dir/system_profiler"
+}
+
 speaker="$(system_profiler SPAudioDataType -json 2>> "$log" | python3 -I -c 'import json,sys; print(next(i["_name"] for i in json.load(sys.stdin)["SPAudioDataType"][0]["_items"] if i.get("coreaudio_device_output")))' 2>> "$log")"
 [ -n "$speaker" ] && ok "macOS has an output to list: $speaker" || { fail "macOS lists no sound output to stand in for"; exit 1; }
 
 shim_ffmpeg hang
+shim_profiler ok
 start_engine
 started=$SECONDS
 "$cli" audio outputs > "$evidence/outputs-hang.json" 2> "$evidence/outputs-hang.err"
@@ -150,8 +170,8 @@ started=$SECONDS
 "$cli" audio outputs > "$evidence/outputs-header.json" 2> "$evidence/outputs-header.err"
 code=$?
 took=$((SECONDS - started))
-[ "$code" != 0 ] && grep -q "couldn't list the sound devices" "$evidence/outputs-header.err" "$evidence/outputs-header.json" \
-  && ok "with an FFmpeg that prints only the header, audio outputs says it couldn't, in $took s" \
+[ "$code" != 0 ] && grep -qE "FFmpeg didn't answer within [0-9]+(\.[0-9])? s" "$evidence/outputs-header.err" \
+  && ok "with an FFmpeg that prints only the header and hangs, audio outputs says FFmpeg didn't answer and gives the wait, in $took s" \
   || fail "audio outputs with an FFmpeg that prints only the header: exit $code after $took s; $(head -c 300 "$evidence/outputs-header.json") $(head -c 300 "$evidence/outputs-header.err")"
 
 shim_ffmpeg hang
@@ -160,6 +180,47 @@ wait_for --within 5 "no zombie children of the engine" '[ -z "$(zombies)" ]' zom
 z="$(zombies)"
 [ -z "$z" ] && ok "after repeated audio outputs, none of the engine's children is a zombie" \
   || fail "zombie children of the engine after repeated audio outputs: $z"
+
+ms_now() { python3 -I -c 'import time; print(time.time())'; }
+ms_between() { python3 -I -c 'import sys; print(int((float(sys.argv[2]) - float(sys.argv[1])) * 1000))' "$1" "$2"; }
+overran() {
+  local program="$1" other="$2" line waited
+  line="$(grep -h "the sound outputs couldn't be listed" "$evidence/engine.log" | tail -1)"
+  waited="$(printf '%s' "$line" | grep -oE "$program didn't answer within [0-9]+(\.[0-9])? s" | grep -oE "[0-9]+(\.[0-9])? s" | head -1)"
+  printf '%s' "$line" | grep -q "$other didn't answer" && waited=""
+  [ -n "$waited" ] && printf '%s' "$waited"
+}
+logged_lines() { grep -c "the sound outputs couldn't be listed" "$evidence/engine.log"; }
+
+for case in ffmpeg:silent:ok profiler:hang:hang profiler:hang:helper; do
+  IFS=: read -r who ff prof <<< "$case"
+  shim_ffmpeg "$ff"
+  shim_profiler "$prof"
+  before_lines="$(logged_lines)"
+  started_ms="$(ms_now)"
+  "$cli" audio outputs > "$evidence/outputs-over-$who-$prof.json" 2> "$evidence/outputs-over-$who-$prof.err"
+  code=$?
+  elapsed="$(ms_between "$started_ms" "$(ms_now)")"
+  if [ "$who" = ffmpeg ]; then program=FFmpeg; other=system_profiler; else program=system_profiler; other=FFmpeg; fi
+  waited="$(overran "$program" "$other")"
+  said="$(python3 -I -c 'import sys; print(round(float(sys.argv[1][:-2]) * 1000))' "${waited:-0 s}")"
+  logged_new=$(( $(logged_lines) - before_lines ))
+  [ "$code" != 0 ] && [ "$elapsed" -le 9500 ] && [ "$logged_new" -ge 1 ] && [ -n "$waited" ] \
+    && [ "$said" -ge $((elapsed - 1500)) ] && [ "$said" -le $((elapsed + 200)) ] \
+    && ok "when $program runs over, audio outputs fails in $elapsed ms and the engine log names $program and the $waited it waited" \
+    || fail "when $program runs over ($ff FFmpeg, $prof profiler): exit $code after $elapsed ms; log says '${waited:-no line naming $program}'; $(tail -1 "$evidence/engine.log" | cut -c1-200) $(head -c 200 "$evidence/outputs-over-$who-$prof.err")"
+  pkill -f '^/bin/sleep 4321' 2>/dev/null || true
+done
+
+shim_profiler fail
+shim_ffmpeg hang
+started_ms="$(ms_now)"
+"$cli" audio outputs > "$evidence/outputs-profail.json" 2> "$evidence/outputs-profail.err"
+code=$?
+elapsed="$(ms_between "$started_ms" "$(ms_now)")"
+[ "$code" != 0 ] && [ "$elapsed" -le 9500 ] && grep -q "couldn't list" "$evidence/outputs-profail.err" \
+  && ok "when system_profiler fails, audio outputs says the sound devices couldn't be listed, in $elapsed ms" \
+  || fail "audio outputs with a failing system_profiler: exit $code after $elapsed ms; $(head -c 300 "$evidence/outputs-profail.err")"
 
 if [ "$failures" -eq 0 ]; then
   note "audio-list-hang: passed; evidence in ${evidence#"$root"/}"

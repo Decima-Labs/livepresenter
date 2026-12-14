@@ -627,7 +627,8 @@ fn read_sound_list(mut command: Command, within: Duration, quiet: Duration) -> R
             }
         }
     });
-    let deadline = Instant::now() + within;
+    let deadline_started = Instant::now();
+    let deadline = deadline_started + within;
     let mut log = Vec::new();
     loop {
         if Instant::now() >= deadline {
@@ -651,6 +652,9 @@ fn read_sound_list(mut command: Command, within: Duration, quiet: Duration) -> R
     let _ = child.kill();
     let _ = child.wait();
     if !sound_list_printed(&log) {
+        if Instant::now() >= deadline {
+            bail!("{}", overrun("FFmpeg", deadline_started.elapsed()));
+        }
         bail!("FFmpeg couldn't list the sound devices");
     }
     Ok(String::from_utf8_lossy(&log).into_owned())
@@ -985,45 +989,84 @@ fn run(command: Command, within: Duration, max_bytes: u64) -> Result<Vec<u8>> {
 /// Runs `command` to the end, killing it once it overruns `within`, and returns how it ended with
 /// up to `max_bytes` and one more of its standard output and the start of its log.
 pub(crate) fn finish(
+    command: Command,
+    within: Duration,
+    max_bytes: u64,
+) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>)> {
+    finish_named("FFmpeg", command, within, max_bytes)
+}
+
+pub(crate) fn finish_named(
+    program: &'static str,
     mut command: Command,
     within: Duration,
     max_bytes: u64,
 ) -> Result<(std::process::ExitStatus, Vec<u8>, Vec<u8>)> {
-    let mut child = command.spawn().context("starting FFmpeg")?;
+    let started = Instant::now();
+    let deadline = started + within;
+    let mut child = command
+        .spawn()
+        .with_context(|| format!("starting {program}"))?;
     let stdout = child.stdout.take();
     let stderr = child.stderr.take();
-    let out = std::thread::spawn(move || {
+    let (out_tx, out_rx) = mpsc::channel();
+    std::thread::spawn(move || {
         let mut bytes = Vec::new();
         if let Some(stdout) = stdout {
             let _ = stdout.take(max_bytes + 1).read_to_end(&mut bytes);
         }
-        bytes
+        let _ = out_tx.send(bytes);
     });
-    let err = std::thread::spawn(move || {
+    let (err_tx, err_rx) = mpsc::channel();
+    std::thread::spawn(move || {
         let mut bytes = Vec::new();
         if let Some(stderr) = stderr {
             let _ = stderr.take(LOG_MAX_BYTES).read_to_end(&mut bytes);
         }
-        bytes
+        let _ = err_tx.send(bytes);
     });
-    let status = wait(&mut child, within);
-    let stdout = out
-        .join()
-        .map_err(|_| anyhow!("FFmpeg's output reader panicked"))?;
-    let stderr = err.join().unwrap_or_default();
+    let status = wait(&mut child, program, started, deadline);
+    let left = deadline.saturating_duration_since(Instant::now());
+    let stdout = out_rx.recv_timeout(left).ok();
+    let stderr = err_rx
+        .recv_timeout(deadline.saturating_duration_since(Instant::now()))
+        .unwrap_or_default();
+    let Some(stdout) = stdout else {
+        bail!("{}", overrun(program, started.elapsed()));
+    };
     Ok((status?, stdout, stderr))
 }
 
-fn wait(child: &mut Child, within: Duration) -> Result<std::process::ExitStatus> {
-    let deadline = Instant::now() + within;
+fn overrun(program: &str, waited: Duration) -> String {
+    let tenths = waited.as_millis().div_ceil(100);
+    if tenths.is_multiple_of(10) {
+        format!("{program} didn't answer within {} s", tenths / 10)
+    } else {
+        format!(
+            "{program} didn't answer within {}.{} s",
+            tenths / 10,
+            tenths % 10
+        )
+    }
+}
+
+fn wait(
+    child: &mut Child,
+    program: &str,
+    started: Instant,
+    deadline: Instant,
+) -> Result<std::process::ExitStatus> {
     loop {
-        if let Some(status) = child.try_wait().context("waiting for FFmpeg")? {
+        if let Some(status) = child
+            .try_wait()
+            .with_context(|| format!("waiting for {program}"))?
+        {
             return Ok(status);
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            bail!("FFmpeg took longer than {} seconds", within.as_secs());
+            bail!("{}", overrun(program, started.elapsed()));
         }
         std::thread::sleep(Duration::from_millis(20));
     }

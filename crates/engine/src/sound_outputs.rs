@@ -220,19 +220,31 @@ fn read(path: &Path) -> Result<String> {
     std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))
 }
 
+#[cfg(debug_assertions)]
+pub const PROFILER_ENV: &str = "LIVEPRESENTER_SYSTEM_PROFILER";
+
+fn profiler_program() -> PathBuf {
+    #[cfg(debug_assertions)]
+    if let Some(program) = std::env::var_os(PROFILER_ENV).filter(|p| !p.is_empty()) {
+        return PathBuf::from(program);
+    }
+    PathBuf::from(PROFILER)
+}
+
 pub(crate) fn profiler() -> Result<String> {
     profiler_within(PROFILER_WITHIN)
 }
 
 fn profiler_within(within: Duration) -> Result<String> {
-    let mut command = Command::new(PROFILER);
+    let mut command = Command::new(profiler_program());
     command
         .args(["SPAudioDataType", "-json"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let (status, out, _) = crate::ffmpeg::finish(command, within, PROFILER_MAX_BYTES)
-        .context("asking macOS for its sound devices")?;
+    let (status, out, _) =
+        crate::ffmpeg::finish_named("system_profiler", command, within, PROFILER_MAX_BYTES)
+            .context("asking macOS for its sound devices")?;
     if !status.success() || out.len() as u64 > PROFILER_MAX_BYTES {
         bail!("macOS couldn't list its sound devices");
     }
