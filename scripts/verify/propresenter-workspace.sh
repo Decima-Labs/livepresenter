@@ -18,6 +18,8 @@
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/propresenter-workspace.sh [--bin <dir>]: launches the built engine on a scratch home and brings a made-up ProPresenter workspace over through the CLI"
+if [ "$(uname -s)" = Darwin ]; then here_word="this Mac"; else here_word="this computer"; fi
+export LP_HERE="$here_word"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -94,7 +96,8 @@ HOME="$mac" "$cli" propresenter bring > "$evidence/bring.out" 2> "$evidence/brin
 code=$?
 [ "$code" = 0 ] && ok "propresenter bring with no folder runs over the workspace" || fail "propresenter bring: exit $code; $(head -c 300 "$evidence/bring.err")"
 python3 -I - "$evidence/bring.out" > "$evidence/bring-check.txt" <<'PY'
-import json, sys
+import json, os, sys
+HERE = os.environ["LP_HERE"]
 try:
     rows = {r["file"]: (r["ok"], r["said"]) for r in json.load(open(sys.argv[1]))}
 except Exception as e:
@@ -103,13 +106,13 @@ want = {
     "All Songs/Lamplit Shore": (True, "Added Lamplit Shore to Songs. Left out 1 font shown in the nearest of ours: Helvetica; 1 group no arrangement uses: Tag."),
     "All Songs/Late Addition": (True, "Added Late Addition to Songs. Left out 1 font shown in the nearest of ours: Helvetica."),
     "Hymns/Plain Order": (True, "Added Plain Order to Songs. Left out 1 font shown in the nearest of ours: Helvetica."),
-    "Playlists › Easter Morning": (True, "Added playlist Easter Morning with 6 items, 1 media cue in Media. Left out 2 media or other cues; 1 song not brought over, so a placeholder keeps its place; 1 media file not found on this computer, so a placeholder keeps its place."),
-    "Playlists › Midweek": (True, "Added playlist Midweek with 5 items, 2 media cues in Media. Left out 1 song not brought over, so a placeholder keeps its place; 1 media file not found on this computer, so a placeholder keeps its place."),
-    "Events/Walk-In Loop": (True, "Added 2 media files to Media for the playlists that play it. Left out 1 media file not found on this computer, so a placeholder keeps its place."),
+    "Playlists › Easter Morning": (True, f"Added playlist Easter Morning with 6 items, 1 media cue in Media. Left out 2 media or other cues; 1 song not brought over, so a placeholder keeps its place; 1 media file not found on {HERE}, so a placeholder keeps its place."),
+    "Playlists › Midweek": (True, f"Added playlist Midweek with 5 items, 2 media cues in Media. Left out 1 song not brought over, so a placeholder keeps its place; 1 media file not found on {HERE}, so a placeholder keeps its place."),
+    "Events/Walk-In Loop": (True, f"Added 2 media files to Media for the playlists that play it. Left out 1 media file not found on {HERE}, so a placeholder keeps its place."),
 }
 refused = {
     "Events/Blank Deck": "it holds no slides with words",
-    "Hymns/Not Downloaded": "ProPresenter lists it but hasn't got its slides on this computer",
+    "Hymns/Not Downloaded": f"ProPresenter lists it but hasn't got its slides on {HERE}",
     "All Songs/Damaged": "it's damaged",
 }
 bad = [f"{k}: {rows.get(k)}" for k, v in want.items() if rows.get(k) != v]

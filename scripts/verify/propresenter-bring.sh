@@ -15,6 +15,8 @@
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/propresenter-bring.sh [--bin <dir>]: launches the built engine on a scratch home and brings a made-up ProPresenter library folder over through the CLI"
+if [ "$(uname -s)" = Darwin ]; then here_word="this Mac"; else here_word="this computer"; fi
+export LP_HERE="$here_word"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -188,7 +190,8 @@ folder="$files/ProPresenter"
 code=$?
 [ "$code" = 0 ] && ok "propresenter bring runs over the folder" || fail "propresenter bring: exit $code; $(head -c 300 "$evidence/bring.err")"
 python3 -I - "$evidence/bring.out" > "$evidence/bring-check.txt" <<'PY'
-import json, sys
+import json, os, sys
+HERE = os.environ["LP_HERE"]
 try:
     rows = {r["file"]: (r["ok"], r["said"]) for r in json.load(open(sys.argv[1]))}
 except Exception as e:
@@ -197,7 +200,7 @@ want = {
     "Libraries/Default/Lamplit Shore.pro": (True, "Added Lamplit Shore to Songs. Left out 1 group no arrangement uses: Tag."),
     "Libraries/Default/Harbour Evening.pro6": (True, "Added Harbour Evening to Songs. Left out the slides' design: fonts, colours, backgrounds and layout."),
     "Libraries/Default/Plain Order.pro": (True, "Added Plain Order to Songs."),
-    "Playlists/Presentation › Easter Morning": (True, "Added playlist Easter Morning with 10 items, 3 media cues in Media. Left out 1 header with no name; 1 media or other cue; 1 song not brought over, so a placeholder keeps its place; 1 media file not found on this computer, so a placeholder keeps its place."),
+    "Playlists/Presentation › Easter Morning": (True, f"Added playlist Easter Morning with 10 items, 3 media cues in Media. Left out 1 header with no name; 1 media or other cue; 1 song not brought over, so a placeholder keeps its place; 1 media file not found on {HERE}, so a placeholder keeps its place."),
     "Playlists/Presentation › Midweek": (True, "Added playlist Midweek with 1 item."),
 }
 bad = [f"{k}: {rows.get(k)}" for k, v in want.items() if rows.get(k) != v]

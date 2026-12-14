@@ -8430,6 +8430,25 @@ function setAppearance(mode) {
   for (const button of document.querySelectorAll("#lookSeg [data-appearance]")) button.setAttribute("aria-pressed", String(button.dataset.appearance === (mode ?? "")));
 }
 
+function hostPlatform() {
+  return navigator.userAgentData?.platform || navigator.platform || "";
+}
+
+function thisComputer(platform = hostPlatform()) {
+  return /^mac/i.test(platform) ? "this Mac" : "this computer";
+}
+
+function onlyThisText(platform) {
+  return `Only ${thisComputer(platform)} so far`;
+}
+
+function netNoteText(on, platform) {
+  const here = thisComputer(platform);
+  return on
+    ? `Type this host and port into Companion. When Companion runs on ${here}, 127.0.0.1 works as the host too.`
+    : `Only apps on ${here} can reach LivePresenter. Turn this on for Companion, even when it runs on ${here}.`;
+}
+
 function systemLook(platform) {
   return /^mac/i.test(platform) ? "Match the Mac" : "Match the system";
 }
@@ -9739,8 +9758,8 @@ function renderRemotes() {
   $("#netOn").checked = !!network;
   $("#netOn").disabled = !!remote?.busy;
   $("#netNote").textContent = network
-    ? "Type this host and port into Companion. When Companion runs on this computer, 127.0.0.1 works as the host too."
-    : "Only apps on this computer can reach LivePresenter. Turn this on for Companion, even when it runs on this computer.";
+    ? netNoteText(true)
+    : netNoteText(false);
   $("#netHostRow").hidden = $("#netPortRow").hidden = !network;
   $("#netHost").textContent = network ? new URL(network.address).hostname : "";
   $("#netPort").textContent = network ? String(network.port) : "";
@@ -9969,7 +9988,7 @@ function renderCloudStatus(status) {
   $("#cloudDot").className = !pass ? "dot off" : pass.problem ? "dot warn" : "dot";
   $("#cloudWhen").textContent = !pass ? "On · first sync soon"
     : pass.problem ? `Stopped at ${at(pass.at)} · ${pass.problem}` : `Last synced at ${at(pass.at)}`;
-  $("#cloudMacs").textContent = status.macs == null ? "" : status.macs === 1 ? "Only this computer so far" : `${status.macs} computers`;
+  $("#cloudMacs").textContent = status.macs == null ? "" : status.macs === 1 ? onlyThisText() : `${status.macs} computers`;
   $("#cloudMacs").title = "Counts each computer that has sent a change";
   const conflict = status.conflicts[0];
   const whose = conflict?.kept === status.device ? "this computer's" : "another computer's";
@@ -11404,7 +11423,7 @@ $("#ccliImport").addEventListener("click", () => { $("#importFile").accept = IMP
 $("#ccliExport").addEventListener("click", exportUsage);
 
 setAppearance(localStorage.getItem("appearance"));
-$("#lookSystem").textContent = systemLook(navigator.userAgentData?.platform || navigator.platform || "");
+$("#lookSystem").textContent = systemLook(hostPlatform());
 app.folded = new Set(storedNames(localStorage.getItem("folded")));
 app.plShut = new Set(storedNames(localStorage.getItem("plShut")));
 app.dock = localStorage.getItem("dock");
