@@ -400,7 +400,13 @@ fn open_folder(folder: &str, home: Option<&Path>) -> Result<(PathBuf, OwnedFd), 
         Errno::NAMETOOLONG => Refusal::Folder("that folder's path is too long".into()),
         error => Refusal::Folder(format!("couldn't open that folder: {error}")),
     })?;
-    let resolved = path_of(&handle).ok_or_else(missing)?;
+    let resolved = path_of(&handle).ok_or_else(|| {
+        if cfg!(target_os = "macos") {
+            missing()
+        } else {
+            Refusal::Folder("couldn't find where that folder really is on this computer".into())
+        }
+    })?;
     if let Some(home) = home.and_then(|home| fs::canonicalize(home).ok())
         && resolved.starts_with(&home)
     {
@@ -420,7 +426,9 @@ fn path_of(handle: &OwnedFd) -> Option<PathBuf> {
 #[cfg(target_os = "linux")]
 fn path_of(handle: &OwnedFd) -> Option<PathBuf> {
     use std::os::fd::AsRawFd;
-    fs::read_link(format!("/proc/self/fd/{}", handle.as_raw_fd())).ok()
+    fs::read_link(format!("/proc/self/fd/{}", handle.as_raw_fd()))
+        .ok()
+        .filter(|path| path.to_str().is_some())
 }
 
 /// Everything in the library's folder is reached through this handle, never by path, so a link or
