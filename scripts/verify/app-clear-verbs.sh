@@ -12,7 +12,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-clear-verbs
 usage="usage: scripts/verify/app-clear-verbs.sh [--bin <dir>]: starts the engine with a song, a picture, walk-in music and a message, and the operator app headless against it, and checks the clear buttons' labels and order, which are lit, F2's one-way clear and Z, and that Clear all fades the music only with Setup › Clears' switch on"
-snap='const t=(s)=>($(s)||{}).textContent||"";return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item .t").map(e=>e.textContent),title:t("#cueTitle"),slides:$$("#cueSlides .card").length,live:$$("#cueSlides .card").findIndex(e=>e.classList.contains("is-live")),labels:$$("#clears button").map(b=>b.querySelector("span").firstChild.textContent+" "+t("#"+b.id+" kbd")),names:$$("#clears button").map(b=>b.getAttribute("aria-label")||""),order:$$("#clears button").slice().sort((a,b)=>{const x=a.getBoundingClientRect(),y=b.getBoundingClientRect();return Math.abs(x.top-y.top)>4?x.top-y.top:x.left-y.left}).map(b=>b.id).join(" "),logoIn:!!$("#clears #logoBtn"),up:Object.fromEntries($$("#clears button").map(b=>[b.id,b.dataset.up])),off:$$("#clears button").filter(b=>b.disabled).map(b=>b.id),music:($("#clearAllMusic")||{hidden:true}).hidden?"":t("#clearAllMusic"),msg:!!app.message,lower:!!app.lowerThird,live:(app.live&&app.live.type)||"",playing:!!app.audio?.playing&&!app.audio.fading_out,toast:$("#toast").classList.contains("on")?t("#toastText")+($("#toastUndo").hidden?"":" +undo"):"",setup:document.body.dataset.mode||"",pane:$(".snav [aria-current=true]")?.dataset.pane||"",width:innerWidth,shown:$$("#clears .layer").map(b=>[...b.children].find(e=>e.tagName==="SPAN"&&getComputedStyle(e).display!=="none")?.textContent),cut:$$("#clears button").filter(b=>{const q=b.getBoundingClientRect();return [...b.querySelectorAll("span")].some(e=>{const r=e.getBoundingClientRect();return r.width>0&&(r.left<q.left||r.right>q.right)})}).map(b=>b.id)}'
+snap='const t=(s)=>($(s)||{}).textContent||"";return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item .t").map(e=>e.textContent),title:t("#cueTitle"),slides:$$("#cueSlides .card").length,live:$$("#cueSlides .card").findIndex(e=>e.classList.contains("is-live")),labels:$$("#clears button").map(b=>b.querySelector("span").firstChild.textContent+" "+t("#"+b.id+" kbd")),names:$$("#clears button").map(b=>b.getAttribute("aria-label")||""),order:$$("#clears button").slice().sort((a,b)=>{const x=a.getBoundingClientRect(),y=b.getBoundingClientRect();return Math.abs(x.top-y.top)>4?x.top-y.top:x.left-y.left}).map(b=>b.id).join(" "),logoIn:!!$("#clears #logoBtn"),up:Object.fromEntries($$("#clears button").map(b=>[b.id,b.dataset.up])),off:$$("#clears button").filter(b=>b.disabled).map(b=>b.id),music:($("#clearAllMusic")||{hidden:true}).hidden?"":t("#clearAllMusic"),msg:!!app.message,lower:!!app.lowerThird,liveType:(app.live&&app.live.type)||"",playing:!!app.audio?.playing&&!app.audio.fading_out,toast:$("#toast").classList.contains("on")?t("#toastText")+($("#toastUndo").hidden?"":" +undo"):"",setup:document.body.dataset.mode||"",pane:$(".snav [aria-current=true]")?.dataset.pane||"",width:innerWidth,shown:$$("#clears .layer").map(b=>[...b.children].find(e=>e.tagName==="SPAN"&&getComputedStyle(e).display!=="none")?.textContent),cut:$$("#clears button").filter(b=>{const q=b.getBoundingClientRect();return [...b.querySelectorAll("span")].some(e=>{const r=e.getBoundingClientRect();return r.width>0&&(r.left<q.left||r.right>q.right)})}).map(b=>b.id)}'
 read -r _ _ ffmpeg_cache < <("$(git rev-parse --show-toplevel)/scripts/lgpl-ffmpeg.sh") || { echo "$loop: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
 ffmpeg="$ffmpeg_cache/bin/ffmpeg"
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
@@ -82,28 +82,29 @@ setup_to /dev/null "$cli" playlist add loop '{"kind":"media","media":"dawn","adv
 ask announce 'await d.until(s=>s.up.clearAnnounceBtn==="true");await d.hold(300)'
 [ "$(up announce)" = "clearAll clearMediaBtn clearAnnounceBtn" ] \
   && ok "with an announcement loop's slide up, Clear announcements is lit with Clear all and Clear media, and Clear lower third is dimmed" || fail "the clears with an announcement loop up: $(cat "$evidence/announce.json")"
-ask announce-press 'd.$("#clearAnnounceBtn").click();await d.until(s=>s.up.clearAnnounceBtn==="false"&&s.live==="nothing");await d.hold(300)'
+ask announce-press 'd.$("#clearAnnounceBtn").click();await d.until(s=>s.up.clearAnnounceBtn==="false"&&s.liveType==="nothing");await d.hold(300)'
 "$cli" live status > "$evidence/after-announce.json" 2>> "$log"
 [ "$(field "$evidence/after-announce.json" live type)" = nothing ] && [ "$(up announce-press)" = "" ] \
   && ok "pressing Clear announcements takes the loop's slide off and stops the loop" || fail "after pressing Clear announcements: engine $(field "$evidence/after-announce.json" live), app $(cat "$evidence/announce-press.json")"
 "$cli" playlist go loop 0 > /dev/null 2>> "$log"
 ask announce-again 'await d.until(s=>s.up.clearAnnounceBtn==="true")'
-ask f7 "$(key F7)"'await d.until(s=>s.up.clearAnnounceBtn==="false"&&s.live==="nothing");await d.hold(300)'
+ask f7 "$(key F7)"'await d.until(s=>s.up.clearAnnounceBtn==="false"&&s.liveType==="nothing");await d.hold(300)'
 "$cli" live status > "$evidence/after-f7.json" 2>> "$log"
 [ "$(ui announce-again up clearAnnounceBtn)" = true ] && [ "$(field "$evidence/after-f7.json" live type)" = nothing ] \
   && ok "F7 takes the announcement loop's slide off, as the button does" || fail "F7 with the loop up: before $(cat "$evidence/announce-again.json"), engine $(field "$evidence/after-f7.json" live)"
-"$song"'await d.until(s=>s.live==="cue"&&s.up.clearWords==="true")'
+ask song-again "$song"'await d.until(s=>s.live===0&&s.up.clearWords==="true")'
 ask song-keys "$(key F7)"'await d.hold(800)'
 [ "$(ui song-keys up clearAnnounceBtn)" = false ] && [ "$(ui song-keys up clearWords)" = true ] \
   && ok "with a song's slide up, which is no announcement, Clear announcements stays dimmed and F7 leaves the slide up" || fail "F7 with a song up: $(cat "$evidence/song-keys.json")"
 
+"$cli" live clear > /dev/null 2>> "$log"
 "$cli" lower-third show "Pastor Dan Smith" > /dev/null 2>> "$log"
 ask lower 'await d.until(s=>s.lower&&s.up.clearLowerBtn==="true");await d.hold(300)'
 [ "$(up lower)" = "clearAll clearLowerBtn" ] \
   && ok "with a lower third up, Clear lower third is lit with Clear all, and Clear announcements is dimmed" || fail "the clears with a lower third up: $(cat "$evidence/lower.json")"
 ask lower-press 'd.$("#clearLowerBtn").click();await d.until(s=>!s.lower);await d.hold(300)'
 "$cli" live status > "$evidence/after-lower.json" 2>> "$log"
-[ "$(field "$evidence/after-lower.json" lower_third)" = None ] && [ "$(up lower-press)" = "" ] \
+! grep -qF '"lower_third"' "$evidence/after-lower.json" && [ "$(up lower-press)" = "" ] \
   && ok "pressing Clear lower third takes the lower third off" || fail "after pressing Clear lower third: engine $(cat "$evidence/after-lower.json"), app $(cat "$evidence/lower-press.json")"
 
 
