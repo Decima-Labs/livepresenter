@@ -880,7 +880,8 @@ def relative_hooks_path(files: list[pathlib.Path], problems: list[str]) -> None:
 import re
 
 MAC_WORD = re.compile(
-    r"(?i)(?<![a-z0-9])(?:macs?|macos|macintosh|macbook|keychain|finder|system settings|apple silicon)(?![a-z])"
+    r"(?i)(?<![a-z0-9])(?:macs?|macos|macintosh|macbook|imac|keychain|finder|system settings|apple silicon|apple menu|command-q|option key)(?![a-z])"
+    r"|(?i:⌘q)"
     r"|(?-i:-mac\b)|(?-i:-Mac\b)"
 )
 PATH_LITERALS = {
@@ -910,6 +911,8 @@ def rust_texts(text: str) -> list[tuple[int, int, str, str]]:
                     depth, j = depth - 1, j + 2
                 else:
                     j += 1
+            if text.startswith("/*!", i) or text.startswith("/**", i) and not text.startswith("/***", i) and not text.startswith("/**/", i):
+                out.append((i, j, text[i + 3:j - 2], "doc"))
             i = j
             continue
         if text[i] == "'":
@@ -984,14 +987,54 @@ def _closing(text: str, open_at: int) -> int:
     return len(text)
 
 
-def _code_only(text: str) -> str:
+def rust_mask(text: str) -> str:
     out = list(text)
-    for s, e, _, _ in rust_texts(text):
-        out[s:e] = " " * (e - s)
-    masked = "".join(out)
-    blank = lambda m: re.sub(r"[^\n]", " ", m.group(0))
-    masked = re.sub(r"/\*[\s\S]*?\*/", blank, masked)
-    return re.sub(r"//[^\n]*", blank, masked)
+    n = len(text)
+    def blank(i: int, j: int) -> None:
+        for k in range(i, min(j, n)):
+            if out[k] != "\n":
+                out[k] = " "
+    i = 0
+    while i < n:
+        if text.startswith("//", i):
+            j = text.find("\n", i)
+            j = n if j < 0 else j
+            blank(i, j)
+            i = j
+        elif text.startswith("/*", i):
+            depth, j = 1, i + 2
+            while j < n and depth:
+                if text.startswith("/*", j):
+                    depth, j = depth + 1, j + 2
+                elif text.startswith("*/", j):
+                    depth, j = depth - 1, j + 2
+                else:
+                    j += 1
+            blank(i, j)
+            i = j
+        elif text[i] == "'":
+            m = re.match(r"'(?:\\u\{[0-9a-fA-F_]+\}|\\x[0-9a-fA-F]{2}|\\.|[^\\'\n])'", text[i:])
+            if m:
+                blank(i, i + m.end())
+                i += m.end()
+            else:
+                i += 1
+        elif re.match(r"b?r#*\"", text[i:]) and (i == 0 or not (text[i - 1].isalnum() or text[i - 1] == "_")):
+            m = re.match(r"b?r(#*)\"", text[i:])
+            end = '"' + m.group(1)
+            j = text.find(end, i + m.end())
+            j = n if j < 0 else j + len(end)
+            blank(i, j)
+            i = j
+        elif text[i] == '"':
+            j = i + 1
+            while j < n and text[j] != '"':
+                j += 2 if text[j] == "\\" else 1
+            blank(i, j + 1)
+            i = j + 1
+        else:
+            i += 1
+    return "".join(out)
 
 
 def _cfg_terms(pred: str) -> list[str]:
@@ -1011,8 +1054,10 @@ def _cfg_terms(pred: str) -> list[str]:
 
 def _mac_only(pred: str) -> bool:
     pred = re.sub(r"\s+", "", pred)
-    if pred == 'target_os="macos"':
+    if pred in ('target_os="macos"', 'target_vendor="apple"'):
         return True
+    if pred.startswith("not(not(") and pred.endswith("))"):
+        return _mac_only(pred[8:-2])
     if pred.startswith("all(") and pred.endswith(")"):
         return any(_mac_only(t) for t in _cfg_terms(pred[4:-1]))
     if pred.startswith("any(") and pred.endswith(")"):
@@ -1021,35 +1066,74 @@ def _mac_only(pred: str) -> bool:
     return False
 
 
-def _paren_end(code: str, open_at: int) -> int:
-    depth = 0
+def _match(code: str, open_at: int) -> int:
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    stack = []
     for j in range(open_at, len(code)):
-        if code[j] == "(":
-            depth += 1
-        elif code[j] == ")":
-            depth -= 1
-            if depth == 0:
+        c = code[j]
+        if c in pairs:
+            stack.append(pairs[c])
+        elif c in ")]}":
+            if not stack or stack.pop() != c:
+                return j
+            if not stack:
                 return j
     return len(code) - 1
 
 
+ITEM_START = re.compile(r"(?:pub(?:\s*\([^)]*\))?\s+)?(?:(?:default|unsafe|async|extern)\s+)*(?:const\s+(?=fn|unsafe|async)\s*)?(?:fn|impl|mod|struct|enum|trait|const|static|type|use|macro_rules|union)\b")
+
+
+def _skip_attrs(code: str, j: int) -> int:
+    while True:
+        while j < len(code) and code[j].isspace():
+            j += 1
+        if code.startswith("#", j) and j + 1 < len(code) and code[j + 1] in "[!":
+            k = code.find("[", j)
+            j = _match(code, k) + 1
+        else:
+            return j
+
+
+def _item_end(code: str, j: int) -> int:
+    is_item = bool(ITEM_START.match(code, _skip_attrs(code, j)))
+    stack: list[str] = []
+    pairs = {"(": ")", "[": "]", "{": "}"}
+    k = j
+    while k < len(code):
+        c = code[k]
+        if c == "{" and not stack:
+            return _match(code, k) + 1
+        if c in pairs:
+            stack.append(pairs[c])
+        elif c in ")]}":
+            if not stack:
+                return k
+            stack.pop()
+        elif not stack:
+            if c == ";":
+                return k + 1
+            if c == "," and not is_item:
+                return k + 1
+        k += 1
+    return len(code)
+
+
+def _enclosing_end(code: str, at: int) -> int:
+    opens = []
+    for k in range(at):
+        if code[k] == "{":
+            opens.append(k)
+        elif code[k] == "}" and opens:
+            opens.pop()
+    return _match(code, opens[-1]) + 1 if opens else len(code)
+
+
 def macos_only_spans(text: str) -> list[tuple[int, int]]:
     spans = []
-    code = _code_only(text)
-    for m in re.finditer(r"\bif\s+cfg!\s*\(", code):
-        close = _paren_end(code, m.end() - 1)
-        if not _mac_only(text[m.end():close]):
-            continue
-        k = close + 1
-        while k < len(code) and code[k].isspace():
-            k += 1
-        if k < len(code) and code[k] == "{":
-            spans.append((k, _closing(text, k) + 1))
-    for m in re.finditer(r"#!?\[\s*cfg\s*\(", code):
-        line_start = code.rfind("\n", 0, m.start()) + 1
-        if code[line_start:m.start()].strip():
-            continue
-        close = _paren_end(code, m.end() - 1)
+    code = rust_mask(text)
+    for m in re.finditer(r"#(!?)\[\s*cfg\s*\(", code):
+        close = _match(code, m.end() - 1)
         if not _mac_only(text[m.end():close]):
             continue
         end = close + 1
@@ -1057,33 +1141,84 @@ def macos_only_spans(text: str) -> list[tuple[int, int]]:
             end += 1
         if end >= len(code) or code[end] != "]":
             continue
-        if code[m.start() + 1] == "!":
-            spans.append((m.start(), len(text)))
-            continue
-        j = end + 1
-        depth_paren = 0
-        arrow = False
-        while j < len(code):
-            c = code[j]
-            if c == "=" and code.startswith("=>", j) and depth_paren == 0:
-                arrow = True
-            elif c == "," and arrow and depth_paren == 0:
-                spans.append((m.start(), j + 1))
-                break
+        if m.group(1):
+            spans.append((m.start(), _enclosing_end(code, m.start())))
+        else:
+            spans.append((m.start(), _item_end(code, end + 1)))
+    for m in re.finditer(r"\bif\b", code):
+        k, stack = m.end(), []
+        while k < len(code):
+            c = code[k]
             if c in "([":
-                depth_paren += 1
+                stack.append(c)
             elif c in ")]":
-                depth_paren -= 1
-                if depth_paren < 0:
+                if not stack:
                     break
-            elif c == "{" and depth_paren == 0:
-                spans.append((m.start(), _closing(text, j) + 1))
+                stack.pop()
+            elif c == "{" and not stack:
                 break
-            elif c == ";" and depth_paren == 0:
-                spans.append((m.start(), j + 1))
+            elif c in ";}" and not stack:
+                k = len(code)
                 break
-            j += 1
+            k += 1
+        if k >= len(code) or code[k] != "{":
+            continue
+        cond, cond_code = text[m.end():k], code[m.end():k]
+        parts, depth, start, has_or = [], 0, 0, False
+        for q, c in enumerate(cond_code):
+            if c in "([":
+                depth += 1
+            elif c in ")]":
+                depth -= 1
+            elif depth == 0 and cond_code.startswith("||", q):
+                has_or = True
+            elif depth == 0 and cond_code.startswith("&&", q):
+                parts.append((start, q))
+                start = q + 2
+        parts.append((start, len(cond_code)))
+        if has_or:
+            continue
+        for a, b in parts:
+            t = cond_code[a:b].strip()
+            if not t.startswith("cfg!"):
+                continue
+            off = a + (len(cond_code[a:b]) - len(cond_code[a:b].lstrip()))
+            op = cond_code.find("(", off)
+            if cond_code[op:].strip() and _match(cond_code, op) + 1 >= b - (len(cond_code[a:b]) - len(cond_code[a:b].rstrip())) and _mac_only(cond[op + 1:_match(cond_code, op)]):
+                spans.append((k, _match(code, k) + 1))
+                break
     return spans
+
+
+def mac_only_files(files) -> set[str]:
+    mods = {}
+    for path in files:
+        name = rel(path)
+        if path.suffix != ".rs" or not name.startswith("crates/"):
+            continue
+        text = read(path)
+        code = rust_mask(text)
+        base = path.parent if path.stem in ("lib", "main", "mod") else path.parent / path.stem
+        for m in re.finditer(r"#\[\s*cfg\s*\(", code):
+            close = _match(code, m.end() - 1)
+            if not _mac_only(text[m.end():close]):
+                continue
+            j = _skip_attrs(code, close + 2)
+            mm = re.match(r"(?:pub(?:\s*\([^)]*\))?\s+)?mod\s+(\w+)\s*;", code[j:])
+            if mm:
+                for child in (base / (mm.group(1) + ".rs"), base / mm.group(1) / "mod.rs"):
+                    mods.setdefault(name, []).append(rel(child))
+    only, grew = set(), True
+    for parent, kids in mods.items():
+        only.update(kids)
+    while grew:
+        grew = False
+        for parent in list(only):
+            for kid in mods.get(parent, []):
+                if kid not in only:
+                    only.add(kid)
+                    grew = True
+    return only
 
 
 def _inside_env_name(shown: str, hit) -> bool:
@@ -1132,9 +1267,10 @@ def mac_words_in_rust(name: str, text: str) -> list[tuple[int, str]]:
 
 
 def engine_strings_say_computer(files: list[pathlib.Path], problems: list[str]) -> None:
+    mac_files = mac_only_files(files)
     for path in sorted(files):
         name = rel(path)
-        if path.suffix != ".rs" or not name.startswith("crates/"):
+        if path.suffix != ".rs" or not name.startswith("crates/") or name in mac_files:
             continue
         for number, word in mac_words_in_rust(name, read(path)):
             problems.append(f"{name}:{number}: {word!r} names a Mac, macOS, the Keychain, the Finder, System Settings or Apple Silicon, "
