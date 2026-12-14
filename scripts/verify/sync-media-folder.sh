@@ -188,6 +188,7 @@ done
 # Two chunks of the same size swapped, each left with the modification time its place had, so only the inode tells.
 keep_times() { python3 -I -c 'import json,os,sys; print(json.dumps({p: os.stat(p).st_mtime_ns for p in sys.argv[1:]}))' "$@"; }
 put_times() { python3 -I -c 'import json,os,sys; [os.utime(p, ns=(t, t)) for p, t in json.loads(sys.argv[1]).items()]' "$1"; }
+hold 3
 swap_times="$(keep_times "$tampered_blob/0.lpchunk" "$tampered_blob/1.lpchunk")"
 setup cp "$tampered_blob/0.lpchunk" "$files/own-0"
 setup cp "$tampered_blob/1.lpchunk" "$files/own-1"
