@@ -87,6 +87,7 @@ kbd { font: var(--w-medium) var(--t-xs) var(--font); padding: 1px var(--s-2); bo
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--next); flex: none; }
 .dot.off { background: var(--text-3); }
 .dot.fail { background: var(--live); }
+header .iconbtn { flex: none; }
 .iconbtn { width: var(--h-sm); height: var(--h-sm); border-radius: var(--r); display: grid; place-items: center; color: var(--text-2); }
 .iconbtn:hover { background: var(--hover); color: var(--text); }
 svg.i { width: 18px; height: 18px; fill: none; stroke: currentColor; stroke-width: 1.7; stroke-linecap: round; stroke-linejoin: round; }
