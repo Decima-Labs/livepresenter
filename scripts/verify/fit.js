@@ -236,6 +236,14 @@ window.__fit = () => {
     const seen = clipped(e, r).box;
     if (!seen || seen.bottom < r.bottom - 1 || seen.top > r.top + 1 || r.bottom > innerHeight + 1) problems.add("out of sight " + name(e));
   }
+  /* Every scroll column keeps the same scrollbar gutter on every OS, the --s-5 token wide, whether it scrolls or not. */
+  const gutter = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--s-5"));
+  for (const e of document.querySelectorAll(".scroll, .livecol, .bintiles, .binpane, .insp, .snav, dialog.sheet > .body")) {
+    if (!shown(e)) continue;
+    const cs = getComputedStyle(e);
+    const kept = Math.round(e.offsetWidth - e.clientWidth - parseFloat(cs.borderLeftWidth) - parseFloat(cs.borderRightWidth));
+    if (kept !== gutter) problems.add("scrollbar gutter " + kept + "px, not " + gutter + "px, " + name(e));
+  }
   /* A button's words stand out from its own fill: 4.5:1, or 3:1 while it can't be pressed, so a dimmed button still
      reads. The fill and words are each laid over what's behind, at the opacity of the button and its holders. In a
      light window, a field is filled no darker than the panel it sits on, as a Mac text field is, so it doesn't look

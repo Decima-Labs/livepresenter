@@ -63,6 +63,11 @@ button { cursor: pointer; border: 0; background: none; padding: 0; }
 /* A click on a button or label never paints its words as selected text, as on a Mac. */
 button, summary, label, .btn, [role=button], [role=tab], [role=menuitem] { -webkit-user-select: none; user-select: none; }
 :is(:focus-visible, :where(.keyed) :is(:focus, [data-ring])) { outline: 2px solid var(--focus); outline-offset: 2px; border-radius: var(--r-sm); }
+@supports not selector(::-webkit-scrollbar) { * { scrollbar-width: thin; scrollbar-color: var(--text-3) transparent; } }
+::-webkit-scrollbar { width: var(--s-5); height: var(--s-5); background: transparent; }
+::-webkit-scrollbar-thumb { border: var(--s-1) solid transparent; border-radius: var(--r-pill); background: var(--text-3) padding-box; }
+::-webkit-scrollbar-corner { background: transparent; }
+:is(.bintiles, .binpane, .scroll, .livecol, dialog.sheet > .body, .insp, .snav) { scrollbar-gutter: stable; }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 kbd { font: var(--w-medium) var(--t-xs) var(--font); padding: 1px var(--s-2); border-radius: var(--r-xs); border: 1px solid var(--line-2); color: var(--text-2); background: var(--raised); }
 .spacer { flex: 1; }
@@ -166,9 +171,9 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .binbar .seg-ctl { flex: none; }
 .binhelp { flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 @container (max-width: 560px) { .binhelp { display: none; } }
-.bintiles { flex: 1; min-height: 0; overflow: auto; padding: 0 var(--edge) var(--s-4); }
+.bintiles { flex: 1; min-height: 0; overflow: auto scroll; padding: 0 var(--edge) var(--s-4); }
 .bintiles .bin { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
-.binpane { flex: 1; min-height: 0; overflow: auto; padding: 0 var(--edge) var(--s-4); }
+.binpane { flex: 1; min-height: 0; overflow: auto scroll; padding: 0 var(--edge) var(--s-4); }
 .binpane .props { grid-template-columns: repeat(auto-fill, minmax(104px, 1fr)); }
 #timersNone[hidden] { display: none; }
 .tile.chosen .pic { box-shadow: 0 0 0 2px var(--accent); }
@@ -181,7 +186,7 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 [hidden] { display: none !important; }
 .col { min-height: 0; display: flex; flex-direction: column; border-right: 1px solid var(--line); }
 .col:last-child { border-right: 0; }
-.scroll { overflow: auto; min-height: 0; flex: 1; }
+.scroll { overflow: auto scroll; min-height: 0; flex: 1; }
 /* A control tabbed to scrolls in with room for its focus ring. */
 .scroll, .insp, .sheet .body { scroll-padding: var(--s-4); }
 /* The item's title, then one row of its actions; the rest of its settings wait in Options. */
@@ -256,7 +261,7 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 /* The Live column in three groups: the monitor with what's on it and what's next (a line kept for it, so
    Back and Next never move), Back and Next with the Clear panel and screen switches, then the other screens
    and the sound. */
-.livecol { padding: var(--edge); gap: var(--gap); overflow: auto; }
+.livecol { padding: var(--edge); gap: var(--gap); overflow: auto scroll; }
 /* While more of the column sits below, its bottom edge fades out. */
 /* Clear of the fade at its foot, so the control tabbed to is never under it. */
 .livecol { scroll-padding: var(--s-4) var(--s-4) calc(var(--s-20) + var(--s-4)); }
@@ -338,6 +343,7 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .livecol .nav .btn { min-width: 0; height: auto; min-height: 40px; display: flex; flex-direction: column; align-items: flex-start; justify-content: center; gap: var(--s-2); text-align: left; }
 .nav .say { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .nav .caps { display: flex; gap: var(--s-2); }
+@media (max-width: 1180px) { #putBackBtn .caps { display: none; } }
 #nextBtn.crossing { box-shadow: 0 0 0 2px var(--warn); }
 .btn.sm { height: var(--h-sm); padding: 0 var(--s-6); font-size: var(--t-md); }
 .livecol .btn.sm { height: 32px; }
@@ -369,7 +375,7 @@ body:has(dialog:modal) .welcome { visibility: hidden; }
 dialog.sheet[open] { display: flex; flex-direction: column; max-height: calc(100vh - 48px); overflow: hidden; }
 dialog.sheet:is(:focus-visible, :where(.keyed) :is(:focus, [data-ring])) { outline: none; }
 .sheet > header, .sheet > footer { flex: none; }
-dialog.sheet > .body { flex: 1 1 auto; min-height: 0; overflow: auto; }
+dialog.sheet > .body { flex: 1 1 auto; min-height: 0; overflow: auto scroll; }
 .sheet header, .sheet footer { display: flex; align-items: center; gap: var(--s-5); padding: var(--s-6) var(--group); }
 .sheet header { border-bottom: 1px solid var(--line); }
 .sheet header h2 { margin: 0; flex: 1; font: var(--w-bold) var(--t-xl) var(--display); }
@@ -717,10 +723,10 @@ svg[hidden] { display: none; }
   .livehead .btn.sm { height: 20px; padding-block: 0; }
   .clearall { height: 32px; }
   .layer { height: 36px; }
-  .nextrow { grid-template-columns: 40% minmax(0, 1fr); }
+  .nextrow { grid-template-columns: 36% minmax(0, 1fr); }
   .nav { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto; align-content: start; }
   .nav > .primary { grid-column: 1 / -1; }
-  .livecol .nav .btn { min-height: 34px; }
+  .livecol .nav .btn { min-height: 34px; padding-inline: var(--s-4); }
   .nav .caps { display: none; }
 }
 .toggles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--s-3); }
@@ -827,7 +833,7 @@ svg[hidden] { display: none; }
 .edtr textarea, #edNote { resize: vertical; font: inherit; }
 .edtext:focus { outline: 2px solid var(--focus); outline-offset: -1px; }
 .canvas .txt:focus { box-shadow: inset 0 0 0 2px var(--focus); }
-.insp { padding: var(--s-6) var(--s-8); gap: var(--group); overflow: auto; border-right: 0; }
+.insp { padding: var(--s-6) var(--s-8); gap: var(--group); overflow: auto scroll; border-right: 0; }
 .insp h3 { margin: 0 0 var(--s-4); font: var(--w-semi) var(--t-xs) var(--font); color: var(--text-3); text-transform: uppercase; letter-spacing: .08em; }
 .insp .small { margin: var(--s-4) 0 0; }
 .insp .themes { grid-template-columns: 1fr 1fr; gap: var(--s-4); }
@@ -838,7 +844,7 @@ svg[hidden] { display: none; }
 :is(#edBgs, #plBgs) .gbtn::before { content: none; }
 :is(#edBgs, #plBgs) .gbtn:has(img) { height: auto; padding: var(--s-2) var(--s-6) var(--s-2) var(--s-2); }
 :is(#edBgs, #plBgs) img { width: 64px; aspect-ratio: 16 / 9; object-fit: cover; border-radius: var(--r-xs); background: var(--line); }
-.snav { padding: var(--s-6) var(--s-4); gap: var(--s-1); overflow-y: auto; }
+.snav { padding: var(--s-6) var(--s-4); gap: var(--s-1); overflow-y: scroll; }
 .snav button { text-align: left; padding: var(--s-4) var(--s-6); border-radius: var(--r); color: var(--text-2); font-weight: var(--w-medium); }
 .snav button:hover { background: var(--hover); color: var(--text); }
 .snav button[aria-current=true] { background: var(--raised); color: var(--text); box-shadow: inset 0 0 0 1px var(--line-2); }
