@@ -55,6 +55,7 @@ libc = "0.2"
 core-foundation = "0.10"
 coremidi = "0.9"
 security-framework = "3"
+whisper-rs = { workspace = true, features = ["metal"] }
 
 [lints]
 workspace = true
