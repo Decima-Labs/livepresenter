@@ -251,13 +251,16 @@ ask second 'await d.until(s=>s.state==="failed")'
   || fail "an update with a second copy open: $(cat "$evidence/second.json"), installed version $(plist "$installed" LivePresenterVersion), engine $engine_before then $(engine_now)"
 stop "$second_pid"
 
-# In a folder this Mac account can't change, the updater would ask for an admin's password on screen; it stops first
+# In a folder this Mac account can't change, the updater would ask for an admin's password on screen; it stops first.
+# A SecurityAgent another app had up before this step isn't the updater's dialog.
+agents_before=" $(pgrep -x SecurityAgent | tr '\n' ' ') "
+new_agents() { for agent in $(pgrep -x SecurityAgent); do [[ "$agents_before" == *" $agent "* ]] || echo "$agent"; done; }
 setup chmod 555 "$real/old"
 ask locked 'window.__TAURI_INTERNALS__.invoke("update_install");await d.until(s=>s.text.includes("can\u0027t change apps"))'
 setup chmod 755 "$real/old"
-[[ "$(ui locked text)" == *"can't change apps"* ]] && unchanged && [ "$(engine_now)" = "$engine_before" ] && [ -z "$(pgrep -x SecurityAgent)" ] \
+[[ "$(ui locked text)" == *"can't change apps"* ]] && unchanged && [ "$(engine_now)" = "$engine_before" ] && [ -z "$(new_agents)" ] \
   && ok "in a folder this account can't change, the update stops before the engine, with no password dialog: $(ui locked text)" \
-  || fail "an update into a locked folder: $(cat "$evidence/locked.json"), installed version $(plist "$installed" LivePresenterVersion), engine $engine_before then $(engine_now)"
+  || fail "an update into a locked folder: $(cat "$evidence/locked.json"), installed version $(plist "$installed" LivePresenterVersion), update marker $([ -e "$installed/Contents/Resources/update-marker.txt" ] && echo there || echo absent), app $(kill -0 "$app_pid" 2>/dev/null && echo running || echo gone), engine $engine_before then $(engine_now), new SecurityAgents [$(new_agents | tr '\n' ' ')]"
 
 old_pid="$app_pid"
 printf '%s window.__TAURI_INTERNALS__.invoke("update_install");\n' "$prelude" >&3
