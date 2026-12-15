@@ -226,9 +226,14 @@ impl Seen {
             stat.st_ino,
             u64::try_from(stat.st_size).unwrap_or_default(),
             stat.st_mtime,
-            stat.st_mtime_nsec,
+            nanoseconds(stat.st_mtime_nsec),
         )
     }
+}
+
+/// A Mac stores a modification time's nanoseconds signed and Linux unsigned.
+fn nanoseconds(nanos: impl TryInto<i64>) -> i64 {
+    nanos.try_into().unwrap_or(i64::MAX)
 }
 
 /// One pass's check of the folder's chunks. A chunk is opened only when stat finds it changed

@@ -877,6 +877,54 @@ def relative_hooks_path(files: list[pathlib.Path], problems: list[str]) -> None:
                         "absolute worktree rewrite is repaired even when a tool is missing")
 
 
+CARRY = "crates/engine/src/sync/carry.rs"
+
+
+def chunk_times_keep_nanoseconds(files: list[pathlib.Path], problems: list[str]) -> None:
+    path = ROOT / CARRY
+    if path not in files:
+        return
+    text = re.sub(r"\s+", " ", path.read_text())
+    if "stat.st_mtime, nanoseconds(stat.st_mtime_nsec), )" not in text:
+        problems.append(f"{CARRY}: Seen::of must keep a chunk's modification time as its seconds and nanoseconds(stat.st_mtime_nsec), "
+                        "or an overwrite within the same second looks unchanged")
+    derive = re.search(r"#\[derive\(([^)]*)\)\] pub\(super\) struct Seen\(", text)
+    if not derive or "PartialEq" not in [name.strip() for name in derive.group(1).split(",")]:
+        problems.append(f"{CARRY}: Seen must #[derive(PartialEq)], so a chunk counts as unchanged only when its inode, size, "
+                        "seconds and nanoseconds all match")
+    for header in re.findall(r"\bimpl\b([^{;]*)\{", text):
+        if "PartialEq" in header and re.search(r"\bfor [\w:]*\bSeen\b", header):
+            problems.append(f"{CARRY}: Seen must not have a hand-written PartialEq; one that skips a field lets a changed chunk look "
+                            "unchanged, so derive it")
+    start = text.find("impl Seen {")
+    depth, end = 0, max(start, 0)
+    while start >= 0 and end < len(text):
+        depth += (text[end] == "{") - (text[end] == "}")
+        end += 1
+        if depth == 0 and text[end - 1] == "}":
+            break
+    if start < 0 or re.findall(r"\bfn (\w+)", text[start:end]) != ["of"]:
+        problems.append(f"{CARRY}: impl Seen must hold only Seen::of, so no helper decides whether two Seen values are the same chunk")
+    rest = text.replace("BTreeMap<String, Seen>", "").replace("pub(super) struct Seen(", "").replace("impl Seen {", "").replace("Seen::of(&stat)", "")
+    if re.search(r"\bSeen\b", rest):
+        problems.append(f"{CARRY}: Seen may only be built by Seen::of, held in the map and compared whole with ==; "
+                        "a helper, trait or function that takes one can decide a changed chunk is unchanged")
+    if re.search(r"[\w)\]]\.\d\b", text) or re.search(r"\.(?:eq|ne)\(|PartialEq::", text):
+        problems.append(f"{CARRY}: a Seen is compared as a whole with ==, never by one of its fields or through eq or ne, "
+                        "or a changed chunk can look unchanged")
+    if text.count("check.seen.get(&at) == Some(&now)") != 1 or len(re.findall(r"[=!]=\s*(?:Some\()?&?now\b|\bnow\s*[=!]=", text)) != 1:
+        problems.append(f"{CARRY}: the one test of whether a chunk is unchanged must be check.seen.get(&at) == Some(&now), "
+                        "comparing the whole Seen")
+    for other in files:
+        if other != path and other.suffix == ".rs" and other.is_relative_to(ROOT / "crates/engine/src/sync"):
+            if "carry::Seen" in other.read_text().replace("BTreeMap<String, super::carry::Seen>", ""):
+                problems.append(f"{other.relative_to(ROOT)}: carry's Seen is only kept in a map there; comparing it elsewhere skips the one test in {CARRY}")
+    found = re.search(r"fn nanoseconds\(nanos: impl TryInto<i64>\) -> i64 \{(.*?)\}", text)
+    if not found or found.group(1).strip() != "nanos.try_into().unwrap_or(i64::MAX)":
+        problems.append(f"{CARRY}: nanoseconds() must be nanos.try_into().unwrap_or(i64::MAX), keeping every value that fits and "
+                        "saturating one that doesn't, on the Mac's signed and Linux's unsigned nanoseconds alike")
+
+
 def main() -> int:
     files = tracked()
     problems: list[str] = []
@@ -885,7 +933,8 @@ def main() -> int:
                   loops_hold_fixed_ports_serially,
                   loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs, security_adds_name_their_keychain,
                    page_clipboard_only, random_reads_end, counts_agree, one_undo_owner, one_settings_writer, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens,
-                  relative_hooks_path, harness_state_is_private):
+                  relative_hooks_path, harness_state_is_private,
+                  chunk_times_keep_nanoseconds):
         check(files, problems)
     for problem in problems:
         print(f"repo-rules: {problem}", file=sys.stderr)
