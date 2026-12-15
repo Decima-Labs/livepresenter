@@ -7,6 +7,7 @@ mod bundled;
 #[cfg(debug_assertions)]
 mod drive;
 mod engine;
+mod engine_process;
 mod layouts;
 mod lock;
 mod looks;
@@ -199,8 +200,7 @@ fn main() -> Result<(), tauri::Error> {
         context.package_info_mut().version = version;
     }
     let engine = engine::Engine::from_env();
-    #[cfg(target_os = "macos")]
-    bundled::start_engine(engine.home());
+    engine_process::start_engine(engine.home());
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(engine)
