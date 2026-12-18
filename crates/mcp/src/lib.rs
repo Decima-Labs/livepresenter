@@ -1,11 +1,13 @@
 #![forbid(unsafe_code)]
 //! Model Context Protocol server over the engine's API, spoken as newline-delimited JSON-RPC
 //! on standard input and output. Its tools are projections of the API: one per `Command` kind,
-//! plus the reads an assistant needs to see what is live.
+//! hand-written ones for the library an assistant uses most, and one built from the API document
+//! for every other operation an agent's token may reach.
 
 mod bibles;
 mod decklink;
 mod looks;
+mod operations;
 mod playlists;
 mod songs;
 
@@ -25,7 +27,8 @@ pub const MAX_MESSAGE_BYTES: u64 = 1 << 20;
 const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const INSTRUCTIONS: &str = "LivePresenter puts words on a church's screens during a live service. \
 Read what is live before changing it, change the screens only when you are asked to, and expect a \
-refusal unless a person in the booth has let AI run the screens.";
+refusal unless a person in the booth has let AI run the screens. Every setting, library item and \
+output this Mac's operator can change has a tool; `me` says which scopes your token holds.";
 
 const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
@@ -64,6 +67,7 @@ enum Tool {
     Look(looks::LookTool),
     Slides,
     SyncNow,
+    Operation(&'static operations::Operation),
 }
 
 #[derive(serde::Deserialize, schemars::JsonSchema)]
@@ -75,7 +79,7 @@ struct SlidesOf {
 
 impl Tool {
     fn all() -> Vec<Self> {
-        [
+        let written = [
             Reading::LiveStatus,
             Reading::AiArmStatus,
             Reading::AudienceFrame,
@@ -103,7 +107,29 @@ impl Tool {
         .chain(decklink::DeckLinkTool::ALL.into_iter().map(Self::DeckLink))
         .chain(looks::LookTool::ALL.into_iter().map(Self::Look))
         .chain([Self::Slides, Self::SyncNow])
-        .collect()
+        .collect::<Vec<_>>();
+        let served: Vec<&str> = written.iter().filter_map(|tool| tool.serves()).collect();
+        written
+            .into_iter()
+            .chain(
+                operations::reachable()
+                    .filter(|operation| !served.contains(&operation.id.as_str()))
+                    .map(Self::Operation),
+            )
+            .collect()
+    }
+
+    /// The operation in the API document this tool sends, if it sends just one.
+    fn serves(self) -> Option<&'static str> {
+        match self {
+            Self::Read(Reading::LiveStatus) => Some("live"),
+            Self::Read(Reading::AiArmStatus) => Some("ai_arm"),
+            Self::Command(kind) => Some(kind.operation().id),
+            Self::Bible(bibles::BibleTool::Show) => None,
+            Self::Look(looks::LookTool::ThemeAdd) => Some("theme_import"),
+            Self::Operation(operation) => Some(&operation.id),
+            tool => Some(tool.name()),
+        }
     }
 
     fn name(self) -> &'static str {
@@ -133,6 +159,7 @@ impl Tool {
             Self::Look(tool) => tool.name(),
             Self::Slides => "slides",
             Self::SyncNow => "sync_now",
+            Self::Operation(operation) => &operation.id,
         }
     }
 
@@ -151,6 +178,7 @@ impl Tool {
             Self::Bible(tool) => tool.describe(),
             Self::DeckLink(tool) => tool.describe(),
             Self::Look(tool) => tool.describe(),
+            Self::Operation(operation) => operation.describe(),
             Self::Slides => json!({
                 "name": self.name(),
                 "description": "Read the slides a song, Bible passage or media item opens as, without showing anything",
@@ -456,6 +484,7 @@ fn call(
         Tool::Bible(tool) => tool.call(&client, &arguments),
         Tool::DeckLink(tool) => tool.call(&client, arguments),
         Tool::Look(tool) => tool.call(&client, &arguments),
+        Tool::Operation(operation) => operation.call(&client, &arguments),
         Tool::Slides => match serde_json::from_str::<SlidesOf>(&arguments.to_string()) {
             Ok(SlidesOf { cue }) => as_text(client.slides(&cue)),
             Err(failure) => refused(&format!(
@@ -484,13 +513,17 @@ fn as_text<T: serde::Serialize>(outcome: Result<T, ClientError>) -> Value {
 
 fn as_image(outcome: Result<Vec<u8>, ClientError>) -> Value {
     match outcome {
-        Ok(png) => json!({ "content": [{
-            "type": "image",
-            "mimeType": "image/png",
-            "data": base64::engine::general_purpose::STANDARD.encode(png),
-        }] }),
+        Ok(png) => as_image_bytes(&png),
         Err(failure) => refused(&failure.to_string()),
     }
+}
+
+fn as_image_bytes(png: &[u8]) -> Value {
+    json!({ "content": [{
+        "type": "image",
+        "mimeType": "image/png",
+        "data": base64::engine::general_purpose::STANDARD.encode(png),
+    }] })
 }
 
 fn refused(text: &str) -> Value {

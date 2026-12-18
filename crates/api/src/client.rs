@@ -112,6 +112,42 @@ impl From<ureq::Error> for ClientError {
     }
 }
 
+/// What `Client::call` sends: the method, and the body of one that takes a body.
+#[derive(Debug)]
+pub enum Request {
+    Get,
+    Delete,
+    Post(Sent),
+    Put(Sent),
+}
+
+#[derive(Debug)]
+pub enum Sent {
+    Nothing,
+    Json(serde_json::Value),
+    /// A file's bytes as `media`, given the longer deadline an import needs.
+    File {
+        media: String,
+        file: std::fs::File,
+    },
+}
+
+/// What an operation answered through `Client::call`.
+#[derive(Debug)]
+pub enum Answer {
+    /// JSON, or `null` for an answer with no body.
+    Json(serde_json::Value),
+    Bytes {
+        media: String,
+        bytes: Vec<u8>,
+    },
+    /// Bytes written to the `save` the call was given.
+    Saved {
+        media: String,
+        size: u64,
+    },
+}
+
 #[derive(Debug)]
 pub struct Client {
     base: String,
@@ -1284,6 +1320,86 @@ impl Client {
         self.delete_json(&routes::TOKEN.replace("{id}", &path_segment(id)))
     }
 
+    /// Sends any operation in the API document by its path, query and body, and reads whatever
+    /// it answers: JSON, or another media type's bytes such as a PNG. Bytes of a type other
+    /// than a PNG go to `save` when one is given, since a bundle may be gigabytes.
+    ///
+    /// # Errors
+    /// The engine refused, or couldn't be reached, or its answer couldn't be read or saved.
+    pub fn call(
+        &self,
+        path_and_query: &str,
+        request: Request,
+        save: Option<&mut dyn std::io::Write>,
+    ) -> Result<Answer, ClientError> {
+        let url = format!("{}{path_and_query}", self.base);
+        let long = save.is_some()
+            || matches!(
+                request,
+                Request::Post(Sent::File { .. }) | Request::Put(Sent::File { .. })
+            );
+        let agent = if long { importer() } else { self.agent.clone() };
+        let response = match request {
+            Request::Get => self.authorized(agent.get(url)).call()?,
+            Request::Delete => self.authorized(agent.delete(url)).call()?,
+            Request::Post(sent) => self.sent(agent.post(url), sent)?,
+            Request::Put(sent) => self.sent(agent.put(url), sent)?,
+        };
+        let mut response = accept(response)?;
+        let media = response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+        if media.starts_with("application/json") {
+            return Ok(Answer::Json(response.body_mut().read_json()?));
+        }
+        if media.starts_with("image/png") {
+            let bytes = response
+                .body_mut()
+                .with_config()
+                .limit(FRAME_LIMIT_BYTES)
+                .read_to_vec()?;
+            return Ok(Answer::Bytes { media, bytes });
+        }
+        if let Some(out) = save {
+            let mut body = response
+                .body_mut()
+                .with_config()
+                .limit(crate::bundles::BUNDLE_MAX_BYTES)
+                .reader();
+            let size = std::io::copy(&mut body, out)
+                .map_err(|error| ClientError::from(ureq::Error::Io(error)))?;
+            return Ok(Answer::Saved { media, size });
+        }
+        let bytes = response
+            .body_mut()
+            .with_config()
+            .limit(FRAME_LIMIT_BYTES)
+            .read_to_vec()?;
+        if bytes.is_empty() {
+            Ok(Answer::Json(serde_json::Value::Null))
+        } else {
+            Ok(Answer::Bytes { media, bytes })
+        }
+    }
+
+    fn sent(
+        &self,
+        request: RequestBuilder<ureq::typestate::WithBody>,
+        sent: Sent,
+    ) -> Result<Response<Body>, ureq::Error> {
+        match sent {
+            Sent::Nothing => self.authorized(request).send_empty(),
+            Sent::Json(value) => self.authorized(request).send_json(&value),
+            Sent::File { media, file } => self
+                .authorized(request)
+                .header("Content-Type", &media)
+                .send(file),
+        }
+    }
+
     fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
         Ok(accept(
             self.authorized(self.agent.get(format!("{}{path}", self.base)))
@@ -1357,7 +1473,10 @@ fn read(path: &Path) -> Result<String, ClientError> {
     })
 }
 
-fn path_segment(id: &str) -> String {
+/// `id` as one segment of a path or a query value, every byte but a letter, digit, `_` or `-`
+/// escaped.
+#[must_use]
+pub fn path_segment(id: &str) -> String {
     id.bytes()
         .map(|b| {
             if b.is_ascii_alphanumeric() || b == b'_' || b == b'-' {

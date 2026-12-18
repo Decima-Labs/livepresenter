@@ -32,6 +32,10 @@ If you've used ProPresenter, most of this will feel familiar. [Coming from ProPr
 
 Before you hand the Mac to a volunteer, **Setup › Volunteer lock** hides editing and Setup behind a password.
 
+## Drive it from an AI assistant
+
+Everything the operator's app can change is also an API call, a `livepresenter` command and an MCP tool, so an assistant such as Claude can run it. `livepresenter mcp install --name "Booth assistant"` mints the assistant a token of its own and prints the settings an MCP client takes; add `--allow-live` to let it change the screens and `--allow-outputs` for video outputs. Even then it changes what the congregation sees only while a person allows it with `livepresenter mcp arm`, or from the app. `livepresenter --help` lists every command, and each prints JSON.
+
 ## Getting help
 
 Open an [issue](https://github.com/Decima-Labs/livepresenter/issues) to report a problem or ask for a feature. Say what you were doing and what happened. To report a security problem, follow [SECURITY.md](SECURITY.md) instead; don't open a public issue.
@@ -46,7 +50,7 @@ Open an [issue](https://github.com/Decima-Labs/livepresenter/issues) to report a
 | `crates/app` | The operator's app |
 | `crates/cli` | `livepresenter` (or `lp`): drives the engine from a terminal |
 | `crates/api` | The one schema for commands and state that everything shares |
-| `crates/mcp` | An MCP server over the same API (to come) |
+| `crates/mcp` | `livepresenter mcp serve`: the same API as tools for an AI assistant |
 | `crates/decklink-sys` | DeckLink output (to come); the only crate allowed `unsafe` code |
 
 LivePresenter is licensed under Apache-2.0 (see [LICENSE](LICENSE) and [NOTICE](NOTICE)). Everyone taking part follows the [Code of Conduct](CODE_OF_CONDUCT.md).
