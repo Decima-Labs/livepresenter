@@ -55,13 +55,28 @@ impl Fade {
         (gone < length).then(|| gone.as_secs_f32() / length.as_secs_f32())
     }
 
+    /// Whether this fade lerps both slides (premultiplied add) rather than source-over.
+    pub(super) fn dissolves(&self) -> bool {
+        self.transition.kind == TransitionKind::Dissolve
+    }
+
     pub(super) fn step(&self, progress: f32) -> Step {
         match self.transition.kind {
-            TransitionKind::Cut | TransitionKind::Dissolve => Step {
+            // Cut never builds a Fade (leaving() skips it); if one is asked for, show only the next.
+            TransitionKind::Cut => Step {
+                from: FULL,
+                from_opacity: 0.0,
+                next: FULL,
+                next_opacity: 1.0,
+                uncovered: 0.0,
+            },
+            // Crossfade both ways. The transition pass adds these premultiplied so the mix is
+            // from*(1-p)+next*p (opaque slides stay bright; keyed words don't both sit at full).
+            TransitionKind::Dissolve => Step {
                 from: FULL,
                 from_opacity: 1.0 - progress,
                 next: FULL,
-                next_opacity: 1.0,
+                next_opacity: progress,
                 uncovered: 0.0,
             },
             TransitionKind::Push => {

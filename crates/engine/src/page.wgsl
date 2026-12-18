@@ -70,3 +70,16 @@ fn fs_main(corner: Corner) -> @location(0) vec4<f32> {
     }
     return vec4<f32>(rgb, colour.a * place.shade.x);
 }
+
+// Premultiplied colour for a dissolve: both slides add into a cleared target so
+// from*(1-p)+next*p without the dark mid-frame of stacking two source-over fades.
+@fragment
+fn fs_mix(corner: Corner) -> @location(0) vec4<f32> {
+    let colour = textureSample(page, pick, corner.uv);
+    var rgb = colour.rgb;
+    if any(place.shade.yzw != vec3<f32>(0.0)) {
+        rgb = adjusted(rgb);
+    }
+    let a = colour.a * place.shade.x;
+    return vec4<f32>(rgb * a, a);
+}
