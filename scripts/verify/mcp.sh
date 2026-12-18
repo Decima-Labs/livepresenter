@@ -4,7 +4,9 @@
 # that live tools are refused until a person arms AI and work once they have. It also checks that bad, batched,
 # oversized and repeated-key messages get JSON-RPC errors and a 1 MiB message ending in CRLF doesn't. It checks that a
 # proxy in the environment never sees a token, that a hung engine is reported as an unknown outcome, that a session
-# finds a restarted engine, that install revokes a token it couldn't print, and that no token reaches the evidence
+# finds a restarted engine, that install revokes a token it couldn't print, and that no token reaches the evidence. It
+# checks that every operation in the API document an agent may reach has a tool, and none of the admin ones, and drives
+# the tools built from the document: a read, a JSON body, a path id, a file sent and an answer saved to a new file.
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -132,6 +134,16 @@ missing = (commands | {"live_status", "ai_arm_status", "audience_frame"}) - name
 bad = [t["name"] for t in tools if t["inputSchema"].get("type") != "object" or "$ref" in json.dumps(t["inputSchema"])]
 print(f"tools {sorted(names)}; missing {sorted(missing)}; schemas not inline objects {bad}")
 sys.exit(1 if missing or bad or not commands else 0)' "$out" "$root/schema/openapi.json" > "$evidence/tools.txt" 2>>"$log" && ok "tools/list has a tool for every live command and the reads, each with an inline object schema" || fail "tools/list: $(cat "$evidence/tools.txt")"
+python3 -I -c '
+import json, sys
+schema = json.load(open(sys.argv[2]))
+ops = {op["operationId"]: op.get("x-scope") for item in schema["paths"].values() for method, op in item.items() if method in ("get", "post", "put", "delete")}
+tools = {t["name"] for t in next(json.loads(l) for l in open(sys.argv[1]) if json.loads(l).get("id") == 1)["result"]["tools"]}
+served = tools | {"live", "ai_arm", "theme_import"}
+missing = sorted(op for op, scope in ops.items() if scope != "admin" and op not in ("command", "openapi") and op not in served)
+admin = sorted(op for op, scope in ops.items() if scope == "admin" and op in tools)
+print(f"{len(ops)} operations, {len(tools)} tools; no tool for {missing}; admin tools {admin}")
+sys.exit(1 if missing or admin else 0)' "$out" "$root/schema/openapi.json" > "$evidence/coverage.txt" 2>>"$log" && ok "every operation an agent may reach has a tool and no admin one does: $(cat "$evidence/coverage.txt")" || fail "tool coverage: $(cat "$evidence/coverage.txt")"
 check "a live tool's description says a person must let AI run the screens" "$out" 1 'all("let AI run the screens" in t["description"] for t in r["result"]["tools"] if t["name"] in ("live_show_text", "live_clear"))'
 check "an assistant can't change the screens until a person lets it" "$out" 2 'r["result"].get("isError") is True and "(ai_not_armed)" in r["result"]["content"][0]["text"]'
 check "the refused show changed nothing" "$out" 3 'json.loads(r["result"]["content"][0]["text"])["live"] == {"type": "nothing"}'
@@ -174,6 +186,37 @@ check "nothing is live after the clear" "$out" 7 'json.loads(r["result"]["conten
 session plain "$plain_token" "$(call 1 live_show_text '{"text":"Amazing grace"}')" "$(call 2 live_status)"
 check "an assistant installed without --allow-live can't show words even while armed" "$evidence/plain.out" 1 'r["result"].get("isError") is True and "(scope_missing)" in r["result"]["content"][0]["text"]'
 check "but it can read what is live" "$evidence/plain.out" 2 'r["result"].get("isError") is not True'
+
+setup_to "$home/not-a-bible.txt" printf 'In the beginning\n'
+session built "$plain_token" \
+  "$(call 1 settings_show)" \
+  "$(call 2 message_add '{"body":{"id":"parent","name":"Parent page","text":"Parent of {Child}, please come"}}')" \
+  "$(call 3 messages)" \
+  "$(call 4 message_delete '{"id":"parent"}')" \
+  "$(call 5 messages)" \
+  "$(call 6 message_delete)" \
+  "$(call 7 settings_show '{"sneaky":1}')" \
+  "$(call 8 bible_import '{"id":"kjv","name":"King James","license":"Public domain","file":"not-a-bible.txt"}')" \
+  "$(call 9 bible_import '{"id":"kjv","name":"King James","license":"Public domain","file":"'"$home"'/not-a-bible.txt"}')" \
+  "$(call 10 playlist_create '{"id":"sunday","name":"Sunday"}')" \
+  "$(call 11 playlist_export '{"id":"sunday","save_to":"'"$home"'/sunday.zip"}')" \
+  "$(call 12 playlist_export '{"id":"sunday","save_to":"'"$home"'/sunday.zip"}')" \
+  "$(call 13 playlist_export '{"id":"nowhere","save_to":"'"$home"'/nowhere.zip"}')"
+out="$evidence/built.out"
+check "a tool built from the API document reads the settings" "$out" 1 'r["result"].get("isError") is not True and isinstance(json.loads(r["result"]["content"][0]["text"]), dict)'
+check "one sends a JSON body: a message is added" "$out" 2 'json.loads(r["result"]["content"][0]["text"])["id"] == "parent"'
+check "and listed" "$out" 3 '[m["id"] for m in json.loads(r["result"]["content"][0]["text"])["messages"]] == ["parent"]'
+check "one fills a path id: the message is deleted" "$out" 4 'r["result"].get("isError") is not True'
+check "and gone" "$out" 5 'json.loads(r["result"]["content"][0]["text"])["messages"] == []'
+check "a path id left out is refused" "$out" 6 'r["result"].get("isError") is True and "needs id" in r["result"]["content"][0]["text"]'
+check "an argument the operation doesn't take is refused" "$out" 7 'r["result"].get("isError") is True'
+check "a file to send must be an absolute path" "$out" 8 'r["result"].get("isError") is True and "absolute path" in r["result"]["content"][0]["text"]'
+check "a file is sent to the engine, which judges it" "$out" 9 'r["result"].get("isError") is True and "(bible_file_rejected)" in r["result"]["content"][0]["text"]'
+check "an answer that isn't JSON is written to a new file" "$out" 11 'r["result"].get("isError") is not True and "application/zip" in r["result"]["content"][0]["text"]'
+head -c 2 "$home/sunday.zip" 2>/dev/null | grep -q PK && ok "the saved playlist bundle is a zip" || fail "the saved bundle isn't a zip: $(head -c 40 "$home/sunday.zip" 2>&1)"
+check "a file already there is never replaced" "$out" 12 'r["result"].get("isError") is True and "couldn" in r["result"]["content"][0]["text"]'
+check "a refused export says why" "$out" 13 'r["result"].get("isError") is True and "(playlist_not_found)" in r["result"]["content"][0]["text"]'
+[ ! -e "$home/nowhere.zip" ] && ok "and leaves no file behind" || fail "a refused export left $home/nowhere.zip"
 
 setup_to "$evidence/huge.in" python3 -I -c 'import sys; sys.stdout.write("{\"pad\":\"" + "x" * (1 << 20) + "\"}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n")'
 "$cli" mcp serve --token "$live_token" < "$evidence/huge.in" > "$evidence/huge.out" 2> "$evidence/huge.err"
