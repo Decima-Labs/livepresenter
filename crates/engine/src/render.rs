@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::time::Instant;
 
-use anyhow::{Context, Result, anyhow, bail};
+use anyhow::{Context, Result, anyhow, bail, ensure};
 use glyphon::{
     Attrs, Buffer, Cache, Color, Family, FontSystem, Metrics, Resolution, Shaping, SwashCache,
     TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight,
@@ -61,6 +61,10 @@ const COPYRIGHT_GAP: f32 = 28.0;
 const NAME_BAND: [f32; 4] = [-1.0, 0.2, 1.0, -0.2];
 /// The stage screen keeps a 16:9 canvas whatever the audience display's shape.
 const STAGE_SIZE: (u32, u32) = (CANVAS_WIDTH, CANVAS_HEIGHT);
+/// DeckLink and NDI refuse a frame larger than this; a bigger capture would also ask the GPU
+/// for a buffer a 32-bit row size can't describe.
+const CAPTURE_MAX_WIDTH: u32 = 8192;
+const CAPTURE_MAX_HEIGHT: u32 = 4320;
 const STAGE_MARGIN: f32 = 60.0;
 const STAGE_CORNER: f32 = 72.0;
 const STAGE_WORDS: f32 = 80.0;
@@ -157,6 +161,33 @@ pub struct Renderer {
     /// Each output whose picture is resized, moved or cut, or has a back wall.
     fits: Vec<fit::Fitting>,
     scaling: Scaling,
+    /// The offscreen target a fitted output draws into, kept while its size holds.
+    fitted: Option<LayerScratch>,
+    /// The offscreen target a transition draws the next slide into, kept while its size holds.
+    next_slide: Option<LayerScratch>,
+    /// The texture and readback buffer a capture uses, kept while its size holds.
+    capture: Option<CaptureScratch>,
+    /// The last test pattern uploaded for a window, kept while the pattern and size hold.
+    pattern_page: Option<(Pattern, Page)>,
+    /// The last output name laid out for identify, so a still name isn't shaped again.
+    named: Option<(String, u32, u32, u32, u32)>,
+}
+
+/// An offscreen colour target reused across frames of the same size.
+struct LayerScratch {
+    width: u32,
+    height: u32,
+    texture: wgpu::Texture,
+}
+
+/// A capture's render target and the buffer its pixels are read back through.
+struct CaptureScratch {
+    width: u32,
+    height: u32,
+    texture: wgpu::Texture,
+    view: wgpu::TextureView,
+    readback: wgpu::Buffer,
+    padded_row_bytes: u32,
 }
 
 /// The picture on screen, kept so a video's next frame of the same size reuses its texture.
@@ -389,6 +420,11 @@ impl Renderer {
             fades: Vec::new(),
             fits: Vec::new(),
             scaling: Scaling::Fit,
+            fitted: None,
+            next_slide: None,
+            capture: None,
+            pattern_page: None,
+            named: None,
         })
     }
 
@@ -761,6 +797,87 @@ impl Renderer {
         })
     }
 
+    /// A layer target of `width` by `height`, reusing `slot` while that size holds.
+    fn reused_layer(
+        &mut self,
+        fitted: bool,
+        width: u32,
+        height: u32,
+        label: &str,
+    ) -> wgpu::Texture {
+        let slot = if fitted {
+            &mut self.fitted
+        } else {
+            &mut self.next_slide
+        };
+        if slot
+            .as_ref()
+            .is_none_or(|held| held.width != width || held.height != height)
+        {
+            *slot = Some(LayerScratch {
+                width,
+                height,
+                texture: self.layer_texture(width, height, label),
+            });
+        }
+        match slot {
+            Some(held) => held.texture.clone(),
+            None => self.layer_texture(width, height, label),
+        }
+    }
+
+    /// Makes or reuses the capture target and readback buffer for `width` by `height`.
+    fn capture_scratch(&mut self, width: u32, height: u32) -> Result<()> {
+        ensure!(
+            (1..=CAPTURE_MAX_WIDTH).contains(&width) && (1..=CAPTURE_MAX_HEIGHT).contains(&height),
+            "a capture is 1 to {CAPTURE_MAX_WIDTH} by 1 to {CAPTURE_MAX_HEIGHT} pixels"
+        );
+        if self
+            .capture
+            .as_ref()
+            .is_some_and(|held| held.width == width && held.height == height)
+        {
+            return Ok(());
+        }
+        let row_bytes = width
+            .checked_mul(4)
+            .context("a capture's row is wider than a texture allows")?;
+        let padded_row_bytes = row_bytes.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
+        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("audience capture"),
+            size: wgpu::Extent3d {
+                width,
+                height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        let size = u64::from(padded_row_bytes)
+            .checked_mul(u64::from(height))
+            .context("a capture is larger than a buffer allows")?;
+        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("audience readback"),
+            size,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+        self.capture = Some(CaptureScratch {
+            width,
+            height,
+            texture,
+            view,
+            readback,
+            padded_row_bytes,
+        });
+        Ok(())
+    }
+
     /// Sizes the picture on screen again, as the live picture or video's setting changed.
     pub fn set_scaling(&mut self, scaling: Scaling) {
         self.scaling = scaling;
@@ -906,7 +1023,7 @@ impl Renderer {
             OnWindow::Stage(_) => Some(OutputName::Stage),
         };
         match pattern {
-            Some(pattern) => self.draw_pattern(&view, pattern, width, height),
+            Some(pattern) => self.draw_pattern(&view, pattern, width, height)?,
             None => self.draw_fitted(&view, (width, height), what, output, name)?,
         }
         self.queue.present(frame);
@@ -934,13 +1051,30 @@ impl Renderer {
         }
     }
 
-    fn draw_pattern(&self, view: &wgpu::TextureView, pattern: Pattern, width: u32, height: u32) {
-        let picture = Picture {
-            width,
-            height,
-            rgba: pattern::rgba(pattern, width, height),
+    fn draw_pattern(
+        &mut self,
+        view: &wgpu::TextureView,
+        pattern: Pattern,
+        width: u32,
+        height: u32,
+    ) -> Result<()> {
+        let reuse = self.pattern_page.as_ref().is_some_and(|(held, page)| {
+            *held == pattern && page.texture.width() == width && page.texture.height() == height
+        });
+        if !reuse {
+            let picture = Picture {
+                width,
+                height,
+                rgba: pattern::rgba(pattern, width, height),
+            };
+            self.pattern_page = Some((
+                pattern,
+                self.pages.upload(&self.device, &self.queue, &picture),
+            ));
+        }
+        let Some((_, page)) = &self.pattern_page else {
+            bail!("the test pattern wasn't uploaded");
         };
-        let page = self.pages.upload(&self.device, &self.queue, &picture);
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -963,6 +1097,7 @@ impl Renderer {
             pass.draw(0..4, 0..1);
         }
         self.queue.submit([encoder.finish()]);
+        Ok(())
     }
 
     pub fn capture(
@@ -1036,31 +1171,19 @@ impl Renderer {
         name: Option<&str>,
     ) -> Result<(Vec<u8>, bool)> {
         let format = self.format;
-        let texture = self.device.create_texture(&wgpu::TextureDescriptor {
-            label: Some("audience capture"),
-            size: wgpu::Extent3d {
-                width,
-                height,
-                depth_or_array_layers: 1,
-            },
-            mip_level_count: 1,
-            sample_count: 1,
-            dimension: wgpu::TextureDimension::D2,
-            format,
-            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
-            view_formats: &[],
-        });
-        let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
+        self.capture_scratch(width, height)?;
+        let Some(held) = self.capture.as_ref() else {
+            bail!("the capture target wasn't made");
+        };
+        let view = held.view.clone();
+        let texture = held.texture.clone();
+        let readback = held.readback.clone();
+        let padded_row_bytes = held.padded_row_bytes;
+        let row_bytes = width
+            .checked_mul(4)
+            .context("a capture's row is wider than a texture allows")?;
         self.draw_fitted(&view, (width, height), what, output, name)?;
 
-        let row_bytes = width * 4;
-        let padded_row_bytes = row_bytes.next_multiple_of(wgpu::COPY_BYTES_PER_ROW_ALIGNMENT);
-        let readback = self.device.create_buffer(&wgpu::BufferDescriptor {
-            label: Some("audience readback"),
-            size: u64::from(padded_row_bytes) * u64::from(height),
-            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
-            mapped_at_creation: false,
-        });
         let mut encoder = self
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
@@ -1097,9 +1220,11 @@ impl Renderer {
             format,
             wgpu::TextureFormat::Bgra8Unorm | wgpu::TextureFormat::Bgra8UnormSrgb
         );
-        let mut pixels = Vec::with_capacity(row_bytes as usize * height as usize);
+        let row_bytes = usize::try_from(row_bytes).unwrap_or(usize::MAX);
+        let height = usize::try_from(height).unwrap_or(usize::MAX);
+        let mut pixels = Vec::with_capacity(row_bytes.checked_mul(height).unwrap_or(0));
         for row in padded.chunks_exact(padded_row_bytes as usize) {
-            pixels.extend_from_slice(row.get(..row_bytes as usize).unwrap_or_default());
+            pixels.extend_from_slice(row.get(..row_bytes).unwrap_or_default());
         }
         drop(padded);
         readback.unmap();
@@ -1119,7 +1244,7 @@ impl Renderer {
         else {
             return self.draw_what(view, width, height, what, name);
         };
-        let texture = self.layer_texture(width, height, "fitted output");
+        let texture = self.reused_layer(true, width, height, "fitted output");
         let inner = texture.create_view(&wgpu::TextureViewDescriptor::default());
         self.draw_what(&inner, width, height, what, name)?;
         self.mask_for(at, width, height);
@@ -1230,7 +1355,7 @@ impl Renderer {
             return self.draw_layers(view, width, height, layers, words, name);
         };
         let whole = self.fades.get(at).is_some_and(|fade| fade.whole);
-        let next = self.layer_texture(width, height, "next slide");
+        let next = self.reused_layer(false, width, height, "next slide");
         let next_view = next.create_view(&wgpu::TextureViewDescriptor::default());
         self.draw_layers(
             &next_view,
@@ -1428,16 +1553,30 @@ impl Renderer {
 impl Renderer {
     /// Lays out an output's name to sit centred in its band.
     fn prepare_name(&mut self, name: &str, scale: f32, width: u32, height: u32) -> Result<()> {
-        let fs = &mut self.font_system;
-        self.name
-            .set_size(Some(canvas_width() - 2.0 * MESSAGE_PAD), None);
-        self.name.set_text(
-            name,
-            &Attrs::new().family(Family::Name(SANS)),
-            Shaping::Advanced,
-            Some(glyphon::cosmic_text::Align::Center),
-        );
-        self.name.shape_until_scroll(fs, false);
+        let canvas = canvas_width().to_bits();
+        let same = self
+            .named
+            .as_ref()
+            .is_some_and(|(held, bits, wide, high, laid_canvas)| {
+                held == name
+                    && *bits == scale.to_bits()
+                    && *wide == width
+                    && *high == height
+                    && *laid_canvas == canvas
+            });
+        if !same {
+            let fs = &mut self.font_system;
+            self.name
+                .set_size(Some(canvas_width() - 2.0 * MESSAGE_PAD), None);
+            self.name.set_text(
+                name,
+                &Attrs::new().family(Family::Name(SANS)),
+                Shaping::Advanced,
+                Some(glyphon::cosmic_text::Align::Center),
+            );
+            self.name.shape_until_scroll(fs, false);
+            self.named = Some((name.to_owned(), scale.to_bits(), width, height, canvas));
+        }
         let top = (canvas_height() - text_height(&self.name)) / 2.0;
         self.naming
             .prepare(
@@ -2165,12 +2304,12 @@ impl PageDrawing {
 }
 
 /// A page's place and opacity as its uniform holds them, showing all of its texture.
-fn place_bytes(place: [f32; 4], opacity: f32) -> Vec<u8> {
+fn place_bytes(place: [f32; 4], opacity: f32) -> [u8; 48] {
     crop_bytes(place, opacity, fit::WHOLE)
 }
 
 /// A page's place and opacity as its uniform holds them, showing the `shown` part of its texture.
-fn crop_bytes(place: [f32; 4], opacity: f32, shown: [f32; 4]) -> Vec<u8> {
+fn crop_bytes(place: [f32; 4], opacity: f32, shown: [f32; 4]) -> [u8; 48] {
     uniform_bytes(place, [opacity, 0.0, 0.0, 0.0], shown)
 }
 
@@ -2179,17 +2318,21 @@ fn adjusted_bytes(
     place: [f32; 4],
     shown: [f32; 4],
     [brightness, contrast, saturation]: [f32; 3],
-) -> Vec<u8> {
+) -> [u8; 48] {
     uniform_bytes(place, [1.0, brightness, contrast, saturation], shown)
 }
 
-fn uniform_bytes(place: [f32; 4], shade: [f32; 4], shown: [f32; 4]) -> Vec<u8> {
-    place
-        .iter()
-        .chain(&shade)
-        .chain(&shown)
-        .flat_map(|value| value.to_ne_bytes())
-        .collect()
+fn uniform_bytes(place: [f32; 4], shade: [f32; 4], shown: [f32; 4]) -> [u8; 48] {
+    let mut bytes = [0; 48];
+    for (slot, value) in bytes
+        .as_chunks_mut::<4>()
+        .0
+        .iter_mut()
+        .zip(place.iter().chain(&shade).chain(&shown))
+    {
+        *slot = value.to_ne_bytes();
+    }
+    bytes
 }
 
 fn write_picture(queue: &wgpu::Queue, texture: &wgpu::Texture, picture: &Picture) {

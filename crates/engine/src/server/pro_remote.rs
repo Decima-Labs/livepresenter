@@ -205,9 +205,14 @@ async fn sign_in(
             _ => return None,
         }
     };
-    let request = serde_json::from_str::<Value>(text.as_str()).unwrap_or_default();
     let refused =
         |error: &str| json!({ "action": "authenticate", "authenticated": 0, "error": error });
+    let Ok(request) = serde_json::from_str::<Value>(text.as_str()) else {
+        let _ = socket
+            .send(Message::Text(refused("the sign-in isn't JSON").into()))
+            .await;
+        return None;
+    };
     let answer = if network_routes::closed(shared, door).await.is_some() {
         Err(refused("the network is closed to remotes"))
     } else if request.get("action").and_then(Value::as_str) == Some("authenticate") {
