@@ -68,6 +68,14 @@ async fn take(
 }
 
 fn command(address: &str, body: Option<&str>) -> Result<Command, String> {
+    if let Some(body) = body
+        && body.len() > livepresenter_api::BODY_MAX_BYTES
+    {
+        return Err(format!(
+            "the command is larger than {} bytes",
+            livepresenter_api::BODY_MAX_BYTES
+        ));
+    }
     if address == routes::COMMANDS {
         let body = body.ok_or("/v1/commands needs the command as its second argument")?;
         return serde_json::from_str(body).map_err(|error| json_fault(&error));

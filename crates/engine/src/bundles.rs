@@ -361,6 +361,9 @@ fn parts(file: &File) -> Result<PartMap, ImportError> {
             .and_then(|name| std::str::from_utf8(name).ok())
             .ok_or_else(|| invalid("a part's name isn't readable"))?
             .to_owned();
+        if !crate::zip::safe_name(&name) {
+            return Err(invalid("a part's name points outside the bundle"));
+        }
         at += 46 + name_len + skip;
         if flags & !0x0800 != 0 || method != 0 || packed != size {
             return Err(invalid(format!("{name} is compressed or encrypted")));

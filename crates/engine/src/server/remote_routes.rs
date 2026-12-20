@@ -634,7 +634,12 @@ async fn showing(shared: &Shared) -> Result<Showing, Response> {
                 slide,
                 from,
             } => {
-                let slides = cue_slides(shared, &cue).ok();
+                let slides = if let Ok(slides) = cue_slides(shared, &cue) {
+                    Some(slides)
+                } else {
+                    tracing::warn!("couldn't list the live cue's slides for a phone remote");
+                    None
+                };
                 let count = slides.as_ref().map(Vec::len);
                 let within =
                     count.is_some_and(|count| usize::try_from(index).is_ok_and(|at| at < count));

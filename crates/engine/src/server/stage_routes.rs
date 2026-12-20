@@ -129,10 +129,16 @@ pub(super) async fn view(
                 cue, index, slide, ..
             },
         ) => {
-            let next = cue_slides(shared, cue).ok().and_then(|slides| {
-                let at = usize::try_from(*index).ok()?.checked_add(1)?;
-                words(slides.get(at)?, languages)
-            });
+            let next = if let Ok(slides) = cue_slides(shared, cue) {
+                let at = usize::try_from(*index)
+                    .ok()
+                    .and_then(|at| at.checked_add(1));
+                at.and_then(|at| slides.get(at))
+                    .and_then(|slide| words(slide, languages))
+            } else {
+                tracing::warn!("couldn't list the live cue's slides for the stage screen");
+                None
+            };
             let chords = match slide {
                 Slide::Text {
                     translation: Some(_),
