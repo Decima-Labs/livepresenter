@@ -32,8 +32,8 @@
   color-scheme: dark;
   --bg:#0f0c0d; --panel:#141112; --raised:#231e1f; --hover:#302a2b; --line:rgba(255,232,232,.1); --line-2:rgba(255,232,232,.2);
   --text:#f8f4f4; --text-2:#aca5a5; --text-3:#8f8787;
-  --live:#ff4d55; --live-soft:rgba(255,77,85,.15); --live-ink:#1a0607;
-  --next:#34d27b; --next-ink:#05230f; --warn:#ffbf3a; --warn-soft:rgba(255,191,58,.14);
+  --live:#ff4d55; --live-text:#ff4d55; --live-soft:rgba(255,77,85,.15); --live-ink:#1a0607;
+  --next:#34d27b; --next-ink:#05230f; --warn:#ffbf3a; --warn-soft:rgba(255,191,58,.14); --warn-ink:#0f0c0d;
   --accent:#f8f4f4; --accent-ink:#0f0c0d; --focus:#8ab4ff; --field:#0f0c0d;
 }
 @media (prefers-color-scheme: light) {
@@ -41,8 +41,8 @@
     color-scheme: light;
     --bg:#e8e3e3; --panel:#f7f5f5; --raised:#ffffff; --hover:#f2eeee; --line:rgba(40,28,28,.12); --line-2:rgba(40,28,28,.22);
     --text:#171213; --text-2:#5d5657; --text-3:#686162;
-    --live:#c8141b; --live-soft:rgba(217,26,33,.09); --live-ink:#fff;
-    --next:#166d3b; --next-ink:#fff; --warn:#7f4500; --warn-soft:rgba(163,90,0,.11);
+    --live:#c8141b; --live-text:#b01218; --live-soft:rgba(217,26,33,.09); --live-ink:#fff;
+    --next:#166d3b; --next-ink:#fff; --warn:#7f4500; --warn-soft:rgba(163,90,0,.11); --warn-ink:#fff;
     --accent:#171213; --accent-ink:#ffffff; --focus:#2563eb; --field:#ffffff;
   }
 }
@@ -50,8 +50,8 @@
   color-scheme: light;
   --bg:#e8e3e3; --panel:#f7f5f5; --raised:#ffffff; --hover:#f2eeee; --line:rgba(40,28,28,.12); --line-2:rgba(40,28,28,.22);
   --text:#171213; --text-2:#5d5657; --text-3:#686162;
-  --live:#c8141b; --live-soft:rgba(217,26,33,.09); --live-ink:#fff;
-  --next:#166d3b; --next-ink:#fff; --warn:#7f4500; --warn-soft:rgba(163,90,0,.11);
+  --live:#c8141b; --live-text:#b01218; --live-soft:rgba(217,26,33,.09); --live-ink:#fff;
+  --next:#166d3b; --next-ink:#fff; --warn:#7f4500; --warn-soft:rgba(163,90,0,.11); --warn-ink:#fff;
   --accent:#171213; --accent-ink:#ffffff; --focus:#2563eb; --field:#ffffff;
 }
 
@@ -290,6 +290,8 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .logotog[aria-pressed=true] { border-color: transparent; background: var(--live); color: var(--live-ink); box-shadow: 0 0 0 2px var(--bg), 0 0 0 3px var(--live); }
 .logotog[aria-pressed=true] kbd { color: inherit; }
 .onair.off { background: var(--raised); color: var(--text-3); box-shadow: inset 0 0 0 1px var(--line); }
+.onair.frozen { background: var(--warn); color: var(--warn-ink); }
+.onair.lost { background: var(--live-soft); color: var(--live-text); box-shadow: inset 0 0 0 1px var(--live); }
 .recpill { display: inline-flex; align-items: center; gap: var(--s-2); font: var(--w-bold) var(--t-2xs) var(--font); font-variant-numeric: tabular-nums; color: var(--live); padding: var(--s-2) var(--s-4); border-radius: var(--r-sm); box-shadow: inset 0 0 0 1px var(--live); white-space: nowrap; }
 .recpill[data-state=connecting], .recpill[data-state=reconnecting] { color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn); }
 .recpill[data-state=connecting] .recdot, .recpill[data-state=reconnecting] .recdot { background: var(--warn); }
@@ -299,6 +301,9 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 #recBtn[aria-pressed="true"] { background: var(--live); color: var(--live-ink); }
 .program { border-radius: var(--r-lg); padding: var(--s-2); background: var(--live); transition: background .25s; }
 .program.clear { background: var(--line-2); }
+.program.idle { background: var(--line); }
+.program.frozen { background: var(--warn); }
+.program.lost { background: var(--live); box-shadow: inset 0 0 0 2px var(--bg); }
 .program .slide { border-radius: var(--r); }
 .progwrap { position: relative; min-width: 0; }
 .frozenbanner { position: absolute; left: var(--s-2); right: var(--s-2); bottom: var(--s-2); display: flex; align-items: center; gap: var(--s-4); padding: var(--s-2) var(--s-2) var(--s-2) var(--s-4); border-radius: var(--r); background: var(--bg); color: var(--warn); box-shadow: inset 0 0 0 1px var(--warn); font-size: var(--t-sm); font-weight: var(--w-semi); }

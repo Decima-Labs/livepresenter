@@ -3040,10 +3040,19 @@ function renderThemes() {
 
 function livePicture(shown, frame) {
   const words = shown && (app.live.type === "text" || app.live.slide?.kind === "text") ? shown.text : "";
-  const picture = slide(words, shown ? themeById(shown.theme) : null, shown ? "" : app.live !== null ? "Nothing on screen\nClick a slide to put it up" : "Not connected\nThe engine isn't answering");
+  const picture = slide(words, shown ? themeById(shown.theme) : null, shown ? "" : app.live !== null ? "Nothing on screen\nClick a slide to put it up" : app.link === "looking" || app.link === "up" ? "Waiting for the screens" : "Not connected\nThe screens aren't answering");
   if (frame) picture.append(frameCanvas(frame));
   return picture;
 }
+
+const LINK_BADGES = {
+  looking: ["STARTING", "idle"],
+  up: ["STARTING", "idle"],
+  down: ["NOT ANSWERING", "lost"],
+  lost: ["NOT ANSWERING", "lost"],
+  refused: ["NOT CONNECTED", "idle"],
+  badToken: ["NOT CONNECTED", "idle"],
+};
 
 function renderLive() {
   const logo = logoLive();
@@ -3054,14 +3063,15 @@ function renderLive() {
   if (shown && !app.wasShown && app.welcome) tuckWelcome(true);
   app.wasShown = Boolean(shown);
   const frozen = known && app.screens.frozen;
-  put($("#onair"), !known ? "UNKNOWN" : frozen ? "FROZEN" : logo ? "LOGO" : shown ? "LIVE" : "CLEAR");
-  $("#onair").className = `onair${shown || frozen ? "" : " off"}`;
-  $("#program").className = `program${shown ? "" : " clear"}`;
+  const [badge, look] = known ? (frozen ? ["FROZEN", "frozen"] : shown ? [logo ? "LOGO" : "LIVE", ""] : ["CLEAR", "clear"]) : LINK_BADGES[app.link];
+  put($("#onair"), badge);
+  $("#onair").className = `onair ${look === "clear" || look === "idle" ? "off" : look}`.trim();
+  $("#program").className = `program ${look}`.trim();
   const frame = shown && app.frame?.key === liveKey() ? app.frame.url : null;
   // Until the engine's picture of the new slide is decoded, the monitor keeps the one before, as the
   // screens do. A picture's name is never drawn in its place: the screens never show it.
   const held = shown && !frame && $("#program canvas.frame");
-  if (!held && !unchanged("program", liveKey(), frame)) $("#program").replaceChildren(livePicture(shown, frame));
+  if (!held && !unchanged("program", known ? liveKey() : `link ${app.link}`, frame)) $("#program").replaceChildren(livePicture(shown, frame));
   const theme = shown && themeById(shown.theme);
   fill($("#whatson"), JSON.stringify([frozen, shown?.what, theme?.name, wordsCleared(), known]), () => (frozen
     ? [el("b", {}, "Frozen."), " Turn Freeze off to send changes."]
@@ -7927,7 +7937,7 @@ function linkFrom(fault) {
   switch (fault?.kind) {
     case "not_running": case "no_home": return "down";
     case "bad_token": return "badToken";
-    case "refused": return fault.status === 401 || fault.status === 403 ? "refused" : "up";
+    case "refused": return fault.status === 401 || fault.status === 403 ? "refused" : "lost";
     default: return "lost";
   }
 }
