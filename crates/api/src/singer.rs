@@ -1,6 +1,6 @@
 //! Following the singer: the sound input and channel the lead vocal arrives on, such as a Dante
-//! Virtual Soundcard or Dante Via channel, which macOS lists as a sound input. The engine listens to
-//! that one channel on this Mac; nothing it hears leaves the Mac. When Switch is on, heard words that
+//! Virtual Soundcard or Dante Via channel, which the system lists as a sound input. The engine listens to
+//! that one channel on this computer; nothing it hears leaves the computer. When Switch is on, heard words that
 //! clearly match another song in the live playlist put that item up, or jump to another group of the
 //! live song when the singer skips.
 
@@ -10,11 +10,11 @@ use serde_json::{Map, Value, json};
 
 use crate::routes;
 
-/// A sound input on this Mac the lead vocal can arrive on.
+/// A sound input on this computer the lead vocal can arrive on.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SingerInput {
-    /// macOS's id for the device, which stays the same when it's unplugged and plugged back in.
+    /// The system's id for the device, which stays the same when it's unplugged and plugged back in.
     pub device: String,
     pub name: String,
     /// How many channels it brings in; a Dante Virtual Soundcard brings up to 64.
@@ -45,7 +45,7 @@ pub struct SingerChoice {
     pub channel: Option<u16>,
 }
 
-/// The Mac's sound inputs, the one the engine listens to for the lead vocal, and how loud it is.
+/// The computer's sound inputs, the one the engine listens to for the lead vocal, and how loud it is.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SingerStatus {
@@ -75,7 +75,7 @@ pub struct SingerSwitch {
     pub on: bool,
 }
 
-/// The speech model that turns what the singer sings into words, on this Mac.
+/// The speech model that turns what the singer sings into words, on this computer.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "state", rename_all = "snake_case", deny_unknown_fields)]
 pub enum SpeechState {
@@ -103,7 +103,7 @@ pub struct HeardWords {
     pub sure: u8,
 }
 
-/// What the engine hears from the lead vocal now, without listing the Mac's inputs.
+/// What the engine hears from the lead vocal now, without listing the computer's inputs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SingerHeard {
@@ -125,7 +125,7 @@ pub(crate) fn add_paths(
 ) {
     let status = generator.subschema_for::<SingerStatus>().to_value();
     let ok = json!({
-        "200": { "description": "The Mac's sound inputs, the one listened to for the lead vocal, and its level", "content": { "application/json": { "schema": status } } },
+        "200": { "description": "The computer's sound inputs, the one listened to for the lead vocal, and its level", "content": { "application/json": { "schema": status } } },
         "default": problems,
     });
     paths.insert(
@@ -133,7 +133,7 @@ pub(crate) fn add_paths(
         json!({
             "get": {
                 "operationId": "singer_status",
-                "summary": "List the Mac's sound inputs, the input and channel listened to for the lead vocal, and how loud it is now",
+                "summary": "List the computer's sound inputs, the input and channel listened to for the lead vocal, and how loud it is now",
                 "x-scope": "live:view",
                 "x-cli": "singer status",
                 "responses": ok.clone(),

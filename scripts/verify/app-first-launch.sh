@@ -67,7 +67,7 @@ ask reopened 'd.$("#welcomeOpen").click();await d.until(s=>!s.tucked&&s.title===
 
 "$cli" screens displays > "$evidence/before-sample.json" 2>> "$log"
 ask sample 'openWelcome();await d.until(s=>s.welcome&&s.ways.length===3);d.$("[data-way=sample]").click();await d.until(s=>s.groups.includes("Sample service")&&s.title==="Your screens"&&s.use)'
-[[ "$(ui sample why)" == "Only this Mac's screen is connected"* ]] \
+[[ "$(ui sample why)" == "Only this computer's screen is connected"* ]] \
   && ok "Start makes Sample service and goes on to the screens step, which says: $(ui sample why)" || fail "Start: $(cat "$evidence/sample.json")"
 ask sampled 'd.$("#welcomeUse").click();await d.until(s=>!s.welcome)'
 "$cli" screens displays > "$evidence/after-sample.json" 2>> "$log"

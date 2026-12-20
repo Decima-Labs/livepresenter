@@ -91,7 +91,7 @@ impl Clocks {
         }
     }
 
-    /// Sets a timer's clock to read `seconds`, running or held, as the main Mac's reads.
+    /// Sets a timer's clock to read `seconds`, running or held, as the main computer's reads.
     pub fn set(&mut self, timer: Timer, seconds: i64, running: bool, now: Instant) {
         let elapsed_ms = match timer.kind {
             TimerKind::Countdown { seconds: length } => i64::from(u32::from(length))

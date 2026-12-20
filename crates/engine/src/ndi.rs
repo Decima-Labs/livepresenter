@@ -72,7 +72,7 @@ struct State {
     /// What the sender thread last did with each feed: the name it went out under, its
     /// receivers and why it isn't going out, if it isn't.
     senders: HashMap<NdiFeed, (String, u32, Option<String>)>,
-    /// The loaded runtime and its finder, for taking sources in as live inputs.
+    /// The loaded runtime and its source search, for taking sources in as live inputs.
     receiving: Option<(sys::Ndi, sys::Finder)>,
     stopping: bool,
     stopped: bool,

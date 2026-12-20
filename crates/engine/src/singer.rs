@@ -1,7 +1,7 @@
-//! Following the singer: the Mac's sound inputs, read through FFmpeg's `AVFoundation` input as
+//! Following the singer: the computer's sound inputs, read through FFmpeg's `AVFoundation` input as
 //! Dante Virtual Soundcard and Dante Via appear there, the one input and channel the lead vocal
-//! arrives on, kept in singer.json by macOS's id for it, and the ear that listens to that channel
-//! alone, as 16 kHz mono, for as long as it is chosen. Nothing heard leaves the Mac.
+//! arrives on, kept in singer.json by the system's id for it, and the ear that listens to that channel
+//! alone, as 16 kHz mono, for as long as it is chosen. Nothing heard leaves the computer.
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ use serde_json::Value;
 
 use crate::ffmpeg::Tools;
 
-/// A folder holding `ffmpeg.txt` and `profiler.json`, read in place of asking the Mac, and
+/// A folder holding `ffmpeg.txt` and `profiler.json`, read in place of asking the computer, and
 /// `<index>.mov` for each input listed there, played in place of opening it, and again from the
 /// list while the input is still listed: the loops never open a real microphone.
 pub const INPUTS_ENV: &str = "LIVEPRESENTER_SOUND_INPUTS";
@@ -32,7 +32,7 @@ const RETRY: Duration = Duration::from_secs(2);
 /// How often the ear checks, while it hears nothing, that its input is still the one wanted.
 const CHECK_EVERY: Duration = Duration::from_millis(200);
 /// How long a list of the inputs is reused, so a meter read several times a second doesn't ask
-/// FFmpeg and macOS each time.
+/// FFmpeg and the system each time.
 const LISTED_FOR: Duration = Duration::from_secs(2);
 
 /// The input the lead vocal arrives on, none while the engine listens to nothing, and whether
@@ -63,10 +63,10 @@ pub struct Listed {
     pub input: SingerInput,
 }
 
-/// The Mac's sound inputs, in FFmpeg's order, each with the channels macOS says it brings in.
+/// The computer's sound inputs, in FFmpeg's order, each with the channels the system says it brings in.
 ///
 /// # Errors
-/// FFmpeg or macOS couldn't list them.
+/// FFmpeg or the system couldn't list them.
 pub fn list(tools: &Tools) -> Result<Vec<Listed>> {
     let (log, profiler) = match seam()? {
         Some(dir) => (
@@ -76,11 +76,11 @@ pub fn list(tools: &Tools) -> Result<Vec<Listed>> {
         None => (tools.video_devices()?, crate::sound_outputs::profiler()?),
     };
     let profiler: Value =
-        serde_json::from_str(&profiler).context("macOS's list of sound devices isn't JSON")?;
+        serde_json::from_str(&profiler).context("the system's list of sound devices isn't JSON")?;
     let items = profiler
         .pointer("/SPAudioDataType/0/_items")
         .and_then(Value::as_array)
-        .context("macOS listed no sound devices")?;
+        .context("the system listed no sound devices")?;
     let inputs: Vec<(&str, u16)> = items
         .iter()
         .filter_map(|item| {
@@ -120,7 +120,7 @@ pub fn channel_fault(channel: u16, input: &SingerInput) -> Option<String> {
     })
 }
 
-/// What the engine listens to and hears, given the Mac's inputs.
+/// What the engine listens to and hears, given the computer's inputs.
 pub fn status(kept: &Kept, inputs: &[Listed], ear: &Ear) -> SingerStatus {
     let chosen = kept.chosen.as_ref().map(|chosen| {
         let found = inputs.iter().find(|l| l.input.device == chosen.device);
@@ -212,10 +212,10 @@ struct Heard {
 }
 
 impl Ear {
-    /// The Mac's sound inputs, as listed in the last two seconds unless `fresh`.
+    /// The computer's sound inputs, as listed in the last two seconds unless `fresh`.
     ///
     /// # Errors
-    /// FFmpeg or macOS couldn't list them.
+    /// FFmpeg or the system couldn't list them.
     pub fn inputs(&self, tools: &Tools, fresh: bool) -> Result<Vec<Listed>> {
         let mut listed = self.listed.lock().unwrap_or_else(PoisonError::into_inner);
         if !fresh

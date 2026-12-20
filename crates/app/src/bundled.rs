@@ -14,7 +14,7 @@ const PROPRESENTER: &str = "propresenter";
 const DUPLICATES: &str = "duplicates";
 const WELCOME: &str = "welcome";
 
-/// The app's `Contents/MacOS` folder, when it runs from an app bundle.
+/// The app's executable folder in its bundle, when it runs from an app bundle.
 pub fn bundle_dir() -> Option<PathBuf> {
     let program = std::env::current_exe().ok()?.canonicalize().ok()?;
     let dir = program.parent()?;
@@ -119,7 +119,7 @@ pub fn restart_engine(home: &Path) -> Result<(), String> {
 }
 
 /// The bundled engine, in `Contents/Helpers` with the FFmpeg and DeckLink shim it runs. In
-/// `Contents/MacOS` macOS would list it as the app it shares the bundle with, a regular app, and
+/// its executable folder, the system would list it as the app it shares the bundle with, a regular app, and
 /// flash a second LivePresenter in the Dock each time it starts.
 fn engine_program(dir: &Path) -> PathBuf {
     dir.with_file_name("Helpers").join("livepresenterd")

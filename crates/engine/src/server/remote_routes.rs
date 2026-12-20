@@ -1,8 +1,9 @@
-//! The phone remote: its switch and pairing on this Mac's API, and the page phones on the
+//! The phone remote: its switch and pairing on this computer's API, and the page phones on the
 //! church's network pair with. That page has its own small listener, apart from the API's, so a
 //! paired phone can step the live cue on and back, put up a playlist's item, switch the screens
 //! to a look and clear them, or only watch the live slide, its notes and the clock, and nothing else.
 
+use livepresenter_api::wording::THIS_COMPUTER;
 use std::net::{IpAddr, Ipv4Addr, SocketAddr};
 use std::pin::Pin;
 use std::sync::{Arc, OnceLock};
@@ -43,7 +44,7 @@ use crate::tokens::Caller;
 const COOKIE: &str = "lp_remote";
 const COOKIE_LASTS_S: u32 = PAIRED_FOR_DAYS * 24 * 60 * 60;
 /// Every open connection holds a file the engine shares with its own API, so a flood of idle
-/// connections from the network could otherwise leave this Mac's apps unable to reach it.
+/// connections from the network could otherwise leave this computer's apps unable to reach it.
 const CONNECTIONS_MAX: usize = 32;
 /// One computer trickling bytes can hold a connection open for good, so each may hold only a
 /// few of them and the rest stay free for everyone else.
@@ -269,34 +270,59 @@ fn start(shared: &Shared, listener: TcpListener, port: u16) -> Lan {
             tracing::error!(%error, "the phone remote stopped");
         }
     });
-    tracing::info!(port, "the phone remote is listening on this Mac's network");
+    tracing::info!(
+        port,
+        "the phone remote is listening on this computer's network"
+    );
     Lan { port, stop }
 }
 
-/// This Mac's Bonjour name, which phones on the same network resolve.
+/// This computer's Bonjour name, which phones on the same network resolve.
 pub(super) async fn mac_name() -> String {
     static NAME: OnceLock<String> = OnceLock::new();
     if let Some(name) = NAME.get() {
         return name.clone();
     }
-    let found = tokio::task::spawn_blocking(|| {
-        let out = std::process::Command::new("/usr/sbin/scutil")
-            .args(["--get", "LocalHostName"])
+    let found = tokio::task::spawn_blocking(local_name).await.ok().flatten();
+    NAME.get_or_init(|| bonjour_name(found)).clone()
+}
+
+#[cfg(target_os = "macos")]
+fn local_name() -> Option<String> {
+    let out = std::process::Command::new("/usr/sbin/scutil")
+        .args(["--get", "LocalHostName"])
+        .output()
+        .ok()
+        .filter(|out| out.status.success())?;
+    plain_name(&String::from_utf8(out.stdout).ok()?)
+}
+
+#[cfg(not(target_os = "macos"))]
+fn local_name() -> Option<String> {
+    let read = std::fs::read_to_string("/proc/sys/kernel/hostname").ok();
+    let said = read.or_else(|| {
+        let out = std::process::Command::new("hostname")
             .output()
             .ok()
             .filter(|out| out.status.success())?;
-        let name = String::from_utf8(out.stdout).ok()?.trim().to_owned();
-        (!name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
-            .then_some(name)
-    })
-    .await
-    .ok()
-    .flatten();
-    let name = found.map_or_else(
-        || "this-mac.local".to_owned(),
-        |name| format!("{name}.local"),
-    );
-    NAME.get_or_init(|| name).clone()
+        String::from_utf8(out.stdout).ok()
+    })?;
+    plain_name(said.split('.').next().unwrap_or_default())
+}
+
+fn plain_name(said: &str) -> Option<String> {
+    let name = said.trim().to_owned();
+    (!name.is_empty() && name.chars().all(|c| c.is_ascii_alphanumeric() || c == '-'))
+        .then_some(name)
+}
+
+#[cfg(target_os = "macos")]
+const UNNAMED: &str = "this-mac.local";
+#[cfg(not(target_os = "macos"))]
+const UNNAMED: &str = "this-computer.local";
+
+fn bonjour_name(found: Option<String>) -> String {
+    found.map_or_else(|| UNNAMED.to_owned(), |name| format!("{name}.local"))
 }
 
 fn lan_router(shared: Shared) -> Router {
@@ -430,7 +456,7 @@ fn lan_refusal(
     else {
         return Err(refused(
             StatusCode::MISDIRECTED_REQUEST,
-            "open the remote by this Mac's .local name or its address",
+            &format!("open the remote by {THIS_COMPUTER}'s .local name or its address"),
         ));
     };
     if headers
@@ -468,7 +494,7 @@ fn lan_refusal(
     Ok(Some(role))
 }
 
-/// A device on this Mac's own network: a private or link-local address, or this Mac itself.
+/// A device on this computer's own network: a private or link-local address, or this computer itself.
 pub(super) fn nearby(peer: IpAddr) -> bool {
     match peer {
         IpAddr::V4(v4) => v4.is_private() || v4.is_link_local() || v4.is_loopback(),
@@ -476,8 +502,8 @@ pub(super) fn nearby(peer: IpAddr) -> bool {
     }
 }
 
-/// A Host a phone sends when it opened this Mac by address or .local name. Any other name is a
-/// web page that pointed its own domain at this Mac, so it is refused.
+/// A Host a phone sends when it opened this computer by address or .local name. Any other name is a
+/// web page that pointed its own domain at this computer, so it is refused.
 pub(super) fn own_name(host: &str) -> bool {
     let name = host
         .rsplit_once(':')
@@ -495,7 +521,7 @@ pub(super) fn own_name(host: &str) -> bool {
 }
 
 /// Every value the request sends under the remote's cookie name, since a page on another port of
-/// this Mac can set one of its own ahead of the phone's.
+/// this computer can set one of its own ahead of the phone's.
 fn cookies(headers: &HeaderMap) -> impl Iterator<Item = &str> {
     headers
         .get_all(header::COOKIE)
@@ -575,7 +601,7 @@ async fn logout(State(shared): State<Shared>, headers: HeaderMap) -> Response {
 
 /// What the phone shows: what it may do, the live slide's words, the next slide's, where in the
 /// item it is, the playlist place it went up from, the slide's notes, the look the screens show
-/// and this Mac's clock, and the props up. For the band, it carries what the stage screen does
+/// and this computer's clock, and the props up. For the band, it carries what the stage screen does
 /// too: the words with their chords, the stage message, the timer, the item up next and the
 /// video's time left.
 #[derive(Debug, Default, Serialize)]

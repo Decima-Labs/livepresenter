@@ -38,7 +38,7 @@ use fade::{FULL, Fade};
 pub use placed::Placed;
 use placed::TextBox;
 
-/// What a Mac's window surface offers first, so headless frames match windowed ones.
+/// What a computer's window surface offers first, so headless frames match windowed ones.
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
 const BLANK: Rgb = Rgb([0, 0, 0]);
 /// The starter theme whose text style the Words Overlay uses until a stream theme is chosen, so
@@ -117,7 +117,7 @@ pub struct Renderer {
     window: Option<WindowTarget>,
     /// The stream screen's window, while it's on a lobby or back-wall display.
     stream_window: Option<WindowTarget>,
-    /// Each stage screen's window, while it's on one of the Mac's displays.
+    /// Each stage screen's window, while it's on one of the computer's displays.
     stages: PerStage<Option<WindowTarget>>,
     font_system: FontSystem,
     swash_cache: SwashCache,
@@ -230,11 +230,11 @@ pub enum OnWindow {
 struct WindowTarget {
     surface: wgpu::Surface<'static>,
     config: wgpu::SurfaceConfiguration,
-    /// When macOS last said the window can't be seen, as one hidden, covered or on a display that's off.
+    /// When the system last said the window can't be seen, as one hidden, covered or on a display that's off.
     unseen: Option<Instant>,
 }
 
-/// How long a window macOS says can't be seen waits before a moving screen tries it again, so its
+/// How long a window the system says can't be seen waits before a moving screen tries it again, so its
 /// redraws don't spin the event loop while it stays hidden.
 const UNSEEN_RETRY: std::time::Duration = std::time::Duration::from_millis(500);
 
@@ -801,7 +801,7 @@ impl Renderer {
         }
     }
 
-    /// Whether a moving screen should ask `on` for a frame: not while macOS says it can't be seen,
+    /// Whether a moving screen should ask `on` for a frame: not while the system says it can't be seen,
     /// except every half second to find out whether it can again.
     pub fn wants_frame(&mut self, on: OnWindow) -> bool {
         self.target_of(on).is_some_and(|target| {
@@ -2355,7 +2355,7 @@ fn f32_from(pixels: u32) -> f32 {
     pixels as f32
 }
 
-/// A canvas read back from the GPU. It is made a PNG away from the event loop: on a busy Mac that
+/// A canvas read back from the GPU. It is made a PNG away from the event loop: on a busy computer that
 /// takes seconds, and every other request to the screens would wait behind it and time out.
 pub struct Capture {
     pixels: Vec<u8>,

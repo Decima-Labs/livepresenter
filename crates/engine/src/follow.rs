@@ -1,6 +1,7 @@
-//! Following a main Mac as its backup: the main's address and whether this Mac follows it, kept
-//! in follow.json, the main's key in the Keychain, and asking the main what it shows.
+//! Following a main computer as its backup: the main's address and whether this computer follows it, kept
+//! in follow.json, the main's key among the saved secrets, and asking the main what it shows.
 
+use livepresenter_api::wording::THIS_COMPUTER;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -43,7 +44,7 @@ pub struct Kept {
 
 #[derive(Debug, Default)]
 struct Heard {
-    /// The main's key, once read from the Keychain, so it isn't read at every beat.
+    /// The main's key, once read from the saved secrets, so it isn't read at every beat.
     key: Option<String>,
     at: Option<Instant>,
     waiting: Option<String>,
@@ -120,7 +121,7 @@ impl Follow {
             .any(|scope| scope != Scope::LiveView)
         {
             return Err(Refusal::Refused(
-                "that key can do more than watch; make one on the main with livepresenter tokens new --kind device --scope live:view \"Backup Mac\"".into(),
+                "that key can do more than watch; make one on the main with livepresenter tokens new --kind device --scope live:view \"Backup computer\"".into(),
             ));
         }
         let _: State = ask(&address, key, routes::LIVE)?;
@@ -142,7 +143,7 @@ impl Follow {
     }
 
     /// # Errors
-    /// This Mac isn't a backup, or follow.json can't be saved.
+    /// This computer isn't a backup, or follow.json can't be saved.
     pub fn switch(&self, mode: Mode) -> Result<FollowStatus, Refusal> {
         let mut kept = self.kept.get();
         if kept.mode == Mode::Off {
@@ -175,7 +176,7 @@ impl Follow {
     /// Why the main's answer didn't come or couldn't be read, to show the operator.
     pub fn fetch(&self) -> Result<State, String> {
         let Some(address) = self.kept.get().address else {
-            return Err("no main Mac is set".into());
+            return Err("no main computer is set".into());
         };
         let cached = self.lock().key.clone();
         let key = if let Some(key) = cached {
@@ -185,10 +186,10 @@ impl Follow {
                 Ok(Some(key)) => String::from_utf8(key).map_err(|_| "the kept key isn't text")?,
                 Ok(None) => {
                     return Err(
-                        "the main's key is missing from the Keychain; set the main again".into(),
+                        "the main computer's key isn't saved on this computer any more; set the main again".into(),
                     );
                 }
-                Err(error) => return Err(format!("the Keychain couldn't be read: {error:#}")),
+                Err(error) => return Err(format!("the saved key couldn't be read: {error:#}")),
             };
             self.lock().key = Some(key.clone());
             key
@@ -226,7 +227,7 @@ impl Follow {
     }
 }
 
-/// The main's name as its address gives it: `booth-mac` for `http://booth-mac.local:1026`.
+/// The main's name as its address gives it: `booth-computer` for `http://booth-computer.local:1026`.
 fn main_name(address: &str) -> String {
     let host = address.strip_prefix("http://").unwrap_or(address);
     let host = host.rsplit_once(':').map_or(host, |(host, _)| host);
@@ -236,7 +237,7 @@ fn main_name(address: &str) -> String {
 /// `http://host:port`, as `network status` on the main gives it, with no path, user or query.
 fn checked_address(address: &str) -> Result<String, String> {
     let wrong = || {
-        "the address must be the main's from its network status, such as http://booth-mac.local:1026"
+        "the address must be the main's from its network status, such as http://booth-computer.local:1026"
             .to_owned()
     };
     let address = address.trim();
@@ -312,7 +313,7 @@ fn ask<T: DeserializeOwned>(address: &str, key: &str, path: &str) -> Result<T, R
         .read_json()
         .map_err(|_| {
             Refusal::Unreachable(
-                "the main gave an answer this Mac can't read; are both on the same LivePresenter version?".into(),
+                format!("the main gave an answer {THIS_COMPUTER} can't read; are both on the same LivePresenter version?"),
             )
         })
 }

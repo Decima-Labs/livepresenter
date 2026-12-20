@@ -63,7 +63,7 @@ pub enum PlaylistAction {
     /// Delete a playlist; the songs and media it names stay in the library
     Delete { id: String },
     /// Save a playlist with its songs, imported themes and media as one .lpbundle file, to
-    /// import on another Mac
+    /// import on another computer
     Export {
         id: String,
         #[arg(long)]

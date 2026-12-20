@@ -5,14 +5,14 @@ use livepresenter_api::follow::FollowSet;
 
 #[derive(Debug, Subcommand)]
 pub enum FollowAction {
-    /// Say whether this Mac follows a main Mac as its backup, when the main last answered, and anything it can't show
+    /// Say whether this computer follows a main computer as its backup, when the main last answered, and anything it can't show
     Status,
-    /// Follow a main Mac's live screens as its backup; the main's key, one that only watches, is read from standard input
+    /// Follow a main computer's live screens as its backup; the main's key, one that only watches, is read from standard input
     Set {
-        /// The main's address from its `network status`, such as `http://booth-mac.local:1026`
+        /// The main's address from its `network status`, such as `http://booth-computer.local:1026`
         address: String,
     },
-    /// Take over from the main: this Mac runs its own screens from the slide the main last showed
+    /// Take over from the main: this computer runs its own screens from the slide the main last showed
     TakeOver,
     /// Follow the main again after taking over
     Resume,

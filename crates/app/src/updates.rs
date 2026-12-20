@@ -1,13 +1,14 @@
 //! In-app updates. The app looks for a newer release on its channel when it opens, once a day and
 //! from Help › Check for Updates…, and offers it on the update chip. One press downloads it,
 //! checks its signature and Developer ID, waits until nothing is on screen or playing, stops the
-//! engine, swaps the app in place and opens the new one. The library, settings and keychain items
+//! engine, swaps the app in place and opens the new one. The library, settings and saved secrets
 //! live outside the app, so they stay as they are.
 #![expect(
     clippy::needless_pass_by_value,
     reason = "tauri hands commands their arguments by value"
 )]
 
+use livepresenter_api::wording::THIS_COMPUTER;
 use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
@@ -29,7 +30,7 @@ const FEED: &str = "https://github.com/Decima-Labs/livepresenter/releases/downlo
 /// itself.
 const DEVELOPER_ID: &str = "identifier \"org.decimalabs.livepresenter\" and anchor apple generic and certificate 1[field.1.2.840.113635.100.6.2.6] and certificate leaf[field.1.2.840.113635.100.6.1.13] and certificate leaf[subject.OU] = \"262X2S8YKN\"";
 const DAILY: Duration = Duration::from_hours(24);
-/// How often the daily check looks at the clock; a Mac asleep overnight doesn't count the night.
+/// How often the daily check looks at the clock; a computer asleep overnight doesn't count the night.
 const WAKE: Duration = Duration::from_mins(10);
 const SETTLE: Duration = Duration::from_secs(1);
 /// How long nothing must be on screen or playing before the update installs, so it doesn't take
@@ -333,14 +334,14 @@ async fn quiet(home: Option<PathBuf>) -> bool {
         .unwrap_or(false)
 }
 
-/// Stops before the engine does when the update can't go in: the app's folder is one this Mac
+/// Stops before the engine does when the update can't go in: the app's folder is one this computer
 /// account can't change, which would ask for an admin's password, or another LivePresenter runs
 /// from the same app and would start the old engine again.
 fn refuse_unless_replaceable(bundle: &Path) -> Result<(), String> {
     let folder = bundle.parent().unwrap_or(bundle);
     if !writable(folder) || !writable(bundle) {
         return Err(format!(
-            "This Mac account can't change apps in {}, so the update can't install; sign in as an admin, or download it from the Releases page",
+            "The account on {THIS_COMPUTER} can't change apps in {}, so the update can't install; sign in as an admin, or download it from the Releases page",
             folder.display()
         ));
     }

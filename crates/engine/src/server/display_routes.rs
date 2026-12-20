@@ -1,4 +1,4 @@
-//! The Mac's displays and which one each screen goes to.
+//! The computer's displays and which one each screen goes to.
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Extension, State};

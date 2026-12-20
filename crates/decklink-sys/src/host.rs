@@ -369,7 +369,7 @@ fn parents_socket(parent: u32) -> Result<UnixStream, String> {
     Ok(unsafe { UnixStream::from_raw_fd(0) })
 }
 
-/// A driver's fault ends the host at once. Left to macOS, the faulting host stays suspended
+/// A driver's fault ends the host at once. Left to the system, the faulting host stays suspended
 /// while the crash reporter writes its report, which can take longer than the engine waits,
 /// so the engine would call the crash a shim that isn't answering. A Mach exception handler
 /// inherited from whatever started the engine holds the faulting thread the same way before

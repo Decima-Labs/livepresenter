@@ -1,4 +1,4 @@
-//! Secrets kept in the login keychain, or in the keychain `LIVEPRESENTER_KEYCHAIN` names, which the
+//! Secrets kept in the login store of saved secrets, or in the store `LIVEPRESENTER_KEYCHAIN` names, which the
 //! verify loops point at a scratch one.
 
 use std::path::PathBuf;
@@ -25,20 +25,20 @@ impl Item {
     }
 
     /// # Errors
-    /// The keychain can't be opened or written.
+    /// The store of saved secrets can't be opened or written.
     pub fn store(&self, secret: &[u8]) -> Result<()> {
         imp::store(self, secret)
     }
 
     /// The secret, or None when none is kept.
     /// # Errors
-    /// The keychain can't be opened or read.
+    /// The store of saved secrets can't be opened or read.
     pub fn find(&self) -> Result<Option<Vec<u8>>> {
         imp::find(self)
     }
 
     /// # Errors
-    /// The keychain can't be opened, or the secret can't be removed.
+    /// The store of saved secrets can't be opened, or the secret can't be removed.
     pub fn forget(&self) -> Result<()> {
         imp::forget(self)
     }
@@ -83,7 +83,7 @@ pub(crate) mod imp {
     pub(super) fn store(item: &Item, secret: &[u8]) -> Result<()> {
         open(item)?
             .set_generic_password(item.service, item.account, secret)
-            .with_context(|| format!("saving {} in the Keychain", item.service))
+            .with_context(|| format!("saving {} on this computer", item.service))
     }
 
     pub(super) fn find(item: &Item) -> Result<Option<Vec<u8>>> {
@@ -91,9 +91,8 @@ pub(crate) mod imp {
         match find_generic_password(Some(&[keychain]), item.service, item.account) {
             Ok((secret, _)) => Ok(Some(secret.as_ref().to_vec())),
             Err(error) if error.code() == NOT_FOUND => Ok(None),
-            Err(error) => {
-                Err(error).with_context(|| format!("reading {} from the Keychain", item.service))
-            }
+            Err(error) => Err(error)
+                .with_context(|| format!("reading the {} saved on this computer", item.service)),
         }
     }
 
@@ -105,9 +104,8 @@ pub(crate) mod imp {
                 Ok(())
             }
             Err(error) if error.code() == NOT_FOUND => Ok(()),
-            Err(error) => {
-                Err(error).with_context(|| format!("removing {} from the Keychain", item.service))
-            }
+            Err(error) => Err(error)
+                .with_context(|| format!("removing the {} saved on this computer", item.service)),
         }
     }
 }
@@ -119,7 +117,10 @@ mod imp {
     use super::Item;
 
     pub(super) fn store(item: &Item, _: &[u8]) -> Result<()> {
-        bail!("{} needs the macOS Keychain", item.service)
+        bail!(
+            "{} needs a secure key store, which isn't available on this computer yet",
+            item.service
+        )
     }
 
     pub(super) fn find(_: &Item) -> Result<Option<Vec<u8>>> {

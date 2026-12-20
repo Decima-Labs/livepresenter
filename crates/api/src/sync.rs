@@ -11,14 +11,14 @@ use crate::routes;
 /// The folder made inside the chosen one to hold the library.
 pub const LIBRARY_FOLDER: &str = "LivePresenter Library";
 
-/// A folder a sync service already keeps the same on every Mac signed in to it.
+/// A folder a sync service already keeps the same on every computer signed in to it.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
 pub struct SyncPlace {
     pub service: &'static str,
     pub folder: String,
 }
 
-/// iCloud Drive, Dropbox and Google Drive's folders on this Mac, each where the service puts it
+/// iCloud Drive, Dropbox and Google Drive's folders on this computer, each where the service puts it
 /// and only if it's there.
 #[must_use]
 pub fn sync_places() -> Vec<SyncPlace> {
@@ -90,7 +90,7 @@ pub enum SyncStatus {
         /// read show: one that joined but never ran a pass isn't counted. None before a pass.
         macs: Option<u32>,
         /// The pictures and videos the shared songs and playlists use that haven't all reached
-        /// this Mac yet, with how much of each has; empty once every one is here. Each goes live
+        /// this computer yet, with how much of each has; empty once every one is here. Each goes live
         /// once it has arrived, and the rest of the playlist goes live meanwhile.
         #[serde(default)]
         media: Vec<SyncMedia>,
@@ -106,7 +106,7 @@ pub struct SyncMedia {
     pub name: Option<String>,
     /// Its size, or None until then.
     pub bytes: Option<u64>,
-    /// How much of it is on this Mac, kept across restarts.
+    /// How much of it is on this computer, kept across restarts.
     pub have: u64,
 }
 
@@ -145,7 +145,7 @@ pub struct SyncConflict {
     pub at: String,
 }
 
-/// Starts a new shared library in a folder this Mac syncs.
+/// Starts a new shared library in a folder this computer syncs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SyncCreate {
@@ -157,7 +157,7 @@ pub struct SyncCreate {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SyncJoin {
-    /// The folder given to create, as this Mac sees it.
+    /// The folder given to create, as this computer sees it.
     pub folder: String,
     /// The code create showed.
     pub code: String,
@@ -181,7 +181,7 @@ pub struct SyncCode {
 }
 
 /// What one sync pass did. Songs, playlists and imported themes sync, with the pictures and videos
-/// they use; the usage log, tokens, Bibles and other media stay on each Mac.
+/// they use; the usage log, tokens, Bibles and other media stay on each computer.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SyncPass {
@@ -234,7 +234,7 @@ pub(crate) fn add_paths(
         routes::SYNC_CREATE.into(),
         json!({ "post": {
             "operationId": "sync_create",
-            "summary": "Start a shared library in a folder this Mac syncs, and show the code other engines join it with, once",
+            "summary": "Start a shared library in a folder this computer syncs, and show the code other engines join it with, once",
             "description": people_only,
             "x-scope": "admin",
             "x-people-only": true,

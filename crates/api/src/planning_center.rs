@@ -1,5 +1,5 @@
 //! Pulling a service plan from Planning Center Services into a playlist. The engine signs in with
-//! a personal access token kept in the macOS Keychain; its secret is never written to a file or
+//! a personal access token saved on this computer; its secret is never written to a file or
 //! a log, and never answered back.
 
 use schemars::{JsonSchema, SchemaGenerator};
@@ -39,7 +39,7 @@ pub struct PlanningCenterLive {
 pub struct PlanningCenterConnect {
     /// The token's application id.
     pub app_id: String,
-    /// The token's secret. It goes into the Keychain and is never shown again.
+    /// The token's secret. It goes into the saved secrets and is never shown again.
     pub secret: String,
 }
 
@@ -244,7 +244,7 @@ pub(crate) fn add_paths(
             },
             "delete": {
                 "operationId": "planning_center_disconnect",
-                "summary": "Forget the Planning Center token, taking its secret out of the Keychain; playlists already pulled stay",
+                "summary": "Forget the Planning Center token, taking its secret from the saved secrets; playlists already pulled stay",
                 "description": people_only,
                 "x-scope": "admin",
                 "x-people-only": true,
@@ -257,7 +257,7 @@ pub(crate) fn add_paths(
         routes::PLANNING_CENTER_CONNECT.into(),
         json!({ "post": {
             "operationId": "planning_center_connect",
-            "summary": "Check a Planning Center personal access token and keep it, its secret in the macOS Keychain",
+            "summary": "Check a Planning Center personal access token and keep it, its secret saved on this computer",
             "description": people_only,
             "x-scope": "admin",
             "x-people-only": true,

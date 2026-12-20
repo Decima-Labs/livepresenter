@@ -1,4 +1,4 @@
-//! MIDI in: a note or program change from a pad, keyboard or show controller on this Mac runs a
+//! MIDI in: a note or program change from a pad, keyboard or show controller on this computer runs a
 //! stored macro, as a remote that runs the screens would. A note no trigger takes runs
 //! ProPresenter's MIDI Map, so a band's Playback, Prime or Ableton Live set
 //! made to run ProPresenter's slides runs these unchanged.
@@ -213,7 +213,7 @@ impl MidiTriggers {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MidiHeard {
-    /// The MIDI device it came from, as macOS names it.
+    /// The MIDI device it came from, as the system names it.
     pub device: String,
     pub kind: MidiKind,
     #[schemars(range(min = 1, max = 16))]
@@ -253,7 +253,7 @@ pub struct ProHeard {
 #[serde(deny_unknown_fields)]
 pub struct MidiStatus {
     pub triggers: Vec<MidiTrigger>,
-    /// The MIDI devices this Mac has now, network sessions and the IAC bus among them; the
+    /// The MIDI devices this computer has now, network sessions and the IAC bus among them; the
     /// engine listens to all of them.
     pub devices: Vec<String>,
     /// The note ProPresenter's MIDI Map starts at, or absent while it's off.
@@ -275,7 +275,7 @@ pub(crate) fn add_paths(
 ) {
     let status = generator.subschema_for::<MidiStatus>().to_value();
     let ok = json!({
-        "200": { "description": "The MIDI triggers, the MIDI devices on this Mac and the last message heard", "content": { "application/json": { "schema": status } } },
+        "200": { "description": "The MIDI triggers, the MIDI devices on this computer and the last message heard", "content": { "application/json": { "schema": status } } },
         "default": problems,
     });
     paths.insert(
@@ -283,7 +283,7 @@ pub(crate) fn add_paths(
         json!({
             "get": {
                 "operationId": "midi_status",
-                "summary": "List the MIDI triggers, the MIDI devices on this Mac and the last note or program change heard",
+                "summary": "List the MIDI triggers, the MIDI devices on this computer and the last note or program change heard",
                 "x-scope": "library:read",
                 "x-cli": "midi status",
                 "responses": ok.clone(),

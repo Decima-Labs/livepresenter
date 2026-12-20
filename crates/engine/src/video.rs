@@ -96,7 +96,7 @@ pub struct Soundtrack {
     /// How long the soundtrack is from the start of the file, for a looping video to repeat it
     /// without a hole.
     pub length: Option<Duration>,
-    /// The output and its channels, or None for the Mac's default.
+    /// The output and its channels, or None for the computer's default.
     pub device: Option<crate::sound_outputs::Route>,
     pub levels: Arc<Levels>,
     /// The live video's loop, which hushes its sound under walk-in music while it is on.
@@ -574,7 +574,7 @@ struct Shown {
     /// Shows each frame as it comes rather than at its time.
     live: bool,
     /// Dissolves into its first frame as a soft loop goes round. The dissolve waits for that frame
-    /// because a busy Mac can take longer to start the decoder again than the dissolve lasts.
+    /// because a busy computer can take longer to start the decoder again than the dissolve lasts.
     looped: bool,
     shows: Shows,
     waiting: Arc<Waiting>,

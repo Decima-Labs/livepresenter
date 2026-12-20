@@ -5,7 +5,7 @@ use livepresenter_api::singer::{SingerChoice, SingerSwitch};
 
 #[derive(Debug, Subcommand)]
 pub enum SingerAction {
-    /// List the Mac's sound inputs, the one listened to for the lead vocal, and how loud it is now
+    /// List the computer's sound inputs, the one listened to for the lead vocal, and how loud it is now
     Status,
     /// The words heard from the lead vocal in the last few seconds and how sure the speech model
     /// is of them
