@@ -19,8 +19,10 @@ pub fn parse(text: &str, id: Option<SongId>) -> Result<Song, ImportError> {
         return Err(ImportError::TooBig);
     }
     let text = text.trim_start_matches('\u{FEFF}');
-    let document =
-        crate::xml::parse(text, OPENLYRICS_NODES_MAX).map_err(|_| ImportError::NotOpenLyrics)?;
+    let document = crate::xml::parse(text, OPENLYRICS_NODES_MAX).map_err(|error| match error {
+        crate::xml::Error::Malformed => ImportError::NotOpenLyrics,
+        error => ImportError::Xml(error),
+    })?;
     let song = document.root_element();
     if song.tag_name().name() != "song" {
         return Err(ImportError::NotOpenLyrics);
