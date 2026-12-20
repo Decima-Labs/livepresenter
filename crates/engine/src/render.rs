@@ -805,22 +805,32 @@ impl Renderer {
         height: u32,
         label: &str,
     ) -> wgpu::Texture {
-        let slot = if fitted {
-            &mut self.fitted
+        let held = if fitted {
+            &self.fitted
         } else {
-            &mut self.next_slide
+            &self.next_slide
         };
-        if slot
+        if held
             .as_ref()
             .is_none_or(|held| held.width != width || held.height != height)
         {
-            *slot = Some(LayerScratch {
+            let scratch = Some(LayerScratch {
                 width,
                 height,
                 texture: self.layer_texture(width, height, label),
             });
+            if fitted {
+                self.fitted = scratch;
+            } else {
+                self.next_slide = scratch;
+            }
         }
-        match slot {
+        let held = if fitted {
+            &self.fitted
+        } else {
+            &self.next_slide
+        };
+        match held {
             Some(held) => held.texture.clone(),
             None => self.layer_texture(width, height, label),
         }

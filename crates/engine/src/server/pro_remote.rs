@@ -209,7 +209,9 @@ async fn sign_in(
         |error: &str| json!({ "action": "authenticate", "authenticated": 0, "error": error });
     let Ok(request) = serde_json::from_str::<Value>(text.as_str()) else {
         let _ = socket
-            .send(Message::Text(refused("the sign-in isn't JSON").into()))
+            .send(Message::Text(
+                refused("the sign-in isn't JSON").to_string().into(),
+            ))
             .await;
         return None;
     };
