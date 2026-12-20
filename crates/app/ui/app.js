@@ -753,16 +753,17 @@ const SAMPLE_SONG = ["[File]", "Title=Amazing Grace", "Author=John Newton", "Cop
   + "Through many dangers, toils and snares,/nI have already come;/n'Tis grace hath brought me safe thus far,/nAnd grace will lead me home./t", ""].join("\r\n");
 
 // The sample announcement is drawn here, so the app ships no picture for it.
-function sampleAnnouncement() {
+async function sampleAnnouncement() {
+  await Promise.all([document.fonts.load('bold 150px "Mona Sans"'), document.fonts.load('60px "Mona Sans"')]).catch(() => {});
   const canvas = el("canvas", { width: 1920, height: 1080 });
   const g = canvas.getContext("2d");
   g.fillStyle = "#1d3557";
   g.fillRect(0, 0, 1920, 1080);
   g.fillStyle = "#ffffff";
   g.textAlign = "center";
-  g.font = "bold 150px system-ui, sans-serif";
+  g.font = 'bold 150px "Mona Sans", sans-serif';
   g.fillText("Welcome!", 960, 500);
-  g.font = "60px system-ui, sans-serif";
+  g.font = '60px "Mona Sans", sans-serif';
   g.fillText("Coffee and tea in the hall after the service", 960, 640);
   return new Promise((done, failed) => canvas.toBlob((blob) => (blob ? done(new File([blob], "Welcome.png")) : failed(new Error("couldn't draw the announcement"))), "image/png"));
 }
