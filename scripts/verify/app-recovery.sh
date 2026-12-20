@@ -7,7 +7,7 @@
 # playlist with the live slide marked, and the words typed just before are in the song. A hung engine is called not
 # answering, with a Restart button that puts a new engine up with the same slide. An engine stopped on purpose comes
 # back clear. Each recovery time, in ms, is in recovery.json in the evidence
-# Owns: ^crates/app/src/bundled\.rs$
+# Owns: ^crates/app/src/(bundled|engine_process)\.rs$
 # Paths: ^crates/engine/src/(home|main)\.rs$
 export LIVEPRESENTER_HEADLESS=1
 loop=app-recovery
