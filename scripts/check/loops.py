@@ -69,7 +69,7 @@ SHARED = re.compile(r"^scripts/pre-pr\.sh$|^scripts/check/loops\.py$|^scripts/ve
 # Docs and lint settings, which no loop drives; the lint and build steps still run in full.
 UNTESTED = re.compile(r"^(README|CONTRIBUTING|SECURITY|CODE_OF_CONDUCT)\.md$|^docs/|^schema/"
                       r"|^(\.gitignore|clippy\.toml|rustfmt\.toml|deny\.toml|\.cargo/audit\.toml)$"
-                      r"|^scripts/(apply-repo-settings|main-run|setup)\.sh$|^scripts/verify/nightly/")
+                      r"|^scripts/(apply-repo-settings|main-run|setup)\.sh$|^scripts/app-icon-ico\.py$|^scripts/verify/nightly/")
 GONE = "scripts/verify/map.tsv"
 HEADER = re.compile(r"^# (Paths|Owns):(.*)$")
 LINKS = {"120000", "160000"}
