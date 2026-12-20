@@ -326,30 +326,7 @@ fn overlay_text() -> Result<TextStyle> {
 impl Renderer {
     /// Draws into `window` when given; without one it renders only offscreen, for `frame`.
     pub async fn new(window: Option<Arc<Window>>) -> Result<Self> {
-        let instance =
-            wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
-        let surface = match &window {
-            Some(window) => Some((
-                instance
-                    .create_surface(Arc::clone(window))
-                    .context("creating the window surface")?,
-                window.inner_size(),
-            )),
-            None => None,
-        };
-        let adapter = instance
-            .request_adapter(&wgpu::RequestAdapterOptions {
-                compatible_surface: surface.as_ref().map(|(surface, _)| surface),
-                ..Default::default()
-            })
-            .await
-            .context("no GPU adapter can draw the audience screen")?;
-        tracing::info!(adapter = ?adapter.get_info(), "GPU adapter chosen");
-        let (device, queue) = adapter
-            .request_device(&wgpu::DeviceDescriptor::default())
-            .await
-            .context("opening the GPU device")?;
-        let (format, window) = target(surface, &adapter, &device)?;
+        let (instance, adapter, device, queue, format, window) = open_gpu(window).await?;
         let mut font_system = bundled_fonts();
         let cache = Cache::new(&device);
         let viewport = Viewport::new(&device, &cache);
@@ -2574,6 +2551,43 @@ fn swap_red_blue(mut pixels: Vec<u8>) -> Vec<u8> {
         pixel.swap(0, 2);
     }
     pixels
+}
+
+async fn open_gpu(
+    window: Option<Arc<Window>>,
+) -> Result<(
+    wgpu::Instance,
+    wgpu::Adapter,
+    wgpu::Device,
+    wgpu::Queue,
+    wgpu::TextureFormat,
+    Option<WindowTarget>,
+)> {
+    let instance =
+        wgpu::Instance::new(wgpu::InstanceDescriptor::new_without_display_handle_from_env());
+    let surface = match &window {
+        Some(window) => Some((
+            instance
+                .create_surface(Arc::clone(window))
+                .context("creating the window surface")?,
+            window.inner_size(),
+        )),
+        None => None,
+    };
+    let adapter = instance
+        .request_adapter(&wgpu::RequestAdapterOptions {
+            compatible_surface: surface.as_ref().map(|(surface, _)| surface),
+            ..Default::default()
+        })
+        .await
+        .context("no GPU adapter can draw the audience screen")?;
+    tracing::info!(adapter = ?adapter.get_info(), "GPU adapter chosen");
+    let (device, queue) = adapter
+        .request_device(&wgpu::DeviceDescriptor::default())
+        .await
+        .context("opening the GPU device")?;
+    let (format, window) = target(surface, &adapter, &device)?;
+    Ok((instance, adapter, device, queue, format, window))
 }
 
 /// The window's surface, set up in a format it offers, or the offscreen format without one.

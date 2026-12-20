@@ -634,12 +634,11 @@ async fn showing(shared: &Shared) -> Result<Showing, Response> {
                 slide,
                 from,
             } => {
-                let slides = match cue_slides(shared, &cue) {
-                    Ok(slides) => Some(slides),
-                    Err(_) => {
-                        tracing::warn!("couldn't list the live cue's slides for a phone remote");
-                        None
-                    }
+                let slides = if let Ok(slides) = cue_slides(shared, &cue) {
+                    Some(slides)
+                } else {
+                    tracing::warn!("couldn't list the live cue's slides for a phone remote");
+                    None
                 };
                 let count = slides.as_ref().map(Vec::len);
                 let within =
