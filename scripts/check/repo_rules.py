@@ -877,6 +877,26 @@ def relative_hooks_path(files: list[pathlib.Path], problems: list[str]) -> None:
                         "absolute worktree rewrite is repaired even when a tool is missing")
 
 
+APPLE_ONLY_FEATURES = {"metal", "coreml"}
+APPLE_TARGETS = {"cfg(target_os = \"macos\")", "cfg(target_vendor = \"apple\")"}
+
+
+def apple_features_on_apple(files: list[pathlib.Path], problems: list[str]) -> None:
+    manifests = [ROOT / "Cargo.toml", *sorted(ROOT.glob("crates/*/Cargo.toml"))]
+    for manifest in (m for m in manifests if m.is_file()):
+        data = tomllib.loads(manifest.read_text())
+        tables = [("workspace.dependencies", data.get("workspace", {}).get("dependencies", {}))]
+        tables += [(kind, data.get(kind, {})) for kind in ("dependencies", "build-dependencies")]
+        tables += [(f"target.'{cfg}'.{kind}", deps) for cfg, target in data.get("target", {}).items() if cfg not in APPLE_TARGETS
+                   for kind, deps in target.items() if kind in ("dependencies", "build-dependencies")]
+        for table, deps in tables:
+            for name, spec in deps.items():
+                found = APPLE_ONLY_FEATURES.intersection(spec.get("features", []) if isinstance(spec, dict) else [])
+                if found:
+                    problems.append(f"{rel(manifest)}: [{table}] {name} turns on {', '.join(sorted(found))}, which only builds on a Mac; "
+                                    "turn it on under [target.'cfg(target_os = \"macos\")'.dependencies] so Windows and Linux still build")
+
+
 def main() -> int:
     files = tracked()
     problems: list[str] = []
@@ -885,7 +905,7 @@ def main() -> int:
                   loops_hold_fixed_ports_serially,
                   loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs, security_adds_name_their_keychain,
                    page_clipboard_only, random_reads_end, counts_agree, one_undo_owner, one_settings_writer, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens,
-                  relative_hooks_path, harness_state_is_private):
+                  relative_hooks_path, harness_state_is_private, apple_features_on_apple):
         check(files, problems)
     for problem in problems:
         print(f"repo-rules: {problem}", file=sys.stderr)
