@@ -55,7 +55,7 @@
     </section>
 
     <section class="col pldock" aria-label="Playlist being built" id="plDock" hidden>
-      <div class="dockhead"><div class="docktitle"><span>Adding to</span><h2 id="plDockTitle"></h2></div><button class="iconbtn" type="button" id="plDockUp" aria-label="Move the open item up" title="Move the open item up (⌥↑)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button><button class="iconbtn" type="button" id="plDockDown" aria-label="Move the open item down" title="Move the open item down (⌥↓)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button><button class="iconbtn" type="button" id="plDockRail"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button><button class="iconbtn" type="button" id="plDockClose" aria-label="Close the playlist beside the library" title="Close it; open an item from a playlist to bring it back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
+      <div class="dockhead"><div class="docktitle"><span>Adding to</span><h2 id="plDockTitle"></h2></div><button class="iconbtn" type="button" id="plDockUp" aria-label="Move the open item up" title="Move the open item up"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 19V5M6 11l6-6 6 6"/></svg></button><button class="iconbtn" type="button" id="plDockDown" aria-label="Move the open item down" title="Move the open item down"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M6 13l6 6 6-6"/></svg></button><button class="iconbtn" type="button" id="plDockRail"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M15 6l-6 6 6 6"/></svg></button><button class="iconbtn" type="button" id="plDockClose" aria-label="Close the playlist beside the library" title="Close it; open an item from a playlist to bring it back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6 6 18"/></svg></button></div>
       <div class="scroll"><div class="shelf" id="plDockRows"></div></div>
     </section>
 
@@ -126,7 +126,7 @@
         </div>
         <div class="hits" id="refHits" hidden></div>
       </div>
-      <div class="dock"><span class="err" id="cueErr" role="alert" hidden></span><span class="small">Click a slide to put it on every screen</span><span class="spacer"></span><label class="sizer" title="Slide size (⌘- and ⌘+)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="7" width="14" height="10" rx="1.5"/></svg><input type="range" id="thumbRange" min="140" max="640" step="20" value="280" aria-label="Slide size"><svg class="i big" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/></svg></label></div>
+      <div class="dock"><span class="err" id="cueErr" role="alert" hidden></span><span class="small">Click a slide to put it on every screen</span><span class="spacer"></span><label class="sizer" title="Slide size"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="5" y="7" width="14" height="10" rx="1.5"/></svg><input type="range" id="thumbRange" min="140" max="640" step="20" value="280" aria-label="Slide size"><svg class="i big" viewBox="0 0 24 24" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"/></svg></label></div>
     </section>
 
     <section class="col center" aria-label="Words" id="wordsPane">
@@ -154,7 +154,7 @@
       <div class="dock">
         <span class="err" id="sendErr" role="alert" hidden></span>
         <span class="spacer"></span>
-        <span class="small"><kbd>⌘</kbd> <kbd>↩</kbd></span>
+        <span class="small" data-cap="Mod+Enter"></span>
         <button class="btn primary" id="showBtn" disabled>Show now</button>
       </div>
     </section>
@@ -266,8 +266,8 @@
         <span class="small" id="edScreenNote"></span>
         <button class="btn sm" type="button" id="edAsText" aria-pressed="false" title="Type the whole song: a blank line starts a slide, a line like [Verse 1] starts a group">Edit as text</button>
         <span class="spacer"></span>
-        <button class="btn sm" type="button" id="edUndo" title="Undo (⌘Z)">Undo</button>
-        <button class="btn sm" type="button" id="edRedo" title="Redo (⇧⌘Z)">Redo</button>
+        <button class="btn sm" type="button" id="edUndo" title="Undo">Undo</button>
+        <button class="btn sm" type="button" id="edRedo" title="Redo">Redo</button>
         <span class="small" id="edSaved" role="status"></span>
         <button class="btn sm" type="button" id="edReport" hidden>Back to the report</button>
         <button class="btn primary sm" type="button" id="edDone">Done</button>
@@ -517,7 +517,7 @@
       </section>
       <section class="spane" id="pane-follow" hidden>
         <h1>Backup Mac</h1>
-        <p class="lead">Make this Mac a backup to the one that runs the service. It shows what the main Mac shows, on its own screens. If the main fails, take over here with one click or <kbd>⇧⌘T</kbd> and carry on from the same slide. It never takes over on its own.</p>
+        <p class="lead">Make this Mac a backup to the one that runs the service. It shows what the main Mac shows, on its own screens. If the main fails, take over here with one click or <span data-cap="Shift+Mod+T"></span> and carry on from the same slide. It never takes over on its own.</p>
         <p class="small">On the main Mac, open its network with <code>livepresenter network on</code>. Then, in Setup › Remote &amp; Companion, add a remote that only watches. Both Macs need the same songs and media, so turn on Cloud sync on both.</p>
         <div class="empty-state" id="followEmpty" hidden><b id="followEmptyHead"></b><span id="followEmptyWhy"></span></div>
         <div class="kvlist boxed" id="followFacts" hidden>
