@@ -558,6 +558,7 @@ fn mcp_serve(home: Option<PathBuf>, token: Option<&str>) -> Result<()> {
         return Err(NotAnAgent.into());
     }
     livepresenter_mcp::serve(
+        &home,
         || Client::from_home(&home, token),
         std::io::stdin().lock(),
         std::io::stdout().lock(),
