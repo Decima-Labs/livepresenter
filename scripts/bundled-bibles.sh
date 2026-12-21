@@ -19,8 +19,8 @@ fail() { echo "bundled-bibles: $*" >&2; exit 1; }
 # id, name, licence as the app shows it, ebible.org folder, the zip's SHA-256, verses kept.
 # A new SHA-256 means ebible.org rebuilt the zip: read its copr.htm again before pinning it.
 translations="kjv|King James Version|Public domain outside the UK|eng-kjv|2d88d0a00a0af0862457416c15656f617cfa64fe4c52b68cd8c4127302385508|31102
-web|World English Bible|Public domain|eng-web|984d0b408d89bad316f591e10f333b6f8184462fba6e57cd9de557970c7c5fc1|31098
-webbe|World English Bible British Edition|Public domain|engwebpb|3126348b0cf5575ddd9da0dd982fd490ee890f880ef39ba4abf5566dc0c579d1|31098
+web|World English Bible|Public domain|eng-web|dfae528874483d02110abf8e3e78a1a9ae395870ba529f461bbdd9bb74374414|31098
+webbe|World English Bible British Edition|Public domain|engwebpb|788225b916e9ad37f4926a5dd0a1c06a306aa707eeefa83b4e997ce1536b03cf|31098
 asv|American Standard Version|Public domain|eng-asv|61922caa2ecb1c052314dfcc2ec57e49fe95dc9e5564e92c17d4ac2ac2a10f63|31086
 ylt|Young's Literal Translation|Public domain|engylt|634cd89957c680f808b661ddff68f49524351989c8e68fc72ecc07a8a73777f3|31102
 bsb|Berean Standard Bible|Public domain|engbsb|6afa872ce853160e8ef3b7c8f7a18fcaf37ee1de97ec1dd1fab272275e860564|31086
