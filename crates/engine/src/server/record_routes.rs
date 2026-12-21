@@ -82,6 +82,7 @@ async fn stop(State(shared): State<Shared>, Extension(caller): Extension<Caller>
     match tokio::task::spawn_blocking(move || recorder.stop()).await {
         Ok(Ok(status)) => {
             tracing::info!(by = caller.id, "recording stopped");
+            let _ = shared.proxy.send_event(UserEvent::Record);
             Json(status).into_response()
         }
         Ok(Err(refusal)) => refused(&refusal),

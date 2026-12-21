@@ -99,7 +99,7 @@ pub enum UserEvent {
     ),
     /// The screens sent over NDI changed and want a frame now.
     NdiChosen,
-    /// A recording started and wants a frame now.
+    /// A recording or a stream started, and wants a frame now, or stopped.
     Record,
     /// What a stage screen shows now, to draw in its window.
     StageView(StageScreen, Box<StageView>),
@@ -509,13 +509,31 @@ impl App {
                 *self.stage_placed.of_mut(stage) = Some(plan);
             }
         }
+    }
+
+    /// Keeps the Mac awake for whatever goes out now, so an output that starts or stops anywhere is
+    /// counted.
+    fn stay_awake(&mut self) {
         let up = |plan: &Option<Plan>| match plan {
             Some(Plan::On { .. }) => true,
             Some(Plan::Window) => self.audience_window,
             Some(Plan::Hidden) | None => false,
         };
-        let on = up(&self.placed) || up(&self.stream_placed) || self.stage_placed.iter().any(up);
-        self.awake.hold(on);
+        let need =
+            if up(&self.placed) || up(&self.stream_placed) || self.stage_placed.iter().any(up) {
+                Some(crate::awake::Need::MacAndDisplays)
+            } else {
+                let sending = Role::ALL
+                    .into_iter()
+                    .any(|role| self.decklink.size(role).is_some())
+                    || !self.ndi.wanted().is_empty()
+                    || self
+                        .taps
+                        .as_ref()
+                        .is_some_and(|taps| !taps.wanted().is_empty());
+                sending.then_some(crate::awake::Need::Mac)
+            };
+        self.awake.hold(need);
     }
 
     /// Gives the audience canvas the shape of the display `plan` fills, or 16:9 in a window, and
@@ -1664,6 +1682,7 @@ impl ApplicationHandler<UserEvent> for App {
         if watching && Instant::now() >= self.next_look {
             self.place(event_loop);
         }
+        self.stay_awake();
         let look = watching.then_some(self.next_look);
         let Some(screen) = &mut self.screen else {
             return;
