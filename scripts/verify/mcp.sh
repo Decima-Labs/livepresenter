@@ -7,6 +7,9 @@
 # finds a restarted engine, that install revokes a token it couldn't print, and that no token reaches the evidence. It
 # checks that every operation in the API document an agent may reach has a tool, and none of the admin ones, and drives
 # the tools built from the document: a read, a JSON body, a path id, a file sent and an answer saved to a new file.
+# It also checks that file and save_to stay inside the engine home or the working folder, refuse a symlink or `..`
+# that leaves those folders, never open or create the engine's own secret files, refuse a hard link to api-token,
+# refuse a FIFO without hanging, and treat secret names without regard to case.
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -188,6 +191,13 @@ check "an assistant installed without --allow-live can't show words even while a
 check "but it can read what is live" "$evidence/plain.out" 2 'r["result"].get("isError") is not True'
 
 setup_to "$home/not-a-bible.txt" printf 'In the beginning\n'
+setup_into outside mktemp "${scratch%/}/mcp-outside.XXXXXX"
+setup_to "$outside" printf 'outside\n'
+setup ln -s "$outside" "$home/escape-link"
+setup_into escape_dir mktemp -d "${scratch%/}/mcp-escape.XXXXXX"
+setup ln -s "$escape_dir" "$home/escape-dir"
+setup ln "$home/api-token" "$home/token-alias"
+setup mkfifo "$home/pipe"
 session built "$plain_token" \
   "$(call 1 settings_show)" \
   "$(call 2 message_add '{"body":{"id":"parent","name":"Parent page","text":"Parent of {Child}, please come"}}')" \
@@ -201,7 +211,20 @@ session built "$plain_token" \
   "$(call 10 playlist_create '{"id":"sunday","name":"Sunday"}')" \
   "$(call 11 playlist_export '{"id":"sunday","save_to":"'"$home"'/sunday.zip"}')" \
   "$(call 12 playlist_export '{"id":"sunday","save_to":"'"$home"'/sunday.zip"}')" \
-  "$(call 13 playlist_export '{"id":"nowhere","save_to":"'"$home"'/nowhere.zip"}')"
+  "$(call 13 playlist_export '{"id":"nowhere","save_to":"'"$home"'/nowhere.zip"}')" \
+  "$(call 14 bible_import '{"id":"kjv","name":"King James","license":"Public domain","file":"'"$outside"'"}')" \
+  "$(call 15 bible_import '{"id":"kjv","name":"King James","license":"Public domain","file":"'"$home"'/escape-link"}')" \
+  "$(call 16 bible_import '{"id":"kjv","name":"King James","license":"Public domain","file":"'"$home"'/../'"$(basename "$outside")"'"}')" \
+  "$(call 17 bible_import '{"id":"kjv","name":"King James","license":"Public domain","file":"'"$home"'/api-token"}')" \
+  "$(call 18 playlist_export '{"id":"sunday","save_to":"'"$outside"'.zip"}')" \
+  "$(call 19 playlist_export '{"id":"sunday","save_to":"'"$home"'/escape-dir/sunday.zip"}')" \
+  "$(call 20 playlist_export '{"id":"sunday","save_to":"'"$home"'/../sunday-escape.zip"}')" \
+  "$(call 21 playlist_export '{"id":"sunday","save_to":"'"$home"'/api-token"}')" \
+  "$(call 22 bible_import '{"id":"kjv","name":"King James","license":"Public domain","file":"'"$home"'/token-alias"}')" \
+  "$(call 23 bible_import '{"id":"kjv","name":"King James","license":"Public domain","file":"'"$home"'/pipe"}')" \
+  "$(call 24 bible_import '{"id":"kjv","name":"King James","license":"Public domain","file":"'"$home"'/API-TOKEN"}')" \
+  "$(call 25 playlist_export '{"id":"sunday","save_to":"'"$home"'/TOKENS.JSON"}')" \
+  "$(call 26 playlist_export '{"id":"sunday","save_to":"'"$home"'/Remote.JSON"}')"
 out="$evidence/built.out"
 check "a tool built from the API document reads the settings" "$out" 1 'r["result"].get("isError") is not True and isinstance(json.loads(r["result"]["content"][0]["text"]), dict)'
 check "one sends a JSON body: a message is added" "$out" 2 'json.loads(r["result"]["content"][0]["text"])["id"] == "parent"'
@@ -217,6 +240,26 @@ head -c 2 "$home/sunday.zip" 2>/dev/null | grep -q PK && ok "the saved playlist 
 check "a file already there is never replaced" "$out" 12 'r["result"].get("isError") is True and "couldn" in r["result"]["content"][0]["text"]'
 check "a refused export says why" "$out" 13 'r["result"].get("isError") is True and "(playlist_not_found)" in r["result"]["content"][0]["text"]'
 [ ! -e "$home/nowhere.zip" ] && ok "and leaves no file behind" || fail "a refused export left $home/nowhere.zip"
+check "a file outside the engine home and working folder is refused" "$out" 14 'r["result"].get("isError") is True and "outside the folders" in r["result"]["content"][0]["text"]'
+check "a symlink that leaves those folders is refused" "$out" 15 'r["result"].get("isError") is True and "outside the folders" in r["result"]["content"][0]["text"]'
+check "a path that walks out with .. is refused" "$out" 16 'r["result"].get("isError") is True and "outside the folders" in r["result"]["content"][0]["text"]'
+check "the engine's own token file is never sent" "$out" 17 'r["result"].get("isError") is True and "secret files" in r["result"]["content"][0]["text"]'
+check "save_to outside those folders is refused" "$out" 18 'r["result"].get("isError") is True and "outside the folders" in r["result"]["content"][0]["text"]'
+[ ! -e "$outside.zip" ] && ok "and writes nothing outside" || fail "save_to wrote $outside.zip"
+check "save_to through a symlink folder that leaves is refused" "$out" 19 'r["result"].get("isError") is True and "outside the folders" in r["result"]["content"][0]["text"]'
+[ ! -e "$escape_dir/sunday.zip" ] && ok "and writes nothing through that link" || fail "save_to wrote $escape_dir/sunday.zip"
+check "save_to that walks out with .. is refused" "$out" 20 'r["result"].get("isError") is True and "outside the folders" in r["result"]["content"][0]["text"]'
+[ ! -e "$(dirname "$home")/sunday-escape.zip" ] && ok "and writes nothing beside the home" || fail "save_to wrote $(dirname "$home")/sunday-escape.zip"
+check "save_to never creates the engine's token file" "$out" 21 'r["result"].get("isError") is True and "secret files" in r["result"]["content"][0]["text"]'
+check "a hard link to api-token is refused" "$out" 22 'r["result"].get("isError") is True and "secret files" in r["result"]["content"][0]["text"]'
+check "a FIFO inside the engine home is refused without hanging" "$out" 23 'r["result"].get("isError") is True and "regular file" in r["result"]["content"][0]["text"]'
+check "a mixed-case secret name is never sent" "$out" 24 'r["result"].get("isError") is True and "secret files" in r["result"]["content"][0]["text"]'
+check "save_to never creates TOKENS.JSON" "$out" 25 'r["result"].get("isError") is True and "secret files" in r["result"]["content"][0]["text"]'
+[ ! -e "$home/TOKENS.JSON" ] && ok "and leaves no TOKENS.JSON behind" || fail "save_to wrote $home/TOKENS.JSON"
+check "save_to never creates Remote.JSON" "$out" 26 'r["result"].get("isError") is True and "secret files" in r["result"]["content"][0]["text"]'
+[ ! -e "$home/Remote.JSON" ] && ok "and leaves no Remote.JSON behind" || fail "save_to wrote $home/Remote.JSON"
+rm -f "$outside" "$home/escape-link" "$home/escape-dir" "$home/token-alias" "$home/pipe"
+rm -rf "${escape_dir:?}"
 
 setup_to "$evidence/huge.in" python3 -I -c 'import sys; sys.stdout.write("{\"pad\":\"" + "x" * (1 << 20) + "\"}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n")'
 "$cli" mcp serve --token "$live_token" < "$evidence/huge.in" > "$evidence/huge.out" 2> "$evidence/huge.err"

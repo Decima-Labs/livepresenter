@@ -8,11 +8,15 @@ mod bibles;
 mod decklink;
 mod looks;
 mod operations;
+mod paths;
 mod playlists;
 mod songs;
 
 use std::fmt;
 use std::io::{self, BufRead, Read, Write};
+use std::path::Path;
+
+use paths::Roots;
 
 use base64::Engine as _;
 use livepresenter_api::client::{Client, ClientError};
@@ -275,10 +279,12 @@ fn schema_generator() -> SchemaGenerator {
 /// # Errors
 /// Reading `input` or writing `output` failed.
 pub fn serve(
+    home: &Path,
     connect: impl Fn() -> Result<Client, ClientError>,
     mut input: impl BufRead,
     mut output: impl Write,
 ) -> io::Result<()> {
+    let roots = Roots::open(home);
     loop {
         let mut line = Vec::new();
         let read = input
@@ -305,7 +311,7 @@ pub fn serve(
                 "a message is at most 1 MiB",
             ))
         } else {
-            answer(&connect, &line)
+            answer(&connect, &roots, &line)
         };
         if let Some(reply) = reply {
             serde_json::to_writer(&mut output, &reply)?;
@@ -330,7 +336,11 @@ fn skip_line(input: &mut impl BufRead) -> io::Result<()> {
     }
 }
 
-fn answer(connect: &impl Fn() -> Result<Client, ClientError>, line: &[u8]) -> Option<Value> {
+fn answer(
+    connect: &impl Fn() -> Result<Client, ClientError>,
+    roots: &Roots,
+    line: &[u8],
+) -> Option<Value> {
     if line.trim_ascii().is_empty() {
         return None;
     }
@@ -398,7 +408,7 @@ fn answer(connect: &impl Fn() -> Result<Client, ClientError>, line: &[u8]) -> Op
             id,
             json!({ "tools": Tool::all().into_iter().map(Tool::describe).collect::<Vec<_>>() }),
         ),
-        "tools/call" => match call(connect, params) {
+        "tools/call" => match call(connect, roots, params) {
             Ok(result) => success(id, result),
             Err(message) => error(id, INVALID_PARAMS, &message),
         },
@@ -426,6 +436,7 @@ fn initialize(params: &Map<String, Value>) -> Value {
 
 fn call(
     connect: &impl Fn() -> Result<Client, ClientError>,
+    roots: &Roots,
     params: &Map<String, Value>,
 ) -> Result<Value, String> {
     let name = params
@@ -484,7 +495,7 @@ fn call(
         Tool::Bible(tool) => tool.call(&client, &arguments),
         Tool::DeckLink(tool) => tool.call(&client, arguments),
         Tool::Look(tool) => tool.call(&client, &arguments),
-        Tool::Operation(operation) => operation.call(&client, &arguments),
+        Tool::Operation(operation) => operation.call(&client, &arguments, roots),
         Tool::Slides => match serde_json::from_str::<SlidesOf>(&arguments.to_string()) {
             Ok(SlidesOf { cue }) => as_text(client.slides(&cue)),
             Err(failure) => refused(&format!(

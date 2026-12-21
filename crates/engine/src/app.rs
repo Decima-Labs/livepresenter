@@ -1398,33 +1398,47 @@ impl Screen {
                 window.request_redraw();
             }
         }
+        let mut drawn = DrawnFrames::default();
+        self.send_decklink(decklink, look, patterns, naming, &mut drawn);
+        self.send_ndi(ndi, look, patterns, naming, &mut drawn);
+        self.record(look, patterns, &mut drawn);
+    }
+
+    fn send_decklink(
+        &mut self,
+        decklink: &Feed,
+        look: Look,
+        patterns: Patterns,
+        naming: Option<&Names>,
+        drawn: &mut DrawnFrames,
+    ) {
         for role in Role::ALL {
             let Some((width, height)) = decklink.size(role) else {
                 continue;
             };
             let label = naming.and_then(|it| it.decklink(role));
             let named = label.as_deref();
-            let drawn = match (role, patterns.audience, patterns.stream) {
+            let frame = match (role, patterns.audience, patterns.stream) {
                 (Role::Audience, Some(pattern), _) | (Role::Overlay, _, Some(pattern)) => {
                     Ok(pattern_bgra(pattern, width, height))
                 }
-                (Role::Audience, None, _) => self.renderer.capture_bgra(
-                    width,
-                    height,
+                (Role::Audience, None, _) => drawn.feed(
+                    &mut self.renderer,
+                    (width, height),
                     look.audience,
                     MovingScreen::Audience,
                     OutputName::Decklink,
                     named,
                 ),
-                (Role::Overlay, _, None) => self.renderer.capture_overlay(
-                    width,
-                    height,
+                (Role::Overlay, _, None) => drawn.overlay(
+                    &mut self.renderer,
+                    (width, height),
                     look.stream,
                     OutputName::Decklink,
                     named,
                 ),
             };
-            match drawn {
+            match frame {
                 Ok(bgra) => decklink.send(
                     role,
                     Frame {
@@ -1436,6 +1450,16 @@ impl Screen {
                 Err(error) => tracing::warn!(%error, "couldn't draw a frame for DeckLink"),
             }
         }
+    }
+
+    fn send_ndi(
+        &mut self,
+        ndi: &Ndi,
+        look: Look,
+        patterns: Patterns,
+        naming: Option<&Names>,
+        drawn: &mut DrawnFrames,
+    ) {
         for feed in ndi.wanted() {
             let (width, height) = crate::render::canvas();
             let label = naming.and_then(|it| it.ndi(feed));
@@ -1444,33 +1468,33 @@ impl Screen {
                 NdiFeed::Audience => patterns.audience,
                 NdiFeed::Stream | NdiFeed::Overlay => patterns.stream,
             };
-            let drawn = match (feed, pattern) {
+            let frame = match (feed, pattern) {
                 (_, Some(pattern)) => Ok(pattern_bgra(pattern, width, height)),
-                (NdiFeed::Audience, None) => self.renderer.capture_bgra(
-                    width,
-                    height,
+                (NdiFeed::Audience, None) => drawn.feed(
+                    &mut self.renderer,
+                    (width, height),
                     look.audience,
                     MovingScreen::Audience,
                     OutputName::Ndi,
                     named,
                 ),
-                (NdiFeed::Stream, None) => self.renderer.capture_bgra(
-                    width,
-                    height,
+                (NdiFeed::Stream, None) => drawn.feed(
+                    &mut self.renderer,
+                    (width, height),
                     look.stream,
                     MovingScreen::Stream,
                     OutputName::Ndi,
                     named,
                 ),
-                (NdiFeed::Overlay, None) => self.renderer.capture_overlay(
-                    width,
-                    height,
+                (NdiFeed::Overlay, None) => drawn.overlay(
+                    &mut self.renderer,
+                    (width, height),
                     look.stream,
                     OutputName::Ndi,
                     named,
                 ),
             };
-            match drawn {
+            match frame {
                 Ok(bgra) => ndi.send(
                     feed,
                     crate::ndi::Frame {
@@ -1482,16 +1506,15 @@ impl Screen {
                 Err(error) => tracing::warn!(%error, "couldn't draw a frame for NDI"),
             }
         }
-        self.record(look, patterns);
     }
 
     /// Draws the screens the recording and the stream take, while either is going.
-    fn record(&mut self, look: Look, patterns: Patterns) {
+    fn record(&mut self, look: Look, patterns: Patterns, drawn: &mut DrawnFrames) {
         let Some(taps) = self.taps.clone() else {
             return;
         };
         for feed in taps.wanted() {
-            self.record_one(&taps, feed, look, patterns);
+            self.record_one(&taps, feed, look, patterns, drawn);
         }
     }
 
@@ -1501,22 +1524,124 @@ impl Screen {
         feed: RecordFeed,
         look: Look,
         patterns: Patterns,
+        drawn: &mut DrawnFrames,
     ) {
         let (width, height) = crate::render::canvas();
         let (pattern, look, moving) = match feed {
             RecordFeed::Audience => (patterns.audience, look.audience, MovingScreen::Audience),
             RecordFeed::Stream => (patterns.stream, look.stream, MovingScreen::Stream),
         };
-        let drawn = match pattern {
+        let frame = match pattern {
             Some(pattern) => Ok(pattern_bgra(pattern, width, height)),
-            None => self
-                .renderer
-                .capture_bgra(width, height, look, moving, OutputName::Ndi, None),
+            None => drawn.feed(
+                &mut self.renderer,
+                (width, height),
+                look,
+                moving,
+                OutputName::Ndi,
+                None,
+            ),
         };
-        match drawn {
+        match frame {
             Ok(bgra) => taps.send(feed, bgra, (width, height)),
             Err(error) => tracing::warn!(%error, "couldn't draw a frame to record"),
         }
+    }
+}
+
+/// One offscreen draw reused for every output that wants the same picture this tick.
+#[derive(Debug, Default)]
+struct DrawnFrames {
+    frames: Vec<(DrawnKey, Vec<u8>)>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct DrawnKey {
+    width: u32,
+    height: u32,
+    keyed: bool,
+    layers: Layers,
+    screen: Option<MovingScreen>,
+    output: OutputName,
+    name: Option<String>,
+}
+
+impl DrawnFrames {
+    fn feed(
+        &mut self,
+        renderer: &mut crate::render::Renderer,
+        (width, height): (u32, u32),
+        layers: Layers,
+        screen: MovingScreen,
+        output: OutputName,
+        name: Option<&str>,
+    ) -> anyhow::Result<Vec<u8>> {
+        self.take(
+            renderer,
+            DrawnKey {
+                width,
+                height,
+                keyed: false,
+                layers,
+                screen: Some(screen),
+                output,
+                name: name.map(str::to_owned),
+            },
+        )
+    }
+
+    fn overlay(
+        &mut self,
+        renderer: &mut crate::render::Renderer,
+        (width, height): (u32, u32),
+        layers: Layers,
+        output: OutputName,
+        name: Option<&str>,
+    ) -> anyhow::Result<Vec<u8>> {
+        self.take(
+            renderer,
+            DrawnKey {
+                width,
+                height,
+                keyed: true,
+                layers,
+                screen: None,
+                output,
+                name: name.map(str::to_owned),
+            },
+        )
+    }
+
+    fn take(
+        &mut self,
+        renderer: &mut crate::render::Renderer,
+        key: DrawnKey,
+    ) -> anyhow::Result<Vec<u8>> {
+        if let Some((_, bgra)) = self.frames.iter().find(|(held, _)| held == &key) {
+            return Ok(bgra.clone());
+        }
+        let bgra = if key.keyed {
+            renderer.capture_overlay(
+                key.width,
+                key.height,
+                key.layers,
+                key.output,
+                key.name.as_deref(),
+            )?
+        } else if let Some(screen) = key.screen {
+            renderer.capture_bgra(
+                key.width,
+                key.height,
+                key.layers,
+                screen,
+                key.output,
+                key.name.as_deref(),
+            )?
+        } else {
+            anyhow::bail!("a feed capture names its screen");
+        };
+        self.frames.push((key, bgra.clone()));
+        Ok(bgra)
     }
 }
 
