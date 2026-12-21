@@ -8,8 +8,8 @@
 # lets the turn go while that camera starts, so words go out at once over it, and once it ends; so do words from a MIDI pad, a
 # lighting desk's OSC and Companion's ProPresenter connection after one that shows a camera; an engine killed with a
 # slide live comes back to it without running its macro again, one killed with a camera live and frozen comes back to
-# both, and one killed with a camera live that then sends nothing answers at once with all else back and takes words;
-# a camera whose feed dies leaves the screens; a name that
+# both, its macro not run again either, and one killed with a camera live that then sends nothing answers at once with
+# all else back and takes words; a camera whose feed dies leaves the screens; a name that
 # carries another camera's id, or an id with a bracket, lists the right id; an id with a control character is refused.
 # NDI sources a fake NDI runtime (`crates/decklink-sys/shim/fake_ndi.c`) finds are listed as `ndi:` and their name,
 # hostile and overlong names left out and a camera claiming an `ndi:` id skipped; an NDI cue shows the source live and
@@ -254,21 +254,33 @@ crash() {
 }
 screen() { "$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; s=json.load(sys.stdin); print(eval(sys.argv[1]))' "$1" 2>> "$log"; }
 
-printf '%s' '[{"area":"live","type":"stage_note","text":"From the macro"}]' | setup_to /dev/null "$cli" macro add note "Note"
-"$cli" live cue '{"kind":"song","song":"harbour","macro":"note"}' > /dev/null 2>> "$log"
-ran="$(screen 's["screens"].get("note")')"
-"$cli" stage note "Changed by hand" > /dev/null 2>> "$log"
-crash "Changed by hand"
+# The macro's message is taken down by hand before the crash. What was up is put back after the slide, but a message
+# that wasn't is left alone, so one the macro put up again would stay for this to see.
+message() { screen '(s.get("message") or {}).get("message")'; }
+setup_to /dev/null "$cli" message add parent "Parent" "Parent please come"
+printf '%s' '[{"area":"live","type":"show_message","message":"parent","values":{}}]' | setup_to /dev/null "$cli" macro add call "Call"
+"$cli" live cue '{"kind":"song","song":"harbour","macro":"call"}' > /dev/null 2>> "$log"
+ran="$(message)"
+"$cli" message clear > /dev/null 2>> "$log"
+"$cli" stage note "Message taken down" > /dev/null 2>> "$log"
+crash "Message taken down"
 wait_for --within 5 "the song to come back" '[ "$(screen "s[\"live\"][\"cue\"][\"song\"]")" = harbour ]' '"$cli" live status'
-kept="$(screen 's["screens"].get("note")')"
-[ "$ran" = "From the macro" ] && [ "$kept" = "Changed by hand" ] \
-  && ok "a slide put back after a crash doesn't run its macro again" || fail "after a crash the macro's slide came back with the note '$kept', was '$ran' before the hand's change"
+back=$?
+again="$(message)"
+[ "$back" = 0 ] && [ "$ran" = parent ] && [ "$again" = None ] \
+  && ok "a slide put back after a crash doesn't run its macro again" || fail "the macro's slide after a crash: its message was '$ran', then '$again' once back, $("$cli" live status 2>&1 | head -c 300)"
+"$cli" message clear > /dev/null 2>> "$log"
 
-show kept-camera 0x1100000a1234
+"$cli" live cue '{"kind":"input","input":"0x1100000a1234","macro":"call"}' > /dev/null 2>> "$log"
+ran="$(message)"
+"$cli" message clear > /dev/null 2>> "$log"
 "$cli" live freeze > /dev/null 2>> "$log"
 crash '"frozen":true'
 wait_for --within 10 "the camera to come back frozen" '[ -n "$(feeding 0)" ] && [ "$(screen "s[\"live\"][\"slide\"][\"kind\"] == \"input\" and s[\"screens\"][\"frozen\"]")" = True ]' '"$cli" live status' \
   && ok "a camera live and frozen comes back after a crash, frozen" || fail "the frozen camera after a crash: $("$cli" live status 2>&1 | head -c 300)"
+again="$(message)"
+[ "$ran" = parent ] && [ "$again" = None ] \
+  && ok "a camera put back after a crash doesn't run its macro again" || fail "the macro's camera after a crash: its message was '$ran', then '$again' once back"
 "$cli" live unfreeze > /dev/null 2>> "$log"
 
 "$cli" stage note "Beside the camera" > /dev/null 2>> "$log"
