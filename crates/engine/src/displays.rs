@@ -73,11 +73,28 @@ pub struct KeptDisplay {
     pub height: u32,
     pub x: i32,
     pub y: i32,
+    /// The numbers of the displays with its name seen plugged in beside it, which can't be it.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub beside: Vec<String>,
 }
 
 impl KeptDisplay {
+    /// Whether both are one display: the same number, or the same place where no two were seen
+    /// at once, as when it was chosen for a second screen under a new number.
     fn is(&self, other: &Self) -> bool {
-        self.id == other.id && self.name == other.name
+        self.name == other.name
+            && (self.id == other.id
+                || ((self.x, self.y) == (other.x, other.y)
+                    && !self.beside.contains(&other.id)
+                    && !other.beside.contains(&self.id)))
+    }
+
+    /// Whether it could have come back as this display. The operator's own is only ever one kept
+    /// in the main display's place.
+    fn could_be(&self, display: &Display) -> bool {
+        self.name == display.name
+            && !self.beside.contains(&display.id)
+            && (!display.main || (self.x, self.y) == (display.x, display.y))
     }
 }
 
@@ -90,6 +107,7 @@ impl From<&Display> for KeptDisplay {
             height: display.height,
             x: display.x,
             y: display.y,
+            beside: Vec::new(),
         }
     }
 }
@@ -114,8 +132,15 @@ impl Kept {
         }
     }
 
-    /// The choice applied, or None when it names a display that isn't connected. The other
-    /// screens' displays are kept as they are now, so one chosen for two screens is known as the
+    fn display(&self, screen: DisplayScreen) -> Option<&KeptDisplay> {
+        match self.of(screen) {
+            KeptPlacement::Display { display, .. } => Some(display),
+            KeptPlacement::Unchosen | KeptPlacement::Window | KeptPlacement::Off => None,
+        }
+    }
+
+    /// The choice applied, or None when it names a display that isn't connected. Another screen
+    /// already on that display is kept in the place it has now, so both are known to be on the
     /// same one.
     #[must_use]
     pub fn with(&self, choice: &DisplayChoice, displays: &[Display]) -> Option<Self> {
@@ -132,14 +157,39 @@ impl Kept {
         };
         let mut kept = self.clone();
         for screen in DisplayScreen::ALL {
-            if let Some(found) = self.found(screen, displays)
+            if let Some(on) = self.found(screen, displays)
+                && let Placement::Display { display, .. } = &choice.placement
+                && on.id == *display
                 && let KeptPlacement::Display { display, .. } = kept.of_mut(screen)
             {
-                *display = found.into();
+                (display.x, display.y) = (on.x, on.y);
             }
         }
         *kept.of_mut(choice.screen) = placement;
-        Some(kept)
+        Some(kept.noted(displays))
+    }
+
+    /// This with the displays now plugged in beside each screen's own noted, so none of them is
+    /// taken for it once it's unplugged. The kept display itself stays as it was chosen, so it's
+    /// known again even after another was taken for it.
+    #[must_use]
+    pub fn noted(mut self, displays: &[Display]) -> Self {
+        for screen in DisplayScreen::ALL {
+            let on = self.found(screen, displays).map(|on| on.id.clone());
+            if let Some(on) = on
+                && let KeptPlacement::Display { display: kept, .. } = self.of_mut(screen)
+            {
+                for display in displays {
+                    if display.name == kept.name
+                        && display.id != on
+                        && !kept.beside.contains(&display.id)
+                    {
+                        kept.beside.push(display.id.clone());
+                    }
+                }
+            }
+        }
+        self
     }
 
     /// This with the audience screen, while it isn't chosen, on the display it fills. `filled`
@@ -156,69 +206,85 @@ impl Kept {
             full_screen: true,
         };
         if let Some(kept) = filled.take()
-            && !DisplayScreen::ALL.into_iter().any(|screen| {
-                matches!(self.of(screen), KeptPlacement::Display { display, .. } if display.is(&kept))
-            })
+            && !DisplayScreen::ALL
+                .into_iter()
+                .any(|screen| self.display(screen).is_some_and(|other| other.is(&kept)))
         {
-            self.audience = on(kept.clone());
-            let found = self.found(DisplayScreen::Audience, displays);
-            *filled = Some(found.map_or(kept, KeptDisplay::from));
+            self.audience = on(kept);
+            self = self.noted(displays);
+            *filled = self.display(DisplayScreen::Audience).cloned();
             return self;
         }
         let taken: Vec<&str> = DisplayScreen::ALL
             .into_iter()
             .filter_map(|screen| Some(self.found(screen, displays)?.id.as_str()))
             .collect();
-        *filled = displays
+        self.audience = displays
             .iter()
             .find(|display| !display.main && !taken.contains(&display.id.as_str()))
-            .map(KeptDisplay::from);
-        self.audience = filled.clone().map_or(KeptPlacement::Window, on);
+            .map_or(KeptPlacement::Window, |display| on(display.into()));
+        self = self.noted(displays);
+        *filled = self.display(DisplayScreen::Audience).cloned();
         self
     }
 
-    /// The connected display a screen's kept one is now, or None while it's unplugged. Displays
-    /// are matched for every screen at once, the surest first: the same number and name, then of
-    /// those with its name the one in its place, the only one its size, the only one left. So one
-    /// display is never taken for two, and one that could be either screen's is taken for neither.
+    /// The connected display a screen's kept one is now, or None while it's unplugged: the one
+    /// with its number and name, else of those it could have come back as the one in its place,
+    /// the only one its size, the only one left. Displays are matched for every screen at once, so
+    /// one is never taken for two, and one that could be either screen's is taken for neither. Two
+    /// screens put on one display under two numbers both stay on it.
     fn found<'a>(&self, screen: DisplayScreen, displays: &'a [Display]) -> Option<&'a Display> {
-        let KeptPlacement::Display {
-            display: wanted, ..
-        } = self.of(screen)
-        else {
-            return None;
+        let wanted = self.display(screen)?;
+        let kept: Vec<&KeptDisplay> = DisplayScreen::ALL
+            .into_iter()
+            .filter_map(|screen| self.display(screen))
+            .collect();
+        let same = |kept: &KeptDisplay| {
+            displays
+                .iter()
+                .find(|display| kept.id == display.id && kept.name == display.name)
         };
-        let mut lost: Vec<&KeptDisplay> = Vec::new();
-        for screen in DisplayScreen::ALL {
-            if let KeptPlacement::Display { display, .. } = self.of(screen)
-                && !lost.iter().any(|other| other.is(display))
-            {
-                lost.push(display);
-            }
+        let shared = |one: &KeptDisplay| {
+            kept.iter()
+                .filter(|other| other.is(one))
+                .find_map(|other| same(other))
+                .filter(|display| one.could_be(display) && (one.x, one.y) == (display.x, display.y))
+        };
+        if let Some(on) = same(wanted).or_else(|| shared(wanted)) {
+            return Some(on);
         }
-        let mut free: Vec<&Display> = displays.iter().collect();
-        let signs: [fn(&KeptDisplay, &Display) -> bool; 4] = [
-            |kept, display| kept.id == display.id,
+        let mut lost: Vec<&KeptDisplay> = kept
+            .iter()
+            .copied()
+            .filter(|kept| same(kept).is_none() && shared(kept).is_none())
+            .collect();
+        let mut free: Vec<&Display> = displays
+            .iter()
+            .filter(|display| !kept.iter().any(|kept| same(kept) == Some(*display)))
+            .collect();
+        let signs: [fn(&KeptDisplay, &Display) -> bool; 3] = [
             |kept, display| (kept.x, kept.y) == (display.x, display.y),
             |kept, display| (kept.width, kept.height) == (display.width, display.height),
             |_, _| true,
         ];
         for sign in signs {
             let fits = |kept: &KeptDisplay, display: &Display| {
-                kept.name == display.name && sign(kept, display)
+                kept.could_be(display) && sign(kept, display)
             };
             let pairs: Vec<(&KeptDisplay, &Display)> = lost
                 .iter()
                 .filter_map(|kept| {
                     let display = only(free.iter().filter(|display| fits(kept, display)))?;
-                    only(lost.iter().filter(|kept| fits(kept, display)))?;
-                    Some((*kept, *display))
+                    lost.iter()
+                        .filter(|other| fits(other, display))
+                        .all(|other| other.is(kept))
+                        .then_some((*kept, *display))
                 })
                 .collect();
-            if let Some((_, display)) = pairs.iter().find(|(kept, _)| kept.is(wanted)) {
+            if let Some((_, display)) = pairs.iter().find(|(kept, _)| *kept == wanted) {
                 return Some(display);
             }
-            lost.retain(|kept| !pairs.iter().any(|(found, _)| found.is(kept)));
+            lost.retain(|kept| !pairs.iter().any(|(found, _)| found == kept));
             free.retain(|display| !pairs.iter().any(|(_, taken)| taken.id == display.id));
         }
         None

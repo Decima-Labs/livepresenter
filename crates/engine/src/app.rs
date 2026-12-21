@@ -333,8 +333,10 @@ pub struct App {
     /// The latest frame of a video playing behind the words, so the next slide with the same
     /// background carries on from it rather than from the video's first frame.
     behind: Option<Picture>,
-    /// Where each screen goes, kept in displays.json.
+    /// The home's displays.json.
     displays: Option<crate::settings::Store<Kept>>,
+    /// Where each screen goes, as last kept.
+    kept: Kept,
     /// The displays as last looked at, each with its monitor when it's a real one.
     listed: Vec<(Display, Option<MonitorHandle>)>,
     /// The display the audience screen fills while none is chosen for it, for as long as the
@@ -406,6 +408,7 @@ impl App {
             levels: Arc::default(),
             walls: None,
             displays: None,
+            kept: Kept::default(),
             listed: Vec::new(),
             filled: None,
             placed: None,
@@ -443,6 +446,7 @@ impl App {
     /// Keeps where each screen goes in `displays`, and sets `staging` while a stage screen is
     /// in a window.
     pub fn placing(mut self, displays: crate::settings::Store<Kept>, staging: Staging) -> Self {
+        self.kept = displays.get();
         self.displays = Some(displays);
         self.staging = staging;
         self
@@ -482,7 +486,8 @@ impl App {
         }
         self.next_look = Instant::now() + DISPLAY_LOOK;
         let displays = self.shown_displays();
-        let kept = self.kept().filling(&mut self.filled, &displays);
+        self.note_displays(&displays);
+        let kept = self.kept.clone().filling(&mut self.filled, &displays);
         let plan = kept.plan(DisplayScreen::Audience, &displays);
         if self.placed.as_ref() != Some(&plan) {
             tracing::info!(screen = "audience", plan = ?plan, "screen placed");
@@ -644,10 +649,19 @@ impl App {
         );
     }
 
-    fn kept(&self) -> Kept {
-        self.displays
-            .as_ref()
-            .map_or_default(crate::settings::Store::get)
+    /// Notes which displays are plugged in beside each screen's own, and keeps that for after a
+    /// restart. What can't be written still holds for as long as the engine runs.
+    fn note_displays(&mut self, displays: &[Display]) {
+        let noted = self.kept.clone().noted(displays);
+        if noted == self.kept {
+            return;
+        }
+        self.kept = noted;
+        if let Some(store) = &self.displays
+            && let Err(error) = store.set(self.kept.clone())
+        {
+            tracing::warn!("the displays seen couldn't be kept: {error:#}");
+        }
     }
 
     fn shown_displays(&self) -> Vec<Display> {
@@ -660,7 +674,7 @@ impl App {
     fn watches_displays(&self) -> bool {
         DisplayScreen::ALL.into_iter().any(|screen| {
             matches!(
-                self.kept().of(screen),
+                self.kept.of(screen),
                 crate::displays::KeptPlacement::Display { .. }
                     | crate::displays::KeptPlacement::Unchosen
             )
@@ -674,7 +688,7 @@ impl App {
     ) -> Result<Displays, Refused> {
         self.place(event_loop);
         if let Some(choice) = choice {
-            let Some(kept) = self.kept().with(&choice, &self.shown_displays()) else {
+            let Some(kept) = self.kept.with(&choice, &self.shown_displays()) else {
                 return Err((
                     ProblemCode::DisplayNotFound,
                     "choose a display from livepresenter screens displays".to_owned(),
@@ -683,13 +697,14 @@ impl App {
             self.displays
                 .as_ref()
                 .ok_or_else(|| anyhow::anyhow!("this engine keeps no display choices"))
-                .and_then(|store| store.set(kept))
+                .and_then(|store| store.set(kept.clone()))
                 .map_err(|error| (ProblemCode::SettingsStoreFailed, format!("{error:#}")))?;
+            self.kept = kept;
             tracing::info!(screen = ?choice.screen, "screen's display chosen");
             self.place(event_loop);
         }
         let displays = self.shown_displays();
-        let kept = self.kept().filling(&mut self.filled, &displays);
+        let kept = self.kept.clone().filling(&mut self.filled, &displays);
         Ok(Displays {
             screens: DisplayScreen::ALL
                 .into_iter()

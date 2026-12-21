@@ -13,7 +13,9 @@
 # it's given a display, then fills a second monitor while the audience screen stays on the projector, keeps it across a
 # restart, goes nowhere while that monitor is unplugged and finds it again under a new number. With each screen on one of
 # two displays of the same name, unplugging either takes only its own screen off, and the other stays where it was; two
-# screens put on the one display both follow it to its new number
+# screens put on the one display both follow it to its new number. Where the operator's own displays have the projector's
+# name, unplugging it never puts the words on the main one or on another seen beside it, even after a restart; one plugged
+# in since is taken for it, but the projector is kept as chosen and gets the audience screen again once it's back
 # Owns: ^crates/engine/src/displays\.rs$
 # Owns: ^crates/engine/src/server/display_routes\.rs$
 # Paths: ^crates/engine/
@@ -74,6 +76,7 @@ start_engine() {
 stop_engine() {
   stop_pid "$engine_pid" || fail "engine $engine_pid didn't stop"
 }
+twin_mac='{"id":"1","name":"EPSON PJ","width":1920,"height":1080,"x":0,"y":0,"main":true}'
 mac='{"id":"1","name":"Built-in Retina Display","width":3024,"height":1964,"x":0,"y":0,"main":true}'
 # plug <displays as JSON objects...>: the displays the Mac has from now on
 plug() {
@@ -125,6 +128,30 @@ placed fresh-twin-gone "a['on'] == '6' and not s['shown']" \
   && ok "with nothing chosen for the audience screen, unplugging the stage screen's display of the same name leaves the audience screen up" \
   || fail "first run, the stage screen's of two alike unplugged: $(head -c 600 "$evidence/displays-fresh-twin-gone.json")"
 [ "$(field "$home/displays.json" audience)" = '{"to": "unchosen"}' ] && ok "choosing the stage screen's display chose none for the audience screen" || fail "displays.json: $(cat "$home/displays.json")"
+stage --off || fail "taking the stage screen off: $(head -c 300 "$evidence/stage.err")"
+stop_engine
+# The operator's own display is the projector's twin
+plug "$twin_mac" "$(projector 2 3024)"
+start_engine
+listed fresh-own-twin "a['on'] == '2'" || fail "first run, the operator's display alike: $(head -c 600 "$evidence/displays-fresh-own-twin.json")"
+plug "$twin_mac"
+placed fresh-own-twin-gone "not a['shown'] and a['chosen']['connected'] is False" \
+  && ok "with nothing chosen and the projector unplugged, the words never land on the operator's display of the same name" \
+  || fail "first run, the operator's display alike, projector unplugged: $(head -c 600 "$evidence/displays-fresh-own-twin-gone.json")"
+plug "$twin_mac" "$(projector 2 3024)"
+placed fresh-own-twin-back "a['on'] == '2' and a['chosen']['connected']" && ok "plugged back in, the projector gets the audience screen again" \
+  || fail "first run, the operator's display alike, projector back: $(head -c 600 "$evidence/displays-fresh-own-twin-back.json")"
+plug "$twin_mac" "$(projector 6 3024)"
+placed fresh-own-twin-renumbered "a['on'] == '6'" && ok "and under a new number too" \
+  || fail "first run, the operator's display alike, projector renumbered: $(head -c 600 "$evidence/displays-fresh-own-twin-renumbered.json")"
+stop_engine
+# A displays.json from before the displays seen beside each screen's own were kept
+plug "$twin_mac"
+setup_to "$home/displays.json" printf '{"audience":{"to":"display","display":{"id":"2","name":"EPSON PJ","width":1920,"height":1080,"x":3024,"y":0},"full_screen":true}}\n'
+start_engine
+listed old-own-twin "not a['shown'] and a['chosen']['connected'] is False" \
+  && ok "started with the projector out and the operator's display never seen beside it, the words don't land on that display" \
+  || fail "an older displays.json, the operator's display alike: $(head -c 600 "$evidence/displays-old-own-twin.json")"
 stop_engine
 
 plug "$mac" "$(projector 2 3024)"
@@ -208,15 +235,48 @@ plug "$mac" "$(projector 12 4944)" "$(projector 11 3024)"
 placed twins-back "a['on'] == '11' and s['on'] == '12'" && ok "both back under new numbers, each screen finds the one in its old place" \
   || fail "two alike plugged back in: $(head -c 600 "$evidence/displays-twins-back.json")"
 
-# One display for both screens, the second chosen once the display has a new number
-plug "$mac" "$(projector 14 3024)"
+# The operator's own displays are the projector's twins: the main one, and a second one plugged in after the choice
+kept_audience() { python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]))["audience"]["display"]; sys.exit(0 if (d["id"], d["x"]) == ("2", 3024) else 1)' "$home/displays.json"; }
+plug "$twin_mac" "$(projector 2 3024)" "$(monitor 4)"
+placed own-twin "len(r['displays']) == 3" && stage --off && choose 2 || fail "choosing the operator's twin: $(head -c 300 "$evidence/choose.err")"
+plug "$twin_mac" "$(monitor 4)"
+placed own-twin-gone "not a['shown'] and a['chosen']['connected'] is False" \
+  && ok "with the chosen projector unplugged, the words never land on the operator's display of the same name" \
+  || fail "the operator's display alike, projector unplugged: $(head -c 600 "$evidence/displays-own-twin-gone.json")"
+stage 4 && kept_audience && ok "choosing the stage screen's display while the projector is out keeps the projector as it was chosen" \
+  || fail "choosing the stage screen's display with the projector out kept: $(cat "$home/displays.json")"
+plug "$twin_mac" "$(projector 2 3024)" "$(projector 20 -1920)" "$(monitor 4)"
+placed own-second "a['on'] == '2'" || fail "a second display alike: $(head -c 600 "$evidence/displays-own-second.json")"
+plug "$twin_mac" "$(projector 20 -1920)" "$(monitor 4)"
+placed own-second-gone "not a['shown'] and a['chosen']['connected'] is False" \
+  && ok "nor on a second display of the same name plugged in after the choice" \
+  || fail "a second display alike, projector unplugged: $(head -c 600 "$evidence/displays-own-second-gone.json")"
+stop_engine
+start_engine
+listed own-second-restart "not a['shown'] and a['chosen']['connected'] is False" && ok "nor after a restart while the projector is out" \
+  || fail "a second display alike, restarted: $(head -c 600 "$evidence/displays-own-second-restart.json")"
+plug "$twin_mac" "$(projector 20 -1920)" "$(projector 21 4944)" "$(monitor 4)"
+placed stand-in "a['on'] == '21'" && ok "one of the same name plugged in since is taken for the projector" \
+  || fail "a stand-in for the projector: $(head -c 600 "$evidence/displays-stand-in.json")"
+stage --off && stage 4 && kept_audience && ok "choosing the stage screen's display meanwhile keeps the projector, not the stand-in" \
+  || fail "choosing the stage screen's display beside the stand-in kept: $(cat "$home/displays.json")"
+plug "$twin_mac" "$(projector 20 -1920)" "$(projector 21 4944)" "$(projector 2 3024)" "$(monitor 4)"
+placed own-back "a['on'] == '2'" && ok "the projector itself plugged back in gets the audience screen again" \
+  || fail "the projector back beside the stand-in: $(head -c 600 "$evidence/displays-own-back.json")"
+
+# One display for both screens, the second chosen once the display has a new number and place
+plug "$mac" "$(projector 14 3100)"
 placed shared-first "a['on'] == '14'" && stage 14 && placed shared "a['on'] == '14' and s['on'] == '14'" \
   || fail "both screens on one display: $(head -c 600 "$evidence/displays-shared.json")"
-plug "$mac" "$(projector 15 3024)"
+plug "$mac" "$(projector 15 3100)"
 placed shared-replugged "a['on'] == '15' and s['on'] == '15'" && ok "two screens put on the one display both follow it to its new number" \
   || fail "the shared display plugged back in: $(head -c 600 "$evidence/displays-shared-replugged.json")"
+plug "$mac" "$(projector 15 3100)" "$(projector 2 3024)"
+placed shared-apart "a['on'] == '2' and s['on'] == '15'" \
+  && ok "the audience screen's own projector plugged back in beside it gets the words, and the stage screen stays where it was chosen" \
+  || fail "the audience screen's own projector back beside the shared display: $(head -c 600 "$evidence/displays-shared-apart.json")"
 plug "$mac" "$(projector 7 3024)"
-placed ready "a['on'] == '7'"
+placed ready "len(r['displays']) == 2" && choose 7 || fail "choosing the projector for the refusals: $(head -c 300 "$evidence/choose.err")"
 
 port="$(field "$home/engine.json" port)"
 token="$(cat "$home/api-token")"
