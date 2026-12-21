@@ -840,6 +840,10 @@ async fn media_delete(
         Ok(id) => id,
         Err(response) => return *response,
     };
+    // An import under the same id would put another file in its place.
+    if let Some(refusal) = media_routes::unarmed_on_screen(&shared, &caller, [&id]).await {
+        return refusal;
+    }
     match shared.media.delete(&id) {
         Ok(item) => {
             tracing::info!(by = caller.id, media = %id, "deleted media");

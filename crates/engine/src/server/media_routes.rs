@@ -18,6 +18,7 @@ use livepresenter_api::library::{
     MediaUse, MediaVolume, MissingMedia, MissingMediaList, Slide,
 };
 use livepresenter_api::macros::MacroSteps;
+use livepresenter_api::screens::{OutputName, Wall};
 use livepresenter_api::{ArmedScope, ProblemCode, Scope, routes};
 
 use super::song_routes::refused;
@@ -82,6 +83,9 @@ async fn swap(
         Ok(request) => request,
         Err(response) => return *response,
     };
+    if let Some(refusal) = unarmed_on_screen(&shared, &caller, [&id, &with]).await {
+        return refusal;
+    }
     match shared.media.swap(&id, &with) {
         Ok(item) => {
             tracing::info!(by = caller.id, media = %id, %with, "swapped two media items' files");
@@ -140,16 +144,8 @@ async fn keep_settings(
         Err(response) => return *response,
     };
     let trusted = trusted(shared, caller, ArmedScope::LiveControl);
-    if !trusted {
-        match on_screen(shared, &id).await {
-            Ok(false) => {}
-            Ok(true) => {
-                if let Some(refusal) = unarmed_agent(shared, caller, ArmedScope::LiveControl) {
-                    return refusal;
-                }
-            }
-            Err(response) => return response,
-        }
+    if let Some(refusal) = unarmed_on_screen(shared, caller, [&id]).await {
+        return refusal;
     }
     let was = shared.media.orientation(&id);
     match shared.media.set_settings(&id, next) {
@@ -187,8 +183,35 @@ async fn keep_settings(
     }
 }
 
-/// Whether any screen shows the item now: live, behind the words, in the live layout or as a prop.
+/// Refuses an agent a change to items when a screen shows one, unless it may run the screens now. A
+/// playing video opens its file and reads its turn again on every loop, so the change would show.
+pub(super) async fn unarmed_on_screen<const N: usize>(
+    shared: &Shared,
+    caller: &Caller,
+    items: [&MediaId; N],
+) -> Option<Response> {
+    if trusted(shared, caller, ArmedScope::LiveControl) {
+        return None;
+    }
+    for media in items {
+        match on_screen(shared, media).await {
+            Ok(false) => {}
+            Ok(true) => return unarmed_agent(shared, caller, ArmedScope::LiveControl),
+            Err(response) => return Some(response),
+        }
+    }
+    None
+}
+
+/// Whether any screen shows the item now: live, behind the words, in the live layout, as a prop or
+/// as an output's back wall.
 async fn on_screen(shared: &Shared, media: &MediaId) -> Result<bool, Response> {
+    let outputs = shared.settings.get().outputs;
+    if OutputName::ALL.into_iter().any(
+        |output| matches!(&outputs.of(output).wall, Some(Wall::Media { media: wall }) if wall == media),
+    ) {
+        return Ok(true);
+    }
     let showing = ask(&shared.proxy, None, |reply| {
         UserEvent::Showing(media.clone(), reply)
     })

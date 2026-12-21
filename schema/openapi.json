@@ -12333,7 +12333,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Delete a media item and its files",
+        "summary": "Delete a media item and its files. An assistant deletes an item that is on a screen only with live:control and while a person lets AI run the screens",
         "x-cli": "media delete",
         "x-scope": "library:write"
       },
@@ -12645,7 +12645,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Swap a media item's file with another item's of the same kind",
+        "summary": "Swap a media item's file with another item's of the same kind. An assistant swaps an item that is on a screen only with live:control and while a person lets AI run the screens",
         "x-cli": "media swap",
         "x-scope": "library:write"
       }

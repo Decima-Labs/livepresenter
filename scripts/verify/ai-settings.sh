@@ -1,10 +1,11 @@
 #!/bin/bash
-# Proves: An assistant's token can't change the live screens through the settings routes unless it holds the scope that
-# runs them and a person has armed AI. Without both, a changed output (its size) or stream theme is refused, and so is
-# a turn or a scaling of a picture that is live, a prop, behind a song's words or in the live layout, with the frame and
-# the kept settings as they were. The same assistant still changes the settings nobody sees live and turns a picture
-# that isn't up, which doesn't push an edited stream theme to the stream; once armed it may do it all; and a person's
-# token needs no arm. A setting a command doesn't mention stays: `settings set`, `media settings` and the assistant's
+# Proves: An assistant's token can't change the live screens through the settings and media routes unless it holds the
+# scope that runs them and a person has armed AI. Without both, a changed output (its size) or stream theme is refused,
+# and so is a turn or a scaling of a picture that is live, a prop, behind a song's words, in the live layout or an
+# output's back wall, with the frame and the kept settings as they were. A video looping live, behind a song's words or
+# as a back wall looks the same two loops after the assistant tries to turn it, swap its file or delete it. The same
+# assistant still changes the settings nobody sees live, and turns, swaps and deletes items that aren't up, which
+# doesn't push an edited stream theme to the stream; once armed it may do it all; and a person's token needs no arm. A setting a command doesn't mention stays: `settings set`, `media settings` and the assistant's
 # settings_change and media_settings_change change only what they are given, inside one output too, `--clear` and null
 # clear one, and a change that isn't one is refused whole
 # Owns: ^crates/engine/src/server/settings_routes\.rs$
@@ -14,7 +15,7 @@
 # Paths: ^crates/api/src/(settings|client|openapi|command)\.rs$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/ai-settings.sh [--bin <dir>]: launches the built engine on a scratch home with a picture, a song and two assistants' tokens, and proves an assistant changes the live screens through the settings routes only while a person has armed AI, and that the CLI and the assistant's tools keep every setting they aren't given"
+usage="usage: scripts/verify/ai-settings.sh [--bin <dir>]: launches the built engine on a scratch home with pictures, videos, songs and two assistants' tokens, and proves an assistant changes the live screens through the settings and media routes only while a person has armed AI, and that the CLI and the assistant's tools keep every setting they aren't given"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -55,18 +56,24 @@ trap cleanup EXIT
 shasum -a 256 "$engine" "$cli" > "$evidence/revision.txt"
 field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
 
-# Red with a white top-left corner, so a turn shows.
-for id in board spare; do
+# Red with a white top-left corner, so a turn shows; the other video is blue, so a swap does.
+for id in board spare idle; do
   setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "color=c=red:s=640x360" -vf "drawbox=x=0:y=0:w=160:h=90:color=white:t=fill" -frames:v 1 "$scratch/$id.png"
+done
+for video in clip=red other=blue; do
+  setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "color=c=${video#*=}:s=640x360:r=30:d=1" -vf "drawbox=x=0:y=0:w=160:h=90:color=white:t=fill" -c:v h264_videotoolbox -b:v 2M -pix_fmt yuv420p "$scratch/${video%=*}.mp4"
 done
 LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
 wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 base="http://127.0.0.1:$(field "$home/engine.json" port)"
 
-for id in board spare; do setup_to /dev/null "$cli" media import "$scratch/$id.png" --id "$id" --name "$id"; done
+for file in board.png spare.png idle.png clip.mp4 other.mp4; do setup_to /dev/null "$cli" media import "$scratch/$file" --id "${file%.*}" --name "${file%.*}"; done
+setup_to /dev/null "$cli" media settings clip --loops
 setup_to "$scratch/song.json" printf '%s' '{"id":"held","title":"Held","sections":[{"id":"verse-1","text":"Hold"}],"arrangement":["verse-1"],"background":"board"}'
 setup_to /dev/null "$cli" song add "$scratch/song.json"
+setup_to "$scratch/moving.json" sed 's/"held"/"moving"/; s/"board"/"clip"/' "$scratch/song.json"
+setup_to /dev/null "$cli" song add "$scratch/moving.json"
 setup_to "$scratch/layout.json" printf '%s' '{"id":"boxed","name":"Boxed","items":[{"frame":{"x":0,"y":0,"width":1920,"height":1080},"content":{"kind":"media","media":"board","fit":"fit"}}]}'
 setup_to /dev/null "$cli" layout add < "$scratch/layout.json"
 # theme <background>: the stream's theme, on that colour.
@@ -98,13 +105,13 @@ shows() { "$cli" frame --screen "$1" --out "$scratch/frame.png" > /dev/null 2>> 
 media() { "$cli" media list 2>> "$log" | python3 -I -c 'import json,sys; m=next(m for m in json.load(sys.stdin)["media"] if m["id"]==sys.argv[1]); print(m["scaling"], m["rotation"], m["flip"])' "$1"; }
 # refused <what> <screen> <want for the plain token> <method> <path> <body>: neither assistant changes it unarmed.
 refused() {
-  local what="$1" screen="$2" want="$3" before settings item got_plain got_booth
+  local what="$1" screen="$2" want="$3" before settings items got_plain got_booth
   shift 3
-  before="$(shows "$screen")" settings="$(kept)" item="$(media board)"
+  before="$(shows "$screen")" settings="$(kept)" items="$("$cli" media list)"
   got_plain="$(send "$plain" "$@")" got_booth="$(send "$booth" "$@")"
-  [ "$got_plain" = "$want" ] && [ "$got_booth" = "403 ai_not_armed" ] && [ -n "$before" ] && [ "$(shows "$screen")" = "$before" ] && [ "$(kept)" = "$settings" ] && [ "$(media board)" = "$item" ] \
+  [ "$got_plain" = "$want" ] && [ "$got_booth" = "403 ai_not_armed" ] && [ -n "$before" ] && [ "$(shows "$screen")" = "$before" ] && [ "$(kept)" = "$settings" ] && [ "$("$cli" media list)" = "$items" ] \
     && ok "$what is refused to an assistant nobody armed, and nothing changes" \
-    || fail "$what: the plain assistant got $got_plain, the booth's $got_booth; the $screen screen was $before, now $(shows "$screen"); the settings $(kept); board $(media board)"
+    || fail "$what: the plain assistant got $got_plain, the booth's $got_booth; the $screen screen was $before, now $(shows "$screen"); the settings $(kept); the media $("$cli" media list)"
 }
 
 whole='{"verses_per_slide":2,"ccli_licence":7654321,"stream_theme":"stream-words","song_theme":"stream-words","logo":"spare","lower_third_theme":"stream-words","people":[{"name":"Dan Smith"}],"welcomed":true,"outputs":{"audience":{"scale":90,"x":20,"y":0,"wall":{"kind":"media","media":"spare"}},"stage":{"scale":80,"x":0,"y":0}},"clear_groups":[{"name":"Words","icon":"words","layers":["slide"]}]}'
@@ -127,7 +134,7 @@ theme "#ff0000"
 turn='{"scaling":"fill","rotation":"half"}'
 "$cli" live cue '{"kind":"media","media":"board"}' > /dev/null 2>> "$log" || fail "cueing the picture"
 refused "turning the live picture" audience "403 scope_missing" POST /v1/library/media/board/settings "$turn"
-[ "$(send "$plain" POST /v1/library/media/spare/settings "$turn")" = 200 ] && [ "$(media spare)" = "fill half False" ] \
+[ "$(send "$plain" POST /v1/library/media/idle/settings "$turn")" = 200 ] && [ "$(media idle)" = "fill half False" ] \
   && ok "it still turns a picture that isn't up" || fail "turning a picture that isn't up: $(cat "$evidence/sent.json")"
 "$cli" live show "Amazing grace" > /dev/null 2>> "$log"
 "$cli" prop show board > /dev/null 2>> "$log" || fail "putting the picture up as a prop"
@@ -137,9 +144,57 @@ refused "turning a prop that is up" audience "403 scope_missing" POST /v1/librar
 refused "turning the picture behind a song's words" audience "403 scope_missing" POST /v1/library/media/board/settings "$turn"
 "$cli" live show "Boxed" --layout boxed > /dev/null 2>> "$log" || fail "showing the layout"
 refused "turning the picture in the live layout" audience "403 scope_missing" POST /v1/library/media/board/settings "$turn"
+refused "turning an output's back wall" audience "403 scope_missing" POST /v1/library/media/spare/settings "$turn"
 
-"$cli" live cue '{"kind":"media","media":"board"}' > /dev/null 2>> "$log"
+# corners: the audience screen near its top left and bottom right, 111 white, 100 red, 001 blue and 000 black.
+corners() {
+  shows audience > /dev/null
+  for at in 200:150 1750:950; do
+    "$ffmpeg_cache/bin/ffmpeg" -nostdin -loglevel error -i "$scratch/frame.png" -vf "crop=2:2:$at,scale=1:1,format=rgb24" -frames:v 1 -f rawvideo pipe:1
+  done | python3 -I -c 'import sys; print("".join(str(b // 128) for b in sys.stdin.buffer.read()))'
+}
+decoder() { pgrep -f "hwaccel videotoolbox.*file:$home/media/clip/"; }
+# looped: waits until the video has started again twice, so a pass that opened its file after the last command has shown.
+looped() {
+  local was
+  for _ in 1 2; do
+    was="$(decoder)"
+    wait_for "the video to loop" 'now="$(decoder)" && [ "$now" != "$was" ]' decoder || return 1
+  done
+}
+# steady <what> <method> <path> <body>: neither assistant does it unarmed, and the looping video still looks the same.
+steady() {
+  local what="$1" got now
+  shift
+  got="$(send "$plain" "$@")"
+  looped || fail "$what: the video stopped looping"
+  now="$(corners)" got="$got, $(send "$booth" "$@")"
+  [ "$got $now" = "403 scope_missing, 403 ai_not_armed 111100" ] && ok "$what is refused to an assistant nobody armed, and the video plays on unchanged" || fail "$what: the assistants got $got; the corners are $now, not 111100"
+}
+"$cli" live cue '{"kind":"media","media":"clip"}' > /dev/null 2>> "$log" && "$cli" live play > /dev/null 2>> "$log" || fail "playing the video"
+steady "swapping the live video's file" POST /v1/library/media/clip/swap '{"with":"other"}'
+steady "swapping another video's file with the live one's" POST /v1/library/media/other/swap '{"with":"clip"}'
+steady "turning the live video" PATCH /v1/library/media/clip/settings '{"rotation":"half"}'
+"$cli" media settings clip --rotation none > /dev/null 2>> "$log"
+"$cli" live cue '{"kind":"song","song":"moving"}' > /dev/null 2>> "$log" || fail "cueing the song over the video"
+steady "swapping the video behind a song's words" POST /v1/library/media/clip/swap '{"with":"other"}'
+"$cli" live show "Amazing grace" > /dev/null 2>> "$log"
+[ "$(send "$local_token" PATCH /v1/settings '{"outputs":{"audience":{"scale":50,"wall":{"kind":"media","media":"clip"}}}}')" = 200 ] || fail "the video as the back wall: $(cat "$evidence/sent.json")"
+steady "swapping a back wall's video" POST /v1/library/media/clip/swap '{"with":"other"}'
+steady "turning a back wall's video" PATCH /v1/library/media/clip/settings '{"rotation":"half"}'
+"$cli" media settings clip --rotation none > /dev/null 2>> "$log"
+steady "deleting a back wall's video" DELETE /v1/library/media/clip ''
+again
+[ "$(send "$plain" POST /v1/library/media/clip/swap '{"with":"other"}') $(send "$plain" POST /v1/library/media/other/swap '{"with":"clip"}') $(send "$plain" DELETE /v1/library/media/idle '')" = "200 200 200" ] \
+  && ok "it still swaps and deletes items that aren't up" || fail "items that aren't up: $(cat "$evidence/sent.json")"
+
+"$cli" live cue '{"kind":"media","media":"clip"}' > /dev/null 2>> "$log" && "$cli" live play > /dev/null 2>> "$log" || fail "playing the video again"
 "$cli" mcp arm --minutes 5 > /dev/null 2>> "$log" || fail "arming AI"
+got="$(send "$booth" POST /v1/library/media/clip/swap '{"with":"other"}')"
+looped
+now="$(corners)"
+[ "$got $now" = "200 111001" ] && ok "once a person arms AI, the booth's assistant swaps the live video" || fail "swapping the live video armed: got $got; the corners are $now, not 111001"
+"$cli" live cue '{"kind":"media","media":"board"}' > /dev/null 2>> "$log"
 [ "$(send "$plain" PUT /v1/settings "$smaller")" = "403 scope_missing" ] && [ "$(send "$plain" POST /v1/library/media/board/settings "$turn")" = "403 scope_missing" ] \
   && ok "arming AI doesn't lend the screens to an assistant without their scopes" || fail "the plain assistant, armed: $(cat "$evidence/sent.json")"
 before="$(shows audience)"

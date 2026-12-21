@@ -388,7 +388,7 @@ fn add_library(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, 
             },
             "delete": {
                 "operationId": "media_delete",
-                "summary": "Delete a media item and its files",
+                "summary": "Delete a media item and its files. An assistant deletes an item that is on a screen only with live:control and while a person lets AI run the screens",
                 "x-scope": "library:write",
                 "x-cli": "media delete",
                 "parameters": [id],
@@ -550,7 +550,7 @@ fn add_media_name(
         routes::MEDIA_SWAP.into(),
         json!({ "post": {
             "operationId": "media_swap",
-            "summary": "Swap a media item's file with another item's of the same kind",
+            "summary": "Swap a media item's file with another item's of the same kind. An assistant swaps an item that is on a screen only with live:control and while a person lets AI run the screens",
             "x-scope": "library:write",
             "x-cli": "media swap",
             "parameters": [id],
