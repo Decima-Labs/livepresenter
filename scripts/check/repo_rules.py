@@ -920,7 +920,7 @@ def chunk_times_keep_nanoseconds(files: list[pathlib.Path], problems: list[str])
             "nanoseconds(stat.st_mtime_nsec), )") not in text:
         problems.append(f"{CARRY}: Seen::of must build Self(stat.st_ino, the size, stat.st_mtime, "
                         "nanoseconds(stat.st_mtime_nsec)), keeping each field as stat found it")
-    if re.search(r"#\s*!?\[\s*cfg|cfg!\s*\(|::\s*\*", text):
+    if re.search(r"#\s*!?\[\s*cfg|\bcfg!\s*\(|::\s*\*", text):
         problems.append(f"{CARRY}: no #[cfg], cfg! or glob import, so no second build of carry.rs can hold "
                         "a Seen comparison the first doesn't")
     if "stat.st_mtime, nanoseconds(stat.st_mtime_nsec), )" not in text:
