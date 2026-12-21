@@ -91,7 +91,7 @@ const LOOK_SAYS = {
 // screens show, so Z or the toast's Undo puts it back as it does a slide, a misclick on Room only included.
 async function pickLook(look) {
   const was = lookShowing();
-  if (was === look.id) return;
+  if (was === look.id && !app.screens.look.words_cleared) return;
   if (await send({ area: "live", type: "use_look", look: look.id })) return;
   const backName = everyLook().find((one) => one.id === was)?.name ?? "the screens as they were";
   toast(`${LOOK_SAYS[look.id] ?? `The screens now show ${look.name}.`} Z puts back ${backName}.`, true, null, "Undo", 6000);

@@ -1,7 +1,8 @@
 #!/bin/bash
 # Proves: Runs a service from the keyboard alone, headless, on a scratch home with a two-song playlist split by a
 # header and a made-up Bible, through `app_drive.sh`. ↓ and ↑ pick the playlist's items, stepping over the header and
-# leaving the focus ring on the picked row; Space with nothing up puts the picked song's first slide up; ⌘B opens the
+# leaving the focus ring on the picked row; Space with nothing up puts the picked song's first slide up; Space on a
+# button reached with Tab, or on a menu's choice, is left to press it, and neither it nor ← or → in a menu steps the slides; ⌘B opens the
 # Bible shelf with the cursor in the reference box, where ⇧↩ puts the passage up; ⌘E opens quick edit on the
 # picked song's slide and closes it again; ⇧F10 opens the focused row's menu with its first choice focused, and Esc closes it
 # back onto the row. Tab visits every control on the Run screen once, in order, with a whole focus ring on each, and
@@ -45,6 +46,16 @@ ask space "await d.until(s=>s.cards===2);$(key '{key:" "}')await d.hold(600)"
 [ "$(live_at)" = "gather 0" ] && ok "Space with nothing up puts the picked song's first slide up" || fail "Space with nothing up: live $(live_at)"
 ask next "$(key '{key:" "}')await d.hold(600)"
 [ "$(live_at)" = "gather 1" ] && ok "Space then goes on to the next slide" || fail "Space once a slide is up: live $(live_at)"
+
+# left <init>...: presses each key on whatever has the focus and throws if the app kept it from the control.
+left() { for init; do printf 'if(!document.activeElement.dispatchEvent(new KeyboardEvent("keydown",Object.assign({bubbles:true,cancelable:true},%s))))throw new Error("the app took "+JSON.stringify(%s));' "$init" "$init"; done; }
+setup_to /dev/null "$cli" live cue '{"kind":"song","song":"gather"}'
+ask tab-space "await d.until(()=>d.\$(\"#backBtn\").disabled);d.\$(\"#nextBtn\").focus();$(key '{key:"Tab"}')const on=document.activeElement;if(!on.matches(\"button:not(.card, #shelf .item)\"))throw new Error(\"Tab went to \"+on.outerHTML.slice(0,80));$(left '{key:" "}')await d.hold(600)"
+[ -z "$(ui tab-space error)" ] && [ "$(live_at)" = "gather 0" ] \
+  && ok "Space on a button reached with Tab is left to press it, and the slides stay put" || fail "Space on a button: live $(live_at), $(cat "$evidence/tab-space.json")"
+ask menu-keys "document.activeElement.blur();$(key '{key:"ArrowDown"}')await d.until(s=>s.focus.startsWith(\"item:\"));$(key '{key:"F10",shiftKey:true}')await d.until(s=>s.menu&&s.focus.startsWith(\"menu-item\"));$(left '{key:" "}' '{key:"ArrowRight"}' '{key:"ArrowLeft"}' '{key:"ArrowRight"}')await d.hold(600);$(key '{key:"Escape"}')await d.until(s=>!s.menu)"
+[ -z "$(ui menu-keys error)" ] && [ "$(live_at)" = "gather 0" ] \
+  && ok "Space on a menu's choice is left to press it, and ← and → there leave the slides alone" || fail "Space and the arrows in a menu: live $(live_at), $(cat "$evidence/menu-keys.json")"
 
 ask bible "$(key '{key:"b",metaKey:true}')await d.until(s=>s.focus.startsWith(\"ref:\"))"
 ask passage "d.type(\"#ref\",\"John 3:16\");d.\$(\"#ref\").dispatchEvent(new KeyboardEvent(\"keydown\",{key:\"Enter\",shiftKey:true,bubbles:true,cancelable:true}));await d.hold(1200)"

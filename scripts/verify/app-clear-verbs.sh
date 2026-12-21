@@ -3,7 +3,9 @@
 # operator app headless against it. The live column's clear buttons read "Clear all F1", "Clear words F2", "Clear
 # media F3", "Clear props F4", "Fade audio F5" and "Clear message F6" in that order, with no logo among them; each
 # stays pressable and is full contrast only while its layer is up, and one pressed with nothing up says so. F2 takes
-# the words off and says "Words cleared. Z brings them back."; F2 again leaves them off, and Z brings them back. With
+# the words off and says "Words cleared. Z brings them back."; F2 again leaves them off, and Z brings them back. After
+# F2 the next slide shows its words, whether Next, a click or the CLI puts it up, as in ProPresenter; quick edit's Save
+# and update screen on the cleared slide leaves them off, and a look with the slides off stays off. With
 # Setup › Clears' "Clear all also fades the music" off, as it starts, Clear all leaves the music playing and says
 # nothing of it; switched on, the button's second line reads "and fades music", and F1 fades the music and says
 # "Cleared everything and faded the music. Z puts the screens back."
@@ -32,8 +34,8 @@ setup_to /dev/null "$cli" song add "$scratch/harbour.json"
 
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
 
-# words: whether the audience screen's look shows the slide's words, as True or False.
-words() { "$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("screens", {}).get("look", {}).get("audience", {}).get("slide", True))'; }
+# words: whether the audience screen shows the slide's words, as True or False.
+words() { "$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; l=json.load(sys.stdin).get("screens", {}).get("look", {}); print(l.get("audience", {}).get("slide", True) and not l.get("words_cleared", False))'; }
 playing() { "$cli" audio status 2>> "$log" | python3 -I -c 'import json,sys; p=json.load(sys.stdin).get("playing"); print(p["media"] if p else None)'; }
 key() { printf 'document.activeElement?.blur?.();document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"%s",bubbles:true,cancelable:true}));' "$1"; }
 up() { python3 -I -c 'import json,sys; u=json.load(open(sys.argv[1]))["up"]; print(" ".join(k for k, v in u.items() if v == "true"))' "$evidence/$1.json"; }
@@ -58,6 +60,28 @@ ask f2-again "$(key F2)"'await d.hold(800)'
 [ "$(words)" = False ] && ok "F2 again leaves the words off" || fail "F2 pressed twice: words $(words)"
 ask back "$(key z)"'await d.until(s=>s.up.clearWords==="true")'
 [ "$(words)" = True ] && ok "Z brings the words back" || fail "Z after F2: words $(words), app $(cat "$evidence/back.json")"
+
+clear="$(key F2)"'await d.until(s=>s.up.clearWords==="false");'
+ask then-next "$clear$(key ArrowRight)"'await d.until(s=>s.live===1);await d.hold(400)'
+by_next="$(words)"
+ask then-click "$clear"'d.$$("#cueSlides .card")[0].click();await d.until(s=>s.live===0);await d.hold(400)'
+by_click="$(words)"
+ask then-cli "$clear"
+off="$(words)"
+setup_to /dev/null "$cli" live next
+ask cli-seen 'await d.until(s=>s.live===1)'
+[ "$by_next $by_click $off $(words)" = "True True False True" ] && [ "$(ui then-next up clearWords)" = true ] \
+  && ok "after F2, the next slide shows its words, put up by Next, a click or the CLI" || fail "words after F2 then Next $by_next, a click $by_click, the CLI $(words); app $(cat "$evidence/then-next.json")"
+
+ask resaved "$clear"'d.$$("#cueSlides .card")[1].querySelector(".pen").click();await d.until(()=>!d.$("#quick").hidden);d.type("#quickText","Bring us safely in");d.$("#quickSave").click();await d.until(()=>d.$("#quick").hidden);await d.hold(800)'
+"$cli" live status > "$evidence/resaved.out" 2>> "$log"
+grep -qF "safely" "$evidence/resaved.out" && [ "$(words)" = False ] \
+  && ok "saving the cleared slide's words to the screen leaves them off" || fail "quick edit after F2: words $(words), live $(head -c 400 "$evidence/resaved.out"), app $(cat "$evidence/resaved.json")"
+
+setup_to /dev/null "$cli" live look --audience media,message,props,lower-third
+ask look-off 'd.$$("#cueSlides .card")[0].click();await d.until(s=>s.live===0);await d.hold(400)'
+[ "$(words)" = False ] && ok "a look with the slides off the audience screen stays as set when a slide goes up" || fail "a slide after a look without slides: words $(words)"
+setup_to /dev/null "$cli" live look --audience slide,media,message,props,lower-third
 
 setup_to /dev/null "$cli" audio play walk-in
 ask music 'await d.until(s=>s.playing&&s.up.clearAudioBtn==="true")'

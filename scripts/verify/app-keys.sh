@@ -9,8 +9,8 @@
 # sheet's Open ProPresenter guide button asks the app to open that page; that ⌘F puts the cursor in the
 # library's search box; that Esc there empties the box without clearing the screens; and that a clicker's Page Down
 # and Page Up step the slides with the cursor in that box and with a sheet open, F1 clears the screens over a sheet,
-# Esc closes a sheet without clearing them, the Next and Back buttons show the first keys the sheet lists for them, and Space after F1 goes on from the slide after the one cleared, as in
-# ProPresenter.
+# Esc closes a sheet without clearing them, the Next and Back buttons show the first keys the sheet lists for them, Space after F1 goes on from the slide after the one cleared, as in
+# ProPresenter, and Esc held down asks for a second press, which still clears.
 # Paths: ^crates/app/
 # Paths: ^docs/coming-from-propresenter\.md$
 loop=app-keys
@@ -110,5 +110,12 @@ ask sheet-f1 "$(press document '{key:"/",metaKey:true}')await d.until(s=>s.open)
   && ok "Esc over a sheet leaves the screens alone, and F1 over a sheet clears them" || fail "clear keys over a sheet: after Esc $after_esc, after F1 $(live_at)"
 ask space-after-clear "d.\$(\"#sheetKeys\").close();await d.until(s=>!s.open);$(press document '{key:" "}')await d.hold(800)"
 [ "$(live_at)" = "steps 2" ] && ok "Space after F1 puts up the slide after the one cleared, as in ProPresenter" || fail "Space after Clear all: live $(live_at)"
+
+repeat="$(press document.body '{key:"Escape",repeat:true}')"
+ask esc-held "$(press document.body '{key:"Escape"}')$repeat$repeat$repeat"'await d.hold(500)'
+held_at="$(live_at)"
+ask esc-again "$(press document.body '{key:"Escape"}')"'await d.hold(500)'
+[ "$held_at" = "steps 2" ] && [ "$(ui esc-held clearedToast)" = "Press Esc again to clear all" ] && [ "$(live_at)" = "nothing " ] \
+  && ok "Esc held down clears nothing and asks for a second press, which clears" || fail "Esc held down: live $held_at, app $(cat "$evidence/esc-held.json"), after a second press $(live_at)"
 
 finish

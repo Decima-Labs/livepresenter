@@ -350,7 +350,15 @@ function liveKey() {
 }
 
 function wordsCleared() {
-  return !app.screens.look.audience.slide;
+  return !!app.screens.look.words_cleared || !app.screens.look.audience.slide;
+}
+
+// The same slide put up again after an edit isn't the next slide, so words that were cleared stay off.
+async function showAgain(command) {
+  const cleared = app.screens.look.words_cleared;
+  const refused = await send(command);
+  if (!refused && cleared) await send({ area: "live", type: "set_look", words_cleared: true });
+  return refused;
 }
 
 // Each transition the app offers, as "kind:ms"; Clear is offered a cut or a fade.
@@ -941,7 +949,7 @@ function cueItems(cue, at, from) {
   if (cue.kind === "header") return from ? [{ label: "Edit header…", run: () => editHeader(cue, from) }] : [];
   if (cue.kind === "placeholder") return from ? [{ label: "Fill with…", run: () => pickCue(cue, from).then(() => $("#fillBtn").click()) }] : [];
   if (cue.kind === "media") return mediaItems(cue.media);
-  return [{ label: "Show", run: () => app.link === "up" && !app.sending && !locked() && showSlide(cue, at, from) }];
+  return [{ label: "Show", run: () => app.link === "up" && !app.sending && showSlide(cue, at, from) }];
 }
 
 async function editSong(cue, at, from) {
@@ -1052,7 +1060,7 @@ async function saveQuick(update) {
   renderQuick();
   try {
     const cue = q.spot ? await quickSong(q, words) : await passageSong(q, words);
-    if (live) send({ area: "live", type: "show_cue", cue, slide: q.index, ...fromPart(live.from) });
+    if (live) showAgain({ area: "live", type: "show_cue", cue, slide: q.index, ...fromPart(live.from) });
     if (app.quick === q) closeQuick(true);
   } catch (fault) {
     q.busy = false;
@@ -1568,7 +1576,7 @@ function binTile(button, kind) {
   button.prepend(el("span", { className: "pic" }, el("span", { className: "again" }, "Click to show")));
   button.addEventListener("click", () => { button.armed = button.getAttribute("aria-current") === "true"; }, { capture: true });
   const show = () => {
-    if (button.getAttribute("aria-current") === "true" && app.link === "up" && !app.sending && !locked()) showSlide(app.pick.cue, 0, null);
+    if (button.getAttribute("aria-current") === "true" && app.link === "up" && !app.sending) showSlide(app.pick.cue, 0, null);
   };
   button.addEventListener("click", (event) => {
     if (!button.armed || kind === "audio" || event.detail > 1) return;
@@ -3139,7 +3147,7 @@ async function runFromPlaylist() {
   const live = liveCue();
   const run = live && !live.from ? playlistHolding(live.cue) : null;
   if (!run) return;
-  const refused = await send({ area: "live", type: "show_cue", cue: live.cue, slide: live.index, from: { playlist: run.playlist, at: run.at } });
+  const refused = await showAgain({ area: "live", type: "show_cue", cue: live.cue, slide: live.index, from: { playlist: run.playlist, at: run.at } });
   if (!refused) {
     keepLiveFrom({ playlist: run.playlist, at: run.at, key: cueKey(live.cue) });
     toast(`Running from ${run.name}. Next goes on to its next item.`);
@@ -3396,13 +3404,12 @@ function wordsLive() {
   return live?.type === "text" || (live?.type === "cue" && ["text", "layout"].includes(live.slide?.kind));
 }
 
-// F2 only clears, so a nervous second press leaves the words off; Z is what brings them back.
+// F2 only clears, so a nervous second press leaves the words off; Z or the next slide brings them back.
 async function clearWords() {
   if ($("#clearWords").disabled) return;
   if (wordsCleared()) return toast("Words cleared. Z brings them back.", true);
   if (!wordsLive()) return toast("No words are up.");
-  const { audience, stream } = app.screens.look;
-  if (!await send({ area: "live", type: "set_look", audience: { ...audience, slide: false }, stream: { ...stream, slide: false } })) toast("Words cleared. Z brings them back.", true);
+  if (!await send({ area: "live", type: "set_look", words_cleared: true })) toast("Words cleared. Z brings them back.", true);
 }
 
 function renderMessage() {
@@ -4890,7 +4897,7 @@ function aimAt(index) {
 
 // Return shows the slide picked with Jump to, or the picture or video tile picked with a click.
 function showPicked() {
-  if (app.link !== "up" || app.sending || locked()) return;
+  if (app.link !== "up" || app.sending) return;
   const at = aimedSlide();
   if (at >= 0) return showSlide(app.pick.cue, at, app.pick.from);
   showSlide(app.pick.cue, 0, null);
@@ -5047,11 +5054,12 @@ function lookPicked(e) {
 async function saveServiceLook(e) {
   const s = e.svc;
   const item = named("playlists", s.playlist)?.items[s.at];
-  const cue = { kind: "song", song: e.song.id, ...(s.on && e.theme ? { theme: e.theme } : {}), ...(s.on && e.background ? { background: e.background } : {}), ...(item?.transition ? { transition: item.transition } : {}) };
   e.saved = "Saving";
   $("#edSaved").textContent = e.saved;
   try {
     if (item?.kind !== "song" || item.song !== e.song.id) throw { detail: "The playlist changed since this song was opened from it; open the song from the playlist again." };
+    const { theme: _, background: __, ...bare } = item;
+    const cue = { ...bare, ...(s.on && e.theme ? { theme: e.theme } : {}), ...(s.on && e.background ? { background: e.background } : {}) };
     await invoke("playlist_add", { id: s.playlist, cue, at: s.at });
     const stored = await invoke("playlist_remove", { id: s.playlist, at: s.at + 1 });
     storePlaylist(stored);
@@ -5200,7 +5208,7 @@ async function updateScreen() {
   if (app.edit !== e || !live) return;
   const sung = e.sung[live.cue.arrangement] ?? e.sung[""];
   const slide = sung.indexOf(at);
-  send({ area: "live", type: "show_cue", cue: live.cue, slide: slide >= 0 ? slide : Math.min(live.index, sung.length - 1), ...fromPart(live.from) });
+  showAgain({ area: "live", type: "show_cue", cue: live.cue, slide: slide >= 0 ? slide : Math.min(live.index, sung.length - 1), ...fromPart(live.from) });
 }
 
 // The engine draws the stage screen, so its view is a picture and not typed on. The engine draws one
@@ -5507,6 +5515,14 @@ function dropSlides(onto) {
   const to = e.sections[onto[0]];
   const before = ats.filter(([si, i]) => si === onto[0] && i < onto[1]).length;
   putSlides(e, to, onto[1] - before, takeSlides(e, ats));
+}
+
+// A picked shape, picture or text box goes on its own; the words box stays, as without it the slide has none.
+function deletePicked() {
+  const e = app.edit;
+  if (e.box === null || e.box === undefined) return deleteSlides();
+  const theme = themeById(shownTheme(e));
+  if (slideItems(e, theme)[e.box]?.content.kind !== "words") slideRemove(e, theme);
 }
 
 // A song keeps at least one slide.
@@ -6491,7 +6507,11 @@ $("#themeMenu").addEventListener("keydown", (event) => {
   const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
   if (event.key === "Escape" || event.key === "Tab") closeMenu(true);
   else if (step) items[(at + step + items.length) % items.length]?.focus();
-  else return;
+  else {
+    // Space presses the choice, and neither it nor a sideways arrow steps the slides behind the menu.
+    if ([" ", "ArrowLeft", "ArrowRight"].includes(event.key)) event.stopPropagation();
+    return;
+  }
   event.preventDefault();
   event.stopPropagation();
 });
@@ -8326,6 +8346,8 @@ function picturesTo(now, want) {
     const { audience, stream, stage } = want.screens.look;
     commands.push(look ? { area: "live", type: "use_look", look } : { area: "live", type: "set_look", audience, stream, stage });
   }
+  // A slide or a look going up shows the words, so words that were cleared are cleared after it.
+  if (want.screens.look.words_cleared && commands.length) commands.push({ area: "live", type: "set_look", words_cleared: true });
   if (!same(now.message, want.message)) {
     commands.push(want.message ? { area: "live", type: "show_message", ...want.message } : { area: "live", type: "clear_message" });
   }
@@ -10123,8 +10145,10 @@ function renderSetup() {
     ...Object.entries(LAYER_NAMES).map(([layer, label]) => {
       const button = el("button", { type: "button", className: "check", disabled: !up }, label);
       button.dataset.layer = layer;
-      button.setAttribute("aria-pressed", String(look[screen][layer]));
-      button.addEventListener("click", () => send({ area: "live", type: "set_look", [screen]: { ...look[screen], [layer]: !look[screen][layer] } }));
+      const words = layer === "slide";
+      const on = look[screen][layer] && !(words && look.words_cleared);
+      button.setAttribute("aria-pressed", String(on));
+      button.addEventListener("click", () => send({ area: "live", type: "set_look", [screen]: { ...look[screen], [layer]: !on }, words_cleared: !words && !!look.words_cleared }));
       return button;
     }));
   const stage = el("select", { className: "input", disabled: !up, ariaLabel: "The stage screen shows" },
@@ -10211,7 +10235,7 @@ function fitLook(output) {
   const look = app.screens?.look;
   if (!look) return "Unknown";
   if (output === "stage") return STAGE_SHOWS[look.stage] ?? look.stage;
-  const layers = Object.entries(LAYER_NAMES).filter(([layer]) => look.audience[layer]).map(([, name]) => name);
+  const layers = Object.entries(LAYER_NAMES).filter(([layer]) => look.audience[layer] && !(layer === "slide" && look.words_cleared)).map(([, name]) => name);
   return layers.length === Object.keys(LAYER_NAMES).length ? "Every layer" : layers.length ? layers.join(", ") : "Nothing";
 }
 
@@ -10702,7 +10726,8 @@ $("#softLoop").addEventListener("click", async () => {
 // the sheet can't drift from what the keys do. An `anywhere` key, or the keys `anywhere` lists, work while typing in a box; a
 // `field` key works only in that box. The `live` keys of an entry are the ones a volunteer reaches
 // for mid-service: they work with a sheet open and with the cursor in a one-line box too, as the
-// clear keys and a clicker do in ProPresenter. Esc isn't one, so it closes a sheet first.
+// clear keys and a clicker do in ProPresenter. Esc isn't one, so it closes a sheet first. Held down, only
+// a `repeats` key runs again, so holding Esc never counts as its second press.
 const KEYS = [
   // ProPresenter's clear keys.
   { group: "Clear", keys: ["F1"], label: "Clear all", run: () => clearAll(), anywhere: true, live: ["F1"] },
@@ -10717,16 +10742,16 @@ const KEYS = [
   { group: "Clear", keys: ["F12"], label: "Logo", run: toggleLogo, anywhere: true, live: ["F12"] },
   // Before the group letters, so U unfreezes while frozen and finds a group otherwise.
   { group: "Clear", keys: ["u"], label: "Unfreeze the screens", run: unfreeze, when: () => !!app.screens?.frozen },
-  // Space is Next even on a focused slide, so it never re-sends the slide just clicked. A
-  // presentation clicker sends Page Down and Page Up.
-  { group: "Slides", keys: ["ArrowRight", " ", "PageDown"], label: "Next slide, or the picked item's first when nothing is up; after the last, the next item or the background", run: () => step(1), live: ["PageDown"], button: "#nextBtn" },
-  { group: "Slides", keys: ["ArrowLeft", "PageUp"], label: "Previous slide", run: () => step(-1), live: ["PageUp"], button: "#backBtn" },
+  // Space is Next even on a focused slide, so it never re-sends the slide just clicked, but on another
+  // control reached with Tab it presses that. A presentation clicker sends Page Down and Page Up.
+  { group: "Slides", keys: ["ArrowRight", " ", "PageDown"], label: "Next slide, or the picked item's first when nothing is up; after the last, the next item or the background", run: () => step(1), when: stepsSlides, repeats: true, live: ["PageDown"], button: "#nextBtn" },
+  { group: "Slides", keys: ["ArrowLeft", "PageUp"], label: "Previous slide", run: () => step(-1), when: stepsSlides, repeats: true, live: ["PageUp"], button: "#backBtn" },
   // ProPresenter's slide number. In a song, 1–9 go to a verse first, below.
   { group: "Slides", caps: ["0–9 then ↩"], label: "Go to the slide with that number, counting from 1", match: (event) => slideKeysHere() && slideNumberKey(event), run: slideNumber },
   { group: "Slides", keys: ["Enter"], label: "Show the slide picked with Jump to, or the picture picked with a click", when: () => !document.activeElement?.closest("button:not(.tile, .jump)") && ((slideKeysHere() && aimedSlide() >= 0) || tilePicked()), run: showPicked },
   // A playlist add or move's ⌘Z comes before Put back's.
-  { group: "Playlist", keys: ["Alt+ArrowUp"], label: "Move the open playlist item up", run: () => stepItem(-1), when: () => app.mode === "run" && !!app.pick.from },
-  { group: "Playlist", keys: ["Alt+ArrowDown"], label: "Move the open playlist item down", run: () => stepItem(1), when: () => app.mode === "run" && !!app.pick.from },
+  { group: "Playlist", keys: ["Alt+ArrowUp"], label: "Move the open playlist item up", run: () => stepItem(-1), repeats: true, when: () => app.mode === "run" && !!app.pick.from },
+  { group: "Playlist", keys: ["Alt+ArrowDown"], label: "Move the open playlist item down", run: () => stepItem(1), repeats: true, when: () => app.mode === "run" && !!app.pick.from },
   { group: "Playlist", keys: ["Shift+Enter"], label: "Add the picked song to the playlist beside the library, after its live item, to run next", run: () => addPicked(true), when: canAddPicked },
   { group: "Playlist", keys: ["Enter"], label: "Add the picked song to the playlist beside the library, after its open item", run: () => addPicked(false), when: canAddPicked },
   { group: "Playlist", keys: ["Mod+z"], label: "Undo the last playlist add, replace or move, group transition, or turn of what's on screen", run: undoMove, when: () => app.mode === "run" && !!app.plUndo },
@@ -10736,23 +10761,23 @@ const KEYS = [
   { group: "Song groups", caps: ["A–Z"], label: "Next group whose name starts with the letter, like C for Chorus", match: (event) => /^[a-z]$/i.test(event.key) && slideKeysHere() && groupSlide(event.key.toLowerCase()) >= 0, run: showGroup },
   { group: "Song groups", caps: ["1–9"], label: "That verse", match: (event) => /^[1-9]$/.test(event.key) && slideKeysHere() && groupSlide(event.key) >= 0, run: showGroup },
   // ProPresenter's up and down arrows move through the playlist.
-  { group: "Library", keys: ["ArrowDown"], label: "Pick the next item in the list", run: () => stepRow(1), when: () => app.mode === "run" },
-  { group: "Library", keys: ["ArrowUp"], label: "Pick the item before", run: () => stepRow(-1), when: () => app.mode === "run" },
+  { group: "Library", keys: ["ArrowDown"], label: "Pick the next item in the list", run: () => stepRow(1), repeats: true, when: () => app.mode === "run" },
+  { group: "Library", keys: ["ArrowUp"], label: "Pick the item before", run: () => stepRow(-1), repeats: true, when: () => app.mode === "run" },
   { group: "Library", keys: ["Mod+f"], label: "Search the library", run: () => $("#find").select(), when: () => app.mode === "run", anywhere: true },
   { group: "Library", keys: ["Mod+b"], label: "Look up a Bible passage", run: openBibleKey, when: () => app.mode !== "edit" && !locked(), anywhere: true },
-  { group: "Library", keys: ["Mod+=", "Mod++"], caps: ["⌘+"], label: "Bigger slides", run: () => stepThumbs(40), when: () => app.mode === "run", anywhere: true },
-  { group: "Library", keys: ["Mod+-"], label: "Smaller slides", run: () => stepThumbs(-40), when: () => app.mode === "run", anywhere: true },
+  { group: "Library", keys: ["Mod+=", "Mod++"], caps: ["⌘+"], label: "Bigger slides", run: () => stepThumbs(40), repeats: true, when: () => app.mode === "run", anywhere: true },
+  { group: "Library", keys: ["Mod+-"], label: "Smaller slides", run: () => stepThumbs(-40), repeats: true, when: () => app.mode === "run", anywhere: true },
   { group: "Backup Mac", keys: ["Shift+Mod+t"], label: "Take over from the main Mac", run: takeOver, when: () => app.follow?.state === "following", anywhere: true, live: ["Shift+Mod+t"] },
   // Only when the cursor isn't in the words, so Cmd-C and Backspace there still work on text.
   { group: "Song editor", keys: ["Mod+e"], label: "Edit the slide's words, and close them; in the song editor, back to Run", run: editKey, when: () => app.mode === "edit" || (app.mode === "run" && (!!app.quick || (app.pick.kind === "cue" && quickable(app.pick.cue)))), anywhere: true },
   { group: "Song editor", keys: ["Mod+c"], label: "Copy the picked slides", run: copySlides, when: () => app.mode === "edit" && !String(getSelection()) },
   { group: "Song editor", keys: ["Mod+v"], label: "Paste copied slides after the picked one, in this song or another", run: pasteSlides, when: () => app.mode === "edit" && !!app.slideClip?.length },
-  { group: "Song editor", keys: ["Delete", "Backspace"], label: "Delete the picked slides", run: deleteSlides, when: () => app.mode === "edit" },
-  { group: "Song editor", keys: ["Shift+Mod+z"], label: "Redo", run: () => undoEdit(false), when: () => app.mode === "edit" },
-  { group: "Song editor", keys: ["Mod+z"], label: "Undo", run: () => undoEdit(true), when: () => app.mode === "edit" },
+  { group: "Song editor", keys: ["Delete", "Backspace"], label: "Delete the picked slides", run: deletePicked, when: () => app.mode === "edit" },
+  { group: "Song editor", keys: ["Shift+Mod+z"], label: "Redo", run: () => undoEdit(false), repeats: true, when: () => app.mode === "edit" },
+  { group: "Song editor", keys: ["Mod+z"], label: "Undo", run: () => undoEdit(true), repeats: true, when: () => app.mode === "edit" },
   // Shift+Tab comes first, as a plain Tab entry matches with Shift held too.
-  { group: "Moving around", keys: ["Shift+Tab"], label: "The control before", run: () => tabTo(-1), anywhere: true, live: ["Shift+Tab"] },
-  { group: "Moving around", keys: ["Tab"], label: "The next control; Return or Space presses it", run: () => tabTo(1), anywhere: true, live: ["Tab"] },
+  { group: "Moving around", keys: ["Shift+Tab"], label: "The control before", run: () => tabTo(-1), repeats: true, anywhere: true, live: ["Shift+Tab"] },
+  { group: "Moving around", keys: ["Tab"], label: "The next control; Return or Space presses it", run: () => tabTo(1), repeats: true, anywhere: true, live: ["Tab"] },
   { group: "Moving around", keys: ["Shift+F10"], label: "The focused row or slide's menu", run: openFocusedMenu, anywhere: true },
   { group: "Help", keys: ["?", "Mod+/"], label: "Keyboard shortcuts", run: openShortcuts, anywhere: ["Mod+/"] },
   { group: "Search box", field: "#find", keys: ["Enter"], label: "Open the typed Bible reference", when: () => app.shelf === "bibles" && !!$("#find").value.trim(), run: openTyped },
@@ -10763,8 +10788,8 @@ const KEYS = [
   { group: "Bible reference", field: "#ref", keys: ["Shift+Enter"], label: "Put the passage's first slide live", run: passageLive },
   { group: "Bible reference", field: "#ref", keys: ["Enter"], label: "Open the passage", run: pickPassage },
   { group: "Bible reference", field: "#ref", keys: ["Mod+Enter"], label: "Add the passage to a playlist", run: () => { if (app.pick.cue) openPlaylistSheet(app.pick.cue); } },
-  { group: "Video", field: "#scrub", keys: ["ArrowRight"], label: "Forward 5 seconds", run: () => seekTo(videoNow() + 5000), own: true },
-  { group: "Video", field: "#scrub", keys: ["ArrowLeft"], label: "Back 5 seconds", run: () => seekTo(videoNow() - 5000), own: true },
+  { group: "Video", field: "#scrub", keys: ["ArrowRight"], label: "Forward 5 seconds", run: () => seekTo(videoNow() + 5000), repeats: true, own: true },
+  { group: "Video", field: "#scrub", keys: ["ArrowLeft"], label: "Back 5 seconds", run: () => seekTo(videoNow() - 5000), repeats: true, own: true },
 ];
 
 // While following, a key that would change the screens does nothing; these still work.
@@ -10847,6 +10872,14 @@ function keyMatches(event, spec) {
   return key.length === 1 ? event.key.toLowerCase() === key : event.key === key;
 }
 
+// The editor keeps Space and the arrows from the screens, as a stray one is meant for its words.
+function stepsSlides(event) {
+  if (event.key === "PageDown" || event.key === "PageUp") return true;
+  if (app.mode === "edit") return false;
+  const tabbed = document.documentElement.classList.contains("keyed") && document.activeElement?.matches("button:not(.card, #shelf .item), summary");
+  return event.key !== " " || !tabbed;
+}
+
 // `typing` is where the cursor is: null, "line" for a one-line box, or "text" for any other box.
 function keyFor(event, field, typing, sheet = false) {
   const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
@@ -10855,7 +10888,7 @@ function keyFor(event, field, typing, sheet = false) {
   const anywhere = (k) => k.anywhere === true || !!k.anywhere?.some((spec) => keyMatches(event, spec));
   const reach = (k) => field || (sheet ? live(k) : !typing || anywhere(k) || (typing === "line" && live(k)));
   const allowed = (k) => app.follow?.state !== "following" || KEYS_WHILE_FOLLOWING.has(k.group);
-  return KEYS.find((k) => (k.field ?? null) === field && hit(k) && reach(k) && allowed(k) && (!k.when || k.when()));
+  return KEYS.find((k) => (k.field ?? null) === field && hit(k) && reach(k) && allowed(k) && (!k.when || k.when(event)));
 }
 
 const KEY_CAPS = { " ": "Space", ArrowRight: "→", ArrowLeft: "←", ArrowDown: "↓", ArrowUp: "↑", Tab: "⇥", PageDown: "Page Down", PageUp: "Page Up", Escape: "Esc", Enter: "↩", Backspace: "⌫", Delete: "⌦" };
@@ -10895,7 +10928,7 @@ for (const field of new Set(KEYS.map((k) => k.field).filter(Boolean))) {
     if (!k) return;
     event.preventDefault();
     if (k.own) event.stopPropagation();
-    k.run(event);
+    if (!event.repeat || k.repeats) k.run(event);
   });
 }
 document.addEventListener("keydown", (event) => {
@@ -10912,7 +10945,7 @@ document.addEventListener("keydown", (event) => {
   const k = keyFor(event, null, typing, !!document.querySelector("dialog[open]"));
   if (!k) return;
   event.preventDefault();
-  k.run(event);
+  if (!event.repeat || k.repeats) k.run(event);
 });
 $("#toast").addEventListener("pointerenter", () => holdToast("pointer"));
 $("#toast").addEventListener("pointerleave", () => releaseToast("pointer"));

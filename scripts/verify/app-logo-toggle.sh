@@ -2,7 +2,8 @@
 # Proves: With a logo chosen, words up and the operator app run headless at 1280x800, the Logo toggle sits in the Live
 # header beside the on-air pill, in sight, showing the logo's own picture, and the clear grid no longer holds it: its
 # five layer keys sit three across and then two, each row filling the grid. F12 puts the logo up in the engine,
-# presses the toggle and turns the pill to LOGO; a click on the toggle takes it off again.
+# presses the toggle and turns the pill to LOGO, and held down it leaves the logo up; a click on the toggle takes it
+# off again.
 # Paths: ^crates/app/ui/(app\.js|app\.css|index\.html)$
 loop=app-logo-toggle
 usage="usage: scripts/verify/app-logo-toggle.sh [--bin <dir>]: starts the engine with a logo and words up and the operator app headless at 1280x800, and proves the Logo toggle in the Live header, its picture, F12, the LOGO pill and the clear grid without it"
@@ -27,6 +28,9 @@ ask base 'await d.until(s=>s.link==="up"&&s.pic&&s.pill==="LIVE")'
 ask up 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"F12",bubbles:true,cancelable:true}));await d.until(s=>s.pressed==="true"&&s.pill==="LOGO")'
 "$cli" live status > "$evidence/up.out" 2>> "$log"
 grep -qF '"media":"church-logo"' "$evidence/up.out" && [ "$(ui up pill)" = LOGO ] && [ "$(ui up pressed)" = true ] && ok "F12 puts the logo up, presses the toggle and the pill reads LOGO" || fail "after F12: $(head -c 300 "$evidence/up.out") $(cat "$evidence/up.json")"
+
+ask held 'for(let n=0;n<3;n++)document.dispatchEvent(new KeyboardEvent("keydown",{key:"F12",repeat:true,bubbles:true,cancelable:true}));await d.hold(1200)'
+[ "$(ui held pressed)" = true ] && [ "$(ui held pill)" = LOGO ] && ok "F12 held down leaves the logo up" || fail "F12 held down: $(cat "$evidence/held.json")"
 
 ask off 'd.$("#logoBtn").click();await d.until(s=>s.pressed==="false"&&s.pill!=="LOGO")'
 "$cli" live status > "$evidence/off.out" 2>> "$log"

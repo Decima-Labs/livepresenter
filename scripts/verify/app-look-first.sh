@@ -6,7 +6,7 @@
 # letter pressed in a text box, or after a press outside the slides, changes nothing, and after a click on a slide it
 # jumps. A double-click on a slide only puts it live, and its pencil opens quick edit on it. A first click anywhere on a
 # media bin tile, its name too, only picks it and says to click again, and a second click there or Return puts it on
-# the screens.
+# the screens. With the volunteer lock on, Next after a chip and a second click on a tile still show it.
 # Paths: ^crates/app/ui/(app\.js|app\.css|index\.html)$
 # Paths: ^scripts/verify/app-look-first\.sh$
 loop=app-look-first
@@ -89,5 +89,12 @@ wait_for "a second click to show Dawn" '[ "$(shown)" = dawn:0 ]' shown \
 ask tile-return "$jump"'tile("Ember").querySelector(".pic").click();await d.until(s=>s.again.length===1);await d.hold(500);'"$(key Enter)"'await d.hold(300)'
 wait_for "Return to show the picked tile" '[ "$(shown)" = ember:0 ]' shown \
   && ok "Return shows the bin tile just picked" || fail "Return on a picked tile: live $(shown), app $(cat "$evidence/tile-return.json")"
+
+ask locked "$jump"'d.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=lock]").click();d.$("#lockPass").value="psalm 23";d.$("#lockAgain").value="psalm 23";d.$("#lockForm").requestSubmit();await d.until(()=>"locked" in document.documentElement.dataset);d.$(".modes [data-mode=run]").click();d.$("#shelf .item[data-at]").click();await d.until(s=>s.cards===4&&s.jumps.length===3);jump("Chorus").click();await d.until(s=>s.next===2);d.$("#nextBtn").click();await d.hold(300)'
+wait_for "Next to show the Chorus with the app locked" '[ "$(shown)" = harbour:2 ]' shown \
+  && ok "with the volunteer lock on, Next shows the slide a chip marked NEXT" || fail "Next after a chip with the lock on: live $(shown), app $(cat "$evidence/locked.json")"
+ask locked-tile "$jump"'tile("Dawn").querySelector(".pic").click();await d.until(s=>s.again.length===1);await d.hold(500);tile("Dawn").querySelector(".pic").click();await d.hold(300)'
+wait_for "a second click to show Dawn with the app locked" '[ "$(shown)" = dawn:0 ]' shown \
+  && ok "with the volunteer lock on, a second click on a bin tile shows it" || fail "a second click on a tile with the lock on: live $(shown), app $(cat "$evidence/locked-tile.json")"
 
 finish

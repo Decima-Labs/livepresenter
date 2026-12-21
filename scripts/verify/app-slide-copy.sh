@@ -3,8 +3,10 @@
 # editor, Cmd-click picks two slides and the Chorus button moves both there; Shift-click picks a run of slides and
 # dragging them onto a slide puts them before it; Backspace in the words deletes no slide; Cmd-C copies two
 # slides, one with a label and transition of its own, and Cmd-V pastes them into the other song after its picked
-# slide, label and transition with them; Delete takes the pasted slides out again, and never the song's last slide,
-# which still takes new words
+# slide, label and transition with them; Delete with a shape picked takes only the shape, and with the words box picked
+# nothing; Delete takes the pasted slides out again, and never the song's last slide, which still takes new words. The
+# editor opens with the cursor in the words and keeps it there, and with the cursor in no box Space, → and ← leave the
+# screens alone while a clicker's Page Down still steps them
 # Paths: ^crates/app/ui/(app\.js|index\.html|app\.css|slidecanvas\.js)$
 # Paths: ^scripts/verify/app-slide-copy\.sh$
 loop=app-slide-copy
@@ -64,6 +66,18 @@ ask pasted "$(click 0)$(click 2 meta)$(key c meta)"'d.$("#edDone").click();await
   && [ "$(ui pasted sel)" = '[false, true, true]' ] \
   && ok "Cmd-C copies two slides and Cmd-V pastes them into the other song, label and transition with them" || fail "copying slides between songs: $(song tide) $(cat "$evidence/pasted.json")"
 
+# shapes: how many shapes each slide of the tide song has, as the engine has them.
+shapes() { "$cli" song show tide 2>> "$log" | python3 -I -c 'import json,sys; print([[sum(i["content"]["kind"] == "shape" for i in l["items"]) for l in s.get("looks", [])] for s in json.load(sys.stdin)["sections"]])' 2>> "$log"; }
+pasted=$(song tide)
+ask shaped 'd.$("[data-fmt=shape]").click();await d.until(()=>!!d.$("#canvas .bx .hd"));'"$saved"
+with_shape="$(shapes)"
+ask unshaped "$(key Delete)await d.hold(300);$saved"
+[[ "$with_shape" == *1* ]] && [[ "$(shapes)" != *1* ]] && [ "$(song tide)" = "$pasted" ] \
+  && ok "Delete with a shape picked takes the shape and leaves the slide" || fail "deleting a shape: shapes $with_shape then $(shapes), song $(song tide)"
+ask words-box '{const b=d.$("#canvas .bx.words");const r=b.getBoundingClientRect();b.dispatchEvent(new PointerEvent("pointerdown",{bubbles:true,cancelable:true,button:0,pointerId:1,clientX:r.left+4,clientY:r.top+4}));b.dispatchEvent(new PointerEvent("pointerup",{bubbles:true,button:0,pointerId:1,clientX:r.left+4,clientY:r.top+4}));}await d.until(()=>!!d.$("#canvas .bx.words .hd"));'"$(key Backspace)await d.hold(600);"
+[ -z "$(ui words-box error)" ] && [ "$(song tide)" = "$pasted" ] && ok "Backspace with the words box picked deletes nothing" || fail "Backspace on the words box: $(song tide) $(cat "$evidence/words-box.json")"
+ask repicked "$(click 1)$(click 2 shift)"
+
 ask deleted "$(key Delete)$saved"
 [ "$(song tide)" = '[["verse-1", "Tide comes in", [], []]]' ] \
   && ok "Delete takes the two picked slides out" || fail "deleting two slides: $(song tide) $(cat "$evidence/deleted.json")"
@@ -71,5 +85,15 @@ ask deleted "$(key Delete)$saved"
 ask last "$(click 0)$(key Backspace)"'{const t=d.$("#canvas .bx.words .txt");t.textContent="Tide comes in now";t.dispatchEvent(new Event("input",{bubbles:true}));}await d.hold(600);'"$saved"
 [ "$(song tide)" = '[["verse-1", "Tide comes in now", [], []]]' ] && [ "$(ui last erows)" = '["Tide comes in now"]' ] \
   && ok "Backspace leaves a song its last slide, still open to new words" || fail "deleting the last slide: $(song tide) $(cat "$evidence/last.json")"
+
+live_at() { "$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; l=json.load(sys.stdin)["live"]; print(l.get("cue",{}).get("song","nothing"), l.get("index",""))'; }
+setup_to /dev/null "$cli" live cue '{"kind":"song","song":"harbour"}'
+ask reopened 'd.$("#edDone").click();await d.hold(300);d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Harbour Song").click();await d.hold(300);app.canvas={width:1024,height:768};d.$("#editBtn").click();await d.until(s=>s.title==="Harbour Song"&&s.canvas==="1920x1080");await d.hold(300);if(!document.activeElement.closest("#canvas .txt"))throw new Error("the cursor is on "+document.activeElement.outerHTML.slice(0,80))'
+[ -z "$(ui reopened error)" ] && ok "the editor opens with the cursor in the words, and keeps it there when the canvas takes the display's shape" || fail "opening the editor: $(cat "$evidence/reopened.json")"
+ask stray "$(key ' ')$(key ArrowRight)$(key ' ')$(key ArrowLeft)$(key ArrowRight)await d.hold(800)"
+stray_at="$(live_at)"
+ask clicker "$(key PageDown)await d.hold(800)"
+[ "$stray_at" = "harbour 0" ] && [ "$(live_at)" = "harbour 1" ] \
+  && ok "Space, → and ← in the editor leave the screens alone, and Page Down still goes to the next slide" || fail "Space and the arrows in the editor: live $stray_at, then Page Down $(live_at)"
 
 finish
