@@ -8,7 +8,8 @@
 # checks that every operation in the API document an agent may reach has a tool, and none of the admin ones, and drives
 # the tools built from the document: a read, a JSON body, a path id, a file sent and an answer saved to a new file.
 # It also checks that file and save_to stay inside the engine home or the working folder, refuse a symlink or `..`
-# that leaves those folders, and never open or create the engine's own secret files.
+# that leaves those folders, never open or create the engine's own secret files, refuse a hard link to api-token,
+# refuse a FIFO without hanging, and treat secret names without regard to case.
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -195,6 +196,8 @@ setup_to "$outside" printf 'outside\n'
 setup ln -s "$outside" "$home/escape-link"
 setup_into escape_dir mktemp -d "${scratch%/}/mcp-escape.XXXXXX"
 setup ln -s "$escape_dir" "$home/escape-dir"
+setup ln "$home/api-token" "$home/token-alias"
+setup mkfifo "$home/pipe"
 session built "$plain_token" \
   "$(call 1 settings_show)" \
   "$(call 2 message_add '{"body":{"id":"parent","name":"Parent page","text":"Parent of {Child}, please come"}}')" \
@@ -216,7 +219,12 @@ session built "$plain_token" \
   "$(call 18 playlist_export '{"id":"sunday","save_to":"'"$outside"'.zip"}')" \
   "$(call 19 playlist_export '{"id":"sunday","save_to":"'"$home"'/escape-dir/sunday.zip"}')" \
   "$(call 20 playlist_export '{"id":"sunday","save_to":"'"$home"'/../sunday-escape.zip"}')" \
-  "$(call 21 playlist_export '{"id":"sunday","save_to":"'"$home"'/api-token"}')"
+  "$(call 21 playlist_export '{"id":"sunday","save_to":"'"$home"'/api-token"}')" \
+  "$(call 22 bible_import '{"id":"kjv","name":"King James","license":"Public domain","file":"'"$home"'/token-alias"}')" \
+  "$(call 23 bible_import '{"id":"kjv","name":"King James","license":"Public domain","file":"'"$home"'/pipe"}')" \
+  "$(call 24 bible_import '{"id":"kjv","name":"King James","license":"Public domain","file":"'"$home"'/API-TOKEN"}')" \
+  "$(call 25 playlist_export '{"id":"sunday","save_to":"'"$home"'/TOKENS.JSON"}')" \
+  "$(call 26 playlist_export '{"id":"sunday","save_to":"'"$home"'/Remote.JSON"}')"
 out="$evidence/built.out"
 check "a tool built from the API document reads the settings" "$out" 1 'r["result"].get("isError") is not True and isinstance(json.loads(r["result"]["content"][0]["text"]), dict)'
 check "one sends a JSON body: a message is added" "$out" 2 'json.loads(r["result"]["content"][0]["text"])["id"] == "parent"'
@@ -242,8 +250,15 @@ check "save_to through a symlink folder that leaves is refused" "$out" 19 'r["re
 [ ! -e "$escape_dir/sunday.zip" ] && ok "and writes nothing through that link" || fail "save_to wrote $escape_dir/sunday.zip"
 check "save_to that walks out with .. is refused" "$out" 20 'r["result"].get("isError") is True and "outside the folders" in r["result"]["content"][0]["text"]'
 [ ! -e "$(dirname "$home")/sunday-escape.zip" ] && ok "and writes nothing beside the home" || fail "save_to wrote $(dirname "$home")/sunday-escape.zip"
-check "save_to never creates the engine's token file" "$out" 21 'r["result"].get("isError") is True and ("secret files" in r["result"]["content"][0]["text"] or "couldn" in r["result"]["content"][0]["text"])'
-rm -f "$outside" "$home/escape-link" "$home/escape-dir"
+check "save_to never creates the engine's token file" "$out" 21 'r["result"].get("isError") is True and "secret files" in r["result"]["content"][0]["text"]'
+check "a hard link to api-token is refused" "$out" 22 'r["result"].get("isError") is True and "secret files" in r["result"]["content"][0]["text"]'
+check "a FIFO inside the engine home is refused without hanging" "$out" 23 'r["result"].get("isError") is True and "regular file" in r["result"]["content"][0]["text"]'
+check "a mixed-case secret name is never sent" "$out" 24 'r["result"].get("isError") is True and "secret files" in r["result"]["content"][0]["text"]'
+check "save_to never creates TOKENS.JSON" "$out" 25 'r["result"].get("isError") is True and "secret files" in r["result"]["content"][0]["text"]'
+[ ! -e "$home/TOKENS.JSON" ] && ok "and leaves no TOKENS.JSON behind" || fail "save_to wrote $home/TOKENS.JSON"
+check "save_to never creates Remote.JSON" "$out" 26 'r["result"].get("isError") is True and "secret files" in r["result"]["content"][0]["text"]'
+[ ! -e "$home/Remote.JSON" ] && ok "and leaves no Remote.JSON behind" || fail "save_to wrote $home/Remote.JSON"
+rm -f "$outside" "$home/escape-link" "$home/escape-dir" "$home/token-alias" "$home/pipe"
 rm -rf "${escape_dir:?}"
 
 setup_to "$evidence/huge.in" python3 -I -c 'import sys; sys.stdout.write("{\"pad\":\"" + "x" * (1 << 20) + "\"}\n{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"ping\"}\n")'

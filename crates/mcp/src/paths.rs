@@ -1,8 +1,4 @@
-//! Paths an assistant may read or write. A `file` or `save_to` stays inside the engine's home
-//! or the process working folder, after every symlink is resolved, and never names the
-//! engine's own secrets.
-
-use std::fs::{File, OpenOptions};
+use std::fs::{File, Metadata, OpenOptions};
 use std::path::{Component, Path, PathBuf};
 
 use livepresenter_api::bible::BIBLE_FILE_MAX_BYTES;
@@ -13,10 +9,8 @@ use serde_json::Value;
 
 use super::refused;
 
-/// Files in the engine home an assistant must not read or create.
 const SECRET_NAMES: [&str; 3] = ["api-token", "tokens.json", "remote.json"];
 
-/// The folders `file` and `save_to` may name.
 #[derive(Debug, Clone)]
 pub(crate) struct Roots {
     home: PathBuf,
@@ -24,8 +18,6 @@ pub(crate) struct Roots {
 }
 
 impl Roots {
-    /// The engine home, plus the working folder when that isn't `/` or the user's home.
-    /// A home that can't be resolved allows no path at all.
     pub(crate) fn open(home: &Path) -> Self {
         let Ok(home) = home.canonicalize() else {
             return Self {
@@ -51,11 +43,35 @@ impl Roots {
 
     fn secret(&self, path: &Path) -> bool {
         path.starts_with(&self.home)
-            && path
+            && (path
                 .file_name()
                 .and_then(|name| name.to_str())
-                .is_some_and(|name| SECRET_NAMES.contains(&name))
+                .is_some_and(secret_name)
+                || std::fs::metadata(path).is_ok_and(|metadata| self.secret_metadata(&metadata)))
     }
+
+    fn secret_metadata(&self, metadata: &Metadata) -> bool {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::MetadataExt;
+            SECRET_NAMES.iter().any(|name| {
+                std::fs::metadata(self.home.join(name)).is_ok_and(|secret| {
+                    secret.dev() == metadata.dev() && secret.ino() == metadata.ino()
+                })
+            })
+        }
+        #[cfg(not(unix))]
+        {
+            let _ = metadata;
+            false
+        }
+    }
+}
+
+fn secret_name(name: &str) -> bool {
+    SECRET_NAMES
+        .iter()
+        .any(|secret| name.eq_ignore_ascii_case(secret))
 }
 
 fn allowed_workspace(cwd: &Path) -> bool {
@@ -68,7 +84,6 @@ fn allowed_workspace(cwd: &Path) -> bool {
         .is_none_or(|home| cwd != home)
 }
 
-/// The most a tool may send, matching the engine's own import limits.
 pub(crate) fn send_limit(name: &str) -> u64 {
     match name {
         "bible_import" => BIBLE_FILE_MAX_BYTES as u64,
@@ -78,7 +93,27 @@ pub(crate) fn send_limit(name: &str) -> u64 {
     }
 }
 
-/// Opens `path` to send, only when it is a regular file inside an allowed root.
+fn open_read(path: &Path) -> std::io::Result<File> {
+    let mut options = OpenOptions::new();
+    options.read(true);
+    #[cfg(unix)]
+    std::os::unix::fs::OpenOptionsExt::custom_flags(&mut options, libc::O_NONBLOCK);
+    options.open(path)
+}
+
+fn hard_linked(metadata: &Metadata) -> bool {
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt;
+        metadata.nlink() > 1
+    }
+    #[cfg(not(unix))]
+    {
+        let _ = metadata;
+        false
+    }
+}
+
 pub(crate) fn open_to_send(roots: &Roots, name: &str, path: Option<&Value>) -> Result<File, Value> {
     let path = path
         .and_then(Value::as_str)
@@ -86,6 +121,15 @@ pub(crate) fn open_to_send(roots: &Roots, name: &str, path: Option<&Value>) -> R
     let given = Path::new(path);
     if !given.is_absolute() {
         return Err(refused(&format!("{name}'s file is an absolute path")));
+    }
+    if given
+        .file_name()
+        .and_then(|file_name| file_name.to_str())
+        .is_some_and(secret_name)
+    {
+        return Err(refused(&format!(
+            "{name}'s file is one of the engine's own secret files"
+        )));
     }
     let real = given
         .canonicalize()
@@ -100,13 +144,21 @@ pub(crate) fn open_to_send(roots: &Roots, name: &str, path: Option<&Value>) -> R
             "{name}'s file is one of the engine's own secret files"
         )));
     }
-    let file = File::open(&real)
+    let file = open_read(&real)
         .map_err(|failure| refused(&format!("couldn't open {name}'s file: {}", failure.kind())))?;
     let metadata = file
         .metadata()
         .map_err(|failure| refused(&format!("couldn't read {name}'s file: {}", failure.kind())))?;
     if !metadata.is_file() {
         return Err(refused(&format!("{name}'s file isn't a regular file")));
+    }
+    if roots.secret_metadata(&metadata) {
+        return Err(refused(&format!(
+            "{name}'s file is one of the engine's own secret files"
+        )));
+    }
+    if hard_linked(&metadata) {
+        return Err(refused(&format!("{name}'s file has more than one link")));
     }
     if metadata.len() > send_limit(name) {
         return Err(refused(&format!(
@@ -124,12 +176,19 @@ pub(crate) fn open_to_send(roots: &Roots, name: &str, path: Option<&Value>) -> R
     Ok(file)
 }
 
-/// A new file `save_to` may create: the parent is resolved, the name is one segment, and the
-/// result stays inside an allowed root.
 pub(crate) fn prepare_save(roots: &Roots, name: &str, path: &str) -> Result<PathBuf, Value> {
     let given = Path::new(path);
     if !given.is_absolute() {
         return Err(refused(&format!("{name}'s save_to is an absolute path")));
+    }
+    if given
+        .file_name()
+        .and_then(|file_name| file_name.to_str())
+        .is_some_and(secret_name)
+    {
+        return Err(refused(&format!(
+            "{name}'s save_to is one of the engine's own secret files"
+        )));
     }
     let Some(file_name) = given.file_name() else {
         return Err(refused(&format!("{name}'s save_to names a file")));
@@ -165,7 +224,6 @@ pub(crate) fn prepare_save(roots: &Roots, name: &str, path: &str) -> Result<Path
     Ok(dest)
 }
 
-/// Creates `path` only when nothing is there yet.
 pub(crate) fn create_save(name: &str, path: &Path) -> Result<File, Value> {
     OpenOptions::new()
         .write(true)
