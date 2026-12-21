@@ -4,16 +4,19 @@
 # its colour; that Next from the last slide before it goes to the first slide after it, and Back comes back over it;
 # that cueing a header is refused as header_cue; that an advancing item runs on over a header to the item after;
 # that Add header puts a header above the picked item, which a typed name and a picked colour change in the engine,
-# opens with no slides and no Options, and shows in the Run sheet as a divider; that Remove header takes it out; and
-# that Next from a one-slide song over an empty Sermon placeholder names the song after it, skipping 1 empty, and
-# says it skipped Sermon, and over a camera that isn't connected says it skipped that.
+# opens with no slides and no Options, and shows in the Run sheet as a divider; that Remove header takes it out; that
+# an item added above the open one, as Planning Center or another Mac adds one, leaves Options and Remove acting on
+# the open item, and refuses a change made before the app has read it rather than doubling or losing an item; that a
+# removal's Undo puts the item back in its place with its settings, open again; and that Next from a one-slide song
+# over an empty Sermon placeholder names the song after it, skipping 1 empty, and says it skipped Sermon, and over a
+# camera that isn't connected says it skipped that.
 # Paths: ^crates/app/
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/api/src/(library|problem)\.rs$
 loop=app-playlist-headers
 usage="usage: scripts/verify/app-playlist-headers.sh [--bin <dir>]: starts the engine with a playlist split by a coloured Message header and the operator app headless against it, then checks the header shows as a divider, Next and Back step over it, cueing it is refused, an advancing item runs on over it, and Add header, its name, its colour and Remove header change the playlist in the engine"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,nextSay:$("#nextSay").textContent,toast:$("#toast").classList.contains("on")?$("#toastText").textContent:"",link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),heads:$$("#shelf .item.plhead").map(b=>b.querySelector(".t").textContent+"="+b.style.getPropertyValue("--hc")),title:$("#cueTitle").textContent,meta:$("#cueMeta").textContent,headField:v("#headField"),headName:$("#headName").value,typing:document.activeElement===$("#headName"),slides:$$("#cueSlides .card").length,empty:v("#cueEmpty"),opts:v("#itemOptsBtn"),sheetHeads:$$("#cueSlides .sheethead.plhead").map(b=>b.querySelector(".t").textContent)}'
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,nextSay:$("#nextSay").textContent,toast:$("#toast").classList.contains("on")?$("#toastText").textContent:"",link:$("#link").dataset.state||"",fault:$("#sendErr").textContent,tr:$("#plTransition").value,rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),heads:$$("#shelf .item.plhead").map(b=>b.querySelector(".t").textContent+"="+b.style.getPropertyValue("--hc")),title:$("#cueTitle").textContent,meta:$("#cueMeta").textContent,headField:v("#headField"),headName:$("#headName").value,typing:document.activeElement===$("#headName"),slides:$$("#cueSlides .card").length,empty:v("#cueEmpty"),opts:v("#itemOptsBtn"),sheetHeads:$$("#cueSlides .sheethead.plhead").map(b=>b.querySelector(".t").textContent)}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
@@ -79,6 +82,24 @@ ask sheet "$(pick_row '"Harbour Song"')"'await d.until(s=>s.slides===1);d.$("#sh
 ask removed "$(pick_row '"Worship"')"'await d.until(s=>s.headField);d.$("#headRemove").click();await d.until(s=>!s.rows.includes("Worship"))'
 [ "$(items)" = "song:gather header:Message:#c0392b song:harbour" ] \
   && ok "Remove header takes the header out of the playlist" || fail "removing the header: engine $(items), app $(cat "$evidence/removed.json")"
+
+# cut: the transition kept on Harbour Song's item in the engine.
+cut() { "$cli" playlist show sunday 2>> "$log" | python3 -I -c 'import json,sys; print(*[i.get("transition",{}).get("kind") for i in json.load(sys.stdin)["items"] if i.get("song")=="harbour"])'; }
+transition() { printf 'const c=d.$("#plTransition");c.value="%s";c.dispatchEvent(new Event("change"));' "$1"; }
+ask opened "$(pick_row '"Harbour Song"')"'await d.until(s=>s.title==="Harbour Song"&&s.opts)'
+setup_to /dev/null "$cli" playlist add sunday '{"kind":"header","title":"Welcome"}' --at 0
+ask above 'await d.until(s=>s.rows[0]==="Welcome");'"$(transition cut)"'await d.until(s=>s.tr==="cut"&&app.library.playlists.list.some(p=>p.items.some(i=>i.song==="harbour"&&i.transition)))'
+[ "$(items)" = "header:Welcome song:gather header:Message:#c0392b song:harbour" ] && [ "$(cut)" = cut ] \
+  && ok "with a header added above it elsewhere, the open song's transition still changes on that song" || fail "changing the open item after one was added above: engine $(items), transition $(cut), app $(cat "$evidence/above.json")"
+ask unread 'await invoke("playlist_add",{id:"sunday",cue:{kind:"header",title:"Early"},at:0});'"$(transition dissolve:2000)"'await d.until(s=>s.fault&&s.rows[0]==="Early")'
+[ "$(items)" = "header:Early header:Welcome song:gather header:Message:#c0392b song:harbour" ] && [ "$(cut)" = cut ] && [[ "$(ui unread fault)" == *"Sunday changed since you opened it"* ]] \
+  && ok "a change made before the app has read an item added above is refused, saying the playlist changed, with nothing doubled or lost" || fail "changing an item over an unread add: engine $(items), transition $(cut), app $(cat "$evidence/unread.json")"
+ask taken 'd.$("#plRemove").click();await d.until(s=>!s.rows.includes("Harbour Song")&&s.toast.startsWith("Removed"))'
+[ "$(items)" = "header:Early header:Welcome song:gather header:Message:#c0392b" ] && [ "$(ui taken toast)" = "Removed Harbour Song from Sunday. ⌘Z puts it back." ] \
+  && ok "Remove takes out the open song, though it has moved since it was opened, and offers to put it back" || fail "removing the open item: engine $(items), app $(cat "$evidence/taken.json")"
+ask putback 'd.$("#toastUndo").click();await d.until(s=>s.rows.includes("Harbour Song")&&s.opts&&s.toast.startsWith("Put"))'
+[ "$(items)" = "header:Early header:Welcome song:gather header:Message:#c0392b song:harbour" ] && [ "$(cut)" = cut ] && [ "$(ui putback title)" = "Harbour Song" ] && [ "$(ui putback tr)" = cut ] \
+  && ok "Undo puts the song back in its place with its transition, open again" || fail "undoing a removal: engine $(items), transition $(cut), app $(cat "$evidence/putback.json")"
 
 setup python3 -I -c 'import json,sys; json.dump({"id":"candle","title":"Candle Hymn","sections":[{"id":"verse-1","text":"One small light"}]},open(sys.argv[1],"w"))' "$scratch/candle.json"
 setup_to /dev/null "$cli" song add "$scratch/candle.json"

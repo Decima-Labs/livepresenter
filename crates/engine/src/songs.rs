@@ -10,7 +10,8 @@ use livepresenter_api::library::{
     SongList,
 };
 use livepresenter_api::playlists::{
-    PLAYLIST_ITEMS_MAX, PLAYLISTS_MAX, PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistTheme,
+    PLAYLIST_ITEMS_MAX, PLAYLISTS_MAX, PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistReplace,
+    PlaylistTheme,
 };
 use livepresenter_api::screens::{NoteText, Transition};
 use livepresenter_api::settings::LicenceNumber;
@@ -500,12 +501,28 @@ impl Songs {
         })
     }
 
-    pub fn playlist_remove(&self, id: &PlaylistId, at: u32) -> Result<Playlist, StoreError> {
+    /// Puts a cue in place of the one at `at`, which must still be the one `to.was` names.
+    pub fn playlist_replace(
+        &self,
+        id: &PlaylistId,
+        at: u32,
+        to: PlaylistReplace,
+    ) -> Result<Playlist, StoreError> {
+        self.playlist_change(id, |playlist| {
+            *item(playlist, at as usize, to.was.as_ref())? = to.cue;
+            Ok(())
+        })
+    }
+
+    pub fn playlist_remove(
+        &self,
+        id: &PlaylistId,
+        at: u32,
+        was: Option<&Cue>,
+    ) -> Result<Playlist, StoreError> {
         self.playlist_change(id, |playlist| {
             let at = at as usize;
-            if at >= playlist.items.len() {
-                return Err(no_item(playlist, at));
-            }
+            item(playlist, at, was)?;
             playlist.items.remove(at);
             Ok(())
         })
@@ -548,20 +565,35 @@ impl Songs {
     pub fn playlist_move(
         &self,
         id: &PlaylistId,
-        step: PlaylistMove,
+        step: &PlaylistMove,
     ) -> Result<Playlist, StoreError> {
         self.playlist_change(id, |playlist| {
             let (from, to) = (step.from as usize, step.to as usize);
-            for at in [from, to] {
-                if at >= playlist.items.len() {
-                    return Err(no_item(playlist, at));
-                }
-            }
+            item(playlist, from, step.was.as_ref())?;
+            item(playlist, to, None)?;
             let cue = playlist.items.remove(from);
             playlist.items.insert(to, cue);
             Ok(())
         })
     }
+}
+
+/// The item at `at`, refused when it isn't the one the caller last saw there.
+fn item<'a>(
+    playlist: &'a mut Playlist,
+    at: usize,
+    was: Option<&Cue>,
+) -> Result<&'a mut Cue, StoreError> {
+    if let (Some(now), Some(was)) = (playlist.items.get(at), was)
+        && now != was
+    {
+        return Err(StoreError::Invalid(format!(
+            "{} changed since you opened it: another item is at place {at}, so nothing was done; try again",
+            playlist.name.as_str()
+        )));
+    }
+    let none = no_item(playlist, at);
+    playlist.items.get_mut(at).ok_or(none)
 }
 
 fn no_item(playlist: &Playlist, at: usize) -> StoreError {

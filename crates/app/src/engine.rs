@@ -40,7 +40,7 @@ use livepresenter_api::planning_center::{
     PlanningCenterStatus,
 };
 use livepresenter_api::playlists::{
-    PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistName, PlaylistTheme,
+    PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistName, PlaylistReplace, PlaylistTheme,
 };
 use livepresenter_api::propresenter::{self, ProImport};
 use livepresenter_api::remote::{PairPhone, PairingPin, PhoneRole, RemoteOn, RemoteStatus};
@@ -1285,8 +1285,25 @@ pub fn playlist_remove(
     engine: tauri::State<'_, Engine>,
     id: PlaylistId,
     at: u32,
+    was: Cue,
 ) -> Result<Playlist, Fault> {
-    Ok(engine.client()?.playlist_remove(&id, at)?)
+    Ok(engine.client()?.playlist_remove(&id, at, Some(&was))?)
+}
+
+/// Changes one playlist item where it is, refused when another item is there by now.
+#[tauri::command(async)]
+pub fn playlist_replace(
+    engine: tauri::State<'_, Engine>,
+    id: PlaylistId,
+    at: u32,
+    cue: Cue,
+    was: Cue,
+) -> Result<Playlist, Fault> {
+    let change = PlaylistReplace {
+        cue,
+        was: Some(was),
+    };
+    Ok(engine.client()?.playlist_replace(&id, at, &change)?)
 }
 
 /// Puts a playlist in the folder the operator named, or takes it out of one when `folder` is null.
@@ -1340,10 +1357,14 @@ pub fn playlist_move(
     id: PlaylistId,
     from: u32,
     to: u32,
+    was: Cue,
 ) -> Result<Playlist, Fault> {
-    Ok(engine
-        .client()?
-        .playlist_move(&id, PlaylistMove { from, to })?)
+    let step = PlaylistMove {
+        from,
+        to,
+        was: Some(was),
+    };
+    Ok(engine.client()?.playlist_move(&id, &step)?)
 }
 
 #[tauri::command(async)]

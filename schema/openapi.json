@@ -6211,6 +6211,17 @@
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
+          },
+          "was": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The cue expected at `from`; the move is refused when that place holds another."
           }
         },
         "required": [
@@ -6249,6 +6260,30 @@
         "required": [
           "playlist",
           "at"
+        ],
+        "type": "object"
+      },
+      "PlaylistReplace": {
+        "additionalProperties": false,
+        "description": "Puts a cue in place of the one at a place in a playlist.",
+        "properties": {
+          "cue": {
+            "$ref": "#/components/schemas/Cue"
+          },
+          "was": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The cue expected there; the change is refused when that place holds another."
+          }
+        },
+        "required": [
+          "cue"
         ],
         "type": "object"
       },
@@ -13280,6 +13315,15 @@
               "minimum": 0,
               "type": "integer"
             }
+          },
+          {
+            "description": "The cue expected there, as JSON; the removal is refused when that place holds another",
+            "in": "query",
+            "name": "was",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -13306,6 +13350,64 @@
         },
         "summary": "Take the cue at a place out of a playlist",
         "x-cli": "playlist remove",
+        "x-scope": "library:write"
+      },
+      "put": {
+        "operationId": "playlist_replace",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PlaylistId"
+            }
+          },
+          {
+            "description": "The item's place, counting from 0",
+            "in": "path",
+            "name": "at",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaylistReplace"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Playlist"
+                }
+              }
+            },
+            "description": "The playlist as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put a cue in place of the one at a place in a playlist",
+        "x-cli": "playlist replace",
         "x-scope": "library:write"
       }
     },

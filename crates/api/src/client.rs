@@ -16,7 +16,7 @@ use crate::library::{
 use crate::library::{LayoutId, LookId, MacroId, MessageId, StageLayoutId, TimerId};
 use crate::macros::{Macro, MacroList};
 use crate::messages::{Message, MessageList};
-use crate::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistTheme};
+use crate::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistReplace, PlaylistTheme};
 use crate::propresenter::ProImport;
 use crate::screen_looks::{ScreenLook, ScreenLookList};
 use crate::songs::Song;
@@ -1061,22 +1061,50 @@ impl Client {
         )
     }
 
-    pub fn playlist_remove(&self, id: &PlaylistId, at: u32) -> Result<Playlist, ClientError> {
-        self.delete_json(
-            &routes::PLAYLIST_ITEM
-                .replace("{id}", &id.to_string())
-                .replace("{at}", &at.to_string()),
-        )
+    pub fn playlist_replace(
+        &self,
+        id: &PlaylistId,
+        at: u32,
+        change: &PlaylistReplace,
+    ) -> Result<Playlist, ClientError> {
+        let request = self.agent.put(self.playlist_item(id, at));
+        Ok(accept(self.authorized(request).send_json(change)?)?
+            .body_mut()
+            .read_json()?)
+    }
+
+    /// Takes out the item at `at`, refused when `was` is given and isn't what that place holds.
+    pub fn playlist_remove(
+        &self,
+        id: &PlaylistId,
+        at: u32,
+        was: Option<&Cue>,
+    ) -> Result<Playlist, ClientError> {
+        let mut request = self.authorized(self.agent.delete(self.playlist_item(id, at)));
+        if let Some(was) = was {
+            request = request.query(
+                "was",
+                serde_json::to_string(was).map_err(ureq::Error::Json)?,
+            );
+        }
+        Ok(accept(request.call()?)?.body_mut().read_json()?)
+    }
+
+    fn playlist_item(&self, id: &PlaylistId, at: u32) -> String {
+        let path = routes::PLAYLIST_ITEM
+            .replace("{id}", &id.to_string())
+            .replace("{at}", &at.to_string());
+        format!("{}{path}", self.base)
     }
 
     pub fn playlist_move(
         &self,
         id: &PlaylistId,
-        step: PlaylistMove,
+        step: &PlaylistMove,
     ) -> Result<Playlist, ClientError> {
         self.post_json(
             &routes::PLAYLIST_MOVE.replace("{id}", &id.to_string()),
-            &step,
+            step,
         )
     }
 

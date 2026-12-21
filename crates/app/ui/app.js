@@ -1788,7 +1788,9 @@ async function binDropped(into, given, files) {
     bin.chosen.clear();
     renderBin();
   }
+  app.dropping = into;
   const cues = files ? await importDropped(files) : given;
+  if (into.at < 0) return toast("The item under that drop left the playlist while the files came in, so they're in Media only.");
   if (!cues.length || locked() || app.link !== "up") return;
   const picture = cues.find((cue) => cue.kind === "media" && ["image", "video"].includes(named("media", cue.media)?.kind));
   if ("slide" in into) return picture && slideBackdrop(into.slide, picture.media);
@@ -1817,9 +1819,7 @@ async function binDropped(into, given, files) {
     return;
   }
   showError(null);
-  const was = app.liveFrom;
-  if (rest.length && !append && was?.playlist === playlist.id && was.at >= at) keepLiveFrom({ ...was, at: was.at + rest.length });
-  if (stored) storePlaylist(stored);
+  if (stored) storePlaylist(stored, append ? undefined : inserted(at, rest.length));
   toast(`Added ${cues.length === 1 ? cueLabel(cues[0]) : `${cues.length} item${cues.length === 1 ? "" : "s"}`} to ${playlist.name}`);
 }
 
@@ -1909,14 +1909,47 @@ function pcoLine(playlist) {
   return line;
 }
 
-// A Planning Center check or another Mac can move the playlist under the live item; the place is
-// found again by the item, so Next and the live mark stay on it.
-function refindLiveFrom() {
-  const from = app.liveFrom;
-  const items = from && named("playlists", from.playlist)?.items;
-  if (!items || cueKey(items[from.at]) === from.key) return;
-  const at = items.findIndex((item) => cueKey(item) === from.key);
-  if (at >= 0) keepLiveFrom({ ...from, at });
+function sameJson(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+// Where the item at a place is once its playlist's items read otherwise, or -1 when it's gone. Items above or
+// below it that all read as they did tell it from its twin; an item changed where it is keeps its place.
+function itemNow(was, now, at) {
+  if (at >= was.length) return now.length;
+  const to = at + now.length - was.length;
+  if (sameJson(was.slice(0, at + 1), now.slice(0, at + 1))) return at;
+  if (to >= 0 && sameJson(was.slice(at), now.slice(to))) return to;
+  const alike = (cue) => cue?.kind === was[at].kind && (cue.kind === "header" || (cue.song ?? cue.media ?? cueKey(cue)) === (was[at].song ?? was[at].media ?? cueKey(was[at])));
+  if (to === at && alike(now[at])) return at;
+  const near = (match) => now.map((_, i) => i).filter((i) => match(now[i])).sort((a, b) => Math.abs(a - at) - Math.abs(b - at))[0];
+  return near((cue) => sameJson(cue, was[at])) ?? near((cue) => cueKey(cue) === cueKey(was[at])) ?? -1;
+}
+
+function inserted(at, count = 1) {
+  return (place) => (place < at ? place : place + count);
+}
+
+// Every place the app holds in a playlist goes with its item as the running order changes, whether here, on
+// another Mac or from Planning Center, so nothing done to the open item lands on its neighbour. `known` says
+// where a change made here put each item, unless a change made elsewhere came with it.
+function followItems(playlist, known) {
+  const was = named("playlists", playlist.id)?.items;
+  const now = playlist.items;
+  if (was && sameJson(was, now)) return;
+  const others = (at) => known(at) >= 0 && !sameJson(was[at], now[known(at)]);
+  const to = known && was?.filter((_, at) => others(at)).length <= 1 ? known : (at) => itemNow(was, now, at);
+  if (was) {
+    const places = [app.pick.from, app.held, app.edit?.svc, app.quick?.from, app.record?.from, app.draggingItem, app.dropping];
+    for (const place of new Set(places)) if (place?.playlist === playlist.id && place.at !== null) place.at = to(place.at);
+    if (app.pick.from?.at < 0) app.pick = { ...app.pick, from: null };
+    if (app.held?.at < 0) app.held = null;
+  }
+  const live = app.liveFrom;
+  if (live?.playlist !== playlist.id) return;
+  const at = was && cueKey(was[live.at]) === live.key ? to(live.at)
+    : cueKey(now[live.at]) === live.key ? live.at : now.findIndex((cue) => cueKey(cue) === live.key);
+  if (at >= 0 && at !== live.at) keepLiveFrom({ ...live, at });
 }
 
 function shutPlaylist(id) {
@@ -1978,24 +2011,18 @@ function stepItem(delta) {
 // the toast's Undo or Command-Z puts the item back while it's still where the move left it.
 async function moveItem(playlist, from, to, undoable = true) {
   const cue = named("playlists", playlist)?.items[from];
+  if (!cue) return;
   let stored;
   try {
-    stored = await invoke("playlist_move", { id: playlist, from, to });
+    stored = await invoke("playlist_move", { id: playlist, from, to, was: cue });
   } catch (fault) {
     showError(faultText(fault));
+    loadLibrary();
     return;
   }
   showError(null);
-  const moved = (place) => {
-    if (place?.playlist !== playlist) return place;
-    const at = place.at === from ? to : from < place.at && place.at <= to ? place.at - 1 : to <= place.at && place.at < from ? place.at + 1 : place.at;
-    return { ...place, at };
-  };
-  app.pick = { ...app.pick, from: moved(app.pick.from) };
-  keepLiveFrom(moved(app.liveFrom));
-  app.held = moved(app.held);
-  storePlaylist(stored);
-  if (cue && undoable) {
+  storePlaylist(stored, (at) => (at === from ? to : from < at && at <= to ? at - 1 : to <= at && at < from ? at + 1 : at));
+  if (undoable) {
     const key = cueKey(cue);
     const back = async () => cueKey(named("playlists", playlist)?.items[to]) === key && moveItem(playlist, to, from, false);
     offerPlUndo(`Moved ${cueLabel(cue)} ${to < from ? "up" : "down"}. ⌘Z moves it back.`, back, `Moved ${cueLabel(cue)} back`);
@@ -2003,7 +2030,7 @@ async function moveItem(playlist, from, to, undoable = true) {
   return true;
 }
 
-// A playlist add, replace or move, a group's transition or a turn of what's on screen can be taken back only while
+// A playlist add, replace, move or removal, a group's transition or a turn of what's on screen can be taken back only while
 // its toast shows, and only until something goes live. `back` says whether it put things back, and a toast
 // then names what it reversed. Only this and dropPlUndo set app.plUndo (scripts/check/repo_rules.py), so
 // every undo ends with its toast; `ms` is how long its toast stays. Z is Put back's alone (see putBack).
@@ -2844,9 +2871,9 @@ async function loadLibrary() {
     return;
   }
   const wasEmpty = firstRun();
+  for (const playlist of answers[SHELVES.indexOf("playlists")].list ?? []) followItems(playlist);
   SHELVES.forEach((shelf, i) => { app.library[shelf] = answers[i]; });
   app.pcoLinks = links;
-  refindLiveFrom();
   // Songs brought in some other way while the card still offers ways in answer it, so it goes on
   // to the screens, as each of its own ways does.
   if (wasEmpty && !firstRun() && app.welcome?.step === "start") welcomeScreens();
@@ -3365,15 +3392,13 @@ function keepTime(was, live, at) {
   renderTrack();
 }
 
-// The item goes back in its place changed, as the playlist has no edit in place.
 async function changeItem(change, from = app.pick.from) {
   const item = from && named("playlists", from.playlist)?.items[from.at];
   if (!item || app.link !== "up") return;
   const cue = change(item);
   let stored;
   try {
-    await invoke("playlist_add", { id: from.playlist, cue, at: from.at });
-    stored = await invoke("playlist_remove", { id: from.playlist, at: from.at + 1 });
+    stored = await invoke("playlist_replace", { id: from.playlist, at: from.at, cue, was: item });
   } catch (fault) {
     showError(faultText(fault));
     loadLibrary();
@@ -3381,26 +3406,26 @@ async function changeItem(change, from = app.pick.from) {
   }
   showError(null);
   if (app.pick.from?.playlist === from.playlist && app.pick.from?.at === from.at) app.pick = { ...app.pick, cue };
-  storePlaylist(stored);
+  storePlaylist(stored, (at) => at);
+  return true;
 }
 
 // A new header goes in above the picked item and opens with its name ready to type.
 async function addHeader() {
   const from = app.pick.from;
   if (!from || app.link !== "up") return;
+  const { playlist, at } = from;
   const cue = { kind: "header", title: "New header" };
   let stored;
   try {
-    stored = await invoke("playlist_add", { id: from.playlist, cue, at: from.at });
+    stored = await invoke("playlist_add", { id: playlist, cue, at });
   } catch (fault) {
     showError(faultText(fault));
     return;
   }
   showError(null);
-  const was = app.liveFrom;
-  if (was?.playlist === from.playlist && was.at >= from.at) keepLiveFrom({ ...was, at: was.at + 1 });
-  storePlaylist(stored);
-  pickCue(cue, { ...from });
+  storePlaylist(stored, inserted(at));
+  pickCue(cue, { playlist, at });
   $("#headName").focus();
   $("#headName").select();
 }
@@ -3463,7 +3488,8 @@ function emptyInto(prefix, empty) {
 }
 
 // Puts a playlist the engine answered with on the shelf at once, then reads the shelf again.
-function storePlaylist(playlist) {
+function storePlaylist(playlist, known) {
+  followItems(playlist, known);
   app.libraryEdits += 1;
   const list = shelfList("playlists");
   app.library.playlists = { list: list.some((p) => p.id === playlist.id) ? list.map((p) => (p.id === playlist.id ? playlist : p)) : [...list, playlist] };
@@ -3683,17 +3709,16 @@ async function addToPlaylist(playlist, replace, after = heldAt(playlist), unlive
   const before = playlist.items[landed - 1];
   let stored;
   try {
-    stored = await invoke("playlist_add", { id: playlist.id, cue: app.plFor, at });
-    if (replace) stored = await invoke("playlist_remove", { id: playlist.id, at: held + 1 });
+    stored = replace && was ? await invoke("playlist_replace", { id: playlist.id, at: held, cue, was }) : await invoke("playlist_add", { id: playlist.id, cue, at });
   } catch (fault) {
     if ($("#sheetPlaylist").open) sheetError($("#plErr"), fault);
     else showError(faultText(fault));
     loadLibrary();
     return;
   }
-  if (at !== null) app.held = { playlist: playlist.id, at };
   $("#sheetPlaylist").close();
-  storePlaylist(stored);
+  storePlaylist(stored, replace ? (place) => place : inserted(landed));
+  if (at !== null) app.held = { playlist: playlist.id, at };
   if (replace) {
     const putBack = async () => cueKey(named("playlists", playlist.id)?.items[held]) === cueKey(cue) && swapItem(playlist.id, held, was);
     offerPlUndo(`Put ${cueLabel(cue)} in place of ${old} in ${stored.name}. ⌘Z puts ${old} back.`, putBack, `Put ${old} back in ${stored.name}`);
@@ -3731,32 +3756,23 @@ function addPicked(next) {
 // Undo of an add takes the item out again, leaving the open and live places where they were.
 // Undo of a Replace puts the old item back where it was, the way Replace put the new one there.
 async function swapItem(playlist, at, cue) {
-  let stored;
-  try {
-    await invoke("playlist_add", { id: playlist, cue, at });
-    stored = await invoke("playlist_remove", { id: playlist, at: at + 1 });
-  } catch (fault) {
-    showError(faultText(fault));
-    loadLibrary();
-    return false;
-  }
-  storePlaylist(stored);
+  if (!await changeItem(() => cue, { playlist, at })) return false;
+  if (app.pick.from?.playlist === playlist && app.pick.from.at === at) loadSlides(cue);
   return true;
 }
 
 async function takeOut(playlist, at) {
   let stored;
   try {
-    stored = await invoke("playlist_remove", { id: playlist, at });
+    stored = await invoke("playlist_remove", { id: playlist, at, was: named("playlists", playlist)?.items[at] });
   } catch (fault) {
     showError(faultText(fault));
+    loadLibrary();
     return;
   }
-  const shifted = (place) => (place?.playlist === playlist && place.at > at ? { ...place, at: place.at - 1 } : place?.playlist === playlist && place.at === at ? null : place);
-  app.pick = { ...app.pick, from: shifted(app.pick.from) };
-  keepLiveFrom(shifted(app.liveFrom));
-  app.held = shifted(app.held);
-  storePlaylist(stored);
+  showError(null);
+  if (app.liveFrom?.playlist === playlist && app.liveFrom.at === at) keepLiveFrom(null);
+  storePlaylist(stored, (place) => (place === at ? -1 : place > at ? place - 1 : place));
   return true;
 }
 
@@ -3777,23 +3793,30 @@ async function createPlaylist() {
   toast(cue ? `Made ${made.name} with ${cueLabel(cue)} in it` : `Made ${made.name}`);
 }
 
-// Remove acts on the playlist item that's open.
+// Remove acts on the playlist item that's open. Undo puts it back whole, open and live again if it still was.
 async function removeItem() {
   const from = app.pick.from;
-  if (!from || app.link !== "up") return;
-  let stored;
-  try {
-    stored = await invoke("playlist_remove", { id: from.playlist, at: from.at });
-  } catch (fault) {
-    showError(faultText(fault));
-    return;
-  }
-  showError(null);
-  const was = app.liveFrom;
-  if (was?.playlist === from.playlist && was.at === from.at) keepLiveFrom(null);
-  app.pick = { ...app.pick, from: null };
-  app.held = null;
-  storePlaylist(stored);
+  const list = from && named("playlists", from.playlist);
+  const cue = list?.items[from.at];
+  if (!cue || app.link !== "up") return;
+  const { playlist, at } = from;
+  const open = app.pick.cue;
+  const live = app.liveFrom?.playlist === playlist && app.liveFrom.at === at ? app.liveFrom : null;
+  if (!await takeOut(playlist, at)) return;
+  const back = async () => {
+    let stored;
+    try {
+      stored = await invoke("playlist_add", { id: playlist, cue, at });
+    } catch (fault) {
+      showError(faultText(fault));
+      return false;
+    }
+    storePlaylist(stored, inserted(at));
+    if (live && !app.liveFrom && cueKey(liveCue()?.cue) === live.key) keepLiveFrom(live);
+    if (app.pick.cue === open && !app.pick.from) pickCue(cue, { playlist, at });
+    return true;
+  };
+  offerPlUndo(`Removed ${cueLabel(cue)} from ${list.name}. ⌘Z puts it back.`, back, `Put ${cueLabel(cue)} back in ${list.name}`);
 }
 
 function sheetError(box, fault) {
@@ -5084,9 +5107,8 @@ async function saveServiceLook(e) {
     if (item?.kind !== "song" || item.song !== e.song.id) throw { detail: "The playlist changed since this song was opened from it; open the song from the playlist again." };
     const { theme: _, background: __, ...bare } = item;
     const cue = { ...bare, ...(s.on && e.theme ? { theme: e.theme } : {}), ...(s.on && e.background ? { background: e.background } : {}) };
-    await invoke("playlist_add", { id: s.playlist, cue, at: s.at });
-    const stored = await invoke("playlist_remove", { id: s.playlist, at: s.at + 1 });
-    storePlaylist(stored);
+    const stored = await invoke("playlist_replace", { id: s.playlist, at: s.at, cue, was: item });
+    storePlaylist(stored, (at) => at);
     if (app.pick.kind === "cue" && app.pick.from?.playlist === s.playlist && app.pick.from.at === s.at) {
       app.pick = { ...app.pick, cue };
       loadSlides(cue);
