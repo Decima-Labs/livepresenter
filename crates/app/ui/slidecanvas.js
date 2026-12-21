@@ -402,13 +402,13 @@ function boxDown(e, face, theme, event) {
   const box = event.target.closest(".bx");
   const handle = event.target.closest(".hd")?.dataset.hd ?? "";
   const words = box?.querySelector(".txt");
+  const at = Number(box?.dataset.at);
   if (!box) {
     if (e.box !== null && e.box !== undefined) { e.box = null; renderEditor(); }
     return;
   }
-  if (!handle && words && words.contains(document.activeElement)) return;
+  if (!handle && words && words.contains(document.activeElement) && (e.box === at || e.typing)) return;
   event.preventDefault();
-  const at = Number(box.dataset.at);
   const start = { ...slideItems(e, theme)[at].frame };
   const scale = canvasShape().width / face.getBoundingClientRect().width;
   const from = [event.clientX, event.clientY];
