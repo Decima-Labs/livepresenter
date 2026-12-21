@@ -67,9 +67,9 @@ python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1]))["seen"]; print(v)
 [ "$(ui thrown retrySound)" = "Try again" ] && [ "$(ui thrown retryVideo)" = "Try again" ] \
   && ok "after a throw both rows read Try again and can be clicked" || fail "the rows after a throw during Try again: $(cat "$evidence/thrown.json")"
 
-[ "$(ui failed retryDeco)" = '["underline","underline"]' ] && [ "$(ui failed retryCursor)" = '["pointer","pointer"]' ] \
+[ "$(ui failed retryDeco)" = '["underline", "underline"]' ] && [ "$(ui failed retryCursor)" = '["pointer", "pointer"]' ] \
   && ok "the enabled Try again keeps its underline and pointer cursor in both rows" || fail "the enabled Try again's underline or cursor: $(cat "$evidence/failed.json")"
-[ "$(ui trying retryDeco)" = '["underline","underline"]' ] && [ "$(ui trying retryCursor)" = '["pointer","pointer"]' ] \
+[ "$(ui trying retryDeco)" = '["underline", "underline"]' ] && [ "$(ui trying retryCursor)" = '["pointer", "pointer"]' ] \
   && ok "after a failed retry the enabled Try again has its underline and pointer cursor back in both rows" || fail "Try again's underline or cursor after a failed retry: $(cat "$evidence/trying.json")"
 
 over_click='d.$("#soundState button").click();const t0=performance.now();await d.hold(150);const trying=d.$("#soundState button")?.textContent;let back=null;while(performance.now()-t0<15000){if(d.$("#soundState button")?.textContent==="Try again"){back=Math.round(performance.now()-t0);break}await d.hold(20)}d.seen={trying,back}'
