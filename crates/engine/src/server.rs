@@ -1749,8 +1749,12 @@ async fn stepped(shared: &Shared, step: Step) -> Result<Reached, Stepless> {
         .map(|slides| slides.len())
         .map_err(|_| Stepless::Gone)?;
     let from = from.and_then(|place| placed(shared, place, &cue));
+    let landed = state.landed.map(|place| {
+        let sound = |cue: &Cue| matches!(cue, Cue::Media { .. });
+        shared.songs.place_now(&place, sound).unwrap_or(place)
+    });
     if let Some(place) = &from
-        && let Some(sound) = state.landed.filter(|sound| {
+        && let Some(sound) = landed.filter(|sound| {
             sound.playlist == place.playlist
                 && match step {
                     Step::Next => sound.at > place.at,
@@ -1794,25 +1798,13 @@ fn back_to(shared: &Shared, back: ShowCue) -> Result<Reached, Stepless> {
     Ok(Reached::Slide(ShowCue { from, ..back }))
 }
 
-/// The live item's place in its playlist, found again when the playlist has been reordered since,
-/// or the item arranged or dressed otherwise; none once the item is gone from it.
+/// The live item's place in its playlist as it stands now, once the playlist has been changed or
+/// the item arranged or dressed otherwise; none once the item is gone from it.
 fn placed(shared: &Shared, place: PlaylistPlace, cue: &Cue) -> Option<PlaylistPlace> {
-    let items = shared.songs.playlist(&place.playlist)?.items;
-    if usize::try_from(place.at)
-        .ok()
-        .and_then(|at| items.get(at))
-        .is_some_and(|item| item.same_subject(cue))
-    {
-        return Some(place);
-    }
-    let at = items
-        .iter()
-        .position(|item| item.same_item(cue))
-        .or_else(|| items.iter().position(|item| item.same_subject(cue)))?;
-    Some(PlaylistPlace {
-        at: u32::try_from(at).ok()?,
-        ..place
-    })
+    shared
+        .songs
+        .place_now(&place, |went_up| went_up.same_item(cue))
+        .or_else(|| shared.songs.place_of(place, cue))
 }
 
 /// The live cue as its playlist's item stands now, so a transition changed on it moves its next
@@ -1922,6 +1914,9 @@ fn shown_after(items: &[Cue], at: u32, step: Step) -> Option<u32> {
 /// the next step goes on past it.
 async fn landed_on(shared: &Shared, place: PlaylistPlace, media: MediaId) -> Response {
     let played = audio_routes::start(shared, vec![media], Duration::ZERO, false).await;
+    if let Some(sound) = item_at(shared, &place) {
+        shared.songs.went_up(&place, &sound);
+    }
     let _ = shared.proxy.send_event(UserEvent::Landed(place));
     if let Err(response) = played {
         return *response;
@@ -2605,8 +2600,13 @@ fn show_cue(shared: &Shared, show: ShowCue) -> Shown {
     if let Slide::Video { media } = slide {
         loop_videos(shared, &shared.media.looping(media).unwrap_or_default());
     }
-    let from = show.from.and_then(|place| placed(shared, place, &show.cue));
+    let from = show
+        .from
+        .and_then(|place| shared.songs.place_of(place, &show.cue));
     let cue = as_it_stands(shared, from.as_ref(), show.cue);
+    if let Some(from) = &from {
+        shared.songs.went_up(from, &cue);
+    }
     let live = Live::Cue {
         cue,
         index: show.slide,

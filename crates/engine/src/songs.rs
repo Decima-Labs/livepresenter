@@ -6,7 +6,8 @@ use std::path::Path;
 use anyhow::Result;
 use livepresenter_api::layouts::Items;
 use livepresenter_api::library::{
-    Cue, Label, MacroId, MediaId, Playlist, PlaylistId, PlaylistList, Slide, SongId, SongList,
+    Cue, Label, MacroId, MediaId, Playlist, PlaylistId, PlaylistList, PlaylistPlace, Slide, SongId,
+    SongList,
 };
 use livepresenter_api::playlists::{
     PLAYLIST_ITEMS_MAX, PLAYLISTS_MAX, PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistTheme,
@@ -19,6 +20,7 @@ use livepresenter_api::theme::{CopyrightOn, Theme};
 use livepresenter_api::usage::{Day, SongUse, USAGE_MAX, UsageList};
 use livepresenter_api::{SlideText, ThemeId, home};
 
+use crate::places::{Followed, Places};
 use crate::shelf::{Shelf, Shelved, StoreError};
 use crate::words::Wanted;
 
@@ -110,6 +112,7 @@ pub struct Songs {
     lyrics: ThemeId,
     library: Shelf<Song>,
     playlists: Shelf<Playlist>,
+    places: Places,
     usage: Shelf<SongUse>,
     pub(crate) merges: Shelf<crate::merge::MergeRecord>,
 }
@@ -174,6 +177,7 @@ impl Songs {
             lyrics: ThemeId::try_from(LYRICS_THEME.to_owned())?,
             library: Shelf::open(home.join(home::SONGS_FILE))?,
             playlists: Shelf::open(home.join(home::PLAYLISTS_FILE))?,
+            places: Places::default(),
             usage: Shelf::open(home.join(home::USAGE_FILE))?,
             merges: Shelf::open(home.join(home::SONG_MERGES_FILE))?,
         })
@@ -441,7 +445,43 @@ impl Songs {
         id: &PlaylistId,
         change: impl FnOnce(&mut Playlist) -> Result<(), StoreError>,
     ) -> Result<Playlist, StoreError> {
-        self.playlists.change(id, change)
+        let playlist = self.playlists.change(id, change)?;
+        self.places.find(&playlist, |_| false);
+        Ok(playlist)
+    }
+
+    /// Follows the item that went up from the place through what changes in its playlist.
+    pub fn went_up(&self, from: &PlaylistPlace, cue: &Cue) {
+        if let Some(playlist) = self.playlist(&from.playlist) {
+            self.places.follow(from, cue, playlist.items);
+        }
+    }
+
+    /// Where the item that went up from the place as such a cue stands now.
+    pub fn place_now(
+        &self,
+        from: &PlaylistPlace,
+        went_up: impl Fn(&Cue) -> bool,
+    ) -> Option<PlaylistPlace> {
+        let playlist = self.playlist(&from.playlist)?;
+        self.places.find(&playlist, |place| {
+            place.from == *from && went_up(&place.cue)
+        })
+    }
+
+    /// The place a cue goes up from: the one named when its item is there, else where it is found.
+    pub fn place_of(&self, named: PlaylistPlace, cue: &Cue) -> Option<PlaylistPlace> {
+        let playlist = self.playlist(&named.playlist)?;
+        let mut items = playlist.items.iter();
+        let there = items.clone().nth(usize::try_from(named.at).ok()?);
+        let followed = |place: &Followed| place.at == Some(named.at) && place.cue.same_item(cue);
+        if there.is_some_and(|item| item.same_item(cue))
+            || self.places.find(&playlist, followed).is_some()
+        {
+            return Some(named);
+        }
+        let at = u32::try_from(items.position(|item| item.same_item(cue))?).ok()?;
+        Some(PlaylistPlace { at, ..named })
     }
 
     pub fn playlist_delete(&self, id: &PlaylistId) -> Result<Playlist, StoreError> {
@@ -450,7 +490,7 @@ impl Songs {
 
     /// Puts a cue in the running order at `at`, or at the end.
     pub fn playlist_add(&self, id: &PlaylistId, add: PlaylistAdd) -> Result<Playlist, StoreError> {
-        self.playlists.change(id, |playlist| {
+        self.playlist_change(id, |playlist| {
             let at = add.at.map_or(playlist.items.len(), |at| at as usize);
             if at > playlist.items.len() {
                 return Err(no_item(playlist, at));
@@ -461,7 +501,7 @@ impl Songs {
     }
 
     pub fn playlist_remove(&self, id: &PlaylistId, at: u32) -> Result<Playlist, StoreError> {
-        self.playlists.change(id, |playlist| {
+        self.playlist_change(id, |playlist| {
             let at = at as usize;
             if at >= playlist.items.len() {
                 return Err(no_item(playlist, at));
@@ -476,7 +516,7 @@ impl Songs {
         id: &PlaylistId,
         to: &PlaylistTheme,
     ) -> Result<Playlist, StoreError> {
-        self.playlists.change(id, |playlist| {
+        self.playlist_change(id, |playlist| {
             for cue in &mut playlist.items {
                 if let Cue::Song { theme, .. } | Cue::Scripture { theme, .. } = cue {
                     theme.clone_from(&to.theme);
@@ -510,7 +550,7 @@ impl Songs {
         id: &PlaylistId,
         step: PlaylistMove,
     ) -> Result<Playlist, StoreError> {
-        self.playlists.change(id, |playlist| {
+        self.playlist_change(id, |playlist| {
             let (from, to) = (step.from as usize, step.to as usize);
             for at in [from, to] {
                 if at >= playlist.items.len() {

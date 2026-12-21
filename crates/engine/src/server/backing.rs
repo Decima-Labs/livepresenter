@@ -10,7 +10,7 @@ use livepresenter_api::command::{Command, LiveCmd, ShowCue};
 use livepresenter_api::library::{BackingTrack, Cue, Label, MediaId, PlaylistPlace, SongId};
 use livepresenter_api::{Live, ProblemCode};
 
-use super::{Shared, UserEvent, ask, holding, no_turn, perform};
+use super::{Shared, UserEvent, ask, holding, no_turn, perform, placed};
 
 /// How often a following song checks where its track is.
 const LOOK: Duration = Duration::from_millis(25);
@@ -199,7 +199,7 @@ async fn follow(shared: &Shared, follow: Follow) {
         let show = Command::Live(LiveCmd::ShowCue(ShowCue {
             cue: live,
             slide,
-            from: from.clone(),
+            from: from.clone().and_then(|place| placed(shared, place, &cue)),
         }));
         let response = perform(shared, show, turn).await;
         if !response.status().is_success() {

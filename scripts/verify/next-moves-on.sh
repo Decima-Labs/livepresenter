@@ -5,7 +5,9 @@
 # a song or passage set in a deleted theme, by its item, itself or one of its sections, goes up in a theme there is; the
 # same cues sent by hand are still refused with why. The live song rearranged or given a theme in its playlist finishes
 # in the order it went up in, then Next goes on to the item after it, and a repeat of the song earlier in the playlist
-# doesn't take its place. Next and Back pass over a camera that isn't connected, or are refused with why when nothing
+# doesn't take its place. With a song in two arrangements or a passage in two translations side by side, an item added,
+# taken out or moved around the live one, or a restored backup, neither skips nor repeats one, and a sound Next has
+# played isn't played again after an item goes in above it. Next and Back pass over a camera that isn't connected, or are refused with why when nothing
 # lies past it; a camera that won't start and a sound whose output is unplugged are each refused once, and the next
 # press goes on past them
 # Paths: ^crates/engine/
@@ -115,9 +117,11 @@ outputs() {
 one='{"kind":"song","song":"one"}'
 last='{"kind":"song","song":"last"}'
 closing='{"kind":"song","song":"closing"}'
+short='{"kind":"song","song":"closing","arrangement":"Short"}'
 tracked='{"kind":"song","song":"tracked","track":{"media":"carol","slides_ms":[300,600]}}'
 themed='{"kind":"song","song":"last","theme":"autumn"}'
 psalm='{"kind":"scripture","bible":"kjv","passage":{"book":"Ps","chapter":23,"verses":{"first":1,"last":1}},"theme":"autumn"}'
+passage() { printf '{"kind":"scripture","bible":"%s","passage":{"book":"Ps","chapter":23,"verses":{"first":1,"last":1}}}' "$1"; }
 unplugged='{"kind":"input","input":"UNPLUGGED-9"}'
 
 outputs yes
@@ -188,6 +192,37 @@ setup_to /dev/null "$cli" playlist theme look bible
 press next
 lands "last 1 0" "Next goes on to the next item after the live song's playlist is given a theme"
 
+playlist twins "$one" "$closing" "$short" "$last"
+go twins 1; press next; press next
+setup_to /dev/null "$cli" playlist remove twins 0
+press next
+lands "closing 1 0" "Next goes on to the song's other arrangement after an item above the live one is taken out"
+go twins 1
+setup_to /dev/null "$cli" playlist add twins "$one" --at 0
+press next
+lands "last 3 0" "Next goes on past the second of two arrangements after an item is added above it"
+go twins 1; press next; press next
+setup_to /dev/null "$cli" playlist move twins 2 1
+press next
+lands "last 3 0" "Next doesn't repeat an arrangement moved from below the live one to above it"
+setup_to "$files/backup.json" "$cli" backup take
+setup_to /dev/null "$cli" playlist add twins "$one" --at 0
+go twins 2
+setup_to /dev/null "$cli" backup restore "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["id"])' "$files/backup.json")"
+press next
+lands "closing 2 0" "Next goes on to the other arrangement after a restored backup moves the live one up"
+playlist passages "$one" "$(passage kjv)" "$(passage web)" "$last"
+go passages 1
+setup_to /dev/null "$cli" playlist remove passages 0
+press next
+lands "scripture 1 0" "Next goes on to a passage's other translation after an item above the live one is taken out"
+playlist both "$closing" "$one" "$closing" "$last"
+go both 2; press next; press next
+setup_to /dev/null "$cli" playlist arrangement both 2 Short
+setup_to /dev/null "$cli" playlist add both "$one" --at 0
+press next
+lands "last 4 0" "Next goes on past a live song rearranged and then moved down, not from its repeat"
+
 playlist camera "$one" "$unplugged" "$last" "$unplugged"
 go camera 0; press next
 lands "last 2 0" "Next passes over a camera that isn't connected"
@@ -203,6 +238,12 @@ refused "(input_failed)" "nothing" "a camera that won't start is reported"
 press next
 lands "last 2 0" "Next goes on past a camera that didn't start"
 
+playlist played "$one" '{"kind":"media","media":"carol"}' "$last"
+go played 0; press next
+setup_to /dev/null "$cli" playlist add played "$one" --at 0
+press next
+lands "last 3 0" "Next goes on past the sound it played after an item is added above"
+setup_to /dev/null "$cli" audio stop --fade-ms 0
 playlist sound "$one" '{"kind":"media","media":"carol"}' "$last"
 setup_to /dev/null "$cli" audio output "$desk"
 outputs no
