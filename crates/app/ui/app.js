@@ -5007,9 +5007,8 @@ function openEditor(shown) {
     if (e.svc.on) Object.assign(e, { theme: cue.theme ?? e.theme, background: cue.background ?? e.background });
   }
   app.edit.sung = editSung();
-  const live = editLiveAt();
-  const picked = Number.isInteger(shown) ? (app.edit.sung[cue?.arrangement] ?? app.edit.sung[""])[shown] : null;
-  if (picked ?? live) app.edit.at = (picked ?? live).split(",").map(Number);
+  const picked = (app.edit.sung[cue?.arrangement] ?? app.edit.sung[""])[shown] ?? editLive()?.key;
+  app.edit.at = editRows().find((r) => r.key === picked)?.at ?? app.edit.at;
   editAsText(false);
   setMode("edit");
   renderEditor();
@@ -5030,10 +5029,13 @@ function slideSlots(section, list, field) {
 }
 
 // What each slide has of its own besides its words, kept in step with them as slides come and go.
-const SLIDE_OWN = ["looks", "labels", "moves", "offs", "notes", "fires"];
+const SLIDE_OWN = ["looks", "labels", "moves", "offs", "notes", "fires", "keys"];
+
+// A slide's key names it while the editor is open, however slides move around it; a copy gets its own.
+let slideKeys = 0;
 
 function editRows() {
-  return app.edit.sections.flatMap((s, si) => s.slides.map((text, i) => ({ id: s.id, at: [si, i], text, label: s.labels?.[i] ?? null, note: s.notes?.[i] ?? null, fire: s.fires?.[i] ?? null, off: Boolean(s.offs?.[i]) })));
+  return app.edit.sections.flatMap((s, si) => s.slides.map((text, i) => ({ id: s.id, at: [si, i], text, label: s.labels?.[i] ?? null, note: s.notes?.[i] ?? null, fire: s.fires?.[i] ?? null, off: Boolean(s.offs?.[i]), key: s.keys?.[i] })));
 }
 
 function editedSong() {
@@ -5125,15 +5127,16 @@ function saveEdit() {
     .then((said) => { e.saving = null; if (e.again) saveEdit(); else e.saved = said; if (app.edit === e) $("#edSaved").textContent = e.saved; });
 }
 
-// Where each slide the engine shows for the song comes from, in sung order, as "section,slide", for
-// its own order under "" and for each named arrangement under its name, as a live item may sing either.
+// The key of each slide the engine shows for the song, in sung order, for its own order under "" and
+// for each named arrangement under its name, as a live item may sing either.
 function editSung() {
   const e = app.edit;
   const own = e.arrangement?.length ? e.arrangement : e.sections.map((s) => s.id);
-  const laid = (order) => order.flatMap((id) => {
-    const si = e.sections.findIndex((s) => s.id === id);
-    return si < 0 ? [] : e.sections[si].slides.flatMap((text, i) => (text.trim() ? [`${si},${i}`] : []));
-  });
+  const keys = new Map(e.sections.map((s) => [s.id, s.slides.flatMap((text, i) => {
+    const key = ((s.keys ??= [])[i] ??= ++slideKeys);
+    return text.trim() ? [key] : [];
+  })]));
+  const laid = (order) => order.flatMap((id) => keys.get(id) ?? []);
   return Object.fromEntries([["", laid(own)], ...e.arrangements.map((named) => [named.name, laid(named.order)])]);
 }
 
@@ -5205,32 +5208,36 @@ function newArrangement() {
   saveEdit();
 }
 
-// The edited slide that is on screen, found once each time what's live changes, from the song as
-// the engine last had it.
-function editLiveAt() {
+// The edited slide that is on screen, and its place in `sung`, or null there once it's gone. It's
+// found once each time what's live changes: by its place in the song as the engine last had it, or by
+// its words where a save has moved it since it went up. Its key and which time round it is then hold it.
+function editLive(sung) {
   const e = app.edit;
   const live = liveCue();
   if (!e || live?.cue.kind !== "song" || live.cue.song !== e.song.id) return null;
-  const key = `${cueKey(live.cue)}#${live.index}`;
-  if (e.liveKey !== key) {
-    e.liveKey = key;
-    e.liveAt = (e.sung[live.cue.arrangement] ?? e.sung[""])[live.index] ?? null;
+  const order = (by) => by[live.cue.arrangement] ?? by[""];
+  const shown = [cueKey(live.cue), live.cue.arrangement, live.index].join("#");
+  if (e.liveShown !== shown) {
+    const had = order(e.sung);
+    const words = new Map(editRows().map((r) => [r.key, r.text.trim()]));
+    const same = had.flatMap((key, i) => (words.get(key) === live.slide.text ? [i] : [])).sort((x, y) => Math.abs(x - live.index) - Math.abs(y - live.index));
+    const at = same[0] ?? live.index;
+    Object.assign(e, { liveShown: shown, liveSlide: had[at], liveRound: had.slice(0, at).filter((key) => key === had[at]).length });
   }
-  return e.liveAt;
+  const places = order(sung ?? editSung()).flatMap((key, i) => (key === e.liveSlide ? [i] : []));
+  return { key: e.liveSlide, slide: places[Math.min(e.liveRound, places.length - 1)] ?? null };
 }
 
 // The engine keeps showing a slide as it was put live, so saved words reach the screens only when
 // Update screen is pressed, on the live slide where a save moved it.
 async function updateScreen() {
   const e = app.edit;
-  const at = e ? editLiveAt() : null;
-  if (!at) return;
+  if (!editLive()) return;
   while (e.saving) await e.saving;
+  const slide = app.edit === e ? editLive(e.sung)?.slide ?? null : null;
+  if (slide === null) return;
   const live = liveCue();
-  if (app.edit !== e || !live) return;
-  const sung = e.sung[live.cue.arrangement] ?? e.sung[""];
-  const slide = sung.indexOf(at);
-  showAgain({ area: "live", type: "show_cue", cue: live.cue, slide: slide >= 0 ? slide : Math.min(live.index, sung.length - 1), ...fromPart(live.from) });
+  showAgain({ area: "live", type: "show_cue", cue: live.cue, slide, ...fromPart(live.from) });
 }
 
 // The engine draws the stage screen, so its view is a picture and not typed on. The engine draws one
@@ -5265,9 +5272,9 @@ function renderEditLive() {
   const held = shown && !frame && $("#edProgram canvas.frame");
   $("#edProgram").className = `program${shown ? "" : " clear"}`;
   if (!held && !unchanged("edProgram", frame)) $("#edProgram").replaceChildren(livePicture(shown, frame));
-  const at = editLiveAt();
-  $("#edLiveSay").hidden = at !== `${e.at[0]},${e.at[1]}`;
-  $("#edUpdate").disabled = !at || app.link !== "up" || app.sending;
+  const live = editLive();
+  $("#edLiveSay").hidden = !live || live.key !== e.sections[e.at[0]]?.keys[e.at[1]];
+  $("#edUpdate").disabled = (live?.slide ?? null) === null || app.link !== "up" || app.sending;
   $("#edBack").disabled = $("#backBtn").disabled;
   $("#edNext").disabled = $("#nextBtn").disabled;
   $("#edClear").disabled = $("#clearAll").disabled;
@@ -5448,7 +5455,7 @@ function addSlide(copy) {
   const [si, i] = e.at;
   const section = e.sections[si];
   section.slides.splice(i + 1, 0, copy ? section.slides[i] : "New slide");
-  for (const list of SLIDE_OWN) section[list]?.splice(i + 1, 0, copy && section[list][i] ? structuredClone(section[list][i]) : null);
+  for (const list of SLIDE_OWN) section[list]?.splice(i + 1, 0, copy && list !== "keys" && section[list][i] ? structuredClone(section[list][i]) : null);
   e.at = [si, i + 1];
   renderEditor();
   saveEdit();
@@ -5568,7 +5575,7 @@ function deleteSlides() {
 // Copied slides stay on the app, not the song, so they paste into another song too.
 function copySlides() {
   const e = app.edit;
-  app.slideClip = pickedSlides(e).map(([si, i]) => ({ text: e.sections[si].slides[i], own: SLIDE_OWN.map((list) => structuredClone(e.sections[si][list]?.[i] ?? null)) }));
+  app.slideClip = pickedSlides(e).map(([si, i]) => ({ text: e.sections[si].slides[i], own: SLIDE_OWN.map((list) => (list === "keys" ? null : structuredClone(e.sections[si][list]?.[i] ?? null))) }));
   toast(`Copied ${app.slideClip.length} slide${app.slideClip.length === 1 ? "" : "s"}`);
 }
 
@@ -5622,16 +5629,34 @@ function editAsText(on) {
   if (on) $("#edText").value = songText(e);
 }
 
+// Slides typed as text keep the key of the slide with their words, in their group or any other, else of
+// the one in their place. A group cut to paste elsewhere is still found in the song as typing began.
+function carryKeys(e, sections) {
+  const had = [e, JSON.parse(e.undo.at(-1))].flatMap((one) => one.sections.flatMap((s) => s.slides.map((text, i) => ({ id: s.id, i, text: text.trim(), key: s.keys?.[i] }))));
+  const rules = [(o, id, i, text) => o.id === id && o.text === text, (o, id, i, text) => o.text === text, (o, id, i) => o.id === id && o.i === i];
+  const used = new Set();
+  for (const s of sections) s.keys = [];
+  for (const rule of rules) {
+    for (const s of sections) {
+      s.slides.forEach((text, i) => {
+        s.keys[i] ??= had.find((o) => o.key && !used.has(o.key) && rule(o, s.id, i, text.trim()))?.key;
+        used.add(s.keys[i]);
+      });
+    }
+  }
+}
+
 function textTyped() {
   const e = app.edit;
   if (e.typing !== "text") remember(e, "text");
   const sections = textSections($("#edText").value, e.sections[0]?.id ?? "verse-1");
   const ids = sections.map((s) => s.id);
+  carryKeys(e, sections);
   if (e.arrangement) e.arrangement = [...e.arrangement.filter((id) => ids.includes(id)), ...ids.filter((id) => !e.sections.some((s) => s.id === id))];
   // Typed as text, a group keeps its slides' own boxes, labels and transitions in order.
   e.sections = sections.map((s) => {
     const was = e.sections.find((o) => o.id === s.id);
-    return { ...s, translation: was?.translation, ...Object.fromEntries(SLIDE_OWN.map((list) => [list, was?.[list]?.slice(0, s.slides.length)])), color: was?.color ?? null };
+    return { ...s, translation: was?.translation, ...Object.fromEntries(SLIDE_OWN.map((list) => [list, was?.[list]?.slice(0, s.slides.length)])), keys: s.keys, color: was?.color ?? null };
   });
   e.at = [0, 0];
   renderEditor();

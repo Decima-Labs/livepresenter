@@ -11,7 +11,9 @@
 # group, picking a theme, a background picture or video from Media (shown as its thumbnail), one chosen from a file
 # (which goes into Media) or none, typing the whole
 # song as text with [Label] lines (keeping the chords of a group whose words didn't change), and importing a song file
-# into it each save the song to the engine, typing on the slide that's live says so and reaches the screen only on Update screen, Words
+# into it each save the song to the engine, typing on the slide that's live says so and reaches the screen only on Update screen, which
+# finds that slide again with a slide added before it, undone, moved in the song as text, or sung a second time, and is
+# off while it's deleted; Words
 # overlay shows the words in the stream's lower-third look, Stage shows the engine's stage screen for the slide being
 # edited and redraws for another, a PowerPoint is turned away there, and Done reopens it with the edits; that clicking a
 # slide sends live cue and the engine shows it, marked LIVE in the app with the slide after it marked NEXT and drawn on the Next monitor, whose button names its group, Back and Next not moving as that fills; that a
@@ -491,6 +493,25 @@ ask edit-update 'd.$("#edUpdate").click();await d.hold(300)'
 wait_for "Update screen to show the typing" '[ "$(live_words)" = "$typed" ]' live_words
 [ "$(ui edit-open liveSay)" = True ] && [ "$(ui edit-type liveSay)" = True ] && [ "$(ui edit-type edUpdate)" = False ] && [ "$held" = "'Tide is turning, hear the call\\nNo one sails alone'" ] && [ "$(live_words)" = "$typed" ] \
   && ok "editing the slide that's live says so, the saved typing stays off the screens, and Update screen shows it" || fail "editing the live slide: note $(ui edit-open liveSay) then $(ui edit-type liveSay), update off $(ui edit-type edUpdate), the engine showed $held then $(live_words)"
+live_at() { "$cli" live status | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["live"].get("index"))'; }
+update_to() { wait_for --within 10 "Update screen to show $2" '[ "$(live_words) $(live_at)" = "$typed '"$1"'" ]' 'echo "$(live_words) $(live_at)"'; }
+ask edit-insert 'd.$$("#elist .erow")[0].click();d.$("#addSlide").click();await d.until(s=>s.edRows.length===5&&s.saved==="Saved");d.$$("#elist .erow")[2].click();d.$("#edUpdate").click();await d.hold(300)'
+update_to 2 "the live slide after one added before it" && [ "$(ui edit-insert liveSay)" = True ] \
+  && ok "with a slide added before the live one, Update screen keeps the live slide up and marks it, not the one now in its old place" \
+  || fail "Update screen after a slide was added before the live one: the engine shows $(live_words) at $(live_at), the note $(ui edit-insert liveSay)"
+ask edit-insert-undo 'd.$("#edUndo").click();await d.until(s=>s.edRows.length===4&&s.saved==="Saved");d.$("#edUpdate").click();await d.hold(300)'
+update_to 1 "the live slide after an undo" && ok "undoing that slide, Update screen still shows the live one" || fail "Update screen after an undo: the engine shows $(live_words) at $(live_at)"
+ask edit-moved 'const t=d.$("#edText"),put=(v)=>{t.value=v;t.dispatchEvent(new Event("input",{bubbles:true}))};d.$("#edAsText").click();const all=t.value,one="Tide is turning, hear us call\nNo one sails alone\n\n";put(all.replace(one,""));put(all.replace(one,"").replace("[Verse 1]\n","[Verse 1]\n"+one));await d.until(s=>s.saved==="Saved");d.$("#edUpdate").click();await d.hold(300)'
+update_to 0 "the live slide cut and pasted first" && ok "the live slide cut and pasted in the song as text is the one Update screen shows" || fail "Update screen after a cut and paste as text: the engine shows $(live_words) at $(live_at), the app $(ui edit-moved edRows)"
+ask edit-moved-undo 'd.$("#edUndo").click();if(d.$("#edAsText").getAttribute("aria-pressed")==="true")d.$("#edAsText").click();await d.until(s=>s.saved==="Saved"&&s.edRows[1].includes("Tide"))'
+"$cli" live cue '{"kind":"song","song":"harbour-lights"}' --slide 4 >> "$log" 2>&1
+ask edit-again 'await d.until(()=>liveCue()?.index===4);d.$("#edUpdate").click();await d.hold(500)'
+[ "$(live_at)" = 4 ] && ok "Update screen on a chorus sung a second time keeps the second one live, not the first" || fail "Update screen on the second chorus put slide $(live_at) live"
+"$cli" live cue '{"kind":"song","song":"harbour-lights"}' --slide 1 >> "$log" 2>&1
+ask edit-gone 'await d.until(()=>liveCue()?.index===1);d.$$("#elist .erow")[1].click();document.activeElement?.blur();document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Delete",bubbles:true}));await d.until(s=>s.edRows.length===3&&s.saved==="Saved")'
+ask edit-gone-undo 'd.$("#edUndo").click();await d.until(s=>s.edRows.length===4&&s.saved==="Saved");d.$$("#elist .erow")[1].click()'
+[ "$(ui edit-gone edUpdate)" = True ] && [ "$(ui edit-gone-undo edUpdate)" = False ] && [ "$(live_at) $(live_words)" = "1 $typed" ] \
+  && ok "with the live slide deleted Update screen is off, and it's back on once that's undone" || fail "deleting the live slide: Update off $(ui edit-gone edUpdate) then $(ui edit-gone-undo edUpdate), the engine shows $(live_words) at $(live_at)"
 ask edit-words 'd.$("#edScreens [data-ls=words]").click();await d.until(s=>s.edScreen==="Words overlay")'
 [ "$(ui edit-type edScreen)" = Audience ] && [ "$(ui edit-words edLook)" = "flex-end 3.333333cqw true" ] && [ "$(ui edit-words canvas)" = $'Tide is turning, hear us call\nNo one sails alone' ] && [[ "$(ui edit-words edNote)" == "Words only"* ]] \
   && ok "Words overlay shows the slide's words as the stream gets them, in the lower-third look over a checkerboard" || fail "the Words overlay view: $(cat "$evidence/edit-words.json")"
