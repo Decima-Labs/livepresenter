@@ -11457,7 +11457,7 @@ setInterval(() => { if (app.link === "up" && (!app.sound || app.sound.fault || a
 $("#lostOut").addEventListener("click", (event) => { setMode("setup"); showPane(event.currentTarget.dataset.pane); });
 $$("#dlForm select").forEach((select) => select.addEventListener("change", () => dlRow(select.closest("[data-feed]").dataset.feed)));
 
-// The update chip offers a newer LivePresenter; one press installs it once nothing is live, then reopens the app.
+// The update chip offers a newer LivePresenter; one press installs it once nothing is live, recording or streaming, then reopens the app.
 const UPDATE_TEXT = {
   checking: () => "Checking for updates…",
   current: (status) => `LivePresenter ${status.version} is up to date`,
@@ -11481,7 +11481,8 @@ async function pollUpdate() {
   chip.dataset.state = status.state;
   $("#updateText").textContent = text(status);
   chip.disabled = !["available", "failed"].includes(status.state);
-  chip.title = { available: "Download it and reopen LivePresenter. It waits until nothing is on screen or playing", failed: "Check again" }[status.state] ?? "";
+  const waits = "It waits until nothing is on screen, playing, recording or streaming";
+  chip.title = { available: `Download it and reopen LivePresenter. ${waits}`, waiting: waits, failed: "Check again" }[status.state] ?? "";
 }
 $("#updateChip").addEventListener("click", () => {
   if (app.update?.state === "available") invoke("update_install").then(pollUpdate, () => {});

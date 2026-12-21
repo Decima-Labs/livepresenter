@@ -9,8 +9,9 @@
 # as the new version, with a new engine from the new app, the same songs and settings, and no window or dialog.
 # A signed archive that won't unpack, or that holds anything beside one LivePresenter.app, is refused before anything
 # moves; an app killed with the update downloaded reopens as the version it was; a check that answers after the update
-# started doesn't offer it again; a moment's gap between songs doesn't start the install, and neither does a second
-# copy of the app; and `update-sign.sh channels` never moves a feed back to an older version.
+# started doesn't offer it again; a check that can't reach the feed says so, the window goes on answering and pressing
+# the chip checks again; a moment's gap between songs doesn't start the install, and neither do a recording, a stream or
+# frozen screens with nothing else live, nor a second copy of the app; and `update-sign.sh channels` never moves a feed back to an older version.
 # Owns: ^crates/app/src/updates\.rs$
 # Owns: ^scripts/update-sign\.sh$
 # Paths: ^crates/app/
@@ -29,6 +30,9 @@ no_cameras "$scratch/no-cameras"
 real="$(cd "$scratch" && pwd -P)"
 
 server_pid=""
+unset LIVEPRESENTER_KEYCHAIN
+keychain="$scratch/scratch.keychain-db"
+scratch_keychain "$keychain"
 # An app the update reopened isn't this shell's child, so everything running from the loop's own apps is stopped
 ours() { pgrep -f "^$real/" | tr '\n' ' '; }
 cleanup() {
@@ -37,6 +41,7 @@ cleanup() {
   # shellcheck disable=SC2046
   stop_pid $(ours)
   stop "$server_pid"
+  security delete-keychain "$keychain" 2> /dev/null
   chmod 755 "$real/old" 2>/dev/null
   rm -rf "${scratch:?}"
 }
@@ -77,7 +82,8 @@ setup_into pubkey "$root/scripts/update-sign.sh" pubkey "$key"
 feed="$scratch/feed"
 setup mkdir -p "$feed/packs"
 server_log="$evidence/server.log"
-# A feed that answers the next check late when $feed/delay holds the seconds, as a slow network does
+# A feed that answers the next check late when $feed/delay holds the seconds, as a slow network does, and hangs up on
+# every check while $feed/offline is there, as a lost one does
 setup_to "$scratch/serve.py" printf '%s\n' \
   'import functools, http.server, os, sys, time' \
   'root = sys.argv[1]' \
@@ -88,6 +94,9 @@ setup_to "$scratch/serve.py" printf '%s\n' \
   '            seconds = float(open(delay).read())' \
   '            os.remove(delay)' \
   '            time.sleep(seconds)' \
+  '        if self.path.endswith(".json") and os.path.exists(os.path.join(root, "offline")):' \
+  '            self.close_connection = True' \
+  '            return' \
   '        super().do_GET()' \
   'server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Feed, directory=root))' \
   'print(f"serving on port {server.server_address[1]} ", flush=True)' \
@@ -100,7 +109,7 @@ url="http://127.0.0.1:$(sed -nE 's/.* port ([0-9]+) .*/\1/p' "$server_log" | hea
 offer() {
   setup_to "$feed/$1" "$root/scripts/update-sign.sh" pack "$key" "$real/$2/LivePresenter.app" "$3" "$url/packs" "$feed/packs"
 }
-update_env=("LIVEPRESENTER_UPDATE_FEED=$url" "LIVEPRESENTER_UPDATE_PUBKEY=$pubkey" "LIVEPRESENTER_UPDATE_QUIET=5")
+update_env=("LIVEPRESENTER_KEYCHAIN=$keychain" "LIVEPRESENTER_UPDATE_FEED=$url" "LIVEPRESENTER_UPDATE_PUBKEY=$pubkey" "LIVEPRESENTER_UPDATE_QUIET=5")
 plist() { plutil -extract "$2" raw "$1/Contents/Info.plist" 2>/dev/null; }
 unchanged() { [ "$(plist "$installed" LivePresenterVersion)" = 0.9.0-beta.1 ] && [ ! -e "$installed/Contents/Resources/update-marker.txt" ] && kill -0 "$app_pid" 2>/dev/null; }
 engine_now() { field "$home/engine.json" pid 2>/dev/null; }
@@ -223,7 +232,13 @@ start_app reopened "${update_env[@]}" && [ "$(plist "$installed" LivePresenterVe
   || fail "after the app was killed mid-update: $(cat "$evidence/killed.json"), installed version $(plist "$installed" LivePresenterVersion), $(tail -3 "$evidence/app.log")"
 
 engine_before="$(engine_now)"
-ask offered "$check"'await d.until(s=>s.state==="available")'
+# The operator asks for a check with the network down, then presses the chip once it's back
+setup_to "$feed/offline" printf ''
+ask offline "$check"'await d.until(s=>s.state==="failed")'
+[[ "$(ui offline text)" == "Couldn't check for updates"* ]] && unchanged && ok "a check that can't reach the feed says so, and the window goes on answering: $(ui offline text)" \
+  || { fail "a check with the feed unreachable: $(cat "$evidence/offline.json" 2>&1), app $(ps -o stat= -p "$app_pid")"; exit 1; }
+setup rm "$feed/offline"
+ask offered 'd.$("#updateChip").click();await d.until(s=>s.state==="available")'
 # A check still waiting on the feed when the update starts must not offer it again once it answers
 setup_to "$feed/delay" printf 3
 ask live 'const I=window.__TAURI_INTERNALS__;I.invoke("update_check");await d.hold(300);I.invoke("update_install");const seen=[];for(let i=0;i<80;i++){const now=(await I.invoke("update_status")).state;if(seen[seen.length-1]!==now)seen.push(now);await d.hold(100)}if(seen.includes("available"))throw new Error("offered again mid-update: "+seen.join(" > "));await d.until(s=>s.state==="waiting")'
@@ -239,6 +254,29 @@ ask gap 'await d.hold(7000)'
 [ "$(ui gap state)" = waiting ] && unchanged && [ "$(engine_now)" = "$engine_before" ] \
   && ok "a moment's gap between songs doesn't start the install: $(ui gap text)" \
   || fail "the update installed in a gap between songs: $(cat "$evidence/gap.json"), installed version $(plist "$installed" LivePresenterVersion), engine $engine_before then $(engine_now)"
+
+# With nothing on the screens, what is still being recorded, streamed or held frozen keeps the engine from being stopped
+# still_waits <tag> <what holds it>: past the quiet the install waits for, whether the update is still waiting
+still_waits() {
+  ask "$1" 'await d.hold(7000)'
+  [ "$(ui "$1" state)" = waiting ] && unchanged && [ "$(engine_now)" = "$engine_before" ] \
+    && ok "with nothing live and $2, the update goes on waiting: $(ui "$1" text)" \
+    || { fail "the update didn't wait with $2: $(cat "$evidence/$1.json"), installed version $(plist "$installed" LivePresenterVersion), engine $engine_before then $(engine_now)"; exit 1; }
+}
+setup_append "$log" "$cli" record start
+setup_append "$log" "$cli" live clear
+still_waits recording "a recording going"
+# Nothing listens on that port, so the stream goes on trying to reach its server
+printf 'made-up-key' | "$cli" stream set rtmp://127.0.0.1:9/live >> "$log" 2>&1 || fail "stream set: $(tail -1 "$log")"
+setup security set-generic-password-partition-list -S "unsigned:,apple-tool:,apple:" -k scratch -s "LivePresenter stream" -a "stream key" "$keychain" > /dev/null
+setup_append "$log" "$cli" stream start
+setup_append "$log" "$cli" record stop
+still_waits streaming "a stream going"
+setup_append "$log" "$cli" live freeze
+setup_append "$log" "$cli" stream stop
+still_waits frozen "the screens frozen"
+setup_append "$log" "$cli" live show "Last words"
+setup_append "$log" "$cli" live unfreeze
 
 # A second copy of the app on the same library would start the old engine again, so the update waits for it to quit
 env -u LIVEPRESENTER_APP_DRIVE -u LIVEPRESENTER_APP_DRIVE_OUT "${update_env[@]}" "$installed_bin/livepresenter-app" > "$evidence/second.log" 2>&1 &

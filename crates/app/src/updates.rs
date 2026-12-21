@@ -116,6 +116,15 @@ impl Updates {
         }
     }
 
+    /// A check that couldn't be made, unless a download started while it tried. An update offered
+    /// before is kept.
+    fn failed(&self, reason: String) {
+        let mut now = held(&self.status);
+        if !now.busy() {
+            *now = Status::Failed { reason };
+        }
+    }
+
     /// The offered update, marked as downloading, unless one already is.
     fn take(&self) -> Option<Update> {
         let mut now = held(&self.status);
@@ -195,12 +204,7 @@ pub async fn check(app: &AppHandle, asked: bool) {
             },
             None,
         ),
-        Err(reason) if asked => updates.found(
-            Status::Failed {
-                reason: format!("Couldn't check for updates: {reason}"),
-            },
-            held(&updates.offer).clone(),
-        ),
+        Err(reason) if asked => updates.failed(format!("Couldn't check for updates: {reason}")),
         Err(_) => {}
     }
 }
@@ -382,8 +386,9 @@ async fn pause(time: Duration) {
     let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(time)).await;
 }
 
-/// Whether nothing is on any screen or playing: no slide, video, message, prop, lower third,
-/// started timer, walk-in music or sound. An engine that isn't running shows nothing.
+/// Whether nothing is on any screen, playing or going out: no slide, video, message, prop, lower
+/// third, started timer, stage note, test pattern, frozen screen, walk-in music, sound, recording
+/// or stream. An engine that isn't running shows nothing.
 fn clear(home: &Path) -> bool {
     let client = match Client::from_home(home, None) {
         Ok(client) => client,
@@ -402,11 +407,20 @@ fn clear(home: &Path) -> bool {
             && state.lower_third.is_none()
             && state.timers.is_empty()
             && state.sound.is_none()
+            && !state.screens.frozen
+            && state.screens.note.is_none()
+            && state.screens.patterns.is_none()
     };
     client.state().is_ok_and(|state| quiet(&state))
         && client
             .audio_status()
             .is_ok_and(|audio| audio.playing.is_none() && !audio.fading_out)
+        && client
+            .record()
+            .is_ok_and(|record| record.recording.is_none())
+        && client
+            .stream()
+            .is_ok_and(|stream| stream.streaming.is_none())
 }
 
 /// Stops the engine so the new app starts the new one; the app's watch is held off meanwhile.
