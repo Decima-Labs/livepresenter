@@ -29,11 +29,11 @@ jiff = "1"
 libloading = "0.9"
 loro = { version = "1.20", default-features = false }
 miniz_oxide = "0.9"
-hayro = "0.9"
+hayro = "0.10"
 png = "0.18"
 quick-xml = "0.42"
 roxmltree = "0.21"
-rusqlite = { version = "0.43", features = ["bundled"] }
+rusqlite = { version = "0.44", features = ["bundled"] }
 pollster = "1.0"
 rustix = { version = "1", features = ["fs", "process"] }
 schemars = "1"
@@ -50,7 +50,7 @@ unicode-properties = { version = "0.1", default-features = false, features = ["g
 unicode-security = "0.1"
 ureq = { version = "3", default-features = false, features = ["json"] }
 whisper-rs = { version = "0.16", features = ["metal"] }
-wgpu = "30"
+wgpu = "31"
 winit = "0.30"
 
 [workspace.lints.rust]
