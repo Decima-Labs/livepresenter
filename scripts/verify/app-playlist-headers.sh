@@ -7,9 +7,10 @@
 # opens with no slides and no Options, and shows in the Run sheet as a divider; that Remove header takes it out; that
 # an item added above the open one, as Planning Center or another Mac adds one, leaves Options and Remove acting on
 # the open item, and refuses a change made before the app has read it rather than doubling or losing an item; that a
-# removal's Undo puts the item back in its place with its settings, open again; and that Next from a one-slide song
-# over an empty Sermon placeholder names the song after it, skipping 1 empty, and says it skipped Sermon, and over a
-# camera that isn't connected says it skipped that.
+# removal's Undo puts the item back in its place with its settings, open again; that Remove still takes the open item
+# after an item added above it elsewhere, not yet read, is followed by a move made here, and after two headers are
+# swapped elsewhere; and that Next from a one-slide song over an empty Sermon placeholder names the song after it,
+# skipping 1 empty, and says it skipped Sermon, and over a camera that isn't connected says it skipped that.
 # Paths: ^crates/app/
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -100,6 +101,16 @@ ask taken 'd.$("#plRemove").click();await d.until(s=>!s.rows.includes("Harbour S
 ask putback 'd.$("#toastUndo").click();await d.until(s=>s.rows.includes("Harbour Song")&&s.opts&&s.toast.startsWith("Put"))'
 [ "$(items)" = "header:Early header:Welcome song:gather header:Message:#c0392b song:harbour" ] && [ "$(cut)" = cut ] && [ "$(ui putback title)" = "Harbour Song" ] && [ "$(ui putback tr)" = cut ] \
   && ok "Undo puts the song back in its place with its transition, open again" || fail "undoing a removal: engine $(items), transition $(cut), app $(cat "$evidence/putback.json")"
+
+ask twice 'await invoke("playlist_add",{id:"sunday",cue:{kind:"header",title:"Offering"},at:4});const row=(n)=>d.$$("#shelf .item[data-at]").find(b=>b.querySelector(".t").textContent===n);const x=new DataTransfer();const fire=(e,k)=>e.dispatchEvent(new DragEvent(k,{bubbles:true,cancelable:true,dataTransfer:x}));fire(row("Early"),"dragstart");fire(row("Welcome"),"dragover");fire(row("Welcome"),"drop");await d.until(s=>s.rows[0]==="Welcome"&&s.rows.includes("Offering"));d.$("#plRemove").click();await d.until(s=>s.toast.startsWith("Removed"))'
+[ "$(items)" = "header:Welcome header:Early song:gather header:Message:#c0392b header:Offering" ] && [ "$(ui twice toast)" = "Removed Harbour Song from Sunday. ⌘Z puts it back." ] \
+  && ok "Remove takes out the open song after a header added above it elsewhere, not yet read, is followed by a move made here" || fail "removing after an unread add and a move: engine $(items), app $(cat "$evidence/twice.json")"
+
+ask first "$(pick_row '"Welcome"')"'await d.until(s=>s.headField&&s.headName==="Welcome")'
+setup_to /dev/null "$cli" playlist move sunday 0 1
+ask swapped 'await d.until(s=>s.rows[0]==="Early");d.$("#headRemove").click();await d.until(s=>s.toast.startsWith("Removed")&&s.rows.length===4)'
+[ "$(items)" = "header:Early song:gather header:Message:#c0392b header:Offering" ] && [ "$(ui swapped toast)" = "Removed Welcome from Sunday. ⌘Z puts it back." ] \
+  && ok "with two headers swapped elsewhere, Remove header takes out the one that's open" || fail "removing a header after a swap: engine $(items), app $(cat "$evidence/swapped.json")"
 
 setup python3 -I -c 'import json,sys; json.dump({"id":"candle","title":"Candle Hymn","sections":[{"id":"verse-1","text":"One small light"}]},open(sys.argv[1],"w"))' "$scratch/candle.json"
 setup_to /dev/null "$cli" song add "$scratch/candle.json"

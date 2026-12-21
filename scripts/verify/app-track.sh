@@ -3,7 +3,8 @@
 # file in place of the speakers, and the operator app headless against it, through `app_drive.sh`. It checks that
 # Record times waits for a backing track; that picking the sound as the playlist song's backing track keeps it on the
 # item in the engine; that Record times plays the track with the song up, each Next keeps how far into the track it
-# was pressed, and Save times writes those times onto the item; and that the song then put up from the playlist has
+# was pressed, and Save times writes those times onto the item, keeping
+# them to save again when the playlist changed elsewhere since it was read; and that the song then put up from the playlist has
 # its slides follow the saved times, as a Christmas Eve carol is run to the band's recording, while Record times waits
 # Paths: ^crates/app/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
@@ -25,7 +26,7 @@ setup_to /dev/null "$cli" playlist add eve '{"kind":"song","song":"silent-night"
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
 
 # track: the playlist song's backing track as the engine keeps it, or "none".
-track() { "$cli" playlist show eve 2>> "$log" | python3 -I -c 'import json,sys; t=json.load(sys.stdin)["items"][0].get("track"); print(json.dumps(t, separators=(",", ":")) if t else "none")'; }
+track() { "$cli" playlist show eve 2>> "$log" | python3 -I -c 'import json,sys; t=next(i for i in json.load(sys.stdin)["items"] if i["kind"]=="song").get("track"); print(json.dumps(t, separators=(",", ":")) if t else "none")'; }
 # at: the live slide's index, or "none", and how far into the track the music is, or "silent".
 at() {
   python3 -I -c '
@@ -52,6 +53,9 @@ started="$(at)"
   && ok "Record times plays the track with the song's first slide up ($started)" || fail "recording: engine $started, app $(cat "$evidence/recording.json")"
 
 ask nexted 'await d.hold(1500);d.$("#nextBtn").click();await d.until(s=>s.record==="Save 1 time");await d.hold(1500);d.$("#nextBtn").click();await d.until(s=>s.record==="Save 2 times")'
+ask refused 'await invoke("playlist_add",{id:"eve",cue:{kind:"header",title:"Welcome"},at:0});d.$("#plRecord").click();await d.until(s=>s.err&&s.rows[0]==="Welcome")'
+[ "$(ui refused record)" = "Save 2 times" ] && [ "$(track)" = '{"media":"carol","slides_ms":[]}' ] \
+  && ok "Save times after the playlist changed elsewhere is refused with the times kept to save again" || fail "a refused Save times: engine $(track), app $(cat "$evidence/refused.json")"
 ask saved 'd.$("#plRecord").click();await d.until(s=>s.record.startsWith("Record times again"))'
 times="$(track)"
 python3 -I -c '
@@ -63,6 +67,7 @@ sys.exit(0 if t["media"] == "carol" and 1300 <= a and 1300 <= b - a else 1)' "$t
   && ok "each Next while recording keeps how far into the track it was pressed, and Save times writes them: $times" || fail "saving the times: engine $times, app $(cat "$evidence/saved.json")"
 
 setup_to /dev/null "$cli" live clear
+setup_to /dev/null "$cli" playlist remove eve 0
 setup_to /dev/null "$cli" playlist go eve 0
 second="$(python3 -I -c 'import json,sys; print(json.loads(sys.argv[1])["slides_ms"][0])' "$times" 2>> "$log")"
 wait_for --within 15 "the second slide to follow the track" '[ "$(at | cut -d" " -f1)" -ge 1 ] 2> /dev/null' at

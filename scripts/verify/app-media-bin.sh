@@ -1,7 +1,8 @@
 #!/bin/bash
 # Proves: The Run screen has a media bin under the item, shown at first with each picture's thumbnail, that folds away, keeps a height the keyboard
 # sets and shows sound on its Audio tab. Tiles dragged from it land where they are dropped. Two chosen with
-# Command-click go in on the line between two playlist items, and one fills a placeholder dropped onto it. A
+# Command-click go in on the line between two playlist items, and one fills a placeholder dropped onto it, or
+# says why not, with nothing added, when the playlist changed elsewhere since it was read. A
 # picture dropped onto a song item goes behind its words in that playlist only. One dropped on a playlist's heading
 # goes at its end, and one dropped on a song's slide fills the screen behind that slide's words. Each drop target
 # rings while a tile is over it. Escape ends a drag with nothing dropped. Files from the Finder dropped on the
@@ -64,6 +65,12 @@ grep -qF '"tiles":["Bell"]' "$report" && ok "the bin's Audio tab shows the sound
 ask line "$drive"'const c=(n)=>tile(n).dispatchEvent(new MouseEvent("click",{bubbles:true,cancelable:true,metaKey:true}));c("Dawn");c("Ember");await d.until(s=>s.chosen.length===2);d.report({tag:"line-mark",mark:drag(tile("Dawn"),row("Harbour Song"),0.9)});await d.until(s=>s.rows.length===5)'
 [ "$(items)" = "song:harbour media:dawn media:ember placeholder:Sermon song:gather" ] && grep -qF '"mark":"drop-after"' "$report" \
   && ok "two tiles chosen with Command-click go in on the drop line after the item, which shows as a line while over it" || fail "the drop line: engine $(items), $(grep -m1 line-mark "$report")"
+
+ask refused "$drive"'await invoke("playlist_add",{id:"sunday",cue:{kind:"header",title:"Early"},at:0});drag(tile("Ember"),row("Sermon"),0.5);await d.until(s=>s.rows[0]==="Early");d.report({tag:"refused-drop",fault:d.$("#sendErr").textContent})'
+[ "$(items)" = "header:Early song:harbour media:dawn media:ember placeholder:Sermon song:gather" ] && grep -q '"tag":"refused-drop","fault":"[^"]*Sunday changed since you opened it' "$report" && [ "$(ui refused toast)" != "Added Ember to Sunday" ] \
+  && ok "a tile dropped on a placeholder after the playlist changed elsewhere is refused, saying so, and never said to be added" || fail "the refused drop: engine $(items), $(grep -m1 refused-drop "$report") $(ui refused toast)"
+setup_to /dev/null "$cli" playlist remove sunday 0
+ask reread 'await d.until(s=>s.rows[0]==="Harbour Song")'
 
 ask filled "$drive"'d.report({tag:"fill-mark",mark:drag(tile("Ember"),row("Sermon"),0.5)});await d.until(s=>!s.rows.includes("Sermon"))'
 [ "$(items)" = "song:harbour media:dawn media:ember media:ember song:gather" ] && grep -qF '"tag":"fill-mark","mark":"drop-on"' "$report" \

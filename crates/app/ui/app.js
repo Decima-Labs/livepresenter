@@ -1127,7 +1127,7 @@ async function passageSong(q, words) {
   const song = { kind: "song", song: made.id };
   for (const key of ["transition", "macro", "advance_s"]) if (cue[key] != null) song[key] = cue[key];
   await loadLibrary();
-  if (q.from) await changeItem(() => song, q.from);
+  if (q.from && !await changeItem(() => song, q.from)) throw { detail: `The playlist wasn't changed, so ${title} is a song of its own in Songs only.` };
   await pickCue(song, q.from);
   toast(`${title} is now a song of its own; the Bible stays as it was`);
   return song;
@@ -1799,13 +1799,13 @@ async function binDropped(into, given, files) {
   const from = { playlist: playlist.id, at: into.at };
   if (into.onto === "song") {
     if (!picture) return;
-    await changeItem((item) => ({ ...item, background: picture.media }), from);
+    if (!await changeItem((item) => ({ ...item, background: picture.media }), from)) return;
     return toast(`${cueLabel(picture)} is behind ${cueLabel(playlist.items[into.at])} in ${playlist.name}`);
   }
   let rest = cues;
   let at = into.at;
   if (into.onto === "placeholder") {
-    await changeItem(() => cues[0], from);
+    if (!await changeItem(() => cues[0], from)) return;
     rest = cues.slice(1);
     at += 1;
   }
@@ -1913,17 +1913,28 @@ function sameJson(a, b) {
   return JSON.stringify(a) === JSON.stringify(b);
 }
 
-// Where the item at a place is once its playlist's items read otherwise, or -1 when it's gone. Items above or
-// below it that all read as they did tell it from its twin; an item changed where it is keeps its place.
+// Where the item at a place is once its playlist's items read otherwise, or -1 when it's gone. What stayed at the
+// top, at the end or in a list as long as it was isn't its twin moved there. An item changed where it is keeps
+// its place, unless what's there now is another that moved in.
 function itemNow(was, now, at) {
   if (at >= was.length) return now.length;
-  const to = at + now.length - was.length;
-  if (sameJson(was.slice(0, at + 1), now.slice(0, at + 1))) return at;
-  if (to >= 0 && sameJson(was.slice(at), now.slice(to))) return to;
-  const alike = (cue) => cue?.kind === was[at].kind && (cue.kind === "header" || (cue.song ?? cue.media ?? cueKey(cue)) === (was[at].song ?? was[at].media ?? cueKey(was[at])));
-  if (to === at && alike(now[at])) return at;
-  const near = (match) => now.map((_, i) => i).filter((i) => match(now[i])).sort((a, b) => Math.abs(a - at) - Math.abs(b - at))[0];
-  return near((cue) => sameJson(cue, was[at])) ?? near((cue) => cueKey(cue) === cueKey(was[at])) ?? -1;
+  if (at < 0) return -1;
+  const shift = now.length - was.length;
+  const least = Math.min(was.length, now.length);
+  const same = (i, to) => sameJson(was[i], now[to]);
+  let head = 0;
+  while (head < least && same(head, head)) head += 1;
+  if (at < head) return at;
+  let end = was.length;
+  while (end > was.length - least && same(end - 1, end - 1 + shift)) end -= 1;
+  if (at >= end) return at + shift;
+  const still = (i) => !shift && same(i, i);
+  if (still(at)) return at;
+  const open = now.map((_, i) => i).filter((i) => i >= head && i < end + shift && !still(i)).sort((a, b) => Math.abs(a - at) - Math.abs(b - at));
+  const moved = was.filter((_, i) => i >= head && i < end && i !== at && !still(i));
+  const free = open.filter((i) => !moved.some((cue) => sameJson(cue, now[i])));
+  const alike = (cue) => cue.kind === was[at].kind && (cue.kind === "header" || (cue.song ?? cue.media ?? cueKey(cue)) === (was[at].song ?? was[at].media ?? cueKey(was[at])));
+  return open.find((i) => same(at, i)) ?? free.find((i) => !shift && i === at && alike(now[i])) ?? free.find((i) => cueKey(now[i]) === cueKey(was[at])) ?? -1;
 }
 
 function inserted(at, count = 1) {
@@ -1932,13 +1943,18 @@ function inserted(at, count = 1) {
 
 // Every place the app holds in a playlist goes with its item as the running order changes, whether here, on
 // another Mac or from Planning Center, so nothing done to the open item lands on its neighbour. `known` says
-// where a change made here put each item, unless a change made elsewhere came with it.
-function followItems(playlist, known) {
+// where a change made here put each item and `replaced` which it swapped. What reads otherwise than they say
+// was changed elsewhere. The live place keeps what its item reads as now, since a theme picked while it's up
+// is on the item and not on the live cue.
+function followItems(playlist, known, replaced) {
   const was = named("playlists", playlist.id)?.items;
   const now = playlist.items;
-  if (was && sameJson(was, now)) return;
-  const others = (at) => known(at) >= 0 && !sameJson(was[at], now[known(at)]);
-  const to = known && was?.filter((_, at) => others(at)).length <= 1 ? known : (at) => itemNow(was, now, at);
+  if (was && !known && replaced === undefined && sameJson(was, now)) return;
+  const put = known ?? ((at) => at);
+  const want = [];
+  was?.forEach((cue, at) => { if (put(at) >= 0) want[put(at)] = at === replaced ? now[at] : cue; });
+  const here = Array.from(want, (cue, at) => cue ?? now[at]);
+  const to = (at) => itemNow(here, now, put(at));
   if (was) {
     const places = [app.pick.from, app.held, app.edit?.svc, app.quick?.from, app.record?.from, app.draggingItem, app.dropping];
     for (const place of new Set(places)) if (place?.playlist === playlist.id && place.at !== null) place.at = to(place.at);
@@ -1947,9 +1963,10 @@ function followItems(playlist, known) {
   }
   const live = app.liveFrom;
   if (live?.playlist !== playlist.id) return;
-  const at = was && cueKey(was[live.at]) === live.key ? to(live.at)
-    : cueKey(now[live.at]) === live.key ? live.at : now.findIndex((cue) => cueKey(cue) === live.key);
-  if (at >= 0 && at !== live.at) keepLiveFrom({ ...live, at });
+  const item = live.item ?? live.key;
+  const at = was && cueKey(was[live.at]) === item ? to(live.at)
+    : cueKey(now[live.at]) === item ? live.at : now.findIndex((cue) => cueKey(cue) === item);
+  if (at >= 0 && (at !== live.at || cueKey(now[at]) !== item)) keepLiveFrom({ ...live, at, item: cueKey(now[at]) });
 }
 
 function shutPlaylist(id) {
@@ -3372,10 +3389,12 @@ async function recordTimes() {
 }
 
 async function saveTimes() {
-  const { from, media, times } = app.record;
+  const record = app.record;
+  const { from, media, times } = record;
   app.record = null;
   invoke("audio_stop", { stop: { fade_ms: 1000 } }).catch(() => {});
-  await changeItem(({ track: _, ...bare }) => ({ ...bare, track: { media, slides_ms: times } }), from);
+  const saved = await changeItem(({ track: _, ...bare }) => ({ ...bare, track: { media, slides_ms: times } }), from);
+  if (!saved && from.at >= 0) app.record = record;
   renderTrack();
 }
 
@@ -3396,9 +3415,10 @@ async function changeItem(change, from = app.pick.from) {
   const item = from && named("playlists", from.playlist)?.items[from.at];
   if (!item || app.link !== "up") return;
   const cue = change(item);
+  const { at } = from;
   let stored;
   try {
-    stored = await invoke("playlist_replace", { id: from.playlist, at: from.at, cue, was: item });
+    stored = await invoke("playlist_replace", { id: from.playlist, at, cue, was: item });
   } catch (fault) {
     showError(faultText(fault));
     loadLibrary();
@@ -3406,7 +3426,7 @@ async function changeItem(change, from = app.pick.from) {
   }
   showError(null);
   if (app.pick.from?.playlist === from.playlist && app.pick.from?.at === from.at) app.pick = { ...app.pick, cue };
-  storePlaylist(stored, (at) => at);
+  storePlaylist(stored, undefined, at);
   return true;
 }
 
@@ -3488,8 +3508,8 @@ function emptyInto(prefix, empty) {
 }
 
 // Puts a playlist the engine answered with on the shelf at once, then reads the shelf again.
-function storePlaylist(playlist, known) {
-  followItems(playlist, known);
+function storePlaylist(playlist, known, replaced) {
+  followItems(playlist, known, replaced);
   app.libraryEdits += 1;
   const list = shelfList("playlists");
   app.library.playlists = { list: list.some((p) => p.id === playlist.id) ? list.map((p) => (p.id === playlist.id ? playlist : p)) : [...list, playlist] };
@@ -3717,7 +3737,7 @@ async function addToPlaylist(playlist, replace, after = heldAt(playlist), unlive
     return;
   }
   $("#sheetPlaylist").close();
-  storePlaylist(stored, replace ? (place) => place : inserted(landed));
+  storePlaylist(stored, replace ? undefined : inserted(landed), replace ? landed : undefined);
   if (at !== null) app.held = { playlist: playlist.id, at };
   if (replace) {
     const putBack = async () => cueKey(named("playlists", playlist.id)?.items[held]) === cueKey(cue) && swapItem(playlist.id, held, was);
@@ -5100,15 +5120,16 @@ function lookPicked(e) {
 
 async function saveServiceLook(e) {
   const s = e.svc;
-  const item = named("playlists", s.playlist)?.items[s.at];
+  const { at } = s;
+  const item = named("playlists", s.playlist)?.items[at];
   e.saved = "Saving";
   $("#edSaved").textContent = e.saved;
   try {
     if (item?.kind !== "song" || item.song !== e.song.id) throw { detail: "The playlist changed since this song was opened from it; open the song from the playlist again." };
     const { theme: _, background: __, ...bare } = item;
     const cue = { ...bare, ...(s.on && e.theme ? { theme: e.theme } : {}), ...(s.on && e.background ? { background: e.background } : {}) };
-    const stored = await invoke("playlist_replace", { id: s.playlist, at: s.at, cue, was: item });
-    storePlaylist(stored, (at) => at);
+    const stored = await invoke("playlist_replace", { id: s.playlist, at, cue, was: item });
+    storePlaylist(stored, undefined, at);
     if (app.pick.kind === "cue" && app.pick.from?.playlist === s.playlist && app.pick.from.at === s.at) {
       app.pick = { ...app.pick, cue };
       loadSlides(cue);
@@ -7825,7 +7846,7 @@ function adoptLiveFrom() {
 async function loadLiveFrom() {
   const place = await invoke("place_get").catch(() => null);
   if (app.liveFrom || typeof place?.playlist !== "string" || !Number.isInteger(place.at) || typeof place.key !== "string") return;
-  app.liveFrom = { playlist: place.playlist, at: place.at, key: place.key };
+  app.liveFrom = { playlist: place.playlist, at: place.at, key: place.key, item: place.item ?? undefined };
   renderButtons();
 }
 

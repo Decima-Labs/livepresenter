@@ -4,7 +4,8 @@
 # titled with its group and slide; Save stores the words without touching the screens. On the live slide it says so
 # and offers Save and update screen, which puts the new words up (⌘↩ too), and Save for next time, which leaves the
 # screens as they were. ⌘E opens it on the live slide and Esc closes it unsaved. A passage's Cancel leaves the
-# playlist and the songs as they were, and its Save makes it a song of its own in the passage's place.
+# playlist and the songs as they were, and its Save makes it a song of its own in the passage's place,
+# or says the playlist wasn't changed when the passage has left it.
 # Paths: ^crates/app/ui/(app\.js|app\.css|index\.html)$
 # Paths: ^scripts/verify/app-quick-edit\.sh$
 loop=app-quick-edit
@@ -73,5 +74,12 @@ words="$("$cli" song show "${passage#song:}" 2>> "$log" | python3 -I -c 'import 
 moved="$("$cli" playlist show sunday 2>> "$log" | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["items"][1].get("transition")))')"
 [[ "$passage" == song:john-3* ]] && [[ "$words" == *"verse 16"*" // Verse seventeen, in our words" ]] && [ "$moved" = '{"kind": "dissolve", "ms": 1000}' ] \
   && ok "a passage's Save makes it a song of its own with the new words, in the passage's place with its transition" || fail "a passage's Save: playlist $passage $moved, song $words, app $(cat "$evidence/passage-save.json")"
+
+setup_to /dev/null "$cli" playlist add sunday '{"kind":"scripture","bible":"loop","passage":{"book":"John","chapter":3,"verses":{"first":16,"last":16}}}'
+ask gone-open "$pen"'await d.until(()=>d.$$("#shelf .item[data-at]").length===3);d.$$("#shelf .item[data-at]")[2].click();await d.until(s=>s.cards===1);pen(0);await d.until(s=>s.quick!=="");d.$("#toast").classList.remove("on")'
+setup_to /dev/null "$cli" playlist remove sunday 2
+ask gone "$pen"'await d.until(()=>d.$$("#shelf .item[data-at]").length===2);type("Verse sixteen, in our words");d.$("#quickSave").click();await d.until(s=>s.toast!==""||!d.$("#quickErr").hidden);d.report({tag:"gone-err",fault:d.$("#quickErr").textContent})'
+grep -q '"tag":"gone-err","fault":"The playlist wasn.t changed' "$report" && [ "$(ui gone toast)" = "" ] && [ "$(items)" = "song:harbour $passage" ] \
+  && ok "with the passage taken out of the playlist elsewhere, Save says the playlist wasn't changed" || fail "a gone passage's Save: playlist $(items), $(grep -m1 gone-err "$report") $(cat "$evidence/gone.json")"
 
 finish
