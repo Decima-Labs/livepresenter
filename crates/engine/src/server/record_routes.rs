@@ -7,7 +7,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use livepresenter_api::record::RecordStart;
-use livepresenter_api::{ProblemCode, Scope, routes};
+use livepresenter_api::{ArmedScope, ProblemCode, Scope, routes};
 
 use super::{Access, Shared, guarded, object_body, problem, unarmed_agent};
 use crate::app::UserEvent;
@@ -48,7 +48,7 @@ async fn start(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LiveControl) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::LiveControl) {
         return refusal;
     }
     let request: RecordStart = match object_body(body) {
@@ -75,7 +75,7 @@ async fn start(
 }
 
 async fn stop(State(shared): State<Shared>, Extension(caller): Extension<Caller>) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LiveControl) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::LiveControl) {
         return refusal;
     }
     let recorder = shared.bus.taps().record.clone();

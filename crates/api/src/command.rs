@@ -35,15 +35,33 @@ pub enum Scope {
 }
 
 impl Scope {
+    /// The scope as one an agent may use only while a person has armed AI, if it is one.
     #[must_use]
-    pub fn agents_need_arm(self) -> bool {
+    pub fn agents_need_arm(self) -> Option<ArmedScope> {
         match self {
-            Self::LiveControl | Self::OutputsAdmin => true,
+            Self::LiveControl => Some(ArmedScope::LiveControl),
+            Self::OutputsAdmin => Some(ArmedScope::OutputsAdmin),
             Self::LibraryRead
             | Self::LibraryWrite
             | Self::LiveView
             | Self::LiveCue
-            | Self::Admin => false,
+            | Self::Admin => None,
+        }
+    }
+}
+
+/// The scopes an agent may use only while a person has armed AI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArmedScope {
+    LiveControl,
+    OutputsAdmin,
+}
+
+impl From<ArmedScope> for Scope {
+    fn from(scope: ArmedScope) -> Self {
+        match scope {
+            ArmedScope::LiveControl => Self::LiveControl,
+            ArmedScope::OutputsAdmin => Self::OutputsAdmin,
         }
     }
 }

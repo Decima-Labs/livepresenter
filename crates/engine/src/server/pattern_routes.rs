@@ -9,7 +9,7 @@ use axum::response::Response;
 use axum::routing::post;
 use axum::{Json, Router};
 use livepresenter_api::screens::{Pattern, ScreenName, ShowPattern};
-use livepresenter_api::{ProblemCode, Scope, routes};
+use livepresenter_api::{ArmedScope, ProblemCode, Scope, routes};
 
 use super::{Access, Shared, guarded, object_body, problem, screens, unarmed_agent};
 use crate::app::ScreenOp;
@@ -54,7 +54,7 @@ async fn off(
 }
 
 fn named(shared: &Shared, caller: &Caller, screen: Screen) -> Result<ScreenName, Box<Response>> {
-    if let Some(refusal) = unarmed_agent(shared, caller, Scope::LiveControl) {
+    if let Some(refusal) = unarmed_agent(shared, caller, ArmedScope::LiveControl) {
         return Err(Box::new(refusal));
     }
     screen.map(|Path(screen)| screen).map_err(|_| {

@@ -119,6 +119,7 @@ pub enum Request {
     Delete,
     Post(Sent),
     Put(Sent),
+    Patch(Sent),
 }
 
 #[derive(Debug)]
@@ -409,6 +410,14 @@ impl Client {
         )?
         .body_mut()
         .read_json()?)
+    }
+
+    /// Changes the settings `change` names and keeps the rest; null clears one.
+    pub fn settings_change(
+        &self,
+        change: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<crate::settings::Settings, ClientError> {
+        self.patch_json(routes::SETTINGS, change)
     }
 
     pub fn remote(&self) -> Result<crate::remote::RemoteStatus, ClientError> {
@@ -1249,6 +1258,18 @@ impl Client {
         )
     }
 
+    /// Changes the settings `change` names and keeps the rest; null clears one.
+    pub fn media_settings_change(
+        &self,
+        id: &MediaId,
+        change: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<MediaSummary, ClientError> {
+        self.patch_json(
+            &routes::MEDIA_SETTINGS.replace("{id}", &id.to_string()),
+            change,
+        )
+    }
+
     pub fn missing_media(&self) -> Result<crate::library::MissingMediaList, ClientError> {
         self.get_json(routes::MISSING_MEDIA)
     }
@@ -1336,7 +1357,9 @@ impl Client {
         let long = save.is_some()
             || matches!(
                 request,
-                Request::Post(Sent::File { .. }) | Request::Put(Sent::File { .. })
+                Request::Post(Sent::File { .. })
+                    | Request::Put(Sent::File { .. })
+                    | Request::Patch(Sent::File { .. })
             );
         let agent = if long { importer() } else { self.agent.clone() };
         let response = match request {
@@ -1344,6 +1367,7 @@ impl Client {
             Request::Delete => self.authorized(agent.delete(url)).call()?,
             Request::Post(sent) => self.sent(agent.post(url), sent)?,
             Request::Put(sent) => self.sent(agent.put(url), sent)?,
+            Request::Patch(sent) => self.sent(agent.patch(url), sent)?,
         };
         let mut response = accept(response)?;
         let media = response
@@ -1416,6 +1440,19 @@ impl Client {
     ) -> Result<T, ClientError> {
         Ok(accept(
             self.authorized(self.agent.post(format!("{}{path}", self.base)))
+                .send_json(body)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
+    fn patch_json<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &impl Serialize,
+    ) -> Result<T, ClientError> {
+        Ok(accept(
+            self.authorized(self.agent.patch(format!("{}{path}", self.base)))
                 .send_json(body)?,
         )?
         .body_mut()

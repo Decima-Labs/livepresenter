@@ -8,9 +8,11 @@ use axum::{Json, Router};
 use livepresenter_api::lower_thirds::PEOPLE_MAX;
 use livepresenter_api::screens::{OutputName, Wall};
 use livepresenter_api::settings::{Settings, clear_groups_fault};
-use livepresenter_api::{ProblemCode, Scope, routes};
+use livepresenter_api::{ArmedScope, ProblemCode, Scope, routes};
 
-use super::{Access, Shared, guarded, object_body, problem};
+use super::{
+    Access, Shared, guarded, json_refused, merged, object_body, problem, trusted, unarmed_agent,
+};
 use crate::app::UserEvent;
 use crate::tokens::Caller;
 
@@ -21,7 +23,7 @@ pub(super) fn routes() -> Router<Shared> {
         routes::SETTINGS,
         guarded(Access::Scope(Scope::LibraryRead), get(show)).merge(guarded(
             Access::Scope(Scope::LibraryWrite),
-            axum::routing::put(set),
+            axum::routing::put(set).patch(change),
         )),
     )
 }
@@ -30,23 +32,90 @@ async fn show(State(shared): State<Shared>) -> Json<Settings> {
     Json(shared.settings.get())
 }
 
+/// Replaces every setting, as the operator app does with the ones it read.
 async fn set(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
     body: Body,
 ) -> Response {
-    let settings = match object_body::<Settings>(body) {
-        Ok(settings) => settings,
-        Err(response) => return *response,
-    };
+    match object_body::<Settings>(body) {
+        Ok(settings) => keep(&shared, &caller, |_| Ok(settings)).await,
+        Err(response) => *response,
+    }
+}
+
+/// Changes the settings the body names and keeps the rest.
+async fn change(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    body: Body,
+) -> Response {
+    match object_body(body) {
+        Ok(change) => keep(&shared, &caller, |kept| merged(kept, change)).await,
+        Err(response) => *response,
+    }
+}
+
+async fn keep(
+    shared: &Shared,
+    caller: &Caller,
+    next: impl FnOnce(&Settings) -> Result<Settings, serde_json::Error>,
+) -> Response {
+    let mut outputs_changed = false;
+    let saved = shared.settings.change(|kept| {
+        let settings = next(kept).map_err(|error| Box::new(json_refused(&error)))?;
+        if let Some(refusal) =
+            beyond(shared, caller, kept, &settings).or_else(|| fault(shared, &settings))
+        {
+            return Err(Box::new(refusal));
+        }
+        outputs_changed = kept.outputs != settings.outputs;
+        Ok(settings)
+    });
+    match saved {
+        Ok(Ok(settings)) => {
+            tracing::info!(by = caller.id, ?settings, "changed the settings");
+            // This also puts up an edit to the theme the stream already uses.
+            if trusted(shared, caller, ArmedScope::LiveControl) {
+                send_stream_theme(shared);
+            }
+            if outputs_changed {
+                send_outputs(shared).await;
+            }
+            Json(settings).into_response()
+        }
+        Ok(Err(error)) => {
+            tracing::error!(error = format!("{error:#}"), "couldn't save the settings");
+            problem(ProblemCode::SettingsStoreFailed, "see the engine log")
+        }
+        Err(refusal) => *refusal,
+    }
+}
+
+/// Refuses an agent the settings that change the live screens, unless it may run them now.
+fn beyond(shared: &Shared, caller: &Caller, kept: &Settings, next: &Settings) -> Option<Response> {
+    [
+        (kept.outputs != next.outputs, ArmedScope::OutputsAdmin),
+        (
+            kept.stream_theme != next.stream_theme,
+            ArmedScope::LiveControl,
+        ),
+    ]
+    .into_iter()
+    .filter_map(|(changes, scope)| changes.then_some(scope))
+    .find_map(|scope| unarmed_agent(shared, caller, scope))
+}
+
+/// Why the settings can't be kept, if they can't.
+fn fault(shared: &Shared, settings: &Settings) -> Option<Response> {
     if settings.people.len() > PEOPLE_MAX {
-        return problem(
+        return Some(problem(
             ProblemCode::InvalidRequest,
             &format!("the quick list keeps at most {PEOPLE_MAX} people"),
-        );
+        ));
     }
     if let Some(fault) = clear_groups_fault(&settings.clear_groups) {
-        return problem(ProblemCode::InvalidRequest, &fault);
+        return Some(problem(ProblemCode::InvalidRequest, &fault));
     }
     if let Some(theme) = [
         &settings.stream_theme,
@@ -57,27 +126,27 @@ async fn set(
     .flatten()
     .find(|theme| shared.themes.find(theme).is_none())
     {
-        return problem(
+        return Some(problem(
             ProblemCode::ThemeNotFound,
             &format!(
                 "no theme is called {}; see livepresenter theme list",
                 theme.as_str()
             ),
-        );
+        ));
     }
     if let Some(logo) = &settings.logo
         && !shared.media.holds(logo)
     {
-        return problem(
+        return Some(problem(
             ProblemCode::MediaNotFound,
             &format!("{logo} isn't in the media library; see livepresenter media list"),
-        );
+        ));
     }
     if let Some(fault) = OutputName::ALL
         .into_iter()
         .find_map(|output| settings.outputs.of(output).fault())
     {
-        return problem(ProblemCode::InvalidRequest, &fault);
+        return Some(problem(ProblemCode::InvalidRequest, &fault));
     }
     if let Some(media) = OutputName::ALL
         .into_iter()
@@ -87,26 +156,12 @@ async fn set(
         })
         .find(|media| !shared.media.holds(media))
     {
-        return problem(
+        return Some(problem(
             ProblemCode::MediaNotFound,
             &format!("{media} isn't in the media library; see livepresenter media list"),
-        );
+        ));
     }
-    let outputs_changed = shared.settings.get().outputs != settings.outputs;
-    match shared.settings.set(settings) {
-        Ok(settings) => {
-            tracing::info!(by = caller.id, ?settings, "changed the settings");
-            send_stream_theme(&shared);
-            if outputs_changed {
-                send_outputs(&shared).await;
-            }
-            Json(settings).into_response()
-        }
-        Err(error) => {
-            tracing::error!(error = format!("{error:#}"), "couldn't save the settings");
-            problem(ProblemCode::SettingsStoreFailed, "see the engine log")
-        }
-    }
+    None
 }
 
 /// Tells the screens where each output's picture sits and its back wall, as stored now.

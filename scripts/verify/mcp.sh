@@ -140,10 +140,10 @@ sys.exit(1 if missing or bad or not commands else 0)' "$out" "$root/schema/opena
 python3 -I -c '
 import json, sys
 schema = json.load(open(sys.argv[2]))
-ops = {op["operationId"]: op.get("x-scope") for item in schema["paths"].values() for method, op in item.items() if method in ("get", "post", "put", "delete")}
+ops = {op["operationId"]: op.get("x-scope") for item in schema["paths"].values() for method, op in item.items() if method in ("get", "post", "put", "patch", "delete")}
 tools = {t["name"] for t in next(json.loads(l) for l in open(sys.argv[1]) if json.loads(l).get("id") == 1)["result"]["tools"]}
 served = tools | {"live", "ai_arm", "theme_import"}
-missing = sorted(op for op, scope in ops.items() if scope != "admin" and op not in ("command", "openapi") and op not in served)
+missing = sorted(op for op, scope in ops.items() if scope != "admin" and op not in ("command", "openapi", "settings_set", "media_settings") and op not in served)
 admin = sorted(op for op, scope in ops.items() if scope == "admin" and op in tools)
 print(f"{len(ops)} operations, {len(tools)} tools; no tool for {missing}; admin tools {admin}")
 sys.exit(1 if missing or admin else 0)' "$out" "$root/schema/openapi.json" > "$evidence/coverage.txt" 2>>"$log" && ok "every operation an agent may reach has a tool and no admin one does: $(cat "$evidence/coverage.txt")" || fail "tool coverage: $(cat "$evidence/coverage.txt")"

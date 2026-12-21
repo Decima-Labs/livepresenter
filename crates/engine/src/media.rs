@@ -187,6 +187,8 @@ pub enum SettingsError {
     )]
     Span(u64),
     #[error(transparent)]
+    Unread(serde_json::Error),
+    #[error(transparent)]
     Save(anyhow::Error),
 }
 
@@ -311,12 +313,13 @@ impl Media {
         Ok(kept)
     }
 
-    /// Sets how a picture or video fills the screen and the part of a video that plays.
+    /// Sets how a picture or video fills the screen and the part of a video that plays, to what
+    /// `change` makes of the settings kept now.
     pub fn set_settings(
         &self,
         id: &MediaId,
-        settings: MediaSettings,
-    ) -> Result<MediaSummary, SettingsError> {
+        change: impl FnOnce(&MediaSettings) -> Result<MediaSettings, serde_json::Error>,
+    ) -> Result<(MediaSummary, MediaSettings), SettingsError> {
         let mut store = self.lock();
         let mut next = store.clone();
         let item = next
@@ -326,6 +329,16 @@ impl Media {
         if !matches!(item.kind, MediaKind::Video | MediaKind::Image) {
             return Err(SettingsError::Unshown(id.to_string()));
         }
+        let settings = change(&MediaSettings {
+            scaling: item.scaling,
+            rotation: item.rotation,
+            flip: item.flip,
+            start_ms: item.start_ms,
+            end_ms: item.end_ms,
+            loops: item.looping.as_ref().is_some_and(|set| set.on),
+            soft: item.looping.as_ref().is_some_and(|set| set.soft),
+        })
+        .map_err(SettingsError::Unread)?;
         let trimmed = settings.start_ms.is_some() || settings.end_ms.is_some();
         if (trimmed || settings.loops) && item.kind != MediaKind::Video {
             return Err(SettingsError::Still(id.to_string()));
@@ -350,7 +363,7 @@ impl Media {
         let kept = summary(item);
         self.save(&mut next).map_err(SettingsError::Save)?;
         *store = next;
-        Ok(kept)
+        Ok((kept, settings))
     }
 
     /// Where a video starts playing; zero for anything else.

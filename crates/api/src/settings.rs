@@ -201,6 +201,17 @@ pub(crate) fn add_paths(
                     "default": problems,
                 },
             },
+            "patch": {
+                "operationId": "settings_change",
+                "summary": "Change the operator's settings the body names and keep the rest; null clears one. A change inside an output keeps the rest of that output, and a list, a back wall or a mask is changed whole. An assistant changes outputs or stream_theme, which change the live screens, only with the scope for them and while a person lets AI run the screens",
+                "x-scope": "library:write",
+                "x-cli": "settings set",
+                "requestBody": { "required": true, "content": { "application/json": { "schema": schema } } },
+                "responses": {
+                    "200": { "description": "Every setting, as kept", "content": { "application/json": { "schema": schema } } },
+                    "default": problems,
+                },
+            },
         }),
     );
 }

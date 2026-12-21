@@ -12,8 +12,10 @@ use super::paths::{self, Roots};
 use super::{as_image_bytes, refused};
 
 /// The operations no generated tool stands for: `command` takes every live command, which have
-/// tools of their own, and `openapi` is this document.
-const LEFT_OUT: [&str; 2] = ["command", "openapi"];
+/// tools of their own, and `openapi` is this document. `settings_set` and `media_settings` put
+/// back to its default whatever they aren't given, so an assistant has `settings_change` and
+/// `media_settings_change` in their place.
+const LEFT_OUT: [&str; 4] = ["command", "openapi", "settings_set", "media_settings"];
 /// An agent's token never holds `admin`, so its operations would only ever be refused.
 const ADMIN: &str = "admin";
 const READ_SCOPES: [&str; 2] = ["library:read", "live:view"];
@@ -25,6 +27,7 @@ enum Verb {
     Get,
     Post,
     Put,
+    Patch,
     Delete,
 }
 
@@ -106,6 +109,7 @@ impl Operation {
             "get" => Verb::Get,
             "post" => Verb::Post,
             "put" => Verb::Put,
+            "patch" => Verb::Patch,
             "delete" => Verb::Delete,
             _ => return None,
         };
@@ -241,7 +245,7 @@ impl Operation {
             "annotations": {
                 "readOnlyHint": read_only,
                 "destructiveHint": !read_only && self.verb == Verb::Delete,
-                "idempotentHint": matches!(self.verb, Verb::Get | Verb::Put | Verb::Delete),
+                "idempotentHint": self.verb != Verb::Post,
                 "openWorldHint": false,
             },
         })
@@ -315,6 +319,7 @@ impl Operation {
             Verb::Delete => Request::Delete,
             Verb::Post => Request::Post(sent),
             Verb::Put => Request::Put(sent),
+            Verb::Patch => Request::Patch(sent),
         };
         let Some(media) = &self.saved else {
             return Ok(answered(client.call(&path, request, None)));

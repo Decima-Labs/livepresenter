@@ -12500,6 +12500,55 @@
       }
     },
     "/v1/library/media/{id}/settings": {
+      "patch": {
+        "operationId": "media_settings_change",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaSummary"
+                }
+              }
+            },
+            "description": "The item with its settings"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Change the settings of a picture or video the body names and keep the rest: how it fills the screen, its turn and flip, and where a video starts and ends and whether it loops; null clears one. An assistant changes an item that is on a screen only with live:control and while a person lets AI run the screens",
+        "x-cli": "media settings",
+        "x-scope": "library:write"
+      },
       "post": {
         "operationId": "media_settings",
         "parameters": [
@@ -16790,6 +16839,44 @@
         "summary": "Read the operator's settings, such as how many verses a Bible slide holds",
         "x-cli": "settings show",
         "x-scope": "library:read"
+      },
+      "patch": {
+        "operationId": "settings_change",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Settings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            },
+            "description": "Every setting, as kept"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Change the operator's settings the body names and keep the rest; null clears one. A change inside an output keeps the rest of that output, and a list, a back wall or a mask is changed whole. An assistant changes outputs or stream_theme, which change the live screens, only with the scope for them and while a person lets AI run the screens",
+        "x-cli": "settings set",
+        "x-scope": "library:write"
       },
       "put": {
         "operationId": "settings_set",

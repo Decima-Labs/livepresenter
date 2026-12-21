@@ -26,12 +26,13 @@ use livepresenter_api::messages::{ShowMessage, ShownMessage};
 use livepresenter_api::props::{ClearProp, PROPS_MAX, ShowProp, ShownProp};
 use livepresenter_api::screens::{FrameQuery, SetLook};
 use livepresenter_api::{
-    AiArm, ArmRequest, Command, Health, Kind, Me, MintedToken, NewToken, Problem, ProblemCode,
-    Scope, State, Theme, ThemeId, ThemeList, TokenKind, TokenList, routes,
+    AiArm, ArmRequest, ArmedScope, Command, Health, Kind, Me, MintedToken, NewToken, Problem,
+    ProblemCode, Scope, State, Theme, ThemeId, ThemeList, TokenKind, TokenList, routes,
 };
 use livepresenter_api::{
     Clear, ClearLayer, ClearLayers, Live, LiveCmd, SetLoop, ShowCue, ShowText,
 };
+use serde_json::{Map, Value};
 use tokio::sync::{OwnedMutexGuard, oneshot};
 use winit::event_loop::EventLoopProxy;
 
@@ -1228,7 +1229,7 @@ async fn ndi_choose(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::OutputsAdmin) {
         return refusal;
     }
     let choice: livepresenter_api::NdiChoice = match object_body(body) {
@@ -1258,7 +1259,7 @@ async fn decklink_audience(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::OutputsAdmin) {
         return refusal;
     }
     let choice: livepresenter_api::DeckLinkAudienceChoice = match object_body(body) {
@@ -1282,7 +1283,7 @@ async fn decklink_audience_off(
     axum::extract::State(shared): axum::extract::State<Shared>,
     Extension(caller): Extension<Caller>,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::OutputsAdmin) {
         return refusal;
     }
     tracing::info!(by = caller.id, "turning the DeckLink audience output off");
@@ -1299,7 +1300,7 @@ async fn decklink_overlay(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::OutputsAdmin) {
         return refusal;
     }
     let choice: livepresenter_api::DeckLinkOverlayChoice = match object_body(body) {
@@ -1319,7 +1320,7 @@ async fn decklink_overlay_off(
     axum::extract::State(shared): axum::extract::State<Shared>,
     Extension(caller): Extension<Caller>,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::OutputsAdmin) {
         return refusal;
     }
     tracing::info!(
@@ -1339,7 +1340,7 @@ async fn decklink_profile(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::OutputsAdmin) {
         return refusal;
     }
     let choice: livepresenter_api::DeckLinkProfileChoice = match object_body(body) {
@@ -1384,7 +1385,10 @@ fn withdrawn(shared: &Shared, caller: &Caller, scope: Scope) -> Result<(), Withd
     if !shared.tokens.holds(&caller.id) {
         return Err(Withdrawn::Revoked);
     }
-    if unarmed_agent(shared, caller, scope).is_some() {
+    if scope
+        .agents_need_arm()
+        .is_some_and(|scope| !trusted(shared, caller, scope))
+    {
         return Err(Withdrawn::Disarmed);
     }
     Ok(())
@@ -1544,6 +1548,41 @@ fn object_body<T: serde::de::DeserializeOwned>(
     serde_json::from_str(body.get()).map_err(|error| Box::new(json_refused(&error)))
 }
 
+/// `kept` with each part `change` names set to its value, inside an object too, and each it gives
+/// as null cleared.
+fn merged<T: serde::Serialize + serde::de::DeserializeOwned>(
+    kept: &T,
+    change: Map<String, Value>,
+) -> Result<T, serde_json::Error> {
+    let mut whole = serde_json::to_value(kept)?;
+    merge(&mut whole, Value::Object(change));
+    serde_json::from_value(whole)
+}
+
+fn merge(kept: &mut Value, change: Value) {
+    let Value::Object(change) = change else {
+        *kept = change;
+        return;
+    };
+    // One of several kinds, such as a back wall or a mask, holds only its own kind's parts, so
+    // it's changed whole.
+    let whole = ["kind", "shape"]
+        .iter()
+        .any(|tag| change.contains_key(*tag));
+    if whole || !kept.is_object() {
+        *kept = Value::Object(Map::new());
+    }
+    for (name, value) in change {
+        if let Value::Object(kept) = kept {
+            if value.is_null() {
+                kept.remove(&name);
+            } else {
+                merge(kept.entry(name).or_insert(Value::Null), value);
+            }
+        }
+    }
+}
+
 /// The one way a body the engine can't read is refused. axum's own text quotes the body, so
 /// none of it is passed on.
 fn rejected(rejection: &JsonRejection) -> Response {
@@ -1686,7 +1725,7 @@ fn forbidden(shared: &Shared, caller: &Caller, command: &Command) -> Option<Resp
     if !caller.grant.allows(scope) {
         return Some(scope_missing(caller, scope));
     }
-    unarmed_agent(shared, caller, scope)
+    unarmed_agent(shared, caller, scope.agents_need_arm()?)
 }
 
 /// Refuses a command while this Mac follows its main, whose screens it shows until a person takes over.
@@ -1699,16 +1738,26 @@ fn following(shared: &Shared) -> Option<Response> {
     })
 }
 
-/// Refuses an agent using a scope that needs a person's AI window while none is open.
-fn unarmed_agent(shared: &Shared, caller: &Caller, scope: Scope) -> Option<Response> {
-    if caller.grant.kind() == TokenKind::Agent && scope.agents_need_arm() && !armed(shared) {
-        tracing::warn!(token = caller.id, "refused an assistant: AI isn't armed");
-        return Some(problem(
-            ProblemCode::AiNotArmed,
-            "a person must let AI run the screens first: livepresenter mcp arm --minutes <n>",
-        ));
+/// Whether the caller may do what `scope` covers now: an agent only when it holds the scope and a
+/// person has armed AI, anyone else whenever the route let them in.
+fn trusted(shared: &Shared, caller: &Caller, scope: ArmedScope) -> bool {
+    caller.grant.kind() != TokenKind::Agent || (caller.grant.allows(scope.into()) && armed(shared))
+}
+
+/// Refuses an agent that doesn't hold `scope`, or that uses it while no person has armed AI. A
+/// route a lesser scope opens asks this before it changes what the screens show.
+fn unarmed_agent(shared: &Shared, caller: &Caller, scope: ArmedScope) -> Option<Response> {
+    if trusted(shared, caller, scope) {
+        return None;
     }
-    None
+    if !caller.grant.allows(scope.into()) {
+        return Some(scope_missing(caller, scope.into()));
+    }
+    tracing::warn!(token = caller.id, "refused an assistant: AI isn't armed");
+    Some(problem(
+        ProblemCode::AiNotArmed,
+        "a person must let AI run the screens first: livepresenter mcp arm --minutes <n>",
+    ))
 }
 
 #[derive(Debug, Clone, Copy)]

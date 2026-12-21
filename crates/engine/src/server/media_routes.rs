@@ -18,10 +18,13 @@ use livepresenter_api::library::{
     MediaUse, MediaVolume, MissingMedia, MissingMediaList, Slide,
 };
 use livepresenter_api::macros::MacroSteps;
-use livepresenter_api::{ProblemCode, Scope, routes};
+use livepresenter_api::{ArmedScope, ProblemCode, Scope, routes};
 
 use super::song_routes::refused;
-use super::{Access, Shared, ask, guarded, media_id, object_body, problem, unarmed_agent};
+use super::{
+    Access, Shared, ask, guarded, json_refused, media_id, merged, object_body, problem, trusted,
+    unarmed_agent,
+};
 use crate::app::{Turned, UserEvent};
 use crate::media::{SettingsError, SwapError, VolumeError};
 use crate::render::{Picture, Placed};
@@ -54,7 +57,10 @@ pub(super) fn routes() -> Router<Shared> {
         )
         .route(
             routes::MEDIA_SETTINGS,
-            guarded(Access::Scope(Scope::LibraryWrite), post(settings)),
+            guarded(
+                Access::Scope(Scope::LibraryWrite),
+                post(settings).patch(change_settings),
+            ),
         )
         .route(
             routes::MEDIA_SWAP,
@@ -68,9 +74,6 @@ async fn swap(
     id: Result<Path<String>, PathRejection>,
     body: Body,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LibraryWrite) {
-        return refusal;
-    }
     let id = match media_id(id) {
         Ok(id) => id,
         Err(response) => return *response,
@@ -100,40 +103,77 @@ async fn swap(
     }
 }
 
+/// Sets every setting, as the operator app does with the ones it read.
 async fn settings(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
     id: Result<Path<String>, PathRejection>,
     body: Body,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LibraryWrite) {
-        return refusal;
+    match object_body::<MediaSettings>(body) {
+        Ok(settings) => keep_settings(&shared, &caller, id, |_| Ok(settings)).await,
+        Err(response) => *response,
     }
+}
+
+/// Changes the settings the body names and keeps the rest.
+async fn change_settings(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    id: Result<Path<String>, PathRejection>,
+    body: Body,
+) -> Response {
+    match object_body(body) {
+        Ok(change) => keep_settings(&shared, &caller, id, |kept| merged(kept, change)).await,
+        Err(response) => *response,
+    }
+}
+
+async fn keep_settings(
+    shared: &Shared,
+    caller: &Caller,
+    id: Result<Path<String>, PathRejection>,
+    next: impl FnOnce(&MediaSettings) -> Result<MediaSettings, serde_json::Error>,
+) -> Response {
     let id = match media_id(id) {
         Ok(id) => id,
         Err(response) => return *response,
     };
-    let settings: MediaSettings = match object_body(body) {
-        Ok(request) => request,
-        Err(response) => return *response,
-    };
+    let trusted = trusted(shared, caller, ArmedScope::LiveControl);
+    if !trusted {
+        match on_screen(shared, &id).await {
+            Ok(false) => {}
+            Ok(true) => {
+                if let Some(refusal) = unarmed_agent(shared, caller, ArmedScope::LiveControl) {
+                    return refusal;
+                }
+            }
+            Err(response) => return response,
+        }
+    }
     let was = shared.media.orientation(&id);
-    match shared.media.set_settings(&id, settings) {
-        Ok(item) => {
+    match shared.media.set_settings(&id, next) {
+        Ok((item, settings)) => {
             tracing::info!(by = caller.id, media = %id, ?settings, "set a media item's settings");
-            let page = live_page(&shared, &id).await;
+            // Should it have gone up since it was found off the screens, it takes the change the
+            // next time it goes up.
+            if !trusted {
+                return Json(item).into_response();
+            }
+            let page = live_page(shared, &id).await;
             let _ = shared
                 .proxy
                 .send_event(UserEvent::Rescale(id.clone(), settings.scaling, page));
             if shared.media.orientation(&id) != was {
-                turn_playing(&shared, &id).await;
-                show_turned(&shared, &id).await;
+                turn_playing(shared, &id).await;
+                show_turned(shared, &id).await;
             }
             Json(item).into_response()
         }
         Err(error @ SettingsError::Unknown(_)) => {
             problem(ProblemCode::MediaNotFound, &error.to_string())
         }
+        Err(SettingsError::Unread(error)) => json_refused(&error),
         Err(
             error @ (SettingsError::Unshown(_) | SettingsError::Still(_) | SettingsError::Span(_)),
         ) => problem(ProblemCode::InvalidRequest, &error.to_string()),
@@ -147,15 +187,32 @@ async fn settings(
     }
 }
 
+/// Whether any screen shows the item now: live, behind the words, in the live layout or as a prop.
+async fn on_screen(shared: &Shared, media: &MediaId) -> Result<bool, Response> {
+    let showing = ask(&shared.proxy, None, |reply| {
+        UserEvent::Showing(media.clone(), reply)
+    })
+    .await?;
+    let live = matches!(
+        &showing.live,
+        Live::Cue {
+            slide: Slide::Page { media: live, .. } | Slide::Video { media: live },
+            ..
+        } if live == media
+    );
+    Ok(live
+        || showing.background
+        || showing.layout.is_some()
+        || showing.prop
+        || shared.player.runs(media))
+}
+
 async fn file(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
     id: Result<Path<String>, PathRejection>,
     body: Body,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LibraryWrite) {
-        return refusal;
-    }
     let id = match media_id(id) {
         Ok(id) => id,
         Err(response) => return *response,
@@ -189,9 +246,6 @@ async fn rename(
     id: Result<Path<String>, PathRejection>,
     body: Body,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LibraryWrite) {
-        return refusal;
-    }
     let id = match media_id(id) {
         Ok(id) => id,
         Err(response) => return *response,
@@ -438,7 +492,7 @@ async fn volume(
     id: Result<Path<String>, PathRejection>,
     body: Body,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LiveControl) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::LiveControl) {
         return refusal;
     }
     let id = match media_id(id) {

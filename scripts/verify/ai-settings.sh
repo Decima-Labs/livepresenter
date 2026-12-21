@@ -1,0 +1,216 @@
+#!/bin/bash
+# Proves: An assistant's token can't change the live screens through the settings routes unless it holds the scope that
+# runs them and a person has armed AI. Without both, a changed output (its size) or stream theme is refused, and so is
+# a turn or a scaling of a picture that is live, a prop, behind a song's words or in the live layout, with the frame and
+# the kept settings as they were. The same assistant still changes the settings nobody sees live and turns a picture
+# that isn't up, which doesn't push an edited stream theme to the stream; once armed it may do it all; and a person's
+# token needs no arm. A setting a command doesn't mention stays: `settings set`, `media settings` and the assistant's
+# settings_change and media_settings_change change only what they are given, inside one output too, `--clear` and null
+# clear one, and a change that isn't one is refused whole
+# Owns: ^crates/engine/src/server/settings_routes\.rs$
+# Paths: ^crates/engine/
+# Paths: ^crates/cli/
+# Paths: ^crates/mcp/
+# Paths: ^crates/api/src/(settings|client|openapi|command)\.rs$
+set -uo pipefail
+export LIVEPRESENTER_HEADLESS=1
+usage="usage: scripts/verify/ai-settings.sh [--bin <dir>]: launches the built engine on a scratch home with a picture, a song and two assistants' tokens, and proves an assistant changes the live screens through the settings routes only while a person has armed AI, and that the CLI and the assistant's tools keep every setting they aren't given"
+bin="target/debug"
+while [ "$#" -gt 0 ]; do
+  case "$1" in
+    --bin) bin="${2:?--bin needs a folder}"; shift 2 ;;
+    -h|--help) echo "$usage"; exit 0 ;;
+    *) echo "$usage" >&2; exit 2 ;;
+  esac
+done
+root="$(git rev-parse --show-toplevel)" || exit 2
+source "$root/scripts/verify/setup_step.sh"
+bin="$(cd "$bin" && pwd)" || { echo "ai-settings: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+engine="$bin/livepresenterd"
+cli="$bin/livepresenter"
+for binary in "$engine" "$cli"; do
+  [ -x "$binary" ] || { echo "ai-settings: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
+done
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { echo "ai-settings: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
+
+evidence="$root/evidence/ai-settings/$(date +%Y%m%d-%H%M%S)-$$"
+setup mkdir -p "$evidence"
+setup_into scratch mktemp -d "${TMPDIR:-/tmp}/ai-settings.XXXXXX"
+no_cameras "$scratch/no-cameras"
+home="$scratch/home"
+setup mkdir -p "$home"
+unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
+export LIVEPRESENTER_HOME="$home"
+log="$evidence/steps.log"
+failures=0
+engine_pid=""
+note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
+ok() { note "ok   $*"; }
+fail() { note "FAIL $*"; failures=$((failures + 1)); }
+cleanup() {
+  stop_pid "$engine_pid"
+  rm -rf "${scratch:?}"
+}
+trap cleanup EXIT
+shasum -a 256 "$engine" "$cli" > "$evidence/revision.txt"
+field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
+
+# Red with a white top-left corner, so a turn shows.
+for id in board spare; do
+  setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "color=c=red:s=640x360" -vf "drawbox=x=0:y=0:w=160:h=90:color=white:t=fill" -frames:v 1 "$scratch/$id.png"
+done
+LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
+engine_pid=$!
+wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+base="http://127.0.0.1:$(field "$home/engine.json" port)"
+
+for id in board spare; do setup_to /dev/null "$cli" media import "$scratch/$id.png" --id "$id" --name "$id"; done
+setup_to "$scratch/song.json" printf '%s' '{"id":"held","title":"Held","sections":[{"id":"verse-1","text":"Hold"}],"arrangement":["verse-1"],"background":"board"}'
+setup_to /dev/null "$cli" song add "$scratch/song.json"
+setup_to "$scratch/layout.json" printf '%s' '{"id":"boxed","name":"Boxed","items":[{"frame":{"x":0,"y":0,"width":1920,"height":1080},"content":{"kind":"media","media":"board","fit":"fit"}}]}'
+setup_to /dev/null "$cli" layout add < "$scratch/layout.json"
+# theme <background>: the stream's theme, on that colour.
+theme() {
+  setup_to "$scratch/theme.json" printf '{"format":"livepresenter-theme/1","theme":{"id":"stream-words","name":"Stream words","background":"%s","text":{"color":"#ffffff","font":"sans","size":100,"align":"center","position":"middle","margin":140}}}' "$1"
+}
+theme "#000080"
+setup_to /dev/null "$cli" theme import "$scratch/theme.json"
+
+# What plain `mcp install` gives, and one that may run the screens and outputs while a person allows it.
+setup_to "$scratch/plain.json" "$cli" mcp install --name "Planning assistant" 2>> "$log"
+plain="$(field "$scratch/plain.json" mcpServers livepresenter env LIVEPRESENTER_TOKEN)"
+setup_to "$scratch/booth.json" "$cli" mcp install --name "Booth assistant" --allow-live --allow-outputs 2>> "$log"
+booth="$(field "$scratch/booth.json" mcpServers livepresenter env LIVEPRESENTER_TOKEN)"
+setup_to "$scratch/person.json" "$cli" tokens new "Volunteer" --kind human --scope library:read --scope library:write
+person="$(field "$scratch/person.json" token)"
+local_token="$(cat "$home/api-token")"
+
+# send <token> <method> <path> <body>: the status and, when refused, the problem's code.
+send() {
+  local status
+  status="$(curl -s -o "$evidence/sent.json" -w '%{http_code}' --max-time 20 -X "$2" -H "Authorization: Bearer $1" -H 'Content-Type: application/json' --data-binary "$4" "$base$3")"
+  [ "$status" = 200 ] && echo 200 || echo "$status $(field "$evidence/sent.json" code 2>> "$log")"
+}
+kept() { "$cli" settings show 2>> "$log"; }
+# with <key> <json>: the kept settings with that one changed, as the operator app sends them whole.
+with() { kept | python3 -I -c 'import json,sys; s=json.load(sys.stdin); s[sys.argv[1]]=json.loads(sys.argv[2]); print(json.dumps(s))' "$@"; }
+shows() { "$cli" frame --screen "$1" --out "$scratch/frame.png" > /dev/null 2>> "$log" && shasum < "$scratch/frame.png" | cut -c1-12; }
+media() { "$cli" media list 2>> "$log" | python3 -I -c 'import json,sys; m=next(m for m in json.load(sys.stdin)["media"] if m["id"]==sys.argv[1]); print(m["scaling"], m["rotation"], m["flip"])' "$1"; }
+# refused <what> <screen> <want for the plain token> <method> <path> <body>: neither assistant changes it unarmed.
+refused() {
+  local what="$1" screen="$2" want="$3" before settings item got_plain got_booth
+  shift 3
+  before="$(shows "$screen")" settings="$(kept)" item="$(media board)"
+  got_plain="$(send "$plain" "$@")" got_booth="$(send "$booth" "$@")"
+  [ "$got_plain" = "$want" ] && [ "$got_booth" = "403 ai_not_armed" ] && [ -n "$before" ] && [ "$(shows "$screen")" = "$before" ] && [ "$(kept)" = "$settings" ] && [ "$(media board)" = "$item" ] \
+    && ok "$what is refused to an assistant nobody armed, and nothing changes" \
+    || fail "$what: the plain assistant got $got_plain, the booth's $got_booth; the $screen screen was $before, now $(shows "$screen"); the settings $(kept); board $(media board)"
+}
+
+whole='{"verses_per_slide":2,"ccli_licence":7654321,"stream_theme":"stream-words","song_theme":"stream-words","logo":"spare","lower_third_theme":"stream-words","people":[{"name":"Dan Smith"}],"welcomed":true,"outputs":{"audience":{"scale":90,"x":20,"y":0,"wall":{"kind":"media","media":"spare"}},"stage":{"scale":80,"x":0,"y":0}},"clear_groups":[{"name":"Words","icon":"words","layers":["slide"]}]}'
+again() { [ "$(send "$local_token" PUT /v1/settings "$whole")" = 200 ] || fail "putting the settings back: $(cat "$evidence/sent.json")"; }
+[ "$(send "$local_token" PUT /v1/settings "$whole")" = 200 ] && ok "a person sets every setting" || fail "setting them: $(cat "$evidence/sent.json")"
+
+"$cli" live show "Amazing grace" > /dev/null 2>> "$log" || fail "words going live"
+smaller="$(with outputs '{"audience":{"scale":10}}')"
+restyled="$(with stream_theme '"lower-third"')"
+refused "shrinking the audience output" audience "403 scope_missing" PUT /v1/settings "$smaller"
+refused "another stream theme" stream "403 scope_missing" PUT /v1/settings "$restyled"
+again
+before="$(shows stream)"
+theme "#ff0000"
+"$cli" --token "$plain" theme update "$scratch/theme.json" > /dev/null 2>> "$log" || fail "the assistant editing a theme: $(tail -1 "$log")"
+[ "$(send "$plain" PUT /v1/settings "$(with ccli_licence 1234567)")" = 200 ] && [ "$(kept | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("ccli_licence"))')" = 1234567 ] \
+  && ok "the same assistant still changes a setting the screens don't show" || fail "the licence: $(cat "$evidence/sent.json")"
+[ "$(shows stream)" = "$before" ] && ok "and that doesn't push the stream theme it edited to the stream" || fail "the stream changed from $before to $(shows stream)"
+
+turn='{"scaling":"fill","rotation":"half"}'
+"$cli" live cue '{"kind":"media","media":"board"}' > /dev/null 2>> "$log" || fail "cueing the picture"
+refused "turning the live picture" audience "403 scope_missing" POST /v1/library/media/board/settings "$turn"
+[ "$(send "$plain" POST /v1/library/media/spare/settings "$turn")" = 200 ] && [ "$(media spare)" = "fill half False" ] \
+  && ok "it still turns a picture that isn't up" || fail "turning a picture that isn't up: $(cat "$evidence/sent.json")"
+"$cli" live show "Amazing grace" > /dev/null 2>> "$log"
+"$cli" prop show board > /dev/null 2>> "$log" || fail "putting the picture up as a prop"
+refused "turning a prop that is up" audience "403 scope_missing" POST /v1/library/media/board/settings "$turn"
+"$cli" prop clear > /dev/null 2>> "$log"
+"$cli" live cue '{"kind":"song","song":"held"}' > /dev/null 2>> "$log" || fail "cueing the song"
+refused "turning the picture behind a song's words" audience "403 scope_missing" POST /v1/library/media/board/settings "$turn"
+"$cli" live show "Boxed" --layout boxed > /dev/null 2>> "$log" || fail "showing the layout"
+refused "turning the picture in the live layout" audience "403 scope_missing" POST /v1/library/media/board/settings "$turn"
+
+"$cli" live cue '{"kind":"media","media":"board"}' > /dev/null 2>> "$log"
+"$cli" mcp arm --minutes 5 > /dev/null 2>> "$log" || fail "arming AI"
+[ "$(send "$plain" PUT /v1/settings "$smaller")" = "403 scope_missing" ] && [ "$(send "$plain" POST /v1/library/media/board/settings "$turn")" = "403 scope_missing" ] \
+  && ok "arming AI doesn't lend the screens to an assistant without their scopes" || fail "the plain assistant, armed: $(cat "$evidence/sent.json")"
+before="$(shows audience)"
+[ "$(send "$booth" POST /v1/library/media/board/settings "$turn")" = 200 ] && turned="$(shows audience)" && [ "$turned" != "$before" ] \
+  && [ "$(send "$booth" PUT /v1/settings "$smaller")" = 200 ] && [ "$(shows audience)" != "$turned" ] && [ "$(send "$booth" PUT /v1/settings "$(with stream_theme '"lower-third"')")" = 200 ] \
+  && ok "once a person arms AI, the booth's assistant turns the live picture and changes an output and the stream theme" || fail "armed: $(cat "$evidence/sent.json")"
+"$cli" mcp disarm > /dev/null 2>> "$log"
+before="$(shows audience)"
+[ "$(send "$person" POST /v1/library/media/board/settings '{}')" = 200 ] && turned="$(shows audience)" && [ "$turned" != "$before" ] && [ "$(send "$person" PUT /v1/settings "$whole")" = 200 ] && [ "$(shows audience)" != "$turned" ] \
+  && ok "a person's token with library:write changes both with no arm, as before" || fail "a person's token: $(cat "$evidence/sent.json")"
+
+# only <what> <key=json>...: the settings are the whole set with just those changed; a key alone is cleared.
+only() {
+  local what="$1" now
+  shift
+  now="$(kept)"
+  python3 -I -c '
+import json, sys
+want = json.loads(sys.argv[1])
+for change in sys.argv[3:]:
+    key, _, value = change.partition("=")
+    if value: want[key] = json.loads(value)
+    else: want.pop(key, None)
+now = json.loads(sys.argv[2])
+sys.exit(0 if now == want else "differs in " + ", ".join(sorted(k for k in now.keys() | want.keys() if now.get(k) != want.get(k))))' "$whole" "$now" "$@" 2>> "$log" \
+    && ok "$what" || fail "$what: $(tail -1 "$log"); now $now"
+}
+# tool <name> <arguments>: calls one of the plain assistant's tools.
+tool() {
+  printf '%s\n' '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"loop","version":"1"}}}' \
+    '{"jsonrpc":"2.0","method":"notifications/initialized"}' "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"$1\",\"arguments\":$2}}" \
+    | LIVEPRESENTER_TOKEN="$plain" "$cli" mcp serve 2>> "$log" | tail -1 > "$evidence/tool-$1.json"
+}
+
+"$cli" settings set --verses-per-slide 3 > /dev/null 2>> "$log"
+only "settings set --verses-per-slide changes that and keeps every other setting" verses_per_slide=3
+again
+"$cli" settings set --logo board --clear stream-theme --clear ccli-licence > /dev/null 2>> "$log"
+only "settings set --clear clears the settings it names and no other" 'logo="board"' stream_theme ccli_licence
+again
+"$cli" settings set --clear-groups '[]' > /dev/null 2>> "$log"
+only "settings set --clear-groups '[]' takes the clear groups away" clear_groups
+again
+"$cli" settings set > /dev/null 2>> "$log"
+[ $? != 0 ] && only "settings set with nothing to set is refused and changes nothing" || fail "a bare settings set wasn't refused"
+"$cli" settings set --logo board --clear logo > /dev/null 2>> "$log"
+[ $? != 0 ] && only "a setting both given and cleared is refused" || fail "settings set took --logo with --clear logo"
+again
+tool settings_change '{"body":{"ccli_licence":1234567,"song_theme":null}}'
+only "the assistant's settings_change changes the licence, clears the song theme and keeps the rest" ccli_licence=1234567 song_theme
+again
+tool settings_change '{"body":{"verses_per_slide":4,"outputs":{"audience":{"scale":10}}}}'
+grep -q scope_missing "$evidence/tool-settings_change.json" && only "settings_change with an output in it is refused whole while nobody has armed AI" || fail "settings_change with an output: $(head -c 300 "$evidence/tool-settings_change.json")"
+[ "$(send "$person" PATCH /v1/settings '{"outputs":{"audience":{"scale":50,"wall":{"kind":"colour","colour":"#00ff00"}}}}')" = 200 ] || fail "changing one output: $(cat "$evidence/sent.json")"
+only "a change inside one output keeps its place and the other outputs, and a new wall takes the old one's place" 'outputs={"audience":{"scale":50,"x":20,"y":0,"wall":{"kind":"colour","colour":"#00ff00"}},"stage":{"scale":80,"x":0,"y":0}}'
+again
+got="$(send "$person" PATCH /v1/settings '{"verses_per_slide":4,"licence":1}') $(send "$person" PATCH /v1/settings '{"verses_per_slide":4,"song_theme":"nowhere"}') $(send "$person" PATCH /v1/settings '[]')"
+[ "$got" = "422 invalid_request 404 theme_not_found 422 invalid_request" ] && only "a change with an unknown setting, a theme that doesn't exist or no settings in it is refused whole" || fail "bad changes got $got"
+
+"$cli" media settings board --rotation right --flip > /dev/null 2>> "$log"
+"$cli" media settings board --scaling stretch > /dev/null 2>> "$log"
+[ "$(media board)" = "stretch right True" ] && ok "media settings --scaling keeps the picture's turn and flip" || fail "media settings --scaling left $(media board)"
+"$cli" media settings board --flip=false > /dev/null 2>> "$log"
+[ "$(media board)" = "stretch right False" ] && ok "media settings --flip=false takes only the flip off" || fail "media settings --flip=false left $(media board)"
+"$cli" live clear > /dev/null 2>> "$log"
+tool media_settings_change '{"id":"board","body":{"flip":true}}'
+[ "$(media board)" = "stretch right True" ] && ok "the assistant's media_settings_change keeps what it isn't given" || fail "media_settings_change left $(media board): $(head -c 300 "$evidence/tool-media_settings_change.json")"
+got="$(send "$person" PATCH /v1/library/media/board/settings '{"rotation":"none","loops":true}') $(send "$person" PATCH /v1/library/media/board/settings '{"rotate":"none"}') $(send "$person" PATCH /v1/library/media/nothing/settings '{}')"
+[ "$got" = "422 invalid_request 422 invalid_request 404 media_not_found" ] && [ "$(media board)" = "stretch right True" ] && ok "a change a picture can't take is refused whole" || fail "bad media changes got $got, board $(media board)"
+
+if grep -qF -e "$plain" -e "$booth" -e "$person" -e "$local_token" "$evidence/engine.log"; then fail "the engine log holds a token secret"; else ok "the engine log holds no token secret"; fi
+if [ "$failures" -eq 0 ]; then note "ai-settings: passed; evidence in ${evidence#"$root"/}"; exit 0; fi
+note "ai-settings: $failures step(s) failed; evidence in ${evidence#"$root"/}"
+exit 1

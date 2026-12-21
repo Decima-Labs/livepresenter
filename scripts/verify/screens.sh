@@ -188,7 +188,7 @@ start_engine && ok "the engine restarts" || { fail "the engine didn't restart; $
 quiet live show "Sing it on the stream"
 [ "$(shot stream-restarted stream)" = "$lower" ] && ok "the stream keeps its theme across a restart" || fail "the stream after a restart: $(shot stream-restarted stream) against $lower"
 expect stream-theme-bad 3 "no theme is called" "a stream theme that doesn't exist is refused" settings set --stream-theme nowhere
-expect stream-theme-off 0 "" "settings set without a stream theme" settings set
+expect stream-theme-off 0 "" "settings set --clear stream-theme" settings set --clear stream-theme
 [ "$(top "$(shot stream-off stream)")" = "$(top "$room")" ] && ok "and without one the stream shows the room's words again" || fail "the stream after clearing its theme: $(shot stream-off stream) against $room"
 quiet live look --stream media,message
 

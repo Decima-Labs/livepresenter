@@ -82,7 +82,7 @@ The API is one `Command` enum in `crates/api/src/command.rs`. Each kind of comma
 cargo run -q -p livepresenter-cli -- openapi > schema/openapi.json
 ```
 
-The engine checks `Command::required_scope()` for every command, on both the command's own route and `/v1/commands`. Every other route is mounted through `guarded()` in `crates/engine/src/server.rs`, which names that route's scope. An agent token's scopes are typed `AgentScope`, which has no `admin`. `Scope::agents_need_arm` says which scopes also need a person to have opened the AI window; a route outside `/v1/commands` that an agent may reach with such a scope checks it with `unarmed_agent()`.
+The engine checks `Command::required_scope()` for every command, on both the command's own route and `/v1/commands`. Every other route is mounted through `guarded()` in `crates/engine/src/server.rs`, which names that route's scope. An agent token's scopes are typed `AgentScope`, which has no `admin`. `Scope::agents_need_arm` says which scopes also need a person to have opened the AI window; a route outside `/v1/commands` that such a scope guards checks it with `unarmed_agent()`, which takes only those scopes, as `ArmedScope`. So does a route a lesser scope opens, such as the settings, before it changes what the screens show.
 
 ## Land it
 
