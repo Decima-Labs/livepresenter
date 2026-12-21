@@ -331,6 +331,13 @@ pub(super) async fn show_as(
     (missing, camera)
 }
 
+fn clear_words(cleared: bool) -> LiveCmd {
+    LiveCmd::SetLook(SetLook {
+        words_cleared: Some(cleared),
+        ..SetLook::default()
+    })
+}
+
 /// The commands that make what this Mac shows match what the main shows.
 fn steps(have: &LiveState, want: &LiveState) -> Vec<(&'static str, LiveCmd)> {
     let mut steps = Vec::new();
@@ -338,13 +345,18 @@ fn steps(have: &LiveState, want: &LiveState) -> Vec<(&'static str, LiveCmd)> {
     if there.frozen && !here.frozen {
         steps.push(("freeze", LiveCmd::Freeze(Freeze {})));
     }
-    if here.look != there.look {
+    let kept = Look {
+        words_cleared: there.look.words_cleared,
+        ..here.look
+    };
+    if kept != there.look {
         let Look {
             audience,
             stream,
             stage,
             audience_languages,
             stage_languages,
+            words_cleared: _,
         } = there.look;
         steps.push((
             "look",
@@ -354,10 +366,12 @@ fn steps(have: &LiveState, want: &LiveState) -> Vec<(&'static str, LiveCmd)> {
                 stage: Some(stage),
                 audience_languages: Some(audience_languages),
                 stage_languages: Some(stage_languages),
+                words_cleared: Some(here.look.words_cleared),
             }),
         ));
     }
-    if !same_live(&have.live, &want.live) {
+    let relaid = !same_live(&have.live, &want.live);
+    if relaid {
         steps.push(("slide", shown(&want.live)));
     } else if let (Some(here), Some(there)) = (have.video, want.video) {
         if here.playing != there.playing {
@@ -378,6 +392,11 @@ fn steps(have: &LiveState, want: &LiveState) -> Vec<(&'static str, LiveCmd)> {
                 }),
             ));
         }
+    }
+    // A slide going up shows its words, so clearing them follows it.
+    let words_cleared = there.look.words_cleared;
+    if words_cleared != here.look.words_cleared || (relaid && words_cleared) {
+        steps.push(("clear words", clear_words(words_cleared)));
     }
     let message = |shown: &Option<livepresenter_api::messages::ShownMessage>| {
         shown

@@ -746,13 +746,18 @@ impl App {
         });
         self.state.live = live;
         self.state.landed = None;
+        let leaving = self.state.screens.look;
+        self.state.screens.look.words_cleared = false;
         if let Some(held) = &mut self.held {
             held.shown = Some(scene);
             held.frame = None;
             return;
         }
         if let Some(screen) = &mut self.screen {
-            let moving = (!self.cut).then(|| moved_by(&self.state.screens, &self.state.live));
+            let moving = (!self.cut).then(|| Screens {
+                look: leaving,
+                ..moved_by(&self.state.screens, &self.state.live)
+            });
             screen
                 .renderer
                 .set_live(&self.state.live, &scene, moving.as_ref());
@@ -1062,7 +1067,7 @@ impl App {
     }
 
     fn capture(&mut self, shot: &Shot) -> Result<Capture, String> {
-        let look = self.state.screens.look;
+        let look = self.state.screens.look.drawn();
         let named = self.naming.is_some().then_some(match shot {
             Shot::Audience => AUDIENCE,
             Shot::Stream => STREAM,
@@ -1345,7 +1350,10 @@ impl App {
                 let named = self.naming.is_some().then_some(STREAM);
                 if let Err(error) = screen.renderer.present(
                     OnWindow::Stream,
-                    Draw::Feed(self.state.screens.look.stream, Some(MovingScreen::Stream)),
+                    Draw::Feed(
+                        self.state.screens.look.drawn().stream,
+                        Some(MovingScreen::Stream),
+                    ),
                     self.state.screens.patterns.stream,
                     named,
                 ) {
@@ -1389,7 +1397,7 @@ impl App {
                 let named = self.naming.is_some().then_some(stage_name(stage));
                 if let Err(error) = screen.renderer.present(
                     OnWindow::Stage(stage),
-                    stage_draw(self.state.screens.look, view),
+                    stage_draw(self.state.screens.look.drawn(), view),
                     self.state.screens.patterns.on(ScreenName::Stage),
                     named,
                 ) {
@@ -1425,6 +1433,7 @@ impl Screen {
         patterns: Patterns,
         naming: Option<&Names>,
     ) {
+        let look = look.drawn();
         let stages = StageScreen::ALL
             .into_iter()
             .filter_map(|stage| Some((self.stages.of(stage).as_ref()?, OnWindow::Stage(stage))));
@@ -1791,7 +1800,7 @@ impl ApplicationHandler<UserEvent> for App {
                 if let Err(error) = screen.renderer.present(
                     OnWindow::Audience,
                     Draw::Feed(
-                        self.state.screens.look.audience,
+                        self.state.screens.look.drawn().audience,
                         Some(MovingScreen::Audience),
                     ),
                     self.state.screens.patterns.audience,

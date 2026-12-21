@@ -99,6 +99,10 @@ pub struct Look {
     /// The languages the stage screen shows.
     #[serde(default, skip_serializing_if = "Languages::is_both")]
     pub stage_languages: Languages,
+    /// The live slide's words are cleared off the audience and stream screens. The next slide put
+    /// up shows its words again.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub words_cleared: bool,
 }
 
 /// Changes part of the look; a screen left out keeps what it shows.
@@ -115,6 +119,10 @@ pub struct SetLook {
     pub audience_languages: Option<Languages>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage_languages: Option<Languages>,
+    /// Clears the live slide's words off the audience and stream screens until the next slide goes
+    /// up, or puts them back. Left out, naming the audience's or stream's layers puts them back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words_cleared: Option<bool>,
 }
 
 impl Look {
@@ -126,6 +134,23 @@ impl Look {
             stage: change.stage.unwrap_or(self.stage),
             audience_languages: change.audience_languages.unwrap_or(self.audience_languages),
             stage_languages: change.stage_languages.unwrap_or(self.stage_languages),
+            words_cleared: change.words_cleared.unwrap_or(
+                self.words_cleared && change.audience.is_none() && change.stream.is_none(),
+            ),
+        }
+    }
+
+    /// The look as the screens draw it, without the slide's words while they are cleared.
+    #[must_use]
+    pub fn drawn(self) -> Self {
+        let words = |layers: Layers| Layers {
+            slide: layers.slide && !self.words_cleared,
+            ..layers
+        };
+        Self {
+            audience: words(self.audience),
+            stream: words(self.stream),
+            ..self
         }
     }
 }

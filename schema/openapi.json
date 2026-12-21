@@ -1791,6 +1791,13 @@
                   "type": {
                     "const": "set_look",
                     "type": "string"
+                  },
+                  "words_cleared": {
+                    "description": "Clears the live slide's words off the audience and stream screens until the next slide goes\nup, or puts them back. Left out, naming the audience's or stream's layers puts them back.",
+                    "type": [
+                      "boolean",
+                      "null"
+                    ]
                   }
                 },
                 "required": [
@@ -3895,6 +3902,10 @@
           },
           "stream": {
             "$ref": "#/components/schemas/Layers"
+          },
+          "words_cleared": {
+            "description": "The live slide's words are cleared off the audience and stream screens. The next slide put\nup shows its words again.",
+            "type": "boolean"
           }
         },
         "required": [
@@ -7259,6 +7270,13 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "words_cleared": {
+            "description": "Clears the live slide's words off the audience and stream screens until the next slide goes\nup, or puts them back. Left out, naming the audience's or stream's layers puts them back.",
+            "type": [
+              "boolean",
+              "null"
             ]
           }
         },

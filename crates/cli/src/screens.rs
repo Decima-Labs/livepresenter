@@ -213,6 +213,7 @@ pub fn look(args: &LookArgs, client: &Client) -> Result<String> {
         }),
         audience_languages: args.audience_languages.map(Languages::from),
         stage_languages: args.stage_languages.map(Languages::from),
+        words_cleared: None,
     };
     if change == SetLook::default() {
         bail!(

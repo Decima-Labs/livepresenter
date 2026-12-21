@@ -3,9 +3,10 @@
 # same made-up song, playlist and message. The main opens its API to the network and makes a key that only watches.
 # On the backup, `follow set` refuses an address with a path, a made-up key, a key that can also run the screens and
 # a main that isn't there, keeping nothing; with the watching key it follows. The backup then shows what the main
-# shows: a playlist's slide with its place, a message with its values, the look with its languages, the stage note, freeze and
-# unfreeze, and a clear; a slide of a song only the main holds is named in `waiting`; a camera that sends the backup
-# nothing holds up neither the main's next slide there nor `follow take-over`. While following, the backup's
+# shows: a playlist's slide with its place, a message with its values, the look with its languages, words cleared off
+# a slide, the stage note, freeze and unfreeze, and a clear; a slide of a song only the main holds is named in
+# `waiting`; a camera that sends the backup nothing holds up neither the main's next slide there nor
+# `follow take-over`. While following, the backup's
 # own Next and Show are refused (exit 4) and change nothing. When the main stops answering, the backup says it is
 # quiet and still follows, never taking over on its own, and hears the main again when it comes back. A restart
 # follows again. A device's token can't set, stop or take over (exit 5); a person's `follow take-over` keeps the main's slide, takes
@@ -185,6 +186,10 @@ wait_for "the backup to show the main's message" '[ "$(live "$backup" message va
 on "$main" live look --stage notes --audience-languages second > /dev/null
 on "$main" stage note "Wrap up in 5" > /dev/null
 wait_for "the backup to show the main's stage note" '[ "$(live "$backup" screens note)" = "Wrap up in 5" ] && [ "$(live "$backup" screens look stage)" = notes ] && [ "$(live "$backup" screens look audience_languages)" = second ]' 'live "$backup" screens' && ok "the backup takes the main's look, its languages and stage note" || fail "the backup's stage"
+on "$main" run '{"area":"live","type":"set_look","words_cleared":true}' > /dev/null
+wait_for "the backup to clear the words" '[ "$(live "$backup" screens look words_cleared)" = True ]' 'live "$backup" screens' && ok "the backup clears the words with the main" || fail "the backup's words"
+on "$main" playlist go sunday 0 --slide 1 > /dev/null
+wait_for "the backup to show the words again" '[ "$(slide "$backup")" = harbour-lights/1 ] && [ "$(live "$backup" screens look words_cleared)" != True ]' 'live "$backup" screens' && ok "and shows them again on the next slide" || fail "the backup's words stayed off"
 on "$main" live freeze > /dev/null
 wait_for "the backup to freeze" '[ "$(live "$backup" screens frozen)" = True ]' 'live "$backup" screens' && ok "the backup freezes with the main" || fail "the backup's freeze"
 on "$main" live unfreeze > /dev/null

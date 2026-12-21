@@ -720,6 +720,7 @@ impl Renderer {
     ) -> Vec<Fade> {
         let now = Instant::now();
         let mut fades = Vec::new();
+        let look = look.drawn();
         for (screen, layers) in [
             (MovingScreen::Audience, look.audience),
             (MovingScreen::Stream, look.stream),
