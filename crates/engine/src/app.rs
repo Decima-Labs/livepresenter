@@ -337,6 +337,9 @@ pub struct App {
     displays: Option<crate::settings::Store<Kept>>,
     /// The displays as last looked at, each with its monitor when it's a real one.
     listed: Vec<(Display, Option<MonitorHandle>)>,
+    /// The display the audience screen fills while none is chosen for it, for as long as the
+    /// engine runs.
+    filled: Option<crate::displays::KeptDisplay>,
     /// Where the audience screen was last put.
     placed: Option<Plan>,
     /// Where the stream screen was last put.
@@ -404,6 +407,7 @@ impl App {
             walls: None,
             displays: None,
             listed: Vec::new(),
+            filled: None,
             placed: None,
             stream_placed: None,
             stage_placed: PerStage::default(),
@@ -476,10 +480,10 @@ impl App {
             Ok(listed) => self.listed = listed,
             Err(error) => tracing::warn!("the displays couldn't be listed: {error:#}"),
         }
-        let kept = self.kept();
         self.next_look = Instant::now() + DISPLAY_LOOK;
         let displays = self.shown_displays();
-        let plan = kept.audience.plan(&displays);
+        let kept = self.kept().filling(&mut self.filled, &displays);
+        let plan = kept.plan(DisplayScreen::Audience, &displays);
         if self.placed.as_ref() != Some(&plan) {
             tracing::info!(screen = "audience", plan = ?plan, "screen placed");
             self.shape_canvas(&plan);
@@ -492,17 +496,17 @@ impl App {
             }
             self.placed = Some(plan);
         }
-        let plan = kept.stream.plan(&displays);
+        let plan = kept.plan(DisplayScreen::Stream, &displays);
         if self.stream_placed.as_ref() != Some(&plan) {
             tracing::info!(screen = "stream", plan = ?plan, "screen placed");
             self.put_stream(event_loop, &plan);
             self.stream_placed = Some(plan);
         }
-        for (stage, placement) in StageScreen::ALL
+        for (stage, screen) in StageScreen::ALL
             .into_iter()
-            .zip([&kept.stage, &kept.stage_two])
+            .zip([DisplayScreen::Stage, DisplayScreen::StageTwo])
         {
-            let plan = placement.plan(&displays);
+            let plan = kept.plan(screen, &displays);
             if self.stage_placed.of(stage).as_ref() != Some(&plan) {
                 tracing::info!(screen = stage.as_str(), plan = ?plan, "screen placed");
                 self.put_stage(event_loop, stage, &plan);
@@ -685,11 +689,11 @@ impl App {
             self.place(event_loop);
         }
         let displays = self.shown_displays();
-        let kept = self.kept();
+        let kept = self.kept().filling(&mut self.filled, &displays);
         Ok(Displays {
             screens: DisplayScreen::ALL
                 .into_iter()
-                .map(|screen| kept.of(screen).report(screen, &displays))
+                .map(|screen| kept.report(screen, &displays))
                 .collect(),
             displays,
             windows: self.audience_window,
@@ -1287,6 +1291,17 @@ impl App {
         }
     }
 
+    /// Takes one screen off the displays, as closing its window does.
+    fn turn_off(&mut self, event_loop: &ActiveEventLoop, screen: DisplayScreen) {
+        let off = DisplayChoice {
+            screen,
+            placement: Placement::Off,
+        };
+        if let Err((_, detail)) = self.choose_display(event_loop, Some(off)) {
+            tracing::warn!(?screen, "couldn't take a screen off: {detail}");
+        }
+    }
+
     /// The stream screen's window: closing it takes the stream screen off the displays.
     fn stream_event(&mut self, event_loop: &ActiveEventLoop, event: &WindowEvent) {
         let Some(screen) = &mut self.screen else {
@@ -1294,13 +1309,7 @@ impl App {
         };
         match event {
             WindowEvent::CloseRequested => {
-                let off = DisplayChoice {
-                    screen: DisplayScreen::Stream,
-                    placement: Placement::Off,
-                };
-                if let Err((_, detail)) = self.choose_display(event_loop, Some(off)) {
-                    tracing::warn!("couldn't take the stream screen off: {detail}");
-                }
+                self.turn_off(event_loop, DisplayScreen::Stream);
             }
             WindowEvent::Resized(size) => {
                 screen
@@ -1337,19 +1346,11 @@ impl App {
         };
         match event {
             WindowEvent::CloseRequested => {
-                let off = DisplayChoice {
-                    screen: match stage {
-                        StageScreen::Stage => DisplayScreen::Stage,
-                        StageScreen::StageTwo => DisplayScreen::StageTwo,
-                    },
-                    placement: Placement::Off,
+                let screen = match stage {
+                    StageScreen::Stage => DisplayScreen::Stage,
+                    StageScreen::StageTwo => DisplayScreen::StageTwo,
                 };
-                if let Err((_, detail)) = self.choose_display(event_loop, Some(off)) {
-                    tracing::warn!(
-                        screen = stage.as_str(),
-                        "couldn't take a stage screen off: {detail}"
-                    );
-                }
+                self.turn_off(event_loop, screen);
             }
             WindowEvent::Resized(size) => {
                 screen
@@ -1754,7 +1755,7 @@ impl ApplicationHandler<UserEvent> for App {
             return;
         }
         match event {
-            WindowEvent::CloseRequested => event_loop.exit(),
+            WindowEvent::CloseRequested => self.turn_off(event_loop, DisplayScreen::Audience),
             WindowEvent::Resized(size) => {
                 screen
                     .renderer

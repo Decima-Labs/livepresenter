@@ -3169,7 +3169,7 @@ fn stop_signal() -> impl Future<Output = ()> {
                 }
             }
             (Err(error), _) | (_, Err(error)) => {
-                tracing::warn!(%error, "can't listen for stop signals; close the window to stop the engine");
+                tracing::warn!(%error, "can't listen for stop signals, so stopping the engine won't finish a recording");
                 std::future::pending::<()>().await;
             }
         }
