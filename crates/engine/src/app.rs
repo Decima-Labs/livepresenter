@@ -1569,13 +1569,13 @@ struct DrawnKey {
 impl DrawnFrames {
     fn feed(
         &mut self,
-        renderer: &mut crate::render::Renderer,
+        renderer: &mut Renderer,
         (width, height): (u32, u32),
         layers: Layers,
         screen: MovingScreen,
         output: OutputName,
         name: Option<&str>,
-    ) -> anyhow::Result<Vec<u8>> {
+    ) -> Result<Vec<u8>> {
         self.take(
             renderer,
             DrawnKey {
@@ -1592,12 +1592,12 @@ impl DrawnFrames {
 
     fn overlay(
         &mut self,
-        renderer: &mut crate::render::Renderer,
+        renderer: &mut Renderer,
         (width, height): (u32, u32),
         layers: Layers,
         output: OutputName,
         name: Option<&str>,
-    ) -> anyhow::Result<Vec<u8>> {
+    ) -> Result<Vec<u8>> {
         self.take(
             renderer,
             DrawnKey {
@@ -1612,11 +1612,7 @@ impl DrawnFrames {
         )
     }
 
-    fn take(
-        &mut self,
-        renderer: &mut crate::render::Renderer,
-        key: DrawnKey,
-    ) -> anyhow::Result<Vec<u8>> {
+    fn take(&mut self, renderer: &mut Renderer, key: DrawnKey) -> Result<Vec<u8>> {
         if let Some((_, bgra)) = self.frames.iter().find(|(held, _)| held == &key) {
             return Ok(bgra.clone());
         }
