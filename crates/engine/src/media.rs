@@ -60,7 +60,17 @@ pub struct Media {
 #[derive(Debug, Clone)]
 struct Store {
     items: BTreeMap<MediaId, Item>,
+    /// Items whose folder was missing at start. The library leaves them out, but the media file
+    /// goes on naming them, so they are back at the first start that finds the folder again.
+    away: BTreeMap<MediaId, Item>,
     on_disk: Option<String>,
+}
+
+impl Store {
+    /// How many items the media file names.
+    fn named(&self) -> usize {
+        self.items.len() + self.away.len()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -222,8 +232,7 @@ impl Drop for Staging {
 
 impl Media {
     /// # Errors
-    /// The media file can't be read, isn't one this engine wrote, or names an item whose folder
-    /// is gone.
+    /// The media file can't be read or isn't one this engine wrote.
     pub fn open(home: &Path) -> Result<Self> {
         let index = home.join(MEDIA_FILE);
         let dir = home.join(MEDIA_DIR);
@@ -236,10 +245,16 @@ impl Media {
         };
         create_private_dir(&dir)?;
         let on_disk = read_if_present(&index).with_context(move_aside)?;
-        let items = match &on_disk {
-            Some(bytes) => load(bytes, &dir).with_context(move_aside)?,
+        let mut items = match &on_disk {
+            Some(bytes) => load(bytes).with_context(move_aside)?,
             None => BTreeMap::new(),
         };
+        let away: BTreeMap<_, _> = items
+            .extract_if(.., |id, _| !dir.join(id.to_string()).is_dir())
+            .collect();
+        for id in away.keys() {
+            tracing::warn!(%id, "a media item's folder is missing, so the library leaves it out until it is back");
+        }
         for entry in fs::read_dir(&dir).with_context(|| format!("reading {}", dir.display()))? {
             let entry = entry.with_context(|| format!("reading {}", dir.display()))?;
             if entry
@@ -260,6 +275,7 @@ impl Media {
             dir,
             store: Mutex::new(Store {
                 items,
+                away,
                 on_disk: on_disk.as_deref().map(digest_bytes),
             }),
             tools: OnceLock::new(),
@@ -689,7 +705,7 @@ impl Media {
         if store.items.contains_key(id) {
             return Err(ImportError::Exists(id.to_string()));
         }
-        if store.items.len() >= MEDIA_ITEMS_MAX {
+        if store.named() >= MEDIA_ITEMS_MAX {
             return Err(ImportError::Full);
         }
         Ok(())
@@ -1076,7 +1092,7 @@ impl Media {
 
     /// How many more items the library takes.
     pub fn room(&self) -> usize {
-        MEDIA_ITEMS_MAX.saturating_sub(self.lock().items.len())
+        MEDIA_ITEMS_MAX.saturating_sub(self.lock().named())
     }
 
     /// Whether the library holds the item.
@@ -1089,18 +1105,21 @@ impl Media {
         if store.items.contains_key(&item.id) {
             return Err(ImportError::Exists(item.id.to_string()));
         }
-        if store.items.len() >= MEDIA_ITEMS_MAX {
+        if store.named() >= MEDIA_ITEMS_MAX {
             return Err(ImportError::Full);
         }
         let folder = self.folder(&item.id);
         // A folder the media file doesn't name is one a failed delete left behind.
-        remove_dir(&folder);
+        if !store.away.contains_key(&item.id) {
+            remove_dir(&folder);
+        }
         renameat_with(CWD, &staging.dir, CWD, &folder, RenameFlags::NOREPLACE)
             .with_context(|| format!("moving an import into {}", folder.display()))
             .map_err(ImportError::Save)?;
         let mut next = store.clone();
         let kept = summary(&item);
         let item_volume = item.volume;
+        next.away.remove(&item.id);
         next.items.insert(item.id.clone(), item);
         if let Err(error) = self.save(&mut next) {
             remove_dir(&folder);
@@ -1210,7 +1229,12 @@ impl Media {
 
     fn save(&self, store: &mut Store) -> Result<()> {
         let bytes = serde_json::to_vec_pretty(&IndexFile {
-            media: store.items.values().cloned().collect(),
+            media: store
+                .items
+                .values()
+                .chain(store.away.values())
+                .cloned()
+                .collect(),
         })?;
         store.on_disk = Some(replace_own_file(
             &self.index,
@@ -1235,7 +1259,7 @@ fn kind_name(kind: MediaKind) -> &'static str {
     }
 }
 
-fn load(bytes: &[u8], dir: &Path) -> Result<BTreeMap<MediaId, Item>> {
+fn load(bytes: &[u8]) -> Result<BTreeMap<MediaId, Item>> {
     let file: IndexFile = parse_own_file(bytes)?;
     if file.media.len() > MEDIA_ITEMS_MAX {
         bail!(
@@ -1262,9 +1286,6 @@ fn load(bytes: &[u8], dir: &Path) -> Result<BTreeMap<MediaId, Item>> {
                 || !(1..=PAGE_MAX_HEIGHT).contains(&item.height))
         {
             bail!("{id}'s pages aren't 1 to {PAGE_MAX_WIDTH} by 1 to {PAGE_MAX_HEIGHT} pixels");
-        }
-        if !dir.join(id.to_string()).is_dir() {
-            bail!("{id}'s folder is missing");
         }
         if items.insert(id.clone(), item).is_some() {
             bail!("the id {id} appears twice");
