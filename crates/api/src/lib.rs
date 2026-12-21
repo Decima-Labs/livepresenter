@@ -231,6 +231,8 @@ pub mod home {
     pub const LIVE_FILE: &str = "live.json";
     /// The recording going, kept while it goes so an engine that crashes mid-service records on in a new file.
     pub const RECORDING_FILE: &str = "recording.json";
+    /// The stream going, written again every few seconds it is live so an engine that crashes mid-service streams on.
+    pub const STREAMING_FILE: &str = "streaming.json";
 
     #[must_use]
     pub fn default_dir() -> Option<PathBuf> {

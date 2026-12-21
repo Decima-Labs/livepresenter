@@ -45,6 +45,18 @@ async fn run(
     }
 }
 
+/// Streams on when the engine last stopped mid-stream without meaning to.
+pub(super) async fn resume(shared: Shared) {
+    let Ok(tools) = shared.media.tools() else {
+        return;
+    };
+    let streamer = Arc::clone(&shared.bus.taps().stream);
+    let size = crate::render::canvas();
+    if let Ok(true) = tokio::task::spawn_blocking(move || streamer.resume(&tools, size)).await {
+        let _ = shared.proxy.send_event(UserEvent::Record);
+    }
+}
+
 async fn status(State(shared): State<Shared>) -> Response {
     run(&shared, |streamer| Ok(streamer.status())).await
 }
@@ -84,7 +96,9 @@ async fn forget(
         return response;
     }
     tracing::info!(by = caller.id, "forgetting the stream server");
-    run(&shared, Streamer::forget).await
+    let response = run(&shared, Streamer::forget).await;
+    let _ = shared.proxy.send_event(UserEvent::Record);
+    response
 }
 
 async fn start(
@@ -122,7 +136,9 @@ async fn stop(State(shared): State<Shared>, Extension(caller): Extension<Caller>
         return refusal;
     }
     tracing::info!(by = caller.id, "stopping the stream");
-    run(&shared, Streamer::stop).await
+    let response = run(&shared, Streamer::stop).await;
+    let _ = shared.proxy.send_event(UserEvent::Record);
+    response
 }
 
 fn refused(refusal: &Refusal) -> Response {

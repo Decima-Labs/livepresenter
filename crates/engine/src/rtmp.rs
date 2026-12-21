@@ -180,6 +180,11 @@ impl Health {
     /// it has, after which nothing more goes to the server.
     pub fn halt(&self, within: Duration) -> bool {
         self.halted.store(true, Relaxed);
+        self.ended(within)
+    }
+
+    /// Waits up to `within` for the publisher to stop; true once it has.
+    pub fn ended(&self, within: Duration) -> bool {
         let ended = self.ended.lock().unwrap_or_else(PoisonError::into_inner);
         let (ended, _) = self
             .ending
@@ -188,7 +193,7 @@ impl Health {
         *ended
     }
 
-    fn halted(&self) -> bool {
+    pub fn halted(&self) -> bool {
         self.halted.load(Relaxed)
     }
 }

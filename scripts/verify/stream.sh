@@ -6,7 +6,8 @@
 # keychain dialog opens during the run.
 # Streaming the stream screen with the room's sound, a local RTMP stub that takes only that key receives H.264 and
 # AAC stereo that ffprobe reads; the status says live with bitrate, dropped frames and reconnects; the stream reconnects
-# when the stub comes back; the audience screen records meanwhile; an RTMPS server without TLS is named; bad starts,
+# when the stub comes back; an engine killed as a crash would streams on once it is back, and one stopped on purpose or
+# gone for longer than two minutes doesn't; the audience screen records meanwhile; an RTMPS server without TLS is named; bad starts,
 # stops and bitrates are refused; a server answering with an object nested 250,000 deep is named and the engine
 # stays up; no command line but the stub's holds the key.
 # Owns: ^crates/engine/src/stream\.rs$
@@ -117,11 +118,14 @@ setup_into key python3 -I -c 'import secrets; print("lp-stream-" + secrets.token
 setup_to "$scratch/key" printf '%s\n' "$key"
 
 scratch_keychain "$keychain"
-HOME="$mac" LIVEPRESENTER_KEYCHAIN="$keychain" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" RUST_LOG="info,livepresenterd=debug" \
-  "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
-engine_pid=$!
-wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
-port="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$home/engine.json")"
+start_engine() {
+  HOME="$mac" LIVEPRESENTER_KEYCHAIN="$keychain" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" RUST_LOG="info,livepresenterd=debug" \
+    "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
+  engine_pid=$!
+  wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+  port="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$home/engine.json")"
+}
+start_engine
 setup_to /dev/null "$cli" media import "$files/logo.png" --id logo
 setup_to /dev/null "$cli" media import "$files/walk.flac" --id walk
 setup_to /dev/null "$cli" live cue '{"kind":"media","media":"logo"}'
@@ -187,6 +191,36 @@ api DELETE /v1/stream > "$evidence/stop.json" 2>> "$log" && holds "$evidence/sto
 wait_for "the stub to finish" '! kill -0 "$stub_pid" 2> /dev/null' || stop_pid "$stub_pid"
 probe second-stub "$scratch/second.flv"
 received second-stub 30
+
+# live_for <status name> <seconds>: the stream is live at the bitrate asked for and has gone that long
+live_for() {
+  wait_for --within 40 "the stream to be live for $2 s" "status $1 && holds '$evidence/status-$1.json' '(r[\"streaming\"] or {}).get(\"state\")==\"live\" and r[\"streaming\"][\"kbps_target\"]==2500 and r[\"streaming\"][\"seconds\"]>=$2'" "cat '$evidence/status-$1.json'"
+}
+# stays_off <status name> <what>: the engine just started streams nothing
+stays_off() {
+  hold 3
+  status "$1" && holds "$evidence/status-$1.json" 'r["streaming"] is None' && ok "$2 doesn't stream on" || fail "$2: $(cat "$evidence/status-$1.json")"
+}
+stub "$rtmp_port" "$scratch/crash.flv"
+setup_to /dev/null api POST /v1/stream '{"kbps":2500}'
+live_for crash 8 || fail "the stream to crash never went live"
+stop_pid -KILL "$engine_pid"
+stop_pid "$stub_pid"
+stub "$rtmp_port" "$scratch/resumed.flv"
+start_engine
+live_for resumed 8 && ok "an engine killed mid-stream streams on by itself, at the same bitrate" || fail "after a crash the stream stays off"
+stop_pid -KILL "$engine_pid"
+stop_pid "$stub_pid"
+[ ! -e "$home/streaming.json" ] || setup touch -t "$(date -v-3M +%Y%m%d%H%M.%S)" "$home/streaming.json"
+start_engine
+stays_off gone "an engine gone for three minutes"
+stub "$rtmp_port" "$scratch/quit.flv"
+setup_to /dev/null api POST /v1/stream '{"kbps":2500}'
+live_for quit 8 || fail "the stream to quit from never went live"
+stop_pid "$engine_pid"
+stop_pid "$stub_pid"
+start_engine
+stays_off quit-after "an engine stopped on purpose"
 
 tls_port="$(free_port)"
 "$cli" stream set "rtmps://127.0.0.1:$tls_port/live" < "$scratch/key" > /dev/null 2>> "$log"

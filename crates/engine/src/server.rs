@@ -412,6 +412,7 @@ async fn serve(
     let turn = Arc::clone(&shared.live).lock_owned().await;
     let keeping = tokio::spawn(kept::every_change(shared.clone(), turn));
     let resuming = tokio::spawn(record_routes::resume(shared.clone()));
+    let streaming = tokio::spawn(stream_routes::resume(shared.clone()));
 
     let media = Arc::clone(&shared.media);
     let passes = tokio::spawn(sync_routes::every_pass(shared.clone()));
@@ -445,6 +446,7 @@ async fn serve(
     following.abort();
     keeping.abort();
     resuming.abort();
+    streaming.abort();
     if let Err(error) = served {
         tracing::error!(%error, "the API server stopped");
     }
