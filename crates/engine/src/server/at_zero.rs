@@ -12,7 +12,7 @@ use livepresenter_api::library::{Cue, TimerId};
 use livepresenter_api::messages::ClearMessage;
 use livepresenter_api::timers::AtZero;
 
-use super::{Shared, Step, UserEvent, ask, end_on, holding, no_turn, perform};
+use super::{Shared, Step, UserEvent, ask, end_on, holding, perform};
 
 /// How often the timers are read, so zero is acted on at most this long after it shows.
 const LOOK: Duration = Duration::from_millis(100);
@@ -67,10 +67,11 @@ async fn reached(shared: &Shared, timer: &TimerId, at_zero: AtZero) {
         .as_ref()
         .is_some_and(|ticking| ticking.timers.iter().any(|(_, id)| id == timer));
     if reads_it {
+        let turn = Arc::clone(&shared.live).lock_owned().await;
         let cleared = perform(
             shared,
             Command::Live(LiveCmd::ClearMessage(ClearMessage {})),
-            no_turn(),
+            holding(turn),
         )
         .await;
         if !cleared.status().is_success() {

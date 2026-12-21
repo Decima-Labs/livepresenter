@@ -96,11 +96,14 @@ pub(super) async fn start(shared: &Shared, input: Option<InputId>, turn: Turn) -
     let ndi = Arc::clone(&shared.ndi);
     let mine = Arc::new(AtomicU64::new(0));
     let session = Arc::clone(&mine);
-    let slot = Arc::clone(&turn);
+    // The player keeps the starter while the camera is live, so it must not keep the turn too.
+    let slot = Arc::downgrade(&turn);
     let start: crate::video::Starter = Arc::new(move |_| {
         let at = sessions.load(Ordering::Acquire);
         session.store(at, Ordering::Release);
-        drop(slot.lock().unwrap_or_else(PoisonError::into_inner).take());
+        if let Some(slot) = slot.upgrade() {
+            drop(slot.lock().unwrap_or_else(PoisonError::into_inner).take());
+        }
         let sessions = Arc::clone(&sessions);
         let wanted: inputs::Wanted = Arc::new(move || sessions.load(Ordering::Acquire) == at);
         inputs::start(&tools, &ndi, &input, &wanted)

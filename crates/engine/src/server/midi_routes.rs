@@ -139,7 +139,7 @@ pub(super) async fn run(shared: Shared, mut heard: UnboundedReceiver<Heard>) {
         let command = Command::Live(LiveCmd::RunMacro(MacroRef {
             r#macro: id.clone(),
         }));
-        let response = super::run(State(shared.clone()), Extension(pad()), command).await;
+        let response = super::run_on(State(shared.clone()), Extension(pad()), command).await;
         if response.status().is_success() {
             tracing::info!(device = message.device, r#macro = %id, "a MIDI message ran a macro");
         } else {

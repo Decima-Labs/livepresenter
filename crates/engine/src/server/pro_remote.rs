@@ -366,7 +366,7 @@ async fn looks(shared: &Shared) -> Option<Value> {
 
 async fn run(shared: &Shared, caller: &Caller, command: Command) -> Result<(), String> {
     let id = command.kind().operation().id;
-    let response = super::run(State(shared.clone()), Extension(caller.clone()), command).await;
+    let response = super::run_on(State(shared.clone()), Extension(caller.clone()), command).await;
     if response.status().is_success() {
         Ok(())
     } else {

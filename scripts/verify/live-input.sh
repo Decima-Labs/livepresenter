@@ -5,7 +5,11 @@
 # end it; an input that isn't connected is refused with `input_not_connected` and the screens left as they were; one
 # that is listed but won't start is reported with `input_failed` and taken off the screens; words go out at once while a
 # camera that never sends is starting, and end its start, as stopping the engine does; a macro that shows a camera also
-# lets the turn go while that camera starts, so words go out at once over it; a camera whose feed dies leaves the screens; a name that
+# lets the turn go while that camera starts, so words go out at once over it, and once it ends; so do words from a MIDI pad, a
+# lighting desk's OSC and Companion's ProPresenter connection after one that shows a camera; an engine killed with a
+# slide live comes back to it without running its macro again, one killed with a camera live and frozen comes back to
+# both, and one killed with a camera live that then sends nothing answers at once with all else back and takes words;
+# a camera whose feed dies leaves the screens; a name that
 # carries another camera's id, or an id with a bracket, lists the right id; an id with a control character is refused.
 # NDI sources a fake NDI runtime (`crates/decklink-sys/shim/fake_ndi.c`) finds are listed as `ndi:` and their name,
 # hostile and overlong names left out and a camera claiming an `ndi:` id skipped; an NDI cue shows the source live and
@@ -20,7 +24,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/live-input.sh [--bin <dir>]: lists two stand-in cameras on the built engine with a scratch home and proves from the audience frame, live status and FFmpeg's processes that an input cue shows one live, that another replaces it, that words end it, and that an input not connected, one that won't start and a malformed id are refused, that a macro showing a stuck camera lets words out at once, and shows, ends and refuses NDI sources from a fake NDI runtime"
+usage="usage: scripts/verify/live-input.sh [--bin <dir>]: lists two stand-in cameras on the built engine with a scratch home and proves from the audience frame, live status and FFmpeg's processes that an input cue shows one live, that another replaces it, that words end it, and that an input not connected, one that won't start and a malformed id are refused, that a macro showing a stuck camera lets words out at once, as one from a MIDI pad, OSC or Companion does, that an engine killed with a slide or a camera live comes back to it, and shows, ends and refuses NDI sources from a fake NDI runtime"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -56,8 +60,11 @@ engine_pid=""
 note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
+pad_pid=""
 cleanup() {
   stop_pid "$engine_pid"
+  exec 4>&-
+  stop_pid "$pad_pid"
   rm -rf "${scratch:?}"
 }
 trap cleanup EXIT
@@ -110,11 +117,16 @@ ndi_lost="$scratch/ndi-lost"
 overlong="$(printf 'x%.0s' $(seq 254))"
 ndi_sources="STUDIO (Program)=00ff00;STUDIO (Silent)=none;Evil"$'\x01'"Feed=ff00ff;Bidi "$'\xe2\x80\xae'"Feed=ff00ff; Edged=ff00ff;$overlong=ff00ff"
 
-LIVEPRESENTER_VIDEO_INPUTS="$inputs" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" LIVEPRESENTER_NDI_LIBRARY="$ndi_library" \
-  LP_FAKE_NDI_SOURCES="$ndi_sources" LP_FAKE_NDI_LOG="$ndi_log" LP_FAKE_NDI_LOST="$ndi_lost" \
-  "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
-engine_pid=$!
-wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+# The engine hears only the made-up pad, by its name, so a real device on this Mac sends it nothing.
+pad="Made-up Pad $$ $RANDOM"
+start_engine() {
+  LIVEPRESENTER_VIDEO_INPUTS="$inputs" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" LIVEPRESENTER_NDI_LIBRARY="$ndi_library" \
+    LP_FAKE_NDI_SOURCES="$ndi_sources" LP_FAKE_NDI_LOG="$ndi_log" LP_FAKE_NDI_LOST="$ndi_lost" LIVEPRESENTER_MIDI_DEVICE="$pad" \
+    "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
+  engine_pid=$!
+  wait_engine "$engine_pid" "$home"
+}
+start_engine && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 
 "$cli" input list > "$evidence/inputs.json" 2> "$evidence/inputs.err"
 listed="$(python3 -I -c 'import json,sys; print(" ".join("{}={}".format(i["input"], i["name"]) for i in json.load(open(sys.argv[1]))["inputs"]))' "$evidence/inputs.json" 2>/dev/null)"
@@ -179,6 +191,98 @@ status macro-cam
 perl -e "exit($took < 2 ? 0 : 1)" && grep -qF "Over the camera macro" "$evidence/status-macro-cam.json" \
   && [ -z "$(feeding 4)" ] \
   && ok "words go out at once while a macro's camera is starting" || fail "camera macro: words took ${took}s, feed $(feeding 4), status $(head -c 300 "$evidence/status-macro-cam.json"), macro $(head -c 300 "$evidence/macro-cam.err")"
+
+printf '%s' '[{"area":"live","type":"show_cue","cue":{"kind":"input","input":"0x1100000a1234"}},{"area":"live","type":"stage_note","text":"Camera up"}]' \
+  | setup_to /dev/null "$cli" macro add camera-first "Camera first"
+"$cli" macro run camera-first > "$evidence/macro-first.json" 2>&1
+"$cli" live show "After the camera's macro" > "$evidence/after-macro.out" 2>&1 \
+  && ok "a macro that goes on after its camera is up lets the turn go when it ends" || fail "words after a macro that showed a camera: $(head -c 300 "$evidence/after-macro.out")"
+
+# A MIDI pad, a lighting desk and Companion each send one message after another down one line, so a camera starting
+# from one of theirs must not hold up the next.
+over() {
+  local what="$1" words="$2" began=$SECONDS
+  wait_for --within 5 "$what's words" 'grep -qF "$words" <("$cli" live status 2>> "$log")' \
+    && ok "words from $what go out while a camera it showed is starting" \
+    || fail "words from $what waited $((SECONDS - began))s behind its camera: feed $(feeding 4), $("$cli" live status 2>&1 | head -c 200)"
+  wait_for --within 90 "the stuck camera to give up" '[ -z "$(feeding 4)" ]' 'feeding 4'
+  "$cli" live clear > /dev/null 2>> "$log"
+}
+printf '%s' '[{"area":"live","type":"show_text","text":"Words from the pad"}]' | setup_to /dev/null "$cli" macro add words "Words"
+printf '%s' '{"triggers":[{"on":{"kind":"note","number":1},"macro":"cam"},{"on":{"kind":"note","number":2},"macro":"words"}]}' \
+  | setup_to /dev/null "$cli" midi set
+setup mkfifo "$scratch/pad"
+python3 -I "$root/scripts/verify/midi_source.py" "$pad" < "$scratch/pad" > "$scratch/pad.out" 2>> "$log" &
+pad_pid=$!
+exec 4> "$scratch/pad"
+wait_for "the engine to list the made-up pad" 'grep -qF "$pad" <("$cli" midi status 2>> "$log")' || { fail "the engine never listed the made-up pad"; exit 1; }
+echo "note 1 1 90" >&4
+wait_for "the pad's stuck camera's FFmpeg" '[ -n "$(feeding 4)" ]' 'feeding 4'
+echo "note 1 2 90" >&4
+over "a MIDI pad" "Words from the pad"
+
+setup_to "$scratch/desk.json" "$cli" tokens new "Desk" --kind device --scope live:view --scope live:cue --scope live:control
+desk="$(field "$scratch/desk.json" token)"
+port="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1])')"
+setup_to /dev/null "$cli" network on --port "$port"
+osc() { python3 -I "$root/scripts/verify/osc_send.py" "$port" 127.0.0.1 "$1" "$desk" "$2"; }
+osc /v1/live/show-cue '{"cue":{"kind":"input","input":"STUCK-4"}}'
+wait_for "the desk's stuck camera's FFmpeg" '[ -n "$(feeding 4)" ]' 'feeding 4'
+osc /v1/live/show-text '{"text":"Words from the desk"}'
+over "a lighting desk" "Words from the desk"
+
+setup_to /dev/null "$cli" playlist create sunday "Sunday"
+setup_to /dev/null "$cli" playlist add sunday '{"kind":"input","input":"STUCK-4"}'
+setup_to "$scratch/song.json" printf '%s' '{"id":"harbour","title":"Harbour","sections":[{"id":"verse-1","text":"Lanterns on the water"},{"id":"verse-2","text":"Ropes along the pier"}]}'
+setup_to /dev/null "$cli" song add "$scratch/song.json"
+setup_to /dev/null "$cli" playlist add sunday '{"kind":"song","song":"harbour"}'
+python3 -I "$root/scripts/verify/propresenter_client.py" "$(field "$home/engine.json" port)" \
+  "{\"action\":\"authenticate\",\"password\":\"$desk\"}" \
+  '{"action":"presentationTriggerIndex","presentationPath":"0:0","slideIndex":"0"}' \
+  '{"action":"presentationTriggerIndex","presentationPath":"0:1","slideIndex":"1"}' > "$evidence/companion.out" 2>&1 &
+companion_pid=$!
+over "Companion" "Ropes along the pier"
+wait "$companion_pid"
+
+# crash: kills the engine as a crash would, once it has kept what $1 names, runs $2 if given, then starts it again.
+crash() {
+  local kept="$1"
+  wait_for "the engine to keep $kept" 'grep -qF -- "$kept" "$home/live.json"' 'cat "$home/live.json"'
+  stop_pid -KILL "$engine_pid"
+  [ -z "${2:-}" ] || "$2"
+  start_engine || fail "the engine never started again: $(tail -c 300 "$evidence/engine.log")"
+}
+screen() { "$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; s=json.load(sys.stdin); print(eval(sys.argv[1]))' "$1" 2>> "$log"; }
+
+printf '%s' '[{"area":"live","type":"stage_note","text":"From the macro"}]' | setup_to /dev/null "$cli" macro add note "Note"
+"$cli" live cue '{"kind":"song","song":"harbour","macro":"note"}' > /dev/null 2>> "$log"
+ran="$(screen 's["screens"].get("note")')"
+"$cli" stage note "Changed by hand" > /dev/null 2>> "$log"
+crash "Changed by hand"
+wait_for --within 5 "the song to come back" '[ "$(screen "s[\"live\"][\"cue\"][\"song\"]")" = harbour ]' '"$cli" live status'
+kept="$(screen 's["screens"].get("note")')"
+[ "$ran" = "From the macro" ] && [ "$kept" = "Changed by hand" ] \
+  && ok "a slide put back after a crash doesn't run its macro again" || fail "after a crash the macro's slide came back with the note '$kept', was '$ran' before the hand's change"
+
+show kept-camera 0x1100000a1234
+"$cli" live freeze > /dev/null 2>> "$log"
+crash '"frozen":true'
+wait_for --within 10 "the camera to come back frozen" '[ -n "$(feeding 0)" ] && [ "$(screen "s[\"live\"][\"slide\"][\"kind\"] == \"input\" and s[\"screens\"][\"frozen\"]")" = True ]' '"$cli" live status' \
+  && ok "a camera live and frozen comes back after a crash, frozen" || fail "the frozen camera after a crash: $("$cli" live status 2>&1 | head -c 300)"
+"$cli" live unfreeze > /dev/null 2>> "$log"
+
+"$cli" stage note "Beside the camera" > /dev/null 2>> "$log"
+goes_dark() { setup rm "${inputs:?}/0.mp4"; setup mkfifo "${inputs:?}/0.mp4"; }
+crash "Beside the camera" goes_dark
+wait_for --within 5 "the engine to answer with the note back" '[ "$(screen "s[\"screens\"].get(\"note\")")" = "Beside the camera" ]' '"$cli" live status'
+back=$?
+wait_for "the dark camera's FFmpeg" '[ -n "$(feeding 0)" ]' 'feeding 0'
+"$cli" live show "Over the dark camera" > "$evidence/dark.out" 2>&1
+[ "$back" = 0 ] && [ "$(screen 's["live"].get("text")')" = "Over the dark camera" ] \
+  && ok "an engine back from a crash to a camera that sends nothing answers at once and takes words" \
+  || fail "after a crash with a camera that sends nothing: $(head -c 300 "$evidence/dark.out"), engine $(tail -n 2 "$evidence/engine.log" | cut -c1-300)"
+setup rm "${inputs:?}/0.mp4"
+make -f lavfi -i "color=c=red:s=640x360:r=30:d=2" -c:v mpeg4 -pix_fmt yuv420p "$inputs/0.mp4"
 
 show dying 0x1100000a1234
 wait_for "the camera's FFmpeg" '[ -n "$(feeding 0)" ]' 'feeding 0'

@@ -24,7 +24,7 @@ pub(super) fn routes() -> Router<Shared> {
 }
 
 /// Records on in a new file when the engine last stopped mid-recording without meaning to.
-pub(super) async fn resume(shared: &Shared) {
+pub(super) async fn resume(shared: Shared) {
     let recorder = shared.bus.taps().record.clone();
     let tools = shared.media.tools().ok();
     let size = crate::render::canvas();

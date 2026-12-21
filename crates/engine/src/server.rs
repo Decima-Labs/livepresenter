@@ -100,6 +100,10 @@ const RENDER_TIMEOUT: Duration = Duration::from_secs(5);
 /// A sender that stalls is cut off, so it can't hold the import queue.
 pub(super) const UPLOAD_WITHIN: Duration = Duration::from_secs(600);
 
+/// How long a command that let its turn go may take to answer before it is taken to be waiting for
+/// a camera.
+const ANSWERS_WITHIN: Duration = Duration::from_millis(250);
+
 /// The live turn, shared so a camera start can let it go once under way without ending the
 /// command that holds it — a macro's steps, or a cue that fires one.
 pub(super) type Turn = Arc<Mutex<Option<OwnedMutexGuard<()>>>>;
@@ -107,11 +111,6 @@ pub(super) type Turn = Arc<Mutex<Option<OwnedMutexGuard<()>>>>;
 /// A turn held alone for one command.
 pub(super) fn holding(turn: OwnedMutexGuard<()>) -> Turn {
     Arc::new(Mutex::new(Some(turn)))
-}
-
-/// No turn: the caller already holds it elsewhere, or the command doesn't need one.
-pub(super) fn no_turn() -> Turn {
-    Arc::new(Mutex::new(None))
 }
 
 /// Takes the turn again after a camera start let it go, so the next macro step still runs alone.
@@ -409,8 +408,10 @@ async fn serve(
         return;
     }
     tracing::info!(port, "API listening on 127.0.0.1");
-    kept::put_back(&shared).await;
-    record_routes::resume(&shared).await;
+    // Taken before anything is served, so the first command waits for what is put back.
+    let turn = Arc::clone(&shared.live).lock_owned().await;
+    let keeping = tokio::spawn(kept::every_change(shared.clone(), turn));
+    let resuming = tokio::spawn(record_routes::resume(shared.clone()));
 
     let media = Arc::clone(&shared.media);
     let passes = tokio::spawn(sync_routes::every_pass(shared.clone()));
@@ -422,7 +423,6 @@ async fn serve(
     let zeros = tokio::spawn(at_zero::every_tick(shared.clone()));
     let announcing = tokio::spawn(announce::every_slide(shared.clone()));
     let following = tokio::spawn(follow_routes::every_beat(shared.clone()));
-    let keeping = tokio::spawn(kept::every_change(shared.clone()));
     remote_routes::open_kept(&shared).await;
     network_routes::open_kept(&shared).await;
     settings_routes::send_stream_theme(&shared);
@@ -444,6 +444,7 @@ async fn serve(
     announcing.abort();
     following.abort();
     keeping.abort();
+    resuming.abort();
     if let Err(error) = served {
         tracing::error!(%error, "the API server stopped");
     }
@@ -1652,6 +1653,29 @@ async fn run(
         }
         command @ Command::Live(_) => perform(&shared, command, holding(turn)).await,
     }
+}
+
+/// Runs a command from a device whose messages come one after another, such as a MIDI pad, until
+/// it has run or only a camera of its own is still starting, so that camera holds up nothing the
+/// device sends next. One still starting answers as accepted and goes on.
+async fn run_on(
+    state: axum::extract::State<Shared>,
+    caller: Extension<Caller>,
+    command: Command,
+) -> Response {
+    let live = Arc::clone(&state.live);
+    let mut run = Box::pin(run(state, caller, command));
+    // Turns come in the order they are asked for, so this one comes once the command's is over.
+    tokio::select! {
+        biased;
+        response = &mut run => return response,
+        _ = live.lock() => {}
+    }
+    if let Ok(response) = tokio::time::timeout(ANSWERS_WITHIN, &mut run).await {
+        return response;
+    }
+    tokio::spawn(run);
+    StatusCode::ACCEPTED.into_response()
 }
 
 /// Why the caller's token may not send the command, if it may not.

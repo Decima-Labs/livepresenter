@@ -97,7 +97,8 @@ async fn follow(shared: Shared) {
             slide,
             from: from.map(|from| *from),
         }));
-        let response = super::run(State(shared.clone()), Extension(singer_caller()), command).await;
+        let response =
+            super::run_on(State(shared.clone()), Extension(singer_caller()), command).await;
         if response.status().is_success() {
             tracing::info!(
                 from = index,
