@@ -2,13 +2,14 @@
 # Proves: A stored countdown put in a playlist as a timer item, over a picture from the media library, goes up as one
 # slide in the songs' theme with that picture behind it, starts its timer as it goes up, and its words follow the timer
 # as it counts without a new item going live. Set to put the next item up at zero, it puts the playlist's next item up
-# when it reaches zero, never before; the same setting does nothing when the timer's own item isn't the one live. The
-# playlist's bundle carries the picture. A
+# when it reaches zero, never before; the same setting does nothing when the timer's own item isn't the one live. Put
+# up again after it has run out, as for a second service, it counts from its start and puts the next item up again,
+# while one put up again part way through counts on. The playlist's bundle carries the picture. A
 # playlist naming a timer that doesn't exist is refused with the fix
 # Paths: ^crates/engine/src/server/at_zero\.rs$ ^scripts/verify/timer-item\.sh$ ^crates/api/src/timers\.rs$ ^crates/api/src/library\.rs$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/timer-item.sh [--bin <dir>]: launches the built engine on a scratch home, puts a countdown over a picture in a playlist as a timer item and proves from the engine's state that it starts, counts on the slide and puts the next item up at zero"
+usage="usage: scripts/verify/timer-item.sh [--bin <dir>]: launches the built engine on a scratch home, puts a countdown over a picture in a playlist as a timer item and proves from the engine's state that it starts, counts on the slide and puts the next item up at zero, a second time as well"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -112,6 +113,20 @@ hold 3.5
 now > "$evidence/now-aside.txt"
 grep -q "^first-carol service:1 " "$evidence/now-aside.txt" \
   && ok "a countdown set to put the next item up does nothing at zero when its own item isn't live" || fail "after the second countdown's zero: $(cat "$evidence/now-aside.txt")"
+
+reading() { "$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; print([t["seconds"] for t in json.load(sys.stdin)["timers"] if t["timer"]=="pre"][0])'; }
+went="$(ms)"
+"$cli" playlist go service 0 > /dev/null 2>> "$log" || fail "putting the countdown up again: $(tail -n 2 "$log")"
+left="$(reading)"
+[ "$left" -ge 3 ] && ok "the countdown put up again after it ran out counts from its start ($left s left)" || fail "the countdown a second time: $left s left"
+wait_for --within 5 "the countdown to pass its halfway" '[ "$(reading)" -le 2 ]' reading
+"$cli" playlist go service 1 > /dev/null 2>> "$log"; "$cli" playlist go service 0 > /dev/null 2>> "$log"
+left="$(reading)"
+[ "$left" -ge 0 ] && [ "$left" -le 2 ] && ok "put up again part way through, it counts on ($left s left)" || fail "the countdown put up part way through: $left s left"
+wait_for --within 10 "the next item a second time" 'now | grep -q "^first-carol service:1 "' now
+reached=$(( $(ms) - went ))
+now | grep -q "^first-carol service:1 " && [ "$reached" -ge 3500 ] \
+  && ok "the playlist's next item goes up at zero the second time too (${reached} ms after)" || fail "the second zero, ${reached} ms after: $(now)"
 
 "$cli" playlist export service --out "$files/service.lpbundle" > "$evidence/export.out" 2>> "$log"
 python3 -I -c 'import sys,zipfile; sys.exit(0 if any("welcome" in n for n in zipfile.ZipFile(sys.argv[1]).namelist()) else 1)' "$files/service.lpbundle" 2>> "$log" \

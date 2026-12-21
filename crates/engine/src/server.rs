@@ -1046,14 +1046,14 @@ async fn slides(
     }
 }
 
-fn bible_theme(theme: Option<&ThemeId>) -> Result<ThemeId, Box<Response>> {
-    theme.map_or_else(
-        || {
-            ThemeId::try_from(crate::bibles::THEME.to_owned())
-                .map_err(|error| Box::new(problem(ProblemCode::ThemeNotFound, &error.to_string())))
-        },
-        |theme| Ok(theme.clone()),
-    )
+/// The passage's theme, or the starter one when it has none or its own has been deleted.
+fn bible_theme(shared: &Shared, theme: Option<&ThemeId>) -> Result<Theme, Box<Response>> {
+    if let Some(theme) = theme.and_then(|theme| shared.themes.find(theme)) {
+        return Ok(theme);
+    }
+    let starter = ThemeId::try_from(crate::bibles::THEME.to_owned())
+        .map_err(|error| Box::new(problem(ProblemCode::ThemeNotFound, &error.to_string())))?;
+    find_theme(shared, &starter)
 }
 
 /// A media item's slides; sound is refused, and so is a picture asked to play.
@@ -1098,6 +1098,32 @@ fn header_detail(title: &livepresenter_api::library::Label) -> String {
     )
 }
 
+/// Refuses a cue given outside a playlist whose own theme is gone or whose track can't lead it. A
+/// playlist's item goes up without either, so a volunteer always gets its words.
+fn check_named(shared: &Shared, cue: &Cue) -> Result<(), Box<Response>> {
+    if let Cue::Song {
+        theme: Some(theme), ..
+    }
+    | Cue::Scripture {
+        theme: Some(theme), ..
+    } = cue
+    {
+        find_theme(shared, theme)?;
+    }
+    if let Cue::Song {
+        song,
+        arrangement,
+        track: Some(track),
+        ..
+    } = cue
+        && shared.songs.find(song).is_some()
+        && let Some((code, detail)) = backing::fault(shared, track, song, arrangement.as_ref())
+    {
+        return Err(Box::new(problem(code, &detail)));
+    }
+    Ok(())
+}
+
 fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
     let (code, detail) = match cue {
         Cue::Song {
@@ -1105,33 +1131,15 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
             theme,
             background,
             arrangement,
-            track,
             ..
         } => match shared.songs.slides(
             song,
-            (
-                theme
-                    .as_ref()
-                    .map(|theme| find_theme(shared, theme).map(|_| theme))
-                    .transpose()?,
-                background.as_ref(),
-                arrangement.as_ref(),
-            ),
-            shared
-                .settings
-                .get()
-                .song_theme
-                .filter(|theme| shared.themes.find(theme).is_some()),
-            |theme| shared.themes.find(theme).and_then(|theme| theme.copyright),
+            (theme.as_ref(), background.as_ref(), arrangement.as_ref()),
+            shared.settings.get().song_theme.as_ref(),
+            |theme| shared.themes.find(theme),
             shared.settings.get().ccli_licence,
         ) {
-            Some(slides) => match track
-                .as_ref()
-                .and_then(|track| backing::fault(shared, track, slides.len()))
-            {
-                Some(fault) => fault,
-                None => return Ok(slides),
-            },
+            Some(slides) => return Ok(slides),
             None => (
                 ProblemCode::SongNotFound,
                 format!("no song is called {song}; see livepresenter song list"),
@@ -1148,7 +1156,7 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
             bible,
             passage,
             *verses_per_slide,
-            &find_theme(shared, &bible_theme(theme.as_ref())?)?,
+            &bible_theme(shared, theme.as_ref())?,
             parallel.as_ref(),
         ) {
             Ok(slides) => return Ok(slides),
@@ -1750,12 +1758,11 @@ async fn stepped(shared: &Shared, step: Step) -> Result<Reached, Stepless> {
                 }
         })
     {
-        return beyond(shared, &sound, step).ok_or(Stepless::PlaylistEdge(step));
+        return beyond(shared, &sound, step)
+            .await
+            .ok_or(Stepless::PlaylistEdge(step));
     }
-    let cue = from
-        .as_ref()
-        .and_then(|place| item_at(shared, place))
-        .unwrap_or(cue);
+    let cue = as_it_stands(shared, from.as_ref(), cue);
     let count = u32::try_from(count).unwrap_or(u32::MAX);
     let off = switched_off(shared, &cue);
     let to = match step {
@@ -1764,7 +1771,9 @@ async fn stepped(shared: &Shared, step: Step) -> Result<Reached, Stepless> {
     };
     match (to, from) {
         (Some(slide), from) => Ok(Reached::Slide(ShowCue { cue, slide, from })),
-        (None, Some(place)) => beyond(shared, &place, step).ok_or(Stepless::PlaylistEdge(step)),
+        (None, Some(place)) => beyond(shared, &place, step)
+            .await
+            .ok_or(Stepless::PlaylistEdge(step)),
         (None, None) => Err(Stepless::Edge(step)),
     }
 }
@@ -1786,22 +1795,36 @@ fn back_to(shared: &Shared, back: ShowCue) -> Result<Reached, Stepless> {
 }
 
 /// The live item's place in its playlist, found again when the playlist has been reordered since,
-/// or its transition changed; none once the item is gone from it.
+/// or the item arranged or dressed otherwise; none once the item is gone from it.
 fn placed(shared: &Shared, place: PlaylistPlace, cue: &Cue) -> Option<PlaylistPlace> {
     let items = shared.songs.playlist(&place.playlist)?.items;
     if usize::try_from(place.at)
         .ok()
         .and_then(|at| items.get(at))
-        .is_some_and(|item| item.same_item(cue))
+        .is_some_and(|item| item.same_subject(cue))
     {
         return Some(place);
     }
-    let at = u32::try_from(items.iter().position(|item| item.same_item(cue))?).ok()?;
-    Some(PlaylistPlace { at, ..place })
+    let at = items
+        .iter()
+        .position(|item| item.same_item(cue))
+        .or_else(|| items.iter().position(|item| item.same_subject(cue)))?;
+    Some(PlaylistPlace {
+        at: u32::try_from(at).ok()?,
+        ..place
+    })
 }
 
-/// The playlist's item at the place as it stands now, so a transition changed on the live item
-/// moves its next slide.
+/// The live cue as its playlist's item stands now, so a transition changed on it moves its next
+/// slide. Once the item is arranged or dressed otherwise the cue stays as it went up, since its
+/// slides are counted in the order it went up in.
+fn as_it_stands(shared: &Shared, place: Option<&PlaylistPlace>, cue: Cue) -> Cue {
+    place
+        .and_then(|place| item_at(shared, place))
+        .filter(|item| item.same_item(&cue))
+        .unwrap_or(cue)
+}
+
 fn item_at(shared: &Shared, place: &PlaylistPlace) -> Option<Cue> {
     let items = shared.songs.playlist(&place.playlist)?.items;
     items.get(usize::try_from(place.at).ok()?).cloned()
@@ -1814,13 +1837,18 @@ enum Reached {
 }
 
 /// The first slide of the playlist's item after the place, or the last slide of the one before,
-/// stepping over headers, switched-off slides and items whose every slide is off. Either way lands
-/// on a sound item, as ProPresenter plays a playlist's audio cue when the cue reaches it.
-fn beyond(shared: &Shared, place: &PlaylistPlace, step: Step) -> Option<Reached> {
+/// stepping over headers, switched-off slides, items whose every slide is off and inputs that can't
+/// be shown now. Either way lands on a sound item, as ProPresenter plays a playlist's audio cue when
+/// the cue reaches it. With only such inputs left it is the first of them, whose refusal says why.
+async fn beyond(shared: &Shared, place: &PlaylistPlace, step: Step) -> Option<Reached> {
     let items = shared.songs.playlist(&place.playlist)?.items;
     let mut at = place.at;
+    let mut passed = None;
     loop {
-        at = shown_after(&items, at, step)?;
+        let Some(next) = shown_after(&items, at, step) else {
+            return passed;
+        };
+        at = next;
         let cue = items.get(usize::try_from(at).ok()?)?.clone();
         let from = PlaylistPlace {
             at,
@@ -1835,11 +1863,16 @@ fn beyond(shared: &Shared, place: &PlaylistPlace, step: Step) -> Option<Reached>
             return Some(Reached::Sound(from, media.clone()));
         }
         if let Some(slide) = end_on(shared, &cue, step) {
-            return Some(Reached::Slide(ShowCue {
+            let ready = input_routes::ready(shared, &cue).await;
+            let reached = Reached::Slide(ShowCue {
                 cue,
                 slide,
                 from: Some(from),
-            }));
+            });
+            if ready {
+                return Some(reached);
+            }
+            passed.get_or_insert(reached);
         }
     }
 }
@@ -1885,12 +1918,14 @@ fn shown_after(items: &[Cue], at: u32, step: Step) -> Option<u32> {
 }
 
 /// Plays the sound item a step landed on, through the music player as Play on the Audio shelf does,
-/// and answers with what is live, which stays up.
+/// and answers with what is live, which stays up. One that won't play is landed on all the same, so
+/// the next step goes on past it.
 async fn landed_on(shared: &Shared, place: PlaylistPlace, media: MediaId) -> Response {
-    if let Err(response) = audio_routes::start(shared, vec![media], Duration::ZERO, false).await {
+    let played = audio_routes::start(shared, vec![media], Duration::ZERO, false).await;
+    let _ = shared.proxy.send_event(UserEvent::Landed(place));
+    if let Err(response) = played {
         return *response;
     }
-    let _ = shared.proxy.send_event(UserEvent::Landed(place));
     match ask(&shared.proxy, None, UserEvent::State).await {
         Ok(state) => Json::<State>(state).into_response(),
         Err(response) => response,
@@ -1919,6 +1954,12 @@ async fn resolved(shared: &Shared, command: Command) -> Result<Command, Response
             let state = ask(&shared.proxy, None, UserEvent::State).await?;
             remember_cleared(shared, &state.live);
             return Ok(command);
+        }
+        Command::Live(LiveCmd::ShowCue(show)) => {
+            if show.from.is_none() {
+                check_named(shared, &show.cue).map_err(|response| *response)?;
+            }
+            return Ok(Command::Live(LiveCmd::ShowCue(show)));
         }
         command @ Command::Live(_) => return Ok(command),
     };
@@ -2565,10 +2606,7 @@ fn show_cue(shared: &Shared, show: ShowCue) -> Shown {
         loop_videos(shared, &shared.media.looping(media).unwrap_or_default());
     }
     let from = show.from.and_then(|place| placed(shared, place, &show.cue));
-    let cue = from
-        .as_ref()
-        .and_then(|place| item_at(shared, place))
-        .unwrap_or(show.cue);
+    let cue = as_it_stands(shared, from.as_ref(), show.cue);
     let live = Live::Cue {
         cue,
         index: show.slide,

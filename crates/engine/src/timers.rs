@@ -35,6 +35,9 @@ pub enum Outcome {
     CantHold,
 }
 
+/// Half a day, past which a time of day gone by is nearer its next one.
+const HALF_DAY_S: i64 = 12 * 60 * 60;
+
 #[derive(Debug, Default)]
 pub struct Clocks(BTreeMap<TimerId, Clock>);
 
@@ -45,10 +48,48 @@ struct Clock {
     banked: Duration,
 }
 
+impl Clock {
+    /// What the timer reads, before any stop at zero.
+    fn seconds(&self, now: Instant, wall: &jiff::ZonedDateTime) -> i64 {
+        let running = self
+            .since
+            .map_or(Duration::ZERO, |since| now.saturating_duration_since(since));
+        let ms = |time: Duration| i64::try_from(time.as_millis()).unwrap_or(i64::MAX);
+        let elapsed = ms(self.banked.saturating_add(running));
+        match self.timer.kind {
+            TimerKind::Countdown { seconds } => ceil_seconds(
+                i64::from(u32::from(seconds))
+                    .saturating_mul(1000)
+                    .saturating_sub(elapsed),
+            ),
+            TimerKind::CountUp {} => elapsed.div_euclid(1000),
+            TimerKind::TimeOfDay { at } => ceil_seconds(until(wall, ms(running), at)),
+        }
+    }
+
+    /// Whether it has run out: a countdown at zero or past it, or a time of day that went by so
+    /// long ago that the next one is meant.
+    fn finished(&self, now: Instant, wall: &jiff::ZonedDateTime) -> bool {
+        match self.timer.kind {
+            TimerKind::Countdown { .. } => self.seconds(now, wall) <= 0,
+            TimerKind::CountUp {} => false,
+            TimerKind::TimeOfDay { .. } => self.seconds(now, wall) < HALF_DAY_S.saturating_neg(),
+        }
+    }
+}
+
 impl Clocks {
     /// Runs a timer, carrying a stopped one on from where it was with the setting it started
-    /// with, so a changed timer runs as changed once it has been reset.
-    pub fn start(&mut self, timer: Timer, now: Instant) {
+    /// with, so a changed timer runs as changed once it has been reset. One that has run out runs
+    /// again from its start, as for a second service.
+    pub fn start(&mut self, timer: Timer, now: Instant, wall: &jiff::ZonedDateTime) {
+        if self
+            .0
+            .get(&timer.id)
+            .is_some_and(|clock| clock.finished(now, wall))
+        {
+            self.0.remove(&timer.id);
+        }
         let clock = self.0.entry(timer.id.clone()).or_insert(Clock {
             timer,
             since: None,
@@ -72,10 +113,10 @@ impl Clocks {
         Outcome::Done
     }
 
-    pub fn run(&mut self, op: TimerOp, now: Instant) -> Outcome {
+    pub fn run(&mut self, op: TimerOp, now: Instant, wall: &jiff::ZonedDateTime) -> Outcome {
         match op {
             TimerOp::Start(timer) => {
-                self.start(timer, now);
+                self.start(timer, now, wall);
                 Outcome::Done
             }
             TimerOp::Stop(id) => self.stop(&id, now),
@@ -132,27 +173,7 @@ impl Clocks {
         self.0
             .values()
             .map(|clock| {
-                let elapsed = clock.banked.saturating_add(
-                    clock
-                        .since
-                        .map_or(Duration::ZERO, |since| now.saturating_duration_since(since)),
-                );
-                let elapsed = i64::try_from(elapsed.as_millis()).unwrap_or(i64::MAX);
-                let seconds = match clock.timer.kind {
-                    TimerKind::Countdown { seconds } => ceil_seconds(
-                        i64::from(u32::from(seconds))
-                            .saturating_mul(1000)
-                            .saturating_sub(elapsed),
-                    ),
-                    TimerKind::CountUp {} => elapsed.div_euclid(1000),
-                    TimerKind::TimeOfDay { at } => {
-                        let running_ms = clock.since.map_or(0, |since| {
-                            i64::try_from(now.saturating_duration_since(since).as_millis())
-                                .unwrap_or(i64::MAX)
-                        });
-                        ceil_seconds(until(wall, running_ms, at))
-                    }
-                };
+                let seconds = clock.seconds(now, wall);
                 let seconds = match clock.timer.overrun {
                     Overrun::CountOn => seconds,
                     Overrun::Stop => seconds.max(0),

@@ -15,7 +15,7 @@ use livepresenter_api::screens::{NoteText, Transition};
 use livepresenter_api::settings::LicenceNumber;
 use livepresenter_api::song_find::{SongHit, SongHits};
 use livepresenter_api::songs::{SONGS_MAX, Section, SectionId, Song, transposed};
-use livepresenter_api::theme::CopyrightOn;
+use livepresenter_api::theme::{CopyrightOn, Theme};
 use livepresenter_api::usage::{Day, SongUse, USAGE_MAX, UsageList};
 use livepresenter_api::{SlideText, ThemeId, home};
 
@@ -267,22 +267,23 @@ impl Songs {
     }
 
     /// The song's slides in the order it is sung, or None when the library has no such song.
-    /// A song with no theme of its own takes `fallback`, else the starter lyrics theme. `copyright` says which slides its theme puts the copyright line on, which names the
-    /// church's `licence` when it has one.
+    /// The cue's theme goes before the song's own, then the church's, then the starter lyrics
+    /// theme, passing over any `find` no longer has. The copyright line goes on the slides the
+    /// theme puts it on, and names the church's `licence` when it has one.
     pub fn slides(
         &self,
         id: &SongId,
         (theme, background, arrangement): (Option<&ThemeId>, Option<&MediaId>, Option<&Label>),
-        fallback: Option<ThemeId>,
-        copyright: impl Fn(&ThemeId) -> Option<CopyrightOn>,
+        church: Option<&ThemeId>,
+        find: impl Fn(&ThemeId) -> Option<Theme>,
         licence: Option<LicenceNumber>,
     ) -> Option<Vec<Slide>> {
         let song = self.find(id)?;
-        let theme = theme
-            .or(song.theme.as_ref())
-            .cloned()
-            .or(fallback)
-            .unwrap_or_else(|| self.lyrics.clone());
+        let theme = [theme, song.theme.as_ref(), church]
+            .into_iter()
+            .flatten()
+            .find(|theme| find(theme).is_some())
+            .unwrap_or(&self.lyrics);
         let background = background.or(song.background.as_ref()).cloned();
         let line = copyright_line(&song, licence);
         let count = shown(&song, arrangement).count();
@@ -291,11 +292,11 @@ impl Songs {
                 .enumerate()
                 .map(
                     |(at, (text, chords, translation, own, items, transition, _, _, note, _))| {
-                        let theme = own.cloned().unwrap_or_else(|| theme.clone());
-                        let on = copyright(&theme);
+                        let theme = own.filter(|own| find(own).is_some()).unwrap_or(theme);
+                        let on = find(theme).and_then(|theme| theme.copyright);
                         Slide::Text {
                             text,
-                            theme,
+                            theme: theme.clone(),
                             background: background.clone(),
                             chords: chords.and_then(|chords| {
                                 SlideText::try_from(transposed(chords, song.transpose)).ok()

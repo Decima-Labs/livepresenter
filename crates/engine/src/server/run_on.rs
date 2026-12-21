@@ -116,7 +116,7 @@ async fn run_on(shared: &Shared, watch: &Watch) {
             Live::Cue { index, .. } => *index,
             _ => 0,
         };
-        let Some(show) = onward(shared, &place, &item, index) else {
+        let Some(show) = onward(shared, &place, &item, index).await else {
             return;
         };
         LiveCmd::ShowCue(show)

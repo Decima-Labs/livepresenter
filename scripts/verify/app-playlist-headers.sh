@@ -6,7 +6,7 @@
 # that Add header puts a header above the picked item, which a typed name and a picked colour change in the engine,
 # opens with no slides and no Options, and shows in the Run sheet as a divider; that Remove header takes it out; and
 # that Next from a one-slide song over an empty Sermon placeholder names the song after it, skipping 1 empty, and
-# says it skipped Sermon.
+# says it skipped Sermon, and over a camera that isn't connected says it skipped that.
 # Paths: ^crates/app/
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -92,5 +92,13 @@ ask skipped 'd.$("#nextBtn").click();await d.until(s=>s.toast.startsWith("Skippe
   && ok "before the press, Next names the song after the empty Sermon placeholder and says it skips one" || fail "Next before skipping: $(ui skipping nextSay)"
 [ "$(live_at)" = gather/0 ] && [ "$(ui skipped toast)" = "Skipped Sermon, which has nothing to show yet" ] \
   && ok "Next from a one-slide song over an empty Sermon placeholder says it skipped Sermon" || fail "skipping the placeholder: live $(live_at), app $(cat "$evidence/skipped.json")"
+
+setup_to /dev/null "$cli" playlist create cams "Cameras"
+for item in '{"kind":"song","song":"candle"}' '{"kind":"input","input":"UNPLUGGED-9"}' '{"kind":"song","song":"gather"}'; do setup_to /dev/null "$cli" playlist add cams "$item"; done
+ask cams 'await d.until(s=>s.rows.includes("Live input"))'
+"$cli" playlist go cams 0 > /dev/null 2>> "$log"
+ask unplugged 'await d.until(s=>app.live?.cue?.song==="candle"&&app.liveFrom?.playlist==="cams"&&!d.$("#nextBtn").disabled);d.$("#nextBtn").click();await d.until(s=>s.toast.includes("Live input")||!d.$("#sendErr").hidden)'
+[ "$(live_at)" = gather/0 ] && [ "$(ui unplugged toast)" = "Skipped Live input, which isn't connected" ] \
+  && ok "Next over a camera that isn't connected goes on to the song after it and says so" || fail "skipping the camera: live $(live_at), app $(cat "$evidence/unplugged.json")"
 
 finish

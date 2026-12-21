@@ -9059,7 +9059,7 @@
                 "type": "null"
               }
             ],
-            "description": "The playlist's sound item that Next or Back last landed on and played, with the slide before\nit still up, so the following step goes on from it; absent once something else goes live."
+            "description": "The playlist's sound item that Next or Back last landed on, with the slide before\nit still up, so the following step goes on from it; absent once something else goes live."
           },
           "live": {
             "$ref": "#/components/schemas/Live"

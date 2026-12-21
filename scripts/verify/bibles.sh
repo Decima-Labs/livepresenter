@@ -327,7 +327,7 @@ look scripture-lower "abs((x0 + x1) / 2 - 960) < 60 and x0 >= 60 and x1 <= 1860 
   "the lower-screen scripture look keeps John 3's words and sets its fullest slide centred in the bottom third, above the margin"
 look scripture-full "abs((x0 + x1) / 2 - 960) < 60 and abs((y0 + y1) / 2 - 540) < 60 and x0 >= 140 and x1 <= 1780 and y0 >= 40 and y1 <= 1040" \
   "the full-screen scripture look keeps John 3's words and sets its fullest slide centred, inside its margins"
-"$cli" library slides "$(passage John 3 | sed 's/}}$/},"theme":"no-such"}/')" > /dev/null 2> "$evidence/no-theme.err"
+"$cli" live cue "$(passage John 3 | sed 's/}}$/},"theme":"no-such"}/')" > /dev/null 2> "$evidence/no-theme.err"
 code=$?
 [ "$code" = 3 ] && grep -qF "(theme_not_found)" "$evidence/no-theme.err" && ok "a passage in a theme that doesn't exist: exit 3, theme_not_found" || fail "a passage in a missing theme: exit $code $(head -c 300 "$evidence/no-theme.err")"
 

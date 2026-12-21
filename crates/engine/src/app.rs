@@ -1667,7 +1667,7 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Timer(op, ticket, reply) => {
                 if ticket.take() {
                     let now = Instant::now();
-                    let outcome = self.clocks.run(op, now);
+                    let outcome = self.clocks.run(op, now, &jiff::ZonedDateTime::now());
                     let _ = reply.send((outcome, self.snapshot()));
                 }
             }

@@ -1301,7 +1301,7 @@ function heldBy(shelf, id, name) {
   if (onScreen(shelf).includes(id)) return `${name} is on screen now, so it can't be deleted.`;
   if (shelf === "media" && app.audio?.playing?.media === id) return `${name} is playing now, so it can't be deleted.`;
   if (shelf === "playlists" && app.liveFrom?.playlist === id) return `What's on screen came from ${name}, so it can't be deleted.`;
-  const holder = kind && shelfList("playlists").find((playlist) => playlist.items.some((cue) => cue.kind === kind && cue[kind] === id));
+  const holder = kind && shelfList("playlists").find((playlist) => playlist.items.some((cue) => (cue.kind === kind && cue[kind] === id) || (shelf === "media" && cue.track?.media === id)));
   return holder ? `${name} is in ${holder.name}, so it can't be deleted. Take it out of ${holder.name} first.` : null;
 }
 
@@ -3852,7 +3852,7 @@ function renderTimers() {
         idTag(timer.id),
         el("span", { className: "clock" }),
         el("div", { className: "timacts" },
-          act(r && !r.running ? "Carry on" : "Start", "start_timer", r?.running),
+          act(r && !r.running && (r.seconds > 0 || timer.kind.type !== "countdown") ? "Carry on" : "Start", "start_timer", r?.running),
           act("Stop", "stop_timer", !r?.running),
           act("Reset", "reset_timer", !r),
           ...(counts ? [el("span", { className: "spacer" }), add, show] : []),
@@ -7426,9 +7426,8 @@ function scrubAt(event) {
 
 async function playPause() {
   if ($("#ppBtn").disabled) return;
-  if (!videoLive()) {
-    if (await send({ area: "live", type: "show_cue", cue: app.pick.cue, slide: 0 })) return;
-  } else if (app.video?.playing) {
+  if (!videoLive()) return showSlide(app.pick.cue, 0, app.pick.from);
+  if (app.video?.playing) {
     send({ area: "live", type: "pause" });
     return;
   }
@@ -7770,10 +7769,13 @@ async function step(delta) {
   if (live?.from && cueKey(live.cue) !== cueKey(was.cue) && app.pick.kind === "cue") pickCue(live.cue, live.from);
   if (live?.slide.kind === "video" && !app.video?.playing) send({ area: "live", type: "play" });
   const skipped = skippedBetween(was.from, live?.from);
-  if (skipped.length) {
-    const names = skipped.length > 1 ? `${skipped.slice(0, -1).join(", ")} and ${skipped.at(-1)}` : skipped[0];
-    toast(`Skipped ${names}, which ${skipped.length > 1 ? "have" : "has"} nothing to show yet`);
-  }
+  const said = (cues, one, more) => {
+    const names = cues.map(cueLabel);
+    return names.length ? [`${names.length > 1 ? `${names.slice(0, -1).join(", ")} and ${names.at(-1)}` : names[0]}, which ${names.length > 1 ? more : one}`] : [];
+  };
+  const input = (cue) => cue.kind === "input";
+  const parts = [...said(skipped.filter((cue) => !input(cue)), "has nothing to show yet", "have nothing to show yet"), ...said(skipped.filter(input), "isn't connected", "aren't connected")];
+  if (parts.length) toast(`Skipped ${parts.join(", and ")}`);
 }
 
 // Past an item's last slide with nowhere to go on to, Next clears to the background: the slide or
@@ -7784,12 +7786,11 @@ async function endClear() {
 }
 
 // The items Next passed over between two places in one playlist, as the engine steps over an
-// item with no slides; headers and sound items aren't counted, as Next means to pass those.
+// item with no slides or an input that isn't connected; headers and sound items aren't counted, as Next means to pass those.
 function skippedBetween(was, now) {
   if (!was || !now || was.playlist !== now.playlist || now.at <= was.at + 1) return [];
   return (named("playlists", now.playlist)?.items ?? []).slice(was.at + 1, now.at)
-    .filter((cue) => cue.kind !== "header" && !(cue.kind === "media" && named("media", cue.media)?.kind === "audio"))
-    .map(cueLabel);
+    .filter((cue) => cue.kind !== "header" && !(cue.kind === "media" && named("media", cue.media)?.kind === "audio"));
 }
 
 // The Live header's Logo toggle shows the logo's own picture, or a shield while there is none.
