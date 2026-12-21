@@ -1793,11 +1793,15 @@
                     "type": "string"
                   },
                   "words_cleared": {
-                    "description": "Clears the live slide's words off the audience and stream screens until the next slide goes\nup, or puts them back. Left out, naming the audience's or stream's layers puts them back.",
-                    "type": [
-                      "boolean",
-                      "null"
-                    ]
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/WordsCleared"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Clears the live slide's words off the audience or stream screen until the next slide goes\nup, or puts them back. Left out, naming a screen's layers puts back that screen's words."
                   }
                 },
                 "required": [
@@ -3904,8 +3908,8 @@
             "$ref": "#/components/schemas/Layers"
           },
           "words_cleared": {
-            "description": "The live slide's words are cleared off the audience and stream screens. The next slide put\nup shows its words again.",
-            "type": "boolean"
+            "$ref": "#/components/schemas/WordsCleared",
+            "description": "The screens the live slide's words are cleared off. The next slide put up shows its words\nagain."
           }
         },
         "required": [
@@ -7273,11 +7277,15 @@
             ]
           },
           "words_cleared": {
-            "description": "Clears the live slide's words off the audience and stream screens until the next slide goes\nup, or puts them back. Left out, naming the audience's or stream's layers puts them back.",
-            "type": [
-              "boolean",
-              "null"
-            ]
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WordsCleared"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Clears the live slide's words off the audience or stream screen until the next slide goes\nup, or puts them back. Left out, naming a screen's layers puts back that screen's words."
           }
         },
         "type": "object"
@@ -10257,6 +10265,23 @@
             "type": "object"
           }
         ]
+      },
+      "WordsCleared": {
+        "additionalProperties": false,
+        "description": "Which screens the live slide's words are cleared off.",
+        "properties": {
+          "audience": {
+            "type": "boolean"
+          },
+          "stream": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "audience",
+          "stream"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {

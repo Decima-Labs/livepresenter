@@ -20,8 +20,8 @@ use livepresenter_api::layouts::{BoxStyle, Content};
 use livepresenter_api::library::{MediaId, Scaling, Slide};
 use livepresenter_api::props::{Corner, PropPlace, ShownProp};
 use livepresenter_api::screens::{
-    Languages, Layers, Look, MovingScreen, NoteText, OutputFit, OutputName, Pattern, Screens,
-    StageShows, Transition, TransitionKind, TransitionMs,
+    Languages, Layers, Look, MovingScreen, NoteText, OutputFit, OutputName, Pattern, StageShows,
+    Transition, TransitionKind, TransitionMs, Transitions,
 };
 
 /// How long a soft loop dissolves into the video's first frame.
@@ -538,11 +538,12 @@ impl Renderer {
     }
 
     /// Lays out what is live in its theme and layout, or the scene's picture fitted to the screen
-    /// on black. With nothing live, or no theme, the screen is black. Given the screens, each
-    /// moving screen that doesn't cut keeps what it showed to move from.
-    pub fn set_live(&mut self, live: &Live, scene: &Scene, screens: Option<&Screens>) {
-        self.fades = screens.map_or_else(Vec::new, |screens| {
-            self.leaving(screens.look, |screen| screens.transitions.of(screen), false)
+    /// on black. With nothing live, or no theme, the screen is black. Given the look the screens
+    /// were drawn in and their transitions, each moving screen that doesn't cut keeps what it
+    /// showed to move from.
+    pub fn set_live(&mut self, live: &Live, scene: &Scene, moving: Option<(Look, Transitions)>) {
+        self.fades = moving.map_or_else(Vec::new, |(look, transitions)| {
+            self.leaving(look, |screen| transitions.of(screen), false)
         });
         self.scaling = scene.scaling;
         self.page = scene.picture.as_ref().map(|picture| {
@@ -689,11 +690,16 @@ impl Renderer {
     /// going up or coming down dissolves in the screen's time rather than popping. A push
     /// dissolves too, since the slide under it stays where it is. A prop's own transition, when
     /// given, stands in for every screen's, and may wipe.
-    pub fn overlays_changing(&mut self, screens: &Screens, own: Option<Transition>) {
+    pub fn overlays_changing(
+        &mut self,
+        look: Look,
+        transitions: Transitions,
+        own: Option<Transition>,
+    ) {
         let fades = self.leaving(
-            screens.look,
+            look,
             |screen| {
-                let transition = own.unwrap_or_else(|| screens.transitions.of(screen));
+                let transition = own.unwrap_or_else(|| transitions.of(screen));
                 Transition {
                     kind: if transition.cuts()
                         || (own.is_some() && transition.kind == TransitionKind::Wipe)
@@ -720,7 +726,6 @@ impl Renderer {
     ) -> Vec<Fade> {
         let now = Instant::now();
         let mut fades = Vec::new();
-        let look = look.drawn();
         for (screen, layers) in [
             (MovingScreen::Audience, look.audience),
             (MovingScreen::Stream, look.stream),

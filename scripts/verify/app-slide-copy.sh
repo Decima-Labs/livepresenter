@@ -5,8 +5,9 @@
 # slides, one with a label and transition of its own, and Cmd-V pastes them into the other song after its picked
 # slide, label and transition with them; Delete with a shape picked takes only the shape, and with the words box picked
 # nothing; Delete takes the pasted slides out again, and never the song's last slide, which still takes new words. The
-# editor opens with the cursor in the words and keeps it there, and with the cursor in no box Space, → and ← leave the
-# screens alone while a clicker's Page Down still steps them
+# editor opens with the cursor in the words and keeps it there while a clicker's Page Down and Page Up step the screens
+# and leave the words as they were, and with the cursor in no box Space, → and ← leave the screens alone while Page Down
+# still steps them
 # Paths: ^crates/app/ui/(app\.js|index\.html|app\.css|slidecanvas\.js)$
 # Paths: ^scripts/verify/app-slide-copy\.sh$
 loop=app-slide-copy
@@ -90,6 +91,14 @@ live_at() { "$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; l=js
 setup_to /dev/null "$cli" live cue '{"kind":"song","song":"harbour"}'
 ask reopened 'd.$("#edDone").click();await d.hold(300);d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Harbour Song").click();await d.hold(300);app.canvas={width:1024,height:768};d.$("#editBtn").click();await d.until(s=>s.title==="Harbour Song"&&s.canvas==="1920x1080");await d.hold(300);if(!document.activeElement.closest("#canvas .txt"))throw new Error("the cursor is on "+document.activeElement.outerHTML.slice(0,80))'
 [ -z "$(ui reopened error)" ] && ok "the editor opens with the cursor in the words, and keeps it there when the canvas takes the display's shape" || fail "opening the editor: $(cat "$evidence/reopened.json")"
+# in_words <key>: presses the key in the words the editor opened on, throwing if the cursor has left them.
+in_words() { printf '{const on=document.activeElement;if(!on.closest("#canvas .txt"))throw new Error("the cursor is on "+on.outerHTML.slice(0,80));on.dispatchEvent(new KeyboardEvent("keydown",{key:"%s",bubbles:true,cancelable:true}));}await d.hold(800);' "$1"; }
+sung="$(song harbour)"
+ask words-down "await d.until(()=>liveCue()?.index===0);$(in_words PageDown)"
+down_at="$(live_at)"
+ask words-up "$(in_words PageUp)$(in_words ' ')$(in_words ArrowRight)"
+[ "$down_at" = "harbour 1" ] && [ "$(live_at)" = "harbour 0" ] && [ -z "$(ui words-down error)$(ui words-up error)" ] && [ "$(song harbour)" = "$sung" ] \
+  && ok "with the cursor in the words a clicker's Page Down and Page Up step the screens, and Space and → don't" || fail "a clicker in the editor's words: live $down_at then $(live_at), $(cat "$evidence/words-down.json") $(cat "$evidence/words-up.json"), song $(song harbour)"
 ask stray "$(key ' ')$(key ArrowRight)$(key ' ')$(key ArrowLeft)$(key ArrowRight)await d.hold(800)"
 stray_at="$(live_at)"
 ask clicker "$(key PageDown)await d.hold(800)"

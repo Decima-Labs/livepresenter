@@ -186,10 +186,10 @@ wait_for "the backup to show the main's message" '[ "$(live "$backup" message va
 on "$main" live look --stage notes --audience-languages second > /dev/null
 on "$main" stage note "Wrap up in 5" > /dev/null
 wait_for "the backup to show the main's stage note" '[ "$(live "$backup" screens note)" = "Wrap up in 5" ] && [ "$(live "$backup" screens look stage)" = notes ] && [ "$(live "$backup" screens look audience_languages)" = second ]' 'live "$backup" screens' && ok "the backup takes the main's look, its languages and stage note" || fail "the backup's stage"
-on "$main" run '{"area":"live","type":"set_look","words_cleared":true}' > /dev/null
-wait_for "the backup to clear the words" '[ "$(live "$backup" screens look words_cleared)" = True ]' 'live "$backup" screens' && ok "the backup clears the words with the main" || fail "the backup's words"
+on "$main" run '{"area":"live","type":"set_look","words_cleared":{"audience":true,"stream":true}}' > /dev/null
+wait_for "the backup to clear the words" '[ "$(live "$backup" screens look words_cleared audience)" = True ]' 'live "$backup" screens' && ok "the backup clears the words with the main" || fail "the backup's words"
 on "$main" playlist go sunday 0 --slide 1 > /dev/null
-wait_for "the backup to show the words again" '[ "$(slide "$backup")" = harbour-lights/1 ] && [ "$(live "$backup" screens look words_cleared)" != True ]' 'live "$backup" screens' && ok "and shows them again on the next slide" || fail "the backup's words stayed off"
+wait_for "the backup to show the words again" '[ "$(slide "$backup")" = harbour-lights/1 ] && [ "$(live "$backup" screens look words_cleared audience)" != True ]' 'live "$backup" screens' && ok "and shows them again on the next slide" || fail "the backup's words stayed off"
 on "$main" live freeze > /dev/null
 wait_for "the backup to freeze" '[ "$(live "$backup" screens frozen)" = True ]' 'live "$backup" screens' && ok "the backup freezes with the main" || fail "the backup's freeze"
 on "$main" live unfreeze > /dev/null

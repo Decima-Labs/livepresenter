@@ -65,11 +65,11 @@ ask lower-down 'd.$("#putBackBtn").click();await d.until(s=>!s.lower)'
 seen "way-home 0 sunday/1 msg:parking lower:-" && ok "the Put back button under Back takes the lower third down, as Z would" || fail "Put back after a lower third: $(now)"
 
 ask words-off "$(key F2)"'await d.hold(600)'
-words_off="$("$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; l=json.load(sys.stdin).get("screens", {}).get("look", {}); print(l.get("audience", {}).get("slide", True) and not l.get("words_cleared", False))')"
+words_off="$("$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; l=json.load(sys.stdin).get("screens", {}).get("look", {}); print(l.get("audience", {}).get("slide", True) and not l.get("words_cleared", {}).get("audience"))')"
 ask words-on "$(key z)"'await d.hold(600)'
-words_on="$("$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; l=json.load(sys.stdin).get("screens", {}).get("look", {}); print(l.get("audience", {}).get("slide", True) and not l.get("words_cleared", False))')"
+words_on="$("$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; l=json.load(sys.stdin).get("screens", {}).get("look", {}); print(l.get("audience", {}).get("slide", True) and not l.get("words_cleared", {}).get("audience"))')"
 [ "$words_off" = False ] && [ "$words_on" = True ] && ok "the words cleared with F2 come back with Z" || fail "F2 then Z: words $words_off then $words_on"
-cleared() { "$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("screens", {}).get("look", {}).get("words_cleared", False))'; }
+cleared() { "$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; print(all(json.load(sys.stdin).get("screens", {}).get("look", {}).get("words_cleared", {"none": False}).values()))'; }
 ask past-cleared "$(row 'Way Home')$(key F2)await d.hold(400);$(card 1)await d.hold(400)"
 past="$(cleared)"
 ask to-cleared "$(key z)"'await d.until(s=>s.live===0);await d.hold(600)'

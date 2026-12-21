@@ -86,6 +86,30 @@ impl Languages {
     }
 }
 
+/// Which screens the live slide's words are cleared off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WordsCleared {
+    pub audience: bool,
+    pub stream: bool,
+}
+
+impl WordsCleared {
+    #[must_use]
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Cleared off each screen that either clears.
+    #[must_use]
+    pub fn or(self, other: Self) -> Self {
+        Self {
+            audience: self.audience || other.audience,
+            stream: self.stream || other.stream,
+        }
+    }
+}
+
 /// What each screen shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -99,10 +123,10 @@ pub struct Look {
     /// The languages the stage screen shows.
     #[serde(default, skip_serializing_if = "Languages::is_both")]
     pub stage_languages: Languages,
-    /// The live slide's words are cleared off the audience and stream screens. The next slide put
-    /// up shows its words again.
-    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
-    pub words_cleared: bool,
+    /// The screens the live slide's words are cleared off. The next slide put up shows its words
+    /// again.
+    #[serde(default, skip_serializing_if = "WordsCleared::is_none")]
+    pub words_cleared: WordsCleared,
 }
 
 /// Changes part of the look; a screen left out keeps what it shows.
@@ -119,10 +143,10 @@ pub struct SetLook {
     pub audience_languages: Option<Languages>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage_languages: Option<Languages>,
-    /// Clears the live slide's words off the audience and stream screens until the next slide goes
-    /// up, or puts them back. Left out, naming the audience's or stream's layers puts them back.
+    /// Clears the live slide's words off the audience or stream screen until the next slide goes
+    /// up, or puts them back. Left out, naming a screen's layers puts back that screen's words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
-    pub words_cleared: Option<bool>,
+    pub words_cleared: Option<WordsCleared>,
 }
 
 impl Look {
@@ -134,22 +158,23 @@ impl Look {
             stage: change.stage.unwrap_or(self.stage),
             audience_languages: change.audience_languages.unwrap_or(self.audience_languages),
             stage_languages: change.stage_languages.unwrap_or(self.stage_languages),
-            words_cleared: change.words_cleared.unwrap_or(
-                self.words_cleared && change.audience.is_none() && change.stream.is_none(),
-            ),
+            words_cleared: change.words_cleared.unwrap_or(WordsCleared {
+                audience: self.words_cleared.audience && change.audience.is_none(),
+                stream: self.words_cleared.stream && change.stream.is_none(),
+            }),
         }
     }
 
     /// The look as the screens draw it, without the slide's words while they are cleared.
     #[must_use]
     pub fn drawn(self) -> Self {
-        let words = |layers: Layers| Layers {
-            slide: layers.slide && !self.words_cleared,
+        let words = |layers: Layers, cleared: bool| Layers {
+            slide: layers.slide && !cleared,
             ..layers
         };
         Self {
-            audience: words(self.audience),
-            stream: words(self.stream),
+            audience: words(self.audience, self.words_cleared.audience),
+            stream: words(self.stream, self.words_cleared.stream),
             ..self
         }
     }

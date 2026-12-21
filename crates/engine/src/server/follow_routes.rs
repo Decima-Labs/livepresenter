@@ -16,7 +16,9 @@ use livepresenter_api::follow::{FollowSet, FollowStatus};
 use livepresenter_api::library::{Slide, TimerId};
 use livepresenter_api::messages::{ClearMessage, ShowMessage};
 use livepresenter_api::props::{ClearProp, ShowProp, ShownProp};
-use livepresenter_api::screens::{ClearStageNote, Freeze, Look, SetLook, StageNote, Unfreeze};
+use livepresenter_api::screens::{
+    ClearStageNote, Freeze, Look, SetLook, StageNote, Unfreeze, WordsCleared,
+};
 use livepresenter_api::stage::StageScreen;
 use livepresenter_api::stage_layouts::SetStageLayout;
 use livepresenter_api::timers::TimerReading;
@@ -331,7 +333,7 @@ pub(super) async fn show_as(
     (missing, camera)
 }
 
-fn clear_words(cleared: bool) -> LiveCmd {
+fn clear_words(cleared: WordsCleared) -> LiveCmd {
     LiveCmd::SetLook(SetLook {
         words_cleared: Some(cleared),
         ..SetLook::default()
@@ -395,7 +397,7 @@ fn steps(have: &LiveState, want: &LiveState) -> Vec<(&'static str, LiveCmd)> {
     }
     // A slide going up shows its words, so clearing them follows it.
     let words_cleared = there.look.words_cleared;
-    if words_cleared != here.look.words_cleared || (relaid && words_cleared) {
+    if words_cleared != here.look.words_cleared || (relaid && !words_cleared.is_none()) {
         steps.push(("clear words", clear_words(words_cleared)));
     }
     let message = |shown: &Option<livepresenter_api::messages::ShownMessage>| {

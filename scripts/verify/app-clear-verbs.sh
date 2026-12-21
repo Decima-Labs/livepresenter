@@ -35,7 +35,7 @@ setup_to /dev/null "$cli" song add "$scratch/harbour.json"
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
 
 # words: whether the audience screen shows the slide's words, as True or False.
-words() { "$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; l=json.load(sys.stdin).get("screens", {}).get("look", {}); print(l.get("audience", {}).get("slide", True) and not l.get("words_cleared", False))'; }
+words() { "$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; l=json.load(sys.stdin).get("screens", {}).get("look", {}); print(l.get("audience", {}).get("slide", True) and not l.get("words_cleared", {}).get("audience"))'; }
 playing() { "$cli" audio status 2>> "$log" | python3 -I -c 'import json,sys; p=json.load(sys.stdin).get("playing"); print(p["media"] if p else None)'; }
 key() { printf 'document.activeElement?.blur?.();document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"%s",bubbles:true,cancelable:true}));' "$1"; }
 up() { python3 -I -c 'import json,sys; u=json.load(open(sys.argv[1]))["up"]; print(" ".join(k for k, v in u.items() if v == "true"))' "$evidence/$1.json"; }

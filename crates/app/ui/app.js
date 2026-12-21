@@ -349,15 +349,20 @@ function liveKey() {
   return JSON.stringify([app.live, app.message?.text ?? null, app.screens, app.upProps.map((prop) => prop.media)]);
 }
 
+function wordsOff(screen) {
+  const { look } = app.screens;
+  return !look[screen].slide || !!look.words_cleared?.[screen];
+}
+
 function wordsCleared() {
-  return !!app.screens.look.words_cleared || !app.screens.look.audience.slide;
+  return wordsOff("audience") && wordsOff("stream");
 }
 
 // The same slide put up again after an edit isn't the next slide, so words that were cleared stay off.
 async function showAgain(command) {
   const cleared = app.screens.look.words_cleared;
   const refused = await send(command);
-  if (!refused && cleared) await send({ area: "live", type: "set_look", words_cleared: true });
+  if (!refused && cleared) await send({ area: "live", type: "set_look", words_cleared: cleared });
   return refused;
 }
 
@@ -3081,10 +3086,10 @@ function renderLive() {
   const held = shown && !frame && $("#program canvas.frame");
   if (!held && !unchanged("program", liveKey(), frame)) $("#program").replaceChildren(livePicture(shown, frame));
   const theme = shown && themeById(shown.theme);
-  fill($("#whatson"), JSON.stringify([frozen, shown?.what, theme?.name, wordsCleared(), known]), () => (frozen
+  fill($("#whatson"), JSON.stringify([frozen, shown?.what, theme?.name, wordsOff("audience"), known]), () => (frozen
     ? [el("b", {}, "Frozen."), " Turn Freeze off to send changes."]
     : shown
-    ? [el("b", {}, shown.what), theme ? ` in ${theme.name}` : "", ...(wordsCleared() ? [" · ", el("b", {}, "words cleared")] : [])]
+    ? [el("b", {}, shown.what), theme ? ` in ${theme.name}` : "", ...(wordsOff("audience") ? [" · ", el("b", {}, "words cleared")] : [])]
     : [known ? "Clear. Type words and show them." : "Waiting for the engine."]));
   $("#whatson").dataset.live = shown ? "live" : known ? "clear" : "unknown";
   announce("live", !known ? "" : frozen ? "Screens frozen" : shown ? `Live: ${shown.what}` : "Screens clear");
@@ -3409,7 +3414,7 @@ async function clearWords() {
   if ($("#clearWords").disabled) return;
   if (wordsCleared()) return toast("Words cleared. Z brings them back.", true);
   if (!wordsLive()) return toast("No words are up.");
-  if (!await send({ area: "live", type: "set_look", words_cleared: true })) toast("Words cleared. Z brings them back.", true);
+  if (!await send({ area: "live", type: "set_look", words_cleared: { audience: true, stream: true } })) toast("Words cleared. Z brings them back.", true);
 }
 
 function renderMessage() {
@@ -8341,13 +8346,16 @@ function picturesTo(now, want) {
       commands.push({ area: "live", type: "seek", position_ms: want.video.position_ms }, { area: "live", type: want.video.playing ? "play" : "pause" });
     }
   }
-  if (!same(now.screens, want.screens)) {
+  const uncleared = ({ look, ...rest }) => ({ ...rest, look: { ...look, words_cleared: null } });
+  if (!same(uncleared(now.screens), uncleared(want.screens))) {
     const look = lookShowing(want.screens);
     const { audience, stream, stage } = want.screens.look;
     commands.push(look ? { area: "live", type: "use_look", look } : { area: "live", type: "set_look", audience, stream, stage });
   }
   // A slide or a look going up shows the words, so words that were cleared are cleared after it.
-  if (want.screens.look.words_cleared && commands.length) commands.push({ area: "live", type: "set_look", words_cleared: true });
+  const shows = { audience: false, stream: false };
+  const cleared = want.screens.look.words_cleared ?? shows;
+  if (!same((!commands.length && now.screens.look.words_cleared) || shows, cleared)) commands.push({ area: "live", type: "set_look", words_cleared: cleared });
   if (!same(now.message, want.message)) {
     commands.push(want.message ? { area: "live", type: "show_message", ...want.message } : { area: "live", type: "clear_message" });
   }
@@ -10146,9 +10154,9 @@ function renderSetup() {
       const button = el("button", { type: "button", className: "check", disabled: !up }, label);
       button.dataset.layer = layer;
       const words = layer === "slide";
-      const on = look[screen][layer] && !(words && look.words_cleared);
+      const on = words ? !wordsOff(screen) : look[screen][layer];
       button.setAttribute("aria-pressed", String(on));
-      button.addEventListener("click", () => send({ area: "live", type: "set_look", [screen]: { ...look[screen], [layer]: !on }, words_cleared: !words && !!look.words_cleared }));
+      button.addEventListener("click", () => send({ area: "live", type: "set_look", [screen]: { ...look[screen], [layer]: !on }, words_cleared: words ? undefined : look.words_cleared }));
       return button;
     }));
   const stage = el("select", { className: "input", disabled: !up, ariaLabel: "The stage screen shows" },
@@ -10235,7 +10243,7 @@ function fitLook(output) {
   const look = app.screens?.look;
   if (!look) return "Unknown";
   if (output === "stage") return STAGE_SHOWS[look.stage] ?? look.stage;
-  const layers = Object.entries(LAYER_NAMES).filter(([layer]) => look.audience[layer] && !(layer === "slide" && look.words_cleared)).map(([, name]) => name);
+  const layers = Object.entries(LAYER_NAMES).filter(([layer]) => (layer === "slide" ? !wordsOff("audience") : look.audience[layer])).map(([, name]) => name);
   return layers.length === Object.keys(LAYER_NAMES).length ? "Every layer" : layers.length ? layers.join(", ") : "Nothing";
 }
 
@@ -10725,7 +10733,7 @@ $("#softLoop").addEventListener("click", async () => {
 // Every key the app binds. The key handlers and the Keyboard shortcuts sheet both read this, so
 // the sheet can't drift from what the keys do. An `anywhere` key, or the keys `anywhere` lists, work while typing in a box; a
 // `field` key works only in that box. The `live` keys of an entry are the ones a volunteer reaches
-// for mid-service: they work with a sheet open and with the cursor in a one-line box too, as the
+// for mid-service: they work with a sheet open and with the cursor in a one-line box or the editor's slide too, as the
 // clear keys and a clicker do in ProPresenter. Esc isn't one, so it closes a sheet first. Held down, only
 // a `repeats` key runs again, so holding Esc never counts as its second press.
 const KEYS = [
@@ -10880,7 +10888,8 @@ function stepsSlides(event) {
   return event.key !== " " || !tabbed;
 }
 
-// `typing` is where the cursor is: null, "line" for a one-line box, or "text" for any other box.
+// `typing` is where the cursor is: null, "line" for a one-line box or the words on the editor's slide, or "text" for any
+// other box. The editor opens with the cursor in the slide's words, so a clicker has to work there.
 function keyFor(event, field, typing, sheet = false) {
   const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
   const hit = (k) => (k.match ? plain && k.match(event) : k.keys.some((spec) => keyMatches(event, spec)));
@@ -10940,8 +10949,8 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !$("#itemOpts").hidden) { closeItemOpts(); $("#itemOptsBtn").focus(); return; }
   if (event.key === "Escape" && app.quick) { closeQuick(true); return; }
   const target = event.target;
-  const typing = target instanceof HTMLInputElement ? "line"
-    : target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || target.isContentEditable ? "text" : null;
+  const typing = target instanceof HTMLInputElement || target.isContentEditable ? "line"
+    : target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement ? "text" : null;
   const k = keyFor(event, null, typing, !!document.querySelector("dialog[open]"));
   if (!k) return;
   event.preventDefault();

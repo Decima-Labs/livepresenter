@@ -1,7 +1,8 @@
 #!/bin/bash
 # Proves: Freezes the screens with `live freeze` and checks the audience and stream frames hold while the stage
 # follows the new words, a message still shows over the held frame, and a picture cued while frozen waits until `live
-# unfreeze`. Gives the stream a lower-third theme with `settings set --stream-theme`, which changes the stream frame
+# unfreeze`. Words cleared off a slide before or during a freeze stay off both held frames when another slide goes up,
+# and unfreezing shows the words of the slide put up meanwhile. Gives the stream a lower-third theme with `settings set --stream-theme`, which changes the stream frame
 # at once and across a restart while the room's stays, and goes back to the room's words without it. Sets each screen's look with `live look` and reads the frames: an audience screen showing only messages,
 # a stream showing only slides that a picture doesn't reach until it shows media, an audience showing none that is
 # dark. Puts a note on the stage with `stage note`, which waits while the stage shows slides, replaces the live words
@@ -159,6 +160,27 @@ grep -qF '"frozen":true' "$evidence/unfreeze.out" && fail "still frozen: $(head 
 quiet live show "After the freeze"
 after="$(shot after audience)"
 [ "$(parts "$after")" = "1 1 0" ] && [ "$(top "$after")" != "$(top "$before")" ] && ok "and then the new words" || fail "after unfreezing: $after"
+
+quiet message clear
+clear_words='{"area":"live","type":"set_look","words_cleared":{"audience":true,"stream":true}}'
+expect clear-words 0 '"words_cleared":{"audience":true,"stream":true}' "set_look clears the live words" run "$clear_words"
+blank="$(shot words-cleared audience)"
+[ "$(parts "$blank")" = "0 0 0" ] && ok "and the audience screen shows none" || fail "the cleared audience frame: $blank"
+quiet live freeze
+quiet live show "Put up behind the cleared frame"
+[ "$(shot cleared-held audience)" = "$blank" ] && [ "$(shot cleared-held-stream stream)" = "$blank" ] \
+  && ok "frozen after a clear, neither screen shows the old words when the next ones go live" || fail "a slide behind a cleared, frozen frame: audience $(shot cleared-held audience), stream $(shot cleared-held-stream stream), cleared $blank"
+quiet live unfreeze
+[ "$(parts "$(shot cleared-let-go audience)")" = "1 0 0" ] && [ "$(parts "$(shot cleared-let-go-stream stream)")" = "1 0 0" ] \
+  && ok "let go, both screens show the words put up meanwhile" || fail "unfrozen after a clear: audience $(shot cleared-let-go audience), stream $(shot cleared-let-go-stream stream)"
+quiet live freeze
+quiet live show "Second behind the freeze"
+quiet run "$clear_words"
+quiet live show "Third behind the freeze"
+[ "$(shot cleared-frozen audience)" = "$blank" ] && ok "words cleared off a frozen frame stay off it when another slide goes live" || fail "a slide after clearing a frozen frame: $(shot cleared-frozen audience), cleared $blank"
+quiet live unfreeze
+quiet live show "After the freeze"
+quiet message show car-lights
 
 expect look-audience 0 "" "live look --audience message" live look --audience message
 [ "$(parts "$(shot audience-message audience)")" = "0 1 0" ] && ok "the audience screen shows only the message band" || fail "audience with only messages: $(shot audience-message audience)"

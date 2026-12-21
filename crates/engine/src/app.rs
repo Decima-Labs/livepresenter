@@ -18,7 +18,7 @@ use livepresenter_api::props::{PROPS_MAX, ShownProp};
 use livepresenter_api::screen_looks::ScreenLook;
 use livepresenter_api::screens::{
     Layers, Look, MovingScreen, NoteText, OutputFit, OutputName, Pattern, Patterns, ScreenName,
-    Screens, SetLook, SetTransition, StageShows, Transition, Transitions,
+    SetLook, SetTransition, StageShows, Transition, Transitions, WordsCleared,
 };
 use livepresenter_api::stage::{PerStage, StageScreen, StageView};
 use livepresenter_api::theme::Theme;
@@ -360,6 +360,9 @@ pub struct App {
 #[derive(Debug, Default)]
 struct Held {
     shown: Option<Scene>,
+    /// The words cleared off the frame that froze, which stay off it though the next slide shows its
+    /// own once unfrozen.
+    words_cleared: WordsCleared,
     frame: Option<Picture>,
     /// Pictures of items turned while frozen, behind the words or in the layout that froze, which
     /// the screens take when unfrozen.
@@ -746,33 +749,26 @@ impl App {
         });
         self.state.live = live;
         self.state.landed = None;
-        let leaving = self.state.screens.look;
-        self.state.screens.look.words_cleared = false;
+        let leaving = self.drawn();
+        let cleared = std::mem::take(&mut self.state.screens.look.words_cleared);
         if let Some(held) = &mut self.held {
+            held.words_cleared = held.words_cleared.or(cleared);
             held.shown = Some(scene);
             held.frame = None;
             return;
         }
         if let Some(screen) = &mut self.screen {
-            let moving = (!self.cut).then(|| Screens {
-                look: leaving,
-                ..moved_by(&self.state.screens, &self.state.live)
+            let moving = (!self.cut).then(|| {
+                let transitions = moved_by(self.state.screens.transitions, &self.state.live);
+                (leaving, transitions)
             });
-            screen
-                .renderer
-                .set_live(&self.state.live, &scene, moving.as_ref());
+            screen.renderer.set_live(&self.state.live, &scene, moving);
             self.shown = Some(Scene {
                 picture: None,
                 ..scene
             });
-            screen.redraw(
-                &self.decklink,
-                &self.ndi,
-                self.state.screens.look,
-                self.state.screens.patterns,
-                self.naming.as_ref().map(|(_, names)| names),
-            );
         }
+        self.redraw();
     }
 
     fn rescale(&mut self, media: &MediaId, scaling: Scaling, page: Option<Picture>) {
@@ -807,15 +803,7 @@ impl App {
                 shown.picture = page;
             }
         }
-        if let Some(screen) = &mut self.screen {
-            screen.redraw(
-                &self.decklink,
-                &self.ndi,
-                self.state.screens.look,
-                self.state.screens.patterns,
-                self.naming.as_ref().map(|(_, names)| names),
-            );
-        }
+        self.redraw();
     }
 
     /// The scene the screens show now, or the one they take once unfrozen.
@@ -933,6 +921,7 @@ impl App {
     /// Puts a prop on top, or changes one already up where it is, dropping the bottom one past
     /// the most that can be up.
     fn show_prop(&mut self, shown: &ShownProp, picture: &Picture) {
+        let look = self.drawn();
         let props = &mut self.state.props;
         match props.iter_mut().find(|up| up.media == shown.media) {
             Some(up) => *up = shown.clone(),
@@ -947,9 +936,11 @@ impl App {
         self.state.prop = props.last().cloned();
         if let Some(screen) = &mut self.screen {
             if !self.cut {
-                screen
-                    .renderer
-                    .overlays_changing(&self.state.screens, shown.transition);
+                screen.renderer.overlays_changing(
+                    look,
+                    self.state.screens.transitions,
+                    shown.transition,
+                );
             }
             screen.renderer.show_prop(shown, picture);
         }
@@ -957,6 +948,7 @@ impl App {
 
     /// Takes one prop down in its own transition, or all of them in each screen's.
     fn clear_props(&mut self, media: Option<&MediaId>) {
+        let look = self.drawn();
         let props = &mut self.state.props;
         let own = media.and_then(|media| {
             props
@@ -969,15 +961,18 @@ impl App {
         self.state.prop = props.last().cloned();
         if let Some(screen) = &mut self.screen {
             if fading {
-                screen
-                    .renderer
-                    .overlays_changing(&self.state.screens, own.flatten());
+                screen.renderer.overlays_changing(
+                    look,
+                    self.state.screens.transitions,
+                    own.flatten(),
+                );
             }
             screen.renderer.clear_props(media);
         }
     }
 
     fn change_screens(&mut self, op: ScreenOp) {
+        let held_look = self.drawn();
         let screens = &mut self.state.screens;
         match op {
             ScreenOp::Freeze => {
@@ -988,10 +983,9 @@ impl App {
                     && let Some(screen) = &mut self.screen
                 {
                     if let Some(scene) = held.shown {
-                        let moving = (!self.cut).then(|| moved_by(screens, &self.state.live));
-                        screen
-                            .renderer
-                            .set_live(&self.state.live, &scene, moving.as_ref());
+                        let moving = (!self.cut)
+                            .then(|| (held_look, moved_by(screens.transitions, &self.state.live)));
+                        screen.renderer.set_live(&self.state.live, &scene, moving);
                         self.shown = Some(Scene {
                             picture: None,
                             ..scene
@@ -1055,19 +1049,11 @@ impl App {
             ScreenOp::ClearProps(media) => self.clear_props(media.as_ref()),
         }
         self.state.screens.frozen = self.held.is_some();
-        if let Some(screen) = &mut self.screen {
-            screen.redraw(
-                &self.decklink,
-                &self.ndi,
-                self.state.screens.look,
-                self.state.screens.patterns,
-                self.naming.as_ref().map(|(_, names)| names),
-            );
-        }
+        self.redraw();
     }
 
     fn capture(&mut self, shot: &Shot) -> Result<Capture, String> {
-        let look = self.state.screens.look.drawn();
+        let look = self.drawn();
         let named = self.naming.is_some().then_some(match shot {
             Shot::Audience => AUDIENCE,
             Shot::Stream => STREAM,
@@ -1132,22 +1118,19 @@ impl App {
     /// Puts up, changes or takes down the message; `put` says the operator did it, so it
     /// dissolves, where a timer's words filled in again each second must not.
     fn set_message(&mut self, shown: Option<ShownMessage>, put: bool) {
+        let look = self.drawn();
         let fading = put && !self.cut && (shown.is_some() || self.state.message.is_some());
         self.state.message = shown;
         if let Some(screen) = &mut self.screen {
             if fading {
-                screen.renderer.overlays_changing(&self.state.screens, None);
+                screen
+                    .renderer
+                    .overlays_changing(look, self.state.screens.transitions, None);
             }
             let text = self.state.message.as_ref().map(|shown| shown.text.as_str());
             screen.renderer.set_message(text);
-            screen.redraw(
-                &self.decklink,
-                &self.ndi,
-                self.state.screens.look,
-                self.state.screens.patterns,
-                self.naming.as_ref().map(|(_, names)| names),
-            );
         }
+        self.redraw();
     }
 
     fn lower_third(
@@ -1159,23 +1142,20 @@ impl App {
         if !ticket.take() {
             return;
         }
+        let look = self.drawn();
         let fading = !self.cut && (shown.is_some() || self.state.lower_third.is_some());
         self.state.lower_third = shown.map(|shown| shown.0.clone());
         if let Some(screen) = &mut self.screen {
             if fading {
-                screen.renderer.overlays_changing(&self.state.screens, None);
+                screen
+                    .renderer
+                    .overlays_changing(look, self.state.screens.transitions, None);
             }
             screen
                 .renderer
                 .set_lower_third(shown.map(|(shown, theme)| (shown, theme)));
-            screen.redraw(
-                &self.decklink,
-                &self.ndi,
-                self.state.screens.look,
-                self.state.screens.patterns,
-                self.naming.as_ref().map(|(_, names)| names),
-            );
         }
+        self.redraw();
         let _ = reply.send(self.snapshot());
     }
 
@@ -1209,14 +1189,8 @@ impl App {
         }
         if let Some(screen) = &mut self.screen {
             screen.renderer.show_picture(&picture);
-            screen.redraw(
-                &self.decklink,
-                &self.ndi,
-                self.state.screens.look,
-                self.state.screens.patterns,
-                self.naming.as_ref().map(|(_, names)| names),
-            );
         }
+        self.redraw();
         if background(&self.state.live).is_some() {
             self.behind = Some(picture);
         }
@@ -1277,27 +1251,32 @@ impl App {
             }
             None => return,
         }
-        if let Some(screen) = &mut self.screen {
-            screen.redraw(
-                &self.decklink,
-                &self.ndi,
-                self.state.screens.look,
-                self.state.screens.patterns,
-                self.naming.as_ref().map(|(_, names)| names),
-            );
-        }
+        self.redraw();
         let _ = reply.send(());
     }
 }
 
 impl App {
+    /// The look as the screens draw it now.
+    fn drawn(&self) -> Look {
+        let look = self.state.screens.look;
+        let held = self.held.as_ref();
+        let held = held.map_or_else(WordsCleared::default, |held| held.words_cleared);
+        Look {
+            words_cleared: look.words_cleared.or(held),
+            ..look
+        }
+        .drawn()
+    }
+
     /// Draws every screen and output again as things stand.
     fn redraw(&mut self) {
+        let look = self.drawn();
         if let Some(screen) = &mut self.screen {
             screen.redraw(
                 &self.decklink,
                 &self.ndi,
-                self.state.screens.look,
+                look,
                 self.state.screens.patterns,
                 self.naming.as_ref().map(|(_, names)| names),
             );
@@ -1331,6 +1310,7 @@ impl App {
 
     /// The stream screen's window: closing it takes the stream screen off the displays.
     fn stream_event(&mut self, event_loop: &ActiveEventLoop, event: &WindowEvent) {
+        let look = self.drawn();
         let Some(screen) = &mut self.screen else {
             return;
         };
@@ -1350,10 +1330,7 @@ impl App {
                 let named = self.naming.is_some().then_some(STREAM);
                 if let Err(error) = screen.renderer.present(
                     OnWindow::Stream,
-                    Draw::Feed(
-                        self.state.screens.look.drawn().stream,
-                        Some(MovingScreen::Stream),
-                    ),
+                    Draw::Feed(look.stream, Some(MovingScreen::Stream)),
                     self.state.screens.patterns.stream,
                     named,
                 ) {
@@ -1371,6 +1348,7 @@ impl App {
         stage: StageScreen,
         event: &WindowEvent,
     ) {
+        let look = self.drawn();
         let Some(screen) = &mut self.screen else {
             return;
         };
@@ -1397,7 +1375,7 @@ impl App {
                 let named = self.naming.is_some().then_some(stage_name(stage));
                 if let Err(error) = screen.renderer.present(
                     OnWindow::Stage(stage),
-                    stage_draw(self.state.screens.look.drawn(), view),
+                    stage_draw(look, view),
                     self.state.screens.patterns.on(ScreenName::Stage),
                     named,
                 ) {
@@ -1433,7 +1411,6 @@ impl Screen {
         patterns: Patterns,
         naming: Option<&Names>,
     ) {
-        let look = look.drawn();
         let stages = StageScreen::ALL
             .into_iter()
             .filter_map(|stage| Some((self.stages.of(stage).as_ref()?, OnWindow::Stage(stage))));
@@ -1716,6 +1693,7 @@ impl ApplicationHandler<UserEvent> for App {
         }
         self.stay_awake();
         let look = watching.then_some(self.next_look);
+        let drawn = self.drawn();
         let Some(screen) = &mut self.screen else {
             return;
         };
@@ -1723,7 +1701,7 @@ impl ApplicationHandler<UserEvent> for App {
             screen.redraw(
                 &self.decklink,
                 &self.ndi,
-                self.state.screens.look,
+                drawn,
                 self.state.screens.patterns,
                 self.naming.as_ref().map(|(_, names)| names),
             );
@@ -1759,6 +1737,7 @@ impl ApplicationHandler<UserEvent> for App {
             self.place(event_loop);
             return;
         }
+        let look = self.drawn();
         let Some(screen) = &mut self.screen else {
             return;
         };
@@ -1799,10 +1778,7 @@ impl ApplicationHandler<UserEvent> for App {
                 let named = self.naming.is_some().then_some(AUDIENCE);
                 if let Err(error) = screen.renderer.present(
                     OnWindow::Audience,
-                    Draw::Feed(
-                        self.state.screens.look.drawn().audience,
-                        Some(MovingScreen::Audience),
-                    ),
+                    Draw::Feed(look.audience, Some(MovingScreen::Audience)),
                     self.state.screens.patterns.audience,
                     named,
                 ) {
@@ -1862,12 +1838,13 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::Turned(turned) => self.turned(*turned),
             UserEvent::VideoLooped(session) => {
+                let look = self.drawn();
                 if self.on_screen(session)
                     && self.held.is_none()
                     && !self.cut
                     && let Some(screen) = &mut self.screen
                 {
-                    screen.renderer.soften(self.state.screens.look);
+                    screen.renderer.soften(look);
                 }
             }
             UserEvent::VideoEnded(session) if !self.on_screen(session) => {}
@@ -1976,10 +1953,9 @@ fn background(live: &Live) -> Option<&MediaId> {
     }
 }
 
-/// The screens as the live item moves them: the item's own transition, when it asks for one, on
-/// every moving screen in place of each screen's own, and Clear's own when nothing comes next.
-fn moved_by(screens: &Screens, live: &Live) -> Screens {
-    let mut moved = screens.clone();
+/// Each screen's transition as the live item moves it: the item's own, when it asks for one, on
+/// every moving screen in place of each screen's, and Clear's own when nothing comes next.
+fn moved_by(transitions: Transitions, live: &Live) -> Transitions {
     let both = match live {
         Live::Cue {
             slide:
@@ -1990,17 +1966,14 @@ fn moved_by(screens: &Screens, live: &Live) -> Screens {
             ..
         } => Some(*own),
         Live::Cue { cue, .. } => cue.transition(),
-        Live::Nothing => Some(screens.transitions.clear),
+        Live::Nothing => Some(transitions.clear),
         Live::Text { .. } => None,
     };
-    if let Some(transition) = both {
-        moved.transitions = Transitions {
-            audience: transition,
-            stream: transition,
-            ..moved.transitions
-        };
-    }
-    moved
+    both.map_or(transitions, |transition| Transitions {
+        audience: transition,
+        stream: transition,
+        ..transitions
+    })
 }
 
 /// Puts a turned item's picture behind the live words, and its layout's boxes, on the screens.
