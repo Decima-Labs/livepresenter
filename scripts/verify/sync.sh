@@ -109,6 +109,8 @@ key="$(field "$home_a/sync.json" key 2>/dev/null)"
 bare="${code//-/}"
 if [ -n "$key" ] && ! grep -rqiF -e "$key" -e "$bare" -e "$code" "$shared"; then ok "the folder holds neither the key nor the code"; else fail "the key or the code is in the shared folder"; fi
 expect "$home_a" status-on 0 "\"library\":\"$library\"" "engine A reports the library it started" sync status
+real_shared="$(python3 -I -c 'import os, sys; print(os.path.realpath(sys.argv[1]))' "$shared")"
+[ "$(field "$files/created.json" status folder 2>/dev/null)" = "$real_shared" ] && ok "engine A reports the folder by its real path" || fail "engine A reports the folder as $(field "$files/created.json" status folder 2>/dev/null), not its real path $real_shared"
 expect "$home_a" create-twice 4 "(sync_on)" "an engine that shares a library can't start another (exit 4)" sync create --folder "$files"
 
 setup_to "$files/code-lower" tr 'A-Z' 'a-z' <<< "$code"
@@ -150,7 +152,9 @@ expect "$home_b" agent-create 5 "" "an assistant's token can't start a library (
 stdin="$files/code-lower" expect "$home_b" agent-join 5 "" "an assistant's token can't join one (exit 5)" --token "$agent" sync join --folder "$shared"
 [ -e "$home_b/sync.json" ] && fail "a refused token's join wrote sync.json" || ok "no refused token changed anything"
 
-stdin="$files/code-lower" expect "$home_b" join 0 "\"library\":\"$library\"" "engine B joins with the code, typed in lower case" sync join --folder "$shared"
+setup ln -s "$shared" "$files/shared-link"
+stdin="$files/code-lower" expect "$home_b" join 0 "\"library\":\"$library\"" "engine B joins with the code, typed in lower case, through a link to the folder, and reports the library's real path" sync join --folder "$files/shared-link"
+[ "$(field "$evidence/join.out" folder 2>/dev/null)" = "$real_shared" ] && ok "engine B, joined through a link, reports the folder by its real path, not the link or a /proc entry" || fail "engine B reports the folder as $(field "$evidence/join.out" folder 2>/dev/null), not its real path $real_shared"
 LIVEPRESENTER_HOME="$home_b" "$cli" tokens new "Lobby screen" --kind human --scope live:view > "$files/viewer.json" 2>> "$log"
 viewer="$(field "$files/viewer.json" token 2>/dev/null)"
 expect "$home_b" code-device 5 "(people_only)" "a device's admin token can't show the library's code (exit 5)" --token "$device" sync code
