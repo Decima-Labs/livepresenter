@@ -5,7 +5,8 @@
 # half isn't; trims its left edge, so the trimmed strip shows the wall; plays a video from Media as the wall, so the
 # wall moves from one frame to the next; puts the stage at half over a blue wall in the stage frame; keeps NDI's and
 # DeckLink's fits in the settings; refuses a size out of range and a wall picture that isn't in Media, keeping what
-# was set; and Reset puts the audience picture back whole
+# was set; keeps the slider in use, and the focus on it, once a nudge is saved, so its arrow keys never step the live
+# slide; and Reset puts the audience picture back whole
 # Paths: ^crates/engine/src/render
 # Paths: ^crates/engine/src/(app|media|video|main)\.rs$
 # Paths: ^crates/engine/src/server/settings_routes\.rs$
@@ -93,6 +94,14 @@ ask refused 'const tryIt=async(outputs)=>{try{await invoke("settings_set",{setti
 refusals=$(grep -m1 '"tag":"refusals"' "$report")
 [[ "$refusals" == *422* && "$refusals" != *'"big":"kept"'* && "$refusals" != *'"lost":"kept"'* ]] && [ "$(outputs 'o["audience"]["scale"]')" = 50 ] \
   && ok "a size out of range and a wall picture not in Media are refused, and the fits stay as set" || fail "the refusals: $refusals, kept $(outputs 'o')"
+
+setup_to "$scratch/song.json" printf '%s' '{"id":"steps","title":"Steps","sections":[{"id":"verse-1","text":"One\n\nTwo\n\nThree"}]}'
+setup_to /dev/null "$cli" song add "$scratch/song.json"
+setup_to /dev/null "$cli" live cue '{"kind":"song","song":"steps"}' --slide 0
+ask nudge 'd.$("[data-fit-output=audience]").click();await d.until(s=>s.output==="audience"&&liveCue()?.index===0);const r=d.$("[data-fit=scale]");r.focus();r.value="51";r.dispatchEvent(new Event("input"));await d.until(()=>app.settings.outputs.audience.scale===51);await d.hold(2500);const kept=r.isConnected&&document.activeElement===r;document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowRight",bubbles:true,cancelable:true}));await d.hold(500);d.report({tag:"nudged",kept,on:document.activeElement.tagName,live:liveCue()?.index})'
+nudged=$(grep -m1 '"tag":"nudged"' "$report")
+[[ "$nudged" == *'"kept":true'* && "$nudged" == *'"live":0'* ]] \
+  && ok "a nudged slider is still the one in use, with the focus, once it's saved, and the next arrow key leaves the live slide" || fail "after a nudge was saved: $nudged, $(ui nudge error)"
 
 ask reset 'd.$("[data-fit-output=audience]").click();await d.until(s=>s.output==="audience");d.$("#fitReset").click();await d.until(s=>s.scale==="100")'
 wait_for "the audience fit to be reset" '[ "$(outputs "o.get(\"audience\")")" = null ]' "outputs o"

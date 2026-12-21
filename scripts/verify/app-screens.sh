@@ -10,7 +10,8 @@
 # the Mac's displays from a made-up list, puts it full screen on the projector picked, and says when that projector is
 # unplugged that nothing shows until it's back, and lists a display plugged in while the pane stays open; the stage
 # card's Shows on starts at Not shown and puts the stage screen
-# full screen on the display picked
+# full screen on the display picked; and that a card's controls stay the same ones, with the focus, as what's live and
+# the picture above them change
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Owns: ^crates/engine/src/server/identify_routes\.rs$
 # Paths: ^crates/engine/
@@ -151,5 +152,12 @@ setup_to "$scratch/displays.json" printf '[%s,%s]\n' "$mac" '{"id":"3","name":"S
 ask plugged-open "$on"'await d.until(()=>[...pick().options].some(o=>o.textContent==="Sanctuary TV"))'
 [ -z "$(ui plugged-open error)" ] && ok "a TV plugged in while Setup › Screens is open shows up in Shows on without leaving the pane" \
   || fail "a TV plugged in with Setup › Screens open: $(cat "$evidence/plugged-open.json")"
+ask in-use 'const pick=d.$("[data-screen=stage] [data-shows-on]"),frame=()=>d.$("[data-screen=stage] canvas.frame")?.dataset.frame;await d.until(()=>frame());pick.focus();const was=frame();d.report({tag:"in-use-ready"});await d.until(()=>frame()!==was);await d.hold(500);d.report({tag:"in-use-after",same:pick.isConnected,focus:document.activeElement===pick,on:document.activeElement.tagName})' &
+asked=$!
+wait_for "the stage card's list to be focused" 'grep -q "\"tag\":\"in-use-ready\"" "$report"'
+"$cli" live show "The second reading" > /dev/null 2>> "$log"
+wait "$asked"
+in_use=$(grep -m1 '"tag":"in-use-after"' "$report")
+[[ "$in_use" == *'"same":true,"focus":true'* ]] && ok "with something new live, the stage card's picture changes and its Shows on list stays in use" || fail "a screen card's list after what's live changed: $in_use $(ui in-use error)"
 
 finish

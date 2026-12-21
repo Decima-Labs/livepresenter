@@ -808,10 +808,27 @@ async function buildSample() {
 }
 
 function unchanged(part, ...inputs) {
-  const key = JSON.stringify([app.loaded, app.link === "up", cueKey(liveCue()?.cue), liveCue()?.index, ...inputs]);
+  return sameInputs(part, app.loaded, app.link === "up", cueKey(liveCue()?.cue), liveCue()?.index, ...inputs);
+}
+
+// For a part with controls in it, which what's live and a library read must not draw again in use.
+function sameInputs(part, ...inputs) {
+  const key = JSON.stringify(inputs);
   if (app.drawn[part] === key) return true;
   app.drawn[part] = key;
   return false;
+}
+
+// Draws a part's controls again with the focus left on the one in use. Lost to the page, the next
+// arrow key would step the live slide.
+function redraw(part, ...children) {
+  const controls = () => [...part.querySelectorAll("button, select, input")];
+  const name = (one) => `${one.tagName} ${one.ariaLabel ?? one.textContent}`;
+  const focused = document.activeElement;
+  const at = controls().indexOf(focused);
+  part.replaceChildren(...children);
+  const again = at < 0 ? null : controls()[at];
+  if (again && name(again) === name(focused)) again.focus({ preventScroll: true });
 }
 
 // Case and accents don't matter, so "cafe" finds "Café".
@@ -10112,13 +10129,24 @@ function renderSetup() {
   const up = app.link === "up";
   $("#identifyBtn").disabled = !up;
   renderFits(up);
-  const { look, patterns = {} } = app.screens;
+  renderScreenCards(up);
   const pictures = { audience: app.frame?.url, stream: app.words, stage: app.stage, stage_two: app.stageTwo };
+  for (const card of $("#screenCards").children) {
+    const url = up ? pictures[card.dataset.screen] : null;
+    const canvas = card.querySelector("canvas.frame");
+    if (!url) canvas?.remove();
+    else if (!canvas) card.querySelector(".slide").append(frameCanvas(url));
+    else if (canvas.dataset.frame !== url) paint(canvas, url);
+  }
+}
+
+function renderScreenCards(up) {
+  const { look, patterns = {} } = app.screens;
   const sends = Object.fromEntries(Object.keys(OUTPUT_SCREENS).map((screen) => [screen, screenOutputs(screen)]));
   const streamTheme = app.settings?.stream_theme ?? "";
   const stageLayouts = (stl.stored?.list ?? []).map((layout) => [layout.id, layout.name]);
   const stageTwoLayout = app.screens.stage_two_layout ?? "";
-  if (unchanged("setup", JSON.stringify([up, look, patterns, pictures, sends, app.displays, streamTheme, app.themes.map((t) => [t.id, t.name]), stageLayouts, stageTwoLayout]))) return;
+  if (sameInputs("setup", up, look, patterns, sends, app.displays, streamTheme, app.themes.map((t) => [t.id, t.name]), stageLayouts, stageTwoLayout)) return;
   const sendsTo = (screen) => {
     if (!(screen in sends)) return "";
     const list = sends[screen];
@@ -10143,7 +10171,6 @@ function renderSetup() {
       })));
   const card = (screen, name, what, controls) => {
     const picture = slide(null, null, up ? "" : "Not connected");
-    if (up && pictures[screen]) picture.append(frameCanvas(pictures[screen]));
     const article = el("article", { className: "scard" }, picture,
       el("div", { className: "sb" }, el("h3", {}, name), el("p", { className: "what" }, what), sendsTo(screen), controls, screen === "stage_two" ? "" : pattern(screen)));
     article.dataset.screen = screen;
@@ -10182,7 +10209,7 @@ function renderSetup() {
   stageTwoPick.dataset.stageTwoLayout = "";
   stageTwoPick.addEventListener("focus", loadStageLayouts);
   stageTwoPick.addEventListener("change", () => send({ area: "live", type: "set_stage_layout", screen: "stage_two", ...(stageTwoPick.value ? { layout: stageTwoPick.value } : {}) }));
-  $("#screenCards").replaceChildren(
+  redraw($("#screenCards"),
     card("audience", "Audience", "The screens in the room", el("div", { className: "places" }, displayPicker("audience", up), layers("audience"), languages("audience"))),
     card("stream", "Stream", "What the stream, a lobby TV or a back-wall display show; the words alone also go out keyed", el("div", { className: "places" }, displayPicker("stream", up), streamPick, layers("stream"))),
     card("stage", "Stage", "What the people on stage see", el("div", { className: "places" }, displayPicker("stage", up), stage, languages("stage"))),
@@ -10265,12 +10292,13 @@ function renderFits(up) {
   if (kept !== app.fitKept) {
     app.fitKept = kept;
     app.fitDraft = {};
+    app.fitReset = (app.fitReset ?? 0) + 1;
   }
   app.fitOutput ??= "audience";
   const output = app.fitOutput;
   const pictures = (app.library.media?.list ?? []).filter((item) => item.kind === "image" || item.kind === "video");
   const about = Object.keys(FIT_OUTPUTS).map((o) => [fitSize(o), fitLook(o)]);
-  if (unchanged("fits", JSON.stringify([up, output, kept, about, app.fitReset ?? 0, pictures.map((p) => [p.id, p.name])]))) return;
+  if (sameInputs("fits", up, output, about, app.fitReset, pictures.map((p) => [p.id, p.name]))) return;
   const fit = app.fitDraft[output] ??= keptFit(output);
   const minis = {};
   const boxes = el("div", { className: "fit-outputs", role: "group", ariaLabel: "The output to adjust" },
@@ -10407,11 +10435,11 @@ function renderFits(up) {
   const reset = el("button", { className: "btn sm", type: "button", id: "fitReset", disabled: !up }, `Reset ${FIT_OUTPUTS[output]}`);
   reset.addEventListener("click", () => {
     app.fitDraft[output] = structuredClone(PLAIN_FIT);
-    app.fitReset = (app.fitReset ?? 0) + 1;
+    app.fitReset += 1;
     saveFits();
     renderFits(app.link === "up");
   });
-  $("#outputFits").replaceChildren(boxes, preview, el("div", { className: "fit-controls" },
+  redraw($("#outputFits"), boxes, preview, el("div", { className: "fit-controls" },
     row("Size %", "scale", 10, 200, () => fit.scale, (v) => { fit.scale = v; }),
     row("Left / right", "x", -960, 960, () => fit.x, (v) => { fit.x = v; }),
     row("Up / down", "y", -540, 540, () => fit.y, (v) => { fit.y = v; }),
