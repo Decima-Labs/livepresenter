@@ -8718,6 +8718,23 @@ function displayPicker(screen, up) {
     ...(displays.fault ? [el("p", { className: "fault", role: "status" }, faultText(displays.fault))] : []));
 }
 
+let soundRetrying = false;
+
+async function retrySound() {
+  if (soundRetrying) return;
+  soundRetrying = true;
+  renderSound();
+  const shown = Date.now();
+  try {
+    await loadSound();
+  } finally {
+    setTimeout(() => {
+      soundRetrying = false;
+      renderSound();
+    }, Math.max(0, 400 - (Date.now() - shown)));
+  }
+}
+
 async function loadSound() {
   try {
     app.sound = await invoke("audio_outputs");
@@ -8730,15 +8747,16 @@ async function loadSound() {
 
 // A chosen output that is unplugged stays in the list, so the operator sees what is set and why nothing plays.
 function renderSound() {
-  const sound = app.sound;
+  const sound = app.sound && !app.sound.fault && !Array.isArray(app.sound.outputs) ? { fault: app.sound } : app.sound;
   if (!sound) return;
   const mac = sound.outputs?.find((o) => o.default);
   const fill = (select, pair, state, chosen, unset) => {
     select.disabled = !!sound.fault;
+    select.hidden = !!sound.fault;
     const channels = sound.outputs?.find((o) => o.device === chosen?.device)?.channels ?? 2;
     pair.hidden = !!sound.fault || channels < 4;
     // Sound outputs are read again every ten seconds, so the lists are drawn only when they change.
-    const drawn = JSON.stringify([sound.fault ? faultText(sound.fault) : sound.outputs, chosen, unset, pair.hidden]);
+    const drawn = JSON.stringify([sound.fault ? "fault" : sound.outputs, chosen, unset, pair.hidden, soundRetrying]);
     if (select.dataset.drawn === drawn) return;
     select.dataset.drawn = drawn;
     if (!pair.hidden) {
@@ -8747,7 +8765,10 @@ function renderSound() {
     }
     if (sound.fault) {
       select.replaceChildren();
-      put(state, faultText(sound.fault));
+      const retry = el("button", { type: "button", className: "retry" }, soundRetrying ? "Trying…" : "Try again");
+      retry.disabled = soundRetrying;
+      retry.addEventListener("click", retrySound);
+      state.replaceChildren("Couldn't load sound settings. ", retry);
       return;
     }
     const options = [el("option", { value: "" }, unset), ...sound.outputs.map((o) => el("option", { value: o.device }, o.name))];
