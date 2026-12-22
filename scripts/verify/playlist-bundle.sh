@@ -16,13 +16,13 @@
 # and media the library already holds keeps the library's copies byte for byte
 # and, for a playlist using all a cue, song, theme and layout can name, brings the backing track, the section's theme,
 # the slide's, theme's and layout's pictures, the layout, the video's trim, turn, mirroring and scaling and the speaker
-# notes; the export names the timer, macro and imported Bible that playlist uses, which no bundle carries, but not the
-# layout or a bundled Bible, and the import names those the second home lacks; refuses settings the
-# media can't have; and still imports a bundle an earlier version wrote without them.
+# notes; the export names the timer, macro and imported Bible it leaves out, but not the layout or a bundled Bible, and the import those the
+# second home lacks; refuses settings the media can't have; and still imports a bundle an earlier version wrote without them.
 # Owns: ^crates/engine/src/(bundles\.rs|server/bundle_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
+# Paths: ^scripts/bundled-bibles\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/playlist-bundle.sh [--bin <dir>]: launches the built engine on a scratch home with the LGPL FFmpeg, builds a playlist of a song set in an imported theme over a picture, a passage, a video and a sound file, and exports it as a bundle: the zip's parts and their CRCs, the manifest, the starter themes left out, and refusing an unknown or unreadable playlist and one naming a song the library lacks; then imports it into a second home that holds the theme: refusing a damaged bundle and one with a stray part with nothing left behind, adding the playlist, song and media byte for byte while keeping the theme, and refusing it a second time, and refusing bundles built to attack it: path traversal, symlinks, a zip bomb, an oversized page, repeated ids and media whose type isn't what it claims, while never overwriting what the library holds"
@@ -75,7 +75,7 @@ trap cleanup EXIT
 field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
 
 start_engine() {
-  LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
+  LIVEPRESENTER_BIBLES_DIR="$("$root/scripts/bundled-bibles.sh" --bin "$bin")" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
   engine_pid=$!
   wait_engine "$engine_pid" "$home" && { ok "engine ready (pid $engine_pid)"; return 0; }
   fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"
@@ -195,7 +195,7 @@ setup_to /dev/null "$cli" macro add doors "Doors open" <<< '[{"area":"live","typ
 expect create-vigil 0 "" "a third playlist is made" playlist create vigil "Vigil"
 for cue in '{"kind":"song","song":"night-watch","track":{"media":"carol","slides_ms":[1000]}}' '{"kind":"media","media":"waves"}' '{"kind":"media","media":"sermon"}' '{"kind":"layout","layout":"notices"}' '{"kind":"timer","timer":"walk-in","macro":"doors"}' '{"kind":"scripture","bible":"made","passage":{"book":"John","chapter":1,"verses":{"first":1,"last":1}},"parallel":{"bible":"kjv"}}'; do expect add-vigil 0 "" "$cue goes in" playlist add vigil "$cue"; done
 expect export-vigil 0 '"bytes"' "the third playlist exports" playlist export vigil --out "$files/vigil.lpbundle"
-[ "$(field "$evidence/export-vigil.out" left_out 2>/dev/null)" = '[{"kind": "timer", "name": "Walk-in", "here": true}, {"kind": "macro", "name": "Doors open", "here": true}, {"kind": "bible", "name": "Made", "here": true}]' ] \
+[ "$(field "$evidence/export-vigil.out" left_out 2>/dev/null)" = '[{"here": true, "kind": "timer", "name": "Walk-in"}, {"here": true, "kind": "macro", "name": "Doors open"}, {"here": true, "kind": "bible", "name": "Made"}]' ] \
   && ok "and names the timer, macro and Bible it doesn't carry" || fail "what the export left out: $(head -c 400 "$evidence/export-vigil.out")"
 # as_shown: how each of the third playlist's media items is set, and the notes on the presentation's slides.
 as_shown() {
