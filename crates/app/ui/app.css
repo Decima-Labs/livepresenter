@@ -793,6 +793,7 @@ svg[hidden] { display: none; }
 .erow[data-sel] { background: var(--raised); box-shadow: inset 0 0 0 1px var(--focus); }
 .erow .slide { width: 96px; border-radius: var(--r-xs); flex: none; box-shadow: 0 0 0 1px var(--line); }
 .erow .t { font-size: var(--t-sm); color: var(--text-2); line-height: 1.3; overflow: hidden; display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; }
+:is(.erow .t, #canvas .bx.words .txt):empty::before { content: "New slide"; opacity: .5; }
 .erow .grp { font-size: var(--t-xs); font-weight: var(--w-semi); display: flex; gap: var(--s-2); align-items: center; }
 .erow .grp::before, .gbtn::before { content: ""; width: 8px; height: 8px; border-radius: var(--r-xs); background: var(--gc, var(--g-other)); }
 .canvaswrap { padding: var(--s-8) var(--s-12); gap: var(--s-6); overflow: auto; }
@@ -913,7 +914,8 @@ svg[hidden] { display: none; }
 .layedit { display: flex; flex-direction: column; gap: var(--s-5); min-width: 0; }
 .laycanvas { position: relative; aspect-ratio: 16 / 9; width: 100%; overflow: hidden; border-radius: var(--r-sm); touch-action: none; user-select: none; }
 .lbox { position: absolute; box-sizing: border-box; border: 1px dashed var(--screen-hint); cursor: move; display: flex; align-items: center; justify-content: center; overflow: hidden; }
-.lbox span { font-size: var(--t-xs); color: var(--screen-ink); text-shadow: 0 1px 2px var(--screen); padding: var(--s-1) var(--s-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
+.lbox .fill { position: absolute; inset: 0; pointer-events: none; }
+.lbox span { position: relative; font-size: var(--t-xs); color: var(--screen-ink); text-shadow: 0 1px 2px var(--screen); padding: var(--s-1) var(--s-2); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; pointer-events: none; }
 /* The canvas is the black screen in both looks, so the chosen box takes the screen's own ink. */
 .lbox[aria-pressed="true"] { border: 2px solid var(--screen-ink); z-index: 1; }
 .lbox .grip { position: absolute; right: 0; bottom: 0; width: 12px; height: 12px; background: var(--screen-ink); cursor: nwse-resize; }

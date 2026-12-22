@@ -116,6 +116,9 @@ const app = {
   // poll never rebuilds a list under the operator's pointer.
   loaded: 0,
   drawn: { shelf: "", pick: "", program: "", bin: "", dock: "" },
+  // Words typed in quick edit and not saved, by slide, and songs whose last edit isn't in the engine, by id.
+  drafts: new Map(),
+  unsaved: new Map(),
   // The live cue's slides, for Back and Next, and the engine's own picture of the screen. Each is
   // fetched when what's live changes, and an answer for something no longer live is dropped.
   // An edit keeps the live cue and so its key: liveSlidesFor is emptied to read the slides again.
@@ -835,12 +838,14 @@ function sameInputs(part, ...inputs) {
 // arrow key would step the live slide.
 function redraw(part, ...children) {
   const controls = () => [...part.querySelectorAll("button, select, input")];
-  const name = (one) => `${one.tagName} ${one.ariaLabel ?? one.textContent}`;
+  const name = (one) => `${one.tagName} ${one.ariaLabel ?? one.textContent} ${one.dataset.fmt ?? one.dataset.frame ?? ""}`;
   const focused = document.activeElement;
   const at = controls().indexOf(focused);
   part.replaceChildren(...children);
-  const again = at < 0 ? null : controls()[at];
-  if (again && name(again) === name(focused)) again.focus({ preventScroll: true });
+  if (at < 0) return;
+  const same = controls().filter((one) => name(one) === name(focused));
+  const again = same.includes(controls()[at]) ? controls()[at] : same.length === 1 ? same[0] : null;
+  again?.focus({ preventScroll: true });
 }
 
 // Case and accents don't matter, so "cafe" finds "Café".
@@ -950,7 +955,7 @@ function binNamer() {
 // delete takes the item off its shelf at once and offers Undo, which puts it back with the same id.
 // Something on a screen or in a playlist isn't deleted, and the toast says why.
 const LIBRARY_KINDS = {
-  songs: { one: "song", name: (song) => song.title, remove: "song_delete", restore: (song) => invoke("song_restore", { song }) },
+  songs: { one: "song", name: (song) => song.title, remove: "song_delete", rename: "song_replace", restore: (song) => invoke("song_restore", { song }) },
   playlists: { one: "playlist", name: (playlist) => playlist.name, remove: "playlist_delete", rename: "playlist_rename", restore: (playlist) => invoke("playlist_restore", { playlist }) },
   media: { one: "media item", name: (item) => item.name, remove: "media_delete", rename: "media_rename" },
 };
@@ -1025,12 +1030,64 @@ function songSpots(song, cue) {
   });
 }
 
+// A line's chords moved onto its changed words: the ones over the words that stayed, or none when most changed.
+function movedChords(chorded, now) {
+  const was = chorded.replace(/\[[^\]]*\]/g, "");
+  const most = Math.min(was.length, now.length);
+  let head = 0;
+  while (head < most && was[head] === now[head]) head += 1;
+  let tail = 0;
+  while (tail < most - head && was.at(-1 - tail) === now.at(-1 - tail)) tail += 1;
+  if ((head + tail) * 2 < was.length) return now;
+  let at = 0;
+  let done = 0;
+  let out = "";
+  for (const part of chorded.split(/(\[[^\]]*\])/)) {
+    if (part.startsWith("[")) {
+      const to = at <= head ? at : at >= was.length - tail ? at + now.length - was.length : Math.min(at, now.length - tail);
+      out += now.slice(done, to) + part;
+      done = to;
+    } else at += part.length;
+  }
+  return out + now.slice(done);
+}
+
+// The chords for `text`, the words the group `id` is to have. A line keeps its chords wherever in the song
+// it went, and a changed line keeps those of the line it was. The engine holds chords line for line.
+function keptChords(song, id, text) {
+  const was = song.sections.find((s) => s.id === id);
+  if (was?.text === text) return was.chords;
+  if (/[[\]]/.test(text)) return undefined;
+  const paired = (s) => s.text.split("\n").map((words, i) => [words, s.chords?.split("\n")[i] ?? words]);
+  const own = was ? paired(was) : [];
+  const all = [...own, ...song.sections.flatMap(paired)];
+  const lines = text.split("\n");
+  const times = (list, line) => list.filter((one) => one === line).length;
+  let at = 0;
+  const chorded = lines.map((line, i) => {
+    if (!line.trim()) return line;
+    const next = own.findIndex(([words], n) => n >= at && words === line);
+    if (next >= 0) at = next + 1;
+    const same = own[next] ?? all.find(([words]) => words === line);
+    if (same) return same[1];
+    while (own[at] && !own[at][0].trim()) at += 1;
+    // A line still to come lower down means this one was added, not changed.
+    if (!own[at] || times(lines.slice(i), own[at][0]) >= times(own.slice(at).map(([words]) => words), own[at][0])) return line;
+    at += 1;
+    return movedChords(own[at - 1][1], line);
+  }).join("\n");
+  return chorded.includes("[") ? chorded : undefined;
+}
+
+const spotPlaces = (spots, { id, slide }) => spots.flatMap((spot, i) => (spot.id === id && spot.slide === slide ? [i] : []));
+
 function quickTarget(index) {
   const cue = app.pick.kind === "cue" ? app.pick.cue : null;
   if (!quickable(cue)) return null;
   if (cue.kind === "song") {
-    const spot = songSpots(app.slides.song, cue)[index];
-    return spot ? { title: `${sectionLabel(spot.id)}, slide ${spot.slide + 1}`, words: spot.words, spot } : null;
+    const spots = songSpots(app.slides.song, cue);
+    const spot = spots[index];
+    return spot ? { title: `${sectionLabel(spot.id)}, slide ${spot.slide + 1}`, words: spot.words, spot, round: spotPlaces(spots, spot).indexOf(index) } : null;
   }
   const shown = app.slides?.list?.[index];
   return shown?.kind === "text" ? { title: `${cueLabel(cue)}, slide ${index + 1}`, words: shown.text.replace(/\n\s*\n/g, "\n").trim() } : null;
@@ -1039,9 +1096,12 @@ function quickTarget(index) {
 function quickEdit(index) {
   const target = quickTarget(index);
   if (!target || locked()) return;
-  app.quick = { cue: app.pick.cue, from: app.pick.from, index, ...target };
+  closeQuick();
+  const cue = app.pick.cue;
+  const draft = app.drafts.get(`${cueKey(cue)}#${index}`);
+  app.quick = { cue, from: app.pick.from, index, ...target, words: draft?.words ?? target.words };
   $("#quickTitle").textContent = `Edit words: ${target.title}`;
-  $("#quickText").value = target.words;
+  $("#quickText").value = draft?.text ?? target.words;
   $("#quickErr").hidden = true;
   $("#quickFull").hidden = target.spot === undefined;
   $("#quick").hidden = false;
@@ -1078,6 +1138,7 @@ function renderQuick() {
   $("#quickLater").hidden = !live;
   put($("#quickSave"), live ? "Save and update screen" : "Save");
   $("#quickSave").disabled = $("#quickLater").disabled = !$("#quickText").value.trim() || !!q.busy || app.link !== "up";
+  $("#quickText").readOnly = !!q.busy;
 }
 
 function closeQuick(back = false) {
@@ -1085,23 +1146,40 @@ function closeQuick(back = false) {
   if (!q) return;
   app.quick = null;
   $("#quick").hidden = true;
+  if (!back && !q.busy) return keepDraft(q, $("#quickText").value);
+  app.drafts.delete(`${cueKey(q.cue)}#${q.index}`);
   if (back) $$("#cueSlides .card")[q.index]?.focus();
+  freshSlides();
+}
+
+// Words typed and left for another item are there again when that slide's quick edit opens.
+function keepDraft(q, text) {
+  if (text === q.words) return;
+  app.drafts.set(`${cueKey(q.cue)}#${q.index}`, { words: q.words, text });
+  toast(`The words typed in ${q.title} aren't saved.`, async () => {
+    if (app.mode === "edit" && !closeEditor()) return;
+    await pickCue(q.cue, q.from);
+    quickEdit(q.index);
+  }, null, "Open");
 }
 
 async function saveQuick(update) {
   const q = app.quick;
-  const words = $("#quickText").value.trim().replace(/\n\s*\n/g, "\n");
+  const text = $("#quickText").value;
+  const words = text.trim().replace(/\n\s*\n/g, "\n");
   if (!q || q.busy || !words) return;
   const live = update && quickLive() ? liveCue() : null;
   q.busy = true;
   renderQuick();
   try {
     const cue = q.spot ? await quickSong(q, words) : await passageSong(q, words);
-    if (live) showAgain({ area: "live", type: "show_cue", cue, slide: q.index, ...fromPart(live.from) });
+    // Next may have been pressed while this saved, so only a slide still up is shown again.
+    const now = live && (await invoke("live").catch(() => app)).live;
+    if (now?.type === "cue" && cueKey(now.cue) === cueKey(live.cue) && now.index === live.index) showAgain({ area: "live", type: "show_cue", cue, slide: q.index, ...fromPart(live.from) });
     if (app.quick === q) closeQuick(true);
   } catch (fault) {
     q.busy = false;
-    if (app.quick !== q) return;
+    if (app.quick !== q) return keepDraft(q, text);
     $("#quickErr").textContent = faultText(fault);
     $("#quickErr").hidden = false;
     renderQuick();
@@ -1109,19 +1187,21 @@ async function saveQuick(update) {
 }
 
 async function quickSong(q, words) {
-  const song = app.slides?.song;
-  if (song?.id !== q.cue.song || cueKey(app.pick.cue) !== cueKey(q.cue)) throw { detail: "The song changed since this was opened; open it again." };
-  const sections = song.sections.map((section) => {
-    if (section.id !== q.spot.id) return section;
-    const slides = section.text.split("\n\n").filter((chunk) => chunk.trim());
-    slides[q.spot.slide] = words;
-    const text = slides.join("\n\n");
-    // Chords stay only on words left as they were; changed words would no longer match them.
-    return text === section.text ? section : { ...section, text, chords: undefined };
-  });
-  if (cueKey(liveCue()?.cue) === cueKey(q.cue)) noteLive(app.slides.list);
-  await invoke("song_replace", { song: { ...song, sections } });
-  await loadSlides(app.pick.cue);
+  const song = await invoke("song", { id: q.cue.song });
+  const { id, slide } = q.spot;
+  const section = song.sections.find((s) => s.id === id);
+  const slides = section?.text.split("\n\n").filter((chunk) => chunk.trim()) ?? [];
+  if (slides[slide] !== q.words) throw { detail: "These words were changed somewhere else while this was open, so yours aren't saved. Copy them, then press Cancel and open the slide again." };
+  slides[slide] = words;
+  const text = slides.join("\n\n");
+  const chords = keptChords(song, id, text);
+  const next = { ...song, sections: song.sections.map((s) => (s === section ? { ...s, text, chords } : s)) };
+  const picked = () => cueKey(app.pick.cue) === cueKey(q.cue);
+  if (picked() && cueKey(liveCue()?.cue) === cueKey(q.cue)) noteLive(app.slides?.list);
+  await invoke("song_replace", { song: next, opened: song });
+  if ((section.chords?.split("[").length ?? 0) > (chords?.split("[").length ?? 0)) toast(`Some chords in ${sectionLabel(id)} went with the words you changed`);
+  q.index = spotPlaces(songSpots(next, q.cue), q.spot)[q.round] ?? q.index;
+  if (picked()) await loadSlides(app.pick.cue);
   return q.cue;
 }
 
@@ -1396,7 +1476,8 @@ function renamer(shelf, id, where = "shelf") {
 async function renameInLibrary(shelf, id, name) {
   let stored;
   try {
-    stored = await invoke(LIBRARY_KINDS[shelf].rename, { id, name });
+    const song = shelf === "songs" ? await invoke("song", { id }) : null;
+    stored = await invoke(LIBRARY_KINDS[shelf].rename, song ? { song: { ...song, title: name }, opened: song } : { id, name });
   } catch (fault) {
     showError(faultText(fault));
     return;
@@ -1406,7 +1487,13 @@ async function renameInLibrary(shelf, id, name) {
   if (shelf === "media") app.lossy = app.lossy.map((item) => (item.id === id ? { ...item, name } : item));
   showError(lost && $("#cueErr").textContent === lost ? lossesSaid(app.lossy) : null);
   if (shelf === "playlists") storePlaylist(stored);
-  else {
+  else if (shelf === "songs") {
+    app.libraryEdits += 1;
+    app.library.songs = { list: shelfList("songs").map((song) => (song.id === id ? { ...song, title: name } : song)) };
+    app.loaded += 1;
+    if (app.slides?.song?.id === id) loadSlides(app.pick.cue);
+    loadLibrary();
+  } else {
     storeMedia(stored);
     app.loaded += 1;
   }
@@ -1922,7 +2009,7 @@ async function slideBackdrop(index, media) {
       const items = [back, ...(backdrop(had) ? had.slice(1) : had)];
       return { ...s, looks: [...(s.looks ?? []).filter((look) => look.slide !== place.at), { slide: place.at, items }].sort((a, b) => a.slide - b.slide) };
     });
-    await invoke("song_replace", { song: { ...fresh, sections } });
+    await invoke("song_replace", { song: { ...fresh, sections }, opened: fresh });
   } catch (fault) {
     toast(`The slide's background wasn't set: ${faultText(fault)}`);
     return;
@@ -2266,8 +2353,8 @@ function renderShelf() {
   else if (app.shelf === "playlists") rows = playlistShelf(list, find);
   else if (app.shelf === "songs") {
     const found = find && app.found?.words === find ? app.found.hits : null;
-    rows = found ? found.map((hit) => dragsToDock(foundRow(hit), { kind: "song", song: hit.song })) : list.filter((song) => matches(song.title, song.ccli, song.author))
-      .map((song) => dragsToDock(cueRow({ kind: "song", song: song.id }, song.ccli ? `CCLI ${song.ccli}` : ""), { kind: "song", song: song.id }));
+    rows = found ? found.map((hit) => renamer("songs", hit.song) ?? dragsToDock(foundRow(hit), { kind: "song", song: hit.song })) : list.filter((song) => matches(song.title, song.ccli, song.author))
+      .map((song) => renamer("songs", song.id) ?? dragsToDock(cueRow({ kind: "song", song: song.id }, song.ccli ? `CCLI ${song.ccli}` : ""), { kind: "song", song: song.id }));
   } else if (app.shelf === "media") {
     rows = mediaShelf(list.filter((item) => matches(item.name, item.folder)), find);
   } else if (app.shelf === "audio") {
@@ -2750,21 +2837,39 @@ async function loadSlides(cue) {
   app.picked += 1;
   renderPick();
   if (!cue) return;
-  let slides;
+  const slides = await readSlides(cue);
+  if (ticket !== app.slidesTicket) return;
+  app.slides = slides;
+  app.picked += 1;
+  renderPick();
+}
+
+async function readSlides(cue) {
   // A sound has no picture, so the engine has no slides to give for it.
-  if (pickedSound() || cue.kind === "header") slides = { list: [] };
-  else try {
+  if (pickedSound() || cue.kind === "header") return { list: [] };
+  try {
     // The song only labels the slides by group, so a song that can't be read still opens.
     const [list, song] = await Promise.all([
       invoke("slides", { cue }),
       cue.kind === "song" ? invoke("song", { id: cue.song }).catch(() => null) : null,
     ]);
-    slides = { list: list.slides, off: list.off ?? [], song };
+    return { list: list.slides, off: list.off ?? [], song };
   } catch (fault) {
-    slides = { fault };
+    return { fault };
   }
-  if (ticket !== app.slidesTicket) return;
-  app.slides = slides;
+}
+
+// Another person, the phone or an assistant can change what's open, so its cards are read again with the library.
+async function freshSlides() {
+  const { pick, slidesTicket: ticket } = app;
+  const [part, was] = pick.kind === "sheet" ? ["sheet", app.sheet] : ["slides", pick.kind === "cue" ? app.slides : null];
+  const busy = () => app.mode === "edit" || app.quick;
+  if (!was || busy()) return;
+  const now = await (part === "sheet" ? readSheet(was.map((item) => item.cue)) : readSlides(pick.cue));
+  if (ticket !== app.slidesTicket || app.pick !== pick || busy() || [now].flat().some((one) => one.fault) || JSON.stringify(now) === JSON.stringify(was)) return;
+  if (part === "slides" && cueKey(liveCue()?.cue) === cueKey(pick.cue)) noteLive(was.list);
+  app[part] = now;
+  app.liveSlidesFor = "";
   app.picked += 1;
   renderPick();
 }
@@ -2813,12 +2918,16 @@ function pickSheet(playlist) {
 // Answers for a playlist the operator has since moved on from, or one that has changed, are dropped.
 async function loadSheet(items) {
   const ticket = ++app.slidesTicket;
-  const sheet = await Promise.all(items.map((cue) => cue.kind === "header" ? { cue, list: [] } : invoke("slides", { cue })
-    .then((answer) => ({ cue, list: answer.slides, off: answer.off ?? [] }), (fault) => ({ cue, fault }))));
+  const sheet = await readSheet(items);
   if (ticket !== app.slidesTicket) return;
   app.sheet = sheet;
   app.picked += 1;
   renderPick();
+}
+
+function readSheet(items) {
+  return Promise.all(items.map((cue) => cue.kind === "header" ? { cue, list: [] } : invoke("slides", { cue })
+    .then((answer) => ({ cue, list: answer.slides, off: answer.off ?? [] }), (fault) => ({ cue, fault }))));
 }
 
 function renderSheet() {
@@ -2963,6 +3072,7 @@ async function loadLibrary() {
   if (app.libraryEdits !== edits) return loadLibrary();
   if (app.settingsWrites) return;
   if (same) {
+    freshSlides();
     if (settings) offerWelcome();
     return;
   }
@@ -2992,6 +3102,7 @@ async function loadLibrary() {
   renderPlaylistSheet();
   renderLive();
   renderBiblePane();
+  freshSlides();
   if (settings) offerWelcome();
 }
 
@@ -4871,7 +4982,7 @@ async function switchSlide(cue, i) {
       const off = was ? (s.off ?? []).filter((n) => n !== place.at) : [...new Set([...(s.off ?? []), place.at])].sort((a, b) => a - b);
       return { ...s, off: off.length ? off : undefined };
     });
-    await invoke("song_replace", { song: { ...fresh, sections } });
+    await invoke("song_replace", { song: { ...fresh, sections }, opened: fresh });
   } catch (fault) {
     toast(`The slide wasn't ${was ? "enabled" : "disabled"}: ${faultText(fault)}`);
     return;
@@ -4938,7 +5049,7 @@ function movesText(section) {
 
 function putGroupMoves(song, id, transition, transitions) {
   const sections = song.sections.map((s) => s.id !== id ? s : { ...s, transition, transitions });
-  return invoke("song_replace", { song: { ...song, sections } });
+  return invoke("song_replace", { song: { ...song, sections }, opened: song });
 }
 
 function editGroupMenu(at, id) {
@@ -5139,9 +5250,12 @@ function openEditor(shown) {
   if (locked()) return;
   closeQuick();
   app.drawn.edProgram = null;
-  const song = app.slides.song;
-  app.edit = {
+  const song = structuredClone(app.slides.song);
+  // Edits the engine doesn't have yet are taken up where they were left.
+  const left = app.unsaved.get(song.id);
+  app.edit = left ?? {
     song,
+    stored: app.slides.song,
     theme: song.theme ?? null,
     background: song.background ?? null,
     transpose: song.transpose ?? 0,
@@ -5162,19 +5276,19 @@ function openEditor(shown) {
   loadCanvasShape();
   const cue = app.pick.cue;
   const from = app.pick.from;
-  if (from && cue?.kind === "song" && cue.song === song.id) {
+  if (!left && from && cue?.kind === "song" && cue.song === song.id) {
     const e = app.edit;
     e.own = { theme: e.theme, background: e.background };
     e.svc = { playlist: from.playlist, at: from.at, on: Boolean(cue.theme || cue.background) };
     if (e.svc.on) Object.assign(e, { theme: cue.theme ?? e.theme, background: cue.background ?? e.background });
   }
-  Object.assign(app.edit, editKept());
+  if (left) left.leaving = false;
+  else Object.assign(app.edit, editKept());
   const picked = (app.edit.sung[cue?.arrangement] ?? app.edit.sung[""])[shown] ?? editLive()?.key;
   app.edit.at = editRows().find((r) => r.key === picked)?.at ?? app.edit.at;
   editAsText(false);
   setMode("edit");
-  renderEditor();
-  $("#canvas .txt")?.focus();
+  typeOnSlide(app.edit);
 }
 
 // A song left without a theme of its own follows the church's song theme, so a typo fix doesn't pin
@@ -5196,12 +5310,11 @@ const SLIDE_OWN = ["looks", "labels", "moves", "offs", "notes", "fires", "keys"]
 // A slide's key names it while the editor is open, however slides move around it; a copy gets its own.
 let slideKeys = 0;
 
-function editRows() {
-  return app.edit.sections.flatMap((s, si) => s.slides.map((text, i) => ({ id: s.id, at: [si, i], text, label: s.labels?.[i] ?? null, note: s.notes?.[i] ?? null, fire: s.fires?.[i] ?? null, off: Boolean(s.offs?.[i]), key: s.keys?.[i] })));
+function editRows(e = app.edit) {
+  return e.sections.flatMap((s, si) => s.slides.map((text, i) => ({ id: s.id, at: [si, i], text, label: s.labels?.[i] ?? null, note: s.notes?.[i] ?? null, fire: s.fires?.[i] ?? null, off: Boolean(s.offs?.[i]), key: s.keys?.[i] })));
 }
 
-function editedSong() {
-  const e = app.edit;
+function editedSong(e) {
   // A blank line would split a slide in two, so one slide's words never hold one.
   const sections = e.sections
     .map((s) => {
@@ -5215,12 +5328,7 @@ function editedSong() {
       return { id: s.id, text: kept.map((k) => k.text).join("\n\n"), translation: s.translation?.trim() || undefined, looks: own("items"), labels: own("label"), notes: own("note"), macros: own("macro"), transition: s.move || undefined, transitions: own("transition"), off: off.length ? off : undefined, color: s.color || undefined };
     })
     .filter((s) => s.text)
-    .map((s) => {
-      // Chords stay only on words left as they were; changed words would no longer match them.
-      const was = e.song.sections.find((o) => o.id === s.id);
-      const own = { ...s, theme: was?.theme };
-      return was?.chords && was.text === s.text ? { ...own, chords: was.chords } : own;
-    });
+    .map((s) => ({ ...s, theme: e.song.sections.find((o) => o.id === s.id)?.theme, chords: keptChords(e.song, s.id, s.text) }));
   const kept = new Set(sections.map((s) => s.id));
   const look = e.svc?.on ? e.own : e;
   const song = { ...e.song, sections, theme: look.theme ?? undefined, background: look.background ?? undefined, transpose: e.transpose || undefined, unfollowed: e.follow ? undefined : true };
@@ -5234,7 +5342,7 @@ function editedSong() {
 // leaving the song as every other service has it.
 function lookPicked(e) {
   if (e.svc?.on) saveServiceLook(e);
-  else saveEdit();
+  else saveEdit(e);
 }
 
 async function saveServiceLook(e) {
@@ -5276,23 +5384,71 @@ $("#edSvc").addEventListener("change", () => {
 // Each change is saved at once, so words typed just before the app or the screens stop are kept.
 // Saves run one at a time, and typing during a save queues one more with the latest words. One the
 // engine never got goes again once the screens answer (see poll).
-function saveEdit() {
-  const e = app.edit;
+function saveEdit(e = app.edit) {
+  app.unsaved.set(e.song.id, e);
   e.saved = "Saving";
-  $("#edSaved").textContent = e.saved;
+  showSaved(e);
   if (e.saving) { e.again = true; return; }
+  e.again = e.unsent = false;
+  const kept = editKept(e);
+  e.saving = invoke("song_replace", { song: editedSong(e), opened: e.stored })
+    .then((stored) => { app.liveSlidesFor = ""; Object.assign(e, kept, { stored, fault: null }); editLive(e.sung, e); return "Saved"; },
+      (fault) => { e.unsent = fault?.kind !== "refused"; e.fault = e.unsent ? null : fault; return faultText(fault); })
+    .then((said) => { e.saving = null; if (e.again) saveEdit(e); else editSettled(e, said); });
+}
+
+function editSettled(e, said) {
+  e.saved = said;
+  if (!e.fault && !e.unsent && app.unsaved.get(e.song.id) === e) app.unsaved.delete(e.song.id);
+  showSaved(e);
+  if (app.mode === "edit" && app.edit === e) return;
+  if (app.pick.cue?.song === e.song.id && !app.quick) loadSlides(app.pick.cue);
+  tellUnsaved(e);
+}
+
+function tellUnsaved(e) {
+  if (!e.fault || app.unsaved.get(e.song.id) !== e) return;
+  toast(`Your last change to ${e.song.title} isn't saved: ${faultText(e.fault)}`, async () => {
+    if (app.mode === "edit" && !closeEditor()) return;
+    if (app.pick.cue?.song !== e.song.id) await pickCue({ kind: "song", song: e.song.id });
+    if (app.slides?.song?.id === e.song.id) openEditor();
+  }, null, "Open", 30000);
+}
+
+// A save refused because the song changed elsewhere asks which to keep; one refused for another reason
+// says so once the operator goes to leave.
+function showSaved(e) {
+  if (app.edit !== e) return;
+  const clash = e.fault?.code === "song_changed";
+  $("#edSaved").textContent = clash ? "Not saved" : e.saved;
+  $("#edFault").hidden = !clash && !(e.fault && e.leaving);
+  $("#edFaultText").textContent = clash ? "This song was changed somewhere else while you had it open. Your words are here but not saved." : `Your last change isn't saved: ${faultText(e.fault)}`;
+  $("#edKeep").hidden = !clash;
+  put($("#edTheirs"), clash ? "Use the other version" : "Leave without saving");
+}
+
+async function keepMine() {
+  const e = app.edit;
+  try {
+    e.stored = await invoke("song", { id: e.song.id });
+    saveEdit(e);
+  } catch (fault) {
+    showError(faultText(fault));
+  }
+}
+
+async function dropMine() {
+  const e = app.edit;
   e.again = false;
-  e.unsent = false;
-  const kept = editKept();
-  e.saving = invoke("song_replace", { song: editedSong() })
-    .then(() => { app.liveSlidesFor = ""; Object.assign(e, kept); editLive(e.sung, e); return "Saved"; }, (fault) => { e.unsent = fault?.kind !== "refused"; return faultText(fault); })
-    .then((said) => { e.saving = null; if (e.again) saveEdit(); else e.saved = said; if (app.edit === e) $("#edSaved").textContent = e.saved; });
+  app.unsaved.delete(e.song.id);
+  setMode("run");
+  if (app.pick.kind === "cue") await loadSlides(app.pick.cue);
+  if (e.fault?.code === "song_changed" && app.slides?.song?.id === e.song.id) openEditor();
 }
 
 // The key of each slide the engine shows for the song, in sung order, for its own order under "" and
 // for each named arrangement under its name, as a live item may sing either.
-function editSung() {
-  const e = app.edit;
+function editSung(e = app.edit) {
   const own = e.arrangement?.length ? e.arrangement : e.sections.map((s) => s.id);
   const keys = new Map(e.sections.map((s) => [s.id, s.slides.flatMap((text, i) => {
     const key = ((s.keys ??= [])[i] ??= ++slideKeys);
@@ -5303,9 +5459,9 @@ function editSung() {
 }
 
 // The song's sung order and each slide's words by its key, as they are when it's saved.
-function editKept() {
-  const sung = editSung();
-  return { sung, said: new Map(editRows().map((r) => [r.key, r.text.trim().replace(/\n\s*\n/g, "\n")])) };
+function editKept(e = app.edit) {
+  const sung = editSung(e);
+  return { sung, said: new Map(editRows(e).map((r) => [r.key, r.text.trim().replace(/\n\s*\n/g, "\n")])) };
 }
 
 // The order the editor's chips show and change: the picked named arrangement, else the song's own.
@@ -5425,7 +5581,7 @@ function editLive(sung, e = app.edit) {
     return places[Math.min(e.liveRound, places.length - 1)] ?? null;
   };
   app.liveAt = { shown, text: live.slide.text, at: place(had) ?? -1, words };
-  return { key: e.liveSlide, slide: place(order(sung ?? editSung())) };
+  return { key: e.liveSlide, slide: place(order(sung ?? editSung(e))) };
 }
 
 // The engine keeps showing a slide as it was put live, so saved words reach the screens only when
@@ -5484,10 +5640,11 @@ function renderEditLive() {
 function wordsView(e, here, theme, cur) {
   const face = slide(here?.text || " ", editLook(e));
   const words = face.querySelector(".txt");
-  Object.assign(words, { contentEditable: "true", spellcheck: true });
+  Object.assign(words, { contentEditable: "plaintext-only", spellcheck: true });
   words.setAttribute("aria-label", "Slide words");
   words.textContent = here?.text ?? "";
   words.addEventListener("input", () => {
+    if (e.typing !== `words:${e.at}`) remember(e, `words:${e.at}`);
     const text = words.innerText.replace(/\n+$/, "");
     e.sections[e.at[0]].slides[e.at[1]] = text;
     const row = $$("#elist .erow")[cur];
@@ -5525,7 +5682,7 @@ function renderEditor() {
   markTooLong();
   $("#edScreenNote").textContent = EDIT_SCREENS[e.screen];
   $$("#edScreens [data-ls]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.ls === e.screen)));
-  $("#canvas").replaceChildren(e.screen === "stage" ? stageView(here, rows[cur + 1]) : e.screen === "words" ? wordsView(e, here, theme, cur) : slideCanvas(e, here));
+  redraw($("#canvas"), e.screen === "stage" ? stageView(here, rows[cur + 1]) : e.screen === "words" ? wordsView(e, here, theme, cur) : slideCanvas(e, here));
   $("#edGroups").replaceChildren(...[...new Set([...e.sections.map((s) => s.id), ...GROUPS])].map((id) => {
     const button = el("button", { className: "gbtn", type: "button", "aria-pressed": String(here?.id === id) }, sectionLabel(id));
     button.style.setProperty("--gc", groupChip(id, "", "span", e.sections).style.getPropertyValue("--gc"));
@@ -5538,10 +5695,10 @@ function renderEditor() {
   }), ...(here ? groupColour(e, here.id) : []));
   $("#edUndo").disabled = !e.undo.length;
   $("#edRedo").disabled = !e.redo.length;
-  $("#edThemes").replaceChildren(...app.themes.map((t) => {
+  if (!sameInputs("edThemes", app.loaded, shownTheme(e), here?.text)) $("#edThemes").replaceChildren(...app.themes.map((t) => {
     const button = el("button", { className: "theme", type: "button", "aria-pressed": String(t.id === shownTheme(e)) }, slide(here?.text || t.name, t), tileName(t.name));
     button.dataset.theme = t.id;
-    button.addEventListener("click", () => { e.theme = t.id; renderEditor(); lookPicked(e); });
+    button.addEventListener("click", () => { app.edit.theme = t.id; renderEditor(); lookPicked(app.edit); });
     return button;
   }));
   const pictures = (app.library.media?.list ?? []).filter((item) => item.kind === "image" || item.kind === "video");
@@ -5551,7 +5708,7 @@ function renderEditor() {
     $("#edSvcName").textContent = named("playlists", e.svc.playlist)?.name ?? e.svc.playlist;
   }
   // A playlist item can only add a background, so None is the song's own choice.
-  $("#edBgs").replaceChildren(...[...(e.svc?.on ? [] : [{ id: null, name: "None" }]), ...pictures].map((item) => {
+  if (!sameInputs("edBgs", app.loaded, e.background, e.svc?.on)) $("#edBgs").replaceChildren(...[...(e.svc?.on ? [] : [{ id: null, name: "None" }]), ...pictures].map((item) => {
     const button = el("button", { className: "gbtn", type: "button", "aria-pressed": String(item.id === e.background) }, item.name);
     if (item.id) {
       button.dataset.media = item.id;
@@ -5560,7 +5717,7 @@ function renderEditor() {
       mediaThumb(item.id).then((url) => { if (url) picture.src = url; });
       button.prepend(picture);
     }
-    button.addEventListener("click", () => { e.background = item.id; renderEditor(); lookPicked(e); });
+    button.addEventListener("click", () => { app.edit.background = item.id; renderEditor(); lookPicked(app.edit); });
     return button;
   }), el("button", { className: "btn sm", type: "button", id: "edBgPick" }, "From a file…"));
   $("#edKeyBox").hidden = !e.song.sections.some((s) => s.chords);
@@ -5596,7 +5753,7 @@ function renderEditor() {
   moveOptions($("#edMove"), here ? `As every ${sectionLabel(here.id)} slide` : "As its group", own);
   $("#edGroupMove").disabled = $("#edMove").disabled = !here;
   if (own) $("#edOwnMove").open = true;
-  $("#edSaved").textContent = e.saved;
+  showSaved(e);
   renderEditLive();
 }
 
@@ -5654,10 +5811,10 @@ function addSlide(copy) {
   remember(e);
   const [si, i] = e.at;
   const section = e.sections[si];
-  section.slides.splice(i + 1, 0, copy ? section.slides[i] : "New slide");
+  section.slides.splice(i + 1, 0, copy ? section.slides[i] : "");
   for (const list of SLIDE_OWN) section[list]?.splice(i + 1, 0, copy && list !== "keys" && section[list][i] ? structuredClone(section[list][i]) : null);
   e.at = [si, i + 1];
-  renderEditor();
+  typeOnSlide(e);
   saveEdit();
 }
 
@@ -5852,20 +6009,32 @@ function textTyped() {
   const sections = textSections($("#edText").value, e.sections[0]?.id ?? "verse-1");
   const ids = sections.map((s) => s.id);
   carryKeys(e, sections);
-  if (e.arrangement) e.arrangement = [...e.arrangement.filter((id) => ids.includes(id)), ...ids.filter((id) => !e.sections.some((s) => s.id === id))];
-  // Typed as text, a group keeps its slides' own boxes, labels and transitions in order.
-  e.sections = sections.map((s) => {
-    const was = e.sections.find((o) => o.id === s.id);
-    return { ...s, translation: was?.translation, ...Object.fromEntries(SLIDE_OWN.map((list) => [list, was?.[list]?.slice(0, s.slides.length)])), keys: s.keys, color: was?.color ?? null };
-  });
+  // What a slide or group has besides its words is taken from the song as this typing began, so one cut to
+  // paste elsewhere has it again.
+  const start = JSON.parse(e.undo.at(-1));
+  if (start.arrangement) e.arrangement = [...start.arrangement.filter((id) => ids.includes(id)), ...ids.filter((id) => !start.sections.some((s) => s.id === id))];
+  const own = new Map(start.sections.flatMap((s) => s.slides.flatMap((_, i) => (s.keys?.[i] ? [[s.keys[i], SLIDE_OWN.map((list) => s[list]?.[i] ?? null)]] : []))));
+  e.sections = sections.map((s) => ({
+    ...start.sections.find((o) => o.id === s.id), ...s,
+    ...Object.fromEntries(SLIDE_OWN.map((list, at) => [list, s.keys.map((key) => own.get(key)?.[at] ?? null)])), keys: s.keys,
+  }));
   e.at = [0, 0];
   renderEditor();
   saveEdit();
 }
 
+// True once it has left. A change the engine refused holds the editor open, except when the app is locked.
 function closeEditor() {
+  const e = app.edit;
+  if (e.fault && !locked()) {
+    e.leaving = true;
+    showSaved(e);
+    $("#edTheirs").focus();
+    return false;
+  }
   setMode("run");
   if (app.pick.kind === "cue") loadSlides(app.pick.cue);
+  return true;
 }
 
 // The colour of the picked slide's group, for its label here and on the operator's slides.
@@ -6660,7 +6829,7 @@ async function applyTheme(theme, target) {
     if (target.where === "playlist") storePlaylist(await invoke("playlist_theme", { id: target.playlist, theme: theme.id }));
     else {
       const fresh = await invoke("song", { id: target.song });
-      await invoke("song_replace", { song: target.where === "song"
+      await invoke("song_replace", { opened: fresh, song: target.where === "song"
         ? { ...fresh, theme: theme.id }
         : { ...fresh, sections: fresh.sections.map((s) => (s.id === target.section ? { ...s, theme: theme.id } : s)) } });
     }
@@ -8328,7 +8497,7 @@ async function poll() {
       const live = liveCue();
       if (live?.from && app.pick.kind === "words") pickCue(live.cue, live.from);
     }
-    if (app.edit?.unsent && !app.edit.saving) saveEdit();
+    for (const e of app.unsaved.values()) if (e.unsent && !e.saving) saveEdit(e);
   } catch (fault) {
     if (epoch !== app.epoch) return;
     app.link = linkFrom(fault);
@@ -8785,6 +8954,7 @@ function setThumbs(size) {
 
 function setMode(mode) {
   if (locked() && mode !== "run") return;
+  if (app.mode === "edit" && mode !== "edit") tellUnsaved(app.edit);
   app.mode = mode;
   if (mode !== "edit") {
     app.reportBack = null;
@@ -10891,20 +11061,21 @@ function fillSecond() {
 // The engine reads the reference, so the box takes every form the CLI does, such as "jn 3 16".
 async function pickPassage() {
   const ticket = ++app.refTicket;
+  const { pick } = app;
   const reference = $("#ref").value.trim();
   let passage = null;
   let fault = null;
   let hits = null;
   if (reference) {
     try {
-      passage = (await invoke("bible_lookup", { bible: app.pick.bible, lookup: { reference } })).passage;
+      passage = (await invoke("bible_lookup", { bible: pick.bible, lookup: { reference } })).passage;
     } catch (error) {
       fault = error;
     }
     // Words with no number aren't a reference, so they're looked for in the verses instead.
     if (!passage && fault?.status === 422 && !/\d/.test(reference)) {
       try {
-        const found = await invoke("bible_search", { bible: app.pick.bible, search: { words: reference } });
+        const found = await invoke("bible_search", { bible: pick.bible, search: { words: reference } });
         if (found.hits.length) {
           hits = found;
           fault = null;
@@ -10914,7 +11085,7 @@ async function pickPassage() {
       }
     }
   }
-  if (ticket !== app.refTicket) return;
+  if (ticket !== app.refTicket || app.pick !== pick) return;
   app.refFault = fault;
   showHits(hits);
   const per = $("#perSlide [aria-pressed=true]")?.dataset.per;
@@ -10928,8 +11099,11 @@ async function pickPassage() {
 $("#ref").addEventListener("input", pickPassage);
 
 async function passageLive() {
-  await pickPassage();
-  if (app.pick.cue && app.link === "up" && !app.sending) showSlide(app.pick.cue, 0, app.pick.from);
+  const { pick } = app;
+  const answered = pickPassage();
+  const ticket = app.refTicket;
+  await answered;
+  if (app.pick === pick && ticket === app.refTicket && pick.cue && app.link === "up" && !app.sending) showSlide(app.pick.cue, 0, app.pick.from);
 }
 
 function showHits(found) {
@@ -11150,7 +11324,7 @@ const KEYS_WHILE_FOLLOWING = new Set(["Backup Mac", "Library", "Help", "Search b
 // app's own: it visits every control in page order, and stays inside an open sheet or popover, where Esc
 // is the way out. `keyed` shows the focus ring until the next click; `data-ring` marks the control moved to,
 // as :focus doesn't match while the window is in the background.
-const TAB_STOPS = "button, a[href], input, select, textarea, summary, [tabindex], [contenteditable=true]";
+const TAB_STOPS = "button, a[href], input, select, textarea, summary, [tabindex], [contenteditable]";
 function tabStops() {
   const pop = [...$$(".pop:not([hidden])")].find((p) => p.contains(document.activeElement));
   const scope = document.querySelector("dialog[open]") ?? pop ?? document.body;
@@ -11170,7 +11344,10 @@ function tabTo(delta) {
     at = after < 0 ? stops.length : after;
     if (delta > 0) at -= 1;
   }
-  keyFocus(stops[(at + delta + stops.length) % stops.length]);
+  const to = (at + delta + stops.length) % stops.length;
+  // Leaving a number saves it, which may draw the controls after it again.
+  now.blur();
+  keyFocus(stops[to].isConnected ? stops[to] : tabStops()[to] ?? stops[to]);
 }
 
 function keyFocus(target) {
@@ -11328,9 +11505,13 @@ $("#quickText").addEventListener("keydown", (event) => {
 $("#quickCancel").addEventListener("click", () => closeQuick(true));
 $("#quickSave").addEventListener("click", () => saveQuick(true));
 $("#quickLater").addEventListener("click", () => saveQuick(false));
-$("#quickFull").addEventListener("click", () => {
+$("#quickFull").addEventListener("click", async () => {
   const q = app.quick;
-  closeQuick();
+  if (q && $("#quickText").value.trim() && $("#quickText").value !== q.words) {
+    await saveQuick(false);
+    if (app.quick) return;
+  }
+  closeQuick(true);
   if (q && slideEditable(q.cue)) openEditor(q.index);
 });
 $("#edUpdate").addEventListener("click", updateScreen);
@@ -11344,6 +11525,8 @@ $("#edFile").addEventListener("change", () => {
   if (file) importIntoSong(file);
 });
 $("#edDone").addEventListener("click", closeEditor);
+$("#edKeep").addEventListener("click", keepMine);
+$("#edTheirs").addEventListener("click", dropMine);
 $("#edScreens").addEventListener("click", (event) => {
   const button = event.target.closest("[data-ls]");
   if (!button || !app.edit) return;
@@ -11670,8 +11853,7 @@ $("#batchCancel").addEventListener("click", cancelBring);
 $("#batchRest").addEventListener("click", () => retryBring(true));
 $("#shelfReport").addEventListener("click", reopenReport);
 $("#edReport").addEventListener("click", () => {
-  closeEditor();
-  reopenReport();
+  if (closeEditor()) reopenReport();
 });
 $("#sheetBatch").addEventListener("cancel", (event) => {
   if (!app.batch?.running && !app.batch?.retrying) return;
