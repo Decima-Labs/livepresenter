@@ -9909,12 +9909,13 @@ async function loadDecklink(fill) {
   renderDecklink(fill);
 }
 
-// Listing the cards holds up the frames and sound going to them, so while one is sending only its state is read.
+// Listing the cards holds up the frames and sound going to them, so while one is sending only its state is read,
+// until another engine is the one sending.
 async function refreshDecklink() {
   if (app.mode !== "setup" || app.pane !== "decklink") return;
   if (!DL_FEEDS.some((feed) => app.decklink?.status?.[feed]?.running)) return loadDecklink(false);
   const read = await invoke("outputs").catch(() => null);
-  if (!read) return loadDecklink(false);
+  if (!read || read.engine !== app.decklink.engine) return loadDecklink(false);
   app.decklink.status = read.decklink;
   renderDecklink(false);
 }

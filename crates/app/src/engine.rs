@@ -240,6 +240,10 @@ impl Engine {
         };
         Ok(Client::from_home(home, token)?.anyway(true))
     }
+
+    fn pid(&self) -> Option<u32> {
+        crate::bundled::engine_pid(self.home.as_deref()?)
+    }
 }
 
 /// Where a remote such as Companion points, and the keys remotes hold now.
@@ -584,6 +588,7 @@ pub fn screen_display_choose(
 
 #[derive(serde::Serialize)]
 pub struct Outputs {
+    engine: Option<u32>,
     decklink: livepresenter_api::DeckLinkStatus,
     ndi: livepresenter_api::NdiStatus,
 }
@@ -591,8 +596,10 @@ pub struct Outputs {
 // Only the status reads: listing the cards asks the driver, too slow to repeat every few seconds.
 #[tauri::command(async)]
 pub fn outputs(engine: tauri::State<'_, Engine>) -> Result<Outputs, Fault> {
+    let pid = engine.pid();
     let client = engine.client()?;
     Ok(Outputs {
+        engine: pid,
         decklink: client.decklink_status()?,
         ndi: client.ndi()?,
     })
@@ -600,14 +607,18 @@ pub fn outputs(engine: tauri::State<'_, Engine>) -> Result<Outputs, Fault> {
 
 #[derive(serde::Serialize)]
 pub struct DeckLink {
+    /// The engine that listed the cards, read before asking so a restart in between shows as a change.
+    engine: Option<u32>,
     report: livepresenter_api::DeckLinkReport,
     status: livepresenter_api::DeckLinkStatus,
 }
 
 #[tauri::command(async)]
 pub fn decklink(engine: tauri::State<'_, Engine>) -> Result<DeckLink, Fault> {
+    let pid = engine.pid();
     let client = engine.client()?;
     Ok(DeckLink {
+        engine: pid,
         report: client.decklink()?,
         status: client.decklink_status()?,
     })
