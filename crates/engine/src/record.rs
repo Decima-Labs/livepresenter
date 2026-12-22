@@ -95,6 +95,8 @@ struct Inner {
     chosen: Store<Option<Chosen>>,
     /// Where the recording going to a file is kept while it goes.
     kept: PathBuf,
+    /// Held by the one status that is asking the drives.
+    asking: Arc<tokio::sync::Mutex<()>>,
 }
 
 /// A folder chosen for recordings and where its drive was mounted then. A folder left at that path
@@ -149,8 +151,18 @@ struct Going {
 #[derive(Debug, Default)]
 struct State {
     job: Option<Job>,
+    drives: Drives,
     last_file: Option<PathBuf>,
     problem: Option<String>,
+}
+
+/// What the drives recordings go to said when a status last asked them.
+#[derive(Debug, Default)]
+struct Drives {
+    folder_problem: Option<String>,
+    free: Option<u64>,
+    /// The movie then being written, its size and the space left beside it.
+    movie: Option<(PathBuf, u64, Option<u64>)>,
 }
 
 #[derive(Debug)]
@@ -194,6 +206,7 @@ impl Recorder {
             movies,
             chosen: Store::open(engine_home.join(livepresenter_api::home::RECORD_FOLDER_FILE))?,
             kept: engine_home.join(livepresenter_api::home::RECORDING_FILE),
+            asking: Arc::default(),
         };
         Ok(Self {
             inner: Arc::new(inner),
@@ -223,27 +236,57 @@ impl Recorder {
         Ok(self.status())
     }
 
+    /// How the recording is going, asking the drives, which can take a while to answer.
     pub fn status(&self) -> RecordStatus {
-        let chosen = self.inner.chosen.get();
-        let folder_problem = chosen.as_ref().and_then(|chosen| chosen.check().err());
-        let folder = match &chosen {
-            Some(chosen) if folder_problem.is_none() => &chosen.folder,
-            _ => &self.inner.movies,
+        let drives = self.inner.ask_drives();
+        self.inner.lock().drives = drives;
+        self.last_status()
+    }
+
+    /// The same, from a drive that may not answer in time: past `within`, what it last said. One
+    /// thread at most waits on it, and not one of Tokio's, which an engine quitting waits for.
+    pub async fn status_within(&self, within: Duration) -> RecordStatus {
+        let asked = async {
+            let turn = Arc::clone(&self.inner.asking).lock_owned().await;
+            let (tell, told) = tokio::sync::oneshot::channel();
+            let recorder = self.clone();
+            std::thread::Builder::new()
+                .name("record-status".into())
+                .spawn(move || {
+                    let _ = tell.send(recorder.status());
+                    drop(turn);
+                })
+                .ok()?;
+            told.await.ok()
         };
-        let free = disk_free(folder);
-        let going = self
-            .inner
-            .lock()
-            .job
-            .as_ref()
-            .and_then(|job| job.file.clone());
-        let left = going.as_deref().and_then(disk_free);
+        if let Ok(Some(status)) = tokio::time::timeout(within, asked).await {
+            return status;
+        }
+        let mut status = self.last_status();
+        if status.recording.is_some() && status.problem.is_none() {
+            status.problem = Some("the drive being recorded to isn't answering".to_owned());
+        }
+        status
+    }
+
+    fn last_status(&self) -> RecordStatus {
+        let chosen = self.inner.chosen.get().map(|chosen| chosen.folder);
         let state = self.inner.lock();
+        let drives = &state.drives;
+        let folder_problem = chosen.as_ref().and(drives.folder_problem.clone());
+        let folder = chosen
+            .as_ref()
+            .filter(|_| folder_problem.is_none())
+            .unwrap_or(&self.inner.movies);
         RecordStatus {
             recording: state.job.as_ref().and_then(|job| {
                 let file = job.file.as_ref()?;
                 let seconds = job.started.elapsed().as_secs();
-                let bytes = std::fs::metadata(file).map_or(0, |meta| meta.len());
+                let (bytes, left) = drives
+                    .movie
+                    .as_ref()
+                    .filter(|(movie, ..)| movie == file)
+                    .map_or((0, None), |(_, bytes, left)| (*bytes, *left));
                 let rate = usual_rate(job.format).max(bytes / seconds.max(10));
                 Some(Recording {
                     feed: job.feed,
@@ -257,11 +300,9 @@ impl Recorder {
                 })
             }),
             folder: folder.display().to_string(),
-            chosen_folder: chosen
-                .as_ref()
-                .map(|chosen| chosen.folder.display().to_string()),
+            chosen_folder: chosen.as_ref().map(|folder| folder.display().to_string()),
             folder_problem,
-            disk_free_bytes: free,
+            disk_free_bytes: drives.free,
             last_file: state
                 .last_file
                 .as_ref()
@@ -461,7 +502,7 @@ impl Recorder {
     ///
     /// # Errors
     /// Nothing is recording.
-    pub fn stop(&self) -> Result<RecordStatus, Refusal> {
+    pub fn stop(&self) -> Result<(), Refusal> {
         let mut state = self.inner.lock();
         let Some(job) = state.job.as_mut() else {
             return Err(Refusal::NotRecording);
@@ -480,14 +521,33 @@ impl Recorder {
                 .unwrap_or_else(PoisonError::into_inner)
                 .0;
         }
-        drop(state);
-        Ok(self.status())
+        Ok(())
     }
 }
 
 impl Inner {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Asks without the state locked, since the screens and the sound wait for that lock.
+    fn ask_drives(&self) -> Drives {
+        let chosen = self.chosen.get();
+        let folder_problem = chosen.as_ref().and_then(|chosen| chosen.check().err());
+        let folder = match &chosen {
+            Some(chosen) if folder_problem.is_none() => &chosen.folder,
+            _ => &self.movies,
+        };
+        let going = self.lock().job.as_ref().and_then(|job| job.file.clone());
+        Drives {
+            free: disk_free(folder),
+            movie: going.map(|file| {
+                let bytes = std::fs::metadata(&file).map_or(0, |meta| meta.len());
+                let left = disk_free(&file);
+                (file, bytes, left)
+            }),
+            folder_problem,
+        }
     }
 
     /// Keeps the recording to a file that is going, under the lock so one that ended, and was

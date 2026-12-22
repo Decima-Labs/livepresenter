@@ -1,6 +1,8 @@
 //! Recording a screen with the mixed sound ([`crate::record`]): whether one is going, starting
 //! one, stopping it and choosing the folder they go in.
 
+use std::time::Duration;
+
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Extension, State};
 use axum::response::{IntoResponse, Response};
@@ -13,6 +15,9 @@ use super::{Access, Door, Shared, guarded, object_body, problem, unarmed_agent};
 use crate::app::UserEvent;
 use crate::record::Refusal;
 use crate::tokens::Caller;
+
+/// How long a status waits for the drive recordings go to before it gives what the drive last said.
+const DRIVE_WAIT: Duration = Duration::from_secs(1);
 
 pub(super) fn routes() -> Router<Shared> {
     Router::new()
@@ -41,11 +46,8 @@ pub(super) async fn resume(shared: Shared) {
 }
 
 async fn status(State(shared): State<Shared>) -> Response {
-    let recorder = shared.bus.taps().record.clone();
-    match tokio::task::spawn_blocking(move || recorder.status()).await {
-        Ok(status) => Json(status).into_response(),
-        Err(_) => problem(ProblemCode::RecordFailed, "the recorder stopped"),
-    }
+    let recorder = &shared.bus.taps().record;
+    Json(recorder.status_within(DRIVE_WAIT).await).into_response()
 }
 
 async fn choose_folder(
@@ -123,10 +125,10 @@ async fn stop(State(shared): State<Shared>, Extension(caller): Extension<Caller>
 pub(super) async fn end(shared: &Shared, by: &str) -> Response {
     let recorder = shared.bus.taps().record.clone();
     match tokio::task::spawn_blocking(move || recorder.stop()).await {
-        Ok(Ok(status)) => {
+        Ok(Ok(())) => {
             tracing::info!(by, "recording stopped");
             let _ = shared.proxy.send_event(UserEvent::Record);
-            Json(status).into_response()
+            status(State(shared.clone())).await
         }
         Ok(Err(refusal)) => refused(&refusal),
         Err(_) => problem(ProblemCode::RecordFailed, "the recorder stopped"),

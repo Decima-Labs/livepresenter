@@ -7208,7 +7208,7 @@
             ]
           },
           "problem": {
-            "description": "Why the last recording stopped on its own, if it did; while one is going, what had it go on\nin a new file or outside the folder chosen, if anything did.",
+            "description": "Why the last recording stopped on its own, if it did; while one is going, what had it go on\nin a new file or outside the folder chosen, if anything did, or that its drive isn't answering.",
             "type": [
               "string",
               "null"

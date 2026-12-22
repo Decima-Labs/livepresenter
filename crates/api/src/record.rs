@@ -110,7 +110,7 @@ pub struct RecordStatus {
     /// The file the last recording made, once it has finished.
     pub last_file: Option<String>,
     /// Why the last recording stopped on its own, if it did; while one is going, what had it go on
-    /// in a new file or outside the folder chosen, if anything did.
+    /// in a new file or outside the folder chosen, if anything did, or that its drive isn't answering.
     pub problem: Option<String>,
 }
 

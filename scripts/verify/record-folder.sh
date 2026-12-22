@@ -6,10 +6,13 @@
 # taken for it: status and the next recording say the drive isn't connected and the movie goes in the Movies folder.
 # Back on the Mac, the drive takes recordings again. A drive that can only be read sends recordings to the Movies
 # folder too. A folder that isn't there, a relative one, a file and a read-only drive are refused and leave the choice
-# as it was. --movies puts recordings back in the Movies folder.
+# as it was. While the drive takes 5 s to answer each question about the movie on it (slow_drive.c), words show and clear
+# as ever, status still answers with the recording going and says the drive isn't answering, no more than one status
+# waits on the drive, and the movie plays. --movies puts recordings back in the Movies folder.
 # Paths: ^crates/engine/src/(record|settings|ffmpeg)\.rs$
 # Paths: ^crates/engine/src/server/record_routes\.rs$
 # Paths: ^crates/(api|cli)/src/record\.rs$
+# Paths: ^scripts/verify/slow_drive\.c$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/record-folder.sh [--bin <dir>]: records to a folder on a disk image that comes and goes, and checks where each movie lands"
@@ -46,7 +49,8 @@ trap 'stop_pid "$engine_pid"; hdiutil detach -quiet -force "$drive" 2> /dev/null
 shasum -a 256 "$engine" "$cli" > "$evidence/revision.txt"
 
 start_engine() {
-  HOME="$mac" TMPDIR="$scratch/" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$LIVEPRESENTER_HOME" > "$evidence/$1.log" 2>&1 &
+  HOME="$mac" TMPDIR="$scratch/" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" LP_SLOW_DRIVE="$scratch/slow" DYLD_INSERT_LIBRARIES="$scratch/slow_drive.dylib" \
+    "$engine" --home "$LIVEPRESENTER_HOME" > "$evidence/$1.log" 2>&1 &
   engine_pid=$!
   wait_engine "$engine_pid" "$LIVEPRESENTER_HOME" || { fail "the engine never started; $(tail -c 300 "$evidence/$1.log")"; exit 1; }
 }
@@ -79,11 +83,26 @@ refused() {
   "$cli" record folder "$2" > "$evidence/$1.json" 2>&1 && { fail "$3 was taken: $(cat "$evidence/$1.json")"; return; }
   grep -q "$4" "$evidence/$1.json" && ok "$3 is refused: $(tail -1 "$evidence/$1.json" | cut -c1-200)" || fail "$3 is refused without saying why: $(cat "$evidence/$1.json")"
 }
+# timed <name> <action...>: adds how long the CLI took over it, its exit code and what it said to <name>.jsonl
+timed() {
+  python3 -I -c 'import json,subprocess,sys,time
+began = time.monotonic(); run = subprocess.run(sys.argv[1:], capture_output=True, text=True)
+print(json.dumps([round(time.monotonic() - began, 2), run.returncode, run.stdout or run.stderr]))' "$cli" "${@:2}" >> "$evidence/$1.jsonl"
+}
+# quick <name> <seconds> <expression>: whether each action timed worked within that, and all their answers, as a, pass
+quick() {
+  python3 -I -c 'import json,sys
+t = [json.loads(line) for line in open(sys.argv[1])]; a = [json.loads(said) if not code else {} for _, code, said in t]
+print(f"{len(t)} asked, the slowest took {max(took for took, _, _ in t)} s")
+sys.exit(0 if all(code == 0 and took < float(sys.argv[2]) for took, code, _ in t) and eval(sys.argv[4], {"a": a, "folder": sys.argv[3]}) else 1)' \
+    "$evidence/$1.jsonl" "$2" "$folder" "$3" 2>> "$log"
+}
 away='r["folder"]==movies and r["chosen_folder"]==folder and "SSD isn" in r["folder_problem"]'
 there='r["folder"]==folder and r["chosen_folder"]==folder and r["folder_problem"] is None'
 
 setup hdiutil create -quiet -size 900m -type SPARSE -fs APFS -volname record-folder-loop "$scratch/ssd.sparseimage"
 setup mkdir -p "$drive"
+setup cc -dynamiclib -O1 -Wall -Werror -o "$scratch/slow_drive.dylib" "$root/scripts/verify/slow_drive.c"
 plug
 setup mkdir -p "$folder"
 start_engine engine
@@ -124,6 +143,28 @@ plug
 says back "back on the Mac, the drive takes recordings again" "$there" status
 says back-start "and the next one goes there, with nothing to say" 'g["file"].startswith(folder+"/") and r["problem"] is None' start
 movie back
+
+says slow-start "a recording starts on a drive about to turn slow" 'g["file"].startswith(folder+"/")' start
+hold 3
+"$cli" record status > /dev/null 2>> "$log"
+setup touch "$scratch/slow"
+polls=()
+for n in 1 2 3 4 5 6; do
+  timed slow-status record status &
+  polls+=($!)
+  timed slow-live live show "While the drive is slow, $n"
+  hold 1
+  timed slow-live live clear
+done
+wait "${polls[@]}"
+setup mv "$scratch/slow" "$evidence/slow-waiting.txt"
+said="$(quick slow-live 2.5 True)" && ok "words show and clear while the drive is slow to answer: $said" || fail "words waited on the recording's drive: $said"
+said="$(quick slow-status 4 'all(s["recording"] and s["recording"]["file"].startswith(folder+"/") and s["recording"]["bytes"] > 0 for s in a) and any("answering" in (s["problem"] or "") for s in a)')" \
+  && ok "status still answers then, with the recording going, and says the drive isn't answering: $said" || fail "status while the drive is slow: $said $(cut -c1-400 "$evidence/slow-status.jsonl")"
+most="$(sort -n "$evidence/slow-waiting.txt" | tail -1)"
+[ "${most:-0}" -ge 1 ] && [ "$most" -le 2 ] && ok "at most one status and the recording's own look at its disk waited on the drive" || fail "${most:-0} waited on the drive at once"
+movie slow
+[[ "$file" == "$folder/"* ]] && plays slow && ok "the movie made while the drive was slow plays" || fail "with the drive slow the movie is ${file:-nowhere}"
 eject
 plug -readonly
 says locked "a drive that can only be read sends recordings to the Movies folder" 'r["folder"]==movies and "written" in r["folder_problem"]' status
