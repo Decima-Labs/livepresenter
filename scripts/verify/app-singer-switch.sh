@@ -21,6 +21,7 @@
 # Paths: ^crates/api/src/singer\.rs$
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 # Paths: ^scripts/speech-model\.sh$
+# Runs alone: it gives a sung line 30 s to be heard, and on a loaded Mac the speech model can miss it
 loop=app-singer-switch
 usage="usage: scripts/verify/app-singer-switch.sh [--bin <dir>]: plays two spoken hymns on a made-up Dante input and proves Switch puts the matching playlist song or group live from the words heard"
 snap='const t=(s)=>($(s)||{}).textContent||"";const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const p=(s)=>($(s)||{}).getAttribute?.("aria-pressed")||"";return {tag,shown:v("#heard"),words:t("#heardWords"),sure:t("#heardSure"),switchShown:v("#singerSwitch"),switchOn:p("#singerSwitch"),whatson:($("#whatson")||{}).dataset?.live||"",whatsonText:t("#whatson")}'

@@ -22,6 +22,7 @@
 # Paths: ^crates/app/
 # Paths: ^crates/api/src/singer\.rs$
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
+# Runs alone: it gives the first line 8 s to be heard, and on a loaded Mac the speech model can take 12 s
 loop=app-singer-follow
 usage="usage: scripts/verify/app-singer-follow.sh [--bin <dir>]: sings Amazing Grace on a made-up Dante input's channel 2 and proves the live song's slide follows the words sung"
 snap='return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),mode:app.mode,follow:($("#edFollow")||{}).checked??null,saved:($("#edSaved")||{}).textContent||""}'
