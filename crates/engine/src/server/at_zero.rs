@@ -60,6 +60,8 @@ async fn its_item_live(shared: &Shared, timer: &TimerId) -> bool {
 
 async fn reached(shared: &Shared, timer: &TimerId, at_zero: AtZero) {
     tracing::info!(%timer, "a timer reached zero");
+    // What a person is putting up holds the turn, so each look at the screens waits for it.
+    let turn = Arc::clone(&shared.live).lock_owned().await;
     let reads_it = shared
         .ticking
         .lock()
@@ -67,7 +69,6 @@ async fn reached(shared: &Shared, timer: &TimerId, at_zero: AtZero) {
         .as_ref()
         .is_some_and(|ticking| ticking.timers.iter().any(|(_, id)| id == timer));
     if reads_it {
-        let turn = Arc::clone(&shared.live).lock_owned().await;
         let cleared = perform(
             shared,
             Command::Live(LiveCmd::ClearMessage(ClearMessage {})),
@@ -77,6 +78,8 @@ async fn reached(shared: &Shared, timer: &TimerId, at_zero: AtZero) {
         if !cleared.status().is_success() {
             tracing::warn!(status = %cleared.status(), "the countdown's message didn't come off at zero");
         }
+    } else {
+        drop(turn);
     }
     if let Some(fade) = at_zero.fade_music_ms {
         let fade = Duration::from_millis(u32::from(fade).into());
@@ -88,8 +91,8 @@ async fn reached(shared: &Shared, timer: &TimerId, at_zero: AtZero) {
             tracing::warn!("the walk-in music didn't fade at zero");
         }
     }
+    let turn = Arc::clone(&shared.live).lock_owned().await;
     if at_zero.next && its_item_live(shared, timer).await {
-        let turn = Arc::clone(&shared.live).lock_owned().await;
         let response = perform(shared, Command::Live(LiveCmd::Next(Next {})), holding(turn)).await;
         if !response.status().is_success() {
             tracing::warn!(status = %response.status(), "the playlist's next item didn't go up at zero");
@@ -99,7 +102,6 @@ async fn reached(shared: &Shared, timer: &TimerId, at_zero: AtZero) {
     let Some(place) = at_zero.go else {
         return;
     };
-    let turn = Arc::clone(&shared.live).lock_owned().await;
     let response = match first_from(shared, &place, Step::Next).await {
         Some(Reached::Slide(show)) => {
             perform(shared, Command::Live(LiveCmd::ShowCue(show)), holding(turn)).await
