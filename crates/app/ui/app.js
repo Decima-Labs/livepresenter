@@ -3141,7 +3141,9 @@ async function welcomeUse() {
   // it later says so instead of moving the screen onto whatever display is left. One unplugged
   // since can't be chosen, so a screen already waiting for it goes on waiting.
   await loadDisplays();
-  for (const [screen, value] of Object.entries(welcome.picks)) {
+  for (const [screen, pick] of Object.entries(welcome.picks)) {
+    // A screen nobody picked for, with no display suggested, stays wherever the engine has it by now.
+    const value = welcome.picked[screen] || pick?.startsWith("display:") ? pick : placeOf(screen);
     if (!value || (value === placeOf(screen) && !connected(value))) continue;
     await displayChoose(screen, value.startsWith("display:") ? { to: "display", display: value.slice("display:".length), full_screen: true } : { to: value });
     if (app.displayRefused) {
