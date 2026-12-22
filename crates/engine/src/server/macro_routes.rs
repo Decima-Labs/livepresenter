@@ -17,7 +17,7 @@ use livepresenter_api::{Problem, ProblemCode, Scope, routes};
 use tokio::sync::OwnedMutexGuard;
 
 use super::song_routes::refused;
-use super::touches::Touches;
+use super::touches::{self, Item, Stored, Touches};
 use super::{
     Access, Shared, Turn, cue_macros, forbidden, guarded, holding, object_body, performed, problem,
     reclaim,
@@ -32,13 +32,17 @@ type Id = Result<Path<String>, PathRejection>;
 const STEP_PROBLEM_BYTES: usize = 64 * 1024;
 
 pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
-    let write = |route| guarded(Access::Library(Touches::Body), route);
+    let write = |touches, route| guarded(Access::Library(touches), route);
     router
         .route(
             routes::MACROS,
-            guarded(Access::Scope(Scope::LibraryRead), get(list)).merge(write(post(add))),
+            guarded(Access::Scope(Scope::LibraryRead), get(list))
+                .merge(write(Touches::Body, post(add))),
         )
-        .route(routes::MACRO, write(put(update).delete(remove)))
+        .route(
+            routes::MACRO,
+            write(Touches::Named(Stored::Macro), put(update).delete(remove)),
+        )
 }
 
 /// Runs a stored macro's commands in order with the turn held throughout, so no other command
@@ -187,6 +191,7 @@ async fn add(
 ) -> Response {
     match object_body::<Macro>(body) {
         Ok(stored) => unrunnable(&shared, &caller, &stored)
+            .or(touches::refusal(&shared, &caller, [Item::Macro(stored.id.clone())]).await)
             .unwrap_or_else(|| logged(&caller, "added", shared.macros.add(stored))),
         Err(response) => *response,
     }

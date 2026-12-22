@@ -2,18 +2,21 @@
 //! themselves, so an assistant nobody armed can't change it by writing to the library. Every
 //! library write says at its route what it touches, and is refused here.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use axum::response::Response;
+use livepresenter_api::command::{Command, LiveCmd};
 use livepresenter_api::library::{
-    BibleId, Cue, LayoutId, MediaId, MessageId, PlaylistId, Slide, SongId, StageLayoutId, TimerId,
+    BibleId, Cue, LayoutId, LookId, MacroId, MediaId, MessageId, PlaylistId, Slide, SongId,
+    StageLayoutId, TimerId,
 };
+use livepresenter_api::macros::Macro;
 use livepresenter_api::screens::{OutputName, Wall};
 use livepresenter_api::settings::Settings;
 use livepresenter_api::{ArmedScope, Live, ProblemCode, State, ThemeId};
 
-use super::{ARM_FIRST, Shared, UserEvent, ask, item_at, placed, problem, trusted};
+use super::{ARM_FIRST, Shared, UserEvent, ask, item_at, problem, trusted};
 use crate::tokens::Caller;
 use crate::uses::Uses;
 
@@ -40,6 +43,8 @@ pub(super) enum Stored {
     Playlist,
     StageLayout,
     Message,
+    Macro,
+    Look,
 }
 
 impl Stored {
@@ -55,6 +60,8 @@ impl Stored {
             Self::Playlist => id.try_into().ok().map(Item::Playlist),
             Self::StageLayout => id.try_into().ok().map(Item::StageLayout),
             Self::Message => id.try_into().ok().map(Item::Message),
+            Self::Macro => id.try_into().ok().map(Item::Macro),
+            Self::Look => id.try_into().ok().map(Item::Look),
         }
     }
 }
@@ -74,6 +81,8 @@ pub(super) enum Item {
     LivePlaylist(PlaylistId),
     StageLayout(StageLayoutId),
     Message(MessageId),
+    Macro(MacroId),
+    Look(LookId),
     /// Which theme the settings give songs.
     SongTheme,
     /// Which theme the settings give lower thirds.
@@ -92,6 +101,8 @@ impl fmt::Display for Item {
             Self::Playlist(id) | Self::LivePlaylist(id) => write!(f, "the playlist {id}"),
             Self::StageLayout(id) => write!(f, "the stage layout {id}"),
             Self::Message(id) => write!(f, "the message {id}"),
+            Self::Macro(id) => write!(f, "the macro {id}"),
+            Self::Look(id) => write!(f, "the look {id}"),
             Self::SongTheme => f.write_str("the settings' song theme"),
             Self::LowerThirdTheme => f.write_str("the settings' lower-third theme"),
         }
@@ -101,12 +112,23 @@ impl fmt::Display for Item {
 const LIVE: &str = "live on the screens";
 const BY_ITSELF: &str = "going up by itself, item after item";
 const AT_ZERO: &str = "what a started timer puts up at zero";
+const RUN: &str = "run by an item in use";
+const STEP: &str = "in a macro an item in use runs";
+
+/// What goes up by itself after the items found so far.
+#[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
+enum Ahead {
+    Playlist(PlaylistId),
+    /// What the timer puts up at zero, with the playlist its item goes up from, if one does.
+    Zero(TimerId, Option<PlaylistId>),
+}
 
 /// Each item in use, with where.
 pub(super) struct InUse<'a> {
     shared: &'a Shared,
     settings: Settings,
     items: BTreeMap<Item, &'static str>,
+    ahead: Vec<(Ahead, &'static str)>,
 }
 
 /// Refuses an agent a change to `items` when one is in use, unless it may run the screens now.
@@ -174,11 +196,23 @@ impl<'a> InUse<'a> {
             shared,
             settings: shared.settings.get(),
             items: BTreeMap::new(),
+            ahead: Vec::new(),
         };
         used.live(&state);
         used.over_the_slide(&state);
         used.timers(&state);
         used.outputs();
+        // A chain of timers and playlists can come round to one it started from.
+        let mut followed = BTreeSet::new();
+        while let Some((ahead, place)) = used.ahead.pop() {
+            if !followed.insert(ahead.clone()) {
+                continue;
+            }
+            match ahead {
+                Ahead::Playlist(id) => used.playlist(&id, place),
+                Ahead::Zero(timer, from) => used.zero(&timer, from),
+            }
+        }
         Ok(used)
     }
 
@@ -195,6 +229,10 @@ impl<'a> InUse<'a> {
 
     fn note(&mut self, item: Item, place: &'static str) {
         self.items.entry(item).or_insert(place);
+    }
+
+    fn goes_up(&mut self, id: &PlaylistId, place: &'static str) {
+        self.ahead.push((Ahead::Playlist(id.clone()), place));
     }
 
     fn live(&mut self, state: &State) {
@@ -224,14 +262,16 @@ impl<'a> InUse<'a> {
                     }
                     Slide::Input { .. } => {}
                 }
-                self.cue(cue, LIVE);
+                let from = from.as_ref().map(|from| &from.playlist);
+                self.cue(cue, from, LIVE);
                 if let Some(from) = from {
-                    self.note(Item::LivePlaylist(from.playlist.clone()), LIVE);
-                    let goes = placed(self.shared, (**from).clone(), cue)
-                        .and_then(|place| item_at(self.shared, &place))
-                        .is_some_and(|item| goes_on(&item));
+                    self.note(Item::LivePlaylist(from.clone()), LIVE);
+                    // Any of them, since an edit can leave another of its items standing for the
+                    // live one.
+                    let held = self.shared.songs.playlist(from);
+                    let goes = held.is_some_and(|held| held.items.iter().any(goes_on));
                     if goes || self.shared.singer.get().switch {
-                        self.playlist(&from.playlist, BY_ITSELF);
+                        self.goes_up(from, BY_ITSELF);
                     }
                 }
             }
@@ -264,35 +304,27 @@ impl<'a> InUse<'a> {
     fn timers(&mut self, state: &State) {
         for reading in &state.timers {
             self.note(Item::Timer(reading.timer.clone()), "started");
-            let Some(at_zero) = self
-                .shared
-                .timers
-                .find(&reading.timer)
-                .and_then(|timer| timer.at_zero)
-            else {
-                continue;
-            };
-            if at_zero.next
-                && let Live::Cue {
-                    cue: Cue::Timer { timer, .. },
-                    from: Some(from),
-                    ..
-                } = &state.live
-                && *timer == reading.timer
-            {
-                self.playlist(&from.playlist, AT_ZERO);
+            self.ahead
+                .push((Ahead::Zero(reading.timer.clone(), None), AT_ZERO));
+        }
+    }
+
+    fn zero(&mut self, timer: &TimerId, from: Option<PlaylistId>) {
+        let timer = self.shared.timers.find(timer);
+        let Some(at_zero) = timer.and_then(|timer| timer.at_zero) else {
+            return;
+        };
+        if let Some(from) = from.filter(|_| at_zero.next) {
+            self.goes_up(&from, AT_ZERO);
+        }
+        let Some(place) = at_zero.go else { return };
+        self.note(Item::Playlist(place.playlist.clone()), AT_ZERO);
+        self.note(Item::LivePlaylist(place.playlist.clone()), AT_ZERO);
+        if let Some(cue) = item_at(self.shared, &place) {
+            if goes_on(&cue) {
+                self.goes_up(&place.playlist, AT_ZERO);
             }
-            let Some(place) = at_zero.go else { continue };
-            match item_at(self.shared, &place) {
-                Some(cue) if goes_on(&cue) => self.playlist(&place.playlist, AT_ZERO),
-                first => {
-                    self.note(Item::Playlist(place.playlist.clone()), AT_ZERO);
-                    self.note(Item::LivePlaylist(place.playlist), AT_ZERO);
-                    if let Some(cue) = first {
-                        self.cue(&cue, AT_ZERO);
-                    }
-                }
-            }
+            self.cue(&cue, Some(&place.playlist), AT_ZERO);
         }
     }
 
@@ -313,18 +345,58 @@ impl<'a> InUse<'a> {
         self.note(Item::LivePlaylist(id.clone()), place);
         let items = self.shared.songs.playlist(id).map(|held| held.items);
         for cue in items.iter().flatten() {
-            self.cue(cue, place);
+            self.cue(cue, Some(id), place);
         }
     }
 
-    fn cue(&mut self, cue: &Cue, place: &'static str) {
+    fn cue(&mut self, cue: &Cue, from: Option<&PlaylistId>, place: &'static str) {
         let mut uses = Uses::default();
+        self.shown(cue, from, &mut uses);
+        self.uses(uses, place);
+    }
+
+    /// What `cue` shows, into `uses`, and the timer it starts.
+    fn shown(&mut self, cue: &Cue, from: Option<&PlaylistId>, uses: &mut Uses) {
         uses.cue(cue);
         if matches!(cue, Cue::Song { theme: None, .. } | Cue::Timer { .. }) {
             self.note(Item::SongTheme, "what an item in use is shown in");
             uses.themes.extend(self.settings.song_theme.clone());
         }
-        self.uses(uses, place);
+        if let Cue::Timer { timer, .. } = cue {
+            self.ahead
+                .push((Ahead::Zero(timer.clone(), from.cloned()), AT_ZERO));
+        }
+    }
+
+    /// What a macro's steps name, and what they set going.
+    fn steps(&mut self, stored: &Macro) -> Uses {
+        let mut uses = Uses::default();
+        for command in stored.commands.commands() {
+            uses.command(command);
+            let Command::Live(command) = command;
+            match command {
+                LiveCmd::ShowCue(show) => {
+                    let from = show.from.as_ref().map(|from| &from.playlist);
+                    self.shown(&show.cue, from, &mut uses);
+                    if let Some(from) = from {
+                        self.note(Item::LivePlaylist(from.clone()), STEP);
+                        if goes_on(&show.cue) {
+                            self.goes_up(from, STEP);
+                        }
+                    }
+                }
+                LiveCmd::StartTimer(on) => {
+                    self.ahead
+                        .push((Ahead::Zero(on.timer.clone(), None), AT_ZERO));
+                }
+                LiveCmd::ShowLowerThird(_) => {
+                    self.note(Item::LowerThirdTheme, STEP);
+                    uses.themes.extend(self.settings.lower_third_theme.clone());
+                }
+                _ => {}
+            }
+        }
+        uses
     }
 
     fn theme(&mut self, theme: Option<ThemeId>, place: &'static str) {
@@ -333,32 +405,58 @@ impl<'a> InUse<'a> {
         self.uses(uses, place);
     }
 
-    /// Everything `uses` names, with what those songs, layouts and themes show in turn.
-    fn uses(&mut self, mut uses: Uses, place: &'static str) {
-        for id in std::mem::take(&mut uses.songs) {
-            if let Some(song) = self.shared.songs.find(&id) {
-                uses.song(&song);
+    /// Everything `uses` names, with what those songs, macros, layouts, looks and themes use in turn.
+    fn uses(&mut self, uses: Uses, place: &'static str) {
+        let mut left = vec![(uses, place)];
+        while let Some((mut uses, place)) = left.pop() {
+            for id in std::mem::take(&mut uses.songs) {
+                if let Some(song) = self.shared.songs.find(&id) {
+                    uses.song(&song);
+                }
+                self.note(Item::Song(id), place);
             }
-            self.note(Item::Song(id), place);
-        }
-        for id in std::mem::take(&mut uses.layouts) {
-            if let Some(layout) = self.shared.layouts.find(&id) {
-                uses.items(&layout.items);
+            for id in std::mem::take(&mut uses.macros) {
+                let named = Item::Macro(id.clone());
+                if self.items.contains_key(&named) {
+                    continue;
+                }
+                self.note(named, RUN);
+                if let Some(stored) = self.shared.macros.find(&id) {
+                    left.push((self.steps(&stored), STEP));
+                }
             }
-            self.note(Item::Layout(id), place);
-        }
-        for id in std::mem::take(&mut uses.themes) {
-            if let Some(theme) = self.shared.themes.find(&id) {
-                uses.theme(&theme);
+            for id in std::mem::take(&mut uses.layouts) {
+                if let Some(layout) = self.shared.layouts.find(&id) {
+                    uses.items(&layout.items);
+                }
+                self.note(Item::Layout(id), place);
             }
-            self.note(Item::Theme(id), place);
+            for id in std::mem::take(&mut uses.looks) {
+                if let Some(look) = self.shared.looks.find(&id) {
+                    uses.stage_layouts.extend(look.stage_layout);
+                    uses.stage_layouts.extend(look.stage_two_layout);
+                }
+                self.note(Item::Look(id), place);
+            }
+            for id in std::mem::take(&mut uses.themes) {
+                if let Some(theme) = self.shared.themes.find(&id) {
+                    uses.theme(&theme);
+                }
+                self.note(Item::Theme(id), place);
+            }
+            let media = uses.media.into_iter().map(Item::Media);
+            let timers = uses.timers.into_iter().map(Item::Timer);
+            let bibles = uses.bibles.into_iter().map(Item::Bible);
+            let playlists = uses.playlists.into_iter().map(Item::Playlist);
+            let stages = uses.stage_layouts.into_iter().map(Item::StageLayout);
+            let messages = uses.messages.into_iter().map(Item::Message);
+            media
+                .chain(timers)
+                .chain(bibles)
+                .chain(playlists)
+                .chain(stages)
+                .chain(messages)
+                .for_each(|item| self.note(item, place));
         }
-        let media = uses.media.into_iter().map(Item::Media);
-        let timers = uses.timers.into_iter().map(Item::Timer);
-        let bibles = uses.bibles.into_iter().map(Item::Bible);
-        media
-            .chain(timers)
-            .chain(bibles)
-            .for_each(|item| self.note(item, place));
     }
 }

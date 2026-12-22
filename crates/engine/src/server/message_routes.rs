@@ -15,7 +15,7 @@ use livepresenter_api::timers::{Timer, TimerReading};
 use livepresenter_api::{ProblemCode, Scope, SlideText, routes};
 
 use super::song_routes::refused;
-use super::touches::{Stored, Touches};
+use super::touches::{Item, Stored, Touches, refusal};
 use super::{Access, Shared, ask, guarded, object_body, problem};
 use crate::app::UserEvent;
 use crate::shelf::StoreError;
@@ -30,7 +30,7 @@ pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
         .route(
             routes::MESSAGES,
             guarded(Access::Scope(Scope::LibraryRead), get(list))
-                .merge(write(Touches::Nothing, post(add))),
+                .merge(write(Touches::Body, post(add))),
         )
         .route(
             routes::MESSAGE,
@@ -61,7 +61,9 @@ async fn add(
     body: Body,
 ) -> Response {
     match object_body::<Message>(body) {
-        Ok(message) => logged(&caller, "added", shared.messages.add(message)),
+        Ok(message) => refusal(&shared, &caller, [Item::Message(message.id.clone())])
+            .await
+            .unwrap_or_else(|| logged(&caller, "added", shared.messages.add(message))),
         Err(response) => *response,
     }
 }

@@ -8,8 +8,10 @@
 # doesn't push an edited stream theme to the stream; once armed it may do it all; and a person's token needs no arm. The
 # same holds for what else is in use: the stream's theme, the live song, a started timer, the walk-in music, a stage
 # screen's layout, a playlist going up by itself, an item that would start one doing so, a timer's at_zero, ProPresenter's
-# MIDI map and a restore. Each refusal names what is in use and what a person can do, and the ones not in use are still
-# edited. A setting a command doesn't mention stays: `settings set`, `media settings` and the assistant's
+# MIDI map and a restore. So does all that goes up with it: the macro an item runs and what its steps name, there or
+# still missing, all of a live playlist once any item in it goes on by itself, and what a timer an item starts puts up
+# in turn. Each refusal names what is in use and what a person can do, and the ones not in
+# use are still edited. A setting a command doesn't mention stays: `settings set`, `media settings` and the assistant's
 # settings_change and media_settings_change change only what they are given, inside one output too, `--clear` and null
 # clear one, and a change that isn't one, or that names a setting there isn't, even as null, is refused whole. A
 # setting naming a theme or picture deleted since doesn't stop the others being changed, and a number past its range
@@ -198,7 +200,7 @@ again
   && ok "it still swaps and deletes items that aren't up" || fail "items that aren't up: $(cat "$evidence/sent.json")"
 
 # held: the settings and everything stored that an assistant might change.
-held() { local part; for part in settings midi library/themes library/timers library/playlists library/stage-layouts library/songs/held library/media; do curl -s --max-time 20 -H "Authorization: Bearer $local_token" "$base/v1/$part"; done; }
+held() { local part; for part in settings midi library/themes library/timers library/playlists library/stage-layouts library/looks library/messages library/macros library/songs/held library/songs/moving library/media; do curl -s --max-time 20 -H "Authorization: Bearer $local_token" "$base/v1/$part"; done; }
 # unarmed <screen> <why> <method> <path> <body>: neither assistant does it, each is told what is in use and what a person can do, and nothing changes.
 unarmed() {
   local screen="$1" why="$2" before library got said install="livepresenter mcp install --allow-live, then " arm="livepresenter mcp arm --minutes <n>"
@@ -244,6 +246,40 @@ unarmed audience "the song held is live on the screens" PUT /v1/library/songs/he
 unarmed audience "the playlist sunday is live on the screens" PUT /v1/library/playlists/sunday/items/1 "{\"cue\":$going}"
 unarmed audience "a restore changes what the screens and outputs use" POST /v1/backups/restore "{\"backup\":\"$old\"}"
 
+# put_up <playlist>: its first item goes up.
+put_up() { "$cli" playlist go "$1" 0 > /dev/null 2>> "$log" || fail "putting up the playlist $1"; }
+# listed <id> <items>: a playlist of them.
+listed() { person_adds playlists "{\"id\":\"$1\",\"name\":\"$1\",\"items\":[$2]}"; }
+# looked <id> <whether the audience sees the slide>, worded <id> <words>: a look and a message as the routes take them.
+looked() { printf '{"id":"%s","name":"Look","audience":{"slide":%s,"media":true,"message":true,"props":true,"lower_third":true},"stream":{"slide":true,"media":true,"message":true,"props":true,"lower_third":true},"stage":"slides"}' "$@"; }
+worded() { printf '{"id":"%s","name":"Message","text":"%s"}' "$@"; }
+person_adds looks "$(looked dim true)"
+person_adds messages "$(worded hi Welcome)"
+person_adds macros '{"id":"greet","name":"Greet","commands":[{"area":"live","type":"use_look","look":"dim"},{"area":"live","type":"show_message","message":"hi"},{"area":"live","type":"use_look","look":"gone"},{"area":"live","type":"show_message","message":"gone"},{"area":"live","type":"set_stage_layout","layout":"gone"}]}'
+listed dressed "{$board,\"advance_s\":900},{$board,\"macro\":\"greet\"}"
+put_up dressed
+unarmed audience "the macro greet is run by an item in use" DELETE /v1/library/macros/greet ''
+step="in a macro an item in use runs"
+unarmed audience "the look dim is $step" PUT /v1/library/looks/dim "$(looked dim false)"
+unarmed audience "the message hi is $step" PUT /v1/library/messages/hi "$(worded hi Changed)"
+unarmed audience "the look gone is $step" POST /v1/library/looks "$(looked gone false)"
+unarmed audience "the message gone is $step" POST /v1/library/messages "$(worded gone Changed)"
+unarmed audience "the stage layout gone is $step" POST /v1/library/stage-layouts "$(staged gone clock)"
+
+listed twin "{$board},{$board,\"advance_s\":900}"
+put_up twin
+unarmed audience "the playlist twin is going up by itself, item after item" DELETE /v1/library/playlists/twin/items/0 ''
+
+# The first timer puts up an item that starts the second, which puts up the song; the last item starts the first again.
+person_adds timers "$(timed second ',"at_zero":{"next":true}')"
+listed chain '{"kind":"timer","timer":"second"},{"kind":"song","song":"moving"},{"kind":"timer","timer":"first"}'
+person_adds timers "$(timed first ',"at_zero":{"go":{"playlist":"chain","at":0}}')"
+put_up sunday
+"$cli" timer start first > /dev/null 2>> "$log" || fail "starting the first timer"
+unarmed audience "the song moving is what a started timer puts up at zero" PUT /v1/library/songs/moving "$(sed 's/Hold/Changed/' "$scratch/moving.json")"
+"$cli" timer reset first > /dev/null 2>> "$log" || fail "resetting the first timer"
+
+put_up sunday
 # edits <token> <theme> <timer> <stage layout> <playlist> <song file>: changes each, printing the refusals.
 edits() {
   local token="$1" got

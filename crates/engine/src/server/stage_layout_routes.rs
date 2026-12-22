@@ -10,7 +10,7 @@ use livepresenter_api::stage_layouts::{StageLayout, StageLayoutList};
 use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::song_routes::refused;
-use super::touches::{Stored, Touches};
+use super::touches::{Item, Stored, Touches, refusal};
 use super::{Access, Shared, guarded, object_body, problem, screens};
 use crate::app::ScreenOp;
 use crate::shelf::StoreError;
@@ -25,7 +25,7 @@ pub(super) fn routes() -> Router<Shared> {
     Router::new()
         .route(
             routes::STAGE_LAYOUTS,
-            read(get(list)).merge(write(Touches::Nothing, post(add))),
+            read(get(list)).merge(write(Touches::Body, post(add))),
         )
         .route(
             routes::STAGE_LAYOUT,
@@ -88,7 +88,9 @@ async fn add(
     body: Body,
 ) -> Response {
     match object_body::<StageLayout>(body).and_then(|layout| known_timer(&shared, layout)) {
-        Ok(layout) => logged(&caller, "added", shared.stage_layouts.add(layout)),
+        Ok(layout) => refusal(&shared, &caller, [Item::StageLayout(layout.id.clone())])
+            .await
+            .unwrap_or_else(|| logged(&caller, "added", shared.stage_layouts.add(layout))),
         Err(response) => *response,
     }
 }

@@ -11,7 +11,7 @@ use livepresenter_api::screens::Screens;
 use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::song_routes::refused;
-use super::touches::Touches;
+use super::touches::{Item, Stored, Touches, refusal};
 use super::{Access, Shared, guarded, object_body, problem, screens, stage_layout_routes};
 use crate::app::ScreenOp;
 use crate::shelf::StoreError;
@@ -22,12 +22,18 @@ type Id = Result<Path<String>, PathRejection>;
 
 pub(super) fn routes() -> Router<Shared> {
     let read = |route| guarded(Access::Scope(Scope::LibraryRead), route);
-    let write = |route| guarded(Access::Library(Touches::Nothing), route);
+    let write = |touches, route| guarded(Access::Library(touches), route);
     Router::new()
-        .route(routes::LOOKS, read(get(list)).merge(write(post(add))))
+        .route(
+            routes::LOOKS,
+            read(get(list)).merge(write(Touches::Body, post(add))),
+        )
         .route(
             routes::LOOK,
-            read(get(show)).merge(write(put(update).delete(remove))),
+            read(get(show)).merge(write(
+                Touches::Named(Stored::Look),
+                put(update).delete(remove),
+            )),
         )
 }
 
@@ -158,7 +164,9 @@ async fn add(
     body: Body,
 ) -> Response {
     match object_body::<ScreenLook>(body).and_then(|look| keepable(&shared, look)) {
-        Ok(look) => logged(&caller, "added", shared.looks.add(look)),
+        Ok(look) => refusal(&shared, &caller, [Item::Look(look.id.clone())])
+            .await
+            .unwrap_or_else(|| logged(&caller, "added", shared.looks.add(look))),
         Err(response) => *response,
     }
 }
