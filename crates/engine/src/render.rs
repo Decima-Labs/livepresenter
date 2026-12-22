@@ -5,8 +5,8 @@ mod mask;
 mod pattern;
 mod placed;
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -240,7 +240,7 @@ pub struct Scene {
 }
 
 /// A still picture to show full screen, as RGBA with 8 bits a channel.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Picture {
     pub width: u32,
     pub height: u32,
@@ -2452,15 +2452,53 @@ fn draw_from(pass: &mut wgpu::RenderPass<'_>, from: &Page, uncovered: f32, size:
     pass.set_scissor_rect(0, 0, width, height);
 }
 
+/// How much light an sRGB `value` gives.
+fn linear(value: f64) -> f64 {
+    if value <= 0.040_45 {
+        value / 12.92
+    } else {
+        ((value + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// `bgra`'s colour with the alpha multiplied into it, in linear light, taken out: a receiver of
+/// NDI multiplies it in itself.
+pub fn straighten(mut bgra: Vec<u8>) -> Vec<u8> {
+    static STRAIGHT: OnceLock<Vec<Vec<u8>>> = OnceLock::new();
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let straight = |value: u8, alpha: u8| {
+        let light = (linear(f64::from(value) / 255.0) * 255.0 / f64::from(alpha.max(1))).min(1.0);
+        let shown = if light <= 0.003_130_8 {
+            light * 12.92
+        } else {
+            1.055 * light.powf(1.0 / 2.4) - 0.055
+        };
+        (shown * 255.0).round() as u8
+    };
+    let table = STRAIGHT.get_or_init(|| {
+        (0..=u8::MAX)
+            .map(|alpha| (0..=u8::MAX).map(|value| straight(value, alpha)).collect())
+            .collect()
+    });
+    for pixel in bgra.as_chunks_mut::<4>().0 {
+        if let [blue, green, red, alpha @ 1..=254] = pixel
+            && let Some(row) = table.get(usize::from(*alpha))
+        {
+            for colour in [blue, green, red] {
+                *colour = row.get(usize::from(*colour)).copied().unwrap_or(*colour);
+            }
+        }
+    }
+    bgra
+}
+
 fn clear_color(Rgb(channels): Rgb, format: wgpu::TextureFormat) -> wgpu::Color {
     let decode = |channel: u8| {
         let value = f64::from(channel) / 255.0;
-        if !format.is_srgb() {
-            value
-        } else if value <= 0.040_45 {
-            value / 12.92
+        if format.is_srgb() {
+            linear(value)
         } else {
-            ((value + 0.055) / 1.055).powf(2.4)
+            value
         }
     };
     let [red, green, blue] = channels;

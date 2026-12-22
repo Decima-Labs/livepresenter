@@ -41,7 +41,9 @@ use crate::decklink::{Feed, Frame, Role};
 use crate::displays::{Kept, Plan};
 use crate::ndi::Ndi;
 use crate::output_window;
-use crate::render::{Capture, Draw, OnWindow, Picture, Placed, Renderer, Scene, pattern_bgra};
+use crate::render::{
+    Capture, Draw, OnWindow, Picture, Placed, Renderer, Scene, pattern_bgra, straighten,
+};
 use crate::timers::{Clocks, Outcome};
 use crate::video::{Looping, Sent};
 use livepresenter_api::record::RecordFeed;
@@ -1653,13 +1655,15 @@ impl Screen {
                     OutputName::Ndi,
                     named,
                 ),
-                (NdiFeed::Overlay, None) => drawn.overlay(
-                    &mut self.renderer,
-                    (width, height),
-                    look.stream,
-                    OutputName::Ndi,
-                    named,
-                ),
+                (NdiFeed::Overlay, None) => drawn
+                    .overlay(
+                        &mut self.renderer,
+                        (width, height),
+                        look.stream,
+                        OutputName::Ndi,
+                        named,
+                    )
+                    .map(straighten),
             };
             match frame {
                 Ok(bgra) => ndi.send(

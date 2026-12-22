@@ -9,8 +9,8 @@
 # put live and played starts without running ffprobe again; a jump in a
 # video's timestamps doesn't balloon its decoder; a pipe swapped in for a video's original is refused at once while
 # words still go live; stop works on a video deleted while it played; an assistant's command waiting behind a person's
-# slow play is refused if the AI window closes or its token is revoked first; a body that isn't a JSON object is
-# refused
+# slow play is refused if the AI window closes or its token is revoked first; the next slide over a trimmed
+# video runs no FFmpeg; a body that isn't a JSON object is refused
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
@@ -336,6 +336,18 @@ queued queued-revoked "$cli" tokens revoke "$(field "$evidence/queued-mint.json"
 grep -q 'token was revoked' "$evidence/queued-revoked.out" && ! grep -q 'Queued words' "$evidence/status-queued-revoked.json" \
   && ok "and one whose token is revoked first is refused too" || fail "a queued command after revoke: $(head -c 300 "$evidence/queued-revoked.out") live $(head -c 200 "$evidence/status-queued-revoked.json")"
 "$cli" mcp disarm > /dev/null 2>&1 < /dev/null
+
+setup_to /dev/null "$cli" media import "$files/ramp.mp4" --id trimmed
+setup_to /dev/null "$cli" media settings trimmed --start-ms 1000
+setup_to "$scratch/song.json" printf '%s' '{"id":"harbour","title":"Harbour","background":"trimmed","sections":[{"id":"verse-1","text":"Lanterns on the water"},{"id":"verse-2","text":"Ropes along the pier"}],"arrangement":["verse-1","verse-2"]}'
+setup_to /dev/null "$cli" song add "$scratch/song.json"
+setup_to /dev/null "$cli" live cue '{"kind":"song","song":"harbour"}'
+runs() { grep -c '^ffmpeg$' "$scratch/tools.log"; }
+before="$(runs)"
+setup_to /dev/null "$cli" live next
+status over-trimmed
+grep -qF "Ropes along the pier" "$evidence/status-over-trimmed.json" && [ "$(runs)" = "$before" ] \
+  && ok "the next slide over a trimmed video shows without running FFmpeg again" || fail "the next slide over a trimmed video: FFmpeg ran $before then $(runs) times, live $(head -c 300 "$evidence/status-over-trimmed.json")"
 
 kill -0 "$engine_pid" 2>/dev/null && ok "the engine is still running" || fail "the engine died; $(tail -c 300 "$evidence/engine.log")"
 

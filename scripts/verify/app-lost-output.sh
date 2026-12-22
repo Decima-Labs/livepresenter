@@ -39,8 +39,13 @@ plug "$mac" "$projector"
 sound_devices yes
 setup mkdir -p "$scratch/inputs"
 setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "color=c=red:s=640x360:r=30:d=2" -c:v mpeg4 -pix_fmt yuv420p "$scratch/inputs/0.mp4"
+# FFmpeg through a wrapper that notes its pid when it plays the camera.
+setup mkdir -p "$scratch/ffmpeg"
+setup ln -s "$ffmpeg_cache/bin/ffprobe" "$scratch/ffmpeg/ffprobe"
+setup_to "$scratch/ffmpeg/ffmpeg" printf '#!/bin/bash\ncase "$*" in *inputs/0.mp4*) echo $$ > %q ;; esac\nexec %q "$@"\n' "$scratch/camera.pid" "$ffmpeg_cache/bin/ffmpeg"
+setup chmod +x "$scratch/ffmpeg/ffmpeg"
 setup_to "$scratch/inputs/ffmpeg.txt" printf '%s\n' "[AVFoundation indev @ 0x1] AVFoundation video devices:" "[AVFoundation indev @ 0x1] [0] Studio Camera  [uid:CAM-1]"
-start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin" "LIVEPRESENTER_DISPLAYS=$scratch/displays.json" "LIVEPRESENTER_VIDEO_INPUTS=$scratch/inputs" "LIVEPRESENTER_AUDIO_DEVICES=$devices" "LIVEPRESENTER_AUDIO_SINK=$scratch/sink.f32"
+start_engine "LIVEPRESENTER_FFMPEG_DIR=$scratch/ffmpeg" "LIVEPRESENTER_DISPLAYS=$scratch/displays.json" "LIVEPRESENTER_VIDEO_INPUTS=$scratch/inputs" "LIVEPRESENTER_AUDIO_DEVICES=$devices" "LIVEPRESENTER_AUDIO_SINK=$scratch/sink.f32"
 "$cli" screens display audience 2 > /dev/null 2>> "$log" || fail "choosing the projector for the audience screen"
 "$cli" audio output "$desk" > /dev/null 2>> "$log" || fail "choosing the sound desk"
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
@@ -66,7 +71,7 @@ plug "$mac" "$projector"
 setup_to /dev/null "$cli" live cue '{"kind":"input","input":"CAM-1"}'
 ask camera 'await d.until(s=>s.lost==="")'
 setup mv "$scratch/inputs/0.mp4" "$scratch/camera.mp4"
-setup kill $(pgrep -f "file:$scratch/inputs/0.mp4")
+setup kill "$(cat "$scratch/camera.pid")"
 ask camera-lost 'await d.until(s=>s.lost!=="")'
 setup mv "$scratch/camera.mp4" "$scratch/inputs/0.mp4"
 ask camera-back 'await d.until(s=>s.lost==="")'

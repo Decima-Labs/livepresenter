@@ -121,8 +121,13 @@ ndi_sources="STUDIO (Program)=00ff00;STUDIO (Silent)=none;Evil"$'\x01'"Feed=ff00
 
 # The engine hears only the made-up pad, by its name, so a real device on this Mac sends it nothing.
 pad="Made-up Pad $$ $RANDOM"
+# Its FFmpeg goes through a wrapper that notes the pid that plays the first camera.
+setup mkdir -p "$scratch/ffmpeg"
+setup ln -s "$ffmpeg_cache/bin/ffprobe" "$scratch/ffmpeg/ffprobe"
+setup_to "$scratch/ffmpeg/ffmpeg" printf '#!/bin/bash\ncase "$*" in *inputs/0.mp4*) echo $$ > %q ;; esac\nexec %q "$@"\n' "$scratch/camera.pid" "$ffmpeg"
+setup chmod +x "$scratch/ffmpeg/ffmpeg"
 start_engine() {
-  LIVEPRESENTER_VIDEO_INPUTS="$inputs" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" LIVEPRESENTER_NDI_LIBRARY="$ndi_library" \
+  LIVEPRESENTER_VIDEO_INPUTS="$inputs" LIVEPRESENTER_FFMPEG_DIR="$scratch/ffmpeg" LIVEPRESENTER_NDI_LIBRARY="$ndi_library" \
     LP_FAKE_NDI_SOURCES="$ndi_sources" LP_FAKE_NDI_LOG="$ndi_log" LP_FAKE_NDI_LOST="$ndi_lost" LIVEPRESENTER_MIDI_DEVICE="$pad" \
     "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
   engine_pid=$!
@@ -333,7 +338,7 @@ loses() {
   show "$1" 0x1100000a1234
   wait_for "the camera's FFmpeg" '[ -n "$(feeding 0)" ]' 'feeding 0'
   breaks
-  kill $(feeding 0) 2>/dev/null
+  setup kill "$(cat "$scratch/camera.pid")"
 }
 loses dying
 wait_for "the dead camera to leave the screens" 'status dying && [ "$(field "$evidence/status-dying.json" live type 2>/dev/null)" = nothing ]' 'head -c 300 "$evidence/status-dying.json"'

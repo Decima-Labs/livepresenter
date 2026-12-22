@@ -277,7 +277,7 @@ pub fn spawn(
     let (listener, port) = bind(&runtime, config.port)?;
     let (backing, follows) = backing::Backing::new();
     let (run_on, watches) = run_on::RunOn::new();
-    let (presses, pressed) = tokio::sync::mpsc::unbounded_channel();
+    let (presses, asked) = tokio::sync::mpsc::unbounded_channel();
     let (midi_heard, midi_messages) = tokio::sync::mpsc::unbounded_channel();
     let beside = |file| config.engine_file.with_file_name(file);
     let planning_center = Arc::new(config.planning_center);
@@ -347,7 +347,7 @@ pub fn spawn(
             runtime.spawn(input_routes::every_loss(shared.clone()));
             crate::midi::listen(midi_heard, Arc::clone(&shared.midi_seen));
             runtime.spawn(midi_routes::run(shared.clone(), midi_messages));
-            runtime.spawn(every_press(shared.clone(), pressed));
+            runtime.spawn(every_press(shared.clone(), asked));
             singer_routes::listen(&shared, speech_dir, config.speech_gpu, runtime.handle());
             runtime.spawn(singer_switch::run(shared.clone()));
             runtime.block_on(serve(
@@ -3086,7 +3086,7 @@ async fn picture(shared: &Shared, live: &Live) -> Result<Option<Picture>, Box<Re
 async fn still(shared: &Shared, media: &MediaId) -> Option<Picture> {
     let library = Arc::clone(&shared.media);
     let media = media.clone();
-    let read = tokio::task::spawn_blocking(move || library.page(&media, 0))
+    let read = tokio::task::spawn_blocking(move || library.behind(&media))
         .await
         .map_err(|error| anyhow::anyhow!("reading a background stopped: {error}"))
         .and_then(|read| read);
