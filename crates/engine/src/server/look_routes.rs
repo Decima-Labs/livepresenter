@@ -11,6 +11,7 @@ use livepresenter_api::screens::Screens;
 use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::song_routes::refused;
+use super::touches::Touches;
 use super::{Access, Shared, guarded, object_body, problem, screens, stage_layout_routes};
 use crate::app::ScreenOp;
 use crate::shelf::StoreError;
@@ -21,7 +22,7 @@ type Id = Result<Path<String>, PathRejection>;
 
 pub(super) fn routes() -> Router<Shared> {
     let read = |route| guarded(Access::Scope(Scope::LibraryRead), route);
-    let write = |route| guarded(Access::Scope(Scope::LibraryWrite), route);
+    let write = |route| guarded(Access::Library(Touches::Nothing), route);
     Router::new()
         .route(routes::LOOKS, read(get(list)).merge(write(post(add))))
         .route(

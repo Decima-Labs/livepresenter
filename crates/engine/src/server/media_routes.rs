@@ -18,11 +18,12 @@ use livepresenter_api::library::{
     MediaSwap, MediaUse, MediaVolume, MissingMedia, MissingMediaList, Slide,
 };
 use livepresenter_api::macros::MacroSteps;
-use livepresenter_api::screens::{OutputName, Wall};
 use livepresenter_api::songs::Song;
 use livepresenter_api::{ArmedScope, ProblemCode, Scope, routes};
 
+use super::macro_routes::unpointable;
 use super::song_routes::refused;
+use super::touches::{Item, Stored, Touches, refusal};
 use super::{
     Access, Shared, ask, guarded, json_refused, media_id, merged, object_body, problem, trusted,
     unarmed_agent,
@@ -44,7 +45,7 @@ pub(super) fn routes() -> Router<Shared> {
         )
         .route(
             routes::MEDIA_RELINK,
-            guarded(Access::Scope(Scope::LibraryWrite), post(relink)),
+            guarded(Access::Library(Touches::Body), post(relink)),
         )
         .route(
             routes::MEDIA_VOLUME,
@@ -52,22 +53,22 @@ pub(super) fn routes() -> Router<Shared> {
         )
         .route(
             routes::MEDIA_FOLDER,
-            guarded(Access::Scope(Scope::LibraryWrite), post(file)),
+            guarded(Access::Library(Touches::Nothing), post(file)),
         )
         .route(
             routes::MEDIA_NAME,
-            guarded(Access::Scope(Scope::LibraryWrite), post(rename)),
+            guarded(Access::Library(Touches::Nothing), post(rename)),
         )
         .route(
             routes::MEDIA_SETTINGS,
             guarded(
-                Access::Scope(Scope::LibraryWrite),
+                Access::Library(Touches::Named(Stored::Media)),
                 post(settings).patch(change_settings),
             ),
         )
         .route(
             routes::MEDIA_SWAP,
-            guarded(Access::Scope(Scope::LibraryWrite), post(swap)),
+            guarded(Access::Library(Touches::Body), post(swap)),
         )
 }
 
@@ -85,7 +86,8 @@ async fn swap(
         Ok(request) => request,
         Err(response) => return *response,
     };
-    if let Some(refusal) = unarmed_on_screen(&shared, &caller, [&id, &with]).await {
+    let both = [&id, &with].map(|id| Item::Media(id.clone()));
+    if let Some(refusal) = refusal(&shared, &caller, both).await {
         return refusal;
     }
     match shared.media.swap(&id, &with) {
@@ -145,17 +147,13 @@ async fn keep_settings(
         Ok(id) => id,
         Err(response) => return *response,
     };
-    let trusted = trusted(shared, caller, ArmedScope::LiveControl);
-    if let Some(refusal) = unarmed_on_screen(shared, caller, [&id]).await {
-        return refusal;
-    }
     let was = shared.media.orientation(&id);
     match shared.media.set_settings(&id, next) {
         Ok((item, settings)) => {
             tracing::info!(by = caller.id, media = %id, ?settings, "set a media item's settings");
             // Should it have gone up since it was found off the screens, it takes the change the
             // next time it goes up.
-            if !trusted {
+            if !trusted(shared, caller, ArmedScope::LiveControl) {
                 return Json(item).into_response();
             }
             let page = live_page(shared, &id).await;
@@ -183,53 +181,6 @@ async fn keep_settings(
             problem(ProblemCode::MediaStoreFailed, "see the engine log")
         }
     }
-}
-
-/// Refuses an agent a change to items when a screen shows one, unless it may run the screens now. A
-/// playing video opens its file and reads its turn again on every loop, so the change would show.
-pub(super) async fn unarmed_on_screen<const N: usize>(
-    shared: &Shared,
-    caller: &Caller,
-    items: [&MediaId; N],
-) -> Option<Response> {
-    if trusted(shared, caller, ArmedScope::LiveControl) {
-        return None;
-    }
-    for media in items {
-        match on_screen(shared, media).await {
-            Ok(false) => {}
-            Ok(true) => return unarmed_agent(shared, caller, ArmedScope::LiveControl),
-            Err(response) => return Some(response),
-        }
-    }
-    None
-}
-
-/// Whether any screen shows the item now: live, behind the words, in the live layout, as a prop or
-/// as an output's back wall.
-async fn on_screen(shared: &Shared, media: &MediaId) -> Result<bool, Response> {
-    let outputs = shared.settings.get().outputs;
-    if OutputName::ALL.into_iter().any(
-        |output| matches!(&outputs.of(output).wall, Some(Wall::Media { media: wall }) if wall == media),
-    ) {
-        return Ok(true);
-    }
-    let showing = ask(&shared.proxy, None, |reply| {
-        UserEvent::Showing(media.clone(), reply)
-    })
-    .await?;
-    let live = matches!(
-        &showing.live,
-        Live::Cue {
-            slide: Slide::Page { media: live, .. } | Slide::Video { media: live },
-            ..
-        } if live == media
-    );
-    Ok(live
-        || showing.background
-        || showing.layout.is_some()
-        || showing.prop
-        || shared.player.runs(media))
 }
 
 async fn file(
@@ -548,6 +499,14 @@ async fn relink(
             ProblemCode::MediaNotFound,
             &format!("nothing names {from}; see livepresenter media missing"),
         );
+    }
+    let macros = places.iter().filter_map(|place| match place {
+        MediaUse::Macro { r#macro, .. } => Some(r#macro.clone()),
+        _ => None,
+    });
+    let used = unpointable(&shared, &caller, &macros.collect(), &BTreeSet::new());
+    if let Some(refusal) = used.or(refusal(&shared, &caller, [Item::Media(from.clone())]).await) {
+        return refusal;
     }
     if let Some(takes) = takes.iter().find(|takes| !takes.fits(kind)) {
         return problem(

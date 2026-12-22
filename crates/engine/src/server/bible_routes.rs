@@ -19,6 +19,7 @@ use livepresenter_api::library::BibleId;
 use livepresenter_api::{ProblemCode, Scope, routes};
 use tokio::sync::Semaphore;
 
+use super::touches::{Item, Stored, Touches, refusal};
 use super::{Access, Shared, guarded, object_body, problem};
 use crate::bibles::{FindError, StoreError};
 use crate::tokens::Caller;
@@ -45,11 +46,14 @@ async fn collect_or_drain(mut body: Limited<Body>, keep: bool) -> Result<Vec<u8>
 }
 
 pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
-    let write = |route| guarded(Access::Scope(Scope::LibraryWrite), route);
+    let write = |touches, route| guarded(Access::Library(touches), route);
     let read = |route| guarded(Access::Scope(Scope::LibraryRead), route);
     router
-        .route(routes::BIBLES, write(post(import)))
-        .route(routes::BIBLE, write(delete(remove)))
+        .route(routes::BIBLES, write(Touches::Body, post(import)))
+        .route(
+            routes::BIBLE,
+            write(Touches::Named(Stored::Bible), delete(remove)),
+        )
         .route(routes::BIBLE_LOOKUP, read(post(lookup)))
         .route(routes::BIBLE_SEARCH, read(post(search)))
 }
@@ -140,6 +144,9 @@ async fn import(
             "the query is id, name and license and nothing else: an id of 1 to 64 lowercase letters, digits and dashes, and a name and licence of 1 to 200 characters on one line, with no control or invisible characters",
         );
     };
+    if let Some(refusal) = refusal(&shared, &caller, [Item::Bible(query.id.clone())]).await {
+        return refusal;
+    }
     let Ok(_turn) = IMPORTS.try_acquire() else {
         return problem(
             ProblemCode::BibleBusy,

@@ -19,6 +19,7 @@ use livepresenter_api::songs::{ARRANGEMENT_MAX, NamedArrangement, SectionId, Son
 use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::planning_center_sync::Taken;
+use super::touches::{Item as Used, Touches, refusal};
 use super::{Access, Shared, guarded, object_body, problem};
 use crate::planning_center::{
     CALL_LIMIT, Item, Plan, PlanArrangement, Refusal, Seen, label_or, title_key,
@@ -44,7 +45,7 @@ pub(super) fn routes() -> Router<Shared> {
         )
         .route(
             routes::PLANNING_CENTER_IMPORT,
-            guarded(Access::Scope(Scope::LibraryWrite), post(import)),
+            guarded(Access::Library(Touches::Body), post(import)),
         )
         .route(
             routes::PLANNING_CENTER_LINKS,
@@ -53,13 +54,13 @@ pub(super) fn routes() -> Router<Shared> {
         .route(
             routes::PLANNING_CENTER_FILL,
             guarded(
-                Access::Scope(Scope::LibraryWrite),
+                Access::Library(Touches::Body),
                 post(super::planning_center_fill::fill),
             ),
         )
         .route(
             routes::PLANNING_CENTER_SYNC,
-            guarded(Access::Scope(Scope::LibraryWrite), post(sync)),
+            guarded(Access::Library(Touches::Nothing), post(sync)),
         )
 }
 
@@ -164,6 +165,9 @@ async fn import(
             "that plan id makes no playlist id",
         );
     };
+    if let Some(refusal) = refusal(&shared, &caller, [Used::Playlist(id.clone())]).await {
+        return refusal;
+    }
     let seen: Vec<Seen> = items.iter().map(Item::seen).collect();
     let link = PlanningCenterLink {
         playlist: id.clone(),

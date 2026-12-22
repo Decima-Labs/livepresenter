@@ -19,6 +19,7 @@ use livepresenter_api::library::Label;
 use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::playlist_routes::playlist_id;
+use super::touches::Touches;
 use super::{
     Access, Caller, Shared, UPLOAD_WITHIN, UPLOADS_AT_ONCE, guarded, import_refused, problem,
     receive,
@@ -36,7 +37,7 @@ pub(super) fn routes() -> Router<Shared> {
         )
         .route(
             routes::BUNDLES,
-            guarded(Access::Scope(Scope::LibraryWrite), post(import)),
+            guarded(Access::Library(Touches::Nothing), post(import)),
         )
 }
 

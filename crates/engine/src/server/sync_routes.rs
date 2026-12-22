@@ -12,6 +12,7 @@ use livepresenter_api::sync::{SyncCreate, SyncJoin, SyncStatus};
 use livepresenter_api::{ProblemCode, Scope, routes};
 use serde::Serialize;
 
+use super::touches::Touches;
 use super::{Access, Shared, guarded, object_body, problem};
 use crate::sync::{Refusal, Sharing, used};
 use crate::tokens::Caller;
@@ -30,7 +31,7 @@ pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
         .route(routes::SYNC_CODE, admin(get(code)))
         .route(
             routes::SYNC_NOW,
-            guarded(Access::Scope(Scope::LibraryWrite), post(now)),
+            guarded(Access::Library(Touches::Nothing), post(now)),
         )
 }
 

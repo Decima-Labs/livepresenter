@@ -17,6 +17,7 @@ use livepresenter_api::{Problem, ProblemCode, Scope, routes};
 use tokio::sync::OwnedMutexGuard;
 
 use super::song_routes::refused;
+use super::touches::Touches;
 use super::{
     Access, Shared, Turn, cue_macros, forbidden, guarded, holding, object_body, performed, problem,
     reclaim,
@@ -31,7 +32,7 @@ type Id = Result<Path<String>, PathRejection>;
 const STEP_PROBLEM_BYTES: usize = 64 * 1024;
 
 pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
-    let write = |route| guarded(Access::Scope(Scope::LibraryWrite), route);
+    let write = |route| guarded(Access::Library(Touches::Body), route);
     router
         .route(
             routes::MACROS,

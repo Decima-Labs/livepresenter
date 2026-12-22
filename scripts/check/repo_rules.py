@@ -726,6 +726,19 @@ def one_settings_writer(files: list[pathlib.Path], problems: list[str]) -> None:
                 problems.append(f"{name}:{number}: write settings with saveSettings(change), so a library read that crossed "
                                 "the write is read again rather than putting back the settings from before it")
 
+
+LIBRARY_WRITE = re.compile(r"Access::Scope\(\s*Scope::LibraryWrite\b")
+
+
+def library_writes_say_what_they_touch(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        if rel(path).startswith("crates/engine/src/") and path.suffix == ".rs":
+            text = read(path)
+            for found in LIBRARY_WRITE.finditer(text):
+                problems.append(f"{rel(path)}:{text.count(chr(10), 0, found.start()) + 1}: mount a library write with Access::Library(Touches::...), "
+                                "which says what it changes, so an assistant nobody armed can't change what is in use")
+
+
 APP_ICON = "crates/app/icons/icon.png"
 
 
@@ -904,7 +917,7 @@ def main() -> int:
                   no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, loops_stop_on_setup, apps_get_a_scratch_home, loops_wait_for_conditions, loops_stop_with_stop_pid, loops_remove_their_temp_files,
                   loops_hold_fixed_ports_serially,
                   loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs, security_adds_name_their_keychain,
-                   page_clipboard_only, random_reads_end, counts_agree, one_undo_owner, one_settings_writer, readme_names_no_release, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens,
+                   page_clipboard_only, random_reads_end, counts_agree, one_undo_owner, one_settings_writer, readme_names_no_release, library_writes_say_what_they_touch, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens,
                   relative_hooks_path, harness_state_is_private):
         check(files, problems)
     for problem in problems:

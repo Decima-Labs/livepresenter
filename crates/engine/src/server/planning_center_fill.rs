@@ -20,6 +20,7 @@ use livepresenter_api::planning_center::{
 
 use super::planning_center_files::{PlanItem, Wanted, attached, bring_in};
 use super::planning_center_routes::{Made, match_items, off_thread};
+use super::touches::{Item as Used, refusal};
 use super::{Shared, object_body, problem};
 use crate::planning_center::{CALL_LIMIT, Item, Refusal, Row, label_or, title_key};
 use crate::tokens::Caller;
@@ -77,6 +78,9 @@ pub(super) async fn fill(
     }
     if !apply {
         return Json(answer(playlist, &found, false, problem)).into_response();
+    }
+    if let Some(refusal) = refusal(&shared, &caller, [Used::Playlist(id.clone())]).await {
+        return refusal;
     }
     if lyrics {
         for (_, _, slot) in &mut found {

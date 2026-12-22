@@ -529,6 +529,7 @@ plant "XML parsed around the helper" "only through livepresenter_api::xml::parse
 plant "XML tree through an alias" "only through livepresenter_api::xml::parse" "crates/engine/src/pptx.rs" $'use roxmltree::Document as Tree;\nfn planted(t: &str) -> bool { Tree::parse(t).is_ok() }'
 plant "XML read with quick-xml" "stream XML only through" "crates/engine/src/pptx.rs" 'fn planted(t: &str) -> bool { quick_xml::Reader::from_str(t).read_event().is_ok() }'
 plant "settings written around saveSettings" "write settings with saveSettings" "crates/app/ui/cleargroups.js" 'invoke("settings_change", { change: {} });'
+plant "library write that doesn't say what it touches" "mount a library write with Access::Library" "crates/engine/src/server/look_routes.rs" $'const PLANTED: Access = Access::Scope(\n    Scope::LibraryWrite,\n);'
 plant "UI function declared twice" "share one global scope" "crates/app/ui/slidecanvas.js" 'function renderEditor() {}'
 plant "plan file" "plans, notes and drafts stay out" "notes.md" "# what I'll do next"
 plant "one release's download in the README" "link the Releases page" "README.md" "Download LivePresenter-0.1.0-beta.1"".dmg"

@@ -9,9 +9,10 @@ use axum::{Json, Router};
 use livepresenter_api::library::{Cue, MediaId, Slide, TimerId};
 use livepresenter_api::theme::ThemeId;
 use livepresenter_api::timers::{Timer, TimerKind, TimerList, TimerReading, clock_text};
-use livepresenter_api::{Live, ProblemCode, Scope, SlideText, routes};
+use livepresenter_api::{ArmedScope, Live, ProblemCode, Scope, SlideText, routes};
 
 use super::song_routes::refused;
+use super::touches::{Stored, Touches, unless_armed};
 use super::{Access, Shared, ask, guarded, object_body, problem};
 use crate::app::{Ticket, TimerOp, UserEvent};
 use crate::shelf::StoreError;
@@ -22,13 +23,17 @@ type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
 type Id = Result<Path<String>, PathRejection>;
 
 pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
-    let write = |route| guarded(Access::Scope(Scope::LibraryWrite), route);
+    let write = |touches, route| guarded(Access::Library(touches), route);
     router
         .route(
             routes::TIMERS,
-            guarded(Access::Scope(Scope::LibraryRead), get(list)).merge(write(post(add))),
+            guarded(Access::Scope(Scope::LibraryRead), get(list))
+                .merge(write(Touches::Body, post(add))),
         )
-        .route(routes::TIMER, write(put(update).delete(remove)))
+        .route(
+            routes::TIMER,
+            write(Touches::Named(Stored::Timer), put(update).delete(remove)),
+        )
 }
 
 /// Starts a stored timer with its setting as stored now.
@@ -171,17 +176,30 @@ fn moved(shared: &Shared, mut timer: Timer) -> Timer {
     timer
 }
 
+/// Refuses an agent an `at_zero` the timer doesn't have yet, unless it may run the screens now: it
+/// runs for whoever starts the timer next.
+fn new_at_zero(shared: &Shared, caller: &Caller, timer: &Timer) -> Option<Response> {
+    let at_zero = timer.at_zero.as_ref()?;
+    let held = shared.timers.find(&timer.id);
+    let held = held.and_then(|held| with_item(shared, held).at_zero);
+    if held.as_ref() == Some(at_zero) {
+        return None;
+    }
+    let what = "at_zero changes the screens or the music by itself";
+    unless_armed(shared, caller, ArmedScope::LiveControl, what)
+}
+
 async fn add(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
     body: Body,
 ) -> Response {
     match object_body::<Timer>(body) {
-        Ok(timer) => logged(
-            &caller,
-            "added",
-            shared.timers.add(with_item(&shared, timer)),
-        ),
+        Ok(timer) => {
+            let timer = with_item(&shared, timer);
+            new_at_zero(&shared, &caller, &timer)
+                .unwrap_or_else(|| logged(&caller, "added", shared.timers.add(timer)))
+        }
         Err(response) => *response,
     }
 }
@@ -201,13 +219,11 @@ async fn update(
             ProblemCode::InvalidRequest,
             "the id in the body must be the one in the path",
         ),
-        Ok(timer) => logged(
-            &caller,
-            "updated",
-            shared
-                .timers
-                .update(with_item(&shared, moved(&shared, timer))),
-        ),
+        Ok(timer) => {
+            let timer = with_item(&shared, moved(&shared, timer));
+            new_at_zero(&shared, &caller, &timer)
+                .unwrap_or_else(|| logged(&caller, "updated", shared.timers.update(timer)))
+        }
         Err(response) => *response,
     }
 }

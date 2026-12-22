@@ -16,6 +16,7 @@ use livepresenter_api::{LIBRARY_BODY_MAX_BYTES, ProblemCode, Scope, routes};
 
 use super::macro_routes::unpointable;
 use super::song_routes::refused;
+use super::touches::{Item, Stored, Touches, goes_on, refusal};
 use super::{Access, Shared, guarded, object_body, problem};
 use crate::shelf::StoreError;
 use crate::tokens::Caller;
@@ -25,22 +26,41 @@ type Id = Result<Path<String>, PathRejection>;
 type Place = Result<Path<(String, u32)>, PathRejection>;
 
 pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
-    let write = |route| guarded(Access::Scope(Scope::LibraryWrite), route);
+    let write = |touches, route| guarded(Access::Library(touches), route);
     router
         .route(
             routes::PLAYLISTS,
-            write(post(create).layer(DefaultBodyLimit::max(LIBRARY_BODY_MAX_BYTES))),
+            write(
+                Touches::Body,
+                post(create).layer(DefaultBodyLimit::max(LIBRARY_BODY_MAX_BYTES)),
+            ),
         )
         .route(
             routes::PLAYLIST,
-            guarded(Access::Scope(Scope::LibraryRead), get(show)).merge(write(delete(remove))),
+            guarded(Access::Scope(Scope::LibraryRead), get(show))
+                .merge(write(Touches::Named(Stored::Playlist), delete(remove))),
         )
-        .route(routes::PLAYLIST_ITEMS, write(post(add)))
-        .route(routes::PLAYLIST_ITEM, write(delete(take_out).put(replace)))
-        .route(routes::PLAYLIST_MOVE, write(post(reorder)))
-        .route(routes::PLAYLIST_FOLDER, write(post(file)))
-        .route(routes::PLAYLIST_NAME, write(post(rename)))
-        .route(routes::PLAYLIST_THEME, write(post(dress)))
+        .route(
+            routes::PLAYLIST_ITEMS,
+            write(Touches::Named(Stored::Playlist), post(add)),
+        )
+        .route(
+            routes::PLAYLIST_ITEM,
+            write(
+                Touches::Named(Stored::Playlist),
+                delete(take_out).put(replace),
+            ),
+        )
+        .route(
+            routes::PLAYLIST_MOVE,
+            write(Touches::Named(Stored::Playlist), post(reorder)),
+        )
+        .route(routes::PLAYLIST_FOLDER, write(Touches::Nothing, post(file)))
+        .route(routes::PLAYLIST_NAME, write(Touches::Nothing, post(rename)))
+        .route(
+            routes::PLAYLIST_THEME,
+            write(Touches::Named(Stored::Playlist), post(dress)),
+        )
 }
 
 pub(super) fn playlist_id(id: Result<String, PathRejection>) -> Result<PlaylistId, Box<Response>> {
@@ -73,6 +93,18 @@ fn macros(items: &[Cue]) -> BTreeSet<MacroId> {
     items.iter().filter_map(Cue::cue_macro).cloned().collect()
 }
 
+/// Refuses an agent an item that puts the next one up by itself in the playlist a person is
+/// stepping through, unless it may run the screens now.
+async fn taking_over(
+    shared: &Shared,
+    caller: &Caller,
+    id: &PlaylistId,
+    items: &[Cue],
+) -> Option<Response> {
+    let goes = items.iter().any(goes_on);
+    refusal(shared, caller, goes.then(|| Item::LivePlaylist(id.clone()))).await
+}
+
 async fn create(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -82,6 +114,11 @@ async fn create(
         Ok(playlist) => playlist,
         Err(response) => return *response,
     };
+    let id = &playlist.id;
+    let same = refusal(&shared, &caller, [Item::Playlist(id.clone())]).await;
+    if let Some(refusal) = same.or(taking_over(&shared, &caller, id, &playlist.items).await) {
+        return refusal;
+    }
     let none = BTreeSet::new();
     unpointable(&shared, &caller, &macros(&playlist.items), &none)
         .unwrap_or_else(|| logged(&caller, "created", shared.songs.playlist_create(playlist)))
@@ -111,7 +148,11 @@ async fn add(
     };
     match object_body::<PlaylistAdd>(body) {
         Ok(add) => {
-            let named = macros(std::slice::from_ref(&add.cue));
+            let items = std::slice::from_ref(&add.cue);
+            if let Some(refusal) = taking_over(&shared, &caller, &id, items).await {
+                return refusal;
+            }
+            let named = macros(items);
             unpointable(&shared, &caller, &named, &BTreeSet::new())
                 .unwrap_or_else(|| logged(&caller, "added to", shared.songs.playlist_add(&id, add)))
         }
@@ -157,7 +198,11 @@ async fn replace(
     };
     match object_body::<PlaylistReplace>(body) {
         Ok(to) => {
-            let named = macros(std::slice::from_ref(&to.cue));
+            let items = std::slice::from_ref(&to.cue);
+            if let Some(refusal) = taking_over(&shared, &caller, &id, items).await {
+                return refusal;
+            }
+            let named = macros(items);
             let standing = shared.songs.playlist(&id).map(|held| macros(&held.items));
             unpointable(&shared, &caller, &named, &standing.unwrap_or_default()).unwrap_or_else(
                 || {
