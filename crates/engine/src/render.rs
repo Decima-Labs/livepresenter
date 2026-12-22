@@ -161,11 +161,9 @@ pub struct Renderer {
     /// Each output whose picture is resized, moved or cut, or has a back wall.
     fits: Vec<fit::Fitting>,
     scaling: Scaling,
-    /// The offscreen target a fitted output draws into, kept while its size holds.
-    fitted: Option<LayerScratch>,
-    /// The offscreen target a screen is drawn into at its own shape for an output of another,
+    /// The offscreen target a screen is drawn into for an output of another shape or with a fit,
     /// kept while its size holds.
-    shaped: Option<LayerScratch>,
+    fitted: Option<LayerScratch>,
     /// The offscreen target a transition draws the next slide into, kept while its size holds.
     next_slide: Option<LayerScratch>,
     /// The texture and readback buffer a capture uses, kept while its size holds.
@@ -403,7 +401,6 @@ impl Renderer {
             fits: Vec::new(),
             scaling: Scaling::Fit,
             fitted: None,
-            shaped: None,
             next_slide: None,
             capture: None,
             pattern_page: None,
@@ -1013,68 +1010,6 @@ impl Renderer {
         Ok(())
     }
 
-    /// Draws `what` whole at its own shape, centred between bars on a target of another shape.
-    fn draw_what(
-        &mut self,
-        view: &wgpu::TextureView,
-        width: u32,
-        height: u32,
-        what: Draw<'_>,
-        name: Option<&str>,
-    ) -> Result<()> {
-        let shape = match what {
-            Draw::Stage(_) => STAGE_SIZE,
-            Draw::Feed(..) | Draw::Keyed(_) => canvas(),
-        };
-        let (wide, high) = inside(shape, width, height);
-        if (wide, high) == (width, height) {
-            return self.draw_shaped(view, width, height, what, name);
-        }
-        let texture = self.reused_layer(|r| &mut r.shaped, wide, high, "shaped screen");
-        let inner = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        self.draw_shaped(&inner, wide, high, what, name)?;
-        let page = self
-            .pages
-            .page(&self.device, &self.queue, texture, fit::WHOLE_OUTPUT);
-        let bars = if matches!(what, Draw::Keyed(_)) {
-            wgpu::Color::TRANSPARENT
-        } else {
-            clear_color(BLANK, self.format)
-        };
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
-        {
-            let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
-                label: Some("shaped screen"),
-                color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view,
-                    depth_slice: None,
-                    resolve_target: None,
-                    ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(bars),
-                        store: wgpu::StoreOp::Store,
-                    },
-                })],
-                ..Default::default()
-            });
-            let (left, top) = ((width - wide) / 2, (height - high) / 2);
-            pass.set_viewport(
-                f32_from(left),
-                f32_from(top),
-                f32_from(wide),
-                f32_from(high),
-                0.0,
-                1.0,
-            );
-            pass.set_pipeline(&self.pages.over);
-            pass.set_bind_group(0, &page.bind, &[]);
-            pass.draw(0..4, 0..1);
-        }
-        self.queue.submit([encoder.finish()]);
-        Ok(())
-    }
-
     /// Draws `what` over the whole of a target of its own shape.
     fn draw_shaped(
         &mut self,
@@ -1277,7 +1212,8 @@ impl Renderer {
         Ok((pixels, bgra))
     }
 
-    /// Draws `what` as `output` shows it: sized, moved and cut over its back wall when it has a fit.
+    /// Draws `what` as `output` shows it: whole at its own shape and centred, then sized, moved and
+    /// cut by the output's fit when it has one, with its back wall, or black, around it.
     fn draw_fitted(
         &mut self,
         view: &wgpu::TextureView,
@@ -1286,25 +1222,34 @@ impl Renderer {
         output: Option<OutputName>,
         name: Option<&str>,
     ) -> Result<()> {
-        let Some(at) = output.and_then(|output| self.fits.iter().position(|f| f.output == output))
-        else {
-            return self.draw_what(view, width, height, what, name);
+        let at = output.and_then(|output| self.fits.iter().position(|f| f.output == output));
+        let shape = match what {
+            Draw::Stage(_) => STAGE_SIZE,
+            Draw::Feed(..) | Draw::Keyed(_) => canvas(),
         };
-        let texture = self.reused_layer(|r| &mut r.fitted, width, height, "fitted output");
+        let (wide, high) = inside(shape, width, height);
+        if at.is_none() && (wide, high) == (width, height) {
+            return self.draw_shaped(view, width, height, what, name);
+        }
+        let texture = self.reused_layer(|r| &mut r.fitted, wide, high, "fitted output");
         let inner = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        self.draw_what(&inner, width, height, what, name)?;
-        self.mask_for(at, width, height);
-        let Some(fitting) = self.fits.get(at) else {
-            return Ok(());
-        };
-        let (place, shown) = fit::placed(&fitting.fit);
+        self.draw_shaped(&inner, wide, high, what, name)?;
+        if let Some(at) = at {
+            self.mask_for(at, width, height);
+        }
+        let fitting = at.and_then(|at| self.fits.get(at));
+        let plain = OutputFit::default();
+        let fit = fitting.map_or(&plain, |fitting| &fitting.fit);
+        let (place, shown) = fit::placed(fit, shape, (wide, high), (width, height));
         let page = self.pages.page(&self.device, &self.queue, texture, place);
-        let adjust = fit::adjust(fitting.fit.colour);
+        let adjust = fit::adjust(fit.colour);
         self.queue
             .write_buffer(&page.place, 0, &adjusted_bytes(place, shown, adjust));
         // A keyed output's clear is its key, so it keeps no wall.
         let keyed = matches!(what, Draw::Keyed(_));
-        let wall = fitting.picture.as_ref().filter(|_| !keyed);
+        let wall = fitting
+            .and_then(|fitting| fitting.picture.as_ref())
+            .filter(|_| !keyed);
         if let Some(wall) = wall {
             let size = wall.texture.size();
             let cover = fit::covering(size.width, size.height, width, height);
@@ -1314,7 +1259,7 @@ impl Renderer {
         let clear = if keyed {
             wgpu::Color::TRANSPARENT
         } else {
-            clear_color(fitting.colour(), self.format)
+            clear_color(fitting.map_or(BLANK, fit::Fitting::colour), self.format)
         };
         let mut encoder = self
             .device
@@ -1334,11 +1279,14 @@ impl Renderer {
                 ..Default::default()
             });
             pass.set_pipeline(&self.pages.pipeline);
-            for page in [wall, Some(&page)].into_iter().flatten() {
-                pass.set_bind_group(0, &page.bind, &[]);
+            if let Some(wall) = wall {
+                pass.set_bind_group(0, &wall.bind, &[]);
                 pass.draw(0..4, 0..1);
             }
-            if let Some(mask) = &fitting.mask {
+            pass.set_pipeline(&self.pages.over);
+            pass.set_bind_group(0, &page.bind, &[]);
+            pass.draw(0..4, 0..1);
+            if let Some(mask) = fitting.and_then(|fitting| fitting.mask.as_ref()) {
                 pass.set_pipeline(if keyed {
                     &self.pages.cut
                 } else {
