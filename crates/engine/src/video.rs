@@ -25,6 +25,8 @@ use crate::render::Picture;
 
 /// A decoder that goes this long without a frame while playing is stuck, and is stopped.
 const STALL: Duration = Duration::from_secs(10);
+/// How many seconds a video behind words that won't start waits before each try, then the last.
+const RETRY_S: [u64; 4] = [1, 2, 5, 10];
 /// The most frames a video hands the screen before the screen has taken them. The screen's queue
 /// has no bound, so a screen busy for a second while the video plays on would otherwise hold
 /// every frame decoded in that second, 8 MB each at 1080p. Past this the video skips frames.
@@ -401,6 +403,8 @@ impl Player {
         let restart = Restart {
             start,
             looping,
+            behind,
+            tries: 0,
             next: None,
         };
         let ended = Arc::clone(&self.ended);
@@ -471,22 +475,24 @@ impl Player {
             .spawn(move || {
                 let end = loop {
                     let end = shown.play_out(&frames, &controls, &mut restart, &proxy);
-                    if end != Ended::AtItsEnd || !restart.loops() {
+                    let goes_on = match end {
+                        Ended::AtItsEnd => restart.loops(),
+                        Ended::Stalled => restart.behind,
+                        Ended::Otherwise => false,
+                    };
+                    if !goes_on {
                         break end;
                     }
-                    match restart.again(&decoder, &mut shown) {
-                        Ok(next) => {
-                            frames = next;
-                        }
-                        Err(error) => {
-                            tracing::warn!("couldn't start the video again: {error:#}");
-                            break Ended::Otherwise;
-                        }
+                    if end == Ended::Stalled {
+                        kill(&decoder);
+                        shown.since = None;
+                    }
+                    match restart.keep_on(&decoder, &mut shown, &controls) {
+                        Some(next) => frames = next,
+                        None => break Ended::Otherwise,
                     }
                 };
-                let mut child = decoder.lock().unwrap_or_else(PoisonError::into_inner);
-                let _ = child.0.kill();
-                let _ = child.0.wait();
+                kill(&decoder);
                 if end == Ended::AtItsEnd {
                     ended.store(shown.session, Ordering::Release);
                 }
@@ -509,6 +515,9 @@ impl Player {
 struct Restart {
     start: Starter,
     looping: Arc<Looping>,
+    behind: bool,
+    /// How many passes running gave no frame.
+    tries: usize,
     next: Option<Receiver<Result<Stream, ImportError>>>,
 }
 
@@ -536,6 +545,50 @@ impl Restart {
         }
     }
 
+    /// Starts the next pass. A video behind words is tried until it starts or the player lets go of
+    /// it, as nobody has a button to set it moving again.
+    fn keep_on(
+        &mut self,
+        decoder: &Mutex<Decoder>,
+        shown: &mut Shown,
+        controls: &Receiver<Control>,
+    ) -> Option<Receiver<Frame>> {
+        loop {
+            if let Some(last) = self.tries.checked_sub(1) {
+                let wait = RETRY_S.get(last).or(RETRY_S.last()).copied();
+                match controls.recv_timeout(Duration::from_secs(wait.unwrap_or(1))) {
+                    Ok(control) => shown.hold = matches!(control, Control::Pause),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => return None,
+                }
+            }
+            self.tries += 1;
+            match self.again(decoder, shown) {
+                Ok(frames) => return Some(frames),
+                Err(error) => tracing::warn!("couldn't start the video again: {error:#}"),
+            }
+            if !self.behind {
+                return None;
+            }
+        }
+    }
+
+    /// The pass's next frame, or none once it has no more. It stalls when its decoder is stuck or,
+    /// for a video behind words, ended without its first frame.
+    fn frame(&mut self, frames: &Receiver<Frame>, first: bool) -> Result<Option<Frame>, Ended> {
+        match frames.recv_timeout(STALL) {
+            Ok(frame) => {
+                self.tries = 0;
+                Ok(Some(frame))
+            }
+            Err(RecvTimeoutError::Disconnected) if !(first && self.behind) => Ok(None),
+            Err(why) => {
+                tracing::warn!("FFmpeg stopped sending video frames ({why}); stopped it");
+                Err(Ended::Stalled)
+            }
+        }
+    }
+
     /// Swaps the ended decoder for the next pass's, so stopping the player ends it.
     fn again(&mut self, decoder: &Mutex<Decoder>, shown: &mut Shown) -> Result<Receiver<Frame>> {
         self.ready();
@@ -558,6 +611,12 @@ impl Restart {
         shown.sound = stream.sound;
         Ok(frames)
     }
+}
+
+fn kill(decoder: &Mutex<Decoder>) {
+    let mut child = decoder.lock().unwrap_or_else(PoisonError::into_inner);
+    let _ = child.0.kill();
+    let _ = child.0.wait();
 }
 
 /// Reads the decoder's frames on a thread of their own, which holds each until it's wanted.
@@ -653,6 +712,7 @@ struct Shown {
 #[derive(Debug, PartialEq, Eq)]
 enum Ended {
     AtItsEnd,
+    Stalled,
     Otherwise,
 }
 
@@ -709,14 +769,14 @@ impl Shown {
         }
         loop {
             if waiting.is_none() && !done {
-                match frames.recv_timeout(STALL) {
-                    Ok(frame) => waiting = Some(frame),
-                    Err(RecvTimeoutError::Timeout) => {
-                        tracing::warn!("FFmpeg stopped sending video frames; stopped it");
-                        return Ended::Otherwise;
+                waiting = match restart.frame(frames, first) {
+                    Ok(next) => next,
+                    Err(end) => {
+                        self.hold = !playing;
+                        return end;
                     }
-                    Err(RecvTimeoutError::Disconnected) => done = true,
-                }
+                };
+                done = waiting.is_none();
             }
             let ends = self.end.or(done.then_some(last + lasts));
             let ends = ends.filter(|_| done || restart.loops());
