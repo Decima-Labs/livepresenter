@@ -26,7 +26,7 @@ use sha2::Sha256;
 
 pub(crate) use carry::used;
 
-use crate::home::{parse_own_file, replace_own_file};
+use crate::home::{file_format, from_newer, parse_own_file, replace_own_file};
 use crate::media::Media;
 use crate::songs::Songs;
 use crate::themes::Themes;
@@ -576,15 +576,25 @@ fn read_header(library: &OwnedFd) -> Result<Header, Refusal> {
     if bytes.len() as u64 > HEADER_MAX_BYTES {
         return Err(foreign());
     }
-    let header: Header = parse_own_file(&bytes).map_err(|_| foreign())?;
-    if header.format < FORMAT {
-        return Err(foreign());
-    }
-    if header.format != FORMAT {
+    let format = file_format(&bytes);
+    if let Some(format) = format
+        && format > FORMAT
+    {
         return Err(Refusal::Folder(format!(
-            "that library was made by a newer LivePresenter (format {}); update this one first",
-            header.format
+            "that library was made by a newer LivePresenter (format {format}); update this one first"
         )));
+    }
+    let header: Header = serde_json::from_slice(&bytes).map_err(|error| {
+        if format.is_some() && from_newer(&error) {
+            Refusal::Folder(
+                "that library was made by a newer LivePresenter; update this one first".to_owned(),
+            )
+        } else {
+            foreign()
+        }
+    })?;
+    if header.format != FORMAT {
+        return Err(foreign());
     }
     if unhex::<16>(&header.library).is_none() {
         return Err(foreign());

@@ -17,6 +17,7 @@ use livepresenter_api::library::{
 };
 use livepresenter_api::theme::ThemeId;
 
+use crate::home::{file_format, from_newer};
 use crate::layouts::Layouts;
 use crate::media::{Media, PAGE_FILE_MAX_BYTES, Revised};
 use crate::songs::Songs;
@@ -440,7 +441,22 @@ fn read_manifest(file: &File, parts: &PartMap) -> Result<BundleManifest, ImportE
         Ok(())
     })
     .map_err(|error| invalid(format!("{error:#}")))?;
-    serde_json::from_slice(&bytes).map_err(|error| invalid(format!("its bundle.json: {error}")))
+    let format = file_format(&bytes);
+    if let Some(format) = format
+        && format != BUNDLE_FORMAT
+    {
+        return Err(invalid(format!(
+            "it's format {format}, and this LivePresenter reads format {BUNDLE_FORMAT}; update it"
+        )));
+    }
+    serde_json::from_slice(&bytes).map_err(|error| {
+        invalid(if format.is_some() && from_newer(&error) {
+            "a newer LivePresenter made it, with something this one doesn't know; update this one"
+                .to_owned()
+        } else {
+            format!("its bundle.json: {error}")
+        })
+    })
 }
 
 /// Imports the bundle at `path`: checks all of it first, then adds what the library lacks, and
@@ -609,12 +625,6 @@ fn check(
     parts: &PartMap,
     (songs, themes, layouts, media): Library<'_>,
 ) -> Result<Plan, ImportError> {
-    if manifest.format != BUNDLE_FORMAT {
-        return Err(invalid(format!(
-            "it's format {}, and this LivePresenter reads format {BUNDLE_FORMAT}; update it",
-            manifest.format
-        )));
-    }
     let playlist = &manifest.playlist;
     if songs.playlist(&playlist.id).is_some() {
         return Err(ImportError::PlaylistExists(playlist.id.clone()));

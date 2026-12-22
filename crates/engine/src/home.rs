@@ -190,6 +190,26 @@ pub(crate) fn parse_own_file<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Re
     })
 }
 
+/// The `format` a file from another LivePresenter gives, whatever else it holds: a newer one's can
+/// hold fields this engine refuses.
+pub(crate) fn file_format(bytes: &[u8]) -> Option<u32> {
+    #[derive(serde::Deserialize)]
+    struct Versioned {
+        format: u32,
+    }
+    serde_json::from_slice::<Versioned>(bytes)
+        .ok()
+        .map(|file| file.format)
+}
+
+/// Whether a file failed to parse on something only a newer LivePresenter would have written.
+pub(crate) fn from_newer(error: &serde_json::Error) -> bool {
+    let message = error.to_string();
+    ["unknown field `", "unknown variant `"]
+        .iter()
+        .any(|start| message.starts_with(start))
+}
+
 fn stage_private(path: &Path, bytes: &[u8]) -> Result<PathBuf> {
     let staging = path.with_extension("partial");
     remove_if_present(&staging)?;
