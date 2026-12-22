@@ -2417,8 +2417,35 @@ async fn going_up(shared: &Shared, given: &LiveCmd) -> Result<(), Response> {
     Ok(())
 }
 
+/// Starts or stops the recording or the stream and answers with the live state. One already so is
+/// left as it is, so a macro runs on. FFmpeg can take many seconds to finish a movie, so the live
+/// turn goes free meanwhile and the operator's Next never waits on it.
+async fn capture(shared: &Shared, command: LiveCmd, turn: &Turn) -> Response {
+    *turn.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    let taps = shared.bus.taps();
+    let recording = taps.record.going().0.is_some();
+    let streaming = taps.stream.tap().going().0.is_some();
+    let by = "live command";
+    let done = match command {
+        LiveCmd::StartRecording(start) if !recording => {
+            record_routes::begin(shared, start, by).await
+        }
+        LiveCmd::StopRecording(_) if recording => record_routes::end(shared, by).await,
+        LiveCmd::StartStream(start) if !streaming => stream_routes::begin(shared, start, by).await,
+        LiveCmd::StopStream(_) if streaming => stream_routes::end(shared, by).await,
+        _ => StatusCode::OK.into_response(),
+    };
+    if !done.status().is_success() {
+        return done;
+    }
+    match ask(&shared.proxy, None, UserEvent::State).await {
+        Ok(state) => Json::<State>(state).into_response(),
+        Err(response) => response,
+    }
+}
+
 /// Carries out a command that leaves the live slide as it is.
-async fn perform_beside(shared: &Shared, command: LiveCmd) -> Response {
+async fn perform_beside(shared: &Shared, command: LiveCmd, turn: &Turn) -> Response {
     match command {
         LiveCmd::Play(_) => play_now(shared).await,
         LiveCmd::SetBackground(set) => set_background(shared, set.media).await,
@@ -2470,6 +2497,10 @@ async fn perform_beside(shared: &Shared, command: LiveCmd) -> Response {
             ProblemCode::InvalidRequest,
             "that command changes the live slide",
         ),
+        LiveCmd::StartRecording(_)
+        | LiveCmd::StopRecording(_)
+        | LiveCmd::StartStream(_)
+        | LiveCmd::StopStream(_) => capture(shared, command, turn).await,
     }
 }
 
@@ -2569,7 +2600,7 @@ async fn perform_now(shared: &Shared, command: Command, turn: Turn) -> Response 
         Command::Live(LiveCmd::ShowText(show)) => show_text(&shared, show),
         Command::Live(LiveCmd::ShowCue(show)) => show_cue(&shared, show),
         Command::Live(LiveCmd::Clear(_)) => Ok((Live::Nothing, None, None)),
-        Command::Live(other) => return perform_beside(&shared, other).await,
+        Command::Live(other) => return perform_beside(&shared, other, &turn).await,
     };
     let (live, look, layout) = match shown {
         Ok(shown) => shown,

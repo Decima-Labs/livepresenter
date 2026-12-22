@@ -43,7 +43,8 @@ pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
 /// Runs a stored macro's commands in order with the turn held throughout, so no other command
 /// lands between them, stopping at the first that is refused. Every step is checked against the
 /// caller's token before the first runs, so a missing scope runs none of them. A step that shows
-/// a camera lets the turn go while that camera starts, then takes it again for any steps after.
+/// a camera, or starts or stops a recording or the stream, lets the turn go meanwhile, then takes it
+/// again for any steps after.
 pub(super) async fn run(
     shared: Shared,
     caller: &Caller,

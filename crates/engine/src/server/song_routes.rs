@@ -90,7 +90,7 @@ async fn merge(
         Ok(asked) => asked,
         Err(response) => return *response,
     };
-    match shared.songs.merge(&asked) {
+    match shared.songs.merge(&asked, &shared.macros, &shared.timers) {
         Ok(merged) => {
             tracing::info!(by = caller.id, song = %merged.song.id, undo = %merged.undo, "merged songs");
             Json(merged).into_response()
@@ -108,7 +108,10 @@ async fn merge_undo(
         Ok(asked) => asked,
         Err(response) => return *response,
     };
-    match shared.songs.merge_undo(&asked.undo) {
+    match shared
+        .songs
+        .merge_undo(&asked.undo, &shared.macros, &shared.timers)
+    {
         Ok(undone) => {
             tracing::info!(by = caller.id, song = %undone.song.id, undo = %asked.undo, "undid a song merge");
             Json(undone).into_response()

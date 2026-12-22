@@ -3,7 +3,7 @@
 # checks that Page a parent says when there are no stored messages; that an empty Messages sheet adds the Nursery page in one click and an empty Timers sheet a 30-minute Sermon countdown; that it lists them with their ids, asks for each blank and holds
 # Show until they're filled, asking nothing for a blank named for a timer; that Show message puts the filled words over the screens and the live column shows them;
 # that Take down clears it and leaves the words under it; that Hide after takes a message down by itself; that Second line makes a name-over-title message; that Esc inside the sheet doesn't clear the screens; that
-# Edit changes a stored message's words and a timer's length in the engine; that Delete on a message or a timer takes it out of its sheet and the engine; that the Timers sheet starts, stops and resets a timer in the engine while the Live column shows it counting; and that the
+# Edit changes a stored message's words and a timer's length in the engine; that Delete on a message or a timer takes it out of its sheet and the engine, but not a message on screen; that the Timers sheet starts, stops and resets a timer in the engine while the Live column shows it counting; and that the
 # Stage picture beside the program is the engine's 1920x1080 stage screen, showing the live words and following a
 # running timer
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
@@ -73,6 +73,9 @@ ask page-esc 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Esca
   && ok "Esc inside the sheet doesn't clear the screens" || fail "Esc in the sheet cleared the screens: $(status 's["live"]')"
 
 ask paged 'd.$("#pageShow").click();await d.until(s=>!s.pageOpen&&s.banner!=="")'
+ask page-held 'd.$("#pageBtn").click();await d.until(s=>s.pageOpen&&s.msgDelete);d.$("#msgDelete").click();await d.until(s=>s.pageErr!=="");d.$("#sheetPage").close()'
+[ "$(ui page-held pageErr)" = "$(ui page-held picked) is on screen now, so it can't be deleted." ] \
+  && ok "Delete on the message on screen is refused, saying so: $(ui page-held pageErr)" || fail "deleting the message on screen: $(cat "$evidence/page-held.json")"
 [ "$(status 's.get("message",{}).get("text")')" = '"Parent of A42, please come to Nursery"' ] && [ "$(ui paged banner)" = "Parent of A42, please come to Nursery" ] \
   && ok "Show message puts it over the screens, closes the sheet and the live column shows it" \
   || fail "showing the message: engine $(status 's.get("message")'), app $(cat "$evidence/paged.json")"

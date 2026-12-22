@@ -8,9 +8,11 @@ use crate::lower_thirds::{self, ClearLowerThird, ShowLowerThird};
 use crate::macros::MacroRef;
 use crate::messages::{ClearMessage, ShowMessage};
 use crate::props::{self, ClearProp, ShowProp};
+use crate::record::{self, RecordStart, StopRecording};
 use crate::screen_looks::{self, UseLook};
 use crate::screens::{self, ClearStageNote, Freeze, SetLook, SetTransition, StageNote, Unfreeze};
 use crate::stage_layouts::{self, SetStageLayout};
+use crate::stream::{self, StopStream, StreamStart};
 use crate::theme::ThemeId;
 use crate::timers::TimerRef;
 
@@ -106,6 +108,10 @@ pub enum LiveCmd {
     ClearStageNote(ClearStageNote),
     SetStageLayout(SetStageLayout),
     UseLook(UseLook),
+    StartRecording(RecordStart),
+    StopRecording(StopRecording),
+    StartStream(StreamStart),
+    StopStream(StopStream),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -266,6 +272,14 @@ impl Command {
     }
 }
 
+const STOP: Operation = Operation {
+    id: "live_stop",
+    path: "/v1/live/stop",
+    scope: Scope::LiveControl,
+    cli: "live stop",
+    summary: "Stop the video on the audience screens and show its first frame",
+};
+
 const NEXT: Operation = Operation {
     id: "live_next",
     path: "/v1/live/next",
@@ -334,6 +348,10 @@ impl Kind {
             Self::Live(LiveKind::ClearStageNote) => screens::CLEAR_STAGE_NOTE,
             Self::Live(LiveKind::SetStageLayout) => stage_layouts::SET_STAGE_LAYOUT,
             Self::Live(LiveKind::UseLook) => screen_looks::USE_LOOK,
+            Self::Live(LiveKind::StartRecording) => record::START_RECORDING,
+            Self::Live(LiveKind::StopRecording) => record::STOP_RECORDING,
+            Self::Live(LiveKind::StartStream) => stream::START_STREAM,
+            Self::Live(LiveKind::StopStream) => stream::STOP_STREAM,
             Self::Live(LiveKind::ShowText) => SHOW_TEXT,
             Self::Live(LiveKind::ShowCue) => Operation {
                 id: "live_show_cue",
@@ -366,13 +384,7 @@ impl Kind {
                 cli: "live pause",
                 summary: "Pause the video on the audience screens",
             },
-            Self::Live(LiveKind::Stop) => Operation {
-                id: "live_stop",
-                path: "/v1/live/stop",
-                scope: Scope::LiveControl,
-                cli: "live stop",
-                summary: "Stop the video on the audience screens and show its first frame",
-            },
+            Self::Live(LiveKind::Stop) => STOP,
             Self::Live(LiveKind::Seek) => SEEK,
             Self::Live(LiveKind::SetLoop) => SET_LOOP,
             Self::Live(LiveKind::ShowMessage) => Operation {
@@ -457,6 +469,10 @@ impl Kind {
                 LiveKind::ClearStageNote => LiveCmd::ClearStageNote(serde_json::from_str(body)?),
                 LiveKind::SetStageLayout => LiveCmd::SetStageLayout(serde_json::from_str(body)?),
                 LiveKind::UseLook => LiveCmd::UseLook(serde_json::from_str(body)?),
+                LiveKind::StartRecording => LiveCmd::StartRecording(serde_json::from_str(body)?),
+                LiveKind::StopRecording => LiveCmd::StopRecording(serde_json::from_str(body)?),
+                LiveKind::StartStream => LiveCmd::StartStream(serde_json::from_str(body)?),
+                LiveKind::StopStream => LiveCmd::StopStream(serde_json::from_str(body)?),
             }),
         })
     }
@@ -493,6 +509,10 @@ impl Kind {
             Self::Live(LiveKind::ClearStageNote) => generator.subschema_for::<ClearStageNote>(),
             Self::Live(LiveKind::SetStageLayout) => generator.subschema_for::<SetStageLayout>(),
             Self::Live(LiveKind::UseLook) => generator.subschema_for::<UseLook>(),
+            Self::Live(LiveKind::StartRecording) => generator.subschema_for::<RecordStart>(),
+            Self::Live(LiveKind::StopRecording) => generator.subschema_for::<StopRecording>(),
+            Self::Live(LiveKind::StartStream) => generator.subschema_for::<StreamStart>(),
+            Self::Live(LiveKind::StopStream) => generator.subschema_for::<StopStream>(),
         }
     }
 }

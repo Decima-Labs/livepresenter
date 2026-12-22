@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::command::{Command, LiveCmd};
-use crate::library::{Label, MacroId};
+use crate::library::{Cue, Label, MacroId};
 use crate::routes;
 
 pub const MACROS_MAX: usize = 100;
@@ -64,6 +64,17 @@ impl MacroSteps {
     #[must_use]
     pub fn commands(&self) -> &[Command] {
         &self.0
+    }
+
+    /// The items its steps put up, each with its step's place.
+    pub fn cues_mut(&mut self) -> impl Iterator<Item = (usize, &mut Cue)> {
+        self.0
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(at, command)| match command {
+                Command::Live(LiveCmd::ShowCue(show)) => Some((at, &mut show.cue)),
+                Command::Live(_) => None,
+            })
     }
 }
 

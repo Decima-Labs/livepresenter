@@ -140,13 +140,32 @@ async fn list(State(shared): State<Shared>) -> Json<TimerList> {
     })
 }
 
+/// The timer with the item its place at zero names, so a playlist changed before then still puts
+/// that item up. The first place means the start of the service, whatever item is there by then.
+fn with_item(shared: &Shared, mut timer: Timer) -> Timer {
+    if let Some(at_zero) = &mut timer.at_zero
+        && at_zero.item.is_none()
+        && let Some(place) = at_zero.go.as_ref().filter(|place| place.at > 0)
+    {
+        at_zero.item = shared
+            .songs
+            .playlist(&place.playlist)
+            .and_then(|playlist| playlist.items.get(usize::try_from(place.at).ok()?).cloned());
+    }
+    timer
+}
+
 async fn add(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
     body: Body,
 ) -> Response {
     match object_body::<Timer>(body) {
-        Ok(timer) => logged(&caller, "added", shared.timers.add(timer)),
+        Ok(timer) => logged(
+            &caller,
+            "added",
+            shared.timers.add(with_item(&shared, timer)),
+        ),
         Err(response) => *response,
     }
 }
@@ -166,7 +185,11 @@ async fn update(
             ProblemCode::InvalidRequest,
             "the id in the body must be the one in the path",
         ),
-        Ok(timer) => logged(&caller, "updated", shared.timers.update(timer)),
+        Ok(timer) => logged(
+            &caller,
+            "updated",
+            shared.timers.update(with_item(&shared, timer)),
+        ),
         Err(response) => *response,
     }
 }

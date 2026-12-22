@@ -118,6 +118,17 @@
             ],
             "description": "The playlist item that goes up, such as the service's first."
           },
+          "item": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The item at `go`, which goes up wherever it stands in the playlist by then. The engine\nfills it in for a place past the first; without it, whatever stands at `go` goes up."
+          },
           "next": {
             "description": "The playlist's next item goes up when this timer's own playlist item is the one live, in\nplace of `go`.",
             "type": "boolean"
@@ -2080,6 +2091,101 @@
                 "required": [
                   "type",
                   "look"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "What to record; anything left out takes its default.",
+                "properties": {
+                  "feed": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/RecordFeed"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null
+                  },
+                  "format": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/RecordFormat"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null
+                  },
+                  "type": {
+                    "const": "start_recording",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Stops the recording, as a macro's step.",
+                "properties": {
+                  "type": {
+                    "const": "stop_recording",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "What to stream; anything left out takes its default.",
+                "properties": {
+                  "feed": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/RecordFeed"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null
+                  },
+                  "kbps": {
+                    "default": null,
+                    "description": "The picture's bitrate in kilobits a second, from 500 to 20000; 6000 if left out.",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "type": {
+                    "const": "start_stream",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Ends the stream, as a macro's step.",
+                "properties": {
+                  "type": {
+                    "const": "stop_stream",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
                 ],
                 "type": "object"
               }
@@ -4861,6 +4967,13 @@
           "edited": {
             "description": "Set when the kept song was edited after the merge, so it stays as edited, with what came\nfrom the merged songs still in it.",
             "type": "boolean"
+          },
+          "macro_steps": {
+            "default": 0,
+            "description": "How many macro steps cue their old song again; a step changed since the merge stays.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
           },
           "moved": {
             "description": "How many playlist items cue their old song again; an item changed since the merge stays.",
@@ -8969,7 +9082,7 @@
             "description": "The song kept."
           },
           "merge": {
-            "description": "1 to 20 other songs folded into it and taken out of the library. A CCLI number, author,\ncopyright, notes, theme or background the kept song lacks comes from the first that has\none. Their sections whose words the kept song lacks are added to it, chords and a\ntranslation it lacks are copied onto the section they fit, or added with a section of\ntheir own when they fit none, and each order they're sung in that the kept song lacks becomes one of\nits named arrangements. Every playlist item that cued them cues the kept song instead, in\nthe same order of sections.",
+            "description": "1 to 20 other songs folded into it and taken out of the library. A CCLI number, author,\ncopyright, notes, theme or background the kept song lacks comes from the first that has\none. Their sections whose words the kept song lacks are added to it, chords and a\ntranslation it lacks are copied onto the section they fit, or added with a section of\ntheir own when they fit none, and each order they're sung in that the kept song lacks becomes one of\nits named arrangements. Every playlist item, macro step and countdown that cued them cues\nthe kept song instead, in the same order of sections.",
             "items": {
               "$ref": "#/components/schemas/SongId"
             },
@@ -8987,6 +9100,13 @@
       "SongMerged": {
         "additionalProperties": false,
         "properties": {
+          "macro_steps": {
+            "default": 0,
+            "description": "How many macro steps now cue the kept song in place of a merged one.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "moved": {
             "description": "How many playlist items now cue the kept song in place of a merged one.",
             "format": "uint32",
@@ -8999,7 +9119,7 @@
           },
           "undo": {
             "$ref": "#/components/schemas/MergeId",
-            "description": "Sent to `POST /v1/library/song-merge/undo`, puts the songs and playlist items back."
+            "description": "Sent to `POST /v1/library/song-merge/undo`, puts back the songs and what cued them."
           }
         },
         "required": [
@@ -9670,6 +9790,16 @@
       "Stop": {
         "additionalProperties": false,
         "description": "Stops the live video and shows its first frame again.",
+        "type": "object"
+      },
+      "StopRecording": {
+        "additionalProperties": false,
+        "description": "Stops the recording, as a macro's step.",
+        "type": "object"
+      },
+      "StopStream": {
+        "additionalProperties": false,
+        "description": "Ends the stream, as a macro's step.",
         "type": "object"
       },
       "StreamDestination": {
@@ -14370,7 +14500,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Fold copies of a song into the one kept, moving every playlist item over and keeping their other arrangements and translations",
+        "summary": "Fold copies of a song into the one kept, moving every playlist item and macro step over and keeping their other arrangements and translations",
         "x-cli": "song merge",
         "x-scope": "library:write"
       }
@@ -14410,7 +14540,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Take back a merge of songs: the kept song as it was, the merged songs back and their playlist items cueing them again",
+        "summary": "Take back a merge of songs: the kept song as it was, the merged songs back and their playlist items and macro steps cueing them again",
         "x-cli": "song merge-undo",
         "x-scope": "library:write"
       }
@@ -16398,6 +16528,86 @@
         "x-scope": "live:control"
       }
     },
+    "/v1/live/start-recording": {
+      "post": {
+        "operationId": "live_start_recording",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Start recording a screen with the sound, as a macro's step; one already going is left as it is",
+        "x-cli": "record start",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/start-stream": {
+      "post": {
+        "operationId": "live_start_stream",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StreamStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Start streaming to the server kept, as a macro's step; a stream already going is left as it is",
+        "x-cli": "stream start",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/live/start-timer": {
       "post": {
         "operationId": "live_start_timer",
@@ -16475,6 +16685,86 @@
         },
         "summary": "Stop the video on the audience screens and show its first frame",
         "x-cli": "live stop",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/stop-recording": {
+      "post": {
+        "operationId": "live_stop_recording",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StopRecording"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Stop the recording and finish its movie, as a macro's step; with none going there is nothing to do",
+        "x-cli": "record stop",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/stop-stream": {
+      "post": {
+        "operationId": "live_stop_stream",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StopStream"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "End the stream, as a macro's step; with none going there is nothing to do",
+        "x-cli": "stream stop",
         "x-scope": "live:control"
       }
     },

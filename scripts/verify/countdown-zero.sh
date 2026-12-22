@@ -3,7 +3,9 @@
 # "Service starts in {service}" message counting a three-second countdown down over them, the
 # countdown reaching zero takes the message off, fades the music out rather than cutting it, and
 # puts the service playlist's first item up, past the header it opens with, never before the countdown has run; a timer added
-# with no zero action counts on past zero with its message still up and the screen as it was
+# with no zero action counts on past zero with its message still up and the screen as it was; and a
+# timer that puts up an item further down its playlist still puts that one up once another goes in
+# above it, and once it's taken out, the one now in its place
 # Owns: ^crates/engine/src/server/at_zero\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -132,6 +134,28 @@ hold 1
 now > "$evidence/now-plain.txt"
 grep -qE '^first-carol service:1 \| Later in -0:0[1-9]$' "$evidence/now-plain.txt" \
   && ok "a timer with nothing set at zero counts on past it, its message up ($(cat "$evidence/now-plain.txt"))" || fail "the plain countdown: $(cat "$evidence/now-plain.txt")"
+
+# at_zero_up <name>: starts the evening countdown and keeps what it puts up at zero in now-<name>.txt.
+at_zero_up() {
+  "$cli" live clear > /dev/null 2>> "$log"
+  "$cli" timer start evening > /dev/null 2>> "$log" || fail "starting the evening countdown: $(tail -n 2 "$log")"
+  wait_for --within 10 "the evening countdown's item" 'now | grep -q " evening:"' now
+  now > "$evidence/now-$1.txt"
+  "$cli" timer reset evening > /dev/null 2>> "$log" || fail "resetting the evening countdown: $(tail -n 2 "$log")"
+}
+"$cli" playlist create evening "Evening" > /dev/null 2>> "$log" || fail "making the evening: $(tail -n 2 "$log")"
+for cue in '{"kind":"media","media":"coffee"}' '{"kind":"song","song":"first-carol"}'; do
+  "$cli" playlist add evening "$cue" > /dev/null 2>> "$log" || fail "adding to the evening: $(tail -n 2 "$log")"
+done
+"$cli" timer add evening "evening" --countdown 1 --then-go evening:1 > /dev/null 2>> "$log" || fail "adding the evening timer: $(tail -n 2 "$log")"
+"$cli" playlist add evening '{"kind":"media","media":"welcome"}' --at 0 > /dev/null 2>> "$log" || fail "adding above the evening's song: $(tail -n 2 "$log")"
+at_zero_up moved
+grep -q '^first-carol evening:2 ' "$evidence/now-moved.txt" \
+  && ok "a countdown puts its own item up at zero once another goes in above it" || fail "at zero after an item went in above: $(cat "$evidence/now-moved.txt")"
+"$cli" playlist remove evening 2 > /dev/null 2>> "$log" || fail "taking the evening's song out: $(tail -n 2 "$log")"
+at_zero_up gone
+grep -q '^coffee evening:1 ' "$evidence/now-gone.txt" \
+  && ok "once its item is taken out, the one now in its place goes up" || fail "at zero after its item was taken out: $(cat "$evidence/now-gone.txt")"
 
 if [ "$failures" -eq 0 ]; then
   note "countdown-zero: passed; evidence in ${evidence#"$root/"}"

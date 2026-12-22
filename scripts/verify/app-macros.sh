@@ -63,6 +63,8 @@ kinds="$(ui listed kinds)"
   && ok "the step picker offers Play, Pause, Stop and Clear lower third" || fail "the step picker kinds: $kinds"
 [[ "$kinds" == *stage_note* && "$kinds" == *clear_stage_note* && "$kinds" == *set_stage_layout* ]] \
   && ok "the step picker offers Stage note, Clear stage note and Set stage layout" || fail "the step picker kinds: $kinds"
+[[ ",$kinds," == *",start_recording,stop_recording,start_stream,stop_stream,"* ]] \
+  && ok "the step picker offers starting and stopping the recording and the stream" || fail "the step picker kinds: $kinds"
 [[ ",$kinds," == *",seek,"* && ",$kinds," == *",set_look,"* ]] \
   && ok "the step picker offers Seek and Set look" || fail "the step picker kinds: $kinds"
 

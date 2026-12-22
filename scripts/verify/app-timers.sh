@@ -5,7 +5,7 @@
 # Start, Stop, Reset, Edit and Delete, each only when it applies. A started timer gets a row in the Live column that turns red once
 # it's past zero, holds when stopped and goes on Reset, and one held with time left offers Carry on, one past zero Start, while the stopping one rests at 0:00. Show on screens puts a
 # countdown on the audience screens as a stored message of the timer alone, made once, and is off for a timer whose
-# name can't be a message blank. Edit changes a stored timer's name and setting in the engine, leaving what it does at zero alone, and Delete says which message shows it, then takes it out of the sheet and the engine until Undo. A screen reader hears a timer start, pass zero and stop, politely. In the Stage layouts sheet, the timer box's Shows list picks which timer it shows,
+# name can't be a message blank. Edit changes a stored timer's name and setting in the engine, leaving what it does at zero alone, and Delete says which message shows it, then takes it out of the sheet and the engine until Undo, and is refused while it runs. A screen reader hears a timer start, pass zero and stop, politely. In the Stage layouts sheet, the timer box's Shows list picks which timer it shows,
 # stored with the layout, and the stage screen shows that timer rather than the first started one.
 # Paths: ^crates/app/ui/(app\.js|index\.html|app\.css|stagelayouts\.js)$
 # Paths: ^crates/app/src/(engine|main)\.rs$
@@ -92,7 +92,10 @@ timer_kinds() { "$cli" timer list | python3 -I -c 'import json,sys; print(" | ".
   && ok "Edit changes a timer's name and length in the Timers sheet and the engine, keeping its id" \
   || fail "editing service: engine $(timer_kinds), app $(cat "$evidence/edited.json")"
 
-ask deleted 'for(const g of d.$$("dialog[open]"))g.close();d.$("#timersBtn").click();await d.until(s=>s.open&&s.rows.length===3);'"$(press doors delete)"'await d.until(()=>d.$("#sheetInUse").open&&d.$("#inUseWhere").textContent.startsWith("Doors is used by the message"));d.$("#inUseGo").click();await d.until(s=>s.rows.length===2&&!s.rows.some(r=>r.startsWith("doors:")))'
+ask counting 'for(const g of d.$$("dialog[open]"))g.close();d.$("#timersBtn").click();await d.until(s=>s.open&&s.rows.length===3&&s.rows.some(r=>r.startsWith("walk-in:Start-")));'"$(press walk-in delete)"'await d.until(s=>s.err!=="")'
+[ "$(ui counting err)" = "Walk-in is running now, so it can't be deleted. Reset it first." ] && [ "$(timers)" = 'doors=stop | service=count_on | walk-in=count_on' ] \
+  && ok "Delete on a running timer is refused, saying to reset it first" || fail "deleting a running timer: engine $(timers), app $(cat "$evidence/counting.json")"
+ask deleted "$(press doors reset_timer)"'await d.until(s=>s.rows.some(r=>r.startsWith("doors:Start+,Stop-,Reset-")));'"$(press doors delete)"'await d.until(()=>d.$("#sheetInUse").open&&d.$("#inUseWhere").textContent.startsWith("Doors is used by the message"));d.$("#inUseGo").click();await d.until(s=>s.rows.length===2&&!s.rows.some(r=>r.startsWith("doors:")))'
 [ "$(timers)" = 'service=count_on | walk-in=count_on' ] && [ -z "$(ui deleted err)" ] \
   && ok "Delete names the message that shows a timer, then takes the timer out of the Timers sheet and the engine" || fail "deleting doors: engine $(timers), app $(cat "$evidence/deleted.json")"
 
@@ -107,5 +110,13 @@ ask zero-kept 'for(const g of d.$$("dialog[open]"))g.close();d.$("#timersBtn").c
   && ok "renaming a timer keeps the item it puts up at zero and how its music fades" || fail "renaming timers: at zero was $zero, is $(at_zero), app $(ui zero-kept error)"
 ask put-back "$(press hush delete)"'await d.until(s=>s.rows.length===3);const said=d.$("#toastText").textContent;d.$("#toastUndo").click();await d.until(s=>s.rows.length===4);throw "said: "+said'
 [ "$(ui put-back error)" = "said: Deleted Hush now" ] && [ "$(at_zero)" = "$zero" ] && ok "Undo puts back a timer just deleted" || fail "undoing a timer's delete: $(ui put-back error), engine $(timers)"
+
+setup_to /dev/null "$cli" playlist add sunday '{"kind":"timer","timer":"hush"}'
+setup_to "$scratch/hush.json" printf '%s' '[{"area":"live","type":"start_timer","timer":"hush"}]'
+"$cli" macro add quiet "Quiet start" < "$scratch/hush.json" > /dev/null 2>> "$log" || fail "the macro didn't go in"
+setup_to /dev/null "$cli" message add back "Back soon" "Back in {hush}"
+ask used 'loadLibrary();await d.until(()=>named("playlists","sunday")?.items.length===1);'"$(press hush delete)"'await d.until(()=>d.$("#sheetInUse").open);const where=d.$("#inUseWhere").textContent;d.$("#inUseGo").click();await d.until(s=>s.rows.length===3);throw "said: "+where'
+[ "$(ui used error)" = "said: Hush now is used by the playlist Sunday, the macro Quiet start, and the message Back soon. Deleting it leaves a gap there." ] \
+  && ok "deleting a timer names the playlist, macro and message that still use it" || fail "deleting a timer in use: $(ui used error)"
 
 finish

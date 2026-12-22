@@ -1512,12 +1512,16 @@ function pickRelink(cue) {
 
 // The ids of a shelf's items the engine's live state says the audience screens show now: the
 // cue's song or media item (the logo is one), the slide's theme, its page or video, the picture
-// behind its words, the pictures in its layout's boxes, and every prop that's up.
+// behind its words, the pictures in its layout's boxes, every prop that's up, the timer item, the layout
+// and the message.
 function onScreen(shelf) {
   const live = app.live;
   const slide = live?.type === "cue" ? live.slide : null;
   if (shelf === "themes") return [live?.type === "text" ? live.theme : slide?.theme];
   if (shelf === "songs") return [live?.cue?.kind === "song" ? live.cue.song : null];
+  if (shelf === "timers") return [live?.cue?.kind === "timer" ? live.cue.timer : null];
+  if (shelf === "messages") return [app.message?.message];
+  if (shelf === "layouts") return [live?.layout, live?.cue?.layout, slide?.layout];
   if (shelf === "media") {
     const layout = slide?.kind === "layout" ? slide.layout : live?.layout;
     const boxes = [...(slide?.items ?? []), ...(lay.stored?.list?.find((l) => l.id === layout)?.items ?? [])];
@@ -1526,12 +1530,13 @@ function onScreen(shelf) {
   return [];
 }
 
-// Why an item can't be deleted now, as the toast says it: it's on a screen, playing, or in a
+// Why an item can't be deleted now, as the toast says it: it's on a screen, playing, counting, or in a
 // playlist. Null when nothing holds it.
 function heldBy(shelf, id, name) {
   const kind = { songs: "song", media: "media" }[shelf];
   if (onScreen(shelf).includes(id)) return `${name} is on screen now, so it can't be deleted.`;
   if (shelf === "media" && app.audio?.playing?.media === id) return `${name} is playing now, so it can't be deleted.`;
+  if (shelf === "timers" && app.timers.some((timer) => timer.timer === id && timer.running)) return `${name} is running now, so it can't be deleted. Reset it first.`;
   if (shelf === "playlists" && app.liveFrom?.playlist === id) return `What's on screen came from ${name}, so it can't be deleted.`;
   const holder = kind && shelfList("playlists").find((playlist) => playlist.items.some((cue) => (cue.kind === kind && cue[kind] === id) || (shelf === "media" && cue.track?.media === id)));
   return holder ? `${name} is in ${holder.name}, so it can't be deleted. Take it out of ${holder.name} first.` : null;
@@ -4463,10 +4468,13 @@ async function deleteTimer(timer) {
   });
 }
 
-// Deletes an item, once asked when something still uses it, then offers it back with Undo. `reload` reads its
-// list again after either; a delete that's refused says why in `box`, and one that didn't happen answers false.
+// Deletes an item that isn't on screen or running, once asked when something still uses it, then offers it back
+// with Undo. `reload` reads its list again after either; a delete that's refused says why in `box`, and one that
+// didn't happen answers false.
 async function deleteOffered(shelf, { id, name }, box, remove, restore, reload) {
-  sheetError(box, null);
+  const held = heldBy(shelf, id, name);
+  sheetError(box, held);
+  if (held) return false;
   let gone;
   try {
     if (!(await mayDelete(shelf, id))) return false;
@@ -4600,6 +4608,10 @@ const MACRO_STEP_KINDS = [
   { type: "show_message", label: "Show message", needs: "message" },
   { type: "show_text", label: "Show words", needs: "text" },
   { type: "show_lower_third", label: "Show lower third", needs: "name" },
+  { type: "start_recording", label: "Start recording" },
+  { type: "stop_recording", label: "Stop recording" },
+  { type: "start_stream", label: "Start streaming" },
+  { type: "stop_stream", label: "Stop streaming" },
   { type: "stage_note", label: "Stage note", needs: "text" },
   { type: "use_look", label: "Use look", needs: "look" },
   { type: "set_stage_layout", label: "Set stage layout", needs: "layout" },
@@ -6913,7 +6925,7 @@ function renderDupes() {
   const groups = app.dupes ?? [];
   const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
   $("#dupesSaid").textContent = groups.length
-    ? `${many(groups.length, "song")} came in more than once. Pick the copy to keep in each, then Merge: playlists move over to it, and it gains the others' arrangements and translations.`
+    ? `${many(groups.length, "song")} came in more than once. Pick the copy to keep in each, then Merge: playlists and macros move over to it, and it gains the others' arrangements and translations.`
     : "No song in the library came in more than once.";
   $("#dupesList").replaceChildren(...groups.map((group, g) => {
     const rows = group.songs.map((song, n) => {
@@ -6943,8 +6955,8 @@ async function mergeDupes(group, button) {
   (app.mergeUndos ??= []).push(merged.undo);
   app.dupes = app.dupes.filter((other) => other !== group);
   renderDupes();
-  const moved = merged.moved ? `, moving ${merged.moved} playlist item${merged.moved === 1 ? "" : "s"} to it` : "";
-  $("#dupesSaid").textContent = `Merged ${merge.length === 1 ? "a copy" : `${merge.length} copies`} into ${merged.song.title}${moved}.`;
+  const moved = [[merged.moved, "playlist item"], [merged.macro_steps, "macro step"]].filter(([n]) => n).map(([n, noun]) => counted(n, noun)).join(" and ");
+  $("#dupesSaid").textContent = `Merged ${merge.length === 1 ? "a copy" : `${merge.length} copies`} into ${merged.song.title}${moved && `, moving ${moved} to it`}.`;
   renderDupesUndo();
   await loadLibrary();
 }
@@ -6958,7 +6970,7 @@ async function undoMerge() {
     const back = await invoke("song_merge_undo", { undo: { undo } });
     app.mergeUndos.pop();
     await openDuplicates();
-    $("#dupesSaid").textContent = `Took the merge back: ${back.song.title} ${back.edited ? "was edited since, so it stays as it is now; its copies and playlist items are back" : "is as it was, with its copies and playlist items"}.`;
+    $("#dupesSaid").textContent = `Took the merge back: ${back.song.title} ${back.edited ? "was edited since, so it stays as it is now; its copies, playlist items and macro steps are back" : "is as it was, with its copies, playlist items and macro steps"}.`;
   } catch (fault) {
     $("#dupesSaid").textContent = `The merge wasn't taken back: ${faultText(fault)}`;
   }
