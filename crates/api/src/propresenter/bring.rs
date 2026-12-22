@@ -10,6 +10,7 @@ use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 
+use super::design::Onto;
 use super::playlists::{ProItem, ProPlaylist, is_media, playlists};
 use super::workspace::{self, Workspace};
 use super::{
@@ -29,8 +30,16 @@ const ENTRIES_MAX: usize = 50_000;
 const DEPTH_MAX: usize = 8;
 
 /// One cue of a presentation with no words, or of a playlist: its name, the file it puts up and
-/// how long before the next one follows by itself.
-type DeckCue = (String, PathBuf, Option<AdvanceSeconds>);
+/// how long before it moves on by itself, and where to.
+type DeckCue = (String, PathBuf, Option<(AdvanceSeconds, Onto)>);
+
+/// Whether a file is a sound, which plays without going on the screens.
+fn is_sound(path: &Path) -> bool {
+    let extension = path.extension().and_then(|extension| extension.to_str());
+    extension.is_some_and(|extension| {
+        ["mp3", "m4a", "wav", "aiff"].contains(&extension.to_lowercase().as_str())
+    })
+}
 
 /// The picture or video each cue of a presentation with no words puts up, in the order it plays
 /// them, as a walk-in loop or a sermon's slides do. A cue that puts up none, or is switched off,
@@ -38,16 +47,18 @@ type DeckCue = (String, PathBuf, Option<AdvanceSeconds>);
 fn deck(bytes: &[u8]) -> Result<Vec<DeckCue>, ProError> {
     let file = Presentation::read(bytes)?;
     let on = file.switched_on();
-    let shown = file.played().into_iter().filter(|cue| on(cue));
+    let shown = file.played(&file.groups).into_iter().filter(|cue| on(cue));
     let cues = shown.filter_map(|cue| {
         let look = file.looks.get(cue)?;
-        let media = look.media.iter().find(|media| is_media(&media.path))?;
+        let mut media = look.media.iter().filter(|media| is_media(&media.path));
+        let sound = media.clone().next();
+        let media = media.find(|media| !is_sound(&media.path)).or(sound)?;
         let after = look.follows.unwrap_or(file.every);
         let after = (after > 0.0).then(|| design::whole(after, 3600).max(1));
         Some((
             look.label.clone().map_or_default(String::from),
             media.path.clone(),
-            after.and_then(|time| AdvanceSeconds::try_from(time).ok()),
+            after.and_then(|time| Some((AdvanceSeconds::try_from(time).ok()?, look.onto))),
         ))
     });
     Ok(cues.collect())
@@ -928,6 +939,8 @@ fn playlist(run: &mut Run<'_>, list: ProPlaylist) -> Landed {
     }
     let mut tally = Tally::default();
     let mut items = Vec::new();
+    let played = |item: &&ProItem| !matches!(item, ProItem::Header { .. });
+    let alone = list.items.iter().filter(played).count() == 1;
     for item in list.items {
         match item {
             ProItem::Presentation {
@@ -938,10 +951,9 @@ fn playlist(run: &mut Run<'_>, list: ProPlaylist) -> Landed {
             } => {
                 let brought = filed(&run.by_file, &library, &file);
                 match brought {
-                    Some(Named::Deck(cues)) => items.extend(
-                        cues.iter()
-                            .filter_map(|cue| media_cue(client, media, &mut tally, cue)),
-                    ),
+                    Some(Named::Deck(cues)) => {
+                        deck_items(client, media, &mut tally, &mut items, cues, alone);
+                    }
                     Some(Named::Song(from_file)) => items.push(Cue::song(
                         from_file.song.clone(),
                         arrangement.and_then(|chosen| {
@@ -972,7 +984,7 @@ fn playlist(run: &mut Run<'_>, list: ProPlaylist) -> Landed {
             ProItem::Other { .. } => tally.others += 1,
         }
     }
-    tally.past = items.split_off(items.len().min(PLAYLIST_ITEMS_MAX)).len();
+    tally.past += items.split_off(items.len().min(PLAYLIST_ITEMS_MAX)).len();
     let count = items.len();
     let stored = Playlist {
         id: id.clone(),
@@ -1004,13 +1016,53 @@ fn playlist(run: &mut Run<'_>, list: ProPlaylist) -> Landed {
     }
 }
 
+/// Adds a presentation's pictures and videos to a playlist's `items`, as many as there is room
+/// for, none leaving the presentation by itself. A timed item goes on to the playlist's next, or
+/// from its last round to its first, so one that would put up the song after a walk-in loop
+/// stays up instead. A loop `alone` in its playlist goes round.
+fn deck_items(
+    client: &Client,
+    media: &mut MediaFiles,
+    tally: &mut Tally,
+    items: &mut Vec<Cue>,
+    cues: &[DeckCue],
+    alone: bool,
+) {
+    let mut deck = Vec::new();
+    for cue in cues {
+        if let Some(item) = media_cue(client, media, tally, cue) {
+            deck.push((item, cue));
+        }
+    }
+    let room = PLAYLIST_ITEMS_MAX.saturating_sub(items.len());
+    tally.past += deck.split_off(deck.len().min(room)).len();
+    let last = deck
+        .iter()
+        .rposition(|(item, (_, file, _))| matches!(item, Cue::Media { .. }) && !is_sound(file));
+    for (at, (mut item, (_, _, timed))) in deck.into_iter().enumerate() {
+        let last = last == Some(at);
+        let (stays, left) = match timed {
+            Some((_, Onto::First)) => (!(alone && last), &mut tally.loops),
+            Some((_, Onto::Another)) => (true, &mut tally.leaps),
+            Some((_, Onto::Next)) | None => (last, &mut tally.leaps),
+        };
+        if let Cue::Media { advance_s, .. } = &mut item
+            && stays
+            && advance_s.take().is_some()
+        {
+            *left += 1;
+        }
+        items.push(item);
+    }
+}
+
 /// A media cue as a media item when its file is found and Media takes it, or else a placeholder
 /// named after the cue, counted either way; with no name for one, counted as left out.
 fn media_cue(
     client: &Client,
     media: &mut MediaFiles,
     tally: &mut Tally,
-    (name, file, advance_s): &DeckCue,
+    (name, file, timed): &DeckCue,
 ) -> Option<Cue> {
     match media.bring(Some(client), file) {
         Ok(id) => {
@@ -1019,7 +1071,7 @@ fn media_cue(
                 media: id,
                 transition: None,
                 r#macro: None,
-                advance_s: *advance_s,
+                advance_s: timed.map(|(time, _)| time),
                 play: false,
                 then_next: false,
             })
@@ -1060,6 +1112,10 @@ struct Tally {
     brought: usize,
     not_found: usize,
     refused: usize,
+    /// Timed pictures that would go back to their presentation's first, which stay up instead.
+    loops: usize,
+    /// Timed pictures that would go anywhere else but their presentation's next, which stay up.
+    leaps: usize,
     past: usize,
 }
 
@@ -1067,6 +1123,7 @@ impl Tally {
     /// What the playlist left out, each as a phrase, in the order a row says them.
     fn left(&self) -> Vec<String> {
         const KEPT: &str = ", so a placeholder keeps its place";
+        const STAYS: &str = "so the picture before it stays up until someone moves on";
         [
             (self.headers, "header", " with no name".to_owned()),
             (self.others, "media or other cue", String::new()),
@@ -1080,6 +1137,16 @@ impl Tally {
                 self.refused,
                 "media file",
                 format!(" Media couldn't take{KEPT}"),
+            ),
+            (
+                self.loops,
+                "loop",
+                format!(" back to a presentation's first picture, {STAYS}"),
+            ),
+            (
+                self.leaps,
+                "timed move",
+                format!(" past a presentation's last picture or out of its order, {STAYS}"),
             ),
             (
                 self.past,

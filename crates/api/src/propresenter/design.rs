@@ -73,7 +73,18 @@ pub(super) struct Look {
     pub media: Vec<Media>,
     /// How many seconds the slide holds before the next, when it has a time of its own.
     pub follows: Option<f64>,
+    /// Where a timed slide goes.
+    pub onto: Onto,
     pub left: Left,
+}
+
+#[derive(Debug, Default, Clone, Copy)]
+pub(super) enum Onto {
+    #[default]
+    Next,
+    /// Back to the presentation's first slide, as a loop's last one does.
+    First,
+    Another,
 }
 
 #[derive(Debug)]

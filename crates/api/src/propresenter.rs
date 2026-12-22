@@ -218,7 +218,7 @@ fn read_finding(
         chorded: false,
     };
     let mut song = draft.into_song(about.id.clone())?;
-    let behind = backdrops(&file);
+    let behind = backdrops(&file, &kept);
     song.background = behind.song.cloned();
     let (arrangements, placed) = if order.is_empty() {
         (Vec::new(), HashSet::new())
@@ -249,38 +249,53 @@ fn read_finding(
 
 /// The pictures and video behind a song's slides.
 struct Backdrops<'a> {
-    /// Behind the whole song: its first video, or else its first picture.
+    /// Behind the whole song.
     song: Option<&'a MediaId>,
     /// Each cue's own picture, where it isn't the song's, by the cue's id.
     own: HashMap<&'a str, &'a MediaId>,
 }
 
-/// What `ProPresenter` leaves behind each cue it plays: what the cue puts up, or else what the
-/// last one did. A second video stays out, since only a song's background can be one.
-fn backdrops(file: &Presentation) -> Backdrops<'_> {
+/// What `ProPresenter` leaves behind each slide with words, played in the order `kept` is sung:
+/// what its cue puts up, or else what the last one did. The song's is its first video, or else
+/// its first picture, of those up before any slide with neither a picture nor a colour of its
+/// own, which would show it too early. Any other video stays out, since only a song's background
+/// can be one.
+fn backdrops<'a>(file: &'a Presentation, kept: &[&'a Group]) -> Backdrops<'a> {
     let on = file.switched_on();
-    let mut put_up = Vec::new();
-    for cue in file.played().into_iter().filter(|cue| on(cue)) {
-        let media = file.looks.get(cue).map_or(&[][..], |look| &look.media);
-        let behind = |media: &&design::Media| matches!(media.place, design::Place::Behind);
-        put_up.push((cue, media.iter().rfind(behind)));
-    }
-    let found = put_up.iter().filter_map(|(_, media)| *media);
-    let mut found = found.filter(|media| media.id.is_some());
-    let first = found.clone().next();
-    let song = found.find(|media| media.is_video()).or(first);
-    let song = song.and_then(|media| media.id.as_ref());
-    let mut own = HashMap::new();
+    let words = words_by_cue(file);
     let mut last = None;
-    for (cue, media) in put_up {
-        if let Some(media) = media {
-            last = media.id.as_ref().filter(|_| !media.is_video());
+    let mut shown = Vec::new();
+    for cue in file.played(kept.iter().copied()) {
+        if !on(cue) {
+            continue;
         }
-        if let Some(id) = last.filter(|id| Some(*id) != song) {
-            own.insert(cue, id);
+        let look = file.looks.get(cue);
+        let media = look.map_or(&[][..], |look| &look.media);
+        let behind = |media: &&design::Media| {
+            matches!(media.place, design::Place::Behind) && media.is_seen()
+        };
+        last = media.iter().rfind(behind).or(last);
+        if words.get(cue).is_some_and(|words| !words.is_empty()) {
+            let up = last.and_then(|media| Some((media.id.as_ref()?, media.is_video())));
+            let covered = look.is_some_and(|look| look.has_words && look.background.is_some());
+            shown.push((cue, up, covered));
         }
     }
-    Backdrops { song, own }
+    let early = shown
+        .iter()
+        .filter(|(_, up, covered)| up.is_some() || !covered);
+    let mut early = early.map_while(|(_, up, _)| *up);
+    let first = early.clone().next();
+    let song = early.find(|(_, video)| *video).or(first);
+    let song = song.map(|(id, _)| id);
+    let own = shown.into_iter().filter_map(|(cue, up, _)| {
+        let (id, video) = up?;
+        (!video && Some(id) != song).then_some((cue, id))
+    });
+    Backdrops {
+        song,
+        own: own.collect(),
+    }
 }
 
 /// Every picture and video a song shows.
@@ -913,9 +928,9 @@ struct Ccli {
 }
 
 impl Presentation {
-    /// Every cue in the order its groups place them, then any no group holds, each once.
-    fn played(&self) -> Vec<&str> {
-        let grouped = self.groups.iter().flat_map(|group| &group.cues);
+    /// Every cue in the order `groups` place them, then any they don't hold, each once.
+    fn played<'a>(&'a self, groups: impl IntoIterator<Item = &'a Group>) -> Vec<&'a str> {
+        let grouped = groups.into_iter().flat_map(|group| &group.cues);
         let every = grouped.chain(self.cues.iter().map(|(id, _)| id));
         let mut seen = HashSet::new();
         let every = every.map(String::as_str);
@@ -1121,7 +1136,14 @@ fn cue_of(bytes: &[u8]) -> Result<CueRead, ProError> {
         match (field, value) {
             (1, Field::Bytes(value)) => uuid = id(value)?,
             // Cue.completion_target_type but NONE, completion_action_type AFTER_TIME.
-            (3, Field::Varint(value)) => next = value != 0,
+            (3, Field::Varint(value)) => {
+                next = value != 0;
+                look.onto = match value {
+                    0 | 1 => design::Onto::Next,
+                    4 => design::Onto::First,
+                    _ => design::Onto::Another,
+                };
+            }
             (5, Field::Varint(value)) => timed = value == 3,
             (13, Field::Fixed64(seconds)) => look.follows = Some(f64::from_bits(seconds)),
             (10, Field::Bytes(action)) => {
