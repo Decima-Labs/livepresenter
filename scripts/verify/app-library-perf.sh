@@ -49,7 +49,8 @@ import json, os, shutil, sys
 home, files = sys.argv[1:]
 colours = sorted(f for f in os.listdir(files) if f.endswith(".png") and f != "poster.png")
 probe = {"format": "mov,mp4,m4a,3gp,3g2,mj2", "codec": "h264", "width": 1280, "height": 720,
-         "frame_rate": [30, 1], "frames": 60, "seconds": 2.0, "sound": False}
+         "frame_rate": [30, 1], "frames": 60, "seconds": 2.0, "sound": False,
+         "conversion": {"interlaced": False, "colour": "as_tagged"}}
 media = []
 for n in range(500):
     video = n >= 400

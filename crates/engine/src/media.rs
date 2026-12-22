@@ -28,7 +28,7 @@ use rustix::fs::{CWD, RenameFlags, renameat_with};
 use serde::{Deserialize, Serialize};
 
 use crate::audio::Levels;
-use crate::ffmpeg::{IMAGE_CODECS, Tools, VIDEO_CODECS};
+use crate::ffmpeg::{Conversion, IMAGE_CODECS, Probe, Tools, VIDEO_CODECS};
 use crate::home::{parse_own_file, replace_own_file};
 use crate::render::Picture;
 use crate::tokens::{digest_bytes, read_if_present, read_own_file};
@@ -44,6 +44,10 @@ const SOURCE: &str = "source";
 /// wait on ffprobe.
 const PROBE_FILE: &str = "probe.json";
 const PROBE_MAX_BYTES: u64 = 4096;
+/// A video's first frame as playing it shows it, kept beside its original where page 0 may not be:
+/// an older version drew page 0 in other colours or another shape, and a bundle or the shared
+/// library may bring one of those.
+const FIRST_FRAME_FILE: &str = "first-frame.png";
 const POSTER_AT: Duration = Duration::from_secs(1);
 const STAGING_PREFIX: &str = ".import-";
 
@@ -216,7 +220,7 @@ impl Item {
 #[serde(deny_unknown_fields)]
 struct Probed {
     stamp: Stamp,
-    probe: crate::ffmpeg::Probe,
+    probe: Probe,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -634,36 +638,60 @@ impl Media {
                 bail!("{id} has {} pages", item.pages);
             }
             (
-                item.width,
-                item.height,
+                item.kind,
+                (item.width, item.height),
                 item.start_ms,
                 item.rotation,
                 item.flip,
             )
         };
-        let (width, height, start, rotation, flip) = facts;
-        if let Some(start) = start {
-            let tools = self.tools()?;
-            let source = self.folder(id).join(SOURCE);
-            let rgba = tools.still(
-                &source,
-                Duration::from_millis(start),
-                (width, height),
-                probed(&tools, &source)?.conversion,
-            )?;
-            let picture = Picture {
-                width,
-                height,
-                rgba,
-            };
-            return Ok(oriented(picture, rotation, flip));
+        let (kind, size, start, rotation, flip) = facts;
+        let drawn = match (kind, start) {
+            (MediaKind::Video, Some(start)) => {
+                let (tools, source, probe) = self.original(id)?;
+                Some(draw(&tools, &source, &probe, Duration::from_millis(start))?)
+            }
+            (MediaKind::Video, None) => self.first_frame(id, size).unwrap_or_else(|error| {
+                tracing::warn!(error = format!("{error:#}"), %id, "couldn't draw a video's first frame, so its stored one shows");
+                None
+            }),
+            _ => None,
+        };
+        let picture = match drawn {
+            Some(picture) => picture,
+            None => read_page(&self.folder(id).join(page_file(page)), size)?,
+        };
+        Ok(oriented(picture, rotation, flip))
+    }
+
+    /// A video's first frame when its page 0, of `size`, may not be as playing shows it: the one
+    /// kept, or else drawn now and kept. None when page 0 is right.
+    fn first_frame(&self, id: &MediaId, size: (u32, u32)) -> Result<Option<Picture>> {
+        let (tools, source, probe) = self.original(id)?;
+        let shown = page_size(&probe);
+        if shown == size && probe.conversion == Conversion::default() {
+            return Ok(None);
         }
-        let path = self.folder(id).join(page_file(page));
-        let bytes = read_own_file(&path, PAGE_FILE_MAX_BYTES)?
-            .with_context(|| format!("{} is missing", path.display()))?;
-        decode_page(&bytes, width, height)
-            .map(|picture| oriented(picture, rotation, flip))
-            .with_context(|| format!("{} isn't a page the engine wrote", path.display()))
+        let kept = source.with_file_name(FIRST_FRAME_FILE);
+        if let Ok(picture) = read_page(&kept, shown) {
+            return Ok(Some(picture));
+        }
+        let picture = draw(&tools, &source, &probe, Duration::ZERO)?;
+        if let Err(error) = write_page(&kept, &picture) {
+            tracing::warn!(error = format!("{error:#}"), %id, "couldn't keep a video's first frame");
+        }
+        Ok(Some(picture))
+    }
+
+    /// A video's original and what ffprobe finds in it, refusing anything but a plain file.
+    fn original(&self, id: &MediaId) -> Result<(Tools, PathBuf, Probe)> {
+        let tools = self.tools()?;
+        let source = self.folder(id).join(SOURCE);
+        if !fs::symlink_metadata(&source).is_ok_and(|meta| meta.file_type().is_file()) {
+            bail!("{id}'s original isn't the file LivePresenter kept");
+        }
+        let probe = probed(&tools, &source)?;
+        Ok((tools, source, probe))
     }
 
     /// The item's first page to go behind words, read only when it isn't the last one read.
@@ -735,12 +763,7 @@ impl Media {
     /// A video's picture a second in, past the black many clips open on, or halfway through a
     /// shorter one, fitted inside a box `wide` by `high`.
     fn poster(&self, id: &MediaId, wide: u32, high: u32) -> Result<Picture> {
-        let tools = self.tools()?;
-        let source = self.folder(id).join(SOURCE);
-        if !fs::symlink_metadata(&source).is_ok_and(|meta| meta.file_type().is_file()) {
-            bail!("{id}'s original isn't the file LivePresenter kept");
-        }
-        let probe = probed(&tools, &source)?;
+        let (tools, source, probe) = self.original(id)?;
         let (rotation, flip) = self.orientation(id);
         let at = probe
             .seconds
@@ -989,19 +1012,19 @@ impl Media {
             }
             MediaKind::Video
         };
-        let (width, height) = fit(probe.width, probe.height, PAGE_MAX_WIDTH, PAGE_MAX_HEIGHT);
-        let rgba = tools
-            .still(&source, Duration::ZERO, (width, height), probe.conversion)
-            .map_err(unreadable)?;
-        let png = crate::render::encode_png(&rgba, width, height).map_err(ImportError::Save)?;
-        crate::home::write_private(&staging.dir.join(page_file(0)), &png)
-            .map_err(ImportError::Save)?;
+        let picture = draw(&tools, &source, &probe, Duration::ZERO).map_err(unreadable)?;
+        let page = staging.dir.join(page_file(0));
+        write_page(&page, &picture).map_err(ImportError::Save)?;
         if kind == MediaKind::Image {
             fs::remove_file(&source)
                 .context("removing an image's original")
                 .map_err(ImportError::Save)?;
         } else {
             keep_probe(&source, &probe);
+            // A volume without hard links only has the frame drawn again when it's first shown.
+            if probe.conversion != Conversion::default() {
+                let _ = fs::hard_link(&page, staging.dir.join(FIRST_FRAME_FILE));
+            }
         }
         self.keep(
             staging,
@@ -1021,8 +1044,8 @@ impl Media {
                 name,
                 kind,
                 pages: 1,
-                width,
-                height,
+                width: picture.width,
+                height: picture.height,
                 duration_ms: (kind == MediaKind::Video)
                     .then(|| {
                         probe
@@ -1653,7 +1676,7 @@ fn load(bytes: &[u8]) -> Result<(BTreeMap<MediaId, Item>, IndexFile)> {
 
 /// The probe kept beside `source`, or a new one, kept for next time, when that is missing, damaged
 /// or of another file.
-fn probed(tools: &Tools, source: &Path) -> Result<crate::ffmpeg::Probe> {
+fn probed(tools: &Tools, source: &Path) -> Result<Probe> {
     let stamp = Stamp::of(source)?;
     let kept = source.with_file_name(PROBE_FILE);
     if let Ok(Some(bytes)) = read_own_file(&kept, PROBE_MAX_BYTES)
@@ -1665,12 +1688,14 @@ fn probed(tools: &Tools, source: &Path) -> Result<crate::ffmpeg::Probe> {
         return Ok(probed.probe);
     }
     let probe = tools.probe(source)?;
+    // One drawn by a probe that no longer holds may be of another file, or drawn another way.
+    let _ = fs::remove_file(source.with_file_name(FIRST_FRAME_FILE));
     keep_probe(source, &probe);
     Ok(probe)
 }
 
 /// Keeps `probe` beside `source`; a probe that can't be kept is only made again next time.
-fn keep_probe(source: &Path, probe: &crate::ffmpeg::Probe) {
+fn keep_probe(source: &Path, probe: &Probe) {
     let kept = Stamp::of(source).and_then(|stamp| {
         let bytes = serde_json::to_vec(&Probed {
             stamp,
@@ -1706,6 +1731,33 @@ fn summary(item: &Item) -> MediaSummary {
             .then(|| item.looping.as_ref().is_some_and(|set| set.soft)),
         lossy_slides: Vec::new(),
     }
+}
+
+/// The size a video or picture is drawn at to be stored.
+fn page_size(probe: &Probe) -> (u32, u32) {
+    fit(probe.width, probe.height, PAGE_MAX_WIDTH, PAGE_MAX_HEIGHT)
+}
+
+/// The picture `at` a point in `source`, as playing it shows it.
+fn draw(tools: &Tools, source: &Path, probe: &Probe, at: Duration) -> Result<Picture> {
+    let (width, height) = page_size(probe);
+    Ok(Picture {
+        width,
+        height,
+        rgba: tools.still(source, at, (width, height), probe.conversion)?,
+    })
+}
+
+fn write_page(path: &Path, picture: &Picture) -> Result<()> {
+    let png = crate::render::encode_png(&picture.rgba, picture.width, picture.height)?;
+    crate::home::write_private(path, &png)
+}
+
+fn read_page(path: &Path, (width, height): (u32, u32)) -> Result<Picture> {
+    let bytes = read_own_file(path, PAGE_FILE_MAX_BYTES)?
+        .with_context(|| format!("{} is missing", path.display()))?;
+    decode_page(&bytes, width, height)
+        .with_context(|| format!("{} isn't a page the engine wrote", path.display()))
 }
 
 fn decode_page(bytes: &[u8], width: u32, height: u32) -> Result<Picture> {
