@@ -342,7 +342,7 @@ cli_layouts='^crates/cli/src/layouts\.rs$'
 render_rs='^crates/engine/src/render\.rs$'
 picks "a loop owning the CLI's layouts commands beside the others" "app-layouts.sh layout-draw.sh layouts.sh themes.sh " 'owns themes.sh "$cli_layouts" && echo "// planted" >> crates/cli/src/layouts.rs'
 picks "an engine file newly owned by one loop beside its change" "$render_loops" 'owns themes.sh "$render_rs" && echo "// planted" >> crates/engine/src/render.rs'
-picks "a helper the loops that read it" "app-import.sh app-library.sh media-pptx.sh playlist-bundle.sh sermon-notes.sh sync-media.sh " 'echo "# planted" >> scripts/verify/make_pptx.py'
+picks "a helper the loops that read it" "app-import.sh app-library.sh media-pptx.sh network.sh playlist-bundle.sh sermon-notes.sh sync-media.sh " 'echo "# planted" >> scripts/verify/make_pptx.py'
 picks "an engine file renamed onto the layouts files" "$( { loops_for crates/engine/src/home.rs; tr ' ' '\n' <<<"$layouts_only"; } | grep . | LC_ALL=C sort -u | tr '\n' ' ')" 'git rm -q crates/engine/src/layouts.rs && git mv crates/engine/src/home.rs crates/engine/src/layouts.rs'
 # Every loop that opens the app runs for a change to the page's styles or markup whose reach the selector can't tell.
 app_loops="$(cd "$scratch" && grep -lF app_drive.sh scripts/verify/*.sh | sed 's#^scripts/verify/##' | grep -vxE 'app_drive.sh|repo-rules.sh' | tr '\n' ' ')"

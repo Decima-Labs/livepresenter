@@ -9,6 +9,7 @@ use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use axum::body::HttpBody;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Extension, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
@@ -17,6 +18,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::serve::ListenerExt;
 use axum::{Json, Router};
+use http_body_util::BodyExt;
 use livepresenter_api::library::{
     Cue, MediaId, MediaKind, Playlist, PlaylistId, PlaylistPlace, Slide,
 };
@@ -1080,7 +1082,47 @@ pub(super) fn capped(listener: TcpListener) -> Capped {
         listener,
         open: Arc::new(Semaphore::new(CONNECTIONS_MAX)),
         peers: Arc::default(),
+        waiting: Waiting::default(),
     }
+}
+
+/// The connections waiting on an answer, by their peer's address and port. The peer has nothing
+/// more to send until it gets one, so its silence doesn't mean it was left behind.
+pub(super) type Waiting = Arc<std::sync::Mutex<std::collections::HashSet<SocketAddr>>>;
+
+fn held(waiting: &Waiting) -> std::sync::MutexGuard<'_, std::collections::HashSet<SocketAddr>> {
+    waiting
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// One connection's wait, over once this is dropped.
+pub(super) struct Wait(Waiting, SocketAddr);
+
+impl Drop for Wait {
+    fn drop(&mut self) {
+        held(&self.0).remove(&self.1);
+    }
+}
+
+/// The request, its peer waiting from when its body has all arrived.
+pub(super) fn awaited(
+    waiting: Waiting,
+    peer: SocketAddr,
+    request: Request,
+) -> (Request, Arc<Wait>) {
+    let wait = Arc::new(Wait(waiting, peer));
+    if request.body().is_end_stream() {
+        held(&wait.0).insert(peer);
+        return (request, wait);
+    }
+    let arriving = Arc::clone(&wait);
+    let arrived = std::future::poll_fn(move |_| {
+        held(&arriving.0).insert(peer);
+        Poll::Ready(None)
+    });
+    let request = request.map(|body| axum::body::Body::new(body.with_trailers(arrived)));
+    (request, wait)
 }
 
 /// A LAN listener, holding at most [`CONNECTIONS_MAX`] connections open at once, and
@@ -1089,6 +1131,7 @@ pub(super) struct Capped {
     listener: TcpListener,
     open: Arc<Semaphore>,
     peers: Arc<std::sync::Mutex<std::collections::HashMap<IpAddr, usize>>>,
+    pub(super) waiting: Waiting,
 }
 
 /// One of a computer's connections, given back when the connection closes.
@@ -1149,6 +1192,8 @@ impl axum::serve::Listener for Capped {
             let quiet = Quiet {
                 stream,
                 deadline: Box::pin(tokio::time::sleep(IDLE_FOR)),
+                peer,
+                waiting: Arc::clone(&self.waiting),
                 _held: (held, slot),
             };
             return (quiet, peer);
@@ -1160,10 +1205,13 @@ impl axum::serve::Listener for Capped {
     }
 }
 
-/// A connection that ends once its peer has sent nothing for [`IDLE_FOR`].
+/// A connection that ends once its peer has sent and taken nothing for [`IDLE_FOR`], unless it is
+/// waiting on an answer.
 pub(super) struct Quiet {
     stream: TcpStream,
     deadline: Pin<Box<Sleep>>,
+    peer: SocketAddr,
+    waiting: Waiting,
     _held: (OwnedSemaphorePermit, PeerSlot),
 }
 
@@ -1180,6 +1228,10 @@ impl AsyncRead for Quiet {
                 Poll::Ready(Ok(()))
             }
             Poll::Pending if self.deadline.as_mut().poll(cx).is_ready() => {
+                if held(&self.waiting).contains(&self.peer) {
+                    self.deadline.as_mut().reset(Instant::now() + IDLE_FOR);
+                    return self.deadline.as_mut().poll(cx).map(Ok);
+                }
                 Poll::Ready(Err(std::io::Error::from(std::io::ErrorKind::TimedOut)))
             }
             read => read,
@@ -1193,7 +1245,11 @@ impl AsyncWrite for Quiet {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
-        Pin::new(&mut self.stream).poll_write(cx, buf)
+        let wrote = Pin::new(&mut self.stream).poll_write(cx, buf);
+        if wrote.is_ready() {
+            self.deadline.as_mut().reset(Instant::now() + IDLE_FOR);
+        }
+        wrote
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {

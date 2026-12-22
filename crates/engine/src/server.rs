@@ -1471,13 +1471,14 @@ async fn guard(
     mut request: Request,
     next: Next,
 ) -> Response {
+    let mut wait = None;
     let headers = request.headers();
     let path = request.uri().path().to_owned();
     let peer = request
         .extensions()
         .get::<axum::extract::ConnectInfo<SocketAddr>>()
-        .map(|info| info.0.ip());
-    let refused = match refusal(&shared, door, peer, headers) {
+        .map(|info| info.0);
+    let refused = match refusal(&shared, door, peer.map(|peer| peer.ip()), headers) {
         None => network_routes::closed(&shared, door).await,
         some => some,
     };
@@ -1517,9 +1518,16 @@ async fn guard(
             return problem(ProblemCode::Unauthorized, ProblemCode::Unauthorized.title());
         };
         request.extensions_mut().insert(caller);
+        let waiting = request.extensions_mut().remove::<remote_routes::Waiting>();
+        if let (Some(waiting), Some(peer)) = (waiting, peer) {
+            let (awaited, begun) = remote_routes::awaited(waiting, peer, request);
+            (request, wait) = (awaited, Some(begun));
+        }
     }
     request.extensions_mut().insert(door);
-    next.run(request).await
+    let response = next.run(request).await;
+    drop(wait);
+    response
 }
 
 /// A computer on the network with no token can send refusals as fast as it likes, so the log
