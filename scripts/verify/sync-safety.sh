@@ -11,7 +11,7 @@
 # An edit made there while the first pass runs is kept as a copy too. When the shared songs' folders arrive only after
 # the joining engine shared its own songs under their ids, the shared ones win on both engines and the joiner's stay as
 # copies, whichever were edited first and whichever records arrive first. A record numbered so high that no edit could
-# be numbered above it is refused, and both engines go on sharing edits to its song
+# be numbered above it is refused, for a song both hold and for one neither has had, and both go on sharing edits to it
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^scripts/verify/sync_seal\.py$
@@ -202,6 +202,20 @@ setup mv "$song_dir/top.lpsync" "$files/"
 song "$a" harbour "After"
 sync "$a" "$b" > /dev/null
 check "and an edit after it still reaches engine B" "After" "$(harbour "$b")"
+
+# The same for a song neither has had, in the folder it goes in once one of them adds it.
+setup_into folder python3 -I -c 'import hashlib,hmac,json,sys; mac=lambda k,m: hmac.new(k,m,hashlib.sha256); names=mac(bytes.fromhex(json.load(open(sys.argv[1]))["key"]), b"livepresenter sync v1 name").digest(); print(mac(names, b"song\0kelp").hexdigest()[:32])' "$b/sync.json"
+setup mkdir "$items/$folder"
+setup_to "$files/kelp.json" sed 's/"harbour"/"kelp"/g' "$files/top.json"
+setup python3 -I "$root/scripts/verify/sync_seal.py" "$b" "$items/$folder/top.lpsync" < "$files/kelp.json"
+kelp() { on "$1" song list | read_out '" ".join(s["title"] for s in v["songs"] if s["id"]=="kelp") or "none"'; }
+for home in "$b" "$a"; do check "engine ${home##*/} refuses such a record for a song it has never had" "0 0 1 none" "$(sync "$home") $(kelp "$home")"; done
+song "$a" kelp "Kelp" add
+sync "$a" "$b" > /dev/null
+check "a song added under that id reaches engine B" "Kelp" "$(kelp "$b")"
+song "$a" kelp "Kelp again"
+sync "$a" "$b" > /dev/null
+check "and so does an edit to it" "Kelp again" "$(kelp "$b")"
 
 [ "$failures" -eq 0 ] || { note "sync-safety: $failures step(s) failed; evidence in ${evidence#"$root"/}"; exit 1; }
 note "sync-safety: passed; evidence in ${evidence#"$root"/}"

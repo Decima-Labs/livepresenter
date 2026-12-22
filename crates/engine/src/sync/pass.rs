@@ -46,8 +46,9 @@ const ENTRIES_MAX: usize = 20_000;
 const RECORDS_PER_PASS: usize = 10_000;
 /// Far below `u64::MAX`, so counting on from any record never overflows.
 const LAMPORT_MAX: u64 = 1 << 48;
-/// The furthest a record may be above the ones known, far more edits than anyone makes: one just
-/// under `LAMPORT_MAX` would leave no room for an edit above it, and the item would never sync again.
+/// The furthest a record may be above the ones known, or above 0 when none is, far more edits than
+/// anyone makes: one just under `LAMPORT_MAX` would leave no room for an edit above it, and the
+/// item would never sync again.
 const LAMPORT_LEAP: u64 = 1 << 32;
 /// Record files remembered as read, so a stuffed folder costs one read per file and the state
 /// stays well under the size an engine's own file may be.
@@ -856,7 +857,7 @@ fn open_new(
     let mut reach = memory.items.get(folder).map_or(0, |known| known.lamport);
     let read = inbox.opened.len();
     inbox.opened.retain(|one| {
-        let near = reach == 0 || one.record.lamport <= reach + LAMPORT_LEAP;
+        let near = one.record.lamport <= reach + LAMPORT_LEAP;
         if near {
             reach = reach.max(one.record.lamport);
         }
@@ -870,7 +871,6 @@ fn open_new(
             "refused shared changes numbered far past the last"
         );
         inbox.refused += far;
-        inbox.unsure = true;
     }
     Ok(inbox)
 }
