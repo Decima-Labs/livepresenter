@@ -2098,6 +2098,12 @@ function backdrop(items) {
   return whole && first.content?.kind === "media" ? first.content.media : null;
 }
 
+// Whether a slide's first box is a video filling the screen behind the rest, the one place a video plays.
+function playsBehind(items) {
+  const media = backdrop(items);
+  return media !== null && named("media", media)?.kind === "video";
+}
+
 // A picture or video dropped on a song's slide fills the screen behind that slide's words, as its own look.
 async function slideBackdrop(index, media) {
   const cue = app.pick.cue;
@@ -5614,12 +5620,14 @@ function saveEdit(e = app.edit) {
   e.again = e.unsent = false;
   const kept = editKept(e);
   const song = editedSong(e);
+  const back = Boolean(e.back);
+  e.back = false;
   // A slide deleted takes its chords with it, which needs no saying.
   const had = editRows(e).reduce((n, r) => n + (e.chorded.get(r.key) ?? 0), 0);
   const saved = had > chordCount(song.sections) ? "Saved. Some chords went with the words you changed" : "Saved";
-  e.saving = invoke("song_replace", { song, opened: e.stored })
+  e.saving = invoke("song_replace", { song, opened: e.stored, back })
     .then((stored) => { app.liveSlidesFor = ""; Object.assign(e, kept, { stored, fault: null }); editLive(e.sung, e); return saved; },
-      (fault) => { e.unsent = fault?.kind !== "refused"; e.fault = e.unsent ? null : fault; return faultText(fault); })
+      (fault) => { e.back ||= back; e.unsent = fault?.kind !== "refused"; e.fault = e.unsent ? null : fault; return faultText(fault); })
     .then((said) => { e.saving = null; if (e.again) saveEdit(e); else editSettled(e, said); });
 }
 

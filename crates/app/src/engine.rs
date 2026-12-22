@@ -1784,13 +1784,16 @@ pub fn engine_restart(engine: tauri::State<'_, Engine>) -> Result<(), String> {
     ))
 }
 
+/// Stores a song over the one with its id; `back` says it is an Undo, whose boxes the song held before.
 #[tauri::command(async)]
 pub fn song_replace(
     engine: tauri::State<'_, Engine>,
     song: Song,
     opened: Option<Song>,
+    back: Option<bool>,
 ) -> Result<Song, Fault> {
-    Ok(engine.client()?.song_update(&song, opened.as_ref())?)
+    let client = engine.client()?.anyway(back.unwrap_or_default());
+    Ok(client.song_update(&song, opened.as_ref())?)
 }
 
 /// Takes the next piece of the picked file the x-upload header names; the piece at offset 0

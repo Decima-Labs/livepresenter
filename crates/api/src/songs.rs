@@ -40,6 +40,8 @@ pub fn digest_of<T: Serialize>(item: &T) -> Result<String, serde_json::Error> {
 #[serde(deny_unknown_fields)]
 pub struct SongReplace {
     pub was: Option<String>,
+    #[serde(default)]
+    pub anyway: bool,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]

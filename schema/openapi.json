@@ -14446,6 +14446,17 @@
       },
       "post": {
         "operationId": "song_add",
+        "parameters": [
+          {
+            "description": "Store it even with a video in a slide's box that doesn't fill the screen behind the words, where it never plays, as when putting back a song that held one",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -14578,6 +14589,15 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/SongId"
+            }
+          },
+          {
+            "description": "Store it even with a video in a slide's box that doesn't fill the screen behind the words, where it never plays, as when putting back a song that held one",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
           {

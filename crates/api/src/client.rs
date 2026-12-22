@@ -162,7 +162,8 @@ pub struct Client {
 }
 
 impl Client {
-    /// Deletes stored items even while something names them, which the engine otherwise refuses.
+    /// Deletes stored items even while something names them, and stores songs with a video held still
+    /// in a slide's box, both of which the engine otherwise refuses.
     #[must_use]
     pub fn anyway(self, anyway: bool) -> Self {
         Self { anyway, ..self }
@@ -864,7 +865,7 @@ impl Client {
     }
 
     pub fn song_add(&self, song: &Song) -> Result<Song, ClientError> {
-        self.post_json(routes::SONGS, song)
+        self.post_json(&format!("{}{}", routes::SONGS, self.asked()), song)
     }
 
     pub fn song_import(&self, import: &SongImport) -> Result<Song, ClientError> {
@@ -899,6 +900,9 @@ impl Client {
             self.base,
             routes::SONG.replace("{id}", &song.id.to_string())
         )));
+        if self.anyway {
+            request = request.query("anyway", "true");
+        }
         if let Some(was) = was {
             request = request.query("was", digest_of(was).map_err(ureq::Error::Json)?);
         }
@@ -1544,8 +1548,13 @@ impl Client {
         .read_json()?)
     }
 
+    /// The query that carries `anyway`.
+    fn asked(&self) -> &'static str {
+        if self.anyway { "?anyway=true" } else { "" }
+    }
+
     fn delete_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
-        let anyway = if self.anyway { "?anyway=true" } else { "" };
+        let anyway = self.asked();
         Ok(accept(
             self.authorized(self.agent.delete(format!("{}{path}{anyway}", self.base)))
                 .call()?,

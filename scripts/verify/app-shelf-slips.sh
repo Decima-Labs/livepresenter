@@ -7,12 +7,14 @@
 # can is on the shelf even while an older read of the library is out. A thumbnail that couldn't be read is asked for
 # again. A new folder's half-typed name lives through a redraw. Trim times take hours. A read of the themes from before
 # a save doesn't take the saved theme away. An import's finished rows stay as they are while the next runs. Scripture
-# opens in the King James until another translation is picked, and in that one after the app starts again.
-# Paths: ^crates/app/ui/app\.js$
+# opens in the King James until another translation is picked, and in that one after the app starts again. A song that
+# already held a video in a small slide box comes back whole when its delete, or the box's, is undone, and the editor
+# offers no way to size a video playing behind a slide or to put it in front of another box, where it would stop.
+# Paths: ^crates/app/ui/(app|slidecanvas)\.js$
 # Paths: ^scripts/verify/app-shelf-slips\.sh$
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-shelf-slips
-usage="usage: scripts/verify/app-shelf-slips.sh [--bin <dir>]: drives the operator app headless through what goes wrong on its shelves: gaps in a playlist, a failed Undo, dropped files that can't come in, slow and failed reads, and the translation Scripture opens in"
+usage="usage: scripts/verify/app-shelf-slips.sh [--bin <dir>]: drives the operator app headless through what goes wrong on its shelves: gaps in a playlist, a failed Undo, dropped files that can't come in, slow and failed reads, a video in a song slide's box, and the translation Scripture opens in"
 snap='const t=(s)=>($(s)||{}).textContent||"";return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>(b.querySelector(".t")||{}).textContent||""),badges:$$("#shelf .item").map(b=>b.querySelector(".warn-badge")?.textContent??"").join(";"),heads:$$("#shelf .seg[data-playlist] .warn-badge").map(e=>e.textContent).join(";"),menu:$("#themeMenu").hidden?[]:$$("#themeMenu > *").map(e=>e.textContent),title:t("#cueTitle"),toast:$("#toast").classList.contains("on")?t("#toastText"):"",undo:!$("#toastUndo").hidden,namer:($("#shelf input.binname")||{}).value,folders:$$("#shelf .fold[data-bin]").map(e=>e.dataset.bin).join(";"),seen:window.seen??null}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
@@ -82,6 +84,32 @@ ask theme "$real"'let go;const held=new Promise(r=>go=r);d.invoke=async(n,...a)=
 
 ask batch 'app.batch={rows:[{name:"a",said:"Added",ok:"songs"},{name:"b",file:new File(["torn"],"b.json"),kind:"json",said:"Waiting",ok:null}],running:true};app.importLimits??=await invoke("import_limits");d.$("#sheetBatch").showModal();renderBatch();const done=d.$("#batchList").children[0];await importRow(app.batch.rows[1]);window.seen=[done.isConnected,d.$("#batchList").children[1].dataset.state];d.$("#sheetBatch").close()'
 [ "$(ui batch seen)" = '[true, "failed"]' ] && ok "an import's finished rows stay as they are while the next runs" || fail "an import's rows: $(cat "$evidence/batch.json")"
+
+video() { printf '{"frame":{"x":0,"y":0,"width":%s,"height":%s},"content":{"kind":"media","media":"waves","fit":"fill"}}' "$1" "$2"; }
+words='{"frame":{"x":100,"y":100,"width":800,"height":400},"content":{"kind":"words"}}'
+for id in held kept; do setup_to "$files/$id.json" echo '{"id":"'"$id"'","title":"'"$id"'","sections":[{"id":"v1","text":"Sing","looks":[{"slide":0,"items":['"$words,$(video 960 540)"']}]}]}'; done
+setup_to "$files/plays.json" echo '{"id":"plays","title":"Plays","sections":[{"id":"v1","text":"Sing","looks":[{"slide":0,"items":['"$(video 1920 1080),$words"']}]}]}'
+# Added while the library holds no such item, held and kept are as songs saved before boxes were checked.
+for song in held kept plays; do setup_to /dev/null "$cli" song add "$files/$song.json"; done
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i color=c=0x0000FF:s=1280x720:r=30:d=1 -c:v h264_videotoolbox -b:v 2M "$files/waves.mp4"
+setup_to /dev/null "$cli" media import "$files/waves.mp4" --id waves
+stored() { "$cli" song show "$1" 2>> "$log"; }
+was="$(stored held)"
+ask regone 'await loadLibrary();await d.until(()=>named("songs","held")&&named("media","waves"));await deleteFromLibrary("songs","held");window.seen=!named("songs","held");d.$("#toastUndo").click();await d.hold(1500)'
+[ "$(ui regone seen)" = True ] && [ -n "$was" ] && [ "$(stored held)" = "$was" ] \
+  && ok "undoing the delete of a song that held a video in a small box puts it back as it was" || fail "undoing a song's delete: $(stored held) $(cat "$evidence/regone.json")"
+# edit <song>: opens it in the editor. pick <box>: clicks the box holding that.
+edit() { printf 'await loadLibrary();await pickCue({kind:"song",song:"%s"});await d.until(()=>app.slides?.song?.id==="%s");d.$("#editBtn").click();await d.until(()=>app.edit?.song.id==="%s"&&d.$("#canvas .bx.media"));' "$1" "$1" "$1"; }
+pick() { printf '{const b=d.$("#canvas .bx.%s"),r=b.getBoundingClientRect();for(const [on,type] of [[b,"pointerdown"],[d.$("#canvas .boxes"),"pointerup"]])on.dispatchEvent(new PointerEvent(type,{bubbles:true,cancelable:true,pointerId:1,clientX:r.left+4,clientY:r.top+4}))}' "$1"; }
+saved='await d.until(()=>d.$("#edSaved").textContent!=="Saving"&&!app.edit.saving);'
+was="$(stored kept)"
+ask unboxed "$(edit kept)$(pick media)"'d.$("#canvas [data-fmt=delete]").click();'"$saved"'window.seen=(await invoke("song",{id:"kept"})).sections[0].looks[0].items.length;d.$("#edUndo").click();'"$saved"'d.$("#edDone").click()'
+[ "$(ui unboxed seen)" = 1 ] && [ "$(stored kept)" = "$was" ] \
+  && ok "undoing the box's delete in the editor saves the song with it again" || fail "undoing a box's delete: $(stored kept) $(cat "$evidence/unboxed.json")"
+was="$(stored plays)"
+ask behind "$(edit plays)$(pick media)"'const at=()=>app.edit.sections[0].looks[0].map(i=>i.content.kind).join(" ");const off=(k)=>d.$(`#canvas [data-fmt=${k}]`).disabled;window.seen=[d.$$("#canvas .hd").length,off("front"),off("back")];'"$(pick words)"'window.seen.push(d.$$("#canvas .hd").length,off("back"));d.$("#canvas [data-fmt=shape]").click();d.$("#canvas [data-fmt=back]").click();'"$saved"'window.seen.push(at(),d.$("#edSaved").textContent);d.$("#edDone").click()'
+[ "$(ui behind seen)" = '[0, true, true, 8, true, "media shape words", "Saved"]' ] \
+  && ok "a video playing behind a slide has no handles and stays behind every other box" || fail "a video behind a slide in the editor: $(cat "$evidence/behind.json")"
 
 # opened: types a reference in the Bible shelf's search box, presses Enter, and says which translation it opened in.
 opened='d.$("#shelves [data-shelf=bibles]").click();await d.until(s=>s.rows.length===2);d.type("#find","John 3:16");await d.until(s=>s.rows[0]==="John 3:16");d.$("#find").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));await d.until(()=>app.pick.kind==="bible");window.seen=app.pick.bible;'

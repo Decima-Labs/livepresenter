@@ -64,7 +64,8 @@ struct Cli {
         hide_env_values = true
     )]
     token: Option<String>,
-    /// Delete a stored item even while something, such as a playlist, uses it
+    /// Delete a stored item even while something, such as a playlist, uses it, or put back a song that
+    /// holds a video in a small slide box
     #[arg(long, global = true)]
     anyway: bool,
     #[command(subcommand)]

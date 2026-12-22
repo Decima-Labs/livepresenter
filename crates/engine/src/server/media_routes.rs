@@ -396,12 +396,13 @@ fn song_media(song: &Song) -> Vec<(MediaId, Takes, MediaUse)> {
     behind.chain(placed).collect()
 }
 
-/// The video a slide's box holds. One `stored` already holds is let by, so a song saved before
-/// they were refused can still have its words changed.
+/// The video a slide's box would hold still. One `stored` already holds still is let by, so a song
+/// saved before they were refused can still have its words changed; one that plays there isn't.
 pub(super) fn boxed_video(shared: &Shared, song: &Song, stored: Option<&Song>) -> Option<MediaId> {
     let had: BTreeSet<MediaId> = stored
         .into_iter()
         .flat_map(song_media)
+        .filter(|(_, takes, _)| *takes == Takes::Stills)
         .map(|(media, ..)| media)
         .collect();
     song_media(song)
