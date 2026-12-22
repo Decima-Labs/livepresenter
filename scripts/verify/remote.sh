@@ -8,7 +8,9 @@
 # foreign Origin (403), a body that isn't JSON (415) and an oversized body (413) are refused; with a song live, /next
 # and /back step its slides as `live status` reads them, step past either end is refused (409) and /clear clears the
 # screens; a phone lists the playlists and a playlist's items, and tapping one puts it live from its first slide, with /state
-# naming where it came from, its notes and the clock; an unknown playlist or item is refused (404); clearing one layer
+# naming where it came from, its notes and the clock; an unknown playlist or item is refused (404); an item tapped on a
+# list read before the playlist was reordered is still the one that goes up, /state then says the list changed and where
+# the live item now is, one taken out is refused (404), and in WebKit the page marks and reloads its list; clearing one layer
 # leaves the rest; a phone lists the four built-in looks and the church's own after them, tapping its own look sets the
 # audience, stream and stage as it says with /state naming it, and an unknown look is refused (404); a phone paired to
 # only watch reads the live slide but is refused Next, Back, Clear, Go and a look (403); `remote
@@ -28,6 +30,7 @@
 # Owns: ^crates/cli/src/remote\.rs$
 # Owns: ^crates/api/src/remote\.rs$
 # Paths: ^crates/engine/
+# Paths: ^scripts/verify/phone_page\.py$
 # Paths: ^crates/cli/
 # Paths: ^crates/api/
 set -uo pipefail
@@ -86,8 +89,8 @@ trap cleanup EXIT
   shasum -a 256 "$engine" "$cli"
 } > "$evidence/revision.txt"
 
-# Reads stdin's JSON and prints the expression $1 of it, called v.
-jq_() { python3 -I -c 'import json,sys; v=json.load(sys.stdin); print(eval(sys.argv[1]))' "$1"; }
+# Reads stdin's JSON and prints the expression $1 of it, called v, with any further arguments in sys.argv.
+jq_() { python3 -I -c 'import json,sys; v=json.load(sys.stdin); print(eval(sys.argv[1]))' "$@"; }
 free_port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1])'; }
 
 # $1, when given, shortens a PIN's life to that many seconds.
@@ -292,19 +295,54 @@ code="$(lan playlists GET /playlists -H "$(with "$pastor")")"
 [ "$code" = 200 ] && [ "$(jq_ '[(p["id"], p["name"]) for p in v["playlists"]]' < "$evidence/playlists.body")" = "[('sunday', 'Sunday')]" ] \
   && ok "a phone lists the playlists" || fail "the playlists: $code $(head -c 300 "$evidence/playlists.body")"
 code="$(lan playlist GET '/playlist?playlist=sunday' -H "$(with "$first")")"
-[ "$code" = 200 ] && [ "$(jq_ 'v["items"]' < "$evidence/playlist.body")" = "['Offering', 'Harbour Lights', 'sermon']" ] \
+[ "$code" = 200 ] && [ "$(jq_ '[i["title"] for i in v["items"]]' < "$evidence/playlist.body")" = "['Offering', 'Harbour Lights', 'sermon']" ] \
   && ok "and reads a playlist's items by title" || fail "the playlist: $code $(head -c 300 "$evidence/playlist.body")"
 code="$(lan playlist-none GET '/playlist?playlist=nope' -H "$(with "$first")")"
 [ "$code" = 404 ] && ok "an unknown playlist is refused (404)" || fail "an unknown playlist: $code"
-code="$(post go-pastor /go --data-binary '{"playlist":"sunday","at":1}' -H "$(with "$pastor")")"
+# Taps the item the playlist read as step playlist has at $2, as step $1 on the phone with the cookie $3.
+tap() {
+  local body
+  body="$(jq_ "json.dumps({'playlist': 'sunday', 'at': $2, 'item': v['items'][$2]['item']})" < "$evidence/playlist.body")"
+  post "$1" /go --data-binary "$body" -H "$(with "$3")"
+}
+code="$(tap go-pastor 1 "$pastor")"
 [ "$code" = 403 ] && [ "$("$cli" live status < /dev/null | jq_ 'v["live"].get("type")')" = nothing ] \
   && ok "a watching phone is refused tapping an item live (403)" || fail "the watching phone's go: $code"
-code="$(post go /go --data-binary '{"playlist":"sunday","at":1}' -H "$(with "$first")")"
+code="$(tap go 1 "$first")"
 [ "$code" = 200 ] && [ "$(live_slide)" = 0 ] && [ "$(jq_ '[v["from"], v["live"].startswith("Lanterns")]' < "$evidence/go.body")" = "[{'playlist': 'sunday', 'at': 1}, True]" ] \
   && ok "tapping a playlist item puts it live from its first slide, and the state names where it came from" \
   || fail "go: $code, live slide $(live_slide), $(head -c 300 "$evidence/go.body")"
-code="$(post go-none /go --data-binary '{"playlist":"sunday","at":3}' -H "$(with "$first")")"
-[ "$code" = 404 ] && [ "$(live_slide)" = 0 ] && ok "an item past the playlist's end is refused (404)" || fail "go past the end: $code"
+code="$(post go-none /go --data-binary '{"playlist":"sunday","at":1,"item":"nope"}' -H "$(with "$first")")"
+[ "$code" = 404 ] && [ "$(live_slide)" = 0 ] && ok "an item the playlist doesn't have is refused (404)" || fail "go to no such item: $code"
+listed="$(jq_ 'v["list"]' < "$evidence/playlist.body")"
+list_now() { lan "$1" GET '/state?playlist=sunday' -H "$(with "$first")" > /dev/null; jq_ '"%s %s" % ("same" if v["list"] == sys.argv[2] else "changed", (v["from"] or {}).get("at"))' "$listed" < "$evidence/$1.body"; }
+live_item() { "$cli" live status < /dev/null | jq_ 'v["live"].get("cue", {}).get("media") or v["live"].get("cue", {}).get("song")'; }
+[ "$(list_now list-same)" = "same 1" ] && ok "/state says the list the phone read still stands, with the live item at 1" || fail "an unchanged list: $(list_now list-same)"
+"$cli" playlist move sunday 1 0 > /dev/null 2>> "$log" < /dev/null
+[ "$(list_now list-moved)" = "changed 0" ] && ok "once the playlist is reordered it says the list changed and the live item is at 0" || fail "a reordered list: $(list_now list-moved)"
+"$cli" playlist move sunday 2 1 > /dev/null 2>> "$log" < /dev/null
+code="$(tap go-moved 2 "$first")"
+[ "$code" = 200 ] && [ "$(live_item)" = sermon ] && [ "$(jq_ 'v["from"]["at"]' < "$evidence/go-moved.body")" = 1 ] \
+  && ok "tapping the sermon on a list from before the reorder puts up the sermon, from where it is now" || fail "tapping a moved item: $code, live $(live_item)"
+"$cli" playlist remove sunday 1 > /dev/null 2>> "$log" < /dev/null
+"$cli" live cue '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log" < /dev/null
+code="$(tap go-removed 2 "$first")"
+[ "$code" = 404 ] && [ "$(live_item)" = harbour-lights ] && ok "tapping an item taken out of the playlist is refused (404) and the screens stay" || fail "tapping a removed item: $code, live $(live_item)"
+"$cli" playlist add sunday '{"kind":"media","media":"sermon"}' > /dev/null 2>> "$log" < /dev/null
+"$cli" live clear > /dev/null 2>> "$log" < /dev/null
+setup_to "$scratch/first.cookie" printf '%s' "$first"
+python3 -I "$root/scripts/verify/phone_page.py" "http://127.0.0.1:$port/" "$scratch/first.cookie" phone \
+  's.items.join() === "Harbour Lights,Offering,sermon"' "$evidence/page-list.png" "$evidence/page-list.json" \
+  "Harbour Lights" 's.items.join() === "sermon,*Harbour Lights,Offering"' "$cli" playlist move sunday 2 0 2>> "$log"
+case $? in
+  0) [ "$(live_item)" = harbour-lights ] && ok "in WebKit, a song tapped just after the playlist moved goes up, and the page shows the new order with it marked (page-list.png)" \
+       || fail "the page put up $(live_item)" ;;
+  3) note "skip the page in WebKit: Playwright for Python with its WebKit isn't installed (pip install playwright && playwright install webkit)" ;;
+  *) fail "the page after the playlist moved: live $(live_item); $(cat "$evidence/page-list.json" 2>/dev/null)" ;;
+esac
+"$cli" playlist move sunday 0 2 > /dev/null 2>> "$log" < /dev/null
+"$cli" playlist move sunday 0 1 > /dev/null 2>> "$log" < /dev/null
+tap go-again 1 "$first" > /dev/null
 code="$(post clear-pastor /clear --data-binary '{"layers":["slide"]}' -H "$(with "$pastor")")"
 [ "$code" = 403 ] && [ "$(live_slide)" = 0 ] && ok "and is refused clearing one layer (403)" || fail "the watching phone's layered clear: $code"
 code="$(post clear-media /clear --data-binary '{"layers":["media"]}' -H "$(with "$first")")"
@@ -312,7 +350,7 @@ code="$(post clear-media /clear --data-binary '{"layers":["media"]}' -H "$(with 
 code="$(post clear-slide /clear --data-binary '{"layers":["slide"]}' -H "$(with "$first")")"
 [ "$code" = 200 ] && [ "$("$cli" live status < /dev/null | jq_ 'v["live"].get("type")')" = nothing ] \
   && ok "and clearing the slide layer takes it down" || fail "clear slide: $code, $("$cli" live status 2>&1 | head -c 300)"
-post go-sermon /go --data-binary '{"playlist":"sunday","at":2}' -H "$(with "$first")" > /dev/null
+tap go-sermon 2 "$first" > /dev/null
 code="$(lan stage GET /state -H "$(with "$pastor")")"
 [ "$code" = 200 ] && jq_ 'v["clock"]' < "$evidence/stage.body" | grep -Eq '^[0-9]{1,2}:[0-9]{2} [AP]M$' \
   && [ "$(jq_ 'v["notes"]' < "$evidence/stage.body")" = "Welcome everyone" ] \

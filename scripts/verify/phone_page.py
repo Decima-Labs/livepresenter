@@ -1,11 +1,14 @@
 #!/usr/bin/env python3
 """Opens the phone remote's page in headless WebKit as a paired phone, waits until it shows what
 `want` (a JS expression over `s`, the facts below) asks, then saves a PNG and the facts as JSON.
+With a playlist item's title and a command after those, it then runs the command, at once taps the
+item of that title, and waits until the page shows what `then` asks.
 
-usage: phone_page.py <url> <cookie file> <phone|ipad> <want> <out.png> <out.json>
+usage: phone_page.py <url> <cookie file> <phone|ipad> <want> <out.png> <out.json> [<title> <then> <command>...]
 Exits 3 when Playwright for Python with its WebKit isn't installed."""
 
 import json
+import subprocess
 import sys
 
 try:
@@ -14,6 +17,7 @@ except ImportError:
     sys.exit(3)
 
 url, cookie_file, device, want, png, facts_out = sys.argv[1:7]
+title, then, *command = sys.argv[7:] or (None, None)
 cookie = open(cookie_file).read().strip()
 size = {"phone": (390, 844), "ipad": (1180, 820)}[device]
 
@@ -28,6 +32,7 @@ FACTS = """() => {
     timer: shown("timer") ? $("timer").textContent : null,
     upNext: shown("upNextBox") ? $("upNext").textContent : null,
     clock: $("clock").textContent,
+    items: [...$("items").querySelectorAll("button")].map((b) => (b.classList.contains("live") ? "*" : "") + b.textContent),
   };
 }"""
 
@@ -40,8 +45,17 @@ with sync_playwright() as pw:
         page = context.new_page()
         page.goto(url)
         facts = None
+
+        def shows(wanted):
+            page.wait_for_function(f"() => {{ const s = ({FACTS})(); return s.clock !== '' && ({wanted}); }}", timeout=15000)
+
         try:
-            page.wait_for_function(f"() => {{ const s = ({FACTS})(); return s.clock !== '' && ({want}); }}", timeout=15000)
+            shows(want)
+            if command:
+                page.locator("#playlistBox > summary").click()
+                subprocess.run(command, check=True, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL)
+                page.get_by_role("button", name=title, exact=True).click()
+                shows(then)
         finally:
             facts = page.evaluate(FACTS)
             page.screenshot(path=png, full_page=True)
