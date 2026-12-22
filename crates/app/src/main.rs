@@ -14,6 +14,8 @@ mod place;
 mod stage_layouts;
 mod updates;
 
+use tauri::Manager as _;
+
 // One list of commands; a debug build adds the loops' drive report to it.
 macro_rules! handler {
     ($($extra:path),*) => {
@@ -184,6 +186,8 @@ macro_rules! handler {
             updates::update_status,
             updates::update_check,
             updates::update_install,
+            updates::update_put_off,
+            updates::update_quit,
         ]
     };
 }
@@ -211,7 +215,16 @@ fn main() -> Result<(), tauri::Error> {
     let builder = builder.invoke_handler(handler!(drive::drive_report));
     #[cfg(not(debug_assertions))]
     let builder = builder.invoke_handler(handler!());
-    builder.setup(setup).run(context)
+    builder
+        .setup(setup)
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && updates::holds_quit(window.app_handle())
+            {
+                api.prevent_close();
+            }
+        })
+        .run(context)
 }
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {

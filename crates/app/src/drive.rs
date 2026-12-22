@@ -1,7 +1,7 @@
 //! How the verify loops drive the real UI without a window. Debug builds only, so a shipped app
 //! never runs script it didn't bundle: each line written to the file `LIVEPRESENTER_APP_DRIVE`
-//! names (a FIFO) runs in the web view, and `drive_report` appends what the script saw to
-//! `LIVEPRESENTER_APP_DRIVE_OUT`.
+//! names (a FIFO) runs in the web view, but for `:close`, which closes the window as its close
+//! button does, and `drive_report` appends what the script saw to `LIVEPRESENTER_APP_DRIVE_OUT`.
 #![expect(
     clippy::needless_pass_by_value,
     reason = "tauri hands commands their arguments by value"
@@ -48,7 +48,12 @@ pub fn start(window: tauri::WebviewWindow) {
             return;
         };
         for line in BufReader::new(file).lines().map_while(Result::ok) {
-            if window.eval(&line).is_err() {
+            let done = if line == ":close" {
+                window.close()
+            } else {
+                window.eval(&line)
+            };
+            if done.is_err() {
                 return;
             }
         }

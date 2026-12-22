@@ -72,14 +72,16 @@ pub enum PlaylistAction {
     /// Delete a playlist; the songs and media it names stay in the library
     Delete { id: String },
     /// Save a playlist with its songs, imported themes and media as one .lpbundle file, to
-    /// import on another Mac
+    /// import on another Mac. Timers, macros and imported Bibles aren't carried; it names those the
+    /// playlist uses
     Export {
         id: String,
         #[arg(long)]
         out: PathBuf,
     },
     /// Import a .lpbundle file: its playlist, and the songs, themes and media it carries that
-    /// the library lacks; what the library already holds is kept as it is
+    /// the library lacks; what the library already holds is kept as it is. It names the timers,
+    /// macros and Bibles the playlist uses that this Mac lacks
     Import { file: PathBuf },
 }
 
@@ -233,17 +235,17 @@ fn export(client: &Client, id: &PlaylistId, out: &Path) -> Result<String> {
     let written = std::fs::File::create(&part)
         .with_context(|| format!("writing {}", part.display()))
         .and_then(|mut file| {
-            let bytes = client.playlist_export(id, &mut file)?;
+            let sent = client.playlist_export(id, &mut file)?;
             file.sync_all()?;
-            Ok(bytes)
+            Ok(sent)
         })
-        .and_then(|bytes| {
+        .and_then(|sent| {
             std::fs::rename(&part, out).with_context(|| format!("writing {}", out.display()))?;
-            Ok(bytes)
+            Ok(sent)
         });
     match written {
-        Ok(bytes) => Ok(serde_json::to_string(
-            &serde_json::json!({ "path": out, "bytes": bytes }),
+        Ok((bytes, left_out)) => Ok(serde_json::to_string(
+            &serde_json::json!({ "path": out, "bytes": bytes, "left_out": left_out }),
         )?),
         Err(error) => {
             let _ = std::fs::remove_file(&part);

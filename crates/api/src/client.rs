@@ -1309,7 +1309,8 @@ impl Client {
         self.post_json(routes::MEDIA_RELINK, relink)
     }
 
-    /// Writes the playlist's bundle into `out` as the engine sends it, answering with its size.
+    /// Writes the playlist's bundle into `out` as the engine sends it, answering with its size
+    /// and what the playlist uses that it doesn't carry.
     ///
     /// # Errors
     /// The engine refused, or the bundle stopped before its end or couldn't be written.
@@ -1317,19 +1318,24 @@ impl Client {
         &self,
         id: &PlaylistId,
         out: &mut impl std::io::Write,
-    ) -> Result<u64, ClientError> {
+    ) -> Result<(u64, Vec<crate::bundles::LeftOut>), ClientError> {
         let url = format!(
             "{}{}",
             self.base,
             routes::PLAYLIST_BUNDLE.replace("{id}", &id.to_string())
         );
         let mut response = accept(self.authorized(importer().get(url)).call()?)?;
+        let left_out = response.headers().get(crate::bundles::LEFT_OUT_HEADER);
+        let left_out = left_out
+            .and_then(|list| serde_json::from_slice(list.as_bytes()).ok())
+            .unwrap_or_default();
         let mut body = response
             .body_mut()
             .with_config()
             .limit(crate::bundles::BUNDLE_MAX_BYTES)
             .reader();
-        std::io::copy(&mut body, out).map_err(|error| ClientError::from(ureq::Error::Io(error)))
+        let bytes = std::io::copy(&mut body, out).map_err(ureq::Error::Io)?;
+        Ok((bytes, left_out))
     }
 
     /// Sends a bundle file to import; waits longer than other requests.

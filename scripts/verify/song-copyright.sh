@@ -4,7 +4,8 @@
 # © Holder · CCLI Song # · CCLI Licence #" on its first slide only; on the last, on the last only; on every, on all;
 # and in a theme without one, on none. A song with no author, holder or CCLI number shows its title alone, and with no
 # licence kept the line leaves it out. The audience frame draws the line small along the bottom of the slide that has
-# it and nothing there on a slide without it. `theme export` gives the choice back, and a choice it doesn't know is
+# it and nothing there on a slide without it, and so does a stream in a theme of its own that asks for no line.
+# `theme export` gives the choice back, and a choice it doesn't know is
 # refused without quoting the file
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -103,10 +104,11 @@ lines() {
   python3 -I -c 'import json,sys; print(json.dumps([s.get("copyright") for s in json.load(open(sys.argv[1]))["slides"]], ensure_ascii=False))' "$evidence/slides-$2.json" 2>> "$log"
 }
 
-# Shows slide $2 of song $1 and counts the white pixels in the bottom 80 canvas pixels of the audience frame.
+# Shows slide $2 of song $1 and counts the white pixels in the bottom 80 canvas pixels of screen $3's frame.
 bottom_ink() {
+  local screen="${3:-audience}"
   "$cli" live cue "{\"kind\":\"song\",\"song\":\"$1\"}" --slide "$2" > /dev/null 2>> "$log"
-  "$cli" frame --out "$evidence/frame-$1-$2.png" > /dev/null 2>> "$log"
+  "$cli" frame --screen "$screen" --out "$evidence/frame-$1-$2-$screen.png" > /dev/null 2>> "$log"
   python3 -I -B -c '
 import sys
 sys.path.insert(0, sys.argv[2])
@@ -114,7 +116,7 @@ from png_stats import decode
 width, height, rows = decode(open(sys.argv[1], "rb").read())
 top = int(height * (1080 - 80) / 1080)
 print(sum(1 for row in rows[top:] for x in range(width) if min(row[x * 4:x * 4 + 3]) > 160))
-' "$evidence/frame-$1-$2.png" "$root/scripts/verify" 2>> "$log"
+' "$evidence/frame-$1-$2-$screen.png" "$root/scripts/verify" 2>> "$log"
 }
 
 "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
@@ -169,6 +171,13 @@ without="$(bottom_ink harbour 1)"
 [ "${with:-0}" -gt 200 ] && [ "${without:-1}" = 0 ] \
   && ok "the frame draws the line along the bottom of the first slide ($with white pixels) and nothing there on the next" \
   || fail "bottom of the frame: ${with:-none} white pixels with the line, ${without:-none} without"
+
+expect stream-theme 0 '"stream_theme":"uncredited"' "the stream gets a theme of its own that asks for no copyright line" settings set --stream-theme uncredited
+with="$(bottom_ink harbour 0 stream)"
+without="$(bottom_ink harbour 1 stream)"
+[ "${with:-0}" -gt 200 ] && [ "${without:-1}" = 0 ] \
+  && ok "the stream still draws the line the song asks for ($with white pixels) and nothing there on the next slide" \
+  || fail "bottom of the stream in its own theme: ${with:-none} white pixels with the line, ${without:-none} without"
 
 expect export 0 "" "theme export writes the theme" theme export credit-last --out "$files/credit-last-out.json"
 [ "$(field "$files/credit-last-out.json" theme copyright 2>> "$log")" = last ] && ok "theme export gives the copyright line's place back" || fail "exported: $(head -c 300 "$files/credit-last-out.json")"

@@ -370,6 +370,15 @@ pub(super) fn clip([left, top, width, height]: [f32; 4]) -> [f32; 4] {
     ]
 }
 
+/// Whether a drawn shape or picture hides all that is behind it on the canvas.
+pub(super) fn hides_all((picture, [left, top, width, height]): &(Picture, [f32; 4])) -> bool {
+    *left <= 0.0
+        && *top <= 0.0
+        && left + width >= canvas_width()
+        && top + height >= canvas_height()
+        && picture.rgba.get(3) == Some(&u8::MAX)
+}
+
 fn shaped(
     shape: ShapeKind,
     Rgb([red, green, blue]): Rgb,

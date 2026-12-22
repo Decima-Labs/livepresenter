@@ -25,6 +25,8 @@ Pictures and videos stay in their folders. Bring them in with **Import**, then *
 | Arrangements | Arrangements | The song editor's **Arrangement** list |
 | Playlist | Playlist | The **Playlists** shelf; **New playlist** makes one named for next Sunday |
 | Media bin | Media | The **Media** shelf |
+| Backgrounds | Backgrounds | With words up, click a picture or video in the media bin and it goes behind them, for that item only. F3 takes it off again, and **Show** on its tile puts it up by itself. To keep one, drop it on a song or passage in a playlist |
+| Recording and streaming | Record & stream | **Setup › Record & stream**. The only sound is LivePresenter's own, the walk-in music and videos it plays: there is no microphone or sound desk in it yet, so preaching and singing won't be heard |
 | Locate missing files | Find missing files… | Open an item badged **Missing** and choose **Find missing files…**, then pick the folder that holds your media; every missing file found there by name comes back at once. **Relink…** picks one file |
 | Audio bin | Sounds in Media | Import a sound and pick it on the **Media** shelf to see **Play** and **Fade out** |
 | Bible | Bible | The **Bible** shelf; type a reference such as *John 3:16* in its search box and press Return |
@@ -69,7 +71,7 @@ Press **?** in the app to see these keys at any time. This list is the same one 
 | Next slide, or the picked item's first when nothing is up; after the last, the next item or the background | → or Space or Page Down |
 | Previous slide | ← or Page Up |
 | Go to the slide with that number, counting from 1 | 0–9 then ↩ |
-| Show the slide picked with Jump to, or the picture picked with a click | ↩ |
+| Show the slide picked with Jump to, or the picture picked with a click, which goes behind live words | ↩ |
 | **Playlist** | |
 | Move the open playlist item up | ⌥↑ |
 | Move the open playlist item down | ⌥↓ |

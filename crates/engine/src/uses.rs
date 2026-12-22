@@ -4,7 +4,7 @@
 use std::collections::BTreeSet;
 
 use livepresenter_api::layouts::{Content, Items};
-use livepresenter_api::library::{Cue, LayoutId, MediaId, SongId};
+use livepresenter_api::library::{BibleId, Cue, LayoutId, MacroId, MediaId, SongId, TimerId};
 use livepresenter_api::songs::Song;
 use livepresenter_api::theme::{Theme, ThemeId};
 
@@ -14,11 +14,15 @@ pub struct Uses {
     pub themes: BTreeSet<ThemeId>,
     pub layouts: BTreeSet<LayoutId>,
     pub media: BTreeSet<MediaId>,
+    pub macros: BTreeSet<MacroId>,
+    pub timers: BTreeSet<TimerId>,
+    pub bibles: BTreeSet<BibleId>,
 }
 
 impl Uses {
     /// Names a song's every field, so one added later has to be placed here to compile.
     pub fn cue(&mut self, cue: &Cue) {
+        self.macros.extend(cue.cue_macro().cloned());
         match cue {
             Cue::Song {
                 song,
@@ -36,11 +40,28 @@ impl Uses {
                 self.media
                     .extend(track.as_ref().map(|track| track.media.clone()));
             }
-            Cue::Scripture { theme, .. } => self.themes.extend(theme.clone()),
+            Cue::Scripture {
+                bible,
+                theme,
+                parallel,
+                background,
+                ..
+            } => {
+                self.bibles.insert(bible.clone());
+                self.bibles
+                    .extend(parallel.as_ref().map(|parallel| parallel.bible.clone()));
+                self.themes.extend(theme.clone());
+                self.media.extend(background.clone());
+            }
             Cue::Media { media, .. } => {
                 self.media.insert(media.clone());
             }
-            Cue::Timer { background, .. } => self.media.extend(background.clone()),
+            Cue::Timer {
+                timer, background, ..
+            } => {
+                self.timers.insert(timer.clone());
+                self.media.extend(background.clone());
+            }
             Cue::Layout { layout, .. } => {
                 self.layouts.insert(layout.clone());
             }
@@ -53,6 +74,9 @@ impl Uses {
         self.media.extend(song.background.clone());
         for section in &song.sections {
             self.themes.extend(section.theme.clone());
+            let macros = section.macros.iter();
+            self.macros
+                .extend(macros.map(|slide| slide.r#macro.clone()));
             let looks = section.looks.iter();
             looks.for_each(|look| self.items(&look.items));
         }

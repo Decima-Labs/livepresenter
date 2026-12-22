@@ -144,6 +144,9 @@ pub struct Renderer {
     languages: Languages,
     /// The live words, kept to lay out again when the stream theme changes.
     keyed_text: Option<String>,
+    /// The live slide's copyright line, for the stream theme to show under its words.
+    credit_line: Option<String>,
+    keyed_credit: Option<TextBox>,
     overlay: TextRenderer,
     message: Buffer,
     band: Option<Page>,
@@ -232,6 +235,8 @@ pub struct Scene {
     pub scaling: Scaling,
     /// Where a live video starts, in milliseconds, for one set to skip its opening.
     pub start_ms: u64,
+    /// The background put behind the words in place of the slide's own.
+    pub background: Option<MediaId>,
 }
 
 /// A still picture to show full screen, as RGBA with 8 bits a channel.
@@ -387,6 +392,8 @@ impl Renderer {
             stream: None,
             languages: Languages::Both,
             keyed_text: None,
+            credit_line: None,
+            keyed_credit: None,
             overlay,
             message,
             lower: None,
@@ -566,24 +573,24 @@ impl Renderer {
             self.background = BLANK;
             self.words.clear();
             self.keyed_text = None;
+            self.credit_line = None;
             self.lay_out_keyed();
             return;
         };
         self.keyed_text = Some(text.to_owned());
+        self.credit_line = match live {
+            Live::Cue {
+                slide: Slide::Text { copyright, .. },
+                ..
+            } => copyright.as_ref().map(|line| line.as_str().to_owned()),
+            _ => None,
+        };
         self.lay_out_keyed();
         let style = &look.text;
         self.background = look.background;
         let fs = &mut self.font_system;
-        if let Live::Cue {
-            slide:
-                Slide::Text {
-                    copyright: Some(line),
-                    ..
-                },
-            ..
-        } = live
-        {
-            self.boxes.push(credit(fs, line.as_str(), style));
+        if let Some(line) = &self.credit_line {
+            self.boxes.push(credit(fs, line, style));
         }
         let translated = translation.zip(look.translation);
         let Some(placed) = &scene.placed else {
@@ -632,9 +639,12 @@ impl Renderer {
                 Content::Shape { .. } | Content::Media { .. } => {}
             }
         }
+        // An imported slide's own backdrop is a box filling the slide, which would hide the
+        // background put behind its words.
         self.extras = placed
             .drawn
             .iter()
+            .skip_while(|drawn| scene.background.is_some() && placed::hides_all(drawn))
             .map(|(picture, place)| {
                 self.pages
                     .upload_at(&self.device, &self.queue, picture, placed::clip(*place))
@@ -664,6 +674,10 @@ impl Renderer {
             Some(text) => self.keyed.fill(&mut self.font_system, text, style),
             None => self.keyed.clear(),
         }
+        self.keyed_credit = self
+            .credit_line
+            .as_ref()
+            .map(|line| credit(&mut self.font_system, line, style));
     }
 
     /// Whose words a feed draws: the stream screen's own while a stream theme is chosen.
@@ -1448,7 +1462,11 @@ impl Renderer {
         let keyed = words == Words::Keyed;
         let own = words != Words::Room;
         let scale = f32_from(width) / canvas_width();
-        let boxes: &[TextBox] = if own { &[] } else { &self.boxes };
+        let boxes = match words {
+            Words::Room => self.boxes.as_slice(),
+            Words::Stream => self.keyed_credit.as_slice(),
+            Words::Keyed => &[],
+        };
         self.viewport
             .update(&self.queue, Resolution { width, height });
         self.glyphs

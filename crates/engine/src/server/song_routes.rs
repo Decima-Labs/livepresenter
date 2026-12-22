@@ -1,5 +1,7 @@
 //! The song library's routes.
 
+use std::collections::BTreeSet;
+
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{DefaultBodyLimit, Extension, Path, Query, State};
@@ -7,17 +9,19 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use livepresenter_api::duplicates::{MergeUndo, SongMerge};
-use livepresenter_api::library::SongId;
+use livepresenter_api::library::{MacroId, SongId};
 use livepresenter_api::propresenter::{self, PRO_FILE_MAX_BYTES, ProImport};
 use livepresenter_api::song_find::{SONG_HITS_DEFAULT, SONG_HITS_MAX, SongFind};
 use livepresenter_api::songs::Song;
 use livepresenter_api::songselect::{self, SongImport};
 use livepresenter_api::{LIBRARY_BODY_MAX_BYTES, ProblemCode, Scope, routes};
 
+use super::macro_routes::unpointable;
 use super::{Access, Shared, guarded, object_body, problem};
 use crate::merge::MergeFault;
 use crate::shelf::StoreError;
 use crate::tokens::Caller;
+use crate::uses::Uses;
 use crate::words::Wanted;
 
 type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
@@ -164,6 +168,13 @@ async fn show(State(shared): State<Shared>, id: Result<Path<String>, PathRejecti
     }
 }
 
+/// The macros a song's slides run.
+fn macros(song: &Song) -> BTreeSet<MacroId> {
+    let mut uses = Uses::default();
+    uses.song(song);
+    uses.macros
+}
+
 async fn add(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -173,6 +184,9 @@ async fn add(
         Ok(song) => song,
         Err(response) => return *response,
     };
+    if let Some(response) = unpointable(&shared, &caller, &macros(&song), &BTreeSet::new()) {
+        return response;
+    }
     let added = shared.songs.add(song);
     if let Ok(song) = &added {
         tracing::info!(by = caller.id, song = %song.id, "added a song");
@@ -281,6 +295,11 @@ async fn update(
             ProblemCode::InvalidRequest,
             "the song's id must be the one in the path; to rename a song, add it under the new id and delete the old one",
         );
+    }
+    let standing = shared.songs.find(&id).as_ref().map(macros);
+    let standing = standing.unwrap_or_default();
+    if let Some(response) = unpointable(&shared, &caller, &macros(&song), &standing) {
+        return response;
     }
     let updated = shared.songs.update(song);
     if updated.is_ok() {

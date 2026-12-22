@@ -201,6 +201,13 @@ impl Bibles {
         })
     }
 
+    /// Whether the translation comes with every engine rather than having been imported.
+    pub fn is_bundled(&self, id: &BibleId) -> bool {
+        self.lock()
+            .get(id)
+            .is_some_and(|entry| entry.bundled.is_some())
+    }
+
     pub fn list(&self) -> BibleList {
         BibleList {
             bibles: self

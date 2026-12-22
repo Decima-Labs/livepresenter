@@ -7,7 +7,7 @@ use livepresenter_api::record::{RecordFeed, RecordFormat, RecordStart};
 pub enum RecordAction {
     /// Whether a recording is going on, how long and large it is, and the disk space left
     Status,
-    /// Start recording a screen, with the mixed sound, to a movie file in the Movies folder
+    /// Start recording a screen, with only the sound LivePresenter plays (no microphone or sound desk), to a movie file in the Movies folder
     Start {
         /// The screen to record; the audience screen if left out
         #[arg(long, value_enum)]

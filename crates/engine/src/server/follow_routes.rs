@@ -11,7 +11,9 @@ use axum::extract::{Extension, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
-use livepresenter_api::command::{Clear, Command, LiveCmd, Pause, Play, Seek, ShowCue, ShowText};
+use livepresenter_api::command::{
+    Clear, Command, LiveCmd, Pause, Play, Seek, SetBackground, ShowCue, ShowText,
+};
 use livepresenter_api::follow::{FollowSet, FollowStatus};
 use livepresenter_api::library::{Slide, TimerId};
 use livepresenter_api::messages::{ClearMessage, ShowMessage};
@@ -395,6 +397,7 @@ fn steps(have: &LiveState, want: &LiveState) -> Vec<(&'static str, LiveCmd)> {
             ));
         }
     }
+    steps.extend(background_step(have, want, relaid));
     // A slide going up shows its words, so clearing them follows it.
     let words_cleared = there.look.words_cleared;
     if words_cleared != here.look.words_cleared || (relaid && !words_cleared.is_none()) {
@@ -439,6 +442,20 @@ fn steps(have: &LiveState, want: &LiveState) -> Vec<(&'static str, LiveCmd)> {
         steps.push(("unfreeze", LiveCmd::Unfreeze(Unfreeze {})));
     }
     steps
+}
+
+/// The background put behind the words, when it differs or the slide just went up without it.
+fn background_step(
+    have: &LiveState,
+    want: &LiveState,
+    relaid: bool,
+) -> Option<(&'static str, LiveCmd)> {
+    let media = want.background.clone();
+    let due = have.background != media || (relaid && media.is_some());
+    due.then_some((
+        "background",
+        LiveCmd::SetBackground(SetBackground { media }),
+    ))
 }
 
 /// Each prop the follower has that the main doesn't, taken down, then each the main has that the

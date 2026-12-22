@@ -82,7 +82,7 @@ pub(super) fn run(
     let manifests = subfolder(library, MANIFESTS)?;
     let staging = home_file.with_file_name(STAGING);
     let mut budget = CHUNKS_PER_PASS;
-    let used = used(songs, themes);
+    let used = used(songs, themes).media;
     let mut wrote = false;
     let mut check = Check {
         seen,
@@ -161,7 +161,7 @@ pub(super) fn run(
 }
 
 /// Everything the shared songs, playlists and imported themes show or play.
-fn used(songs: &Songs, themes: &Themes) -> BTreeSet<MediaId> {
+pub(crate) fn used(songs: &Songs, themes: &Themes) -> Uses {
     let (library, playlists) = songs.synced();
     let mut uses = Uses::default();
     library.all().iter().for_each(|song| uses.song(song));
@@ -169,7 +169,7 @@ fn used(songs: &Songs, themes: &Themes) -> BTreeSet<MediaId> {
         playlist.items.iter().for_each(|cue| uses.cue(cue));
     }
     themes.imported().iter().for_each(|theme| uses.theme(theme));
-    uses.media
+    uses
 }
 
 fn digest(file: &mut fs::File) -> std::io::Result<(u64, String)> {

@@ -6,7 +6,8 @@
 # names it as the last recording and hides the pill, and the movie holds HEVC video and AAC sound. A recording started
 # from the CLI shows in the app too. A recording whose encoder dies is named in the status bar and by On Air as
 # stopped, with why, in the show and in Setup, said to a screen reader without moving the focus; it stays until
-# clicked, which opens Setup › Record, or until the next recording starts, and an ordinary Stop warns of nothing.
+# clicked, which opens Setup › Record, or until the next recording starts, and an ordinary Stop warns of nothing. The
+# Record and Stream sections each say their only sound is LivePresenter's own, with no microphone or sound desk.
 # Paths: ^crates/engine/
 # Paths: ^crates/api/
 # Paths: ^crates/cli/
@@ -27,6 +28,9 @@ start_app main || { fail "the app never started: $(tail -3 "$evidence/app.log")"
 ask opened 'await d.until(s=>s.link==="up"&&s.setupBtn);d.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=record]").click();await d.until(s=>s.pane&&s.folder!==""&&s.disk!=="")'
 [ "$(ui opened folder)" = "$movies" ] && [[ "$(ui opened disk)" =~ ^[0-9.]+\ (MB|GB|TB)\ free$ ]] && [ "$(ui opened btn)" = Record ] && [ "$(ui opened pill)" = "" ] \
   && ok "Setup › Record shows the Movies folder and $(ui opened disk), with Record ready" || fail "the Record pane: $(cat "$evidence/opened.json")"
+
+ask sound-said 'd.report({tag:"sound-copy",said:d.$$("#pane-record p").filter(p=>/only sound is LivePresenter.s own/.test(p.textContent)&&/no microphone or sound desk/.test(p.textContent)).length})'
+grep -qF '"tag":"sound-copy","said":2' "$report" && ok "recording and streaming each say their only sound is LivePresenter's own, with no microphone or sound desk" || fail "what the pane says of the sound: $(grep -m1 sound-copy "$report")"
 
 ask going 'd.$("#recFormat").value="hevc";d.$("#recBtn").click();await d.until(s=>s.btn==="Stop"&&s.time>="0:00:02"&&/hevc_videotoolbox|libkvazaar/.test(s.size)&&/\d+ held/.test(s.size))'
 "$cli" record status > "$evidence/status-going.json" 2>> "$log"

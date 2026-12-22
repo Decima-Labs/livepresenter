@@ -1062,6 +1062,7 @@ impl Media {
         let stop = || abandoned.load(Ordering::Relaxed) || self.stopping.load(Ordering::Relaxed);
         let mut notes = BTreeMap::new();
         let mut titles = BTreeMap::new();
+        let mut lossy_slides = Vec::new();
         let mut save = |number, rgba: &[u8], width, height, words: Option<String>| {
             if let Some(kept) = words.as_deref().and_then(kept_notes) {
                 notes.insert(number, kept);
@@ -1085,7 +1086,12 @@ impl Media {
                     save(n, rgba, w, h, None)
                 })
             }
-            _ => crate::pptx::render(&source, tools.as_ref(), &picture, &stop, save),
+            _ => crate::pptx::render(&source, tools.as_ref(), &picture, &stop, save).map(
+                |(drawn, lossy)| {
+                    lossy_slides = lossy;
+                    drawn
+                },
+            ),
         };
         let _ = fs::remove_file(&picture);
         if let Some(error) = unsaved {
@@ -1125,6 +1131,10 @@ impl Media {
                 end_ms: None,
             },
         )
+        .map(|kept| MediaSummary {
+            lossy_slides,
+            ..kept
+        })
     }
 
     /// Keeps an item from a bundle as it came, once each page decodes at the item's size and a
@@ -1625,6 +1635,7 @@ fn summary(item: &Item) -> MediaSummary {
             .then(|| item.looping.as_ref().is_some_and(|set| set.on)),
         soft_loop: (item.kind == MediaKind::Video)
             .then(|| item.looping.as_ref().is_some_and(|set| set.soft)),
+        lossy_slides: Vec::new(),
     }
 }
 

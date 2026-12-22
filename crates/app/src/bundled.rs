@@ -13,6 +13,7 @@ const SHORTCUTS: &str = "shortcuts";
 const PROPRESENTER: &str = "propresenter";
 const DUPLICATES: &str = "duplicates";
 const WELCOME: &str = "welcome";
+const QUIT: &str = "quit";
 
 /// The app's `Contents/MacOS` folder, when it runs from an app bundle.
 pub fn bundle_dir() -> Option<PathBuf> {
@@ -152,7 +153,7 @@ fn spawn_engine(dir: &Path, home: &Path) -> Option<Child> {
         .ok()
 }
 
-/// Adds Install Command-Line Tool… to the app menu, a Library menu with Find Duplicate Songs…, and
+/// Adds Install Command-Line Tool… to the app menu and has its Quit offer a waiting update, a Library menu with Find Duplicate Songs…, and
 /// Welcome and Screen Setup, Keyboard Shortcuts, Coming from ProPresenter and Check for Updates…
 /// to the Help menu, when the app runs from a bundle.
 pub fn add_menu(app: &tauri::App) -> tauri::Result<()> {
@@ -169,6 +170,14 @@ pub fn add_menu(app: &tauri::App) -> tauri::Result<()> {
     )?;
     if let Some(tauri::menu::MenuItemKind::Submenu(first)) = menu.items()?.first() {
         first.insert(&item, 1)?;
+        first.remove_at(first.items()?.len().saturating_sub(1))?;
+        first.append(&tauri::menu::MenuItem::with_id(
+            app,
+            QUIT,
+            "Quit LivePresenter",
+            true,
+            Some("CmdOrCtrl+Q"),
+        )?)?;
     }
     let welcome = tauri::menu::MenuItem::with_id(
         app,
@@ -230,6 +239,10 @@ pub fn add_menu(app: &tauri::App) -> tauri::Result<()> {
         } else if event.id() == crate::updates::CHECK {
             let app = app.clone();
             tauri::async_runtime::spawn(async move { crate::updates::check(&app, true).await });
+        } else if event.id() == QUIT {
+            if !crate::updates::holds_quit(app) {
+                app.exit(0);
+            }
         } else if event.id() == PROPRESENTER {
             let _ = crate::engine::open_link(crate::engine::Link::Propresenter);
         } else if let Some(window) = app.get_webview_window("main") {

@@ -357,6 +357,9 @@ pub enum Cue {
         /// A second translation of the same verses on each slide.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parallel: Option<Parallel>,
+        /// The picture or video behind every slide of the item.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        background: Option<MediaId>,
         /// How the screens go to this item's slides and between them, in place of each screen's
         /// own transition; left out, each screen's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -883,6 +886,10 @@ pub struct MediaSummary {
     /// else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub soft_loop: Option<bool>,
+    /// The slides of a .pptx deck, counted from 1, that came in without parts of their design, such
+    /// as theme colours or tables. Only the import itself answers this; it isn't kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lossy_slides: Vec<u32>,
 }
 
 /// How a picture or video fills a screen of another shape.

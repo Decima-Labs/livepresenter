@@ -5,9 +5,10 @@
 # it again offers to replace it; that an OpenLyrics file previews the same way, read by the engine; that a
 # ProPresenter file, 7's .pro or 6's .pro6, imports the same way, the editor's own import takes both, and a batch of
 # them says what each left out; that a text file that isn't a song says why and can't be imported; that a PowerPoint
-# goes to Media under its own name; and that a playlist bundle from another Mac brings back its playlist and media,
-# keeps the song the library already holds, says so, and is refused a second time. Bring over from ProPresenter
-# takes a picked ProPresenter folder's songs and playlists in one go and says what each left out, and New playlist then
+# goes to Media under its own name, and one whose slides lost parts names them and points to a PDF, picked, dropped (still
+# after it is named) or replacing another; and that a playlist bundle from another Mac brings back its playlist and media,
+# keeps the song the library already holds, says so, names a timer this Mac lacks, and is refused a
+# second time. Bring over from ProPresenter takes a picked ProPresenter folder's songs and playlists in one go and says what each left out, and New playlist then
 # starts in the folder those playlists came in
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
@@ -15,8 +16,8 @@
 # Paths: ^crates/app/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-import
-usage="usage: scripts/verify/app-import.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then picks made-up files for Import as the file picker would: a SongSelect file shows its title, CCLI number, groups and slides before import and lands in Songs, picking it again offers to replace it, a ProPresenter file, .pro or .pro6, imports the same way and the editor's import takes both, Replace song replaces the stored words, a file that isn't a song says why and can't be imported, one bigger than its kind allows is refused unread, a deck goes in pieces under a clean name and the next free id, a PowerPoint goes to Media under its own name, and a playlist bundle adds its playlist and media, keeps a song already stored and is refused a second time, and Bring over from ProPresenter takes a picked folder's songs and playlists in one go"
-snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(s)=>{const e=$(s);return e&&!e.hidden?e.textContent:""};return {tag,link:$("#link").dataset.state||"",importBtn:!!$("#importBtn")&&!$("#importBtn").disabled,song:!!($("#sheetSong")||{}).open,pptx:!!($("#sheetPptx")||{}).open,heading:text("#songH"),file:text("#songFileName"),kind:text("#songFileKind"),facts:[...document.querySelectorAll("#songFacts > div")].map(r=>r.children[0].textContent+"="+r.children[1].textContent).join("; "),empty:shown("#songEmpty"),songBtn:text("#songImport"),songBtnOff:!!($("#songImport")||{}).disabled,songErr:shown("#songErr"),pptxFile:text("#pptxFileName"),pptxSize:text("#pptxFileSize"),pptxErr:shown("#pptxErr"),pptxH:text("#pptxH"),pptxWhy:text("#pptxWhy"),chooser:!!($("#sheetImportPick")||{}).open,plFolder:($("#sheetPlaylist")||{}).open?$("#plFolder").value:"",kinds:[...document.querySelectorAll("#impKinds .k")].map(e=>e.textContent).join(" | "),batch:!!($("#sheetBatch")||{}).open,batchH:text("#batchH"),batchDoneOff:!!($("#batchDone")||{}).disabled,batchRows:[...document.querySelectorAll("#batchList [data-state]")].map(r=>r.querySelector(".k").textContent+"="+r.dataset.state+":"+r.querySelector(".v").textContent).join(" | "),emptyWhy:text("#shelf .empty-state span"),shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",cue:text("#cueTitle")}'
+usage="usage: scripts/verify/app-import.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, then picks made-up files for Import as the file picker would: a SongSelect file shows its title, CCLI number, groups and slides before import and lands in Songs, picking it again offers to replace it, a ProPresenter file, .pro or .pro6, imports the same way and the editor's import takes both, Replace song replaces the stored words, a file that isn't a song says why and can't be imported, one bigger than its kind allows is refused unread, a deck goes in pieces under a clean name and the next free id, a PowerPoint goes to Media under its own name and one whose slides lost parts names them, and a playlist bundle adds its playlist and media, keeps a song already stored and is refused a second time, and Bring over from ProPresenter takes a picked folder's songs and playlists in one go"
+snap='const text=(s)=>($(s)||{textContent:""}).textContent;const shown=(s)=>{const e=$(s);return e&&!e.hidden?e.textContent:""};return {tag,link:$("#link").dataset.state||"",importBtn:!!$("#importBtn")&&!$("#importBtn").disabled,song:!!($("#sheetSong")||{}).open,pptx:!!($("#sheetPptx")||{}).open,heading:text("#songH"),file:text("#songFileName"),kind:text("#songFileKind"),facts:[...document.querySelectorAll("#songFacts > div")].map(r=>r.children[0].textContent+"="+r.children[1].textContent).join("; "),empty:shown("#songEmpty"),songBtn:text("#songImport"),songBtnOff:!!($("#songImport")||{}).disabled,songErr:shown("#songErr"),pptxFile:text("#pptxFileName"),pptxWhy:$("#pptxWhy").textContent,pptxSize:text("#pptxFileSize"),pptxErr:shown("#pptxErr"),pptxH:text("#pptxH"),pptxWhy:text("#pptxWhy"),chooser:!!($("#sheetImportPick")||{}).open,plFolder:($("#sheetPlaylist")||{}).open?$("#plFolder").value:"",kinds:[...document.querySelectorAll("#impKinds .k")].map(e=>e.textContent).join(" | "),batch:!!($("#sheetBatch")||{}).open,batchH:text("#batchH"),batchDoneOff:!!($("#batchDone")||{}).disabled,batchRows:[...document.querySelectorAll("#batchList [data-state]")].map(r=>r.querySelector(".k").textContent+"="+r.dataset.state+":"+r.querySelector(".v").textContent).join(" | "),emptyWhy:text("#shelf .empty-state span"),shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",cue:text("#cueTitle")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
 
@@ -86,6 +87,7 @@ root = uuid(1, "L-0") + ld(2, "root") + varint(3 << 3) + varint(4) + ld(12, ld(1
 put(os.path.join(library, "Playlists", "Presentation"), ld(3, root))
 PY
 setup python3 -I "$root/scripts/verify/make_pptx.py" good "$files/deck.pptx"
+setup python3 -I "$root/scripts/verify/make_pptx.py" lossy "$files/lossy.pptx"
 setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i color=c=0x2060C0:s=320x180 -frames:v 1 "$files/blue.png"
 setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "testsrc2=s=320x180:r=30:d=1" -c:v h264_videotoolbox -b:v 500k -pix_fmt yuv420p "$files/clip.mp4"
 
@@ -161,8 +163,8 @@ ask sign 'try{await window.__TAURI_INTERNALS__.invoke("media_file_import",new Ui
 [[ "$(ui sign error)" == *"no readable x-name"* ]] && ok "a percent escape with a sign in it is refused, not read as a control character" || fail "the signed escape: $(cat "$evidence/sign.json")"
 
 ask deck 'd.$("#sheetSong").close();'"$(pick "$files/deck.pptx" "Advent Week 2.pptx")"'await d.until(s=>s.pptx&&s.pptxFile!=="")'
-[ "$(ui deck pptxFile)" = "Advent Week 2.pptx" ] && [[ "$(ui deck pptxSize)" == "PowerPoint presentation · "*KB ]] \
-  && ok "a picked PowerPoint shows its name and size" || fail "the PowerPoint sheet: $(cat "$evidence/deck.json")"
+[ "$(ui deck pptxFile)" = "Advent Week 2.pptx" ] && [[ "$(ui deck pptxSize)" == "PowerPoint presentation · "*KB ]] && [[ "$(ui deck pptxWhy)" != *designed* ]] && [[ "$(ui deck pptxWhy)" == *"For an exact copy"*"import the PDF." ]] \
+  && ok "a picked PowerPoint shows its name and size, and says a PDF is the way to an exact copy" || fail "the PowerPoint sheet: $(cat "$evidence/deck.json")"
 
 ask deck-in 'd.$("#pptxImport").click();await d.until(s=>!s.pptx&&s.cue==="Advent Week 2")'
 [ "$("$cli" media list | python3 -I -c 'import json,sys; print(" ".join(f"{m["id"]}:{m["name"]}:{m["kind"]}" for m in json.load(sys.stdin)["media"]))')" = "advent-week-2:Advent Week 2:presentation" ] && [ "$(ui deck-in shelf)" = media ] \
@@ -207,15 +209,16 @@ grep -m1 '"tag":"picture-sheet"' "$report" > "$evidence/picture-sheet.json"
 "$cli" playlist create evening "Evening" > /dev/null 2>> "$log" < /dev/null
 "$cli" playlist add evening '{"kind":"song","song":"quiet-sails"}' > /dev/null 2>> "$log" < /dev/null
 "$cli" playlist add evening '{"kind":"media","media":"welcome"}' > /dev/null 2>> "$log" < /dev/null
+"$cli" playlist add evening '{"kind":"timer","timer":"walk-in"}' > /dev/null 2>> "$log" < /dev/null
 "$cli" playlist export evening --out "$files/evening.lpbundle" > /dev/null 2>> "$log" < /dev/null
 "$cli" playlist delete evening > /dev/null 2>> "$log" < /dev/null
 "$cli" media delete welcome > /dev/null 2>> "$log" < /dev/null
 playlists() { "$cli" playlist list | python3 -I -c 'import json,sys; print(" ".join(sorted(p["id"] for p in json.load(sys.stdin)["playlists"])))'; }
 ask bundle 'd.$("#batchDone").click();const input=d.$("#importFile");let got=null;input.click=()=>{got=input.accept};d.$("#importBtn").click();await d.until(s=>s.chooser);d.$("#impKinds [data-import=bundle]").click();await d.until(()=>got);delete input.click;d.report({tag:"bundle-accept",accept:got});'"$(pick "$files/evening.lpbundle" "Evening.lpbundle")"'await d.until(s=>s.batch&&!s.batchDoneOff)'
 grep -m1 '"tag":"bundle-accept"' "$report" > "$evidence/bundle-accept.json"
-[ "$(ui bundle-accept accept)" = .lpbundle ] && [ "$(ui bundle batchRows)" = "Evening.lpbundle=done:Added playlist Evening with 1 media item. Already here, so kept as they were: 1 song." ] \
+[ "$(ui bundle-accept accept)" = .lpbundle ] && [ "$(ui bundle batchRows)" = "Evening.lpbundle=done:Added playlist Evening with 1 media item. Already here, so kept as they were: 1 song. This Mac lacks what it uses: timer walk-in. Set up each here before the service." ] \
   && [ "$(ui bundle batchH)" = "Imported 1 of 1 file" ] && [ "$(playlists)" = evening ] && [ "$(kind_of welcome)" = image ] \
-  && ok "Playlist bundle picks a .lpbundle, adds its playlist and picture, keeps the song already stored and says so" \
+  && ok "Playlist bundle picks a .lpbundle, adds its playlist and picture, keeps the song already stored, and says so and names the timer this Mac lacks" \
   || fail "the bundle import: $(cat "$evidence/bundle-accept.json") $(ui bundle batchRows); $(ui bundle batchH); playlists $(playlists); media $(media)"
 
 ask bundle-again 'd.$("#batchDone").click();'"$(pick "$files/evening.lpbundle" "Evening.lpbundle")"'await d.until(s=>s.batch&&!s.batchDoneOff)'
@@ -230,5 +233,38 @@ ask bring 'd.$("#batchDone").click();d.pickFolder=async()=>'"$(python3 -I -c 'im
 
 ask new-playlist 'd.$("#batchDone").click();d.$("[data-shelf=playlists]").click();d.$("#newPlBtn").click();await d.until(s=>s.plFolder!=="")'
 [ "$(ui new-playlist plFolder)" = Sundays ] && ok "after bringing the library over, New playlist starts in its Sundays folder" || fail "New playlist's folder: $(cat "$evidence/new-playlist.json")"
+
+lost="Slides 2-4, 6-9 and 11 lost parts of their design, such as colors, text styles, tables or logos. For an exact copy, choose File > Export > PDF in PowerPoint and import the PDF."
+# kept <tag>: keeps what the app reported under that tag mid-step as evidence/<tag>.json
+kept() { grep -m1 "\"tag\":\"$1\"" "$report" > "$evidence/$1.json" 2> /dev/null; }
+lossy="$(base64 < "$files/lossy.pptx" | tr -d '\n')"
+ask lossy 'd.$("#sheetPlaylist").close();'"$(pick "$files/lossy.pptx" "Themed.pptx")"'await d.until(s=>s.pptx&&s.pptxFile!=="");d.$("#pptxImport").click();await d.until(s=>s.batch&&!s.batchDoneOff);d.report(d.snap("lossy-said"));d.$("#batchDone").click();await d.until(s=>!s.batch&&document.activeElement?.classList.contains("renamer"));document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}))'
+kept lossy-said
+[ "$(ui lossy-said batchRows)" = "Themed.pptx=done:Added to Media. $lost" ] && [ "$(ui lossy-said batchH)" = "Imported 1 of 1 file" ] && [ "$(ui lossy cue)" = Themed ] && [ "$(kind_of themed)" = presentation ] \
+  && ok "a PowerPoint whose slides lost parts names them and points to a PDF, then is ready to name" || fail "the lossy PowerPoint: $(cat "$evidence/lossy-said.json" "$evidence/lossy.json")"
+
+ask lossy-many "$(pick_many "$files/lossy.pptx" "Themed Two.pptx" "$files/deck.pptx" "Plain Deck.pptx")"'await d.until(s=>s.batch&&!s.batchDoneOff)'
+[ "$(ui lossy-many batchRows)" = "Themed Two.pptx=done:Added to Media. $lost | Plain Deck.pptx=done:Added to Media" ] \
+  && ok "among several files, only the PowerPoint that lost parts says so" || fail "the lossy batch: $(ui lossy-many batchRows)"
+
+# drop <name> <selector>: JS dropping the PowerPoint that loses parts on that part of the page under that name
+drop() { printf 'const t=new DataTransfer();t.items.add(new File([Uint8Array.from(atob("%s"),c=>c.charCodeAt(0))],"%s"));const e=new Event("drop",{bubbles:true,cancelable:true});Object.defineProperty(e,"dataTransfer",{value:t});d.$("%s").dispatchEvent(e);' "$lossy" "$1" "$2"; }
+ask lossy-drop 'd.$("#batchDone").click();'"$(drop Dropped.pptx "#mediaBin")"'await d.until(()=>!d.$("#cueErr").hidden);d.report({tag:"dropped-said",said:d.$("#cueErr").textContent});await d.until(()=>document.activeElement?.classList.contains("renamer"));document.activeElement.value="Sunday Talk";document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}));await d.until(()=>d.$("#toast").textContent.includes("Renamed to Sunday Talk"));d.report({tag:"dropped-named",said:d.$("#cueErr").textContent,hidden:d.$("#cueErr").hidden})'
+kept dropped-said
+[ "$(ui dropped-said said)" = "Dropped: $lost" ] && [ "$(kind_of dropped)" = presentation ] \
+  && ok "a dropped PowerPoint that lost parts names its slides" || fail "the dropped PowerPoint: $(cat "$evidence/dropped-said.json" "$evidence/lossy-drop.json")"
+kept dropped-named
+[ "$(ui dropped-named said)" = "Sunday Talk: $lost" ] && [ "$(ui dropped-named hidden)" = False ] \
+  && ok "naming it leaves the slides it lost on show, under the new name" || fail "the dropped PowerPoint once named: $(cat "$evidence/dropped-named.json" "$evidence/lossy-drop.json")"
+
+ask lossy-listed 'showError(null);d.$("[data-shelf=playlists]").click();await d.until(()=>d.$("#shelf .seg[data-playlist=evening]"));'"$(drop Listed.pptx "#shelf .seg[data-playlist=evening]")"'await d.until(()=>named("playlists","evening").items.some(i=>i.media==="listed"));d.report({tag:"listed-said",said:d.$("#cueErr").textContent})'
+kept listed-said
+[ "$(ui listed-said said)" = "Listed: $lost" ] \
+  && ok "one dropped on a playlist still names them once it is in the playlist" || fail "the PowerPoint dropped on a playlist: $(cat "$evidence/listed-said.json" "$evidence/lossy-listed.json")"
+
+ask lossy-replace 'showError(null);await replaceMedia("plain-deck",new File([Uint8Array.from(atob("'"$lossy"'"),c=>c.charCodeAt(0))],"New.pptx"));d.report({tag:"replaced-said",said:d.$("#cueErr").textContent})'
+kept replaced-said
+[ "$(ui replaced-said said)" = "Plain Deck: $lost" ] \
+  && ok "a PowerPoint that replaces another names the slides that lost parts" || fail "the replacing PowerPoint: $(cat "$evidence/replaced-said.json" "$evidence/lossy-replace.json")"
 
 finish

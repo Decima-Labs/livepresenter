@@ -82,7 +82,8 @@ kbd { font: var(--w-medium) var(--t-xs) var(--font); padding: 1px var(--s-2); bo
 .tool:disabled { opacity: .4; cursor: not-allowed; }
 .tool svg.i { width: 22px; height: 22px; stroke-width: 1.6; }
 .chip { display: inline-flex; align-items: center; gap: var(--s-4); height: var(--h-sm); padding: 0 var(--s-6); border-radius: var(--r-pill); border: 1px solid var(--line); background: var(--raised); color: var(--text-2); font-size: var(--t-sm); white-space: nowrap; }
-#updateChip[data-state="available"] { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); cursor: pointer; }
+#updateChip[data-state="waiting"] { cursor: pointer; }
+#updateChip:is([data-state="available"], [data-state="put_off"]) { background: var(--accent); border-color: var(--accent); color: var(--accent-ink); cursor: pointer; }
 #updateChip[data-state="failed"] { background: var(--warn-soft); color: var(--warn); cursor: pointer; }
 .dot { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--next); flex: none; }
 .dot.off { background: var(--text-3); }
@@ -506,6 +507,11 @@ body.filedrag .dropzone { border-color: var(--accent); color: var(--text); }
 .tile .dur { position: absolute; right: 5px; bottom: 5px; padding: 1px var(--s-2); border-radius: var(--r-xs); font: var(--w-medium) var(--t-xs)/1.4 var(--mono); color: var(--screen-ink); background: var(--scrim); font-variant-numeric: tabular-nums; }
 .tile .again { display: none; position: absolute; top: var(--s-2); left: var(--s-2); right: var(--s-2); padding: 1px var(--s-2); border-radius: var(--r-xs); text-align: center; font: var(--w-semi) var(--t-2xs)/1.4 var(--font); color: var(--screen-ink); background: var(--scrim); }
 .tile[aria-current=true]:not(.is-live) .again { display: block; }
+.tilepair { position: relative; display: grid; min-width: 0; }
+.tileshow { display: none; position: absolute; top: var(--s-4); right: var(--s-4); padding: 1px var(--s-3); border: 0; border-radius: var(--r-xs); font: var(--w-semi) var(--t-2xs)/1.4 var(--font); color: var(--screen-ink); background: var(--scrim); cursor: pointer; }
+.words-live .tilepair:is(:hover, :focus-within) .tileshow { display: block; }
+@media (hover: none) { .words-live .tileshow { display: block; } }
+.words-live .tilepair .again { right: var(--s-20); }
 .tile .t { font-size: var(--t-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .theme .tn { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .audiobar { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--gap) var(--s-6); padding: var(--s-5); margin-bottom: var(--s-3); border: 1px solid var(--line); border-radius: var(--r); background: var(--raised); }

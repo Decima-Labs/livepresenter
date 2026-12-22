@@ -1,4 +1,4 @@
-// Recording a screen with the sound mix to a movie on this Mac: Setup › Record & stream, and the
+// Recording a screen with the sound LivePresenter plays to a movie on this Mac: Setup › Record & stream, and the
 // pill by On Air that shows how long it has been going wherever the operator is. A recording
 // started from the CLI or a remote shows within a few seconds.
 

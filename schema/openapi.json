@@ -844,6 +844,13 @@
           "kept": {
             "$ref": "#/components/schemas/BundleItems"
           },
+          "lacks": {
+            "description": "What the playlist and its new songs use that no bundle carries and this library lacks, each\nby its id; absent when it lacks nothing.",
+            "items": {
+              "$ref": "#/components/schemas/LeftOut"
+            },
+            "type": "array"
+          },
           "playlist": {
             "$ref": "#/components/schemas/Playlist"
           }
@@ -1250,7 +1257,7 @@
         "type": "string"
       },
       "ClearLayer": {
-        "description": "One layer `clear` can take off: `slide` takes live words off, `media` a live picture or video,\n`audio` fades the music out over two seconds. `\"all\"` leaves the music as it is.",
+        "description": "One layer `clear` can take off: `slide` takes live words off, `media` a live picture or video,\nor the background `live_set_background` put behind live words, which stay up, and `audio` fades\nthe music out over two seconds. `\"all\"` leaves the music as it is.",
         "enum": [
           "slide",
           "media",
@@ -1461,6 +1468,30 @@
                   },
                   "type": {
                     "const": "clear",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Puts a picture or video behind the live words in place of their own background. It stays as the\nitem's other slides go up, until it is changed or cleared or another item goes live, and the\nstored item isn't changed.",
+                "properties": {
+                  "media": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/MediaId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The picture or video, from `GET /v1/library/media`; left out, the item's own background comes back."
+                  },
+                  "type": {
+                    "const": "set_background",
                     "type": "string"
                   }
                 },
@@ -2254,6 +2285,17 @@
                   }
                 ],
                 "description": "Seconds each slide holds before the next goes up on its own, on to the playlist's next\nitem after the last and round to its first after its last, as an announcement loop runs."
+              },
+              "background": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MediaId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The picture or video behind every slide of the item."
               },
               "bible": {
                 "$ref": "#/components/schemas/BibleId"
@@ -3846,6 +3888,46 @@
         ],
         "type": "object"
       },
+      "LeftOut": {
+        "additionalProperties": false,
+        "description": "Something a playlist or song uses that stays on the Mac that made it.",
+        "properties": {
+          "here": {
+            "description": "Whether this library holds it.",
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/LeftOutKind"
+          },
+          "name": {
+            "description": "Its name, or its id where this library doesn't hold it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "here"
+        ],
+        "type": "object"
+      },
+      "LeftOutKind": {
+        "oneOf": [
+          {
+            "enum": [
+              "timer",
+              "layout",
+              "macro"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "bible",
+            "description": "An imported translation; the bundled ones are on every Mac.",
+            "type": "string"
+          }
+        ]
+      },
       "LicenceNumber": {
         "description": "A church's CCLI copyright licence number",
         "maximum": 99999999,
@@ -4429,6 +4511,15 @@
               "boolean",
               "null"
             ]
+          },
+          "lossy_slides": {
+            "description": "The slides of a .pptx deck, counted from 1, that came in without parts of their design, such\nas theme colours or tables. Only the import itself answers this; it isn't kept.",
+            "items": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
           },
           "name": {
             "$ref": "#/components/schemas/Label"
@@ -7317,6 +7408,24 @@
         ],
         "type": "object"
       },
+      "SetBackground": {
+        "additionalProperties": false,
+        "description": "Puts a picture or video behind the live words in place of their own background. It stays as the\nitem's other slides go up, until it is changed or cleared or another item goes live, and the\nstored item isn't changed.",
+        "properties": {
+          "media": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The picture or video, from `GET /v1/library/media`; left out, the item's own background comes back."
+          }
+        },
+        "type": "object"
+      },
       "SetLook": {
         "additionalProperties": false,
         "description": "Changes part of the look; a screen left out keeps what it shows.",
@@ -9171,6 +9280,17 @@
             ],
             "description": "The walk-in music and where it is; present only while a track is playing or held."
           },
+          "background": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The picture or video put behind the live words in place of the slide's own background, by\n`POST /v1/live/set-background`; absent while the slide's own shows."
+          },
           "landed": {
             "anyOf": [
               {
@@ -9606,7 +9726,7 @@
       },
       "SyncPass": {
         "additionalProperties": false,
-        "description": "What one sync pass did. Songs, playlists and imported themes sync, with the pictures and videos\nthey use; the usage log, tokens, Bibles and other media stay on each Mac.",
+        "description": "What one sync pass did. Songs, playlists and imported themes sync, with the pictures and videos\nthey use; timers, layouts, macros, the usage log, tokens, Bibles and other media stay on each Mac.",
         "properties": {
           "applied": {
             "description": "Changes from other engines, taken into this library.",
@@ -9678,6 +9798,13 @@
                   }
                 ],
                 "description": "The last pass since the engine started, or None before its first."
+              },
+              "left_out": {
+                "description": "The timers, layouts, macros and imported Bibles the shared songs and playlists use,\nwhich don't sync; absent when they use none.",
+                "items": {
+                  "$ref": "#/components/schemas/LeftOut"
+                },
+                "type": "array"
               },
               "library": {
                 "description": "The shared library's id, the same on every engine that syncs it.",
@@ -11690,7 +11817,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Imports a bundle another Mac exported: its playlist, and the songs, imported themes, layouts and media it carries that the library doesn't hold; what the library holds already is kept as it is. Refused whole, with nothing added, when any of it doesn't check out or the playlist's id is taken",
+        "summary": "Imports a bundle another Mac exported: its playlist, and the songs, imported themes, layouts and media it carries that the library doesn't hold; what the library holds already is kept as it is. Refused whole, with nothing added, when any of it doesn't check out or the playlist's id is taken. `lacks` names the timers, macros and imported Bibles it uses that this library doesn't hold",
         "x-cli": "playlist import",
         "x-scope": "library:write"
       }
@@ -13236,7 +13363,22 @@
                 }
               }
             },
-            "description": "The bundle, a zip with a bundle.json manifest"
+            "description": "The bundle, a zip with a bundle.json manifest",
+            "headers": {
+              "x-left-out": {
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "items": {
+                        "$ref": "#/components/schemas/LeftOut"
+                      },
+                      "type": "array"
+                    }
+                  }
+                },
+                "description": "What the playlist uses that the bundle doesn't carry"
+              }
+            }
           },
           "default": {
             "content": {
@@ -13249,7 +13391,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "A bundle of the playlist with the songs, imported themes, layouts and media it uses, to import on another Mac; refused while it uses a song, layout or media item the library doesn't hold",
+        "summary": "A bundle of the playlist with the songs, imported themes, layouts and media it uses, to import on another Mac; refused while it uses a song, layout or media item the library doesn't hold. Timers, macros and imported Bibles aren't carried: the x-left-out header names those it uses, as a JSON list",
         "x-cli": "playlist export",
         "x-scope": "library:read"
       }
@@ -15229,6 +15371,46 @@
         "x-scope": "live:control"
       }
     },
+    "/v1/live/set-background": {
+      "post": {
+        "operationId": "live_set_background",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetBackground"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put a picture or video behind the live words, which stay up; left out, the item's own background comes back",
+        "x-cli": "live background",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/live/set-look": {
       "post": {
         "operationId": "live_set_look",
@@ -16431,7 +16613,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Start recording the audience or stream screen, with the mixed sound, to a movie file in the Movies folder",
+        "summary": "Start recording the audience or stream screen, with only the sound LivePresenter plays (no microphone or sound desk), to a movie file in the Movies folder",
         "x-cli": "record start",
         "x-scope": "live:control"
       }
@@ -17351,7 +17533,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Start streaming the audience or stream screen, with the mixed sound, to the server set",
+        "summary": "Start streaming the audience or stream screen, with only the sound LivePresenter plays (no microphone or sound desk), to the server set",
         "x-cli": "stream start",
         "x-scope": "live:control"
       }

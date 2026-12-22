@@ -13,7 +13,7 @@ use livepresenter_api::bundles::{
     media_part,
 };
 use livepresenter_api::library::{
-    Cue, MEDIA_PAGES_MAX, MediaId, MediaKind, Playlist, PlaylistId, SongId,
+    Cue, MEDIA_PAGES_MAX, MacroId, MediaId, MediaKind, Playlist, PlaylistId, SongId,
 };
 use livepresenter_api::theme::ThemeId;
 
@@ -48,6 +48,7 @@ pub enum GatherError {
 pub struct Parts {
     manifest: Vec<u8>,
     files: Vec<(String, PathBuf, u64)>,
+    pub uses: Uses,
 }
 
 /// Gathers the playlist, the songs and layouts it names, the imported themes they're set in and
@@ -117,7 +118,11 @@ pub fn gather(
         media: bundled,
     })
     .map_err(|error| GatherError::Failed(error.into()))?;
-    let parts = Parts { manifest, files };
+    let parts = Parts {
+        manifest,
+        files,
+        uses,
+    };
     let size = parts.size();
     if size > BUNDLE_MAX_BYTES || parts.files.len() >= ENTRIES_MAX {
         return Err(GatherError::TooLarge(size));
@@ -261,6 +266,8 @@ pub enum ImportError {
     PlaylistExists(PlaylistId),
     #[error(transparent)]
     Media(crate::media::ImportError),
+    #[error("the token may not run a macro it names")]
+    Refused(Box<axum::response::Response>),
     #[error(transparent)]
     Failed(anyhow::Error),
 }
@@ -438,21 +445,29 @@ fn read_manifest(file: &File, parts: &PartMap) -> Result<BundleManifest, ImportE
 
 /// Imports the bundle at `path`: checks all of it first, then adds what the library lacks, and
 /// takes back what it added when anything fails partway. What the library already holds is kept.
+/// Answers with what the playlist and its new songs use too, for the caller to fill in `lacks`.
 ///
 /// # Errors
-/// The bundle doesn't check out, the playlist's id is taken, or the library couldn't keep it.
+/// The bundle doesn't check out, the playlist's id is taken, `may_point` refuses the macros its
+/// playlist and new songs run, or the library couldn't keep it.
 pub fn import(
     path: &Path,
     songs: &Songs,
     themes: &Themes,
     layouts: &Layouts,
     media: &Media,
-) -> Result<BundleImported, ImportError> {
+    may_point: impl Fn(&BTreeSet<MacroId>) -> Result<(), Box<axum::response::Response>>,
+) -> Result<(BundleImported, Uses), ImportError> {
     let file = File::open(path).map_err(|error| ImportError::Failed(error.into()))?;
     let parts = parts(&file)?;
     let manifest = read_manifest(&file, &parts)?;
     let library = (songs, themes, layouts, media);
     let plan = check(&manifest, &parts, library)?;
+    let mut uses = Uses::default();
+    manifest.playlist.items.iter().for_each(|cue| uses.cue(cue));
+    let new_songs = plan.songs.iter().filter_map(|at| manifest.songs.get(*at));
+    new_songs.for_each(|song| uses.song(song));
+    may_point(&uses.macros).map_err(ImportError::Refused)?;
     let mut added = BundleItems::default();
     match add(&manifest, &plan, &file, &parts, library, &mut added) {
         Ok(playlist) => {
@@ -462,11 +477,14 @@ pub fn import(
                 media: kept(&manifest.media, |m| &m.id, &added.media),
                 layouts: kept(&manifest.layouts, |l| &l.id, &added.layouts),
             };
-            Ok(BundleImported {
+            let lacks = Vec::new();
+            let imported = BundleImported {
                 playlist,
                 added,
                 kept,
-            })
+                lacks,
+            };
+            Ok((imported, uses))
         }
         Err(error) => {
             for id in &added.songs {
@@ -559,10 +577,18 @@ fn missing(
                     .filter(|id| !has_media(id))
                     .map(|id| format!("the media item {id}"))
             }),
-        Cue::Scripture { theme, .. } => theme
+        Cue::Scripture {
+            theme, background, ..
+        } => theme
             .as_ref()
             .filter(|id| !has_theme(id))
-            .map(|id| format!("the theme {}", id.as_str())),
+            .map(|id| format!("the theme {}", id.as_str()))
+            .or_else(|| {
+                background
+                    .as_ref()
+                    .filter(|id| !has_media(id))
+                    .map(|id| format!("the media item {id}"))
+            }),
         Cue::Media { media: id, .. }
         | Cue::Timer {
             background: Some(id),

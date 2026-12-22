@@ -274,6 +274,7 @@ fn passage(shared: &Shared, title: &Label) -> Option<Found> {
             verses_per_slide: None,
             theme: None,
             parallel: None,
+            background: None,
             transition: None,
             advance_s: None,
         }),

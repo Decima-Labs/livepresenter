@@ -1,4 +1,4 @@
-// Streaming the stream screen with the sound mix live: Setup › Record & stream, where the server
+// Streaming the stream screen live with the sound LivePresenter plays: Setup › Record & stream, where the server
 // and key are set, Go live starts it, and the health line says how it is going. In the show a
 // STREAM pill by On Air says it is going, wherever it was started. The key field is only ever
 // sent, never filled back in.

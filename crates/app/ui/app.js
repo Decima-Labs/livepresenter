@@ -61,6 +61,7 @@ const app = {
   resume: null,
   // The playlist slide a picture, video or live input went up over, which Next goes back to.
   setAside: null,
+  background: null,
   libraryLoading: false,
   libraryEdits: 0,
   // Settings writes saveSettings has sent and the engine hasn't answered yet.
@@ -86,6 +87,8 @@ const app = {
   restoring: false,
   // Media items deleted while their Undo is still on offer, kept off the shelf until the engine deletes them.
   leaving: new Set(),
+  // The PowerPoints last dropped in whose slides lost parts of their design.
+  lossy: [],
   draggingMedia: null,
   // A song row or the open passage dragged, which the docked playlist takes.
   draggingCue: null,
@@ -349,7 +352,7 @@ function describeLive(live) {
 
 // The frame changes with what's live and with the message over it.
 function liveKey() {
-  return JSON.stringify([app.live, app.message?.text ?? null, app.screens, app.upProps.map((prop) => prop.media)]);
+  return JSON.stringify([app.live, app.background, app.message?.text ?? null, app.screens, app.upProps.map((prop) => prop.media)]);
 }
 
 function wordsOff(screen) {
@@ -575,6 +578,8 @@ function markRow(button) {
 
 function markShelf() {
   for (const button of document.querySelectorAll("#shelf .item, #binTiles .item, #plDockRows .item")) if (button.marks) markRow(button);
+  $("#run").classList.toggle("words-live", wordsLive());
+  for (const again of document.querySelectorAll(".tile .again")) put(again, wordsLive() && again.closest(".tile").pair ? "Click to put behind" : "Click to show");
   put($("#binHelp"), binHelpText());
   const { off, title } = rowAdd();
   for (const add of document.querySelectorAll("#shelf .rowadd")) {
@@ -968,7 +973,10 @@ function libraryMenu(at, shelf, id, lead = []) {
 // be done with a picture, video or sound where it has none.
 function cueItems(cue, at, from) {
   if (cue.kind === "song") return [{ label: "Edit words…", run: () => editSong(cue, at, from) }];
-  if (cue.kind === "scripture") return libraryReady() ? [{ label: "Edit words…", run: () => editPassage(cue, at, from) }] : [];
+  if (cue.kind === "scripture") {
+    const plain = { label: "Take the background off", run: async () => { if (await changeItem(({ background: _, ...item }) => item, from) && app.pick.kind === "cue") loadSlides(app.pick.cue); } };
+    return libraryReady() ? [{ label: "Edit words…", run: () => editPassage(cue, at, from) }, ...(from && cue.background && !locked() ? [plain] : [])] : [];
+  }
   if (cue.kind === "layout") return [{ label: "Edit words…", run: () => openLayouts(cue.layout) }];
   if (cue.kind === "timer") return [{ label: "Edit timer…", run: () => editTimerOf(cue.timer) }];
   if (cue.kind === "header") return from ? [{ label: "Edit header…", run: () => editHeader(cue, from) }] : [];
@@ -1129,7 +1137,7 @@ async function passageSong(q, words) {
   const theme = list.find((shown) => shown.kind === "text")?.theme ?? cue.theme ?? "bible-verse";
   const made = await invoke("song_restore", { song: { id, title, theme, sections } });
   const song = { kind: "song", song: made.id };
-  for (const key of ["transition", "macro", "advance_s"]) if (cue[key] != null) song[key] = cue[key];
+  for (const key of ["transition", "macro", "advance_s", "background"]) if (cue[key] != null) song[key] = cue[key];
   await loadLibrary();
   if (q.from && !await changeItem(() => song, q.from)) throw { detail: `The playlist wasn't changed, so ${title} is a song of its own in Songs only.` };
   await pickCue(song, q.from);
@@ -1257,9 +1265,10 @@ async function replaceMedia(id, file) {
   if (fileKind(file.name) !== item.kind) return toast(`${item.name} is ${KIND_WORDS[item.kind]}, so only ${KIND_WORDS[item.kind]} can replace it.`);
   const old = mediaIdFor(`old-${Date.now().toString(36)}-${id}`);
   app.leaving.add(old);
+  let brought;
   try {
     const upload = await sendPicked(file);
-    await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": old, "x-name": encodeURIComponent(item.name) } });
+    brought = await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": old, "x-name": encodeURIComponent(item.name) } });
   } catch (fault) {
     app.leaving.delete(old);
     return showError(`${faultText(fault)}. ${item.name} is as it was.`);
@@ -1270,7 +1279,7 @@ async function replaceMedia(id, file) {
     showError(`${faultText(fault)}. ${item.name} is as it was.`);
     return forgetMedia(old);
   }
-  showError(null);
+  showError(lossesSaid([brought]));
   const turned = asItCame(item) ? "" : turnText(item).toLowerCase();
   offerReplaceUndo(id, old, item.name, turned, turned ? `Replaced ${item.name} and put it as it came. Undo puts the old one back, ${turned}.` : `Replaced ${item.name}`);
   await shownAgain(id);
@@ -1323,7 +1332,7 @@ function onScreen(shelf) {
   if (shelf === "media") {
     const layout = slide?.kind === "layout" ? slide.layout : live?.layout;
     const boxes = [...(slide?.items ?? []), ...(lay.stored?.list?.find((l) => l.id === layout)?.items ?? [])];
-    return [live?.cue?.kind === "media" ? live.cue.media : null, slide?.media, slide?.background, ...boxes.map((box) => box.content?.media), ...app.upProps.map((prop) => prop.media)];
+    return [live?.cue?.kind === "media" ? live.cue.media : null, slide?.media, app.background ?? slide?.background, ...boxes.map((box) => box.content?.media), ...app.upProps.map((prop) => prop.media)];
   }
   return [];
 }
@@ -1388,7 +1397,10 @@ async function renameInLibrary(shelf, id, name) {
     showError(faultText(fault));
     return;
   }
-  showError(null);
+  // Naming a PowerPoint just dropped in must not clear the only word of what its slides lost.
+  const lost = lossesSaid(app.lossy);
+  if (shelf === "media") app.lossy = app.lossy.map((item) => (item.id === id ? { ...item, name } : item));
+  showError(lost && $("#cueErr").textContent === lost ? lossesSaid(app.lossy) : null);
   if (shelf === "playlists") storePlaylist(stored);
   else {
     storeMedia(stored);
@@ -1567,7 +1579,7 @@ function mediaTile(item) {
   const input = renamer("media", item.id);
   if (input) return renamingTile(item, input);
   const cue = { kind: "media", media: item.id };
-  const tile = binTile(cueRow(cue, item.kind[0].toUpperCase() + item.kind.slice(1)), item.kind);
+  const tile = binTile(cueRow(cue, item.kind[0].toUpperCase() + item.kind.slice(1)), item.kind, cue);
   renameOnName(tile, item.id, "shelf");
   tile.dataset.media = item.id;
   tile.draggable = true;
@@ -1585,7 +1597,7 @@ function mediaTile(item) {
   if (item.duration_ms != null && item.kind === "video") {
     pic.append(el("span", { className: "dur" }, clockText(Math.round(playedMs(item) / 1000))));
   }
-  return tile;
+  return placed(tile);
 }
 
 // A name under a picture keeps to one line, and shows whole on hover when cut short.
@@ -1593,17 +1605,41 @@ function tileName(name) {
   return el("span", { className: "tn", title: name }, name);
 }
 
+// With words up, a picture or video goes behind them and the words stay, until it is changed or cleared or another
+// item goes up. Its Show button puts it on the screens by itself.
+function goesBehind(cue) {
+  return wordsLive() && cue.kind === "media" && ["image", "video"].includes(named("media", cue.media)?.kind);
+}
+
+function putBehind(media) {
+  if (app.link === "up" && !app.sending && app.background !== media) send({ area: "live", type: "set_background", media });
+}
+
+function putUp(cue) {
+  if (goesBehind(cue)) putBehind(cue.media);
+  else showSlide(cue, 0, null);
+}
+
 // A first click anywhere on a picture, video or camera picks it and a second puts it live, so a pointer resting on
 // the bin never shows something by mistake. A second click on its name waits out a double-click, which renames it.
-function binTile(button, kind) {
+function binTile(button, kind, cue) {
   button.classList.add("tile");
   button.title = button.querySelector(".t")?.textContent ?? "";
   button.dataset.kind = kind;
   button.prepend(el("span", { className: "pic" }, el("span", { className: "again" }, "Click to show")));
   button.addEventListener("click", () => { button.armed = button.getAttribute("aria-current") === "true"; }, { capture: true });
   const show = () => {
-    if (button.getAttribute("aria-current") === "true" && app.link === "up" && !app.sending) showSlide(app.pick.cue, 0, null);
+    if (button.getAttribute("aria-current") !== "true" || app.link !== "up" || app.sending) return;
+    putUp(app.pick.cue);
   };
+  if (kind === "image" || kind === "video") {
+    const live = button.marks;
+    button.marks = () => { const [picked, up] = live(); return [picked, up || (wordsLive() && app.background === cue.media)]; };
+    markRow(button);
+    const alone = el("button", { className: "tileshow", type: "button", title: `Show ${button.title} by itself, in place of the words`, "aria-label": `Show ${button.title} by itself` }, "Show");
+    alone.addEventListener("click", () => { if (app.link === "up" && !app.sending) showSlide(cue, 0, null); });
+    button.pair = el("div", { className: "tilepair" }, button, alone);
+  }
   button.addEventListener("click", (event) => {
     if (!button.armed || kind === "audio" || event.detail > 1) return;
     if (!event.target.closest?.(".t")) return show();
@@ -1618,6 +1654,7 @@ function binHelpText() {
   const cue = app.pick.kind === "cue" ? app.pick.cue : null;
   const item = cue?.kind === "media" ? named("media", cue.media) : null;
   if (bin.tab === "props" || bin.tab === "timers") return "";
+  if (bin.tab === "media" && wordsLive() && bin.chosen.size < 2) return "Click a picture or video to put it behind the words.";
   if (item && (item.kind === "audio") === (bin.tab === "audio") && item.kind !== "audio" && cueKey(liveCue()?.cue) !== cueKey(cue)) return `Click again to show ${item.name} on every screen.`;
   return bin.chosen.size > 1 ? `${bin.chosen.size} chosen. Drag one to bring them all.` : "Drag onto the playlist or a slide.";
 }
@@ -1659,7 +1696,7 @@ function binCard(cue, meta, kind, item = null) {
   const input = item && renamer("media", item.id, "bin");
   if (input) return renamingTile(item, input);
   const row = cueRow(cue, meta);
-  const tile = kind === "audio" ? row : binTile(row, kind);
+  const tile = kind === "audio" ? row : binTile(row, kind, cue);
   if (kind === "audio") {
     tile.classList.add("tile");
     tile.dataset.kind = kind;
@@ -1671,6 +1708,10 @@ function binCard(cue, meta, kind, item = null) {
   tile.addEventListener("click", (event) => {
     if (!event.metaKey && !event.shiftKey) {
       bin.chosen.clear();
+      if (!goesBehind(cue)) return;
+      event.stopImmediatePropagation();
+      clearTimeout(tile.showSoon);
+      if (event.detail < 2) tile.showSoon = setTimeout(() => goesBehind(cue) && putBehind(cue.media), event.target.closest?.(".t") ? DOUBLE_CLICK_MS : 0);
       return;
     }
     event.stopImmediatePropagation();
@@ -1695,7 +1736,7 @@ function binCard(cue, meta, kind, item = null) {
   if (mediaThumbs.has(item.id)) pic.show();
   else thumbsInView($("#binTiles")).observe(pic);
   if (item.duration_ms != null && kind === "video") pic.append(el("span", { className: "dur" }, clockText(Math.round(playedMs(item) / 1000))));
-  return tile;
+  return placed(tile);
 }
 
 function sizeBin(height) {
@@ -1727,7 +1768,7 @@ function dragsPicture(event, cues) {
 }
 
 // Where a drag from the bin or the Finder lands: on the line between two playlist items (a row's top or bottom
-// quarter), onto a placeholder it fills or a song it puts behind the words in this playlist only, at the end of a
+// quarter), onto a placeholder it fills or a song or passage it goes behind in this playlist only, at the end of a
 // playlist dropped on its heading, or behind one song slide's words.
 function binTarget(event, cues) {
   const picture = dragsPicture(event, cues);
@@ -1740,7 +1781,7 @@ function binTarget(event, cues) {
   if (!playlist) return dockEnd(event);
   const at = Number(row.dataset.at);
   const kind = playlist.items[at]?.kind;
-  const onto = kind === "placeholder" || (kind === "song" && picture);
+  const onto = kind === "placeholder" || (["song", "scripture"].includes(kind) && picture);
   const box = row.getBoundingClientRect();
   const y = (event.clientY - box.top) / (box.height || 1);
   if (onto && y > 0.25 && y < 0.75) return { over: row, mark: "drop-on", into: { playlist: playlist.id, at, onto: kind } };
@@ -1757,17 +1798,36 @@ function dockEnd(event) {
   return last ? { over: last, mark: "drop-after", into } : { over: $("#plDockEmpty"), mark: "drop-on", into };
 }
 
+// Says which slides of a PowerPoint came in without parts of their design; null when none did.
+function lossSaid(item) {
+  const runs = [];
+  for (const slide of item.lossy_slides ?? []) {
+    if (runs.at(-1)?.[1] === slide - 1) runs.at(-1)[1] = slide;
+    else runs.push([slide, slide]);
+  }
+  if (!runs.length) return null;
+  const spans = runs.map(([first, last]) => (first === last ? `${first}` : `${first}-${last}`));
+  const last = spans.pop();
+  const one = item.lossy_slides.length === 1;
+  return `Slide${one ? "" : "s"} ${spans.length ? `${spans.join(", ")} and ` : ""}${last} lost parts of ${one ? "its" : "their"} design, such as colors, text styles, tables or logos. For an exact copy, choose File > Export > PDF in PowerPoint and import the PDF.`;
+}
+
+// The same for items brought in without a sheet to say it on, each by name.
+const lossesSaid = (items) => items.filter(lossSaid).map((item) => `${item.name}: ${lossSaid(item)}`).join(" ") || null;
+
 const DROPPED = ["image", "video", "audio", "pdf", "pptx"];
 
-// Files dragged in from the Finder are copied into the library first, then land where they were dropped.
+// Files dragged in from the Finder are copied into the library first, then land where they were dropped. `lost` says
+// what any PowerPoint among them lost, for a caller whose own saves clear the error line.
 async function importDropped(files) {
   const cues = [];
   const left = [];
+  const came = [];
   try {
     app.importLimits ??= await invoke("import_limits");
   } catch (fault) {
     toast(`Nothing was imported: ${faultText(fault)}`);
-    return cues;
+    return { cues, lost: null };
   }
   for (const file of files) {
     const kind = importKind(file.name);
@@ -1776,14 +1836,18 @@ async function importDropped(files) {
       continue;
     }
     try {
-      cues.push({ kind: "media", media: (await importDeck({ file, name: file.name })).id });
+      came.push(await importDeck({ file, name: file.name }));
+      cues.push({ kind: "media", media: came.at(-1).id });
     } catch {
       left.push(file.name);
     }
   }
+  app.lossy = came.filter(lossSaid);
+  const lost = lossesSaid(came);
+  if (lost) showError(lost);
   await loadLibrary();
   if (left.length) toast(`Left out ${left.join(", ")}: only pictures, video, sound, PDFs and PowerPoint under the size limit come in this way.`);
-  return cues;
+  return { cues, lost };
 }
 
 // A choice of several is spent once dropped, as the next drag is most often of one.
@@ -1793,7 +1857,7 @@ async function binDropped(into, given, files) {
     renderBin();
   }
   app.dropping = into;
-  const cues = files ? await importDropped(files) : given;
+  const { cues, lost } = files ? await importDropped(files) : { cues: given, lost: null };
   if (into.at < 0) return toast("The item under that drop left the playlist while the files came in, so they're in Media only.");
   if (!cues.length || locked() || app.link !== "up") return;
   const picture = cues.find((cue) => cue.kind === "media" && ["image", "video"].includes(named("media", cue.media)?.kind));
@@ -1801,9 +1865,10 @@ async function binDropped(into, given, files) {
   const playlist = named("playlists", into.playlist);
   if (!playlist) return;
   const from = { playlist: playlist.id, at: into.at };
-  if (into.onto === "song") {
+  if (into.onto === "song" || into.onto === "scripture") {
     if (!picture) return;
     if (!await changeItem((item) => ({ ...item, background: picture.media }), from)) return;
+    if (into.onto === "scripture" && app.pick.from?.playlist === from.playlist && app.pick.from.at === from.at) loadSlides(app.pick.cue);
     return toast(`${cueLabel(picture)} is behind ${cueLabel(playlist.items[into.at])} in ${playlist.name}`);
   }
   let rest = cues;
@@ -1822,7 +1887,7 @@ async function binDropped(into, given, files) {
     loadLibrary();
     return;
   }
-  showError(null);
+  showError(lost);
   if (stored) storePlaylist(stored, append ? undefined : inserted(at, rest.length));
   toast(`Added ${cues.length === 1 ? cueLabel(cues[0]) : `${cues.length} item${cues.length === 1 ? "" : "s"}`} to ${playlist.name}`);
 }
@@ -3471,8 +3536,7 @@ function shelveProp(media) {
 }
 
 // Words live: what F2 would take off the screens.
-function wordsLive() {
-  const live = app.live;
+function wordsLive(live = app.live) {
   return live?.type === "text" || (live?.type === "cue" && ["text", "layout"].includes(live.slide?.kind));
 }
 
@@ -3704,18 +3768,19 @@ function heldAt(playlist) {
   return held?.playlist === playlist.id && playlist.items[held.at] ? held.at : -1;
 }
 
-// A countdown going into a playlist can have a picture or video from Media behind it.
+// A countdown or a passage going into a playlist can have a picture or video from Media behind it.
 function renderPlaylistBackground(cue) {
-  const timer = cue?.kind === "timer";
-  $("#plBgField").hidden = !timer;
-  if (!timer) return;
+  const behind = { timer: "countdown", scripture: "verses" }[cue?.kind];
+  $("#plBgField").hidden = !behind;
+  if (!behind) return;
+  put($("#plBgLab"), `Behind the ${behind}`);
   const pictures = shelfList("media").filter((item) => item.kind === "image" || item.kind === "video");
   if (sameInputs("plBgs", cue, pictures.map((item) => [item.id, item.name]))) return;
   $("#plBgs").replaceChildren(...[{ id: null, name: "None" }, ...pictures].map((item) => {
     const button = el("button", { className: "gbtn", type: "button", "aria-pressed": String(item.id === (cue.background ?? null)) }, item.name);
     if (item.id) {
       button.dataset.media = item.id;
-      if (item.kind === "video") button.title = "Plays on a loop behind the countdown";
+      if (item.kind === "video") button.title = `Plays on a loop behind the ${behind}`;
       const picture = el("img", { alt: "" });
       mediaThumb(item.id).then((url) => { if (url) picture.src = url; });
       button.prepend(picture);
@@ -4669,7 +4734,7 @@ $("#edBgFile").addEventListener("change", async () => {
   }
 });
 const MEDIA_SHEET = {
-  pptx: ["Import a PowerPoint", "PowerPoint presentation", "Each slide comes in as a picture, exactly as designed, with its speaker notes for the stage screen. It goes in Media, ready to add to a playlist."],
+  pptx: ["Import a PowerPoint", "PowerPoint presentation", "Each slide comes in as a picture, with its speaker notes for the stage screen. Theme colors, tables, charts and fonts can come out different from PowerPoint. For an exact copy, choose File > Export > PDF in PowerPoint and import the PDF."],
   keynote: ["Import a Keynote presentation", "Keynote presentation", "Keynote's own files can't be read, so it comes in by way of PowerPoint."],
   pdf: ["Import a PDF", "PDF", "Each page comes in as a picture, fitted to the screen, with any comments on it as speaker notes for the stage screen. It goes in Media, ready to add to a playlist."],
   image: ["Import a picture", "Picture", "It goes in Media, ready to show or add to a playlist."],
@@ -4970,12 +5035,12 @@ function aimAt(index) {
   $(`#cueSlides .card[data-index="${index}"]`)?.scrollIntoView({ block: "nearest" });
 }
 
-// Return shows the slide picked with Jump to, or the picture or video tile picked with a click.
+// Return shows the slide picked with Jump to, or does what a second click on the picked tile does.
 function showPicked() {
   if (app.link !== "up" || app.sending) return;
   const at = aimedSlide();
   if (at >= 0) return showSlide(app.pick.cue, at, app.pick.from);
-  showSlide(app.pick.cue, 0, null);
+  putUp(app.pick.cue);
 }
 
 function tilePicked() {
@@ -5850,7 +5915,7 @@ async function relinkPicked(cue, file) {
     $("#relinkBtn").disabled = false;
     return;
   }
-  showError(null);
+  showError(lossesSaid([item]));
   await loadLibrary();
   if (cueKey(app.pick.cue) === cueKey(cue)) loadSlides(cue);
   toast(`Relinked ${item.name}`);
@@ -5873,18 +5938,19 @@ async function relinkFolder(files) {
   $("#relinkAllBtn").disabled = true;
   let found = 0;
   const refused = [];
+  const came = [];
   for (const id of missing) {
     const file = byId.get(id);
     if (!file) continue;
     try {
       const upload = await sendPicked(file);
-      await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": id, "x-name": encodeURIComponent(labelFor(file.name.replace(/\.[^.]*$/, ""))) } });
+      came.push(await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": id, "x-name": encodeURIComponent(labelFor(file.name.replace(/\.[^.]*$/, ""))) } }));
       found += 1;
     } catch (fault) {
       refused.push(`${file.name}: ${faultText(fault)}`);
     }
   }
-  showError(refused.length ? refused.join(" ") : null);
+  showError([...refused, lossesSaid(came)].filter(Boolean).join(" ") || null);
   await loadLibrary();
   if (app.pick.cue) loadSlides(app.pick.cue);
   const left = missing.length - found;
@@ -6012,7 +6078,14 @@ async function importNow(store, sheet, err, shelf, cueFor) {
     if (store === importDeck) $("#find").value = "";
     await loadLibrary();
     pickCue(cueFor(stored));
-    if (store === importDeck) nameFresh(stored.id, "shelf", cueLabel(cueFor(stored)));
+    if (store !== importDeck) return;
+    const name = () => nameFresh(stored.id, "shelf", cueLabel(cueFor(stored)));
+    const lost = lossSaid(stored);
+    if (!lost) return name();
+    app.batch = { rows: [{ name: imp.name, said: `Added to Media. ${lost}`, ok: shelf }], running: false };
+    $("#sheetBatch").showModal();
+    renderBatch();
+    $("#sheetBatch").addEventListener("close", name, { once: true });
   } catch (fault) {
     sheetError($(err), fault);
   } finally {
@@ -6058,9 +6131,9 @@ async function importRow(row) {
   try {
     if (row.file.size > importLimit(row.kind)) throw { detail: `It's ${megabytes(row.file.size)}, and the most this kind of file can be is ${megabytes(importLimit(row.kind))}` };
     if (row.kind in MEDIA_SHEET) {
-      await importDeck(row);
+      const lost = lossSaid(await importDeck(row));
       const shelf = mediaShelfFor(row.kind);
-      Object.assign(row, { said: `Added to ${shelf === "audio" ? "Audio" : "Media"}`, ok: shelf });
+      Object.assign(row, { said: `Added to ${shelf === "audio" ? "Audio" : "Media"}${lost ? `. ${lost}` : ""}`, ok: shelf });
     } else if (row.kind === "bundle") {
       const upload = await sendPicked(row.file);
       Object.assign(row, { said: bundleSaid(await invoke("bundle_import", new Uint8Array(), { headers: { "x-upload": upload } })), ok: "playlists" });
@@ -6415,13 +6488,16 @@ function renderDupesUndo() {
 }
 
 // "Added playlist Sunday with 3 songs, 2 media items. Already here, so kept as they were: 1 song."
-function bundleSaid({ playlist, added, kept }) {
+function bundleSaid({ playlist, added, kept, lacks = [] }) {
   const count = (items) => [["song", items.songs], ["theme", items.themes], ["layout", items.layouts ?? []], ["media item", items.media]]
     .filter(([, ids]) => ids.length).map(([what, ids]) => `${ids.length} ${what}${ids.length === 1 ? "" : "s"}`).join(", ");
   const brought = count(added);
   const had = count(kept);
-  return `Added playlist ${playlist.name}${brought ? ` with ${brought}` : ""}.${had ? ` Already here, so kept as they were: ${had}.` : ""}`;
+  return `Added playlist ${playlist.name}${brought ? ` with ${brought}` : ""}.${had ? ` Already here, so kept as they were: ${had}.` : ""}${lacks.length ? ` This Mac lacks what it uses: ${leftOut(lacks)}. Set up each here before the service.` : ""}`;
 }
+
+// "timer Countdown, macro Camera 1, Bible Made", for what a bundle or the shared folder doesn't carry.
+const leftOut = (items) => items.map((item) => `${item.kind === "bible" ? "Bible" : item.kind} ${item.name}`).join(", ");
 
 // The heading, bar and buttons follow every count; the rows are drawn again only when `rows` says so.
 function renderBatch(rows = true) {
@@ -7312,7 +7388,7 @@ function renderClears() {
   const up = {
     clearAll: screensUp || (clearFadesMusic() && musicOn()),
     clearWords: wordsLive() && !wordsCleared(),
-    clearMediaBtn: !!mediaLive(),
+    clearMediaBtn: !!mediaLive() || !!app.background,
     clearPropBtn: !!app.prop,
     clearAudioBtn: musicOn(),
     clearMsgBtn: !!app.message,
@@ -8060,14 +8136,14 @@ function clearAnnouncements() {
   if (from && named("playlists", from.playlist)?.items[from.at]?.advance_s) clearAll(["slide", "media"]);
 }
 
-// F3 takes a video or picture off; words and Bible passages stay up.
+// F3 takes a video or picture off, or the one put behind live words; words and Bible passages stay up.
 function mediaLive() {
   const s = liveCue()?.slide;
   return s && s.kind !== "text" ? s : null;
 }
 
 function clearMedia() {
-  if (mediaLive()) clearAll(["media"]);
+  if (mediaLive() || app.background) clearAll(["media"]);
   else toast("No picture or video is up.");
 }
 
@@ -8168,6 +8244,7 @@ function took(state) {
   else if (now?.type === "cue" || now?.type === "text") app.setAside = null;
   if ((state?.live && state.live.type !== "nothing" && wentUp(state.live) !== wentUp(app.live)) || (state && wentUpBeside(state))) dropPlUndo();
   app.live = state?.live ?? null;
+  app.background = state?.background ?? null;
   app.message = state?.message ?? null;
   app.prop = state?.prop ?? null;
   app.upProps = state?.props ?? [];
@@ -8396,10 +8473,11 @@ async function clearAll(layers = "all") {
 function clearedText(layers) {
   const has = (layer) => layers === "all" || (layers ?? ["slide", "media"]).includes(layer);
   const live = app.live;
-  const words = live?.type === "text" || (live?.type === "cue" && ["text", "layout"].includes(live.slide?.kind));
+  const words = wordsLive();
   const gone = [
     live?.type === "cue" && !words && has("media") && (live.slide?.kind === "video" ? "the video" : "the picture"),
     words && has("slide") && "the slide",
+    app.background && has("media") && !has("slide") && "the background",
     app.message && has("message") && "the message",
     app.prop && has("props") && (app.upProps.length > 1 ? "the props" : "the prop"),
     app.lowerThird && has("lower_third") && "the lower third",
@@ -8416,13 +8494,14 @@ function unfreeze() {
   if (app.screens?.frozen && !$("#unfreezeBtn").disabled) send({ area: "live", type: "unfreeze" });
 }
 
-// What the screens show, as Put back keeps and restores it: the slide, the look (with the words on or
-// off), the message, the props and the lower third. A video's place is kept to seek back to, but moving
-// through a video isn't a change of its own.
+// What the screens show, as Put back keeps and restores it: the slide, the background put behind it, the look
+// (with the words on or off), the message, the props and the lower third. A video's place is kept to seek back
+// to, but moving through a video isn't a change of its own.
 function screensNow() {
   const live = app.live?.type === "text" || app.live?.type === "cue" ? app.live : { type: "nothing" };
   return {
     live,
+    background: app.background,
     screens: { look: app.screens.look, stage_layout: app.screens.stage_layout ?? null, stage_two_layout: app.screens.stage_two_layout ?? null },
     message: app.message ? { message: app.message.message, values: app.message.values ?? {} } : null,
     props: app.upProps.map((prop) => ({ media: prop.media, ...(prop.place ? { place: prop.place } : {}) })),
@@ -8437,7 +8516,7 @@ function liveOf(live) {
 }
 
 function pictureKey(shown) {
-  return JSON.stringify([liveOf(shown.live), shown.screens, shown.message, shown.props, shown.lowerThird]);
+  return JSON.stringify([liveOf(shown.live), shown.background, shown.screens, shown.message, shown.props, shown.lowerThird]);
 }
 
 // A change that only switched the look is named by its look, so Z after Room only says it put back Everything.
@@ -8447,6 +8526,9 @@ function pictureName(shown, beside) {
     return everyLook().find((one) => one.id === look)?.name ?? "the screens as they were";
   }
   const live = shown.live;
+  if (beside && liveOf(live) === liveOf(beside.live) && shown.background !== beside.background) {
+    return shown.background ? `${cueLabel({ kind: "media", media: shown.background })} behind the words` : "the background as it was";
+  }
   if (live.type === "cue") return `${cueLabel(live.cue)}, slide ${live.index + 1}`;
   if (live.type === "text") return "the typed words";
   return "a clear screen";
@@ -8479,6 +8561,9 @@ function picturesTo(now, want) {
     if (live.type === "cue" && live.slide?.kind === "video" && want.video) {
       commands.push({ area: "live", type: "seek", position_ms: want.video.position_ms }, { area: "live", type: want.video.playing ? "play" : "pause" });
     }
+  }
+  if (wordsLive(live) && (now.background !== want.background || (commands.length && want.background))) {
+    commands.push({ area: "live", type: "set_background", ...(want.background ? { media: want.background } : {}) });
   }
   const uncleared = ({ look, ...rest }) => ({ ...rest, look: { ...look, words_cleared: null } });
   if (!same(uncleared(now.screens), uncleared(want.screens))) {
@@ -10126,6 +10211,10 @@ function renderMidiMacros() {
 function renderCloudStatus(status) {
   $("#cloudStatus").hidden = !status;
   $("#cloudSteps").hidden = status?.state === "on";
+  const apart = status?.left_out ?? [];
+  const lacks = apart.filter((item) => !item.here);
+  $("#cloudLeftOut").parentElement.hidden = !apart.length;
+  $("#cloudLeftOut").textContent = `Not synced, so set up each on every Mac: ${leftOut(apart)}.${lacks.length ? ` This Mac lacks ${leftOut(lacks)}.` : ""}`;
   if (!status) return;
   const at = (time) => new Date(time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   if (status.state !== "on") {
@@ -10901,7 +10990,7 @@ const KEYS = [
   { group: "Slides", keys: ["ArrowLeft", "PageUp"], label: "Previous slide", run: () => step(-1), when: stepsSlides, repeats: true, live: ["PageUp"], button: "#backBtn" },
   // ProPresenter's slide number. In a song, 1–9 go to a verse first, below.
   { group: "Slides", caps: ["0–9 then ↩"], label: "Go to the slide with that number, counting from 1", match: (event) => slideKeysHere() && slideNumberKey(event), run: slideNumber },
-  { group: "Slides", keys: ["Enter"], label: "Show the slide picked with Jump to, or the picture picked with a click", when: () => !document.activeElement?.closest("button:not(.tile, .jump)") && ((slideKeysHere() && aimedSlide() >= 0) || tilePicked()), run: showPicked },
+  { group: "Slides", keys: ["Enter"], label: "Show the slide picked with Jump to, or the picture picked with a click, which goes behind live words", when: () => !document.activeElement?.closest("button:not(.tile, .jump)") && ((slideKeysHere() && aimedSlide() >= 0) || tilePicked()), run: showPicked },
   // A playlist add or move's ⌘Z comes before Put back's.
   { group: "Playlist", keys: ["Alt+ArrowUp"], label: "Move the open playlist item up", run: () => stepItem(-1), repeats: true, when: () => app.mode === "run" && !!app.pick.from },
   { group: "Playlist", keys: ["Alt+ArrowDown"], label: "Move the open playlist item down", run: () => stepItem(1), repeats: true, when: () => app.mode === "run" && !!app.pick.from },
@@ -11408,7 +11497,7 @@ document.addEventListener("drop", (event) => {
   const target = binTarget(event, cues);
   endBinDrag();
   if (target) return binDropped(target.into, cues, files);
-  if (files && event.target.closest?.("#mediaBin")) return importDropped(files).then((got) => {
+  if (files && event.target.closest?.("#mediaBin")) return importDropped(files).then(({ cues: got }) => {
     if (!got.length) return;
     if (got.length === 1) return nameFresh(got[0].media, "bin", cueLabel(got[0]));
     toast(`Brought ${got.length} file${got.length === 1 ? "" : "s"} into the library`);
@@ -11653,17 +11742,19 @@ setInterval(() => { if (app.link === "up" && (!app.sound || app.sound.fault || a
 $("#lostOut").addEventListener("click", (event) => { setMode("setup"); showPane(event.currentTarget.dataset.pane); });
 $$("#dlForm select").forEach((select) => select.addEventListener("change", () => dlRow(select.closest("[data-feed]").dataset.feed)));
 
-// The update chip offers a newer LivePresenter; one press installs it once nothing is live, recording or streaming, then reopens the app.
+// The update chip offers a newer LivePresenter; one press installs it once nothing is live and every output is off, then reopens the app, and another puts it off.
 const UPDATE_TEXT = {
   checking: () => "Checking for updates…",
   current: (status) => `LivePresenter ${status.version} is up to date`,
   available: (status) => `Update to ${status.version}`,
   downloading: (status) => `Downloading ${status.version}${status.percent == null ? "…" : ` · ${status.percent}%`}`,
   verifying: (status) => `Verifying ${status.version}…`,
-  waiting: (status) => `${status.version} installs once nothing is live`,
+  waiting: (status) => `${status.version} installs once nothing is live and the outputs are off`,
+  put_off: (status) => `Update to ${status.version} is ready`,
   installing: (status) => `Installing ${status.version}…`,
   failed: (status) => status.reason,
 };
+const UPDATE_PRESS = { available: "update_install", waiting: "update_put_off", put_off: "update_install", failed: "update_check" };
 const UPDATE_CURRENT_MS = 6000;
 async function pollUpdate() {
   const status = await invoke("update_status").catch(() => ({ state: "idle" }));
@@ -11676,13 +11767,30 @@ async function pollUpdate() {
   if (!text) return;
   chip.dataset.state = status.state;
   $("#updateText").textContent = text(status);
-  chip.disabled = !["available", "failed"].includes(status.state);
-  const waits = "It waits until nothing is on screen, playing, recording or streaming";
-  chip.title = { available: `Download it and reopen LivePresenter. ${waits}`, waiting: waits, failed: "Check again" }[status.state] ?? "";
+  chip.disabled = !UPDATE_PRESS[status.state];
+  const waits = "It waits until nothing is on screen, playing, recording or streaming, and no screen is on a display, DeckLink or NDI";
+  chip.title = { available: `Download it and reopen LivePresenter. ${waits}`, waiting: `Press to put it off. ${waits}`, put_off: `Install it and reopen LivePresenter. ${waits}`, failed: "Check again" }[status.state] ?? "";
 }
 $("#updateChip").addEventListener("click", () => {
-  if (app.update?.state === "available") invoke("update_install").then(pollUpdate, () => {});
-  else if (app.update?.state === "failed") invoke("update_check").then(pollUpdate, () => {});
+  const command = UPDATE_PRESS[app.update?.state];
+  if (command) invoke(command).then(pollUpdate, () => {});
 });
+function openUpdateQuit() {
+  sheetError($("#updateErr"), null);
+  $("#updateH").textContent = `Install ${app.update?.version ?? "the update"} before quitting?`;
+  if (!$("#sheetUpdate").open) $("#sheetUpdate").showModal();
+}
+async function updateQuit(install) {
+  const buttons = $$("#sheetUpdate footer button");
+  for (const button of buttons) button.disabled = true;
+  try {
+    await invoke("update_quit", { install });
+  } catch (fault) {
+    sheetError($("#updateErr"), fault);
+  }
+  for (const button of buttons) button.disabled = false;
+}
+$("#updateQuit").addEventListener("click", () => updateQuit(false));
+$("#updateInstallQuit").addEventListener("click", () => updateQuit(true));
 pollUpdate();
 setInterval(pollUpdate, POLL_MS);

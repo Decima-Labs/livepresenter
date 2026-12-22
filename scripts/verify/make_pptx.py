@@ -133,6 +133,59 @@ def good():
     }
 
 
+def lossy(parts, art=""):
+    """An ordinary themed deck, each slide but the 1st, 5th and 10th holding one thing an import can't draw. With
+    `art` on its master, two plain slides, the second hiding it."""
+    colours = "".join(
+        f'<a:{name}><a:srgbClr val="{value}"/></a:{name}>'
+        for name, value in (("dk1", "000000"), ("lt1", "FFFFFF"), ("dk2", "1E3A8A"), ("lt2", "EEEEEE"), ("accent1", "C2410C"))
+    )
+    parts["ppt/theme/theme1.xml"] = (
+        f'<?xml version="1.0" encoding="UTF-8"?><a:theme xmlns:a="{A}"><a:themeElements>'
+        f'<a:clrScheme name="Loop">{colours}</a:clrScheme></a:themeElements></a:theme>'
+    )
+    parts["ppt/slideMasters/slideMaster1.xml"] = (
+        f'<?xml version="1.0" encoding="UTF-8"?><p:sldMaster xmlns:p="{P}" xmlns:a="{A}" xmlns:r="{R}">'
+        '<p:cSld><p:bg><p:bgRef idx="1001"><a:schemeClr val="bg1"/></p:bgRef></p:bg>'
+        f"<p:spTree><p:nvGrpSpPr/><p:grpSpPr/>{art}</p:spTree></p:cSld>"
+        '<p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1"/>'
+        '<p:txStyles><p:titleStyle><a:lvl1pPr algn="ctr"><a:defRPr sz="4400"/></a:lvl1pPr></p:titleStyle></p:txStyles>'
+        "</p:sldMaster>"
+    )
+    parts["ppt/slideMasters/_rels/slideMaster1.xml.rels"] = rels(("rT", "theme", "../theme/theme1.xml", ""))
+
+    def text(run, placeholder=""):
+        return (
+            f'<p:sp><p:nvSpPr><p:cNvPr id="4" name="w"/><p:cNvSpPr/><p:nvPr>{placeholder}</p:nvPr></p:nvSpPr>'
+            f"<p:spPr>{'' if placeholder else xfrm(200, 200, 1500, 300)}</p:spPr>"
+            f"<p:txBody><a:bodyPr/><a:lstStyle/><a:p><a:r>{run}<a:t>Made-up words</a:t></a:r></a:p></p:txBody></p:sp>"
+        )
+
+    bare = text('<a:rPr lang="en-US"/>')
+    plain = text('<a:rPr sz="4000"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill></a:rPr>')
+    red = box(100, 200, 600, 600, "FF0000")
+    photo = picture(1200, 600, 400, 200)
+    if art:
+        bodies = [slide(plain), slide(plain).replace("<p:sld ", '<p:sld showMasterSp="0" ')]
+    else:
+        bodies = [
+            slide(plain),
+            slide(red.replace('<a:srgbClr val="FF0000"/>', '<a:schemeClr val="accent1"/>')),
+            slide(text('<a:rPr lang="en-US"/>', '<p:ph type="title"/>')),
+            slide(f'<p:graphicFrame><p:nvGraphicFramePr/><p:xfrm/><a:graphic><a:graphicData uri="{A}/table"/></a:graphic></p:graphicFrame>'),
+            slide(red + photo),
+            slide(photo.replace("<a:stretch>", '<a:srcRect l="25000"/><a:stretch>')),
+            slide(group(red.replace("</a:xfrm>", '</a:xfrm><a:prstGeom prst="ellipse"/>'))),
+            slide(plain.replace("<a:xfrm>", '<a:xfrm rot="5400000">')),
+            slide(plain, "<p:bg><p:bgPr><a:gradFill/></p:bgPr></p:bg>"),
+            slide(bare),
+            slide(bare).replace("</p:cSld>", '</p:cSld><p:clrMapOvr><a:overrideClrMapping bg1="lt1" tx1="dk2"/></p:clrMapOvr>'),
+        ]
+    slides(parts, bodies, rels(
+        ("rL", "slideLayout", "../slideLayouts/slideLayout1.xml", ""), ("rImg", "image", "../media/image1.png", "")
+    ))
+
+
 def placeholders(count, kind, index):
     return "".join(
         f'<p:sp><p:nvSpPr><p:cNvPr id="7" name="p"/><p:cNvSpPr/><p:nvPr><p:ph type="{kind}" idx="{index(i)}"/></p:nvPr></p:nvSpPr>'
@@ -250,6 +303,12 @@ def main():
     parts = good()
     if kind == "good":
         write(parts, out)
+    elif kind == "lossy":
+        lossy(parts)
+        write(parts, out)
+    elif kind == "logo":
+        lossy(parts, art=box(1700, 40, 180, 180, "C2410C"))
+        write(parts, out)
     elif kind == "bomb":
         overlapping(parts, out)
     elif kind == "traversal":
@@ -334,6 +393,24 @@ def main():
         parts["ppt/slides/slide3.xml"] = slide(
             placeholders(2_000, "title", lambda i: 99_999).replace(f"<p:spPr>{xfrm(10, 10, 10, 10)}</p:spPr>", "<p:spPr/>")
         )
+        write(parts, out)
+    elif kind == "wide-styles":
+        # 6000 paragraphs, then 2000 placeholders, that lose nothing, so each is compared in full with a layout and a
+        # theme whose styles sit behind tens of thousands of elements that say nothing.
+        lossy(parts)
+        junk = "<a:x/>" * 90_000
+        title = '<p:nvSpPr><p:cNvPr id="2" name="t"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>'
+        theme = parts["ppt/theme/theme1.xml"]
+        parts["ppt/theme/theme1.xml"] = theme.replace('<a:clrScheme name="Loop">', f'<a:clrScheme name="Loop">{junk}')
+        parts["ppt/slideLayouts/slideLayout1.xml"] = (
+            f'<?xml version="1.0" encoding="UTF-8"?><p:sldLayout xmlns:p="{P}" xmlns:a="{A}"><p:cSld><p:spTree>'
+            f'<p:sp>{title}<p:spPr>{xfrm(160, 700, 1600, 300)}{junk}</p:spPr><p:txBody><a:bodyPr/><a:lstStyle>{junk}'
+            '<a:lvl1pPr algn="ctr"/></a:lstStyle></p:txBody></p:sp></p:spTree></p:cSld></p:sldLayout>'
+        )
+        line = '<a:p><a:pPr algn="ctr"/><a:r><a:rPr sz="4400"/><a:t>a</a:t></a:r></a:p>'
+        titled = [f"<p:sp>{title}<p:spPr/><p:txBody><a:bodyPr/>{line * count}</p:txBody></p:sp>" for count in (6_000, 1)]
+        layout_link = rels(("rL", "slideLayout", "../slideLayouts/slideLayout1.xml", ""))
+        slides(parts, [slide(titled[0]), slide(titled[1] * 2_000)], layout_link)
         write(parts, out)
     elif kind == "pictures":
         # 480 pictures, slow enough to still be drawing when the caller hangs up or the engine stops.

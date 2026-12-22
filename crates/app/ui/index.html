@@ -211,7 +211,7 @@
       <section class="clears" id="clears" aria-label="Clear" data-whole>
         <button class="clearall" type="button" id="clearAll" disabled title="Every screen to its blank look (F1, or Esc twice); Z puts it back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m9.5 9.5 5 5M14.5 9.5l-5 5"/></svg><span class="two"><span>Clear all</span><small id="clearAllMusic" hidden>and fades music</small></span><kbd>F1</kbd></button>
         <button class="layer" type="button" id="clearWords" disabled title="Take the words off and keep the background (F2); Z brings them back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h10M7 14h7"/></svg><span>Clear words</span><kbd>F2</kbd></button>
-        <button class="layer" type="button" id="clearMediaBtn" disabled title="Take the picture or video off and keep the words (F3)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/><circle cx="16" cy="9.5" r="1.3"/></svg><span>Clear media</span><kbd>F3</kbd></button>
+        <button class="layer" type="button" id="clearMediaBtn" disabled title="Take the picture or video off, or the background put behind the words, and keep the words (F3)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/><circle cx="16" cy="9.5" r="1.3"/></svg><span>Clear media</span><kbd>F3</kbd></button>
         <button class="layer" type="button" id="clearPropBtn" disabled title="Take the props off (F4)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.5 5.2 5.7.7-4.2 3.9 1.1 5.6L12 16.1l-5.1 2.8 1.1-5.6-4.2-3.9 5.7-.7z"/></svg><span>Clear props</span><kbd>F4</kbd></button>
         <button class="layer" type="button" id="clearAudioBtn" disabled title="Fade the music out over two seconds (F5)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg><span>Fade audio</span><kbd>F5</kbd></button>
         <button class="layer" type="button" id="clearMsgBtn" disabled title="Take the message off (F6)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v10H8l-4 4z"/></svg><span>Clear message</span><kbd>F6</kbd></button>
@@ -402,7 +402,7 @@
       </section>
       <section class="spane" id="pane-record" hidden>
         <h1>Record &amp; stream</h1>
-        <p class="lead">Keep a copy of the service: a screen and everything you play, with the room's sound mix, saved as a movie on this Mac.</p>
+        <p class="lead">Keep a copy of the service: a screen and everything you play, saved as a movie on this Mac. Its only sound is LivePresenter's own, the walk-in music and videos it plays. There is no microphone or sound desk in it, so preaching and singing won't be heard.</p>
         <div class="kvlist boxed">
           <div><span class="k grow">Screen</span><select class="input" id="recFeed" aria-label="The screen to record"><option value="audience">Audience</option><option value="stream">Stream</option></select></div>
           <div><span class="k grow">Quality</span><select class="input" id="recFormat" aria-label="How the movie is saved"><option value="h264">H.264, plays anywhere</option><option value="hevc">HEVC, half the space</option><option value="prores">ProRes 422 HQ, for editing</option></select></div>
@@ -412,7 +412,7 @@
         <p class="small" id="recLast" hidden></p>
         <span class="err" id="recErr" role="alert" hidden></span>
         <h2>Stream</h2>
-        <p class="small">Send the stream screen and the sound mix live to a service such as YouTube or Facebook. The stream key goes into this Mac's Keychain and isn't shown again.</p>
+        <p class="small">Send the stream screen live to a service such as YouTube or Facebook. As in a recording, the only sound is LivePresenter's own, with no microphone or sound desk, so preaching and singing won't be heard. The stream key goes into this Mac's Keychain and isn't shown again.</p>
         <form class="kvlist boxed" id="strForm">
           <div class="fields"><div class="field"><label for="strUrl">Server</label><input class="input" id="strUrl" placeholder="rtmps://a.rtmps.youtube.com/live2" autocomplete="off" spellcheck="false" maxlength="512"></div>
             <div class="field"><label for="strKey">Stream key</label><input class="input" id="strKey" type="password" autocomplete="off" spellcheck="false" maxlength="512"></div>
@@ -470,7 +470,7 @@
       </section>
       <section class="spane" id="pane-cloud" hidden>
         <h1>Cloud sync</h1>
-        <p class="lead">Keep the same songs, playlists and themes on every church Mac, through a folder you already sync, such as iCloud Drive. The show always runs from this Mac, even if sync stops.</p>
+        <p class="lead">Keep the same songs, playlists and themes on every church Mac, through a folder you already sync, such as iCloud Drive. Timers, layouts, macros and imported Bibles stay on each Mac. The show always runs from this Mac, even if sync stops.</p>
         <ol class="steps" id="cloudSteps" aria-label="How to set it up">
           <li><b aria-hidden="true">1</b><span><strong>Start on this Mac</strong>Pick the folder you sync</span></li>
           <li><b aria-hidden="true">2</b><span><strong>Save the pairing code</strong>Only it unlocks the library</span></li>
@@ -481,6 +481,7 @@
           <div><span class="dot off" id="cloudDot"></span><span class="k grow" id="cloudWhen"></span><span class="v" id="cloudMacs"></span></div>
           <div><span class="v grow" id="cloudConflict"></span></div>
           <div><span class="v grow" id="cloudFolder"></span></div>
+          <div hidden><span class="v grow" id="cloudLeftOut"></span></div>
           <div class="arriving" id="cloudMediaRow" hidden><span class="v" id="cloudMediaHead"></span><ul id="cloudMedia"></ul></div>
         </div>
         <div class="kvlist boxed" id="cloudCode" hidden>
@@ -725,6 +726,12 @@
     <footer><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button></footer>
   </dialog>
 
+  <dialog class="sheet" autofocus id="sheetUpdate" aria-labelledby="updateH">
+    <header><h2 id="updateH">Install the update before quitting?</h2></header>
+    <div class="body"><p>It's downloaded and checked. Nothing is live, so it can go in now. Any screen that's on goes dark, and LivePresenter opens as the new version next time.</p></div>
+    <footer><span class="err" id="updateErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn" type="button" id="updateQuit">Quit without installing</button><button class="btn primary" type="button" id="updateInstallQuit">Install and quit</button></footer>
+  </dialog>
+
   <dialog class="sheet" autofocus id="sheetKeys" aria-labelledby="keysH">
     <header><h2 id="keysH">Keyboard shortcuts</h2></header>
     <div class="body" id="keysBody" tabindex="0" aria-label="The keys"><div class="kvlist" id="keysList"></div></div>
@@ -926,7 +933,7 @@
     <header><h2 id="pptxH">Import a PowerPoint</h2><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
     <div class="body">
       <div class="banner file"><svg class="i" viewBox="0 0 24 24"><path d="M14 3H6v18h12V7zM14 3v4h4"/></svg><span><b id="pptxFileName"></b><br><span class="small" id="pptxFileSize"></span></span></div>
-      <p class="small" id="pptxWhy">Each slide comes in as a picture, exactly as designed. It goes in Media, ready to add to a playlist.</p>
+      <p class="small" id="pptxWhy">Each slide comes in as a picture. It goes in Media, ready to add to a playlist.</p>
     </div>
     <footer><span class="err" id="pptxErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="pptxImport">Add to Media</button></footer>
   </dialog>

@@ -1,17 +1,20 @@
 //! The playlists' routes: a service's running order, built and reordered a cue at a time.
 
+use std::collections::BTreeSet;
+
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{DefaultBodyLimit, Extension, Path, Query, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use livepresenter_api::library::{Cue, Playlist, PlaylistId};
+use livepresenter_api::library::{Cue, MacroId, Playlist, PlaylistId};
 use livepresenter_api::playlists::{
     PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistName, PlaylistRemove, PlaylistReplace,
     PlaylistTheme,
 };
 use livepresenter_api::{LIBRARY_BODY_MAX_BYTES, ProblemCode, Scope, routes};
 
+use super::macro_routes::unpointable;
 use super::song_routes::refused;
 use super::{Access, Shared, guarded, object_body, problem};
 use crate::shelf::StoreError;
@@ -65,6 +68,11 @@ async fn show(State(shared): State<Shared>, id: Id) -> Response {
     }
 }
 
+/// The macros these items run as they go up.
+fn macros(items: &[Cue]) -> BTreeSet<MacroId> {
+    items.iter().filter_map(Cue::cue_macro).cloned().collect()
+}
+
 async fn create(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -74,7 +82,9 @@ async fn create(
         Ok(playlist) => playlist,
         Err(response) => return *response,
     };
-    logged(&caller, "created", shared.songs.playlist_create(playlist))
+    let none = BTreeSet::new();
+    unpointable(&shared, &caller, &macros(&playlist.items), &none)
+        .unwrap_or_else(|| logged(&caller, "created", shared.songs.playlist_create(playlist)))
 }
 
 async fn remove(
@@ -99,7 +109,11 @@ async fn add(
         Err(response) => return *response,
     };
     match object_body::<PlaylistAdd>(body) {
-        Ok(add) => logged(&caller, "added to", shared.songs.playlist_add(&id, add)),
+        Ok(add) => {
+            let named = macros(std::slice::from_ref(&add.cue));
+            unpointable(&shared, &caller, &named, &BTreeSet::new())
+                .unwrap_or_else(|| logged(&caller, "added to", shared.songs.playlist_add(&id, add)))
+        }
         Err(response) => *response,
     }
 }
@@ -141,11 +155,16 @@ async fn replace(
         Err(response) => return *response,
     };
     match object_body::<PlaylistReplace>(body) {
-        Ok(to) => logged(
-            &caller,
-            "changed an item in",
-            shared.songs.playlist_replace(&id, at, to),
-        ),
+        Ok(to) => {
+            let named = macros(std::slice::from_ref(&to.cue));
+            let standing = shared.songs.playlist(&id).map(|held| macros(&held.items));
+            unpointable(&shared, &caller, &named, &standing.unwrap_or_default()).unwrap_or_else(
+                || {
+                    let outcome = shared.songs.playlist_replace(&id, at, to);
+                    logged(&caller, "changed an item in", outcome)
+                },
+            )
+        }
         Err(response) => *response,
     }
 }
