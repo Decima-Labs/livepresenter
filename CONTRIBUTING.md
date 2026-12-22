@@ -16,7 +16,7 @@ scripts/setup.sh        # turns on the commit and push hooks
 ## Make a change
 
 1. Branch from `main`. Never commit to `main`; the push hook refuses it.
-2. Keep changes small: one pull request does one thing, in 1000 changed lines at most (`Cargo.lock`, `schema/` and the vendored SDK in `crates/decklink-sys/shim/sdk/` aside). Its title says what it does, like a good commit subject.
+2. Keep changes small: one pull request does one thing, in 6000 changed lines at most (`Cargo.lock`, `schema/` and the vendored SDK in `crates/decklink-sys/shim/sdk/` aside). Its title says what it does, like a good commit subject. The cap is raised from 1000 for the December 2026 fixes and goes back to 1000 after them.
 3. Write the code. The workspace denies clippy's `all` and `pedantic` groups, plus `unwrap`, `expect`, `panic`, `todo`, indexing and printing outside the CLI. Return errors instead.
 4. Comment only for a reason the code can't say.
 5. Commits are signed (`git config commit.gpgsign true`, with an SSH or GPG key registered on GitHub).
