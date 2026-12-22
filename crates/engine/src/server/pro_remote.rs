@@ -9,9 +9,10 @@ use std::collections::BTreeMap;
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use axum::Router;
+use axum::body::Bytes;
 use axum::extract::ws::{
     Message, WebSocket, WebSocketUpgrade, rejection::WebSocketUpgradeRejection,
 };
@@ -33,6 +34,10 @@ const SIGN_IN_WITHIN: Duration = Duration::from_secs(10);
 /// How often an open connection checks that its key and its door still stand, so taking either
 /// back ends it even while Companion sends nothing.
 const RECHECK_EVERY: Duration = Duration::from_secs(1);
+/// How often an open connection is pinged. Companion answers by itself, so the network port,
+/// which ends a connection that has said nothing for 20 seconds, keeps one whose buttons nobody
+/// is pressing and still ends one whose computer has gone.
+const PING_EVERY: Duration = Duration::from_secs(5);
 /// A booth runs one Companion, or two; more is a program holding connections open.
 const BRIDGES_MAX: usize = 8;
 /// What Companion's module reads to know it reached ProPresenter 7.
@@ -139,7 +144,14 @@ async fn bridge(shared: Shared, door: Door, mut socket: WebSocket, signing_in: S
         ?door,
         "Companion's ProPresenter connection signed in"
     );
+    let mut pinged = Instant::now();
     loop {
+        if pinged.elapsed() >= PING_EVERY {
+            if socket.send(Message::Ping(Bytes::new())).await.is_err() {
+                break;
+            }
+            pinged = Instant::now();
+        }
         let heard = tokio::time::timeout(RECHECK_EVERY, socket.recv()).await;
         if network_routes::closed(shared, door).await.is_some() || !shared.tokens.holds(&caller.id)
         {

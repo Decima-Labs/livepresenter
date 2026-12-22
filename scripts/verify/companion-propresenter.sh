@@ -10,7 +10,8 @@
 # Clear Text, Clear Messages and Clear All take off what they name; an oversized message closes the connection and
 # the engine runs on; a person's key is refused, a key that can't watch isn't told the look, and a key taken back
 # or a network closed while a connection sits open ends it, and a connection opened before the close can't sign in
-# after it; a keepalive ping before the sign-in is answered; a computer opening connections without a key
+# after it; a keepalive ping before the sign-in is answered; a connection from the network that says nothing for 25 s
+# stays open and its next press runs, while one that stopped answering is ended; a computer opening connections without a key
 # holds at most two places, so Companion still signs in; a revoked key and a closed network are refused; and this
 # Mac's own port takes the same sign-in
 # Paths: ^crates/engine/
@@ -228,6 +229,22 @@ said kept-open closed && ok "a key taken back while its connection sits open end
 
 pro ping "$port" --ping "$(auth "$deck")"
 said ping '"authenticated":1' && ok "a keepalive ping before the sign-in is answered and the sign-in still works" || fail "a ping before signing in: $(head -c 300 "$evidence/ping.out")"
+
+"$cli" live cue '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log" < /dev/null
+setup_into pressed mktemp -u "$scratch/pressed.XXXXXX"
+python3 -I "$root/scripts/verify/propresenter_client.py" "$port" --then "$pressed" "$next" "$(auth "$deck")" > "$evidence/quiet.out" 2>&1 &
+quiet=$!
+python3 -I "$root/scripts/verify/propresenter_client.py" "$port" --stay --mute "$(auth "$third")" > "$evidence/gone.out" 2>&1 &
+gone=$!
+wait_for --within 10 "both connections to sign in" 'said quiet "\"authenticated\":1" && said gone "\"authenticated\":1"'
+hold 25
+kill -0 "$quiet" 2> /dev/null && ok "Companion stays connected through 25 s without a press" || fail "a quiet connection was ended: $(head -c 300 "$evidence/quiet.out")"
+setup touch "$pressed"
+wait_for --within 10 "the press after the quiet stretch to be acted on" '! kill -0 "$quiet" 2> /dev/null' || stop_pid "$quiet"
+[ "$(live_where)" = "harbour-lights 1 None" ] && ok "and Next pressed after it runs" || fail "Next after a quiet stretch: live $(live_where)"
+wait_for --within 10 "the connection that stopped answering to end" '! kill -0 "$gone" 2> /dev/null' || stop_pid "$gone"
+said gone closed && ok "a connection that stopped answering is ended" || fail "a connection that stopped answering stayed open: $(head -c 300 "$evidence/gone.out")"
+"$cli" live cue '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log" < /dev/null
 
 if [ -n "$lan_ip" ]; then
   squatters=()
