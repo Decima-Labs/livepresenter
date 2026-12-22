@@ -3,9 +3,9 @@
 //! while its session is the one on screen, so a frame still on its way when the video stops
 //! can't overwrite what came after it.
 
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdout};
+use std::process::{Child, ChildStderr, ChildStdout};
 use std::sync::atomic::{AtomicBool, AtomicU64, AtomicUsize, Ordering};
 use std::sync::mpsc::{self, Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, PoisonError};
@@ -18,7 +18,7 @@ use livepresenter_api::screens::OutputName;
 use winit::event_loop::EventLoopProxy;
 
 use crate::app::UserEvent;
-use crate::audio::{Audio, Levels, Track};
+use crate::audio::{Audio, LEAD, Levels, Track};
 use crate::ffmpeg::Tools;
 use crate::media::ImportError;
 use crate::render::Picture;
@@ -29,6 +29,8 @@ const STALL: Duration = Duration::from_secs(10);
 /// has no bound, so a screen busy for a second while the video plays on would otherwise hold
 /// every frame decoded in that second, 8 MB each at 1080p. Past this the video skips frames.
 const WAITING: usize = 3;
+/// How often a video whose frame holds still moves its position on and looks at whether it loops.
+const LOOK: Duration = Duration::from_millis(250);
 
 /// Frames a video has handed to the screen that the screen hasn't taken yet.
 #[derive(Debug, Default)]
@@ -57,8 +59,8 @@ impl Drop for Sent {
     }
 }
 
-/// Starts decoding the live video from a point in it; called again each time a looping video
-/// ends.
+/// Starts decoding the live video from a point in it; called again before each time a looping
+/// video comes round.
 pub type Starter = Arc<dyn Fn(Duration) -> Result<Stream, ImportError> + Send + Sync>;
 
 /// Whether a video starts again when it ends, and whether it dissolves into its start.
@@ -68,21 +70,40 @@ pub struct Looping {
     pub soft: AtomicBool,
 }
 
-/// A video being decoded: FFmpeg writes `width` x `height` RGBA frames, one every `period`.
+/// An FFmpeg decoding a video, ended when it's let go of.
+#[derive(Debug)]
+pub struct Decoder(pub Child);
+
+impl Drop for Decoder {
+    fn drop(&mut self) {
+        let _ = self.0.kill();
+        let _ = self.0.wait();
+    }
+}
+
+/// A video being decoded: FFmpeg writes `width` x `height` RGBA frames, and when each is due unless
+/// it's a camera or capture card, whose frames are shown as they come.
 #[derive(Debug)]
 pub struct Stream {
-    pub child: Child,
+    pub child: Decoder,
     pub width: u32,
     pub height: u32,
-    /// Where in the video its first frame is.
+    /// Where in the video it starts decoding.
     pub from: Duration,
-    pub period: Duration,
+    /// Where the video starts when it comes round.
+    pub start: Duration,
+    /// Where it ends, if that's known: its last frame and its sound may end before.
+    pub end: Option<Duration>,
     /// Its soundtrack, for a video that has one and plays with sound.
     pub sound: Option<Soundtrack>,
     /// A frame already read off the decoder, shown first.
     pub first: Option<Vec<u8>>,
-    /// A camera or capture card, whose frames are shown as they come: it keeps its own time.
-    pub live: bool,
+}
+
+/// A decoded frame and when in the video it's due, or None for as soon as it comes.
+struct Frame {
+    rgba: Vec<u8>,
+    at: Option<Duration>,
 }
 
 /// A video's soundtrack and the sound output it plays through.
@@ -91,11 +112,9 @@ pub struct Soundtrack {
     pub tools: Tools,
     pub media: MediaId,
     pub source: PathBuf,
-    /// Where the video stops, when before its end.
-    pub until: Option<Duration>,
-    /// How long the soundtrack is from the start of the file, for a looping video to repeat it
-    /// without a hole.
-    pub length: Option<Duration>,
+    /// Where the video starts and ends, as its [`Stream`] says.
+    pub start: Duration,
+    pub end: Option<Duration>,
     /// The output and its channels, or None for the Mac's default.
     pub device: Option<crate::sound_outputs::Route>,
     pub levels: Arc<Levels>,
@@ -107,33 +126,24 @@ pub struct Soundtrack {
 
 impl Soundtrack {
     /// Plays the soundtrack `from` a point in it; None, logged, if it won't start, as the picture
-    /// plays on without it. A looping video repeats from `from` for its remaining length, with the
-    /// next pass decoding ahead so the loop has no hole.
+    /// plays on without it. If the video ends while it loops, the sound comes round from the video's
+    /// start with no hole, as each pass is decoded ahead.
     fn play(&self, from: Duration) -> Option<Audio> {
         let audio = Audio::default();
-        let looping = self
-            .looping
-            .as_ref()
-            .is_some_and(|looping| looping.on.load(Ordering::Acquire));
-        // Only a start from the top repeats: a resume mid-way plays out once so the picture's
-        // loop can start the soundtrack from the top again.
-        let remaining = self.length.and_then(|length| length.checked_sub(from));
-        let repeats = looping
-            && matches!((self.length, remaining), (Some(total), Some(left)) if left == total);
-        let track = Track {
+        let track = |from| Track {
             media: self.media.clone(),
             source: self.source.clone(),
-            length: if repeats { remaining } else { None },
+            length: self.end.map(|end| end.saturating_sub(from)),
             from,
-            until: self.until,
+            until: self.end,
             video: true,
             hush: self.looping.clone(),
         };
         match audio.play(
             &self.tools,
-            vec![track],
+            vec![track(from), track(self.start)],
             Duration::ZERO,
-            repeats,
+            self.end.is_some(),
             crate::audio::Destination {
                 device: self.device,
                 bus: self.bus.clone(),
@@ -215,7 +225,7 @@ struct Playing {
     /// Plays behind a slide's words rather than as the live video.
     behind: bool,
     control: Sender<Control>,
-    child: Arc<Mutex<Child>>,
+    child: Arc<Mutex<Decoder>>,
     thread: JoinHandle<()>,
 }
 
@@ -360,8 +370,6 @@ impl Player {
         let mut stream = start(at)?;
         let mut now = self.now.lock().unwrap_or_else(PoisonError::into_inner);
         if self.sessions.load(Ordering::Acquire) != session {
-            let _ = stream.child.kill();
-            let _ = stream.child.wait();
             return Err(ImportError::Unreadable(
                 "the video was stopped before it started".into(),
             ));
@@ -371,18 +379,23 @@ impl Player {
             session,
             width: stream.width,
             height: stream.height,
-            period: stream.period,
-            offset: stream.from,
+            from: stream.from,
+            since: None,
+            start: stream.start,
+            end: stream.end,
             hold,
             sound: stream.sound.take(),
             voice: None,
-            live: stream.live,
             looped: false,
             shows: self.shows,
             waiting: Arc::default(),
         };
         let behind = Arc::ptr_eq(&looping, &self.backdrop);
-        let restart = Restart { start, looping };
+        let restart = Restart {
+            start,
+            looping,
+            next: None,
+        };
         let ended = Arc::clone(&self.ended);
         let mut playing = Self::spawn(stream, media, shown, restart, ended, self.proxy.clone())
             .map_err(|error| {
@@ -422,59 +435,37 @@ impl Player {
         proxy: EventLoopProxy<UserEvent>,
     ) -> Result<Playing> {
         let session = shown.session;
-        let stdout = stream.child.stdout.take();
-        let first = stream.first.take();
+        let frames = read(&mut stream)?;
         let child = Arc::new(Mutex::new(stream.child));
-        match Self::start(
-            stdout,
-            first,
-            shown,
-            restart,
-            Arc::clone(&child),
-            ended,
-            proxy,
-        ) {
-            Ok((control, thread)) => Ok(Playing {
-                session,
-                media: media.cloned(),
-                paused: false,
-                behind: false,
-                control,
-                child,
-                thread,
-            }),
-            Err(error) => {
-                let mut child = child.lock().unwrap_or_else(PoisonError::into_inner);
-                let _ = child.kill();
-                let _ = child.wait();
-                Err(error)
-            }
-        }
+        let decoder = Arc::clone(&child);
+        let (control, thread) = Self::start(frames, shown, restart, decoder, ended, proxy)?;
+        Ok(Playing {
+            session,
+            media: media.cloned(),
+            paused: false,
+            behind: false,
+            control,
+            child,
+            thread,
+        })
     }
 
     fn start(
-        stdout: Option<ChildStdout>,
-        first: Option<Vec<u8>>,
+        mut frames: Receiver<Frame>,
         mut shown: Shown,
-        restart: Restart,
-        decoder: Arc<Mutex<Child>>,
+        mut restart: Restart,
+        decoder: Arc<Mutex<Decoder>>,
         ended: Arc<AtomicU64>,
         proxy: EventLoopProxy<UserEvent>,
     ) -> Result<(Sender<Control>, JoinHandle<()>)> {
-        let mut frames = read(stdout, first, &shown)?;
         let (control, controls) = mpsc::channel();
         let thread = std::thread::Builder::new()
             .name("video".into())
             .spawn(move || {
                 let end = loop {
-                    let end = shown.play_out(&frames, &controls, &proxy);
-                    if end != Ended::AtItsEnd || !restart.looping.on.load(Ordering::Acquire) {
+                    let end = shown.play_out(&frames, &controls, &mut restart, &proxy);
+                    if end != Ended::AtItsEnd || !restart.loops() {
                         break end;
-                    }
-                    // A repeating soundtrack keeps playing across the picture's restart; one that
-                    // ended with the file is dropped so the next pass starts it again.
-                    if shown.voice.as_ref().is_some_and(|voice| !voice.active()) {
-                        shown.voice = None;
                     }
                     match restart.again(&decoder, &mut shown) {
                         Ok(next) => {
@@ -487,8 +478,8 @@ impl Player {
                     }
                 };
                 let mut child = decoder.lock().unwrap_or_else(PoisonError::into_inner);
-                let _ = child.kill();
-                let _ = child.wait();
+                let _ = child.0.kill();
+                let _ = child.0.wait();
                 if end == Ended::AtItsEnd {
                     ended.store(shown.session, Ordering::Release);
                 }
@@ -506,73 +497,145 @@ impl Player {
     }
 }
 
-/// How a looping video starts again from its first frame when it ends.
+/// How a looping video comes round: the next pass's decoder starts before this one ends, so its
+/// first frame is ready in time even when FFmpeg is slow to start on a busy Mac.
 struct Restart {
     start: Starter,
     looping: Arc<Looping>,
+    next: Option<Receiver<Result<Stream, ImportError>>>,
 }
 
 impl Restart {
-    /// Swaps the ended decoder for a new one from the start, so stopping the player ends it.
-    fn again(&self, decoder: &Mutex<Child>, shown: &mut Shown) -> Result<Receiver<Vec<u8>>> {
-        let mut stream = (self.start)(Duration::ZERO).map_err(|error| anyhow!("{error}"))?;
-        let stdout = stream.child.stdout.take();
-        {
-            let mut child = decoder.lock().unwrap_or_else(PoisonError::into_inner);
-            let _ = child.kill();
-            let _ = child.wait();
-            *child = stream.child;
+    /// Whether the video loops, letting go of a next pass it no longer needs.
+    fn loops(&mut self) -> bool {
+        let loops = self.looping.on.load(Ordering::Acquire);
+        self.next.take_if(|_| !loops);
+        loops
+    }
+
+    /// Starts the next pass's decoder unless it's started.
+    fn ready(&mut self) {
+        if self.next.is_some() {
+            return;
         }
-        shown.offset = stream.from;
-        shown.hold = false;
+        let (started, next) = mpsc::channel();
+        let start = Arc::clone(&self.start);
+        match std::thread::Builder::new()
+            .name("video-next".into())
+            .spawn(move || started.send(start(Duration::ZERO)).is_ok())
+        {
+            Ok(_) => self.next = Some(next),
+            Err(error) => tracing::warn!("couldn't start the video's next pass: {error}"),
+        }
+    }
+
+    /// Swaps the ended decoder for the next pass's, so stopping the player ends it.
+    fn again(&mut self, decoder: &Mutex<Decoder>, shown: &mut Shown) -> Result<Receiver<Frame>> {
+        self.ready();
+        let next = self.next.take().context("no thread to start it")?;
+        let mut stream = next.recv()?.map_err(|error| anyhow!("{error}"))?;
+        let frames = read(&mut stream)?;
+        *decoder.lock().unwrap_or_else(PoisonError::into_inner) = stream.child;
+        // The soundtrack comes round by itself, so the clock carries on with it unless it ended or
+        // the video's start or end was changed.
+        let same = shown.end.is_some() && (shown.start, shown.end) == (stream.start, stream.end);
+        shown.voice.take_if(|voice| !same || !voice.active());
+        shown.since = shown
+            .since
+            .zip(shown.end)
+            .map(|(since, end)| since + end.saturating_sub(shown.from))
+            .filter(|_| shown.voice.is_some() || stream.sound.is_none());
+        (shown.width, shown.height) = (stream.width, stream.height);
+        (shown.from, shown.start, shown.end) = (stream.from, stream.start, stream.end);
         shown.looped = self.looping.soft.load(Ordering::Acquire);
-        shown.sound = stream.sound.take();
-        read(stdout, stream.first.take(), shown)
+        shown.sound = stream.sound;
+        Ok(frames)
     }
 }
 
-/// Reads the decoder's frames on a thread of their own, one waiting at most.
-fn read(
-    stdout: Option<ChildStdout>,
-    first: Option<Vec<u8>>,
-    shown: &Shown,
-) -> Result<Receiver<Vec<u8>>> {
-    let stdout = stdout.ok_or_else(|| anyhow!("FFmpeg has no output to read"))?;
-    let frame_bytes = usize::try_from(u64::from(shown.width) * u64::from(shown.height) * 4)?;
-    let (frames_tx, frames) = mpsc::sync_channel(1);
+/// Reads the decoder's frames on a thread of their own, which holds each until it's wanted.
+fn read(stream: &mut Stream) -> Result<Receiver<Frame>> {
+    let child = &mut stream.child.0;
+    let stdout = child
+        .stdout
+        .take()
+        .ok_or_else(|| anyhow!("FFmpeg has no output to read"))?;
+    let times = child.stderr.take().map(BufReader::new);
+    let frame_bytes = usize::try_from(u64::from(stream.width) * u64::from(stream.height) * 4)?;
+    let (first, from) = (stream.first.take(), stream.from);
+    let (frames_tx, frames) = mpsc::sync_channel(0);
     std::thread::Builder::new()
         .name("video-read".into())
         .spawn(move || {
+            let first = first.map(|rgba| Frame { rgba, at: None });
             if first.is_none_or(|frame| frames_tx.send(frame).is_ok()) {
-                read_frames(stdout, frame_bytes, &frames_tx);
+                read_frames(stdout, times, from, frame_bytes, &frames_tx);
             }
         })
         .context("starting the video reader")?;
     Ok(frames)
 }
 
-impl Playing {
-    fn end(self) {
-        let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
-        let _ = child.kill();
+fn read_frames(
+    mut stdout: ChildStdout,
+    mut times: Option<BufReader<ChildStderr>>,
+    from: Duration,
+    frame_bytes: usize,
+    frames: &mpsc::SyncSender<Frame>,
+) {
+    loop {
+        let mut rgba = vec![0; frame_bytes];
+        if stdout.read_exact(&mut rgba).is_err() {
+            return;
+        }
+        let at = match times.as_mut().map(next_time) {
+            Some(Some(after)) => Some(from + after),
+            Some(None) => return,
+            None => None,
+        };
+        if frames.send(Frame { rgba, at }).is_err() {
+            return;
+        }
     }
 }
 
+/// The next frame's time, passing over anything else a library inside FFmpeg writes there.
+fn next_time(times: &mut BufReader<ChildStderr>) -> Option<Duration> {
+    let mut line = Vec::new();
+    while times.read_until(b'\n', &mut line).ok()? > 0 {
+        let time = str::from_utf8(&line)
+            .ok()
+            .and_then(|line| line.trim().parse::<i64>().ok());
+        if let Some(micros) = time {
+            return Some(Duration::from_micros(u64::try_from(micros).unwrap_or(0)));
+        }
+        line.clear();
+    }
+    None
+}
+
+impl Playing {
+    fn end(self) {
+        let mut child = self.child.lock().unwrap_or_else(PoisonError::into_inner);
+        let _ = child.0.kill();
+    }
+}
+
+/// The pass on screen and its clock: the video was at `from` at the moment `since`, and stands
+/// there while that is None.
 struct Shown {
     session: u64,
     width: u32,
     height: u32,
-    period: Duration,
-    /// Where in the video the first frame is.
-    offset: Duration,
+    from: Duration,
+    since: Option<Instant>,
+    start: Duration,
+    end: Option<Duration>,
     /// Holds the first frame rather than playing on.
     hold: bool,
     sound: Option<Soundtrack>,
-    /// The soundtrack playing with this pass; kept across a loop so the next pass can start it
-    /// before the picture's decoder is ready again.
+    /// The soundtrack playing now, which plays on by itself as the video comes round.
     voice: Option<Audio>,
-    /// Shows each frame as it comes rather than at its time.
-    live: bool,
     /// Dissolves into its first frame as a soft loop goes round. The dissolve waits for that frame
     /// because a busy Mac can take longer to start the decoder again than the dissolve lasts.
     looped: bool,
@@ -587,67 +650,119 @@ enum Ended {
 }
 
 impl Shown {
-    /// The soundtrack playing from the `frame`th frame shown, if there is one.
-    fn sound_at(&self, frame: u32) -> Option<Audio> {
-        self.sound.as_ref()?.play(self.offset + self.period * frame)
+    /// Settles the clock as a pass's first frame is ready. It keeps to its sound, passing over any
+    /// passes the frame was too late for; without sound it starts again from a late frame.
+    fn settle(&mut self) {
+        let late = self.now().saturating_sub(self.from);
+        if self.voice.is_none() && late > LOOK {
+            self.since = Some(Instant::now());
+        } else if let Some(end) = self.end
+            && let length = end.saturating_sub(self.start)
+            && let Some(passes) = late.as_nanos().checked_div(length.as_nanos())
+        {
+            let missed = length.saturating_mul(u32::try_from(passes).unwrap_or(u32::MAX));
+            self.since = self.since.map(|since| since + missed);
+        }
+    }
+
+    /// Sets the clock and the sound going from where the video stands.
+    fn resume(&mut self) {
+        self.voice = self.sound.as_ref().and_then(|sound| sound.play(self.from));
+        self.since = Some(Instant::now());
+    }
+
+    /// Stops the clock and the sound where the video is.
+    fn stand(&mut self) {
+        self.from = self.now();
+        self.since = None;
+        drop(self.voice.take());
+    }
+
+    /// How far into the video the clock is.
+    fn now(&self) -> Duration {
+        self.from + self.since.map_or(Duration::ZERO, |since| since.elapsed())
     }
 
     /// Hands each frame to the screen when it's due, until the video ends, its decoder stalls,
-    /// or the player lets go of it.
+    /// or the player lets go of it. The last frame stays up until the video's end, as the sound can
+    /// go on after it.
     fn play_out(
         &mut self,
-        frames: &Receiver<Vec<u8>>,
+        frames: &Receiver<Frame>,
         controls: &Receiver<Control>,
+        restart: &mut Restart,
         proxy: &EventLoopProxy<UserEvent>,
     ) -> Ended {
-        let mut shown: u32 = 0;
-        let mut playing = true;
-        let mut hold = self.hold;
-        let (mut since, mut from) = (Instant::now(), 0);
-        if !hold && self.voice.is_none() {
-            self.voice = self.sound_at(0);
+        let (mut playing, mut first, mut done) = (!std::mem::take(&mut self.hold), true, false);
+        let mut waiting: Option<Frame> = None;
+        let (mut last, mut lasts) = (self.from, Duration::ZERO);
+        // The sound's decoder starts beside the picture's, so play waits for the slower and not both.
+        if playing && self.since.is_none() {
+            self.resume();
         }
         loop {
-            let control = if playing {
-                let due = if self.live {
-                    Instant::now()
-                } else {
-                    since + self.period * (shown - from)
-                };
-                controls.recv_timeout(due.saturating_duration_since(Instant::now()))
+            if waiting.is_none() && !done {
+                match frames.recv_timeout(STALL) {
+                    Ok(frame) => waiting = Some(frame),
+                    Err(RecvTimeoutError::Timeout) => {
+                        tracing::warn!("FFmpeg stopped sending video frames; stopped it");
+                        return Ended::Otherwise;
+                    }
+                    Err(RecvTimeoutError::Disconnected) => done = true,
+                }
+            }
+            let ends = self.end.or(done.then_some(last + lasts));
+            let ends = ends.filter(|_| done || restart.loops());
+            let control = if first || playing {
+                let due = waiting
+                    .as_ref()
+                    .map(|frame| frame.at.filter(|_| !first).unwrap_or_default());
+                let next = due.into_iter().chain(ends).min();
+                let wait = next.map_or(LOOK, |next| next.saturating_sub(self.now()).min(LOOK));
+                controls.recv_timeout(wait)
             } else {
                 controls.recv().map_err(|_| RecvTimeoutError::Disconnected)
             };
             match control {
-                Ok(Control::Pause) => {
+                Ok(Control::Pause) if playing => {
                     playing = false;
-                    drop(self.voice.take());
+                    self.stand();
                 }
                 Ok(Control::Play) if !playing => {
                     playing = true;
-                    (since, from) = (Instant::now(), shown);
-                    let voice = self.sound_at(shown);
-                    drop(std::mem::replace(&mut self.voice, voice));
+                    self.resume();
                 }
-                Ok(Control::Play) => {}
+                Ok(Control::Pause | Control::Play) => {}
                 Err(RecvTimeoutError::Disconnected) => return Ended::Otherwise,
-                Err(RecvTimeoutError::Timeout) => match frames.recv_timeout(STALL) {
-                    Ok(rgba) => {
+                Err(RecvTimeoutError::Timeout) => {
+                    if first && waiting.is_some() {
+                        self.settle();
+                    }
+                    let now = self.now();
+                    if playing && self.end.is_some_and(|end| now + LEAD >= end) && restart.loops() {
+                        restart.ready();
+                    }
+                    let due = |at| at <= now && ends.is_none_or(|ends| at < ends);
+                    let frame = waiting.take_if(|frame| first || frame.at.is_none_or(due));
+                    let position = frame
+                        .as_ref()
+                        .and_then(|frame| frame.at.filter(|_| !first))
+                        .unwrap_or_else(|| ends.map_or(now, |ends| ends.min(now)));
+                    let at = u64::try_from(position.as_millis()).unwrap_or(u64::MAX);
+                    if let Some(frame) = frame {
+                        (last, lasts) = (position, position.saturating_sub(last));
                         let (sent, over) = Sent::new(&self.waiting);
-                        if over && shown > 0 {
+                        if over && !first {
                             drop(sent);
                             self.waiting.skipped.fetch_add(1, Ordering::AcqRel);
-                            shown = shown.saturating_add(1);
                             continue;
                         }
-                        let position = self.offset + self.period * shown;
                         let picture = Picture {
                             width: self.width,
                             height: self.height,
-                            rgba,
+                            rgba: frame.rgba,
                         };
-                        let at = u64::try_from(position.as_millis()).unwrap_or(u64::MAX);
-                        if shown == 0
+                        if first
                             && self.looped
                             && self.shows == Shows::Live
                             && proxy
@@ -665,25 +780,19 @@ impl Shown {
                         if proxy.send_event(frame).is_err() {
                             return Ended::Otherwise;
                         }
-                        shown = shown.saturating_add(1);
-                        playing &= !std::mem::take(&mut hold);
-                    }
-                    Err(RecvTimeoutError::Timeout) => {
-                        tracing::warn!("FFmpeg stopped sending video frames; stopped it");
+                        first = false;
+                    } else if self.shows == Shows::Live
+                        && proxy
+                            .send_event(UserEvent::VideoAt(self.session, at))
+                            .is_err()
+                    {
                         return Ended::Otherwise;
                     }
-                    Err(RecvTimeoutError::Disconnected) => return Ended::AtItsEnd,
-                },
+                    if ends.is_some_and(|ends| now >= ends) {
+                        return Ended::AtItsEnd;
+                    }
+                }
             }
-        }
-    }
-}
-
-fn read_frames(mut stdout: ChildStdout, frame_bytes: usize, frames: &mpsc::SyncSender<Vec<u8>>) {
-    loop {
-        let mut frame = vec![0; frame_bytes];
-        if stdout.read_exact(&mut frame).is_err() || frames.send(frame).is_err() {
-            return;
         }
     }
 }

@@ -254,8 +254,9 @@ impl Tools {
     }
 
     /// Starts decoding `file`'s first video stream, with `VideoToolbox` where the Mac can, as
-    /// `width` x `height` RGBA frames at a steady `rate` on the child's standard output, starting
-    /// `from` a point in it, mirrored left to right when `flip` and then turned by `rotation`.
+    /// `width` x `height` RGBA frames no faster than `rate` on the child's standard output, starting
+    /// `from` a point in it, mirrored left to right when `flip` and then turned by `rotation`. Before
+    /// each frame, a line on its standard error says how many microseconds after `from` it's due.
     pub fn stream(
         &self,
         file: &Path,
@@ -267,7 +268,7 @@ impl Tools {
     ) -> Result<Child> {
         let mut command = quiet(&self.ffmpeg);
         command
-            .args(["-nostdin", "-loglevel", "error", "-hwaccel", "videotoolbox"])
+            .args(["-nostdin", "-loglevel", "quiet", "-hwaccel", "videotoolbox"])
             .args(input_options())
             .arg("-ss")
             .arg(format!("{:.3}", from.as_secs_f64()))
@@ -283,8 +284,9 @@ impl Tools {
             ));
         played_until(&mut command, from, until);
         command
-            .args(["-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"])
-            .stderr(Stdio::null());
+            .args(["-fps_mode", "passthrough", "-enc_time_base", "1:1000000"])
+            .args(["-stats_enc_pre:v", "pipe:2", "-stats_enc_pre_fmt:v"])
+            .args(["{pts}", "-f", "rawvideo", "pipe:1"]);
         command.spawn().context("starting FFmpeg")
     }
 

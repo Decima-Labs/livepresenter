@@ -30,7 +30,7 @@ use crate::ffmpeg::{IMAGE_CODECS, Tools, VIDEO_CODECS};
 use crate::home::{parse_own_file, replace_own_file};
 use crate::render::Picture;
 use crate::tokens::{digest_bytes, read_if_present, read_own_file};
-use crate::video::{Soundtrack, Stream};
+use crate::video::{Decoder, Soundtrack, Stream};
 
 /// A page is never stored larger than the canvas's largest output, 4K UHD.
 pub const PAGE_MAX_WIDTH: u32 = 3840;
@@ -671,44 +671,53 @@ impl Media {
             CANVAS_WIDTH,
             CANVAS_HEIGHT,
         );
-        let rate = probe
-            .frame_rate
-            .filter(|&(n, d)| u64::from(d) <= u64::from(n) && u64::from(n) <= 60 * u64::from(d))
-            .unwrap_or((30, 1));
+        // The average says nothing about how close an uneven file's frames come.
+        let most = match probe.frame_rate {
+            Some((n, d)) if u64::from(n) <= 60 * u64::from(d) => (60, 1),
+            _ => (30, 1),
+        };
+        // Whole hundredths of a second, as the sound is mixed, so both come round at the same moment.
+        let end = until
+            .into_iter()
+            .chain(
+                probe
+                    .seconds
+                    .and_then(|s| Duration::try_from_secs_f64(s).ok()),
+            )
+            .min()
+            .and_then(|end| end.checked_sub(start))
+            .and_then(|plays| u64::try_from(plays.as_millis().div_ceil(10)).ok())
+            .filter(|&plays| plays > 0)
+            .map(|plays| start + Duration::from_millis(plays * 10));
         let child = tools
             .stream(
                 &source,
                 (width, height),
                 (rotation, flip),
-                rate,
+                most,
                 from,
                 until,
             )
             .map_err(ImportError::Save)?;
         Ok(Stream {
-            child,
+            child: Decoder(child),
             width,
             height,
             from,
-            period: Duration::from_secs_f64(f64::from(rate.1) / f64::from(rate.0)),
-            sound: probe.sound.then(|| {
-                let file_length = probe
-                    .seconds
-                    .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
-                Soundtrack {
-                    until,
-                    length: until.or(file_length),
-                    tools,
-                    media: id.clone(),
-                    source,
-                    device: None,
-                    levels: self.levels(),
-                    looping: None,
-                    bus: None,
-                }
+            start,
+            end,
+            sound: probe.sound.then(|| Soundtrack {
+                start,
+                end,
+                tools,
+                media: id.clone(),
+                source,
+                device: None,
+                levels: self.levels(),
+                looping: None,
+                bus: None,
             }),
             first: None,
-            live: false,
         })
     }
 

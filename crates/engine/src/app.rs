@@ -66,6 +66,8 @@ pub enum UserEvent {
     Timer(TimerOp, Ticket, oneshot::Sender<(Outcome, State)>),
     /// A video session's frame and how far into the video it is, in milliseconds.
     VideoFrame(u64, Picture, u64, Sent),
+    /// How far into the video a session is while its frame holds still, in milliseconds.
+    VideoAt(u64, u64),
     VideoEnded(u64),
     /// A frame of the video playing on an output's back wall, from its session.
     WallFrame(OutputName, u64, Picture, Sent),
@@ -1830,6 +1832,13 @@ impl ApplicationHandler<UserEvent> for App {
                         video.position_ms = position_ms;
                     }
                     self.show_picture(picture);
+                }
+            }
+            UserEvent::VideoAt(session, position_ms) => {
+                if self.on_screen(session)
+                    && let Some(video) = &mut self.state.video
+                {
+                    video.position_ms = position_ms;
                 }
             }
             UserEvent::Rescale(media, scaling, page) => self.rescale(&media, scaling, page),
