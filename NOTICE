@@ -21,6 +21,9 @@ under the MIT License, through the whisper-rs crate. On first use it fetches
 OpenAI's Whisper large-v3-turbo model weights (Copyright 2022 OpenAI, MIT
 License) in whisper.cpp's quantised form, pinned by SHA-256.
 
+The app holds the licence of every Rust package it includes, and whisper.cpp's,
+in Contents/Resources/licenses/Rust-packages.txt.
+
 The app runs a build of FFmpeg that includes OpenH264 (Copyright 2013 Cisco
 Systems) and Kvazaar (Copyright 2021 Tampere University, ITU/ISO/IEC, project
 contributors), each under a BSD licence; the app holds all three licences.
