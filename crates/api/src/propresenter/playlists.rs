@@ -2,8 +2,8 @@
 //! library folder, for each playlist's name, its folder and its items. Item colours, hot keys,
 //! timing and everything else is left behind.
 
-use super::{Field, ProError, each, id, text};
-use crate::playlists::{PLAYLIST_ITEMS_MAX, PLAYLISTS_MAX};
+use super::{Field, ProError, each, id, path, text};
+use crate::playlists::PLAYLISTS_MAX;
 
 /// Playlist groups nest; this is deeper than anyone files a playlist.
 const DEPTH_MAX: usize = 16;
@@ -41,16 +41,32 @@ pub enum ProItem {
         name: String,
         file: std::path::PathBuf,
     },
-    /// A Planning Center link, a cue with no file or anything else that isn't a presentation.
+    /// A cue with no file or anything else that isn't a presentation.
     Other {
         name: String,
     },
 }
 
+impl ProItem {
+    /// What a Planning Center item or a placeholder named `outer` is linked to, under that name,
+    /// or a placeholder when that is nothing that plays.
+    pub(super) fn linked(mut self, outer: String) -> Self {
+        match &mut self {
+            Self::Presentation { name, .. }
+            | Self::Header { name, .. }
+            | Self::Media { name, .. } => *name = outer,
+            Self::Placeholder { .. } | Self::Other { .. } => {
+                return Self::Placeholder { name: outer };
+            }
+        }
+        self
+    }
+}
+
 /// Reads every playlist in a playlist document, in the file's order.
 ///
 /// # Errors
-/// The file isn't one, is too big, nests too deeply or holds too many playlists or items.
+/// The file isn't one, is too big, nests too deeply or holds too many playlists.
 pub fn playlists(bytes: &[u8]) -> Result<Vec<ProPlaylist>, ProError> {
     if bytes.len() > super::PRO_FILE_MAX_BYTES {
         return Err(ProError::TooBig);
@@ -116,7 +132,7 @@ fn walk(
     })?;
     if let Some(items) = items {
         if found.len() >= PLAYLISTS_MAX {
-            return Err(ProError::TooMany);
+            return Err(ProError::Playlists);
         }
         found.push(ProPlaylist {
             name,
@@ -141,12 +157,7 @@ fn items_of(bytes: &[u8]) -> Result<Vec<ProItem>, ProError> {
     let mut items = Vec::new();
     each(bytes, |field, value| {
         match (field, value) {
-            (1, Field::Bytes(item)) => {
-                if items.len() >= PLAYLIST_ITEMS_MAX {
-                    return Err(ProError::TooMany);
-                }
-                items.push(item_of(item)?);
-            }
+            (1, Field::Bytes(item)) => items.push(item_of(item, 0)?),
             (1, _) => return Err(ProError::Malformed),
             _ => {}
         }
@@ -155,7 +166,7 @@ fn items_of(bytes: &[u8]) -> Result<Vec<ProItem>, ProError> {
     Ok(items)
 }
 
-fn item_of(bytes: &[u8]) -> Result<ProItem, ProError> {
+fn item_of(bytes: &[u8], depth: usize) -> Result<ProItem, ProError> {
     let mut name = String::new();
     let mut kind = None;
     each(bytes, |field, value| {
@@ -168,11 +179,18 @@ fn item_of(bytes: &[u8]) -> Result<ProItem, ProError> {
                     arrangement_of(presentation)?,
                 ));
             }
-            (8, Field::Bytes(_)) => kind = Some(Kind::Placeholder),
+            // PlanningCenter.linked_data and Placeholder.linked_data, each an item of its own.
+            (6 | 8, Field::Bytes(link)) => {
+                let inside = path(link, &[if field == 6 { 2 } else { 1 }])?;
+                let inside = inside.first().filter(|_| depth < DEPTH_MAX);
+                let inside = inside.map(|item| item_of(item, depth + 1)).transpose()?;
+                kind = Some(Kind::Linked(inside.unwrap_or(ProItem::Other {
+                    name: String::new(),
+                })));
+            }
             (5, Field::Bytes(cue)) => {
                 kind = Some(media_file(cue, 0).map_or(Kind::Other, Kind::Media));
             }
-            (6, Field::Bytes(_)) => kind = Some(Kind::Other),
             (2..=6 | 8, _) => return Err(ProError::Malformed),
             _ => {}
         }
@@ -186,7 +204,7 @@ fn item_of(bytes: &[u8]) -> Result<ProItem, ProError> {
             arrangement,
         },
         Some(Kind::Header(color)) => ProItem::Header { name, color },
-        Some(Kind::Placeholder) => ProItem::Placeholder { name },
+        Some(Kind::Linked(item)) => item.linked(name),
         Some(Kind::Media(file)) => ProItem::Media { name, file },
         Some(Kind::Other) | None => ProItem::Other { name },
     })
@@ -195,7 +213,7 @@ fn item_of(bytes: &[u8]) -> Result<ProItem, ProError> {
 enum Kind {
     Presentation((String, String), Option<String>),
     Header(Option<crate::theme::Rgb>),
-    Placeholder,
+    Linked(ProItem),
     Media(std::path::PathBuf),
     Other,
 }
@@ -234,22 +252,11 @@ fn media_file(bytes: &[u8], depth: usize) -> Option<std::path::PathBuf> {
     let mut found = None;
     let _ = each(bytes, |_, value| {
         if let (None, Field::Bytes(inner)) = (&found, value) {
-            found = inner
-                .strip_prefix(b"file://")
-                .and_then(|rest| rest.strip_prefix(b"localhost").or(Some(rest)))
-                .filter(|path| path.starts_with(b"/"))
-                .and_then(|path| decoded(path).ok())
-                .map(|path| {
-                    std::path::PathBuf::from(std::ffi::OsString::from(
-                        String::from_utf8_lossy(&path).into_owned(),
-                    ))
-                })
-                .filter(|path| is_media(path))
-                .or_else(|| {
-                    (depth < CUE_DEPTH_MAX)
-                        .then(|| media_file(inner, depth + 1))
-                        .flatten()
-                });
+            found = url_path(inner).filter(|path| is_media(path)).or_else(|| {
+                (depth < CUE_DEPTH_MAX)
+                    .then(|| media_file(inner, depth + 1))
+                    .flatten()
+            });
         }
         Ok(())
     });
@@ -313,8 +320,16 @@ fn file_of(bytes: &[u8]) -> Result<(String, String), ProError> {
     Ok((library.into_owned(), file))
 }
 
+/// The path a `file://` URL gives, when it is one on this Mac.
+pub(super) fn url_path(url: &[u8]) -> Option<std::path::PathBuf> {
+    let rest = url.strip_prefix(b"file://")?;
+    let path = rest.strip_prefix(b"localhost").unwrap_or(rest);
+    let path = path.starts_with(b"/").then(|| decoded(path).ok())??;
+    Some(String::from_utf8_lossy(&path).into_owned().into())
+}
+
 /// A URL's path with its percent escapes undone.
-pub(super) fn decoded(bytes: &[u8]) -> Result<Vec<u8>, ProError> {
+fn decoded(bytes: &[u8]) -> Result<Vec<u8>, ProError> {
     if bytes.len() > URL_MAX_BYTES {
         return Err(ProError::Malformed);
     }

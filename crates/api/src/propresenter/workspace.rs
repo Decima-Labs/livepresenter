@@ -13,8 +13,8 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
 use super::bring::library_of;
 use super::design::rgb;
-use super::playlists::{ProItem, ProPlaylist, decoded, is_media};
-use crate::playlists::{PLAYLIST_ITEMS_MAX, PLAYLISTS_MAX};
+use super::playlists::{ProItem, ProPlaylist, is_media, url_path};
+use crate::playlists::PLAYLISTS_MAX;
 
 const DATABASE: &str = "workspace-v1.sqlite3";
 /// The largest presentation in a real library of three hundred is 1.5 MB.
@@ -33,7 +33,6 @@ const NOT_HERE: &str = "ProPresenter lists it but hasn't got its slides on this 
                         ProPresenter so it downloads, then import again";
 const TOO_BIG: &str = "it's over 32 MB, more than any song needs";
 const NESTED: &str = "its playlist folders are nested more than 16 deep";
-const TOO_MANY: &str = "it holds too many playlists, or a playlist holds too many items";
 const BUSY: &str = "ProPresenter kept saving while its library was copied. Quit ProPresenter, \
                     then import again";
 
@@ -89,18 +88,11 @@ impl Presentation {
     }
 }
 
-/// One cue of a presentation with no words: the file it puts up, under the cue's label.
-#[derive(Debug)]
-pub struct DeckCue {
-    pub name: String,
-    pub file: PathBuf,
-}
-
 /// An open copy of a workspace database, deleted when this is dropped.
 #[derive(Debug)]
 pub struct Workspace {
     /// The folder the library's own paths start from.
-    folder: PathBuf,
+    pub(super) folder: PathBuf,
     db: Connection,
     _copy: Scratch,
 }
@@ -168,41 +160,6 @@ impl Workspace {
         Ok(pro(&self.root(presentation)?))
     }
 
-    /// The picture or video each cue of a presentation with no words puts up, in the order it
-    /// plays them, as a walk-in loop or a sermon's slides do. A cue that puts up none is passed
-    /// over.
-    ///
-    /// # Errors
-    /// Its slides aren't on this Mac, or its row is too big or damaged.
-    pub fn deck(&self, presentation: &Presentation) -> Result<Vec<DeckCue>, String> {
-        let root = self.root(presentation)?;
-        Ok(cues(&root)
-            .into_iter()
-            .filter(|cue| !matches!(at(cue, "isEnabled"), Some(LoroValue::Bool(false))))
-            .filter_map(|cue| {
-                let actions = list(at(cue, "actions"));
-                let file = actions.iter().find_map(|action| {
-                    match at(action, "ActionTypeData").and_then(tagged) {
-                        Some(("media", media)) => self.media_of(media),
-                        _ => None,
-                    }
-                })?;
-                let name = actions
-                    .iter()
-                    .find_map(|action| {
-                        at(action, "label")
-                            .and_then(|label| at(label, "text"))
-                            .and_then(text)
-                            .filter(|name| !name.trim().is_empty())
-                    })
-                    .unwrap_or_default()
-                    .to_owned();
-                Some(DeckCue { name, file })
-            })
-            .take(PLAYLIST_ITEMS_MAX)
-            .collect())
-    }
-
     /// The presentation's Loro document.
     fn root(&self, presentation: &Presentation) -> Result<LoroValue, String> {
         if !presentation.here {
@@ -225,7 +182,7 @@ impl Workspace {
     /// Every playlist in the workspace's playlist library, in its order.
     ///
     /// # Errors
-    /// The library is damaged, nests too deeply or holds too many playlists or items.
+    /// The library is damaged, nests too deeply or holds too many playlists.
     pub fn playlists(&self) -> Result<Vec<ProPlaylist>, String> {
         let snapshot: Option<Vec<u8>> = self
             .db
@@ -266,8 +223,8 @@ impl Workspace {
         let children = list(at(node, "children"));
         match meta.and_then(|meta| at(meta, "Kind")).and_then(tagged) {
             Some(("playlist", _)) => {
-                if found.len() >= PLAYLISTS_MAX || children.len() > PLAYLIST_ITEMS_MAX {
-                    return Err(TOO_MANY.to_owned());
+                if found.len() >= PLAYLISTS_MAX {
+                    return Err(super::ProError::Playlists.to_string());
                 }
                 found.push(ProPlaylist {
                     name: name.unwrap_or_default().to_owned(),
@@ -293,12 +250,13 @@ impl Workspace {
             .and_then(text)
             .unwrap_or_default()
             .to_owned();
-        let kind = meta
-            .and_then(|meta| at(meta, "Kind"))
-            .and_then(tagged)
-            .and_then(|(_, item)| at(item, "ItemType"))
-            .and_then(tagged);
-        match kind {
+        let item = meta.and_then(|meta| at(meta, "Kind")).and_then(tagged);
+        self.item_of(name, item.map(|(_, item)| item))
+    }
+
+    fn item_of(&self, name: String, item: Option<&LoroValue>) -> ProItem {
+        let kind = item.and_then(|item| at(item, "ItemType"));
+        match kind.and_then(tagged) {
             Some(("header", header)) => ProItem::Header {
                 name,
                 color: at(header, "color").and_then(|color| rgb(&message(color, COLOR)).ok()?),
@@ -316,8 +274,10 @@ impl Workspace {
                     .filter(|id| !id.is_empty())
                     .map(str::to_owned),
             },
-            Some(("placeholder", _)) => ProItem::Placeholder { name },
-            Some(("cue", cue)) => match self.media_of(cue) {
+            Some(("placeholder" | "planning_center", link)) => self
+                .item_of(String::new(), at(link, "linked_data"))
+                .linked(name),
+            Some(("cue", cue)) => match Self::media_of(cue, &self.folder) {
                 Some(file) => ProItem::Media { name, file },
                 None => ProItem::Other { name },
             },
@@ -326,11 +286,11 @@ impl Workspace {
     }
 
     /// The picture, video or sound a cue plays: the first path it saves that's still on this Mac,
-    /// or else the first it saves.
-    fn media_of(&self, cue: &LoroValue) -> Option<PathBuf> {
+    /// or else the first it saves. The library's own folder is `show`.
+    fn media_of(cue: &LoroValue, show: &Path) -> Option<PathBuf> {
         let files: Vec<PathBuf> = urls(cue)
             .into_iter()
-            .filter_map(|url| self.resolve(url))
+            .filter_map(|url| Self::resolve(url, show))
             .filter(|file| is_media(file))
             .collect();
         files
@@ -341,7 +301,7 @@ impl Workspace {
     }
 
     /// Where on this Mac a path the library saved points.
-    fn resolve(&self, url: Url<'_>) -> Option<PathBuf> {
+    fn resolve(url: Url<'_>, show: &Path) -> Option<PathBuf> {
         let below = |from: PathBuf, path: &str| {
             let path = Path::new(path);
             path.components()
@@ -349,19 +309,11 @@ impl Workspace {
                 .then(|| from.join(path))
         };
         match url {
-            Url::Local(ROOT_SHOW, path) => below(self.folder.clone(), path),
+            Url::Local(ROOT_SHOW, path) => below(show.to_path_buf(), path),
             Url::Local(ROOT_BOOT_VOLUME, path) => below(PathBuf::from("/"), path),
             Url::Local(ROOT_HOME, path) => below(dirs::home_dir()?, path),
             Url::Local(..) => None,
-            Url::Absolute(url) => {
-                let path = url.strip_prefix("file://")?;
-                let path = path.strip_prefix("localhost").unwrap_or(path);
-                path.starts_with('/')
-                    .then(|| decoded(path.as_bytes()).ok())
-                    .flatten()
-                    .and_then(|path| String::from_utf8(path).ok())
-                    .map(PathBuf::from)
-            }
+            Url::Absolute(url) => url_path(url.as_bytes()),
         }
     }
 }
@@ -477,7 +429,7 @@ enum Kind {
     Single,
     Double,
     Message(Schema),
-    /// An `rv.data.Media`, its URL the first path found inside, for the name it says.
+    /// An `rv.data.Media`, its URL the path of the file, from the library's folder when in it.
     Media,
 }
 
@@ -507,6 +459,7 @@ const FONT: Schema = &[
 ];
 const ATTRIBUTES: Schema = &[
     ("font", 1, Message(FONT)),
+    ("capitalization", 2, Whole),
     ("text_solid_fill", 3, Message(COLOR)),
     ("paragraph_style", 6, Message(&[("alignment", 1, Whole)])),
     ("stroke_width", 11, Double),
@@ -567,8 +520,11 @@ const ACTION: Schema = &[
 ];
 const CUE: Schema = &[
     ("uuid", 1, Id),
+    ("completion_target_type", 3, Whole),
+    ("completion_action_type", 5, Whole),
     ("actions", 10, Message(ACTION)),
     ("isEnabled", 12, Whole),
+    ("completion_time", 13, Double),
 ];
 const GROUP: Schema = &[("name", 2, Text), ("color", 3, Message(COLOR))];
 const PRESENTATION: Schema = &[
@@ -601,6 +557,7 @@ const PRESENTATION: Schema = &[
         ]),
     ),
     ("transition", 18, Message(TRANSITION)),
+    ("slide_show_duration", 20, Double),
 ];
 
 /// A presentation's `.pro` bytes. The workspace keeps its groups as a tree whose leaves are
@@ -714,9 +671,11 @@ fn put(number: u32, kind: Kind, value: &LoroValue) -> Option<(u32, Vec<u8>)> {
             return Some(delimited(number, &message(value, schema)));
         }
         (Kind::Media, LoroValue::Map(_)) => {
-            let url = urls(value)
-                .first()
-                .map_or_default(|url| delimited(2, url.text().as_bytes()).1);
+            let here = Workspace::media_of(value, Path::new(""));
+            let here = here.as_deref().and_then(Path::to_str);
+            let named = || Path::new(urls(value).first()?.text()).file_name()?.to_str();
+            let url = here.or_else(named);
+            let url = url.map_or_default(|path| delimited(2, path.as_bytes()).1);
             return Some(delimited(number, &delimited(2, &url).1));
         }
         (Whole, LoroValue::Bool(on)) => {

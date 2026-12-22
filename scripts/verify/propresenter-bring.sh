@@ -10,9 +10,14 @@
 # second run leaves every song, playlist and media file as it is. Songs, playlists and pictures that share a name, or
 # have one with no Latin letters, each come over apart, then and when more are added since, even one that sorts first
 # or takes the place of a file already brought. A ProPresenter 6 `.pro6` that names no title is brought over
-# under its file's name.
+# under its file's name. A song brings the pictures and video behind its slides and in its boxes, naming only a file
+# that is nowhere, keeps a slide holding a blank line as one slide, and leaves behind just the arrangements it has no
+# room for. A presentation of pictures plays in a playlist, each held as long as its slide was timed. A Planning
+# Center item or placeholder plays what it is linked to, an unlinked one keeps its place, and a playlist past 300
+# items comes over cut short beside the others.
 # Paths: ^crates/cli/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
+# Paths: ^crates/api/src/propresenter\.rs$
 # Paths: ^crates/api/src/propresenter/(bring|playlists|design)\.rs$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
@@ -225,7 +230,41 @@ for week in (1, 2):
         weeks.append(playlist("Week 2", 1, items=[song("Default/Grace Acoustic"), song("Default/Grace Original"), song("Default/Dawn"), song("Default/Hymn Alto"), song("Default/Hymn One"),
             picture("Assets/Welcome", "jpeg"), picture("B/Slides/1"), picture("Wk/Slide1"), picture("Assets/Welcome")]))
     made("Playlists/Presentation", ld(3, playlist("root", 4, children=weeks)))
+
+# A library whose slides show pictures and a video.
+d = os.path.join(sys.argv[1], "Pictures")
+f64 = lambda field, x: varint(field << 3 | 1) + __import__("struct").pack("<d", x)
+rect = lambda x, y, w, h: ld(3, ld(1, f64(1, x) + f64(2, y)) + ld(2, f64(1, w) + f64(2, h)))
+saved = lambda path: ld(2, ld(1, there + "Media/" + path.replace(" ", "%20")))
+box = lambda words: ld(1, rect(100, 700, 1700, 300) + ld(13, ld(5, rtf(words))))
+filled = lambda path, *at: ld(1, rect(*at) + ld(9, ld(3, saved(path)) + vi(4, 1)))
+
+def shown(cid, *elements, media=None, timed=b""):
+    base = b"".join(ld(1, element) for element in elements)
+    slide = ld(10, uuid(1, cid + "-a") + ld(23, ld(2, ld(1, base))))
+    return ld(13, uuid(1, cid) + timed + slide + (ld(10, uuid(1, cid + "-m") + ld(20, ld(5, saved(media)))) if media else b""))
+
+for n, path in enumerate(("Backs/Harbour Dawn.png", "Backs/Night Sea.png", "Backs/Logo.png", "Loop/One.png", "Loop/Two.png")):
+    made(f"Media/{path}", png(200, 30 * n, 60))
+made("Libraries/Default/Pictured.pro", ld(3, "Pictured") + group("G-1", "Verse 1", "C-0", "C-1", "C-2", "C-3", "C-4")
+    + shown("C-0", media="Backs/Harbour Dawn.png") + shown("C-1", box("Made up one\\par \\par Made up two"))
+    + shown("C-2", box("Made up three"), media="Backs/Night Sea.png")
+    + shown("C-3", filled("Backs/Logo.png", 60, 40, 400, 300), box("Made up four"))
+    + shown("C-4", box("Made up five"), media="Backs/Gone Cloud.png"))
+made("Libraries/Default/Moving.pro", ld(3, "Moving") + group("G-1", "Verse 1", "C-1") + shown("C-1", box("Made up waves"), media="Backs/Waves.mp4"))
+made("Libraries/Default/Walk In Loop.pro", ld(3, "Walk In Loop") + group("G-1", "", "C-1", "C-2") + f64(20, 12)
+    + shown("C-1", media="Loop/One.png", timed=vi(3, 1) + vi(5, 3) + f64(13, 8)) + shown("C-2", filled("Loop/Two.png", 0, 0, 1920, 1080)))
+parts = [(f"G-{n}", f"Part {n}") for n in range(48)]
+sung = lambda aid, name, some: ld(11, uuid(1, aid) + ld(2, name) + b"".join(uuid(3, gid) for gid, _ in some))
+made("Libraries/Default/Many Parts.pro", ld(3, "Many Parts") + b"".join(group(gid, name, gid + "-c") + cue(gid + "-c", "Made up " + name) for gid, name in parts)
+    + uuid(10, "A-1") + sung("A-1", "Sunday", parts[:12]) + sung("A-2", "Every", parts[12:47]) + sung("A-3", "Short", parts[45:]))
+inner = lambda path: uuid(1, "I-in") + ld(2, "Inner") + presentation_url(there + "Libraries/Default/" + path.replace(" ", "%20") + ".pro")
+made("Playlists/Presentation", ld(3, playlist("root", 4, children=[
+    playlist("Planned", 1, items=[item("Opening", ld(6, uuid(1, "PC-1") + ld(2, inner("Pictured")))), item("Offering", ld(6, uuid(1, "PC-2"))),
+        item("Second", ld(8, ld(1, inner("Moving")))), item("Loop", presentation_url(there + "Libraries/Default/Walk%20In%20Loop.pro"))]),
+    playlist("All Songs", 1, items=[item(f"Part {n}", ld(3, b"")) for n in range(302)])])))
 PY
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "color=c=blue:s=320x180:r=30:d=1" -c:v h264_videotoolbox -b:v 500k -pix_fmt yuv420p "$files/Pictures/Media/Backs/Waves.mp4"
 
 LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
@@ -364,6 +403,37 @@ print("ok" if not bad else "; ".join(bad))
 PY
 [ "$(cat "$evidence/weeks-check.txt")" = ok ] \
   && ok "a week later a song and pictures sharing a name with last week's, or put in their place, come over and are what the new playlist plays, a song mended since and a playlist filed since stay as they are, a mended song that either of two files could be is taken for neither, and bringing it once more adds nothing" || fail "a week later: $(head -c 1500 "$evidence/weeks-check.txt")"
+
+brought pictures Pictures
+python3 -I - "$evidence/pictures" > "$evidence/pictures-check.txt" <<'PY'
+import json, sys
+at = sys.argv[1]
+rows = {r["file"].split("/")[-1]: r["said"] for r in json.load(open(at + ".out"))}
+names = {m["id"]: m["name"] for m in json.load(open(at + "-media.out"))["media"]}
+songs = {s["id"]: s for s in map(json.loads, open(at + "-songs.out"))}
+lists = {p["name"]: p["items"] for p in json.load(open(at + "-playlists.out"))["playlists"]}
+def check(what, got, want):
+    print("ok  " if got == want else "FAIL", what if got == want else f"{what}: {got}")
+def drawn(song):
+    looks = [look for section in songs[song]["sections"] for look in section.get("looks", [])]
+    return [(look.get("slide", 0), [(names.get(i["content"]["media"]), i["content"]["fit"], *(i["frame"][k] for k in ("x", "y", "width", "height"))) if i["content"]["kind"] == "media" else i["content"]["kind"] for i in look["items"]]) for look in looks]
+song = songs.get("pictured", {"sections": [{}]})
+check("a song's first picture, from a slide with no words, is behind the whole song", names.get(song.get("background")), "Harbour Dawn")
+check("a slide with a picture of its own has it behind its words, the picture stays until the next, and a picture box keeps its place", drawn("pictured"),
+      [(0, ["words"]), (1, [("Night Sea", "fill", 0, 0, 1920, 1080), "words"]), (2, [("Night Sea", "fill", 0, 0, 1920, 1080), ("Logo", "fill", 60, 40, 400, 300), "words"]), (3, ["words"])])
+check("a slide holding a blank line stays one slide", song["sections"][0].get("text"), "Made up one\nMade up two\n\nMade up three\n\nMade up four\n\nMade up five")
+check("only the picture that is nowhere is named", rows.get("Pictured.pro"), "Added Pictured to Songs. Left out 1 picture or video the slides show or cue: Gone Cloud.png; 1 font shown in the nearest of ours: Helvetica; 1 slide with no words, such as a picture or video.")
+check("a video plays behind its song", (names.get(songs["moving"].get("background")), rows.get("Moving.pro")), ("Waves", "Added Moving to Songs. Left out 1 font shown in the nearest of ours: Helvetica."))
+check("a song keeps the arrangements it has room for and names the one it hasn't", rows.get("Many Parts.pro"), "Added Many Parts to Songs. Left out 1 arrangement it couldn't bring in: Every; 33 groups no arrangement uses: Part 12, Part 13, Part 14, Part 15, Part 16, ….")
+check("linked items play what they're linked to, an unlinked one keeps its place, and a presentation of pictures plays each as long as it was timed",
+      [i.get("song") or i.get("title") or (names.get(i["media"]), i.get("advance_s")) for i in lists.get("Planned", [])], ["pictured", "Offering", "moving", ("One", 8), ("Two", 12)])
+check("a playlist of 302 items brings its first 300 and says so", (len(lists.get("All Songs", [])), rows.get("Presentation › All Songs")), (300, "Added playlist All Songs with 300 items. Left out 2 items past the 300 a playlist holds."))
+PY
+while read -r result what; do [ "$result" = ok ] && ok "$what" || fail "$what"; done < "$evidence/pictures-check.txt"
+[ "$(grep -c '^ok' "$evidence/pictures-check.txt")" = 8 ] || fail "the pictures library: $(head -c 900 "$evidence/pictures-check.txt" "$evidence/pictures.err")"
+brought pictures-again Pictures
+python3 -I -c 'import json,sys; rows=json.load(open(sys.argv[1])); sys.exit(0 if len(rows) == 6 and sum("already" in r["said"] for r in rows) == 5 else 1)' "$evidence/pictures-again.out" && cmp -s "$evidence/pictures-songs.out" "$evidence/pictures-again-songs.out" \
+  && ok "bringing the pictures again changes nothing" || fail "the pictures again: $(head -c 900 "$evidence/pictures-again.out")"
 
 "$cli" propresenter bring "$files/absent" > "$evidence/absent.out" 2> "$evidence/absent.err"
 code=$?

@@ -7,10 +7,12 @@
 //! drawn without it beats refusing a song whose words read fine.
 
 use std::iter::Peekable;
+use std::path::PathBuf;
 
-use super::{Control, Field, HIDDEN, ProError, RTF_DEPTH_MAX, control, each, plain, text};
+use super::playlists::url_path;
+use super::{Control, Field, HIDDEN, ProError, RTF_DEPTH_MAX, control, each, path, plain, text};
 use crate::layouts::{BoxStyle, Content, Frame, Item, LAYOUT_ITEMS_MAX, Opacity, ShapeKind};
-use crate::library::Label;
+use crate::library::{Label, MediaId};
 use crate::theme::{
     Align, CANVAS_HEIGHT, CANVAS_WIDTH, EffectOffset, EffectSize, FONT_SIZE_MAX, FONT_SIZE_MIN,
     FontFamily, FontSize, Outline, Position, Rgb, Shadow, TextEffects,
@@ -67,13 +69,53 @@ pub(super) struct Look {
     pub has_words: bool,
     /// The slide's label, such as "Bridge ×2", when it fits a song slide's label.
     pub label: Option<Label>,
+    /// Each picture or video the slide shows or cues.
+    pub media: Vec<Media>,
+    /// How many seconds the slide holds before the next, when it has a time of its own.
+    pub follows: Option<f64>,
     pub left: Left,
+}
+
+#[derive(Debug)]
+pub(super) struct Media {
+    /// Its file's name, for the report.
+    pub name: String,
+    /// Where `ProPresenter` saved it, as far as the file says.
+    pub path: PathBuf,
+    pub place: Place,
+    /// What it is in the media library, once found there.
+    pub id: Option<MediaId>,
+}
+
+#[derive(Debug, Clone, Copy)]
+pub(super) enum Place {
+    /// Behind this slide and the ones after it, until the next.
+    Behind,
+    /// In a box of its own, over the look's first `over` items.
+    Boxed { over: usize, frame: Frame },
+    /// Off the canvas, or past the boxes a slide holds.
+    Nowhere,
+}
+
+impl Media {
+    fn ends_in(&self, extensions: &[&str]) -> bool {
+        let extension = self.path.extension().and_then(|ending| ending.to_str());
+        extension.is_some_and(|ending| extensions.contains(&ending.to_lowercase().as_str()))
+    }
+
+    pub fn is_video(&self) -> bool {
+        self.ends_in(&["mp4", "mov", "m4v"])
+    }
+
+    /// Whether a song can show it, as it can't a sound or a document.
+    pub fn is_seen(&self) -> bool {
+        self.is_video()
+            || self.ends_in(&["png", "jpg", "jpeg", "gif", "heic", "heif", "tif", "tiff"])
+    }
 }
 
 #[derive(Debug, Default)]
 pub(super) struct Left {
-    /// The file name of each picture or video the slide shows or cues.
-    pub media: Vec<String>,
     pub labels: Vec<String>,
     /// Fonts drawn in our nearest family.
     pub fonts: Vec<String>,
@@ -93,7 +135,6 @@ pub(super) struct Left {
 
 impl Left {
     pub fn add(&mut self, other: &Self) {
-        self.media.extend(other.media.iter().cloned());
         self.labels.extend(other.labels.iter().cloned());
         self.fonts.extend(other.fonts.iter().cloned());
         self.sizes += other.sizes;
@@ -123,10 +164,8 @@ pub(super) fn action(bytes: &[u8], look: &mut Look) -> Result<(), ProError> {
                 Ok(())
             })?,
             (20, Field::Bytes(media)) => each(media, |field, value| {
-                if let (5, Field::Bytes(element)) = (field, value)
-                    && let Some(name) = media_name(element)?
-                {
-                    look.left.media.push(name);
+                if let (5, Field::Bytes(element)) = (field, value) {
+                    look.media.push(media_of(element, Place::Behind)?);
                 }
                 Ok(())
             })?,
@@ -230,7 +269,7 @@ struct Element<'a> {
     opacity: Option<f64>,
     shape: Option<u64>,
     fill: Option<Rgb>,
-    media: Option<String>,
+    media: Option<&'a [u8]>,
     shadow: Option<&'a [u8]>,
     text: Option<&'a [u8]>,
     hidden: bool,
@@ -260,7 +299,7 @@ fn element(bytes: &[u8], canvas: &Canvas, look: &mut Look) -> Result<(), ProErro
                 each(fill, |field, value| {
                     match (field, value) {
                         (1, Field::Bytes(value)) => colour = rgb(value)?,
-                        (3, Field::Bytes(value)) => media = media_name(value)?,
+                        (3, Field::Bytes(value)) => media = Some(value),
                         (4, Field::Varint(value)) => on = value != 0,
                         _ => {}
                     }
@@ -281,10 +320,11 @@ fn element(bytes: &[u8], canvas: &Canvas, look: &mut Look) -> Result<(), ProErro
     if found.hidden {
         return Ok(());
     }
-    if let Some(name) = found.media.take() {
-        look.left.media.push(name);
+    let frame = found.bounds.and_then(|bounds| frame(bounds, canvas));
+    if let Some(media) = found.media {
+        filled(look, media, frame)?;
     }
-    let Some(frame) = found.bounds.and_then(|bounds| frame(bounds, canvas)) else {
+    let Some(frame) = frame else {
         if found.bounds.is_some()
             && let Some(text_bytes) = found.text
             && shows_words(text_bytes)?
@@ -338,6 +378,24 @@ fn element(bytes: &[u8], canvas: &Canvas, look: &mut Look) -> Result<(), ProErro
     Ok(())
 }
 
+/// Adds the picture or video filling an element. A song's boxes hold only pictures, so a video
+/// over the whole slide goes behind it.
+fn filled(look: &mut Look, media: &[u8], frame: Option<Frame>) -> Result<(), ProError> {
+    let over = look.items.len();
+    let room = over + look.media.len() + 1 < LAYOUT_ITEMS_MAX;
+    let place = frame.filter(|_| room);
+    let place = place.map_or(Place::Nowhere, |frame| Place::Boxed { over, frame });
+    let mut media = media_of(media, place)?;
+    let covers = |frame: Frame| {
+        (u32::from(frame.width), u32::from(frame.height)) == (CANVAS_WIDTH, CANVAS_HEIGHT)
+    };
+    if media.is_video() && frame.is_some_and(covers) {
+        media.place = Place::Behind;
+    }
+    look.media.push(media);
+    Ok(())
+}
+
 /// Whether a `rv.data.Graphics.Text` shows any words.
 fn shows_words(bytes: &[u8]) -> Result<bool, ProError> {
     let mut shows = false;
@@ -352,7 +410,7 @@ fn shows_words(bytes: &[u8]) -> Result<bool, ProError> {
 
 /// Adds an item, keeping a place for the background under the slide's boxes.
 fn place(look: &mut Look, item: Item) {
-    if look.items.len() + 1 >= LAYOUT_ITEMS_MAX {
+    if look.items.len() + look.media.len() + 1 >= LAYOUT_ITEMS_MAX {
         look.left.crowded += 1;
     } else {
         look.items.push(item);
@@ -443,6 +501,7 @@ fn words_style(
         }),
         bold: Some(run.bold.or(attributes.bold).unwrap_or(false) || bold_named),
         italic: Some(run.italic.or(attributes.italic).unwrap_or(false) || italic_named),
+        all_caps: attributes.all_caps.then_some(true),
         line_spacing: None,
         effects: Some(TextEffects {
             shadow,
@@ -452,12 +511,16 @@ fn words_style(
     }))
 }
 
+/// `Graphics.Text.Attributes.Capitalization`'s value for capitals throughout.
+const ALL_CAPS: u64 = 1;
+
 #[derive(Default)]
 struct Attributes {
     font: Option<String>,
     size: Option<f64>,
     bold: Option<bool>,
     italic: Option<bool>,
+    all_caps: bool,
     color: Option<Rgb>,
     align: Option<Align>,
     stroke_width: Option<f64>,
@@ -482,6 +545,7 @@ fn attributes_of(bytes: &[u8]) -> Result<Attributes, ProError> {
                 }
                 Ok(())
             })?,
+            (2, Field::Varint(value)) => found.all_caps = value == ALL_CAPS,
             (3, Field::Bytes(value)) => found.color = rgb(value)?,
             (6, Field::Bytes(paragraph)) => each(paragraph, |field, value| {
                 if let (1, Field::Varint(value)) = (field, value) {
@@ -716,38 +780,30 @@ fn word(
     })
 }
 
-/// The file name a `rv.data.Media` points at.
-fn media_name(bytes: &[u8]) -> Result<Option<String>, ProError> {
-    let mut name = None;
-    each(bytes, |field, value| {
-        if let (2, Field::Bytes(url)) = (field, value) {
-            each(url, |field, value| {
-                match (field, value) {
-                    (1 | 2, Field::Bytes(value)) => {
-                        let path = text(value)?;
-                        let file = path.rsplit(['/', '\\']).next().unwrap_or_default();
-                        if !file.trim().is_empty() {
-                            name = Some(file.trim().to_owned());
-                        }
-                    }
-                    (4, Field::Bytes(local)) if name.is_none() => each(local, |field, value| {
-                        if let (2, Field::Bytes(value)) = (field, value) {
-                            let path = text(value)?;
-                            let file = path.rsplit(['/', '\\']).next().unwrap_or_default();
-                            if !file.trim().is_empty() {
-                                name = Some(file.trim().to_owned());
-                            }
-                        }
-                        Ok(())
-                    })?,
-                    _ => {}
-                }
-                Ok(())
-            })?;
+/// A `rv.data.Media`, by the first path its URL saves.
+fn media_of(bytes: &[u8], place: Place) -> Result<Media, ProError> {
+    let mut paths = Vec::new();
+    for url in path(bytes, &[2]).unwrap_or_default() {
+        for fields in [&[1][..], &[2], &[4, 2]] {
+            paths.extend(path(url, fields).unwrap_or_default());
         }
-        Ok(())
-    })?;
-    Ok(name.or_else(|| Some("a picture or video".to_owned())))
+    }
+    let mut saved = PathBuf::new();
+    for written in paths {
+        let written = text(written)?;
+        if saved.file_name().is_none() {
+            saved = url_path(written.as_bytes())
+                .unwrap_or_else(|| written.trim().replace('\\', "/").into());
+        }
+    }
+    let name = saved.file_name().and_then(|name| name.to_str());
+    let name = name.unwrap_or("a picture or video").to_owned();
+    Ok(Media {
+        name,
+        path: saved,
+        place,
+        id: None,
+    })
 }
 
 /// A `rv.data.Graphics.Rect` as its left, top, width and height.
@@ -797,7 +853,7 @@ fn frame((x, y, width, height): (f64, f64, f64, f64), canvas: &Canvas) -> Option
 
 /// `value` rounded into 0 to `max`, with anything not a number as 0.
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-fn whole(value: f64, max: u16) -> u16 {
+pub(super) fn whole(value: f64, max: u16) -> u16 {
     if value.is_finite() {
         value.round().clamp(0.0, f64::from(max)) as u16
     } else {

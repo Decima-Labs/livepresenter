@@ -215,11 +215,11 @@ def styled(cid, words):
     shape = ld(1, ld(1, rect(80, 60, 1760, 380) + f64(5, 0.6) + ld(8, ld(3, vi(1, 1))) + ld(9, ld(1, b"".join(varint(n << 3 | 5) + struct.pack("<f", 0.5) for n in (1, 2, 3, 4))) + vi(4, 1))))
     slide = shape * 3 + ld(1, ld(1, rect(100, 80, 1720, 340) + f64(5, 1) + ld(13, ld(5, rtf(words))))) + ld(6, f64(1, 1920) + f64(2, 1080))
     return ld(13, uuid(1, cid) + ld(10, uuid(1, cid + "-a") + ld(23, ld(2, ld(1, slide)))))
-def deck(name, slides, words):
-    return ld(3, name) + b"".join(group(f"G-{n}", f"Part {n}", *[f"C-{n}-{m}" for m in range(slides)]) for n in range(40)) + b"".join(
+def deck(name, slides, words, times=1):
+    return ld(3, name) + b"".join(group(f"G-{n}", f"Part {n}", *[f"C-{n}-{m}" for m in range(slides)] * times) for n in range(40)) + b"".join(
         styled(f"C-{n}-{m}", words.format(n=n, m=m)) for n in range(40) for m in range(slides))
 put("big-deck.pro", deck("Long Styled Deck", 3, "Slide {n} {m} with the lanterns low along the quay\\line and the boats coming home around the bay"))
-put("swollen.pro", deck("Swollen MARKER", 1, "{n} a" + "\\line\\line b" * 600))
+put("swollen.pro", deck("Swollen MARKER", 1, "{n} a", 300))
 
 put("truncated.pro", lamplit[: len(lamplit) // 2])
 put("overlong.pro", ld(3, "MARKER") + varint(13 << 3 | 2) + varint(1 << 40) + b"MARKER")
@@ -436,8 +436,8 @@ python3 -I - "$evidence/import-off.out" "$evidence/import-off-loose.out" > "$evi
 import json, sys
 s, loose = (json.load(open(path)) for path in sys.argv[1:])
 got = [(x["id"], x["text"], x.get("off", [])) for x in s["sections"]]
-verse = "Low lamp\n\nHigh lamp\n\nhigher still\n\nLast lamp"
-want = [("verse-1", verse, [1, 2]), ("verse-1-2", verse, []), ("chorus", "A resting line\n\nA sung line", [0])]
+verse = "Low lamp\n\nHigh lamp\nhigher still\n\nLast lamp"
+want = [("verse-1", verse, [1]), ("verse-1-2", verse, []), ("chorus", "A resting line\n\nA sung line", [0])]
 parts = [(x["text"], x.get("off", [])) for x in loose["sections"]]
 print("ok" if got == want and parts == [("One loose line", [0]), ("Another loose line", [])] else f"wrong: {got} {parts}")
 PY

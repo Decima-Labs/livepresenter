@@ -1,6 +1,6 @@
 //! Reads a `ProPresenter` 7 presentation, the protobuf `.pro` file, for its words, the order
-//! they are sung in, its notes, its group colours and each slide's look. Media and everything
-//! else in the file is left behind and named in the left-out report.
+//! they are sung in, its notes, its group colours and each slide's look, with the pictures and
+//! video a bring finds. Everything else is left behind and named in the left-out report.
 //! Field numbers follow the MIT-licensed schema at github.com/greyshirtguy/ProPresenter7-Proto.
 //!
 //! The reader walks only the fields that lead to words, checks every length against what is
@@ -9,16 +9,17 @@
 
 use std::collections::{HashMap, HashSet};
 use std::iter::Peekable;
+use std::path::Path;
 
 use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
-use crate::layouts::{Content, Frame, Item, Items, LAYOUT_ITEMS_MAX, Opacity, ShapeKind};
-use crate::library::{Label, SongId};
+use crate::layouts::{Content, Fit, Frame, Item, Items, LAYOUT_ITEMS_MAX, Opacity, ShapeKind};
+use crate::library::{Label, MediaId, SongId};
 use crate::screens::{NoteText, TRANSITION_MAX_MS};
 use crate::songs::{
-    ARRANGEMENT_MAX, NamedArrangement, SectionId, SlideLabel, SlideLook, SlideNote,
+    ARRANGEMENT_MAX, NamedArrangement, SECTIONS_MAX, SectionId, SlideLabel, SlideLook, SlideNote,
     SlideTransition, Song,
 };
 use crate::songselect::{Draft, ImportError};
@@ -69,6 +70,8 @@ pub enum ProError {
         "it holds more than {CUES_MAX} slides, {GROUPS_MAX} groups, {ARRANGEMENTS_MAX} arrangements or {BOXES_MAX} text boxes"
     )]
     TooMany,
+    #[error("it holds more than {} playlists", crate::playlists::PLAYLISTS_MAX)]
+    Playlists,
     #[error("a slide's text is nested deeper than {RTF_DEPTH_MAX} levels")]
     Nested,
     #[error("its arrangement names a group the file doesn't hold")]
@@ -132,14 +135,27 @@ pub fn read(bytes: &[u8], id: Option<SongId>) -> Result<ProRead, ProError> {
 /// # Errors
 /// As `parse`.
 pub fn read_with(bytes: &[u8], about: &ProImport) -> Result<ProRead, ProError> {
+    read_finding(bytes, about, &mut |_| None)
+}
+
+/// Reads as `read_with` does, with each picture and video `find` knows by the path the file saves.
+fn read_finding(
+    bytes: &[u8],
+    about: &ProImport,
+    find: &mut dyn FnMut(&Path) -> Option<MediaId>,
+) -> Result<ProRead, ProError> {
     if bytes.len() > PRO_FILE_MAX_BYTES {
         return Err(ProError::TooBig);
     }
-    let file = Presentation::tidy(if bytes.trim_ascii_start().starts_with(b"<") {
+    let mut file = Presentation::tidy(if bytes.trim_ascii_start().starts_with(b"<") {
         pro6::presentation(bytes)?
     } else {
         Presentation::read(bytes)?
     })?;
+    let media = file.looks.values_mut().flat_map(|look| &mut look.media);
+    for media in media.filter(|media| media.is_seen()) {
+        media.id = find(&media.path);
+    }
     let chosen = file
         .selected
         .as_ref()
@@ -158,17 +174,10 @@ pub fn read_with(bytes: &[u8], about: &ProImport) -> Result<ProRead, ProError> {
             .ok_or(ProError::Arrangement)?,
         None => file.groups.iter().collect(),
     };
-    let title = file
-        .ccli
-        .title
-        .clone()
-        .filter(|title| !title.trim().is_empty())
-        .or_else(|| Some(file.name.clone()).filter(|name| !name.trim().is_empty()))
-        .or_else(|| about.title.clone())
-        .unwrap_or_default();
-    if title.trim().is_empty() {
-        return Err(ProError::NoTitle);
-    }
+    let titles = [&file.ccli.title, &Some(file.name.clone()), &about.title];
+    let mut titles = titles.into_iter().flatten();
+    let title = titles.find(|title| !title.trim().is_empty());
+    let title = title.cloned().ok_or(ProError::NoTitle)?;
     let year = file
         .ccli
         .year
@@ -209,10 +218,12 @@ pub fn read_with(bytes: &[u8], about: &ProImport) -> Result<ProRead, ProError> {
         chorded: false,
     };
     let mut song = draft.into_song(about.id.clone())?;
+    let behind = backdrops(&file);
+    song.background = behind.song.cloned();
     let (arrangements, placed) = if order.is_empty() {
         (Vec::new(), HashSet::new())
     } else {
-        let placed = dress(&mut song, &file, &kept, &words);
+        let placed = dress(&mut song, &file, &kept, &words, &behind);
         (arrange(&mut song, &kept, &words, &order, brought), placed)
     };
     let (notes, notes_cut) = notes(&file, &placed);
@@ -223,6 +234,7 @@ pub fn read_with(bytes: &[u8], about: &ProImport) -> Result<ProRead, ProError> {
     }
     let left_out = left_out(
         &file,
+        &song,
         chosen.map(|arrangement| arrangement.id.as_str()),
         &arrangements,
         &kept,
@@ -233,6 +245,53 @@ pub fn read_with(bytes: &[u8], about: &ProImport) -> Result<ProRead, ProError> {
         left_out,
         arrangements,
     })
+}
+
+/// The pictures and video behind a song's slides.
+struct Backdrops<'a> {
+    /// Behind the whole song: its first video, or else its first picture.
+    song: Option<&'a MediaId>,
+    /// Each cue's own picture, where it isn't the song's, by the cue's id.
+    own: HashMap<&'a str, &'a MediaId>,
+}
+
+/// What `ProPresenter` leaves behind each cue it plays: what the cue puts up, or else what the
+/// last one did. A second video stays out, since only a song's background can be one.
+fn backdrops(file: &Presentation) -> Backdrops<'_> {
+    let on = file.switched_on();
+    let mut put_up = Vec::new();
+    for cue in file.played().into_iter().filter(|cue| on(cue)) {
+        let media = file.looks.get(cue).map_or(&[][..], |look| &look.media);
+        let behind = |media: &&design::Media| matches!(media.place, design::Place::Behind);
+        put_up.push((cue, media.iter().rfind(behind)));
+    }
+    let found = put_up.iter().filter_map(|(_, media)| *media);
+    let mut found = found.filter(|media| media.id.is_some());
+    let first = found.clone().next();
+    let song = found.find(|media| media.is_video()).or(first);
+    let song = song.and_then(|media| media.id.as_ref());
+    let mut own = HashMap::new();
+    let mut last = None;
+    for (cue, media) in put_up {
+        if let Some(media) = media {
+            last = media.id.as_ref().filter(|_| !media.is_video());
+        }
+        if let Some(id) = last.filter(|id| Some(*id) != song) {
+            own.insert(cue, id);
+        }
+    }
+    Backdrops { song, own }
+}
+
+/// Every picture and video a song shows.
+fn media_in(song: &Song) -> HashSet<&MediaId> {
+    let looks = song.sections.iter().flat_map(|section| &section.looks);
+    let items = looks.flat_map(|look| look.items.items());
+    let pictures = items.filter_map(|item| match &item.content {
+        Content::Media { media, .. } => Some(media),
+        _ => None,
+    });
+    pictures.chain(&song.background).collect()
 }
 
 /// Lays `song` out in the sung orders: its own from `order` and a named one for each of
@@ -283,6 +342,11 @@ fn arrange(
 /// already, or that names a group the file lacks, stays behind, as does any past what a song
 /// keeps. Groups only these sing are kept while a song has room for them.
 fn named<'a>(file: &'a Presentation, order: &[&'a Group]) -> (Vec<&'a Group>, Brought<'a>) {
+    let cues = words_by_cue(file);
+    let sung = |group: &&&Group| {
+        let mut words = group.cues.iter().filter_map(|cue| cues.get(cue.as_str()));
+        words.any(|words| !words.is_empty())
+    };
     let mut kept: Vec<&Group> = Vec::new();
     for group in order {
         if !kept.iter().any(|seen| seen.id == group.id) {
@@ -313,7 +377,7 @@ fn named<'a>(file: &'a Presentation, order: &[&'a Group]) -> (Vec<&'a Group>, Br
             }
         }
         if groups.is_empty()
-            || kept.len() + new.len() > ARRANGEMENT_MAX
+            || kept.iter().chain(&new).filter(sung).count() > SECTIONS_MAX
             || !names.insert(name.as_str().to_lowercase())
         {
             continue;
@@ -330,13 +394,14 @@ type Brought<'a> = Vec<(&'a Arrangement, Label, Vec<&'a Group>)>;
 /// song's arrangements pass by.
 fn left_out(
     file: &Presentation,
+    song: &Song,
     chosen: Option<&str>,
     brought: &[(String, Label)],
     kept: &[&Group],
     notes_cut: bool,
 ) -> Vec<String> {
     let mut lines = if file.designed {
-        designs_left(file)
+        designs_left(file, &media_in(song))
     } else {
         vec!["the slides' design: fonts, colours, backgrounds and layout".to_owned()]
     };
@@ -448,11 +513,16 @@ fn moves_left(file: &Presentation) -> Vec<String> {
 }
 
 /// What the slides' looks hold that a song can't, in the file's order, each name once.
-fn designs_left(file: &Presentation) -> Vec<String> {
+fn designs_left(file: &Presentation, shown: &HashSet<&MediaId>) -> Vec<String> {
     let mut left = design::Left::default();
+    let mut unseen = Vec::new();
     for (cue, _) in &file.cues {
         if let Some(look) = file.looks.get(cue) {
             left.add(&look.left);
+            let seen =
+                |media: &design::Media| media.id.as_ref().is_some_and(|id| shown.contains(id));
+            let media = look.media.iter().filter(|media| !seen(media));
+            unseen.extend(media.map(|media| media.name.clone()));
         }
     }
     let once = |names: &[String]| -> Vec<String> {
@@ -466,11 +536,7 @@ fn designs_left(file: &Presentation) -> Vec<String> {
     };
     let mut lines = Vec::new();
     for (names, noun, rest) in [
-        (
-            once(&left.media),
-            "picture or video",
-            " the slides show or cue",
-        ),
+        (once(&unseen), "picture or video", " the slides show or cue"),
         (once(&left.labels), "slide label", " too long to keep"),
         (once(&left.fonts), "font", " shown in the nearest of ours"),
     ] {
@@ -526,14 +592,15 @@ fn designs_left(file: &Presentation) -> Vec<String> {
 }
 
 /// Gives each section its group's label colour and each of its slides the look its cue had,
-/// over the slide's own background or else the presentation's, matching sections to groups as
-/// `arrange` does. A slide whose words box couldn't be placed keeps its theme's look. A cue's
-/// label and notes go on its first slide; the ids of the cues whose notes went on come back.
+/// over the slide's own background, the picture behind it or else the presentation's, matching
+/// sections to groups as `arrange` does. A slide whose words box couldn't be placed keeps its
+/// theme's look. A cue's label and notes go on its first slide; the ids of the cues whose notes went on come back.
 fn dress<'a>(
     song: &mut Song,
     file: &'a Presentation,
     kept: &[&Group],
     words: &[String],
+    behind: &Backdrops<'_>,
 ) -> HashSet<&'a str> {
     let mut placed = HashSet::new();
     let mut ids = if song.arrangement.is_empty() {
@@ -569,7 +636,11 @@ fn dress<'a>(
             let items = file
                 .looks
                 .get(cue)
-                .and_then(|look| items_of(look, file.background))
+                .and_then(|look| {
+                    let own = behind.own.get(cue.as_str()).copied();
+                    let bare = own.or(behind.song).is_none();
+                    items_of(look, own, file.background.filter(|_| bare))
+                })
                 .filter(|_| dressing);
             let own = match file.moves.get(cue) {
                 Some(moved) => moved.drawn(),
@@ -635,12 +706,9 @@ fn slides_in(words: &str) -> usize {
 }
 
 /// Which slides are switched off in the section each of `kept`, or with no groups each cue, makes.
-/// The format writes `isEnabled` only when it's true, so a slide without it is off, unless no
-/// slide has it, as in a file from something that never writes the field.
 fn slides_off(file: &Presentation, kept: &[&Group]) -> Vec<Vec<u16>> {
     let cues = words_by_cue(file);
-    let says = file.looks.values().any(|look| look.on.is_some());
-    let on = |id: &str| !says || file.looks.get(id).is_some_and(|look| look.on == Some(true));
+    let on = file.switched_on();
     let off = |ids: &[String]| {
         let shown = ids
             .iter()
@@ -657,13 +725,27 @@ fn slides_off(file: &Presentation, kept: &[&Group]) -> Vec<Vec<u16>> {
     }
 }
 
-/// A look's boxes over a background filling the canvas, when it places the slide's words.
-fn items_of(look: &design::Look, behind: Option<Rgb>) -> Option<Items> {
+/// A look's boxes over a background filling the canvas, when it places the slide's words: its own
+/// colour, or else the picture `behind` it, or else `colour`.
+fn items_of(look: &design::Look, behind: Option<&MediaId>, colour: Option<Rgb>) -> Option<Items> {
     if !look.has_words {
         return None;
     }
+    let picture = |media: &MediaId| Content::Media {
+        media: media.clone(),
+        fit: Fit::Fill,
+    };
+    let drawn = |fill| {
+        Some(Content::Shape {
+            shape: ShapeKind::Rectangle,
+            fill,
+            opacity: Opacity::try_from(100).ok()?,
+        })
+    };
+    let own = look.background.and_then(drawn);
+    let full = own.or_else(|| behind.map(picture));
     let mut items = Vec::new();
-    if let Some(fill) = look.background.or(behind) {
+    if let Some(content) = full.or_else(|| colour.and_then(drawn)) {
         items.push(Item {
             frame: Frame {
                 x: 0,
@@ -671,14 +753,24 @@ fn items_of(look: &design::Look, behind: Option<Rgb>) -> Option<Items> {
                 width: u16::try_from(CANVAS_WIDTH).ok()?,
                 height: u16::try_from(CANVAS_HEIGHT).ok()?,
             },
-            content: Content::Shape {
-                shape: ShapeKind::Rectangle,
-                fill,
-                opacity: Opacity::try_from(100).ok()?,
-            },
+            content,
         });
     }
-    items.extend(look.items.iter().cloned());
+    let boxed = |at: usize| {
+        let pictures = look.media.iter().filter(|media| !media.is_video());
+        pictures.filter_map(move |media| match (media.place, &media.id) {
+            (design::Place::Boxed { over, frame }, Some(id)) if over == at => Some(Item {
+                frame,
+                content: picture(id),
+            }),
+            _ => None,
+        })
+    };
+    for (at, item) in look.items.iter().enumerate() {
+        items.extend(boxed(at));
+        items.push(item.clone());
+    }
+    items.extend(boxed(look.items.len()));
     Items::try_from(items).ok()
 }
 
@@ -792,6 +884,8 @@ struct Presentation {
     transition: Option<moves::Move>,
     /// Each cue's own transition, by its id, for the cues that have one.
     moves: HashMap<String, moves::Move>,
+    /// How many seconds each cue with no time of its own holds before the next, 0 to wait.
+    every: f64,
 }
 
 #[derive(Default)]
@@ -819,14 +913,36 @@ struct Ccli {
 }
 
 impl Presentation {
-    /// Drops the zero-width spaces `ProPresenter` puts in its own words, then splits each group
+    /// Every cue in the order its groups place them, then any no group holds, each once.
+    fn played(&self) -> Vec<&str> {
+        let grouped = self.groups.iter().flat_map(|group| &group.cues);
+        let every = grouped.chain(self.cues.iter().map(|(id, _)| id));
+        let mut seen = HashSet::new();
+        let every = every.map(String::as_str);
+        every.filter(|id| seen.insert(*id)).collect()
+    }
+
+    /// Which cues are switched on. The format writes `isEnabled` only when it's true, so a slide
+    /// without it is off, unless no slide has it, as in a file from something that never writes
+    /// the field.
+    fn switched_on(&self) -> impl Fn(&str) -> bool {
+        let says = self.looks.values().any(|look| look.on.is_some());
+        move |id| !says || self.looks.get(id).is_some_and(|look| look.on == Some(true))
+    }
+
+    /// Drops the zero-width spaces `ProPresenter` puts in its own words and the blank lines
+    /// inside a slide, which would split it in two, then splits each group
     /// whose slides run past what one section holds into parts that fit, named "Chorus",
     /// "Chorus (2)" and on, each arrangement singing the parts in turn where it sang the group.
     /// More parts than a file may hold groups is refused; a slide past the limit alone fills a
     /// part of its own, which `group_words` refuses.
     fn tidy(mut self) -> Result<Self, ProError> {
         let drop = |text: &mut String| text.retain(|c| c != '\u{200B}');
-        self.cues.iter_mut().for_each(|(_, words)| drop(words));
+        for (_, words) in &mut self.cues {
+            drop(words);
+            let lines = words.lines().filter(|line| !line.trim().is_empty());
+            *words = lines.collect::<Vec<_>>().join("\n");
+        }
         self.slide_notes.iter_mut().for_each(|(_, note)| drop(note));
         drop(&mut self.notes);
         let length: HashMap<&str, usize> = self
@@ -932,6 +1048,7 @@ impl Presentation {
                 (18, Field::Bytes(transition)) => {
                     file.transition = Some(moves::transition(transition)?);
                 }
+                (20, Field::Fixed64(seconds)) => file.every = f64::from_bits(seconds),
                 (3 | 7 | 10..=14, _) => return Err(ProError::Malformed),
                 _ => {}
             }
@@ -999,9 +1116,14 @@ fn cue_of(bytes: &[u8]) -> Result<CueRead, ProError> {
     let mut boxes = Vec::new();
     let mut notes = Vec::new();
     let mut look = design::Look::default();
+    let (mut next, mut timed) = (false, false);
     each(bytes, |field, value| {
         match (field, value) {
             (1, Field::Bytes(value)) => uuid = id(value)?,
+            // Cue.completion_target_type but NONE, completion_action_type AFTER_TIME.
+            (3, Field::Varint(value)) => next = value != 0,
+            (5, Field::Varint(value)) => timed = value == 3,
+            (13, Field::Fixed64(seconds)) => look.follows = Some(f64::from_bits(seconds)),
             (10, Field::Bytes(action)) => {
                 design::action(action, &mut look)?;
                 // Action.slide, SlideType.presentation, PresentationSlide.base_slide,
@@ -1045,6 +1167,7 @@ fn cue_of(bytes: &[u8]) -> Result<CueRead, ProError> {
         }
         Ok(())
     })?;
+    look.follows = look.follows.filter(|time| next && timed && *time > 0.0);
     let words = boxes.join("\n");
     if words.chars().count() > SLIDE_TEXT_MAX_CHARS {
         return Err(ProError::Song(ImportError::Words));

@@ -757,6 +757,13 @@
               }
             ]
           },
+          "all_caps": {
+            "description": "Drawn in capitals however the words are typed.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "bold": {
             "type": [
               "boolean",
