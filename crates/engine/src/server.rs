@@ -34,6 +34,7 @@ use livepresenter_api::{
     Clear, ClearLayer, ClearLayers, Live, LiveCmd, SetLoop, ShowCue, ShowText,
 };
 use serde_json::{Map, Value};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::{OwnedMutexGuard, oneshot};
 use winit::event_loop::EventLoopProxy;
 
@@ -173,9 +174,15 @@ pub struct Server {
     thread: Option<JoinHandle<()>>,
     staging: Arc<crate::app::Staging>,
     speech: Arc<crate::speech::Speech>,
+    presses: UnboundedSender<LiveCmd>,
 }
 
 impl Server {
+    /// Takes what a key pressed in an output's window asks for.
+    pub fn presses(&self) -> UnboundedSender<LiveCmd> {
+        self.presses.clone()
+    }
+
     /// The flags the screens set while each stage screen is in a window.
     pub fn staging(&self) -> Arc<crate::app::Staging> {
         Arc::clone(&self.staging)
@@ -270,6 +277,7 @@ pub fn spawn(
     let (listener, port) = bind(&runtime, config.port)?;
     let (backing, follows) = backing::Backing::new();
     let (run_on, watches) = run_on::RunOn::new();
+    let (presses, pressed) = tokio::sync::mpsc::unbounded_channel();
     let (midi_heard, midi_messages) = tokio::sync::mpsc::unbounded_channel();
     let beside = |file| config.engine_file.with_file_name(file);
     let planning_center = Arc::new(config.planning_center);
@@ -336,8 +344,10 @@ pub fn spawn(
         .spawn(move || {
             runtime.spawn(backing::run(shared.clone(), follows));
             runtime.spawn(run_on::run(shared.clone(), watches));
+            runtime.spawn(input_routes::every_loss(shared.clone()));
             crate::midi::listen(midi_heard, Arc::clone(&shared.midi_seen));
             runtime.spawn(midi_routes::run(shared.clone(), midi_messages));
+            runtime.spawn(every_press(shared.clone(), pressed));
             singer_routes::listen(&shared, speech_dir, config.speech_gpu, runtime.handle());
             runtime.spawn(singer_switch::run(shared.clone()));
             runtime.block_on(serve(
@@ -356,6 +366,7 @@ pub fn spawn(
         thread: Some(thread),
         staging,
         speech,
+        presses,
     })
 }
 
@@ -1754,6 +1765,23 @@ async fn run_on(
     or_waiting(&live, run(state, caller, command)).await
 }
 
+/// Runs what each key pressed in an output's window asks for, one at a time.
+async fn every_press(shared: Shared, mut pressed: UnboundedReceiver<LiveCmd>) {
+    while let Some(asked) = pressed.recv().await {
+        tracing::info!(?asked, "a key was pressed in an output's window");
+        let caller = Extension(midi_routes::pad());
+        let done = run_on(
+            axum::extract::State(shared.clone()),
+            caller,
+            Command::Live(asked),
+        )
+        .await;
+        if !done.status().is_success() {
+            tracing::info!(status = %done.status(), "the key did nothing");
+        }
+    }
+}
+
 /// Runs a command that takes or holds the turn on `live` until it has run or only a camera of its
 /// own is still starting, so that camera holds up nothing its sender sends next. One still
 /// starting answers as accepted and goes on.
@@ -2223,7 +2251,18 @@ fn remember_cleared(shared: &Shared, live: &Live) {
 
 /// Carries out one command with the turn held: alone, or shared across a macro's steps so a
 /// camera start can let it go once under way. The singer waits after one that changes the live slide.
+///
+/// It runs in its own task, so a caller that hangs up while a camera starts leaves none of it undone.
 async fn perform(shared: &Shared, command: Command, turn: Turn) -> Response {
+    let shared = shared.clone();
+    let task = tokio::spawn(async move { performed(&shared, command, turn).await });
+    task.await.unwrap_or_else(|error| {
+        tracing::error!(%error, "a live command stopped");
+        problem(ProblemCode::MediaStoreFailed, "see the engine log")
+    })
+}
+
+async fn performed(shared: &Shared, command: Command, turn: Turn) -> Response {
     if let Some(response) = following(shared) {
         return response;
     }

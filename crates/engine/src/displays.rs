@@ -9,6 +9,10 @@ use anyhow::{Context, Result, bail};
 use livepresenter_api::displays::{
     Chosen, Display, DisplayChoice, DisplayScreen, Placement, ScreenDisplay,
 };
+#[cfg(target_os = "macos")]
+use objc2::rc::Retained;
+#[cfg(target_os = "macos")]
+use objc2_app_kit::NSScreen;
 use serde::{Deserialize, Serialize};
 use winit::event_loop::ActiveEventLoop;
 use winit::monitor::MonitorHandle;
@@ -419,6 +423,24 @@ impl Kept {
         None
     }
 
+    /// This with each display kept under the model number older versions called it by,
+    /// `Monitor #1234`, given its name once it's seen again.
+    #[must_use]
+    pub fn named(mut self, displays: &[Display]) -> Self {
+        for screen in DisplayScreen::ALL {
+            if let KeptPlacement::Display { display: kept, .. } = self.of_mut(screen)
+                && kept.name.starts_with("Monitor #")
+                && let Some(now) = displays.iter().find(|now| {
+                    (now.width, now.height) == (kept.width, kept.height)
+                        && (now.id == kept.id || kept.in_place(now))
+                })
+            {
+                kept.name.clone_from(&now.name);
+            }
+        }
+        self
+    }
+
     #[must_use]
     pub fn plan(&self, screen: DisplayScreen, displays: &[Display]) -> Plan {
         match self.of(screen) {
@@ -496,6 +518,8 @@ pub fn list(event_loop: &ActiveEventLoop) -> Result<Vec<(Display, Option<Monitor
             .collect());
     }
     let main = event_loop.primary_monitor();
+    #[cfg(target_os = "macos")]
+    let screens = screens();
     Ok(event_loop
         .available_monitors()
         .enumerate()
@@ -504,6 +528,9 @@ pub fn list(event_loop: &ActiveEventLoop) -> Result<Vec<(Display, Option<Monitor
             let place = monitor.position();
             let display = Display {
                 id: id(&monitor, n),
+                #[cfg(target_os = "macos")]
+                name: name(&monitor, &screens),
+                #[cfg(not(target_os = "macos"))]
                 name: monitor
                     .name()
                     .unwrap_or_else(|| format!("Display {}", n + 1)),
@@ -512,6 +539,7 @@ pub fn list(event_loop: &ActiveEventLoop) -> Result<Vec<(Display, Option<Monitor
                 x: place.x,
                 y: place.y,
                 main: main.as_ref() == Some(&monitor),
+                mirrored: mirrored(&monitor),
             };
             (display, Some(monitor))
         })
@@ -522,6 +550,52 @@ pub fn list(event_loop: &ActiveEventLoop) -> Result<Vec<(Display, Option<Monitor
 fn id(monitor: &MonitorHandle, _: usize) -> String {
     use winit::platform::macos::MonitorHandleExtMacOS;
     monitor.native_id().to_string()
+}
+
+/// Each screen `AppKit` knows, by the number winit knows its monitor by.
+#[cfg(target_os = "macos")]
+pub fn screens() -> Vec<(u32, Retained<NSScreen>)> {
+    let Some(main_thread) = objc2::MainThreadMarker::new() else {
+        return Vec::new();
+    };
+    NSScreen::screens(main_thread)
+        .into_iter()
+        .filter_map(|screen| {
+            let number = screen
+                .deviceDescription()
+                .objectForKey(objc2_foundation::ns_string!("NSScreenNumber"))?
+                .downcast::<objc2_foundation::NSNumber>()
+                .ok()?;
+            Some((number.as_u32(), screen))
+        })
+        .collect()
+}
+
+/// The name macOS shows for a display. It numbers two of a kind while both are plugged in, which
+/// would rename one when the other goes, so the number is left off.
+#[cfg(target_os = "macos")]
+fn name(monitor: &MonitorHandle, screens: &[(u32, Retained<NSScreen>)]) -> String {
+    use winit::platform::macos::MonitorHandleExtMacOS;
+    let number = monitor.native_id();
+    let Some((_, screen)) = screens.iter().find(|(id, _)| *id == number) else {
+        return format!("Display {number}");
+    };
+    let name = screen.localizedName().to_string();
+    name.strip_suffix(')')
+        .and_then(|name| name.rsplit_once(" ("))
+        .filter(|(_, number)| number.parse::<u32>().is_ok())
+        .map_or(name.clone(), |(name, _)| name.to_owned())
+}
+
+#[cfg(target_os = "macos")]
+fn mirrored(monitor: &MonitorHandle) -> bool {
+    use winit::platform::macos::MonitorHandleExtMacOS;
+    objc2_core_graphics::CGDisplayIsInMirrorSet(monitor.native_id())
+}
+
+#[cfg(not(target_os = "macos"))]
+fn mirrored(_: &MonitorHandle) -> bool {
+    false
 }
 
 #[cfg(not(target_os = "macos"))]

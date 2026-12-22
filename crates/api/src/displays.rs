@@ -26,6 +26,9 @@ pub struct Display {
     pub y: i32,
     /// Whether it is the Mac's main display, with the menu bar: the operator's own screen.
     pub main: bool,
+    /// Whether macOS shows the same picture on it and another display, which isn't listed.
+    #[serde(default)]
+    pub mirrored: bool,
 }
 
 /// A screen that can go to one of the Mac's displays.

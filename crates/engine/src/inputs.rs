@@ -2,10 +2,11 @@
 //! network, shown live on the media layer. macOS's unique id names each camera, and `ndi:` and its
 //! name each NDI source, so a cue finds the same one again after a restart.
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -23,6 +24,8 @@ pub const INPUTS_ENV: &str = "LIVEPRESENTER_VIDEO_INPUTS";
 /// A camera offers only some rates and FFmpeg won't start on any other, so the common ones are
 /// tried in turn.
 const RATES: [&str; 6] = ["30", "29.97", "60", "59.94", "25", "50"];
+/// The rate each camera last started at, tried first, as each it refuses holds up a cut to it.
+static WORKED: Mutex<BTreeMap<String, &str>> = Mutex::new(BTreeMap::new());
 /// Long enough for a capture card to lock onto its signal.
 const FIRST_FRAME_WITHIN: Duration = Duration::from_secs(10);
 /// An NDI source sends as soon as it is connected, and a cue waiting longer outlasts the 10
@@ -107,7 +110,10 @@ pub fn start(tools: &Tools, ndi: &Ndi, input: &InputId, wanted: &Wanted) -> Resu
         let child = tools.feed(&dir.join(format!("{}.mp4", found.index)), width, height)?;
         return first_frame(child, width, height, wanted);
     }
-    for rate in RATES {
+    let worked = |rates: &BTreeMap<_, _>| rates.get(input.as_str()).copied();
+    let known = worked(&WORKED.lock().unwrap_or_else(PoisonError::into_inner));
+    let others = RATES.into_iter().filter(|rate| Some(*rate) != known);
+    for rate in known.into_iter().chain(others) {
         if !wanted() {
             bail!(REPLACED);
         }
@@ -115,6 +121,8 @@ pub fn start(tools: &Tools, ndi: &Ndi, input: &InputId, wanted: &Wanted) -> Resu
         match first_frame(child, width, height, wanted) {
             Ok(stream) => {
                 tracing::info!(name = %found.input.name, rate, "the input is live");
+                let mut rates = WORKED.lock().unwrap_or_else(PoisonError::into_inner);
+                rates.insert(input.as_str().to_owned(), rate);
                 return Ok(stream);
             }
             Err(error) => tracing::debug!(rate, "the input didn't start: {error:#}"),

@@ -1,7 +1,8 @@
 #!/bin/bash
 # Proves: Gives the engine made-up displays and reads `screens displays` and the audience frame: in a window the
 # canvas is 1920 by 1080; filling a 1024 by 768 projector makes it 1440 by 1080, the words already showing are laid
-# out again in the middle of the new shape and a box centred on that canvas lands centred in the frame; with the
+# out again in the middle of the new shape and a box centred on that canvas lands centred in the frame; so are words
+# when the same projector changes resolution, and words frozen on one shape and let go on another; with the
 # chosen projector unplugged the canvas keeps its shape; a 3840 by 1080 LED wall makes it 3840 wide with a box near
 # its right edge drawn there; chosen as a window it is 1920 again, the wall's box still showing falls past its edge
 # and a message shown on the wall is laid out again in the middle; a 4:3 picture showing in the window fills the
@@ -147,6 +148,19 @@ grep -q 'canvas shaped width=1440 height=1080' "$evidence/engine.log" && ok "the
 measure projector-words
 frame_holds projector-words "size == [1440, 1080] and white and abs((white[0] + white[2]) / 2 - 720) <= 6" \
   && ok "the words already showing are laid out again in the middle of a 1440 by 1080 frame" || fail "4:3 words: $(seen projector-words)"
+plug "$mac" "$(display 2 'EPSON 4:3' 1280 800)"
+shaped resized 1728 && measure resized && frame_holds resized "size == [1728, 1080] and white and abs((white[0] + white[2]) / 2 - 864) <= 6" \
+  && ok "the same projector at a new resolution reshapes the canvas and lays the words out again" || fail "a new resolution: $(head -c 300 "$evidence/displays-resized.json") $(seen resized)"
+"$cli" live freeze > /dev/null 2>> "$log" || fail "freezing: $(tail -n 2 "$log")"
+"$cli" screens display audience --window > /dev/null 2>> "$log"
+shaped thawed 1920
+"$cli" live unfreeze > /dev/null 2>> "$log"
+measure thawed
+frame_holds thawed "size == [1920, 1080] and white and abs((white[0] + white[2]) / 2 - 960) <= 6" \
+  && ok "words frozen on one shape and let go on another are laid out for the new one" || fail "words let go on another shape: $(seen thawed)"
+plug "$mac" "$(display 2 'EPSON 4:3' 1024 768)"
+wait_for "the projector at its old resolution" "'$cli' screens displays 2>/dev/null | grep -q 1024" && "$cli" screens display audience 2 > /dev/null 2>> "$log"
+shaped projector 1440 || fail "the 4:3 canvas again"
 "$cli" live show "HOPE" --theme centred > /dev/null 2>> "$log" || fail "showing the box: $(tail -n 2 "$log")"
 measure projector
 frame_holds projector "size == [1440, 1080] and red and abs((red[0] + red[2]) / 2 - 720) <= 2 and red[2] - red[0] in range(398, 402)" \

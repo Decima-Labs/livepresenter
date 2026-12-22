@@ -3110,6 +3110,11 @@
             "description": "Whether it is the Mac's main display, with the menu bar: the operator's own screen.",
             "type": "boolean"
           },
+          "mirrored": {
+            "default": false,
+            "description": "Whether macOS shows the same picture on it and another display, which isn't listed.",
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           },
@@ -9373,6 +9378,17 @@
           },
           "live": {
             "$ref": "#/components/schemas/Live"
+          },
+          "lost_input": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShowCue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The camera or NDI source that stopped sending while it was live, as it went up. It goes back\nup once it sends again, unless something else goes live or the screens are cleared first."
           },
           "lower_third": {
             "anyOf": [

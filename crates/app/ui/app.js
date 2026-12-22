@@ -3050,6 +3050,10 @@ function placeOf(screen) {
   return !chosen ? null : chosen.to === "display" ? `display:${chosen.display}` : chosen.to;
 }
 
+// macOS lists one display for all that show the same picture, so a projector mirroring this Mac isn't in the list.
+const MIRRORING = "macOS is mirroring this Mac's screen on another display. Turn mirroring off in System Settings › Displays.";
+const mirroring = () => Boolean(app.displays?.displays?.some((d) => d.mirrored));
+
 // The displays a screen can go on: those connected, and the one it waits for while that's unplugged.
 const displayOptions = (chosen) => [
   ...(app.displays?.displays ?? []).map((d) => el("option", { value: `display:${d.id}` }, d.main ? `${d.name} (this Mac's screen)` : d.name)),
@@ -3105,6 +3109,7 @@ function renderWelcome() {
   if (!screens) return;
   const others = (app.displays?.displays ?? []).filter((d) => !d.main);
   $("#welcomeScreensWhy").textContent = !welcome.picks ? "Looking for screens…"
+    : !others.length && mirroring() ? `${MIRRORING} Then open this again from Help.`
     : !others.length ? "Only this Mac's screen is connected. Plug in the projector, then open this again from Help."
       : `Found ${others.map((d) => d.name).join(" and ")}. Change any before you use them.`;
   const rows = welcome.picks ? [["audience", "Audience screen"], ["stage", "Stage screen"]].filter(([screen]) => placeOf(screen) !== null) : [];
@@ -8259,6 +8264,7 @@ function took(state) {
   app.timers = state?.timers ?? [];
   app.video = state?.video ?? null;
   app.level = state?.sound ?? null;
+  app.lostInput = state?.lost_input;
   if (state && app.audio !== undefined) app.audio = state.audio ?? NO_AUDIO;
   app.videoAt = performance.now();
   app.screens = { ...PLAIN_SCREENS, ...state?.screens };
@@ -8985,7 +8991,8 @@ function displayPicker(screen, up) {
     : { to: value });
   select.addEventListener("change", () => place(select.value, true));
   full.addEventListener("click", () => place(select.value, !(chosen.to === "display" && chosen.full_screen)));
-  const why = chosen.to === "display" && !chosen.connected ? "Not connected. Nothing shows until it's plugged back in or you choose another display."
+  const why = chosen.to === "display" && !chosen.connected && mirroring() ? `Nothing shows. ${MIRRORING}`
+    : chosen.to === "display" && !chosen.connected ? "Not connected. Nothing shows until it's plugged back in or you choose another display."
     : displays.windows || chosen.to === "off" ? "" : "Screens don't open windows on this Mac, so this is where it would go.";
   return el("div", { className: "shows-on" },
     el("div", { className: "pattern" }, el("span", { className: "k small" }, "Shows on"), select, full),
@@ -9179,18 +9186,20 @@ function lostOutputs() {
   if (app.link !== "up") return [];
   const screens = (app.displays?.screens ?? [])
     .filter((s) => s.chosen.to === "display" && !s.chosen.connected)
-    .map((s) => ({ name: s.chosen.name, what: `the ${SCREEN_NAMES[s.screen] ?? s.screen} screen shows nowhere`, pane: "screens" }));
+    .map((s) => ({ name: s.chosen.name, gone: mirroring() ? "can't be used while macOS mirrors this Mac's screen" : "unplugged", what: `the ${SCREEN_NAMES[s.screen] ?? s.screen} screen shows nowhere`, pane: "screens" }));
   const sound = [[app.sound?.chosen, "nothing plays"], [app.sound?.video, "video sound doesn't play"]]
     .filter(([chosen]) => chosen && !chosen.connected)
-    .map(([chosen, what]) => ({ name: chosen.name, what, pane: "sound" }));
-  return [...screens, ...sound];
+    .map(([chosen, what]) => ({ name: chosen.name, gone: "unplugged", what, pane: "sound" }));
+  const input = app.lostInput;
+  const inputs = input ? [{ name: cueLabel(input.cue), gone: "stopped sending", what: "it goes back up when it sends again", pane: "screens" }] : [];
+  return [...inputs, ...screens, ...sound];
 }
 
 function renderLost() {
   const lost = lostOutputs();
   const button = $("#lostOut");
   button.hidden = !lost.length;
-  const lines = lost.map((l) => `${l.name} unplugged: ${l.what}`);
+  const lines = lost.map((l) => `${l.name} ${l.gone}: ${l.what}`);
   if (app.link === "up") announce("lost", lines.length ? lines.join(". ") : "Every output is plugged in again");
   if (!lost.length) return;
   put(button.querySelector("[data-text]"), lines.length === 1 ? lines[0] : `${lines[0]} (and ${lines.length - 1} more)`);

@@ -466,6 +466,10 @@ pub struct State {
     /// it still up, so the following step goes on from it; absent once something else goes live.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub landed: Option<library::PlaylistPlace>,
+    /// The camera or NDI source that stopped sending while it was live, as it went up. It goes back
+    /// up once it sends again, unless something else goes live or the screens are cleared first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost_input: Option<ShowCue>,
 }
 
 impl State {

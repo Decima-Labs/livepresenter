@@ -906,8 +906,9 @@ impl Renderer {
     pub fn resize(&mut self, on: OnWindow, width: u32, height: u32) {
         let device = self.device.clone();
         if let Some(target) = self.target_of(on) {
-            target.config.width = width.max(1);
-            target.config.height = height.max(1);
+            let most = device.limits().max_texture_dimension_2d;
+            target.config.width = width.clamp(1, most);
+            target.config.height = height.clamp(1, most);
             target.surface.configure(&device, &target.config);
         }
     }
@@ -2626,7 +2627,13 @@ async fn open_gpu(
         .context("no GPU adapter can draw the audience screen")?;
     tracing::info!(adapter = ?adapter.get_info(), "GPU adapter chosen");
     let (device, queue) = adapter
-        .request_device(&wgpu::DeviceDescriptor::default())
+        .request_device(&wgpu::DeviceDescriptor {
+            required_limits: wgpu::Limits {
+                max_texture_dimension_2d: adapter.limits().max_texture_dimension_2d,
+                ..wgpu::Limits::default()
+            },
+            ..Default::default()
+        })
         .await
         .context("opening the GPU device")?;
     let (format, window) = target(surface, &adapter, &device)?;
@@ -2649,12 +2656,13 @@ fn target(
                 .find(wgpu::TextureFormat::is_srgb)
                 .or_else(|| capabilities.formats.first().copied())
                 .ok_or_else(|| anyhow!("the window surface offers no texture format"))?;
+            let most = device.limits().max_texture_dimension_2d;
             let config = wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 format,
                 color_space: wgpu::SurfaceColorSpace::Auto,
-                width: size.width.max(1),
-                height: size.height.max(1),
+                width: size.width.clamp(1, most),
+                height: size.height.clamp(1, most),
                 present_mode: wgpu::PresentMode::AutoVsync,
                 desired_maximum_frame_latency: 2,
                 alpha_mode: wgpu::CompositeAlphaMode::Auto,

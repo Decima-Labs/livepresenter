@@ -11,7 +11,9 @@ use livepresenter_api::displays::{
     Canvas, Display, DisplayChoice, DisplayScreen, Displays, Placement,
 };
 use livepresenter_api::layouts::{Content, Items};
-use livepresenter_api::library::{MediaId, PlaylistPlace, Scaling, Slide, StageLayoutId, TimerId};
+use livepresenter_api::library::{
+    Cue, MediaId, PlaylistPlace, Scaling, Slide, StageLayoutId, TimerId,
+};
 use livepresenter_api::lower_thirds::ShowLowerThird;
 use livepresenter_api::messages::ShownMessage;
 use livepresenter_api::props::{PROPS_MAX, ShownProp};
@@ -23,18 +25,22 @@ use livepresenter_api::screens::{
 use livepresenter_api::stage::{PerStage, StageScreen, StageView};
 use livepresenter_api::theme::Theme;
 use livepresenter_api::timers::Timer;
-use livepresenter_api::{Live, Playback, State};
+use livepresenter_api::{
+    AllLayers, Back, Clear, ClearLayers, Live, LiveCmd, Next, Playback, ShowCue, State,
+};
+use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
-use winit::event::WindowEvent;
+use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
+use winit::keyboard::{Key, NamedKey};
 use winit::monitor::MonitorHandle;
-use winit::window::{Fullscreen, Window, WindowId};
+use winit::window::{Window, WindowId};
 
 use crate::decklink::{Feed, Frame, Role};
 use crate::displays::{Kept, Plan};
 use crate::ndi::Ndi;
+use crate::output_window;
 use crate::render::{Capture, Draw, OnWindow, Picture, Placed, Renderer, Scene, pattern_bgra};
 use crate::timers::{Clocks, Outcome};
 use crate::video::{Looping, Sent};
@@ -190,6 +196,9 @@ const DISPLAY_LOOK: Duration = Duration::from_millis(500);
 
 /// How often a moving screen is drawn while it goes from one slide to the next.
 const TRANSITION_FRAME: Duration = Duration::from_millis(33);
+
+/// Two presses of Escape within this clear the screens, as in the operator app.
+const ESCAPE_TWICE: Duration = Duration::from_millis(1500);
 /// The verify loops make the screen this many milliseconds slow to take each video frame, up to a
 /// second, to see a video skip frames rather than pile them up while the screen is busy.
 const SLOW_SCREEN_ENV: &str = "LIVEPRESENTER_SLOW_SCREEN_MS";
@@ -380,6 +389,10 @@ pub struct App {
     /// Set while a stage screen is in a window, so its view is sent here.
     staging: Arc<Staging>,
     next_look: Instant,
+    /// Where a key pressed in an output's window goes.
+    presses: Option<UnboundedSender<LiveCmd>>,
+    /// When Escape was last pressed in one, as only two in a row clear the screens.
+    escaped: Option<Instant>,
     /// Holds the Mac awake while a screen is up.
     awake: crate::awake::Awake,
 }
@@ -391,6 +404,8 @@ struct Held {
     /// own once unfrozen.
     words_cleared: WordsCleared,
     frame: Option<Picture>,
+    /// The canvas when it froze: the words that froze are laid out again if it's another shape.
+    shape: (u32, u32),
     /// Pictures of items turned while frozen, behind the words or in the layout that froze, which
     /// the screens take when unfrozen.
     turned: Vec<Turned>,
@@ -447,6 +462,8 @@ impl App {
             stage_view: PerStage::default(),
             staging: Arc::default(),
             next_look: Instant::now(),
+            presses: None,
+            escaped: None,
             awake: crate::awake::Awake::default(),
         }
     }
@@ -462,6 +479,13 @@ impl App {
     #[must_use]
     pub fn recording(mut self, taps: crate::stream::Taps) -> Self {
         self.taps = Some(taps);
+        self
+    }
+
+    /// Sends what a key pressed in an output's window asks for to `presses`.
+    #[must_use]
+    pub fn pressing(mut self, presses: UnboundedSender<LiveCmd>) -> Self {
+        self.presses = Some(presses);
         self
     }
 
@@ -494,7 +518,7 @@ impl App {
         let window = if self.audience_window {
             let attributes = Window::default_attributes()
                 .with_title(format!("{} · Audience", livepresenter_api::PRODUCT_NAME))
-                .with_inner_size(LogicalSize::new(1280.0, 720.0))
+                .with_inner_size(output_window::SIZE)
                 .with_visible(false);
             Some(Arc::new(event_loop.create_window(attributes)?))
         } else {
@@ -529,16 +553,17 @@ impl App {
         let plan = kept.plan(DisplayScreen::Audience, &displays);
         if self.placed.as_ref() != Some(&plan) {
             tracing::info!(screen = "audience", plan = ?plan, "screen placed");
-            self.shape_canvas(&plan);
             let window = self
                 .screen
                 .as_ref()
                 .and_then(|screen| screen.window.as_ref());
             if let Some(window) = window {
-                put(window, &plan, &self.listed);
+                output_window::put(window, &plan, &self.listed);
             }
-            self.placed = Some(plan);
+            self.placed = Some(plan.clone());
         }
+        // A display keeps its number when its resolution changes.
+        self.shape_canvas(&plan);
         let plan = kept.plan(DisplayScreen::Stream, &displays);
         if self.stream_placed.as_ref() != Some(&plan) {
             tracing::info!(screen = "stream", plan = ?plan, "screen placed");
@@ -554,6 +579,25 @@ impl App {
                 tracing::info!(screen = stage.as_str(), plan = ?plan, "screen placed");
                 self.put_stage(event_loop, stage, &plan);
                 *self.stage_placed.of_mut(stage) = Some(plan);
+            }
+        }
+    }
+
+    /// Puts back each window that isn't where its plan says any more.
+    fn settle(&self) {
+        let Some(screen) = &self.screen else {
+            return;
+        };
+        let stages = screen.stages.iter().zip(self.stage_placed.iter());
+        for (window, plan) in [
+            (&screen.window, &self.placed),
+            (&screen.stream, &self.stream_placed),
+        ]
+        .into_iter()
+        .chain(stages)
+        {
+            if let (Some(window), Some(plan)) = (window, plan) {
+                output_window::settle(window, plan, &self.listed);
             }
         }
     }
@@ -623,7 +667,7 @@ impl App {
         if screen.stream.is_none() && *plan != Plan::Hidden {
             let attributes = Window::default_attributes()
                 .with_title(format!("{} · {STREAM}", livepresenter_api::PRODUCT_NAME))
-                .with_inner_size(LogicalSize::new(1280.0, 720.0))
+                .with_inner_size(output_window::SIZE)
                 .with_visible(false);
             let opened = event_loop
                 .create_window(attributes)
@@ -639,7 +683,7 @@ impl App {
             }
         }
         if let Some(window) = &screen.stream {
-            put(window, plan, &self.listed);
+            output_window::put(window, plan, &self.listed);
             window.request_redraw();
         }
     }
@@ -657,7 +701,7 @@ impl App {
                     livepresenter_api::PRODUCT_NAME,
                     stage_name(stage)
                 ))
-                .with_inner_size(LogicalSize::new(1280.0, 720.0))
+                .with_inner_size(output_window::SIZE)
                 .with_visible(false);
             let opened = event_loop
                 .create_window(attributes)
@@ -678,7 +722,7 @@ impl App {
             }
         }
         if let Some(window) = screen.stages.of(stage) {
-            put(window, plan, &self.listed);
+            output_window::put(window, plan, &self.listed);
             window.request_redraw();
         }
         self.staging.up.of(stage).store(
@@ -691,7 +735,7 @@ impl App {
     /// Notes which displays are plugged in beside each screen's own, and keeps that for after a
     /// restart. What can't be written still holds for as long as the engine runs.
     fn note_displays(&mut self, before: &[Display], displays: &[Display]) {
-        let noted = self.kept.clone().noted(before, displays);
+        let noted = self.kept.clone().named(displays).noted(before, displays);
         if noted == self.kept {
             return;
         }
@@ -711,13 +755,14 @@ impl App {
     }
 
     fn watches_displays(&self) -> bool {
-        DisplayScreen::ALL.into_iter().any(|screen| {
-            matches!(
-                self.kept.of(screen),
-                crate::displays::KeptPlacement::Display { .. }
-                    | crate::displays::KeptPlacement::Unchosen
-            )
-        })
+        self.audience_window
+            || DisplayScreen::ALL.into_iter().any(|screen| {
+                matches!(
+                    self.kept.of(screen),
+                    crate::displays::KeptPlacement::Display { .. }
+                        | crate::displays::KeptPlacement::Unchosen
+                )
+            })
     }
 
     fn choose_display(
@@ -782,6 +827,7 @@ impl App {
             ..Playback::default()
         });
         self.state.landed = None;
+        self.state.lost_input = None;
         let leaving = self.drawn();
         let cleared = std::mem::take(&mut self.state.screens.look.words_cleared);
         if let Some(held) = &mut self.held {
@@ -1030,12 +1076,16 @@ impl App {
         let screens = &mut self.state.screens;
         match op {
             ScreenOp::Freeze => {
-                self.held.get_or_insert_default();
+                self.held.get_or_insert_with(|| Held {
+                    shape: crate::render::canvas(),
+                    ..Held::default()
+                });
             }
             ScreenOp::Unfreeze => {
                 if let Some(held) = self.held.take()
                     && let Some(screen) = &mut self.screen
                 {
+                    let shaped = held.shape != crate::render::canvas();
                     if let Some(scene) = held.shown {
                         let moving = (!self.cut)
                             .then(|| (held_look, moved_by(screens.transitions, &self.state.live)));
@@ -1055,6 +1105,9 @@ impl App {
                                     turned.placed,
                                 );
                             }
+                        }
+                        if let Some(scene) = self.shown.as_ref().filter(|_| shaped) {
+                            screen.renderer.lay_out_words(&self.state.live, scene);
                         }
                     }
                     if let Some(frame) = held.frame {
@@ -1350,6 +1403,37 @@ impl App {
             .and_then(|it| it.stages.of(stage).as_ref())
         {
             window.request_redraw();
+        }
+    }
+
+    /// Steps or clears the screens for a key pressed in an output's window, as the operator app
+    /// does, so a click on an output doesn't take the keys and the clicker away.
+    fn press(&mut self, key: &KeyEvent) {
+        let Key::Named(named) = &key.logical_key else {
+            return;
+        };
+        if key.state != ElementState::Pressed || key.repeat {
+            return;
+        }
+        let escaped = self.escaped.take();
+        let all = LiveCmd::Clear(Clear {
+            layers: Some(ClearLayers::All(AllLayers::All)),
+        });
+        let command = match named {
+            NamedKey::ArrowRight | NamedKey::PageDown | NamedKey::Space => {
+                LiveCmd::Next(Next::default())
+            }
+            NamedKey::ArrowLeft | NamedKey::PageUp => LiveCmd::Back(Back::default()),
+            NamedKey::F1 => all,
+            NamedKey::Escape if escaped.is_some_and(|at| at.elapsed() < ESCAPE_TWICE) => all,
+            NamedKey::Escape => {
+                self.escaped = Some(Instant::now());
+                return;
+            }
+            _ => return,
+        };
+        if let Some(presses) = &self.presses {
+            let _ = presses.send(command);
         }
     }
 
@@ -1740,15 +1824,21 @@ impl App {
     fn video_ended(&mut self) {
         if let Some(video) = &mut self.state.video {
             video.playing = false;
-        } else if matches!(
-            self.state.live,
-            Live::Cue {
-                slide: Slide::Input { .. },
-                ..
-            }
-        ) {
+        } else if let Live::Cue {
+            cue: cue @ Cue::Input { .. },
+            index,
+            from,
+            ..
+        } = &self.state.live
+        {
+            let lost = ShowCue {
+                cue: cue.clone(),
+                slide: *index,
+                from: from.as_deref().cloned(),
+            };
             tracing::warn!("the live input stopped sending, so it's taken off the screens");
             self.apply(Live::Nothing, Scene::default());
+            self.state.lost_input = Some(lost);
         }
     }
 }
@@ -1758,6 +1848,7 @@ impl ApplicationHandler<UserEvent> for App {
         let watching = self.screen.is_some() && self.watches_displays();
         if watching && Instant::now() >= self.next_look {
             self.place(event_loop);
+            self.settle();
         }
         self.stay_awake();
         let look = watching.then_some(self.next_look);
@@ -1809,6 +1900,15 @@ impl ApplicationHandler<UserEvent> for App {
         let Some(screen) = &mut self.screen else {
             return;
         };
+        if let WindowEvent::KeyboardInput {
+            event,
+            is_synthetic: false,
+            ..
+        } = &event
+        {
+            self.press(event);
+            return;
+        }
         if matches!(event, WindowEvent::Occluded(false)) {
             screen.redraw_window(id);
             return;
@@ -1953,42 +2053,6 @@ impl ApplicationHandler<UserEvent> for App {
         if on_stage {
             self.staging.changed.notify_one();
         }
-    }
-}
-
-/// Puts a window where `plan` says: hidden, in a window macOS places, or on a display. A display
-/// with no monitor to put it on, as in a made-up list, hides it.
-fn put(window: &Window, plan: &Plan, listed: &[(Display, Option<MonitorHandle>)]) {
-    let monitor = |id: &str| {
-        listed
-            .iter()
-            .find(|(display, _)| display.id == id)
-            .and_then(|(_, monitor)| monitor.clone())
-    };
-    let on = match plan {
-        Plan::Window => {
-            window.set_fullscreen(None);
-            window.set_visible(true);
-            return;
-        }
-        Plan::On {
-            display,
-            full_screen,
-        } => monitor(display).map(|monitor| (monitor, *full_screen)),
-        Plan::Hidden => None,
-    };
-    let Some((monitor, full_screen)) = on else {
-        window.set_fullscreen(None);
-        window.set_visible(false);
-        return;
-    };
-    window.set_visible(true);
-    if full_screen {
-        window.set_fullscreen(Some(Fullscreen::Borderless(Some(monitor))));
-    } else {
-        window.set_fullscreen(None);
-        let at = monitor.position();
-        window.set_outer_position(winit::dpi::PhysicalPosition::new(at.x + 40, at.y + 40));
     }
 }
 
