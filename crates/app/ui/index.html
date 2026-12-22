@@ -404,12 +404,13 @@
       </section>
       <section class="spane" id="pane-record" hidden>
         <h1>Record &amp; stream</h1>
-        <p class="lead">Keep a copy of the service: a screen and everything you play, saved as a movie on this Mac. Its only sound is LivePresenter's own, the walk-in music and videos it plays. There is no microphone or sound desk in it, so preaching and singing won't be heard.</p>
+        <p class="lead">Keep a copy of the service: a screen and everything you play, saved as a movie on this Mac or a drive connected to it. Its only sound is LivePresenter's own, the walk-in music and videos it plays. There is no microphone or sound desk in it, so preaching and singing won't be heard.</p>
         <div class="kvlist boxed">
           <div><span class="k grow">Screen</span><select class="input" id="recFeed" aria-label="The screen to record"><option value="audience">Audience</option><option value="stream">Stream</option></select></div>
           <div><span class="k grow">Quality</span><select class="input" id="recFormat" aria-label="How the movie is saved"><option value="h264">H.264, plays anywhere</option><option value="hevc">HEVC, half the space</option><option value="prores">ProRes 422 HQ, for editing</option></select></div>
-          <div><span class="grow"><span class="k">Saved in</span><br><span class="v small" id="recFolder"></span></span><span class="v" id="recDisk"></span></div>
+          <div><span class="grow"><span class="k">Saved in</span><br><span class="v small" id="recFolder"></span></span><span class="v"><span id="recDisk"></span><button class="btn sm" type="button" id="recMovies" hidden>Use Movies</button><button class="btn sm" type="button" id="recChoose">Choose folder</button></span></div>
         </div>
+        <p class="err" id="recFolderErr" role="status" hidden></p>
         <div class="row recrow"><button class="btn primary" type="button" id="recBtn">Record</button><span class="rectime" id="recTime" role="timer" aria-live="off">0:00:00</span><span class="small" id="recSize"></span></div>
         <p class="small" id="recLast" hidden></p>
         <span class="err" id="recErr" role="alert" hidden></span>

@@ -88,6 +88,12 @@ function renderRecord() {
   }
   sayRun("record", going ? "Recording started" : "Recording stopped", stopped);
   put($("#recFolder"), rec.folder);
+  const away = $("#recFolderErr");
+  away.hidden = !rec.folder_problem;
+  put(away, rec.folder_problem ? `Recordings go to the Movies folder for now: ${rec.folder_problem}` : "");
+  $("#recMovies").hidden = !rec.chosen_folder;
+  $("#recMovies").disabled = Boolean(going);
+  $("#recChoose").disabled = Boolean(going);
   // Free space moves with everything else on the Mac, so it's written only while the pane shows it;
   // opening the pane reads it afresh.
   if (app.mode === "setup" && app.pane === "record") put($("#recDisk"), rec.disk_free_bytes == null ? "Free space unknown" : `${recordBytes(rec.disk_free_bytes)} free`);
@@ -116,24 +122,33 @@ function renderRecord() {
   put(last, going && rec.problem ? rec.problem : rec.problem ? `Stopped on its own: ${rec.problem}` : rec.last_file ? `Last recording: ${rec.last_file}` : "");
 }
 
-async function recordToggle() {
-  const btn = $("#recBtn");
-  const going = app.recorder?.recording;
-  btn.disabled = true;
+async function recordDo(work) {
   $("#recErr").hidden = true;
   try {
-    app.recorder = going
-      ? await invoke("record_stop")
-      : await invoke("record_start", { start: { feed: $("#recFeed").value, format: $("#recFormat").value } });
+    app.recorder = await work();
   } catch (fault) {
     put($("#recErr"), faultText(fault));
     $("#recErr").hidden = false;
   }
-  btn.disabled = false;
   renderRecord();
 }
 
+async function recordToggle() {
+  const btn = $("#recBtn");
+  const going = app.recorder?.recording;
+  btn.disabled = true;
+  await recordDo(() => (going
+    ? invoke("record_stop")
+    : invoke("record_start", { start: { feed: $("#recFeed").value, format: $("#recFormat").value } })));
+  btn.disabled = false;
+}
+
 $("#recBtn").addEventListener("click", recordToggle);
+$("#recMovies").addEventListener("click", () => recordDo(() => invoke("record_folder_set", { choice: { folder: null } })));
+$("#recChoose").addEventListener("click", () => recordDo(async () => {
+  const folder = await (window.__drive?.pickFolder ?? (() => invoke("pick_record_folder")))();
+  return folder ? invoke("record_folder_set", { choice: { folder } }) : app.recorder;
+}));
 setInterval(() => {
   recordTick += 1;
   if ((app.mode === "setup" && app.pane === "record") || app.recorder?.recording || recordTick % 5 === 0) loadRecord();

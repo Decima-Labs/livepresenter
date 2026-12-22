@@ -62,6 +62,14 @@ pub(crate) const STOP_RECORDING: Operation = Operation {
     summary: "Stop the recording and finish its movie, as a macro's step; with none going there is nothing to do",
 };
 
+/// Where recordings go.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct RecordFolder {
+    /// The full path of a folder on this Mac or a drive connected to it; null for the Movies folder.
+    pub folder: Option<String>,
+}
+
 /// The recording going on now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -90,14 +98,19 @@ pub struct Recording {
 pub struct RecordStatus {
     /// Null while nothing is recording.
     pub recording: Option<Recording>,
-    /// The folder recordings go in.
+    /// The folder the next recording goes in.
     pub folder: String,
+    /// The folder chosen for recordings; null for the Movies folder.
+    pub chosen_folder: Option<String>,
+    /// Why recordings go in the Movies folder rather than the one chosen, such as its drive not
+    /// being connected; null when nothing is wrong.
+    pub folder_problem: Option<String>,
     /// Free space on the disk that folder is on, in bytes; null when it can't be read.
     pub disk_free_bytes: Option<u64>,
     /// The file the last recording made, once it has finished.
     pub last_file: Option<String>,
     /// Why the last recording stopped on its own, if it did; while one is going, what had it go on
-    /// in a new file, if anything did.
+    /// in a new file or outside the folder chosen, if anything did.
     pub problem: Option<String>,
 }
 
@@ -125,7 +138,7 @@ pub(crate) fn add_paths(
             },
             "post": {
                 "operationId": "record_start",
-                "summary": "Start recording the audience or stream screen, with only the sound LivePresenter plays (no microphone or sound desk), to a movie file in the Movies folder",
+                "summary": "Start recording the audience or stream screen, with only the sound LivePresenter plays (no microphone or sound desk), to a movie file in the folder chosen, or the Movies folder",
                 "x-scope": "live:control",
                 "x-cli": "record start",
                 "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<RecordStart>().to_value() } } },
@@ -137,6 +150,19 @@ pub(crate) fn add_paths(
                 "x-scope": "live:control",
                 "x-cli": "record stop",
                 "responses": ok("The finished file, in last_file"),
+            },
+        }),
+    );
+    paths.insert(
+        routes::RECORD_FOLDER.into(),
+        json!({
+            "put": {
+                "operationId": "record_folder_set",
+                "summary": "Choose the folder recordings go in, such as one on an external drive; they go to the Movies folder while that drive is away",
+                "x-scope": "admin",
+                "x-cli": "record folder",
+                "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<RecordFolder>().to_value() } } },
+                "responses": ok("Where recordings go now"),
             },
         }),
     );

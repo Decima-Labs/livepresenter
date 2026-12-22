@@ -94,10 +94,10 @@ fn unsealed(secret: Vec<u8>) -> Option<(String, String)> {
 
 impl Streamer {
     /// # Errors
-    /// stream.json can't be read.
+    /// stream.json or record-folder.json can't be read.
     pub fn open(home: &Path) -> anyhow::Result<Self> {
         Ok(Self {
-            tap: Recorder::in_movies(home),
+            tap: Recorder::open(home)?,
             kept: Store::open(home.join(STREAM_FILE))?,
             key: Item::new(SERVICE, ACCOUNT),
             destination: Mutex::default(),
@@ -408,10 +408,10 @@ pub struct Taps {
 
 impl Taps {
     /// # Errors
-    /// stream.json can't be read.
+    /// stream.json or record-folder.json can't be read.
     pub fn open(home: &Path) -> anyhow::Result<Self> {
         Ok(Self {
-            record: Recorder::in_movies(home),
+            record: Recorder::open(home)?,
             stream: Arc::new(Streamer::open(home)?),
         })
     }

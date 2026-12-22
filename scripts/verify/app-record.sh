@@ -4,7 +4,9 @@
 # counts up there and in a REC pill by On Air that stays when the operator goes back to the show, the size line names
 # the FFmpeg encoder and frames held, and the feed and quality can't change while it records. Stop finishes the movie,
 # names it as the last recording and hides the pill, and the movie holds HEVC video and AAC sound. A recording started
-# from the CLI shows in the app too. A recording whose encoder dies goes on, and Setup says it is in a new file; one
+# from the CLI shows in the app too. Choose folder has recordings go to a folder picked on another drive; with the drive
+# ejected the pane says they go to the Movies folder for now and why, Use Movies ends that, and neither can be changed
+# while it records. A recording whose encoder dies goes on, and Setup says it is in a new file; one
 # whose every encoder dies is named in the status bar and by On Air as stopped, with why, in the show and in Setup,
 # said to a screen reader without moving the focus; it stays until clicked, which opens Setup › Record, or until the
 # next recording starts, and an ordinary Stop warns of nothing. On a disk with room for under an hour the REC pill
@@ -18,7 +20,7 @@
 export LIVEPRESENTER_HEADLESS=1
 loop=app-record
 usage="usage: scripts/verify/app-record.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, records the audience screen from Setup › Record and checks the button, the time, the disk space, the REC pill and the finished movie"
-snap='const x=(s)=>($(s)||{}).textContent||"";const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",setupBtn:!!$(".modes [data-mode=setup]"),pane:v("#setup")&&v("#pane-record"),run:v("#run"),folder:x("#recFolder"),disk:x("#recDisk"),btn:x("#recBtn"),pressed:$("#recBtn").getAttribute("aria-pressed"),time:x("#recTime"),size:x("#recSize"),pill:v("#recPill")?x("#recPillTime"):"",last:v("#recLast")?x("#recLast"):"",err:v("#recErr")?x("#recErr"):"",locked:$("#recFeed").disabled&&$("#recFormat").disabled,pillState:$("#recPill").dataset.state||"",warned:v("#stoppedOut")?x("#stoppedOut"):"",said:x("#said"),focus:document.activeElement?.dataset.mode||document.activeElement?.id||""}'
+snap='const x=(s)=>($(s)||{}).textContent||"";const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",setupBtn:!!$(".modes [data-mode=setup]"),pane:v("#setup")&&v("#pane-record"),run:v("#run"),folder:x("#recFolder"),disk:x("#recDisk"),btn:x("#recBtn"),pressed:$("#recBtn").getAttribute("aria-pressed"),time:x("#recTime"),size:x("#recSize"),pill:v("#recPill")?x("#recPillTime"):"",last:v("#recLast")?x("#recLast"):"",err:v("#recErr")?x("#recErr"):"",note:v("#recFolderErr")?x("#recFolderErr"):"",useMovies:v("#recMovies"),locked:["#recFeed","#recFormat","#recMovies","#recChoose"].every(s=>$(s)?.disabled),pillState:$("#recPill").dataset.state||"",warned:v("#stoppedOut")?x("#stoppedOut"):"",said:x("#said"),focus:document.activeElement?.dataset.mode||document.activeElement?.id||""}'
 read -r _ _ ffmpeg_cache < <("$(git rev-parse --show-toplevel)/scripts/lgpl-ffmpeg.sh") || { echo "$loop: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
@@ -40,7 +42,7 @@ holds "$evidence/status-going.json" 'r["recording"]["format"]=="hevc" and r["rec
   && [ "$(ui going pressed)" = true ] && [[ "$(ui going pill)" == "REC 0:00:0"* ]] && [ "$(ui going locked)" = True ] \
   && [[ "$(ui going size)" == *"$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["recording"]["encoder"])' "$evidence/status-going.json")"* ]] \
   && [[ "$(ui going size)" == *" held"* ]] \
-  && ok "Record starts an HEVC recording: the button says Stop, the time reads $(ui going time), the size $(ui going size), the pill $(ui going pill), with feed and quality locked" \
+  && ok "Record starts an HEVC recording: the button says Stop, the time reads $(ui going time), the size $(ui going size), the pill $(ui going pill), with feed, quality and folder locked" \
   || fail "while recording: $(cat "$evidence/going.json") $(cat "$evidence/status-going.json")"
 
 [ "$(ui going said)" = "Recording started" ] && ok "a screen reader is told the recording started" || fail "said as it started: $(ui going said)"
@@ -54,6 +56,22 @@ file="$(ui stopped last)"; file="${file#Last recording: }"
 "$ffmpeg_cache/bin/ffprobe" -v error -show_entries stream=codec_type,codec_name -of json "$file" > "$evidence/probe.json" 2>> "$log"
 holds "$evidence/probe.json" '[(s["codec_type"],s["codec_name"]) for s in r["streams"]]==[("video","hevc"),("audio","aac")]' \
   && ok "the movie holds HEVC video and AAC sound" || fail "the movie: $(cat "$evidence/probe.json")"
+
+ssd="$scratch/SSD"
+trap 'hdiutil detach -quiet -force "$ssd" 2> /dev/null; hdiutil detach -quiet -force "$movies" 2> /dev/null; cleanup' EXIT
+setup hdiutil create -quiet -size 800m -type SPARSE -fs APFS -volname app-record-loop "$scratch/small.sparseimage"
+setup mkdir -p "$ssd"
+setup hdiutil attach -quiet -nobrowse -noautoopen -mountpoint "$ssd" "$scratch/small.sparseimage"
+ask chosen 'd.pickFolder=async()=>'"'$ssd'"';try{d.$("#recChoose")?.click();await d.until(s=>s.folder==='"'$ssd'"'&&s.useMovies)}finally{delete d.pickFolder}'
+[ "$(ui chosen note)" = "" ] && [ "$(ui chosen err)" = "" ] && [[ "$(ui chosen disk)" == *" MB free" ]] \
+  && ok "Choose folder has recordings go to $(ui chosen folder), with $(ui chosen disk)" || fail "a folder picked on another drive: $(cat "$evidence/chosen.json")"
+setup hdiutil detach -quiet -force "$ssd"
+ask ejected "await d.until(s=>s.note!==''&&s.folder==='$movies')"
+[[ "$(ui ejected note)" == "Recordings go to the Movies folder for now: the drive SSD isn't connected" ]] \
+  && ok "with the drive ejected the pane says: $(ui ejected note)" || fail "with the drive ejected: $(cat "$evidence/ejected.json")"
+ask use-movies "d.\$('#recMovies')?.click();await d.until(s=>s.note===''&&!s.useMovies&&s.folder==='$movies')"
+[ "$(ui use-movies useMovies)" = False ] && [ "$(ui use-movies note)" = "" ] && [ "$(ui ejected useMovies)" = True ] \
+  && ok "Use Movies ends that" || fail "after Use Movies: $(cat "$evidence/use-movies.json")"
 
 setup_to /dev/null "$cli" record start
 [ "$(ui stopped said)" = "Recording stopped" ] && ok "and that it stopped" || fail "said as it stopped: $(ui stopped said)"
@@ -99,8 +117,6 @@ ask ended 'await d.until(s=>s.btn==="Record"&&s.pill==="")'
 
 # A disk of 800 MB in place of the recordings folder has room for a few minutes. The start is said with it when
 # the app hears of both at once.
-trap 'hdiutil detach -quiet -force "$movies" 2> /dev/null; cleanup' EXIT
-setup hdiutil create -quiet -size 800m -type SPARSE -fs APFS -volname app-record-loop "$scratch/small.sparseimage"
 setup hdiutil attach -quiet -nobrowse -noautoopen -mountpoint "$movies" "$scratch/small.sparseimage"
 setup_to /dev/null "$cli" record start
 ask short 'd.$(".modes [data-mode=run]").click();await d.until(s=>s.run&&s.pillState==="short"&&/room/.test(s.said))'

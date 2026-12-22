@@ -1,26 +1,31 @@
 //! Recording a screen with the mixed sound ([`crate::record`]): whether one is going, starting
-//! one and stopping it.
+//! one, stopping it and choosing the folder they go in.
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Extension, State};
 use axum::response::{IntoResponse, Response};
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Json, Router};
-use livepresenter_api::record::RecordStart;
+use livepresenter_api::record::{RecordFolder, RecordStart};
 use livepresenter_api::{ArmedScope, ProblemCode, Scope, routes};
 
-use super::{Access, Shared, guarded, object_body, problem, unarmed_agent};
+use super::{Access, Door, Shared, guarded, object_body, problem, unarmed_agent};
 use crate::app::UserEvent;
 use crate::record::Refusal;
 use crate::tokens::Caller;
 
 pub(super) fn routes() -> Router<Shared> {
-    Router::new().route(
-        routes::RECORD,
-        guarded(Access::Scope(Scope::LiveView), get(status))
-            .merge(guarded(Access::Scope(Scope::LiveControl), post(start)))
-            .merge(guarded(Access::Scope(Scope::LiveControl), delete(stop))),
-    )
+    Router::new()
+        .route(
+            routes::RECORD,
+            guarded(Access::Scope(Scope::LiveView), get(status))
+                .merge(guarded(Access::Scope(Scope::LiveControl), post(start)))
+                .merge(guarded(Access::Scope(Scope::LiveControl), delete(stop))),
+        )
+        .route(
+            routes::RECORD_FOLDER,
+            guarded(Access::Person(Scope::Admin), put(choose_folder)),
+        )
 }
 
 /// Records on in a new file when the engine last stopped mid-recording without meaning to.
@@ -39,6 +44,35 @@ async fn status(State(shared): State<Shared>) -> Response {
     let recorder = shared.bus.taps().record.clone();
     match tokio::task::spawn_blocking(move || recorder.status()).await {
         Ok(status) => Json(status).into_response(),
+        Err(_) => problem(ProblemCode::RecordFailed, "the recorder stopped"),
+    }
+}
+
+async fn choose_folder(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    Extension(door): Extension<Door>,
+    body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
+) -> Response {
+    if door != Door::Local {
+        return problem(
+            ProblemCode::FarDevice,
+            "only a person on this Mac can choose where recordings go",
+        );
+    }
+    let RecordFolder { folder } = match object_body(body) {
+        Ok(choice) => choice,
+        Err(response) => return *response,
+    };
+    let recorder = shared.bus.taps().record.clone();
+    let chosen =
+        tokio::task::spawn_blocking(move || recorder.choose_folder(folder.map(Into::into))).await;
+    match chosen {
+        Ok(Ok(status)) => {
+            tracing::info!(by = caller.id, folder = %status.folder, "chose where recordings go");
+            Json(status).into_response()
+        }
+        Ok(Err(refusal)) => refused(&refusal),
         Err(_) => problem(ProblemCode::RecordFailed, "the recorder stopped"),
     }
 }
@@ -103,6 +137,7 @@ fn refused(refusal: &Refusal) -> Response {
     let code = match refusal {
         Refusal::Recording => ProblemCode::Recording,
         Refusal::NotRecording => ProblemCode::NotRecording,
+        Refusal::BadFolder(_) => ProblemCode::InvalidRequest,
         Refusal::Failed(_) => ProblemCode::RecordFailed,
     };
     problem(code, &refusal.to_string())

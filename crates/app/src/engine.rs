@@ -491,6 +491,14 @@ pub fn record_stop(
 }
 
 #[tauri::command(async)]
+pub fn record_folder_set(
+    engine: tauri::State<'_, Engine>,
+    choice: livepresenter_api::record::RecordFolder,
+) -> Result<livepresenter_api::record::RecordStatus, Fault> {
+    Ok(engine.client()?.record_folder_set(&choice)?)
+}
+
+#[tauri::command(async)]
 pub fn stream(engine: tauri::State<'_, Engine>) -> Result<StreamStatus, Fault> {
     Ok(engine.client()?.stream()?)
 }
@@ -1053,13 +1061,23 @@ pub fn sync_places() -> Vec<SyncPlace> {
 /// since nothing a loop starts may put a window on screen.
 #[tauri::command]
 pub async fn pick_folder() -> Result<Option<String>, Fault> {
+    chosen_folder("Choose the folder to sync through").await
+}
+
+/// The same picker, for the folder recordings go in.
+#[tauri::command]
+pub async fn pick_record_folder() -> Result<Option<String>, Fault> {
+    chosen_folder("Choose the folder recordings go in").await
+}
+
+async fn chosen_folder(title: &str) -> Result<Option<String>, Fault> {
     if headless() {
         return Err(Fault::NoPicker {
             detail: "the folder picker doesn't open in a headless run",
         });
     }
     let Some(picked) = rfd::AsyncFileDialog::new()
-        .set_title("Choose the folder to sync through")
+        .set_title(title)
         .pick_folder()
         .await
     else {

@@ -648,6 +648,21 @@ impl Client {
         self.delete_json(routes::RECORD)
     }
 
+    pub fn record_folder_set(
+        &self,
+        choice: &crate::record::RecordFolder,
+    ) -> Result<crate::record::RecordStatus, ClientError> {
+        Ok(accept(
+            self.authorized(
+                self.agent
+                    .put(format!("{}{}", self.base, routes::RECORD_FOLDER)),
+            )
+            .send_json(choice)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
     pub fn stream(&self) -> Result<crate::stream::StreamStatus, ClientError> {
         self.get_json(routes::STREAM)
     }

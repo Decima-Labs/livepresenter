@@ -48,7 +48,7 @@ pub fn run(action: SyncAction, client: &Client) -> Result<String> {
     })
 }
 
-fn absolute(folder: &std::path::Path) -> Result<String> {
+pub(crate) fn absolute(folder: &std::path::Path) -> Result<String> {
     let folder = std::path::absolute(folder)
         .with_context(|| format!("finding where {} is", folder.display()))?;
     folder

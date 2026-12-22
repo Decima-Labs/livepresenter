@@ -6,7 +6,7 @@
 //! on in a new file as it starts again, and names the one the crash ended.
 
 use std::io::{ErrorKind, Read as _, Seek as _, SeekFrom, Write as _};
-use std::os::unix::fs::DirBuilderExt as _;
+use std::os::unix::fs::{DirBuilderExt as _, MetadataExt as _};
 use std::os::unix::net::UnixListener;
 use std::path::{Path, PathBuf};
 use std::process::Child;
@@ -16,8 +16,10 @@ use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use livepresenter_api::record::{RecordFeed, RecordFormat, RecordStart, RecordStatus, Recording};
+use rustix::fs::Access;
 
 use crate::ffmpeg::{Encode, SOUND_RATE, Tools, record_encoder};
+use crate::settings::Store;
 
 const RATE: u64 = 30;
 /// The sound sent lags the picture by this much, so the mix's next batch has usually arrived
@@ -67,6 +69,8 @@ pub enum Refusal {
     #[error("nothing is recording")]
     NotRecording,
     #[error("{0}")]
+    BadFolder(String),
+    #[error("{0}")]
     Failed(String),
 }
 
@@ -86,9 +90,51 @@ pub struct Recorder {
 struct Inner {
     state: Mutex<State>,
     ended: Condvar,
-    folder: PathBuf,
+    movies: PathBuf,
+    /// The folder recordings go in instead, if one was chosen.
+    chosen: Store<Option<Chosen>>,
     /// Where the recording going to a file is kept while it goes.
     kept: PathBuf,
+}
+
+/// A folder chosen for recordings and where its drive was mounted then. A folder left at that path
+/// while the drive is away is on another drive, which a recording there would fill instead.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Chosen {
+    folder: PathBuf,
+    drive: PathBuf,
+}
+
+impl Chosen {
+    fn check(&self) -> Result<(), String> {
+        let nearest = nearest_folder(&self.folder);
+        if nearest.and_then(drive_of).as_ref() != Some(&self.drive) {
+            let drive = self.drive.file_name().unwrap_or(self.drive.as_os_str());
+            return Err(format!("the drive {} isn't connected", drive.display()));
+        }
+        nearest
+            .map_or(Ok(()), |folder| {
+                rustix::fs::access(folder, Access::WRITE_OK)
+            })
+            .map_err(|error| self.unwritable(&error.into()))
+    }
+
+    /// Checks by writing a file there too, which has macOS ask now whether the app may.
+    fn try_out(&self) -> Result<(), String> {
+        self.check()?;
+        let probe = self
+            .folder
+            .join(format!(".livepresenter-{}", std::process::id()));
+        std::fs::create_dir_all(&self.folder)
+            .and_then(|()| std::fs::write(&probe, b"LivePresenter"))
+            .and_then(|()| std::fs::remove_file(&probe))
+            .map_err(|error| self.unwritable(&error))
+    }
+
+    fn unwritable(&self, error: &std::io::Error) -> String {
+        format!("{} can't be written to: {error}", self.folder.display())
+    }
 }
 
 /// The recording to a file that was going, as kept.
@@ -126,11 +172,13 @@ struct Job {
 }
 
 impl Recorder {
-    /// Recordings go in the user's Movies folder, or in the engine's home when there's no `HOME`;
-    /// the folder is made when the first starts.
-    #[must_use]
-    pub fn in_movies(engine_home: &Path) -> Self {
-        let folder = std::env::var_os("HOME")
+    /// Recordings go in the folder chosen, else in the user's Movies folder, or in the engine's
+    /// home when there's no `HOME`; the folder is made when the first starts.
+    ///
+    /// # Errors
+    /// The file that keeps the folder chosen can't be read.
+    pub fn open(engine_home: &Path) -> anyhow::Result<Self> {
+        let movies = std::env::var_os("HOME")
             .filter(|home| Path::new(home).is_absolute())
             .map_or_else(
                 || engine_home.join("Recordings"),
@@ -143,16 +191,53 @@ impl Recorder {
         let inner = Inner {
             state: Mutex::default(),
             ended: Condvar::new(),
-            folder,
+            movies,
+            chosen: Store::open(engine_home.join(livepresenter_api::home::RECORD_FOLDER_FILE))?,
             kept: engine_home.join(livepresenter_api::home::RECORDING_FILE),
         };
-        Self {
+        Ok(Self {
             inner: Arc::new(inner),
-        }
+        })
+    }
+
+    /// Has recordings go in `folder` from the next file on, or in the Movies folder for none.
+    ///
+    /// # Errors
+    /// The folder isn't there, can't be written to, or couldn't be kept.
+    pub fn choose_folder(&self, folder: Option<PathBuf>) -> Result<RecordStatus, Refusal> {
+        let chosen = folder
+            .map(|folder| {
+                let drive = Some(&folder)
+                    .filter(|folder| folder.is_absolute() && folder.is_dir())
+                    .and_then(|folder| drive_of(folder))
+                    .ok_or_else(|| format!("{} isn't a folder on this Mac", folder.display()))?;
+                let chosen = Chosen { folder, drive };
+                chosen.try_out().map(|()| chosen)
+            })
+            .transpose()
+            .map_err(Refusal::BadFolder)?;
+        self.inner
+            .chosen
+            .set(chosen)
+            .map_err(|error| Refusal::Failed(format!("the folder couldn't be kept: {error:#}")))?;
+        Ok(self.status())
     }
 
     pub fn status(&self) -> RecordStatus {
-        let free = disk_free(&self.inner.folder);
+        let chosen = self.inner.chosen.get();
+        let folder_problem = chosen.as_ref().and_then(|chosen| chosen.check().err());
+        let folder = match &chosen {
+            Some(chosen) if folder_problem.is_none() => &chosen.folder,
+            _ => &self.inner.movies,
+        };
+        let free = disk_free(folder);
+        let going = self
+            .inner
+            .lock()
+            .job
+            .as_ref()
+            .and_then(|job| job.file.clone());
+        let left = going.as_deref().and_then(disk_free);
         let state = self.inner.lock();
         RecordStatus {
             recording: state.job.as_ref().and_then(|job| {
@@ -168,10 +253,14 @@ impl Recorder {
                     seconds,
                     bytes,
                     frames_held: job.held,
-                    seconds_left: free.map(|free| free.saturating_sub(DISK_SPARE) / rate),
+                    seconds_left: left.map(|left| left.saturating_sub(DISK_SPARE) / rate),
                 })
             }),
-            folder: self.inner.folder.display().to_string(),
+            folder: folder.display().to_string(),
+            chosen_folder: chosen
+                .as_ref()
+                .map(|chosen| chosen.folder.display().to_string()),
+            folder_problem,
             disk_free_bytes: free,
             last_file: state
                 .last_file
@@ -238,14 +327,10 @@ impl Recorder {
         let format = start.format.unwrap_or_default();
         let feed = start.feed.unwrap_or_default();
         let encoder = record_encoder(format, tools.h264_encoder(), tools.hevc_encoder());
-        let folder = &self.inner.folder;
-        std::fs::create_dir_all(folder).map_err(|error| {
-            Refusal::Failed(format!("{} couldn't be made: {error}", folder.display()))
-        })?;
-        if disk_full(folder) {
+        let (file, elsewhere) = self.inner.next_file().map_err(Refusal::Failed)?;
+        if disk_full(&file) {
             return Err(Refusal::Failed(DISK_FULL.to_owned()));
         }
-        let file = new_file(folder);
         let tools = tools.clone();
         let spawn: Spawn = Box::new(move |sound, log, file| {
             let file = file.unwrap_or(Path::new(""));
@@ -254,7 +339,12 @@ impl Recorder {
         let first = Some(file.clone());
         self.begin(feed, format, encoder.clone(), first, size, spawn)?;
         tracing::info!(file = %file.display(), ?feed, ?format, encoder = %encoder, "recording");
-        self.inner.keep(&self.inner.lock());
+        let mut state = self.inner.lock();
+        self.inner.keep(&state);
+        if state.job.is_some() && elsewhere.is_some() {
+            state.problem = elsewhere;
+        }
+        drop(state);
         Ok(self.status())
     }
 
@@ -417,6 +507,22 @@ impl Inner {
         }
     }
 
+    /// The next recording's file, its folder made, and why that isn't the folder chosen.
+    fn next_file(&self) -> Result<(PathBuf, Option<String>), String> {
+        let mut elsewhere = None;
+        if let Some(chosen) = self.chosen.get() {
+            match chosen.try_out() {
+                Ok(()) => return Ok((new_file(&chosen.folder), None)),
+                Err(why) => {
+                    elsewhere = Some(format!("{why}; recording to {}", self.movies.display()));
+                }
+            }
+        }
+        std::fs::create_dir_all(&self.movies)
+            .map_err(|error| format!("{} couldn't be made: {error}", self.movies.display()))?;
+        Ok((new_file(&self.movies), elsewhere))
+    }
+
     /// Starts another encoder for what the last one failed at, `why`; a recording goes on in a
     /// new file.
     fn again(&self, spawn: &Spawn, why: &str) -> Result<Encoder, String> {
@@ -425,7 +531,7 @@ impl Inner {
             .job
             .as_ref()
             .is_some_and(|job| job.file.is_some());
-        let file = to_file.then(|| new_file(&self.folder));
+        let (file, elsewhere) = to_file.then(|| self.next_file()).transpose()?.unzip();
         let encoder = launch(spawn, file.as_deref())?;
         let mut state = self.lock();
         let Some(job) = &mut state.job else {
@@ -436,6 +542,7 @@ impl Inner {
         if to_file {
             let ended = std::mem::replace(&mut job.file, file);
             state.last_file = ended;
+            let why = elsewhere.flatten().unwrap_or_else(|| why.to_owned());
             state.problem = Some(format!("{why}; recording on in a new file"));
             self.keep(&state);
         }
@@ -760,9 +867,20 @@ fn disk_full(path: &Path) -> bool {
     disk_free(path).is_some_and(|free| free < DISK_SPARE)
 }
 
-/// Free space on the disk `folder` is on, or on its nearest folder that exists.
-pub(crate) fn disk_free(folder: &Path) -> Option<u64> {
-    let existing = folder.ancestors().find(|dir| dir.is_dir())?;
-    let stats = rustix::fs::statvfs(existing).ok()?;
+/// Free space on the disk `path` is on, or on its nearest folder that exists.
+pub(crate) fn disk_free(path: &Path) -> Option<u64> {
+    let stats = rustix::fs::statvfs(nearest_folder(path)?).ok()?;
     stats.f_bavail.checked_mul(stats.f_frsize)
+}
+
+fn nearest_folder(path: &Path) -> Option<&Path> {
+    path.ancestors().find(|dir| dir.is_dir())
+}
+
+/// Where the drive `folder` is on is mounted.
+fn drive_of(folder: &Path) -> Option<PathBuf> {
+    let drive = std::fs::metadata(folder).ok()?.dev();
+    let on_it = |dir: &&Path| std::fs::metadata(dir).is_ok_and(|meta| meta.dev() == drive);
+    let top = folder.ancestors().take_while(on_it).last()?;
+    Some(top.to_owned())
 }
