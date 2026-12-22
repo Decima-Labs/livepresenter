@@ -89,42 +89,47 @@ pub enum Opens {
     Media,
 }
 
-/// How far a bring has got through the library's songs, for another thread to show, and that
-/// thread's request to stop after the song under way.
+/// How far a bring has got through the library's songs, then its playlists, for another thread to
+/// show, and that thread's request to stop.
 #[derive(Debug, Default)]
 pub struct Progress {
     done: AtomicUsize,
     total: AtomicUsize,
-    playlists: AtomicBool,
-    whole: AtomicBool,
+    playlists_done: AtomicUsize,
+    playlists: AtomicUsize,
     stop: AtomicBool,
 }
 
-/// The songs a bring has finished, of all it found, whether playlists come after them, and
-/// whether it went through all of it.
+/// The songs and playlists a bring has finished, of all it found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Songs {
     pub done: usize,
     pub total: usize,
-    /// The library holds playlists, which come over once every song has.
-    pub playlists: bool,
-    /// The bring went through every song and playlist: false while it runs, and once it stops
-    /// short, leaving the rest for another bring.
+    pub playlists_done: usize,
+    /// The playlists the library holds, which come over once every song has.
+    pub playlists: usize,
+    /// The bring went through every song and playlist: false once it stops short, leaving the
+    /// rest for another bring.
     pub whole: bool,
 }
 
 impl Progress {
     #[must_use]
     pub fn songs(&self) -> Songs {
+        let read = |count: &AtomicUsize| count.load(Ordering::Relaxed);
+        let (done, total) = (read(&self.done), read(&self.total));
+        let (playlists_done, playlists) = (read(&self.playlists_done), read(&self.playlists));
         Songs {
-            done: self.done.load(Ordering::Relaxed),
-            total: self.total.load(Ordering::Relaxed),
-            playlists: self.playlists.load(Ordering::Relaxed),
-            whole: self.whole.load(Ordering::Relaxed),
+            done,
+            total,
+            playlists_done,
+            playlists,
+            whole: (done, playlists_done) == (total, playlists),
         }
     }
 
-    /// Asks the bring to stop once the song under way has landed, and to bring no playlists.
+    /// Asks the bring to stop once the song, playlist or media file under way has landed. A song
+    /// or playlist still waiting for its media is left whole for another bring.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
     }
@@ -133,10 +138,10 @@ impl Progress {
         self.stop.load(Ordering::Relaxed)
     }
 
-    /// The bring reached the end of the library.
-    fn finished(&self, said: Vec<Brought>) -> Vec<Brought> {
-        self.whole.store(true, Ordering::Relaxed);
-        said
+    /// Counts the playlists to come, one in each file that can't be read.
+    fn expect<'a>(&self, lists: impl Iterator<Item = &'a Result<Vec<ProPlaylist>, String>>) {
+        let count = lists.map(|lists| lists.as_ref().map_or(1, Vec::len)).sum();
+        self.playlists.store(count, Ordering::Relaxed);
     }
 }
 
@@ -185,8 +190,8 @@ pub fn usual_folders() -> Vec<PathBuf> {
 
 /// Imports every song in the library at `folder` that isn't already stored, then each playlist
 /// that isn't, and says what happened to each: from its workspace if it holds one, or else from
-/// each `.pro` file under it and each document in its `Playlists` folders. `progress` counts the
-/// songs as they land, and once stopped the bring keeps what landed and stops there.
+/// each `.pro` file under it and each document in its `Playlists` folders. `progress` counts them
+/// as they land, and once stopped the bring keeps what landed and stops there.
 ///
 /// # Errors
 /// The library can't be read or holds too much, or the engine can't list what it has.
@@ -212,9 +217,11 @@ pub fn bring(
     let names = found.songs.iter().filter_map(|path| name(path));
     run.names = names.map(|name| own_id("song", &name)).collect();
     progress.total.store(found.songs.len(), Ordering::Relaxed);
-    progress
-        .playlists
-        .store(!found.playlists.is_empty(), Ordering::Relaxed);
+    let read = |path: &Path| playlists(&file_bytes(path)?).map_err(|error| error.to_string());
+    let lists = found.playlists.iter();
+    let lists = lists.map(|path| (relative(folder, path), read(path)));
+    let lists: Vec<_> = lists.collect();
+    progress.expect(lists.iter().map(|(_, lists)| lists));
     let songs = found.songs.iter();
     run.settle(songs.map(|path| (relative(folder, path), name(path), file_bytes(path))))?;
     for path in &found.songs {
@@ -224,18 +231,11 @@ pub fn bring(
         let file = relative(folder, path);
         run.song(file, name(path), file_bytes(path));
     }
-    let read = |path: &Path| playlists(&file_bytes(path)?).map_err(|error| error.to_string());
-    let lists = found.playlists.iter();
-    let lists = lists.map(|path| (relative(folder, path), read(path)));
-    let lists: Vec<_> = lists.collect();
     run.shared = shared(lists.iter().filter_map(|(_, lists)| lists.as_ref().ok()));
     for (file, lists) in lists {
-        if progress.stopped() {
-            return Ok(run.said);
-        }
         run.playlists(file, lists);
     }
-    Ok(progress.finished(run.said))
+    Ok(run.said)
 }
 
 /// Each presentation the workspace lists by its library and name, then its playlists.
@@ -258,10 +258,7 @@ fn from_workspace(
     let lists = workspace.playlists();
     run.shared = shared(lists.iter());
     progress.total.store(presentations.len(), Ordering::Relaxed);
-    progress.playlists.store(
-        lists.as_ref().is_ok_and(|lists| !lists.is_empty()),
-        Ordering::Relaxed,
-    );
+    progress.expect(std::iter::once(&lists));
     let name = |presentation: &workspace::Presentation| Some(presentation.name().to_owned());
     let songs = presentations.iter();
     run.settle(songs.map(|song| (song.path.clone(), name(song), workspace.pro(song))))?;
@@ -276,7 +273,7 @@ fn from_workspace(
         );
     }
     run.playlists("Playlists".to_owned(), lists);
-    Ok(progress.finished(run.said))
+    Ok(run.said)
 }
 
 /// The id `name` spells, or one made from its hash when it has no Latin letter or digit.
@@ -354,7 +351,7 @@ struct Run<'a> {
     /// What each presentation brought, if anything, by the lowercased library and name of the
     /// file it came from.
     by_file: Files,
-    media: MediaFiles,
+    media: MediaFiles<'a>,
     /// The playlists the library held before the run and the folder each is in.
     taken: HashMap<PlaylistId, Option<Label>>,
     given_lists: HashSet<PlaylistId>,
@@ -393,6 +390,8 @@ impl<'a> Run<'a> {
                 brought: HashMap::new(),
                 saved: HashMap::new(),
                 refused: HashSet::new(),
+                progress,
+                cut: false,
             },
             taken: client
                 .playlists()?
@@ -475,6 +474,9 @@ impl<'a> Run<'a> {
             },
             Err(said) => (Err(said), None),
         };
+        if self.media.cut {
+            return;
+        }
         if let Some(name) = name {
             let at = (library_of(&file).to_lowercase(), name.to_lowercase());
             self.by_file.insert(at, named);
@@ -507,8 +509,12 @@ impl<'a> Run<'a> {
         })
     }
 
-    /// The playlists one document or workspace holds, or why they couldn't be read.
+    /// The playlists one document or workspace holds, or why they couldn't be read, as far as the
+    /// bring gets before it's stopped.
     fn playlists(&mut self, file: String, lists: Result<Vec<ProPlaylist>, String>) {
+        if self.progress.stopped() {
+            return;
+        }
         let lists = match lists {
             Ok(lists) if !lists.is_empty() => lists,
             Ok(_) => {
@@ -521,13 +527,21 @@ impl<'a> Run<'a> {
             }
             Err(said) => {
                 self.said.push(Brought::from(file, Err(said)));
+                self.progress.playlists_done.fetch_add(1, Ordering::Relaxed);
                 return;
             }
         };
         for list in lists {
+            if self.progress.stopped() {
+                return;
+            }
             let file = format!("{file} › {}", list.name.trim());
             let landed = playlist(self, list);
+            if self.media.cut {
+                return;
+            }
             self.said.push(Brought::from(file, landed));
+            self.progress.playlists_done.fetch_add(1, Ordering::Relaxed);
         }
     }
 }
@@ -541,7 +555,7 @@ struct Found {
 }
 
 /// Where slides and media cues find their files, and what this run has already brought.
-struct MediaFiles {
+struct MediaFiles<'a> {
     by_name: HashMap<String, Vec<PathBuf>>,
     /// The workspace's folder, where a path with no root starts.
     show: PathBuf,
@@ -553,9 +567,12 @@ struct MediaFiles {
     saved: HashMap<MediaId, PathBuf>,
     /// What a slide shows that Media couldn't take.
     refused: HashSet<MediaId>,
+    progress: &'a Progress,
+    /// The bring was stopped before a file went to Media, so what shows it isn't stored without it.
+    cut: bool,
 }
 
-impl MediaFiles {
+impl MediaFiles<'_> {
     /// The file a cue plays: at the path `ProPresenter` saved when it's still there, or else the
     /// file of the same name under the folder being brought, as when the library moved Macs: of
     /// several, the one whose folders are most like those of the path saved.
@@ -584,6 +601,10 @@ impl MediaFiles {
         let brought = self.brought.get(&path);
         if let Some(id) = brought.filter(|id| client.is_none() || self.stored.contains(*id)) {
             return Ok(id.clone());
+        }
+        if client.is_some() && self.progress.stopped() {
+            self.cut = true;
+            return Err(Missing::Refused);
         }
         let stem = path.file_stem().and_then(|stem| stem.to_str());
         let stem = stem.ok_or(Missing::Refused)?.trim();
@@ -644,6 +665,9 @@ enum Missing {
     NotFound,
     Refused,
 }
+
+/// Why a song or playlist still waiting for its media when the bring stopped has no row.
+const CUT: &str = "the bring stopped before all it shows was in Media";
 
 /// Collects song files anywhere under the folder and playlist documents in any `Playlists`
 /// folder, never following a link or entering a hidden folder.
@@ -797,6 +821,9 @@ fn song(run: &mut Run<'_>, bytes: &[u8], name: Option<&str>, file: &str) -> Resu
     }
     let mut shown: HashSet<MediaId> = media_in(&read.song).into_iter().cloned().collect();
     shown.retain(|id| run.media.refuses(run.client, id));
+    if run.media.cut {
+        return Err(CUT.to_owned());
+    }
     if !shown.is_empty() {
         run.media.refused.extend(shown);
         read = run.read(bytes, titled).map_err(|error| error.to_string())?;
@@ -984,6 +1011,9 @@ fn playlist(run: &mut Run<'_>, list: ProPlaylist) -> Landed {
             ProItem::Other { .. } => tally.others += 1,
         }
     }
+    if media.cut {
+        return Err(CUT.to_owned());
+    }
     tally.past += items.split_off(items.len().min(PLAYLIST_ITEMS_MAX)).len();
     let count = items.len();
     let stored = Playlist {
@@ -995,13 +1025,9 @@ fn playlist(run: &mut Run<'_>, list: ProPlaylist) -> Landed {
     match client.playlist_create(&stored) {
         Ok(playlist) => {
             let items = super::counted(count, "item", "", &[]);
-            let media = if tally.brought > 0 {
-                format!(
-                    ", {} in Media",
-                    super::counted(tally.brought, "media cue", "", &[])
-                )
-            } else {
-                String::new()
+            let media = match tally.brought {
+                0 => String::new(),
+                cues => format!(", {} in Media", super::counted(cues, "media cue", "", &[])),
             };
             let added = format!(
                 "Added playlist {} with {items}{media}",
@@ -1022,7 +1048,7 @@ fn playlist(run: &mut Run<'_>, list: ProPlaylist) -> Landed {
 /// stays up instead. A loop `alone` in its playlist goes round.
 fn deck_items(
     client: &Client,
-    media: &mut MediaFiles,
+    media: &mut MediaFiles<'_>,
     tally: &mut Tally,
     items: &mut Vec<Cue>,
     cues: &[DeckCue],
@@ -1060,7 +1086,7 @@ fn deck_items(
 /// named after the cue, counted either way; with no name for one, counted as left out.
 fn media_cue(
     client: &Client,
-    media: &mut MediaFiles,
+    media: &mut MediaFiles<'_>,
     tally: &mut Tally,
     (name, file, timed): &DeckCue,
 ) -> Option<Cue> {

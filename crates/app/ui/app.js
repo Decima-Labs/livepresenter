@@ -6680,14 +6680,14 @@ function broughtAction(row) {
   }
 }
 
-// The engine counts the songs as they land, so a library of a thousand shows how far it's got. A
-// retry redraws only the heading and bar, leaving the report under them as it is.
+// The app counts the songs and playlists as they land, so a library of a thousand shows how far it's got.
+// A retry redraws only the heading and bar, leaving the report under them as it is.
 async function countBrought(batch) {
   const busy = () => batch.running || batch.retrying;
   while (busy()) {
     const songs = await invoke("propresenter_bring_progress").catch(() => null);
     if (!busy()) return;
-    if (songs?.total) batch.progress = songs;
+    if (songs?.total || songs?.playlists) batch.progress = songs;
     renderBatch(!batch.retrying);
     await new Promise((done) => setTimeout(done, 250));
   }
@@ -6766,14 +6766,20 @@ async function saveBringReport() {
   }
 }
 
+// What a bring is on: its songs, then its playlists once every song has landed.
+function bringCount(songs) {
+  if (songs?.playlists && songs.done === songs.total) return { done: songs.playlists_done, total: songs.playlists, noun: "playlist" };
+  return { done: songs?.done ?? 0, total: songs?.total ?? 0, noun: "song" };
+}
+
 // What the bring brought, leaving out what was already here: "Brought over 40 of 41 songs and 3 playlists".
 function bringHeading(batch) {
-  const { done, total } = batch.progress ?? {};
-  const of = total ? ` ${done.toLocaleString("en-US")} of ${counted(total, "song")}` : "";
-  if (batch.stopping && (batch.running || batch.retrying)) return `Stopping after this song…${of}`;
+  const { done, total, noun } = bringCount(stoppedShort(batch) ? batch.songs : batch.progress);
+  const of = total ? ` ${done.toLocaleString("en-US")} of ${counted(total, noun)}` : "";
+  if (batch.stopping && (batch.running || batch.retrying)) return `Stopping…${of}`;
   if (batch.running) return of ? `Bringing over…${of}` : "Bringing over from ProPresenter…";
   if (batch.retrying) return `${batch.rest ? "Bringing over the rest…" : "Trying again…"}${of}`;
-  if (stoppedShort(batch)) return `Stopped after ${batch.songs.done.toLocaleString("en-US")} of ${counted(batch.songs.total, "song")}`;
+  if (stoppedShort(batch)) return `Stopped after${of}`;
   const fresh = batch.rows.filter((row) => !row.already);
   const [lists, songs] = [fresh.filter(isPlaylistRow), fresh.filter((row) => !isPlaylistRow(row))];
   const landed = lists.filter((row) => row.ok).length;
@@ -6793,10 +6799,10 @@ function isPlaylistRow(row) {
   return row.name.includes(" › ");
 }
 
-// A bring stopped short never reaches the playlists, so when the library holds some the sheet says so beside the
-// button that brings the rest.
+// A bring stopped before the playlists, or among them, says so beside the button that brings the rest.
 function stoppedNote(batch) {
-  return stoppedShort(batch) && batch.songs.playlists ? "It stopped before the playlists. Bring over the rest to add them." : "";
+  if (!stoppedShort(batch) || !batch.songs.playlists) return "";
+  return `It stopped before the ${batch.songs.playlists_done ? "other " : ""}playlists. Bring over the rest to add them.`;
 }
 
 // Years of files brought over at once often hold the same song twice, so the report offers to tidy them.
@@ -6908,7 +6914,7 @@ function renderBatch(rows = true) {
   const busy = batch.bringing && (batch.running || !!batch.retrying);
   if (batch.bringing) $("#batchH").textContent = bringHeading(batch);
   else $("#batchH").textContent = batch.running ? `Importing… ${done.length} of ${n} done` : `Imported ${good} of ${n} file${n === 1 ? "" : "s"}`;
-  const songs = busy ? batch.progress : null;
+  const songs = busy && batch.progress ? bringCount(batch.progress) : null;
   $("#batchBar").hidden = !songs;
   if (songs) {
     $("#batchFill").style.width = `${(100 * songs.done) / songs.total}%`;

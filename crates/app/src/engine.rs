@@ -1948,7 +1948,7 @@ pub fn propresenter_bring(
     )
 }
 
-/// How many of its songs the bring under way has brought, of all it found.
+/// How many of its songs and playlists the bring under way has brought, of all it found.
 #[tauri::command]
 pub fn propresenter_bring_progress(
     bringing: tauri::State<'_, Bringing>,
@@ -1956,7 +1956,8 @@ pub fn propresenter_bring_progress(
     bringing.current().songs()
 }
 
-/// Stops the bring under way once the song it's on has landed, keeping what landed.
+/// Stops the bring under way once the song, playlist or media file it's on has landed, keeping
+/// what landed.
 #[tauri::command]
 pub fn propresenter_bring_cancel(bringing: tauri::State<'_, Bringing>) {
     bringing.current().stop();
