@@ -1,6 +1,27 @@
 {
   "components": {
     "schemas": {
+      "Access": {
+        "description": "Whether macOS lets LivePresenter use a device.",
+        "oneOf": [
+          {
+            "enum": [
+              "allowed"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "undecided",
+            "description": "Nobody has been asked yet; macOS asks once.",
+            "type": "string"
+          },
+          {
+            "const": "blocked",
+            "description": "Turned off in System Settings › Privacy & Security.",
+            "type": "string"
+          }
+        ]
+      },
       "AdvanceSeconds": {
         "description": "Seconds each slide holds before the next goes up on its own",
         "maximum": 3600,
@@ -1077,6 +1098,19 @@
           "pages",
           "width",
           "height"
+        ],
+        "type": "object"
+      },
+      "CameraAccess": {
+        "additionalProperties": false,
+        "description": "Whether macOS lets LivePresenter use the cameras and capture cards.",
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/Access"
+          }
+        },
+        "required": [
+          "access"
         ],
         "type": "object"
       },
@@ -6826,6 +6860,7 @@
           "display_not_found",
           "audio_list_failed",
           "input_not_connected",
+          "camera_not_allowed",
           "input_failed",
           "input_list_failed",
           "bundle_incomplete",
@@ -8180,6 +8215,11 @@
         "additionalProperties": false,
         "description": "The Mac's sound inputs, the one the engine listens to for the lead vocal, and how loud it is.",
         "properties": {
+          "blocked": {
+            "default": false,
+            "description": "True while macOS blocks the microphone, which System Settings › Privacy & Security allows.",
+            "type": "boolean"
+          },
           "chosen": {
             "anyOf": [
               {
@@ -11782,6 +11822,64 @@
         "summary": "List the cameras and capture cards connected to this Mac, to show live with an input cue",
         "x-cli": "input list",
         "x-scope": "live:view"
+      }
+    },
+    "/v1/inputs/access": {
+      "get": {
+        "operationId": "input_access",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CameraAccess"
+                }
+              }
+            },
+            "description": "What macOS says now"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Whether macOS lets LivePresenter use the cameras and capture cards",
+        "x-cli": "input access",
+        "x-scope": "live:view"
+      },
+      "post": {
+        "operationId": "input_ask",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CameraAccess"
+                }
+              }
+            },
+            "description": "What macOS says now"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Have macOS ask whoever is at the Mac to allow the cameras and capture cards, if nobody has been asked yet",
+        "x-cli": "input ask",
+        "x-scope": "outputs:admin"
       }
     },
     "/v1/library/bibles": {

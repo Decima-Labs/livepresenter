@@ -80,6 +80,11 @@ fn listed(tools: &Tools) -> Result<Vec<Listed>> {
         .collect())
 }
 
+/// Whether `input` arrives over the network rather than from a camera macOS guards.
+pub fn is_ndi(input: &InputId) -> bool {
+    input.as_str().starts_with(NDI)
+}
+
 /// Whether `input` is connected now, or found on the network.
 ///
 /// # Errors
@@ -113,6 +118,7 @@ pub fn start(tools: &Tools, ndi: &Ndi, input: &InputId, wanted: &Wanted) -> Resu
     let worked = |rates: &BTreeMap<_, _>| rates.get(input.as_str()).copied();
     let known = worked(&WORKED.lock().unwrap_or_else(PoisonError::into_inner));
     let others = RATES.into_iter().filter(|rate| Some(*rate) != known);
+    let mut why = None;
     for rate in known.into_iter().chain(others) {
         if !wanted() {
             bail!(REPLACED);
@@ -125,13 +131,21 @@ pub fn start(tools: &Tools, ndi: &Ndi, input: &InputId, wanted: &Wanted) -> Resu
                 rates.insert(input.as_str().to_owned(), rate);
                 return Ok(stream);
             }
-            Err(error) => tracing::debug!(rate, "the input didn't start: {error:#}"),
+            Err(error) => {
+                tracing::debug!(rate, "the input didn't start: {error:#}");
+                // A camera refuses most rates only for lacking them, which says nothing of why
+                // the one it has didn't start.
+                why = why
+                    .filter(|kept: &String| !kept.contains("framerate"))
+                    .or_else(|| Some(format!("{error:#}")));
+            }
         }
     }
     bail!(
-        "{} didn't start at any of {} frames a second",
+        "{} didn't start at any of {} frames a second: {}",
         found.input.name,
-        RATES.join(", ")
+        RATES.join(", "),
+        why.unwrap_or_default()
     )
 }
 
@@ -225,6 +239,7 @@ fn first_frame(
         .stdout
         .take()
         .ok_or_else(|| anyhow!("FFmpeg has no output to read"))?;
+    let complaint = child.stderr.take().map(crate::ffmpeg::complaint);
     let bytes = usize::try_from(u64::from(width) * u64::from(height) * 4)?;
     let (tx, rx) = mpsc::channel();
     let reader = std::thread::spawn(move || {
@@ -251,7 +266,10 @@ fn first_frame(
         _ => {
             let _ = child.kill();
             let _ = child.wait();
-            bail!("it sent no picture");
+            match complaint.and_then(|said| said.join().ok().flatten()) {
+                Some(said) => bail!("it sent no picture: {said}"),
+                None => bail!("it sent no picture"),
+            }
         }
     };
     child.stdout = Some(stdout);

@@ -43,6 +43,8 @@ macro_rules! handler {
             engine::stream_start,
             engine::stream_stop,
             engine::inputs,
+            engine::camera_access,
+            engine::camera_ask,
             engine::audio_outputs,
             engine::audio_output_choose,
             engine::screen_displays,

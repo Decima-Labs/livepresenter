@@ -11,9 +11,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use livepresenter_api::singer::{ChosenSinger, SingerHeard, SingerInput, SingerStatus};
+use livepresenter_decklink_sys::access::Device;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::access::Refused;
 use crate::ffmpeg::Tools;
 
 /// A folder holding `ffmpeg.txt` and `profiler.json`, read in place of asking the Mac, and
@@ -141,6 +143,7 @@ pub fn status(kept: &Kept, inputs: &[Listed], ear: &Ear) -> SingerStatus {
         chosen,
         inputs: inputs.iter().map(|l| l.input.clone()).collect(),
         peak_db,
+        blocked: problem.as_ref() == Some(&Refused::Blocked(Device::Microphone).to_string()),
         problem,
         speech,
         words,
@@ -295,9 +298,11 @@ impl Ear {
                 },
                 None => "this engine has no LGPL FFmpeg to listen with".to_owned(),
             };
-            tracing::warn!(name = %wanted.name, problem, "the singer's input can't be heard");
             let mut state = self.lock();
             if state.choice == choice {
+                if state.problem.as_ref() != Some(&problem) {
+                    tracing::warn!(name = %wanted.name, problem, "the singer's input can't be heard");
+                }
                 state.peak = None;
                 state.problem = Some(problem);
                 drop(
@@ -319,6 +324,7 @@ impl Ear {
         if let Some(fault) = channel_fault(wanted.channel, &found.input) {
             bail!(fault);
         }
+        crate::access::check(Device::Microphone)?;
         let seam = seam()?;
         let mut child = match &seam {
             Some(dir) => {
@@ -336,6 +342,7 @@ impl Ear {
     /// Hears `child` until another input is chosen, or it ends, which is Ok for a stand-in file
     /// that was heard, so the input is listed again and its file played again.
     fn hear(&self, child: &mut Child, choice: u64, file: bool) -> Result<()> {
+        let complaint = child.stderr.take().map(crate::ffmpeg::complaint);
         let mut out = child.stdout.take().context("FFmpeg gave no output")?;
         let (send, chunks) = mpsc::sync_channel::<Vec<i16>>(8);
         std::thread::Builder::new()
@@ -378,7 +385,12 @@ impl Ear {
                     if last.elapsed() < if heard { SILENT_FOR } else { START_WITHIN } => {}
                 Err(mpsc::RecvTimeoutError::Timeout) => bail!("it sends no sound"),
                 Err(mpsc::RecvTimeoutError::Disconnected) if file && heard => return Ok(()),
-                Err(mpsc::RecvTimeoutError::Disconnected) => bail!("FFmpeg ended"),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    match complaint.and_then(|said| said.join().ok().flatten()) {
+                        Some(said) => bail!(said),
+                        None => bail!("FFmpeg ended"),
+                    }
+                }
             }
         }
     }

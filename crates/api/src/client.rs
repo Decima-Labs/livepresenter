@@ -328,6 +328,15 @@ impl Client {
         self.get_json(routes::INPUTS)
     }
 
+    pub fn input_access(&self) -> Result<crate::inputs::CameraAccess, ClientError> {
+        self.get_json(routes::INPUT_ACCESS)
+    }
+
+    /// Has macOS ask for the camera, and answers before anyone at the Mac has.
+    pub fn input_ask(&self) -> Result<crate::inputs::CameraAccess, ClientError> {
+        self.post_json(routes::INPUT_ACCESS, &serde_json::json!({}))
+    }
+
     pub fn screen_displays(&self) -> Result<crate::displays::Displays, ClientError> {
         self.get_json(routes::SCREEN_DISPLAYS)
     }

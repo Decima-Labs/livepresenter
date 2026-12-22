@@ -2069,6 +2069,7 @@ async function binDropped(into, given, files) {
   }
   showError(lost);
   if (stored) storePlaylist(stored, append ? undefined : inserted(at, rest.length));
+  askForCamera(...cues);
   toast(`Added ${cues.length === 1 ? cueLabel(cues[0]) : `${cues.length} item${cues.length === 1 ? "" : "s"}`} to ${playlist.name}`);
 }
 
@@ -4057,6 +4058,7 @@ async function addToPlaylist(playlist, replace, after = heldAt(playlist), unlive
   }
   $("#sheetPlaylist").close();
   storePlaylist(stored, replace ? undefined : inserted(landed), replace ? landed : undefined);
+  askForCamera(cue);
   if (at !== null) app.held = { playlist: playlist.id, at };
   if (replace) {
     const putBack = async () => cueKey(named("playlists", playlist.id)?.items[held]) === cueKey(cue) && swapItem(playlist.id, held, was);
@@ -9277,12 +9279,23 @@ function hideCode() {
   renderSync();
 }
 
+const isCamera = (cue) => cue?.kind === "input" && !cue.input.startsWith("ndi:");
+const cameraPlanned = () => shelfList("playlists").some((playlist) => playlist.items.some((item) => isCamera(item)));
+
+// macOS asks for the camera once. Asked as one is planned, nobody meets the question mid-service.
+function askForCamera(...cues) {
+  if (cues.some(isCamera)) invoke("camera_ask").catch(() => {});
+}
+
 // Each output that needs software LivePresenter can't ship, with where to get it; an output whose
 // check fails says nothing here, since the engine's own status already shows it is down.
 // The engine names the DeckLink part it couldn't load by its path, for the log; an operator reads only what to do.
 const dlWords = (why) => why && /shim|ABI version|DeckLink host/.test(why)
   ? "This copy of LivePresenter is missing its DeckLink part. Reinstall LivePresenter to use a DeckLink card."
   : why;
+
+const CAMERA_BLOCKED = "macOS is blocking the camera. Turn on LivePresenter under Privacy & Security › Camera in System Settings.";
+const CAMERA_UNASKED = "macOS hasn't been asked to allow the camera. Ask now, then click Allow.";
 
 const NEEDS = [
   {
@@ -9302,6 +9315,21 @@ const NEEDS = [
     install: "the NDI runtime",
     from: "https://ndi.link/NDIRedistV6Apple",
   },
+  {
+    what: "Live cameras",
+    read: async () => {
+      if (!cameraPlanned()) return null;
+      const { access } = await invoke("camera_access");
+      return { blocked: CAMERA_BLOCKED, undecided: CAMERA_UNASKED }[access] ?? null;
+    },
+    button: (why) => {
+      const blocked = why === CAMERA_BLOCKED;
+      const go = el("button", { type: "button", className: "btn sm" }, blocked ? "Open System Settings" : "Ask macOS");
+      if (blocked) go.dataset.link = "camera-privacy";
+      else go.addEventListener("click", () => invoke("camera_ask").catch((fault) => toast(faultText(fault))));
+      return go;
+    },
+  },
 ];
 
 async function loadNeeds() {
@@ -9310,16 +9338,17 @@ async function loadNeeds() {
 }
 
 function renderNeeds() {
-  const rows = (app.needs ?? []).filter(({ why }) => why).flatMap(({ need, why }) => {
+  const needed = (app.needs ?? []).filter(({ why }) => why);
+  $("#outputNeeds").hidden = !needed.length;
+  fill($("#outputNeeds"), JSON.stringify(needed.map(({ need, why }) => [need.what, why])), () => needed.flatMap(({ need, why }) => {
     const row = el("div", {}, el("span", { className: "grow" }, el("span", { className: "k" }, need.what), el("span", { className: "v" }, why.includes(need.missing) ? "Not installed" : why)));
+    if (need.button) row.append(need.button(why));
     if (!why.includes(need.missing)) return [row];
     const link = el("code", {}, need.from);
     const copy = el("button", { type: "button", className: "btn sm" }, "Copy");
     copy.addEventListener("click", () => navigator.clipboard.writeText(need.from));
     return [row, el("div", {}, el("span", { className: "v grow" }, `Install ${need.install}, free from `, link), copy)];
-  });
-  $("#outputNeeds").replaceChildren(...rows);
-  $("#outputNeeds").hidden = !rows.length;
+  }));
 }
 
 // The page names a link, never a URL, so only the app's own list of pages can open.
@@ -9330,6 +9359,7 @@ async function openLink(link) {
   } catch (fault) {
     $("#linkErr").textContent = faultText(fault);
     $("#linkErr").hidden = false;
+    if (!$("#linkErr").offsetParent) toast(faultText(fault));
   }
 }
 
@@ -9516,6 +9546,7 @@ function renderSinger() {
     : chosen && !chosen.connected ? "Not connected. Nothing is heard until it's plugged back in or you choose another input."
     : singer.problem ?? speechText(singer.speech) ?? "";
   put($("#singerState"), why);
+  $("#singerAllow").hidden = !singer.blocked;
   $("#singerMeter").hidden = !chosen || !!singer.fault;
   const db = singer.peak_db ?? null;
   const share = db === null ? 0 : Math.max(0, Math.min(1, (db + 60) / 60));
@@ -12259,6 +12290,7 @@ renderShelf();
 poll();
 setInterval(poll, POLL_MS);
 setInterval(() => { if (app.mode === "setup" && app.pane === "ndi") loadNdi(false); }, 2000);
+setInterval(() => { if (app.mode === "setup" && app.pane === "screens") loadNeeds(); }, 2000);
 setInterval(() => { if (app.mode === "setup" && app.pane === "remote") loadMidiStatus(); }, 1000);
 $("#ndiForm").addEventListener("submit", ndiSave);
 $("#soundOutput").addEventListener("change", soundChoose);

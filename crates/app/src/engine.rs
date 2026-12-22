@@ -539,6 +539,20 @@ pub fn inputs(
 }
 
 #[tauri::command(async)]
+pub fn camera_access(
+    engine: tauri::State<'_, Engine>,
+) -> Result<livepresenter_api::inputs::CameraAccess, Fault> {
+    Ok(engine.client()?.input_access()?)
+}
+
+#[tauri::command(async)]
+pub fn camera_ask(
+    engine: tauri::State<'_, Engine>,
+) -> Result<livepresenter_api::inputs::CameraAccess, Fault> {
+    Ok(engine.client()?.input_ask()?)
+}
+
+#[tauri::command(async)]
 pub fn audio_outputs(
     engine: tauri::State<'_, Engine>,
 ) -> Result<livepresenter_api::audio::AudioOutputs, Fault> {
@@ -943,7 +957,7 @@ pub async fn save_report(report: Report, name: String, text: String) -> Result<b
     Ok(true)
 }
 
-/// A web page the app links to. The page names one of these, never a URL, so a page script can't
+/// A web page or System Settings pane the app links to. The page names one of these, never a URL, so a page script can't
 /// send the browser anywhere else.
 #[derive(Debug, Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -952,6 +966,8 @@ pub enum Link {
     Ndi,
     NdiRuntime,
     Propresenter,
+    CameraPrivacy,
+    MicrophonePrivacy,
 }
 
 impl Link {
@@ -962,6 +978,12 @@ impl Link {
             Self::NdiRuntime => "https://ndi.link/NDIRedistV6Apple",
             Self::Propresenter => {
                 "https://github.com/Decima-Labs/livepresenter/blob/main/docs/coming-from-propresenter.md"
+            }
+            Self::CameraPrivacy => {
+                "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Camera"
+            }
+            Self::MicrophonePrivacy => {
+                "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Microphone"
             }
         }
     }

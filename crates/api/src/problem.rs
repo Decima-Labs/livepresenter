@@ -107,6 +107,7 @@ pub enum ProblemCode {
     DisplayNotFound,
     AudioListFailed,
     InputNotConnected,
+    CameraNotAllowed,
     InputFailed,
     InputListFailed,
     BundleIncomplete,
@@ -210,6 +211,7 @@ impl ProblemCode {
             | Self::MediaNotMissing
             | Self::MediaArriving
             | Self::InputNotConnected
+            | Self::CameraNotAllowed
             | Self::BundleIncomplete
             | Self::PlaceholderCue
             | Self::HeaderCue
@@ -472,9 +474,10 @@ impl ProblemCode {
             | Self::AudioNoOutput
             | Self::AudioNoInput
             | Self::AudioListFailed => self.audio_title(),
-            Self::InputNotConnected | Self::InputFailed | Self::InputListFailed => {
-                self.input_title()
-            }
+            Self::InputNotConnected
+            | Self::CameraNotAllowed
+            | Self::InputFailed
+            | Self::InputListFailed => self.input_title(),
         }
     }
 
@@ -523,6 +526,7 @@ impl ProblemCode {
             Self::InputNotConnected => {
                 "That camera or capture card isn't connected; nothing was changed"
             }
+            Self::CameraNotAllowed => "macOS doesn't allow the camera yet; nothing was changed",
             Self::InputFailed => "The camera or capture card didn't start; the screens show black",
             _ => "The Mac's cameras and capture cards couldn't be read",
         }

@@ -3,7 +3,7 @@
 //! engine needs no `unsafe`. Every run reads one local file through a short list of containers
 //! and codecs, so a playlist or reference can't reach another file or the network.
 
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::time::{Duration, Instant};
@@ -873,8 +873,7 @@ fn voice_output(command: &mut Command, channel: u16) {
             channel.saturating_sub(1),
             crate::singer::RATE
         ))
-        .args(["-f", "s16le", "-acodec", "pcm_s16le", "pipe:1"])
-        .stderr(Stdio::null());
+        .args(["-f", "s16le", "-acodec", "pcm_s16le", "pipe:1"]);
 }
 
 /// A live picture fitted inside `width` x `height` and bordered in black to fill it, as RGBA
@@ -885,8 +884,7 @@ fn live_output(command: &mut Command, width: u32, height: u32) {
         .arg(format!(
             "scale={width}:{height}:force_original_aspect_ratio=decrease:flags=bilinear,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,format=rgba"
         ))
-        .args(["-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"])
-        .stderr(Stdio::null());
+        .args(["-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"]);
 }
 
 /// The filters that mirror a picture left to right when `flip` and then turn it by `rotation`,
@@ -976,6 +974,25 @@ pub(crate) fn finish(
         .map_err(|_| anyhow!("FFmpeg's output reader panicked"))?;
     let stderr = err.join().unwrap_or_default();
     Ok((status?, stdout, stderr))
+}
+
+/// Reads all a running FFmpeg logs, so it never waits to log more, and gives the first line once
+/// it ends: the lines after it say less, such as only that the input couldn't be opened.
+pub(crate) fn complaint(log: std::process::ChildStderr) -> std::thread::JoinHandle<Option<String>> {
+    std::thread::spawn(move || {
+        let mut first = None;
+        for line in BufReader::new(log).split(b'\n').map_while(Result::ok) {
+            let line = String::from_utf8_lossy(&line);
+            let said = line
+                .rsplit_once("] ")
+                .map_or(&*line, |(_, said)| said)
+                .trim();
+            if first.is_none() && !said.is_empty() {
+                first = Some(said.to_owned());
+            }
+        }
+        first
+    })
 }
 
 pub(crate) fn wait(child: &mut Child, within: Duration) -> Result<std::process::ExitStatus> {

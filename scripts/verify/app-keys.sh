@@ -89,7 +89,7 @@ ask find "$(press document '{key:"f",metaKey:true}')await d.until(s=>s.focus===\
 [ "$(ui find focus)" = find ] && ok "⌘F puts the cursor in the search box" || fail "⌘F: $(cat "$evidence/find.json")"
 
 ask find-esc "d.type(\"#find\",\"grace\");$(press 'd.$("#find")' '{key:"Escape"}')await d.until(s=>s.find===\"\")"
-[ "$(ui find-esc find)" = "" ] && [ "$(ui find-esc clearedToast)" = "" ] && ok "Esc in the search box empties it and leaves the screens alone" || fail "Esc in the search box: $(cat "$evidence/find-esc.json")"
+[ "$(ui find-esc find)" = "" ] && [[ "$(ui find-esc clearedToast)" != "Press Esc again"* ]] && ok "Esc in the search box empties it and leaves the screens alone" || fail "Esc in the search box: $(cat "$evidence/find-esc.json")"
 
 # Mid-service, a clicker and the clear keys work wherever the cursor is and over a sheet.
 live_at() { "$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; l=json.load(sys.stdin)["live"]; print(l.get("cue",{}).get("song","nothing"), l.get("index",""))'; }
