@@ -418,7 +418,7 @@ fn steps(have: &LiveState, want: &LiveState) -> Vec<(&'static str, LiveCmd)> {
         shown.as_ref().map(|shown| ShowMessage {
             message: shown.message.clone(),
             values: shown.values.clone(),
-            hide_after_s: None,
+            hide_after_s: shown.hide_after_s,
         })
     };
     let wanted = message(&want.message);

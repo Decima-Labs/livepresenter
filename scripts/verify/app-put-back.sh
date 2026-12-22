@@ -5,7 +5,8 @@
 # third slide back with its playlist place, and Shift-Z shows the second song again. A message shown from the CLI,
 # and a lower third with it, come down with Z and go back up with Shift-Z, the words cleared with F2 come back with
 # Z, which also puts back a cleared slide still cleared, and the Put back button under Back does what Z does. Z reaches five changes back and no further, the button
-# going dim once there is nothing left; Cmd-Z puts back as Z does, and a Z typed into a text box is only typed.
+# going dim once there is nothing left; Cmd-Z puts back as Z does, and a Z typed into a text box is only typed. A message
+# set to hide itself, put back up with Z, hides itself again.
 # Owns: ^scripts/verify/app-put-back\.sh$
 # Paths: ^crates/app/ui/(app\.js|index\.html)$
 loop=app-put-back
@@ -92,5 +93,11 @@ fifth="$(now)"
 ask none "$(key z)"'await d.hold(800)'
 [ "$fifth" = "way-home 0 sunday/1 msg:- lower:-" ] && [ "$(now)" = "$fifth" ] && [ "$(ui four putBackOff)" = True ] \
   && ok "Z reaches five changes back, to the second song before its message, then does nothing more, and the button goes dim" || fail "five deep: after five $fifth, after a sixth $(now), app $(cat "$evidence/four.json")"
+
+setup_to /dev/null "$cli" message show parking --hide-after 4
+ask timed-gone 'await d.until(s=>s.msg);await d.until(s=>!s.msg)'
+ask timed-back "$(key z)"'await d.until(s=>s.msg);await d.until(s=>!s.msg)'
+[ "$(ui timed-back msg)" = False ] && seen "way-home 0 sunday/1 msg:- lower:-" \
+  && ok "a message that hid itself, put back with Z, hides itself again" || fail "a timed message put back with Z: $(now), app $(cat "$evidence/timed-back.json")"
 
 finish

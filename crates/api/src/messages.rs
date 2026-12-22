@@ -324,6 +324,9 @@ pub struct ShownMessage {
     /// The values it was shown with, so a backup Mac can show it the same way.
     #[serde(default, skip_serializing_if = "Values::is_empty")]
     pub values: Values,
+    /// The seconds it was given, so one put up again hides itself too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hide_after_s: Option<HideAfter>,
 }
 
 pub(crate) fn add_paths(

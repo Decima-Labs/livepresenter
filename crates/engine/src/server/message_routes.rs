@@ -203,6 +203,7 @@ pub(super) async fn every_tick(shared: Shared) {
                 message: ticking.message,
                 text,
                 values: shown.values.clone(),
+                hide_after_s: shown.hide_after_s,
             };
             if shared
                 .proxy

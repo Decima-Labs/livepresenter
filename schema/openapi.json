@@ -8015,6 +8015,17 @@
         "additionalProperties": false,
         "description": "The message on the audience screens, as filled in.",
         "properties": {
+          "hide_after_s": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HideAfter"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The seconds it was given, so one put up again hides itself too."
+          },
           "message": {
             "$ref": "#/components/schemas/MessageId"
           },

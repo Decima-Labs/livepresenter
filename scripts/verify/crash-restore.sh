@@ -2,8 +2,9 @@
 # Proves: An engine killed with a slide and a message up puts them back as it starts again, but one killed again and
 # again within seconds of putting them back starts clear by its fourth restart, with Next going on from the slide that
 # was up. What was up over an hour ago stays off, and a recording cut off over an hour ago isn't started again, while
-# one cut off just now is
+# one cut off just now is. A message set to hide itself still does after a crash
 # Owns: ^scripts/verify/crash-restore\.sh$
+# Paths: ^crates/engine/src/server/follow_routes\.rs$
 # Paths: ^crates/engine/src/server/(kept|record_routes)\.rs$
 # Paths: ^crates/engine/src/(record|home)\.rs$
 loop=crash-restore
@@ -62,6 +63,11 @@ start
 hold 1
 [ "$(up)" = nothing ] && ok "what was up two hours before stays off" || fail "a start two hours after a crash put back: $(up)"
 [ "$(recording)" = off ] && ok "a recording cut off long ago isn't started again" || fail "a recording cut off long ago records again"
+
+setup_to /dev/null "$cli" message show child --hide-after 8
+crash
+comes_back "nothing  Lost child" "a message set to hide itself comes back after a crash"
+wait_for "the message put back to hide itself" '[ "$(up)" = nothing ]' up && ok "and still hides itself" || fail "a message put back after a crash stayed up: $(up)"
 if [ "$failures" -eq 0 ]; then note "$loop: passed; evidence in ${evidence#"$root"/}"; exit 0; fi
 note "$loop: $failures step(s) failed; evidence in ${evidence#"$root"/}"
 exit 1

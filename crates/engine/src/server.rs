@@ -2717,6 +2717,7 @@ async fn show_message(shared: &Shared, show: ShowMessage) -> Response {
                 message: ticking.message.clone(),
                 text,
                 values: ticking.values.clone(),
+                hide_after_s: show.hide_after_s,
             };
             *shared
                 .ticking

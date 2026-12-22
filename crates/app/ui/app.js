@@ -8931,7 +8931,7 @@ function screensNow() {
     live,
     background: app.background,
     screens: { look: app.screens.look, stage_layout: app.screens.stage_layout ?? null, stage_two_layout: app.screens.stage_two_layout ?? null },
-    message: app.message ? { message: app.message.message, values: app.message.values ?? {} } : null,
+    message: app.message ? { message: app.message.message, values: app.message.values ?? {}, ...(app.message.hide_after_s ? { hide_after_s: app.message.hide_after_s } : {}) } : null,
     props: app.upProps.map((prop) => ({ media: prop.media, ...(prop.place ? { place: prop.place } : {}) })),
     lowerThird: app.lowerThird,
     video: app.video,
