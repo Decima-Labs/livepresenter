@@ -14,7 +14,7 @@
 # in a process group of its own ends with the loop; that a loop which asks the terminal for a password, run from one,
 # finds none rather than stopping the run for good; that a "# Runs alone:" loop with a quote and a space in its name
 # runs, and fails the run when it fails; that a loop whose shell dies before its verdict fails the run naming it and
-# leaves nothing running; and
+# leaves nothing running; that a run started inside a loop is refused unless given a pool of its own; and
 # that a folder of stand-in loops exported in the environment is never run, since only the --dir flag names one.
 # Paths: ^scripts/check/run_loops\.sh$
 # Paths: ^scripts/check/loop_pool\.py$
@@ -378,10 +378,16 @@ left="$(ps -o pid=,command= -g "${group:-0}" 2> /dev/null)"
 [ -z "$group" ] || kill -KILL -- "-$group" 2> /dev/null
 
 tag=exported
-(cd "$root" && LIVEPRESENTER_LOOPS="$loops" scripts/check/run_loops.sh quick-1.sh > /dev/null 2> "$evidence/$tag.err"); code=$?
+(cd "$root" && LIVEPRESENTER_LOOPS="$loops" scripts/check/run_loops.sh --slots "$loops/slots" --load 0 quick-1.sh > /dev/null 2> "$evidence/$tag.err"); code=$?
 [ "$code" = 1 ] && ! grep -q "^quick-1.sh line" "$evidence/$tag.err" \
   && ok "a folder exported as LIVEPRESENTER_LOOPS hands the runner no stand-in loops; only --dir does" \
   || fail "an exported folder ran its stand-in: exit $code, $(tail -3 "$evidence/$tag.err")"
+
+tag=nested
+LIVEPRESENTER_LOOP=made-up "$root/scripts/check/run_loops.sh" --dir "$loops" --load 0 quick-1.sh > /dev/null 2> "$evidence/$tag.err"; code=$?
+[ "$code" = 2 ] && grep -q "a pool of their own with --slots" "$evidence/$tag.err" && ! grep -q "^quick-1.sh line" "$evidence/$tag.err" \
+  && ok "a loop can't run loops in the pool it holds a slot of, where one that runs alone would leave both waiting for good" \
+  || fail "a run inside a loop took the shared pool: exit $code, $(tail -3 "$evidence/$tag.err")"
 
 vacate
 rm -rf "${loops:?}"

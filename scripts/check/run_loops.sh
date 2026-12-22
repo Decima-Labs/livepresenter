@@ -33,6 +33,9 @@ logs="$(mktemp -d "${TMPDIR:-/tmp}/run-loops.XXXXXX")" || exit 2
 # file there that hangs, reorders or skips a run, or one a run writes through.
 state="$(getconf DARWIN_USER_TEMP_DIR)livepresenter-loops"
 mkdir -p -m 700 "$state" && [ -O "$state" ] && [ ! -L "$state" ] || { echo "pre-pr: $state isn't a folder of this user's own" >&2; exit 2; }
+# A loop holds one of the shared pool's slots, so a run it starts there would wait for another, while a loop that
+# runs alone keeps the next one free until it has them all: each would wait for the other, and so would every run on the Mac.
+[ -n "$slots" ] || [ -z "${LIVEPRESENTER_LOOP:-}" ] || { echo "pre-pr: a loop that runs loops gives them a pool of their own with --slots" >&2; exit 2; }
 [ -n "$slots" ] || slots="$state/slots"
 # Only the real loops' times are shared: made-up loops in a --dir keep theirs in this run's folder unless --times
 # names a file, so a test never hands pre-pr an order of its own.
