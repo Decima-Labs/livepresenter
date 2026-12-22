@@ -6,7 +6,8 @@
 # begun before it still under way; a picture on screen isn't deleted
 # and the toast says so; a picture deleted leaves its shelf with Undo while the engine keeps its file, comes back on
 # Undo, and leaves the engine only once the toast has gone, its copy in the library's media folder going with it while
-# the file it was imported from stays where it was; a theme on screen isn't deleted and the toast says so; and a theme
+# the file it was imported from stays where it was; a theme on screen isn't deleted and the toast says so, nor is a
+# sound that a playlist's song has as its backing track; and a theme
 # the operator added deletes from the Themes shelf and comes back on Undo, while a starter offers no Delete
 # Paths: ^crates/app/
 # Paths: ^crates/engine/src/(songs\.rs|media\.rs|server/media_routes\.rs)$
@@ -113,5 +114,13 @@ theme_gone="$(has theme added)"
 ask theme-back 'd.$("#toastUndo").click();await d.until(s=>s.themes.includes("added"))'
 [[ "$(ui theme-menu menu)" != *'"Delete"'* ]] && [ "$theme_gone" = False ] && [ "$(ui theme-gone toast)" = "Deleted Added Theme +undo" ] && [ "$(has theme added)" = True ] \
   && ok "an added theme deletes from the Themes shelf and comes back on Undo, and a starter offers no Delete" || fail "deleting a theme: engine had it $theme_gone then $(has theme added), app $(cat "$evidence/theme-menu.json") $(cat "$evidence/theme-gone.json")"
+
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=1" -ac 2 -c:a flac "$files/band.flac"
+setup_to /dev/null "$cli" media import "$files/band.flac" --id band --name "Band track"
+setup_to /dev/null "$cli" playlist create evening "Evening"
+setup_to /dev/null "$cli" playlist add evening '{"kind":"song","song":"harbour","track":{"media":"band","slides_ms":[]}}'
+ask track-held 'd.$("#shelves [data-shelf=audio]").click();await d.until(s=>s.rows.includes("Band track")&&shelfList("playlists").some(p=>p.id==="evening"));'"$(menu_on "$song_row" 0)$(pick Delete)"'await d.until(s=>s.toast.includes("Band track"))'
+[ "$(ui track-held toast)" = "Band track is in Evening, so it can't be deleted. Take it out of Evening first." ] && [ "$(has media band)" = True ] \
+  && ok "Delete on a sound that is a playlist's song's backing track keeps it, and the toast says which playlist" || fail "deleting a backing track: engine has it $(has media band), app $(cat "$evidence/track-held.json")"
 
 finish

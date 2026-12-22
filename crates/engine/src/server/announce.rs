@@ -10,8 +10,8 @@ use livepresenter_api::command::{Command, LiveCmd, ShowCue};
 use livepresenter_api::library::{Cue, PlaylistPlace, Slide};
 
 use super::{
-    Shared, Step, UserEvent, ask, cue_slides, end_on, first_on, holding, item_at, perform, placed,
-    shown_after, switched_off,
+    Shared, Step, UserEvent, as_it_stands, ask, cue_slides, end_on, first_on, holding,
+    input_routes, item_at, perform, placed, shown_after, switched_off,
 };
 
 /// How often what is live is looked at, so a slide holds at most this much past its seconds.
@@ -74,9 +74,11 @@ async fn step(shared: &Shared, was: &Live) {
     if state.live != *was {
         return;
     }
-    let Some(show) = advancing(shared, cue, from)
-        .and_then(|(place, item)| onward(shared, &place, &item, *index))
-    else {
+    let Some((place, _)) = advancing(shared, cue, from) else {
+        return;
+    };
+    let item = as_it_stands(shared, Some(&place), cue.clone());
+    let Some(show) = onward(shared, &place, &item, *index).await else {
         return;
     };
     let response = perform(shared, Command::Live(LiveCmd::ShowCue(show)), holding(turn)).await;
@@ -97,8 +99,9 @@ pub(super) fn advancing(
 }
 
 /// The slide after `index` of the item at `place`: its next slide, else the first of the
-/// playlist's next item, else of its first, stepping over headers and switched-off slides.
-pub(super) fn onward(
+/// playlist's next item, else of its first, stepping over headers, switched-off slides and inputs
+/// that can't be shown now.
+pub(super) async fn onward(
     shared: &Shared,
     place: &PlaylistPlace,
     item: &Cue,
@@ -122,7 +125,9 @@ pub(super) fn onward(
                 .and_then(|at| u32::try_from(at).ok())
         })?;
         let cue = items.get(usize::try_from(at).ok()?)?.clone();
-        if let Some(slide) = end_on(shared, &cue, Step::Next) {
+        if let Some(slide) = end_on(shared, &cue, Step::Next)
+            && input_routes::ready(shared, &cue).await
+        {
             return Some(ShowCue {
                 cue,
                 slide,

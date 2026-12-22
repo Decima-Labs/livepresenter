@@ -9,10 +9,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::get;
 use axum::{Json, Router};
 use livepresenter_api::inputs::{InputId, VideoInputs};
-use livepresenter_api::library::Slide;
+use livepresenter_api::library::{Cue, Slide};
 use livepresenter_api::{Live, ProblemCode, Scope, routes};
 
-use super::{Access, Shared, Turn, ask, guarded, problem, reclaim};
+use super::{Access, Shared, Turn, ask, guarded, problem, reclaim, remember_cleared};
 use crate::app::{Ticket, UserEvent};
 use crate::ffmpeg::Tools;
 use crate::inputs;
@@ -48,11 +48,28 @@ pub(super) async fn check(shared: &Shared, live: &Live) -> Result<Option<InputId
     else {
         return Ok(None);
     };
+    connected(shared, input).await?;
+    Ok(Some(input.clone()))
+}
+
+/// Whether a step can put the cue up now: a live input that isn't connected is passed over.
+pub(super) async fn ready(shared: &Shared, cue: &Cue) -> bool {
+    let Cue::Input { input, .. } = cue else {
+        return true;
+    };
+    let ready = connected(shared, input).await.is_ok();
+    if !ready {
+        tracing::warn!(%input, "a step passed over a live input that isn't connected");
+    }
+    ready
+}
+
+async fn connected(shared: &Shared, input: &InputId) -> Result<(), Box<Response>> {
     let tools = tools(shared)?;
     let id = input.clone();
     let ndi = Arc::clone(&shared.ndi);
     match tokio::task::spawn_blocking(move || inputs::connected(&tools, &ndi, &id)).await {
-        Ok(Ok(true)) => Ok(Some(input.clone())),
+        Ok(Ok(true)) => Ok(()),
         Ok(Ok(false)) => Err(Box::new(problem(
             ProblemCode::InputNotConnected,
             &format!("{input} isn't connected; see livepresenter input list"),
@@ -67,7 +84,8 @@ pub(super) async fn check(shared: &Shared, live: &Live) -> Result<Option<InputId
 
 /// Starts the live input on the screens, the problem if it didn't. A camera may take a minute to
 /// refuse every rate, so the turn is let go once its start is under way: Clear or words go out at once and end the
-/// start, including when a macro showed the camera. One that fails with nothing shown since takes the input off the screens.
+/// start, including when a macro showed the camera. One that fails with nothing shown since takes the input off the
+/// screens, as a clear does, so Next goes on from it.
 pub(super) async fn start(shared: &Shared, input: Option<InputId>, turn: Turn) -> Option<Response> {
     let input = input?;
     let tools = match tools(shared) {
@@ -97,6 +115,9 @@ pub(super) async fn start(shared: &Shared, input: Option<InputId>, turn: Turn) -
     tracing::warn!(%detail, "the input didn't start");
     reclaim(shared, &turn).await;
     if shared.player.sessions().load(Ordering::Acquire) == mine.load(Ordering::Acquire) {
+        if let Ok(state) = ask(&shared.proxy, None, UserEvent::State).await {
+            remember_cleared(shared, &state.live);
+        }
         let ticket = Ticket::default();
         let event = |reply| UserEvent::Show(Live::Nothing, Scene::default(), ticket.clone(), reply);
         let _ = ask(&shared.proxy, Some(&ticket), event).await;

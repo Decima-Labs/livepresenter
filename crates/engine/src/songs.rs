@@ -6,7 +6,8 @@ use std::path::Path;
 use anyhow::Result;
 use livepresenter_api::layouts::Items;
 use livepresenter_api::library::{
-    Cue, Label, MacroId, MediaId, Playlist, PlaylistId, PlaylistList, Slide, SongId, SongList,
+    Cue, Label, MacroId, MediaId, Playlist, PlaylistId, PlaylistList, PlaylistPlace, Slide, SongId,
+    SongList,
 };
 use livepresenter_api::playlists::{
     PLAYLIST_ITEMS_MAX, PLAYLISTS_MAX, PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistTheme,
@@ -15,10 +16,11 @@ use livepresenter_api::screens::{NoteText, Transition};
 use livepresenter_api::settings::LicenceNumber;
 use livepresenter_api::song_find::{SongHit, SongHits};
 use livepresenter_api::songs::{SONGS_MAX, Section, SectionId, Song, transposed};
-use livepresenter_api::theme::CopyrightOn;
+use livepresenter_api::theme::{CopyrightOn, Theme};
 use livepresenter_api::usage::{Day, SongUse, USAGE_MAX, UsageList};
 use livepresenter_api::{SlideText, ThemeId, home};
 
+use crate::places::{Followed, Places};
 use crate::shelf::{Shelf, Shelved, StoreError};
 use crate::words::Wanted;
 
@@ -110,6 +112,7 @@ pub struct Songs {
     lyrics: ThemeId,
     library: Shelf<Song>,
     playlists: Shelf<Playlist>,
+    places: Places,
     usage: Shelf<SongUse>,
     pub(crate) merges: Shelf<crate::merge::MergeRecord>,
 }
@@ -174,6 +177,7 @@ impl Songs {
             lyrics: ThemeId::try_from(LYRICS_THEME.to_owned())?,
             library: Shelf::open(home.join(home::SONGS_FILE))?,
             playlists: Shelf::open(home.join(home::PLAYLISTS_FILE))?,
+            places: Places::default(),
             usage: Shelf::open(home.join(home::USAGE_FILE))?,
             merges: Shelf::open(home.join(home::SONG_MERGES_FILE))?,
         })
@@ -267,22 +271,23 @@ impl Songs {
     }
 
     /// The song's slides in the order it is sung, or None when the library has no such song.
-    /// A song with no theme of its own takes `fallback`, else the starter lyrics theme. `copyright` says which slides its theme puts the copyright line on, which names the
-    /// church's `licence` when it has one.
+    /// The cue's theme goes before the song's own, then the church's, then the starter lyrics
+    /// theme, passing over any `find` no longer has. The copyright line goes on the slides the
+    /// theme puts it on, and names the church's `licence` when it has one.
     pub fn slides(
         &self,
         id: &SongId,
         (theme, background, arrangement): (Option<&ThemeId>, Option<&MediaId>, Option<&Label>),
-        fallback: Option<ThemeId>,
-        copyright: impl Fn(&ThemeId) -> Option<CopyrightOn>,
+        church: Option<&ThemeId>,
+        find: impl Fn(&ThemeId) -> Option<Theme>,
         licence: Option<LicenceNumber>,
     ) -> Option<Vec<Slide>> {
         let song = self.find(id)?;
-        let theme = theme
-            .or(song.theme.as_ref())
-            .cloned()
-            .or(fallback)
-            .unwrap_or_else(|| self.lyrics.clone());
+        let theme = [theme, song.theme.as_ref(), church]
+            .into_iter()
+            .flatten()
+            .find(|theme| find(theme).is_some())
+            .unwrap_or(&self.lyrics);
         let background = background.or(song.background.as_ref()).cloned();
         let line = copyright_line(&song, licence);
         let count = shown(&song, arrangement).count();
@@ -291,11 +296,11 @@ impl Songs {
                 .enumerate()
                 .map(
                     |(at, (text, chords, translation, own, items, transition, _, _, note, _))| {
-                        let theme = own.cloned().unwrap_or_else(|| theme.clone());
-                        let on = copyright(&theme);
+                        let theme = own.filter(|own| find(own).is_some()).unwrap_or(theme);
+                        let on = find(theme).and_then(|theme| theme.copyright);
                         Slide::Text {
                             text,
-                            theme,
+                            theme: theme.clone(),
                             background: background.clone(),
                             chords: chords.and_then(|chords| {
                                 SlideText::try_from(transposed(chords, song.transpose)).ok()
@@ -440,7 +445,43 @@ impl Songs {
         id: &PlaylistId,
         change: impl FnOnce(&mut Playlist) -> Result<(), StoreError>,
     ) -> Result<Playlist, StoreError> {
-        self.playlists.change(id, change)
+        let playlist = self.playlists.change(id, change)?;
+        self.places.find(&playlist, |_| false);
+        Ok(playlist)
+    }
+
+    /// Follows the item that went up from the place through what changes in its playlist.
+    pub fn went_up(&self, from: &PlaylistPlace, cue: &Cue) {
+        if let Some(playlist) = self.playlist(&from.playlist) {
+            self.places.follow(from, cue, playlist.items);
+        }
+    }
+
+    /// Where the item that went up from the place as such a cue stands now.
+    pub fn place_now(
+        &self,
+        from: &PlaylistPlace,
+        went_up: impl Fn(&Cue) -> bool,
+    ) -> Option<PlaylistPlace> {
+        let playlist = self.playlist(&from.playlist)?;
+        self.places.find(&playlist, |place| {
+            place.from == *from && went_up(&place.cue)
+        })
+    }
+
+    /// The place a cue goes up from: the one named when its item is there, else where it is found.
+    pub fn place_of(&self, named: PlaylistPlace, cue: &Cue) -> Option<PlaylistPlace> {
+        let playlist = self.playlist(&named.playlist)?;
+        let mut items = playlist.items.iter();
+        let there = items.clone().nth(usize::try_from(named.at).ok()?);
+        let followed = |place: &Followed| place.at == Some(named.at) && place.cue.same_item(cue);
+        if there.is_some_and(|item| item.same_item(cue))
+            || self.places.find(&playlist, followed).is_some()
+        {
+            return Some(named);
+        }
+        let at = u32::try_from(items.position(|item| item.same_item(cue))?).ok()?;
+        Some(PlaylistPlace { at, ..named })
     }
 
     pub fn playlist_delete(&self, id: &PlaylistId) -> Result<Playlist, StoreError> {
@@ -449,7 +490,7 @@ impl Songs {
 
     /// Puts a cue in the running order at `at`, or at the end.
     pub fn playlist_add(&self, id: &PlaylistId, add: PlaylistAdd) -> Result<Playlist, StoreError> {
-        self.playlists.change(id, |playlist| {
+        self.playlist_change(id, |playlist| {
             let at = add.at.map_or(playlist.items.len(), |at| at as usize);
             if at > playlist.items.len() {
                 return Err(no_item(playlist, at));
@@ -460,7 +501,7 @@ impl Songs {
     }
 
     pub fn playlist_remove(&self, id: &PlaylistId, at: u32) -> Result<Playlist, StoreError> {
-        self.playlists.change(id, |playlist| {
+        self.playlist_change(id, |playlist| {
             let at = at as usize;
             if at >= playlist.items.len() {
                 return Err(no_item(playlist, at));
@@ -475,7 +516,7 @@ impl Songs {
         id: &PlaylistId,
         to: &PlaylistTheme,
     ) -> Result<Playlist, StoreError> {
-        self.playlists.change(id, |playlist| {
+        self.playlist_change(id, |playlist| {
             for cue in &mut playlist.items {
                 if let Cue::Song { theme, .. } | Cue::Scripture { theme, .. } = cue {
                     theme.clone_from(&to.theme);
@@ -509,7 +550,7 @@ impl Songs {
         id: &PlaylistId,
         step: PlaylistMove,
     ) -> Result<Playlist, StoreError> {
-        self.playlists.change(id, |playlist| {
+        self.playlist_change(id, |playlist| {
             let (from, to) = (step.from as usize, step.to as usize);
             for at in [from, to] {
                 if at >= playlist.items.len() {

@@ -26,6 +26,7 @@ mod openlyrics;
 mod pdf;
 mod photo;
 mod pictures;
+mod places;
 mod planning_center;
 mod pptx;
 mod record;

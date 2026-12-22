@@ -565,6 +565,20 @@ impl Cue {
         };
         bare(self) == bare(other)
     }
+
+    /// Whether the two show the same song, passage or timer, or are the same item, whatever
+    /// arrangement, translation, theme or background each asks for.
+    #[must_use]
+    pub fn same_subject(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Song { song, .. }, Self::Song { song: other, .. }) => song == other,
+            (Self::Scripture { passage, .. }, Self::Scripture { passage: other, .. }) => {
+                passage == other
+            }
+            (Self::Timer { timer, .. }, Self::Timer { timer: other, .. }) => timer == other,
+            _ => self.same_item(other),
+        }
+    }
 }
 
 /// How long an announcement slide holds: 1 second to an hour.

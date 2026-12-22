@@ -9,14 +9,15 @@
 # soft loop the engine reports as soft_loop, and turning Soft off leaves it looping hard; that after Clear all the player shows it
 # off screen, and that Undo puts the video back where it was, playing or held as it was; and that one click on the
 # video's slide in a playlist's running order puts it up playing, and that a video set to Next goes on to the
-# playlist's next item when it ends
+# playlist's next item when it ends; and that the player's Play button puts a playlist's video up at its place there,
+# so it goes on to the item after it rather than back to the one before
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/app/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-video
-usage="usage: scripts/verify/app-video.sh [--bin <dir>]: starts the engine on a scratch home with a made-up video and the operator app headless against it, then drives the Media shelf and the video player: the shelf is a grid of pictures with each video's length, one click puts the video on the screens playing, Pause holds it, the program picture moves while it plays and lets go of each picture it moves on from, the scrubber and Back 10 seconds move it, the remaining time counts down, Loop, Soft, Stop at end or Next sets what happens at its end, Soft dissolving across the loop point, Next going on to the playlist's next item, and Undo after Clear all puts the video back where it was"
+usage="usage: scripts/verify/app-video.sh [--bin <dir>]: starts the engine on a scratch home with a made-up video and the operator app headless against it, then drives the Media shelf and the video player: the shelf is a grid of pictures with each video's length, one click puts the video on the screens playing, Pause holds it, the program picture moves while it plays and lets go of each picture it moves on from, the scrubber and Back 10 seconds move it, the remaining time counts down, Loop, Soft, Stop at end or Next sets what happens at its end, Soft dissolving across the loop point, Next going on to the playlist's next item, also when the player's Play button put it up, and Undo after Clear all puts the video back where it was"
 snap='const text=(s)=>($(s)||{textContent:""}).textContent;return {tag,link:$("#link").dataset.state||"",shelf:($("#shelves [aria-pressed=true]")||{dataset:{}}).dataset.shelf||"",rows:$$("#shelf .item .t").map(t=>t.textContent),bin:$$("#shelf .bin .tile").map(b=>[b.querySelector(".t").textContent,(e=>{if(!e)return "";const r=e.getBoundingClientRect();return document.elementFromPoint(r.x+r.width/2,r.y+r.height/2)===e?e.textContent:"covered"})(b.querySelector(".dur")),!!(b.querySelector(".pic img")||{}).naturalWidth].join("|")),cueEmpty:($("#cueEmpty")||{hidden:true}).hidden?"":text("#cueEmptyHead"),meta:text("#cueMeta"),player:!($("#player")||{hidden:true}).hidden,cards:!($("#cueSlides")||{hidden:true}).hidden,pp:($("#ppBtn")||{getAttribute:()=>""}).getAttribute("aria-label"),ppDisabled:($("#ppBtn")||{}).disabled,rewindDisabled:($("#rewindBtn")||{}).disabled,tc:text("#tcE"),state:text("#vidState"),rem:text("#tcR"),scrubOff:($("#scrub")||{getAttribute:()=>""}).getAttribute("aria-disabled"),loop:($("#player [data-loop=\"1\"]")||{getAttribute:()=>""}).getAttribute("aria-pressed"),soft:($("#softLoop")||{getAttribute:()=>""}).getAttribute("aria-pressed"),softOff:!!($("#softLoop")||{}).disabled,whatson:$("#whatson").textContent,program:(($("#program canvas.frame")||{dataset:{}}).dataset.frame??"").slice(-48)}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
@@ -134,5 +135,19 @@ wait_for 'the clicked video to play' '[ "$(status '\''s.get("video",{}).get("pla
 ask nexted 'await d.until(s=>s.whatson.startsWith("Clear."));d.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.rows.includes("Countdown"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Countdown").click();await d.until(s=>s.player);d.$("#player [data-loop=next]").click();await d.until(()=>d.$("#player [data-loop=next]").getAttribute("aria-pressed")==="true");d.$("#sheetBtn").click();await d.until(()=>d.$$("#cueSlides .card").length>0);d.$$("#cueSlides .card")[0].click();await d.until(s=>s.whatson.includes("Harbour clip"))'
 [ "$(status 's["live"].get("slide")')" = '{"kind": "video", "media": "clip"}' ] && [ "$(status 's.get("video",{}).get("playing")')" = true ] \
   && ok "a video set to Next goes on to the playlist's next item when it ends, playing it, as in ProPresenter" || fail "after the short video ended: engine $(status 's'), app $(cat "$evidence/nexted.json")"
+
+setup_to "$files/song.json" printf '%s' '{"id":"harbour","title":"Harbour Song","sections":[{"id":"verse-1","text":"First verse"}]}'
+setup_to /dev/null "$cli" song add "$files/song.json"
+setup_to /dev/null "$cli" playlist create played "Played"
+for cue in '{"kind":"song","song":"harbour"}' '{"kind":"media","media":"bumper","then_next":true}' '{"kind":"media","media":"clip"}'; do
+  setup_to /dev/null "$cli" playlist add played "$cue"
+done
+setup_to /dev/null "$cli" playlist go played 0
+ask play-picked 'await d.until(s=>s.whatson.startsWith("Harbour Song"));const row=()=>{const seg=d.$("#shelf .seg[data-playlist=played]");return seg&&d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Countdown"&&seg.compareDocumentPosition(b)&4)};await d.until(()=>row());row().click();await d.until(s=>s.player&&s.pp==="Play"&&!s.ppDisabled);d.$("#ppBtn").click();await d.until(s=>s.whatson.startsWith("Countdown"))'
+at_place() { status 's["live"].get("from")'; }
+place="$(at_place)"
+wait_for --within 10 "the item after the video" '[ "$(at_place)" != "$place" ]' at_place
+[ "$place" = '{"playlist": "played", "at": 1}' ] && [ "$(at_place)" = '{"playlist": "played", "at": 2}' ] \
+  && ok "the player's Play button puts the playlist's video up at its place, and it goes on to the item after it" || fail "Play on a playlist's video: at $place, then $(at_place), app $(cat "$evidence/play-picked.json")"
 
 finish
