@@ -325,8 +325,13 @@ impl Streamer {
     /// Streams on when a stream was live moments before the engine stopped without meaning to, as
     /// in a crash, and has the status say it was cut off when it can't. Says whether one started.
     pub fn resume(&self, tools: Option<&Tools>, size: (u32, u32)) -> bool {
-        let Ok(kept) = std::fs::read(&self.crashed) else {
-            return false;
+        let kept = match crate::tokens::read_if_present(&self.crashed) {
+            Ok(Some(kept)) => kept,
+            Ok(None) => return false,
+            Err(error) => {
+                tracing::warn!(%error, "couldn't read what was streaming before the engine stopped");
+                return false;
+            }
         };
         let gone = std::fs::metadata(&self.crashed)
             .and_then(|meta| meta.modified())
