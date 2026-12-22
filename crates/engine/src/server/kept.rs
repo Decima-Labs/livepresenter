@@ -120,9 +120,9 @@ pub(super) async fn keep(shared: &Shared) {
 /// Puts back what was on the screens when the engine last stopped without meaning to, as after a
 /// crash, so the audience sees what they saw rather than a blank screen.
 pub(super) async fn put_back(shared: &Shared) {
-    let kept = match std::fs::read(&shared.kept.file) {
-        Ok(bytes) => bytes,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return,
+    let kept = match crate::tokens::read_if_present(&shared.kept.file) {
+        Ok(Some(bytes)) => bytes,
+        Ok(None) => return,
         Err(error) => {
             tracing::warn!(%error, "couldn't read what was on the screens before the engine stopped");
             return;

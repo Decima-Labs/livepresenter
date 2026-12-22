@@ -3,13 +3,12 @@
 //! built against, so a route added to the API reaches assistants with no change here.
 
 use std::collections::BTreeMap;
-use std::fs::{File, OpenOptions};
-use std::path::Path;
 use std::sync::LazyLock;
 
 use livepresenter_api::client::{Answer, Client, Request, Sent, path_segment};
 use serde_json::{Map, Value, json};
 
+use super::paths::{self, Roots};
 use super::{as_image_bytes, refused};
 
 /// The operations no generated tool stands for: `command` takes every live command, which have
@@ -196,7 +195,7 @@ impl Operation {
                     "file".into(),
                     json!({
                         "type": "string",
-                        "description": format!("The absolute path of a file on this Mac to send, as {media}"),
+                        "description": format!("The absolute path of a file inside the engine home or the assistant's working folder to send, as {media}"),
                     }),
                 );
                 required.push("file".into());
@@ -207,7 +206,7 @@ impl Operation {
                 "save_to".into(),
                 json!({
                     "type": "string",
-                    "description": format!("The absolute path of a new file on this Mac to write the {media} answer to; a file already there is never replaced"),
+                    "description": format!("The absolute path of a new file inside the engine home or the assistant's working folder to write the {media} answer to; a file already there is never replaced"),
                 }),
             );
             required.push("save_to".into());
@@ -248,13 +247,13 @@ impl Operation {
         })
     }
 
-    pub(crate) fn call(&self, client: &Client, arguments: &Value) -> Value {
-        match self.request(client, arguments) {
+    pub(crate) fn call(&self, client: &Client, arguments: &Value, roots: &Roots) -> Value {
+        match self.request(client, arguments, roots) {
             Ok(result) | Err(result) => result,
         }
     }
 
-    fn request(&self, client: &Client, arguments: &Value) -> Result<Value, Value> {
+    fn request(&self, client: &Client, arguments: &Value, roots: &Roots) -> Result<Value, Value> {
         let name = &self.id;
         let given = arguments.as_object().cloned().unwrap_or_default();
         let known = |key: &str| {
@@ -308,7 +307,7 @@ impl Operation {
             ),
             Body::File { media } => Sent::File {
                 media: media.clone(),
-                file: open_to_send(name, given.get("file"))?,
+                file: paths::open_to_send(roots, name, given.get("file"))?,
             },
         };
         let request = match self.verb {
@@ -328,24 +327,12 @@ impl Operation {
                     "{name} needs save_to, a path to write the {media} to"
                 ))
             })?;
-        let out = Path::new(out);
-        if !out.is_absolute() {
-            return Err(refused(&format!("{name}'s save_to is an absolute path")));
-        }
-        let mut file = OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .open(out)
-            .map_err(|failure| {
-                refused(&format!(
-                    "couldn't make {name}'s save_to: {}",
-                    failure.kind()
-                ))
-            })?;
+        let out = paths::prepare_save(roots, name, out)?;
+        let mut file = paths::create_save(name, &out)?;
         let outcome = client.call(&path, request, Some(&mut file));
         if outcome.is_err() {
             drop(file);
-            let _ = std::fs::remove_file(out);
+            let _ = std::fs::remove_file(&out);
         }
         Ok(answered(outcome))
     }
@@ -354,26 +341,6 @@ impl Operation {
 fn place_required(param: &Value) -> bool {
     param.get("in").and_then(Value::as_str) == Some("path")
         || param.get("required").and_then(Value::as_bool) == Some(true)
-}
-
-fn open_to_send(name: &str, path: Option<&Value>) -> Result<File, Value> {
-    let path = path
-        .and_then(Value::as_str)
-        .ok_or_else(|| refused(&format!("{name} needs file, the path of the file to send")))?;
-    let path = Path::new(path);
-    if !path.is_absolute() {
-        return Err(refused(&format!("{name}'s file is an absolute path")));
-    }
-    let file = File::open(path)
-        .map_err(|failure| refused(&format!("couldn't open {name}'s file: {}", failure.kind())))?;
-    match file.metadata() {
-        Ok(metadata) if metadata.is_file() => Ok(file),
-        Ok(_) => Err(refused(&format!("{name}'s file isn't a regular file"))),
-        Err(failure) => Err(refused(&format!(
-            "couldn't read {name}'s file: {}",
-            failure.kind()
-        ))),
-    }
 }
 
 fn answered(outcome: Result<Answer, livepresenter_api::client::ClientError>) -> Value {
