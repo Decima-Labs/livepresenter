@@ -617,6 +617,9 @@ start_app fill -- -AppleLanguages "(en-US)" -AppleLocale en_US
 ask fill-offer "$(shelf playlists)await d.until(s=>s.groups.includes(\"Easter Plan2 to fill\"));$(pick "Sermon")"'await d.until(s=>s.fillBtn);d.$("#fillBtn").click();await d.until(s=>s.fills.length>0);d.report({tag:"dom-fill",html:document.documentElement.outerHTML,w:innerWidth,h:innerHeight})'
 [[ "$(ui fill-offer fills)" == '["Sermon.pptx · Media", '* ]] \
   && ok "Fill with… on the Sermon placeholder offers the library with Sermon.pptx first" || fail "the fill offer: $(cat "$evidence/fill-offer.json")"
+ask fill-find 'd.type("#fillFind","harb");await d.until(s=>s.fills.length===1)'
+[ "$(ui fill-find fills)" = '["Harbour Lights · Song"]' ] && ok "and typing in its Find leaves only what matches" || fail "finding in the fill offer: $(cat "$evidence/fill-find.json")"
+ask fill-all 'd.type("#fillFind","");await d.until(s=>s.fills.length>1)'
 ask filled 'd.$("#fillList button").click();await d.until(s=>s.cueEmpty===""&&s.toast.startsWith("Filled"));d.report({tag:"dom-filled",html:document.documentElement.outerHTML,w:innerWidth,h:innerHeight})'
 plan_items() { "$cli" playlist show plan < /dev/null 2>> "$log" | python3 -I -c 'import json,sys; print([(c["kind"], c.get("media") or c.get("title")) for c in json.load(sys.stdin)["items"]])'; }
 [ "$(plan_items)" = "[('placeholder', 'Unknown Hymn'), ('media', 'sermon')]" ] && [ "$(ui filled toast)" = "Filled Sermon with Sermon.pptx" ] \
