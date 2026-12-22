@@ -95,7 +95,8 @@ pub(crate) fn listed(tool: Tool) -> Value {
 }
 
 /// `schema` down to `depth` levels. What is below them is left open rather than closed, so an
-/// outline never refuses arguments the whole schema takes.
+/// outline never refuses arguments the whole schema takes. `oneOf` becomes `anyOf`, since choices
+/// cut alike all take the same value.
 fn cut(schema: &Value, depth: usize) -> Value {
     let Value::Object(object) = schema else {
         return schema.clone();
@@ -125,7 +126,11 @@ fn cut(schema: &Value, depth: usize) -> Value {
             ("items" | "additionalProperties", value) => below(value),
             (_, value) => value.clone(),
         };
-        kept.insert(key.clone(), value);
+        let key = match key.as_str() {
+            "oneOf" => "anyOf",
+            key => key,
+        };
+        kept.insert(key.to_owned(), value);
     }
     Value::Object(kept)
 }

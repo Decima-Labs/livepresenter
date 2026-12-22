@@ -8,8 +8,9 @@
 # checks that every operation in the API document an agent may reach has a tool, and none of the admin ones, and drives
 # the tools built from the document: a read, a JSON body, a path id, a file sent and an answer saved to a new file.
 # An assistant opened before LivePresenter still gets its tools. The list holds only what the token may use and stays
-# small, with outlined arguments whole in tool_schema, and refusals name tools rather than commands. A frame asked for
-# mid-dissolve is the settled one, and an engine that answers in another version's words is never reported as down.
+# small, with outlined arguments whole in tool_schema and an outline taking what the whole takes, and refusals name
+# tools rather than commands. A frame asked for mid-dissolve is the settled one, and an engine that answers in another
+# version's words is never reported as down.
 # It also checks that file and save_to stay inside the engine home or the working folder, refuse a symlink or `..`
 # that leaves those folders, never open or create the engine's own secret files, refuse a hard link to api-token,
 # refuse a FIFO without hanging, and treat secret names without regard to case.
@@ -114,6 +115,33 @@ session narrow "$plain_token" '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' "
   "$(call 3 media_delete '{"id":"nowhere"}')" "$(call 4 stage '{"screen":"stage_two"}')" "$(call 5 playlist_create '{"id":"harvest","name":"Harvest"}')" "$(call 6 playlists)" "$(call 7 playlists '{"name":"easter"}')"
 check "the whole tools list is under 160 KB, and no description names a command or route instead of a tool" "$evidence/all.out" 1 'len(json.dumps(r["result"])) < 160000 and not any("livepresenter " in t["description"] or "GET /v1" in t["description"] for t in r["result"]["tools"])'
 check "tool_schema gives a long tool's arguments whole" "$evidence/all.out" 2 'len(r["result"]["content"][0]["text"]) > 20000 and json.loads(r["result"]["content"][0]["text"])["type"] == "object"'
+setup_to "$evidence/valid.json" python3 -I -c '
+import json
+cue, layout = {"kind": "song", "song": "amazing-grace"}, {"id": "card", "name": "Card", "items": [{"frame": {"x": 0, "y": 0, "width": 900, "height": 400}, "content": {"kind": "words"}}]}
+print(json.dumps({"live_show_cue": {"cue": cue}, "slides": {"cue": cue}, "playlist_add": {"id": "sunday", "cue": cue}, "playlist_replace": {"id": "sunday", "at": 0, "cue": cue, "was": cue},
+                  "layout_add": {"layout": layout}, "layout_update": {"layout": layout}, "layout_preview": {"layout": layout, "text": "Welcome"},
+                  "timer_update": {"id": "main", "body": {"id": "main", "name": "Main", "kind": {"type": "count_up"}}}}))'
+asked=()
+while read -r name; do asked+=("$(call "\"$name\"" tool_schema "{\"name\":\"$name\"}")"); done < <(python3 -I -c 'import json,sys; print(*json.load(open(sys.argv[1])), sep="\n")' "$evidence/valid.json")
+session whole "$all_token" "${asked[@]}"
+python3 -I -c '
+import json, sys
+KINDS = {"object": dict, "array": list, "string": str, "integer": int, "number": (int, float), "boolean": bool, "null": type(None)}
+def fits(schema, value):
+    if not isinstance(schema, dict): return schema
+    kinds, held, members = schema.get("type", list(KINDS)), schema.get("properties", {}), value if isinstance(value, dict) else {}
+    return (any(isinstance(value, KINDS[kind]) for kind in (kinds if isinstance(kinds, list) else [kinds])) and schema.get("const", value) == value
+            and all(fits(each, value) for each in schema.get("allOf", [])) and ("anyOf" not in schema or any(fits(each, value) for each in schema["anyOf"]))
+            and ("oneOf" not in schema or sum(fits(each, value) for each in schema["oneOf"]) == 1)
+            and all(fits(schema.get("items", True), each) for each in (value if isinstance(value, list) else []))
+            and (not members or set(schema.get("required", [])) <= set(members)) and all(fits(held.get(key, schema.get("additionalProperties", True)), each) for key, each in members.items()))
+replies = lambda path: {r["id"]: r["result"] for r in map(json.loads, open(path))}
+listed = {tool["name"]: tool for tool in replies(sys.argv[1])[1]["tools"]}
+whole = {name: json.loads(answer["content"][0]["text"]) for name, answer in replies(sys.argv[2]).items()}
+wrong = [name for name, valid in json.load(open(sys.argv[3])).items()
+         if "only outlined" not in listed[name]["description"] or not fits(whole[name], valid) or not fits(listed[name]["inputSchema"], valid)]
+print(*wrong); sys.exit(1 if wrong else 0)' "$evidence/all.out" "$evidence/whole.out" "$evidence/valid.json" > "$evidence/outlines.txt" 2>>"$log" \
+  && ok "an outlined tool's arguments take what its whole schema takes" || fail "valid arguments don't fit the outline of: $(cat "$evidence/outlines.txt")"
 check "a token that can't run the screens or outputs isn't offered those tools" "$evidence/narrow.out" 1 '(lambda n: {"live_status", "song_add", "playlist_add"} <= n and not n & {"live_show_text", "bible_show", "decklink_choose", "ndi_choose"})({t["name"] for t in r["result"]["tools"]})'
 check "tools that delete, replace or merge say they are destructive" "$evidence/all.out" 1 '{"song_delete", "song_update", "song_merge", "backup_restore", "theme_update"} <= {t["name"] for t in r["result"]["tools"] if t["annotations"].get("destructiveHint")}'
 check "a cue of the wrong kind is told the kinds there are" "$evidence/narrow.out" 2 '"`scripture`" in r["result"]["content"][0]["text"] and "nonsense" not in r["result"]["content"][0]["text"]'

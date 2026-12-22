@@ -3404,8 +3404,9 @@ function renderLink() {
     refused: ["fail", "Not allowed", "This window isn't allowed to run the screens"],
     badToken: ["fail", "Key isn't valid", "The access key LivePresenter started with isn't valid"],
     lost: ["fail", "Not answering", app.restarts ? "Screens not answering" : "Screens not answering. Quit LivePresenter and open it again"],
+    otherVersion: ["fail", "Different version", `Screens run another LivePresenter version. ${app.restarts ? "Restart them between services" : "Update the older one"}`],
   };
-  $("#restartEngine").hidden = !app.restarts || (app.link !== "down" && app.link !== "lost" && !old);
+  $("#restartEngine").hidden = !app.restarts || (!["down", "lost", "otherVersion"].includes(app.link) && !old);
   $("#troubleShow").hidden = !why;
   if (why) app.hearing = true;
   if (why) announce("trouble", `The screens can't start: ${why}`, true);
@@ -3437,7 +3438,7 @@ function renderThemes() {
 
 function livePicture(shown, frame) {
   const words = shown && (app.live.type === "text" || app.live.slide?.kind === "text") ? shown.text : "";
-  const picture = slide(words, shown ? themeById(shown.theme) : null, shown ? "" : app.live !== null ? "Nothing on screen\nClick a slide to put it up" : app.notice?.trouble ? `The screens can't start\n${app.notice.trouble}` : "Not connected\nThe engine isn't answering");
+  const picture = slide(words, shown ? themeById(shown.theme) : null, shown ? "" : app.live !== null ? "Nothing on screen\nClick a slide to put it up" : app.link === "otherVersion" ? "Can't read the screens\nThey run another LivePresenter version" : app.notice?.trouble ? `The screens can't start\n${app.notice.trouble}` : "Not connected\nThe engine isn't answering");
   if (frame) picture.append(frameCanvas(frame));
   return picture;
 }
@@ -3458,13 +3459,13 @@ function renderLive() {
   // Until the engine's picture of the new slide is decoded, the monitor keeps the one before, as the
   // screens do. A picture's name is never drawn in its place: the screens never show it.
   const held = shown && !frame && $("#program canvas.frame");
-  if (!held && !unchanged("program", liveKey() + (app.notice?.trouble ?? ""), frame)) $("#program").replaceChildren(livePicture(shown, frame));
+  if (!held && !unchanged("program", liveKey() + (app.notice?.trouble ?? ""), frame, app.link)) $("#program").replaceChildren(livePicture(shown, frame));
   const theme = shown && themeById(shown.theme);
-  fill($("#whatson"), JSON.stringify([frozen, shown?.what, theme?.name, wordsOff("audience"), known]), () => (frozen
+  fill($("#whatson"), JSON.stringify([frozen, shown?.what, theme?.name, wordsOff("audience"), known, app.link]), () => (frozen
     ? [el("b", {}, "Frozen."), " Turn Freeze off to send changes."]
     : shown
     ? [el("b", {}, shown.what), theme ? ` in ${theme.name}` : "", ...(wordsOff("audience") ? [" · ", el("b", {}, "words cleared")] : [])]
-    : [known ? "Clear. Type words and show them." : "Waiting for the engine."]));
+    : [known ? "Clear. Type words and show them." : app.link === "otherVersion" ? "The screens run another LivePresenter version." : "Waiting for the engine."]));
   $("#whatson").dataset.live = shown ? "live" : known ? "clear" : "unknown";
   announce("live", !known ? "" : frozen ? "Screens frozen" : shown ? `Live: ${shown.what}` : "Screens clear");
   renderSource();
@@ -8571,7 +8572,7 @@ function linkFrom(fault) {
     case "not_running": case "no_home": return "down";
     case "bad_token": return "badToken";
     case "refused": return fault.status === 401 || fault.status === 403 ? "refused" : "up";
-    case "other_version": return "up";
+    case "other_version": return "otherVersion";
     default: return "lost";
   }
 }
