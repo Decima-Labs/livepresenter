@@ -38,9 +38,9 @@ ask send "$(pick audience output $first)$(pick audience mode Hp59)$(pick overlay
   && ok "Save sends the audience screen and the keyed words overlay out of the outputs, connector and format picked, and each says it is sending: $(ui send overlay)" \
   || fail "sending: engine audience $(sent audience) overlay $(sent overlay), app $(cat "$evidence/send.json")"
 
-listed="$(grep -c . "$frames/cards.calls")"
+listed="$(cat "$frames/cards.calls")"
 ask watched 'await d.hold(5000)'
-[ "$(grep -c . "$frames/cards.calls")" -le $((listed + 1)) ] && ok "the open pane leaves the cards alone while they send" || fail "the open pane listed the cards $(($(grep -c . "$frames/cards.calls") - listed)) times in 5 s of sending"
+[ "$(cat "$frames/cards.calls")" -le $((listed + 1)) ] && ok "the open pane leaves the cards alone while they send" || fail "the open pane listed the cards $(($(cat "$frames/cards.calls") - listed)) times in 5 s of sending"
 
 ask outputs 'await d.until(s=>s.foot.includes("fill + key"));d.$(".snav [data-pane=screens]").click();await d.until(s=>s.sends.includes("fill + key"))'
 [ "$(ui outputs foot)" = "Audience · DeckLink Duo 2 (1) SDI | Words overlay · DeckLink Duo 2 (2) fill + key" ] \

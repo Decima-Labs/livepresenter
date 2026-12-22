@@ -39,8 +39,8 @@
  * second return that error code, and LIVEPRESENTER_DECKLINK_FAKE_STOP_FAILS makes stop fail. Sound
  * played on an output is counted in LIVEPRESENTER_DECKLINK_FAKE_FRAMES/<persistent id in hex>.frame.sound:
  * one line of "frames peak_left peak_right most_at_once" since the output started. A file named
- * stall beside the frames holds up the next sound for a second, once, and each listing of the
- * cards adds a line to cards.calls there.
+ * stall beside the frames holds up the next sound for a second, once, and cards.calls there
+ * counts the listings of the cards.
  * LIVEPRESENTER_DECKLINK_FAKE_DROP_EVERY=N drops every Nth frame, counting it in the output's
  * health and leaving the frame file as it was. An output's reference is none on a card with SDI and
  * unsupported on one without, unless LIVEPRESENTER_DECKLINK_FAKE_REFERENCE says "unlocked",
@@ -316,10 +316,11 @@ static int32_t fill(void) {
 }
 
 int32_t lp_dl_endpoint_count(void) {
+    static int listed;
     char path[1024];
     const char *dir = getenv("LIVEPRESENTER_DECKLINK_FAKE_FRAMES");
-    FILE *calls = dir != NULL && snprintf(path, sizeof path, "%s/cards.calls", dir) < (int)sizeof path ? fopen(path, "a") : NULL;
-    if (calls != NULL && (fputs("listed\n", calls) < 0 || fclose(calls) != 0)) return LP_DL_ERR_FAILED;
+    FILE *calls = dir != NULL && snprintf(path, sizeof path, "%s/cards.calls", dir) < (int)sizeof path ? private_file(path) : NULL;
+    if (calls != NULL && (fprintf(calls, "%d\n", ++listed) < 0 || fclose(calls) != 0)) return LP_DL_ERR_FAILED;
     return fill();
 }
 
