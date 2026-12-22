@@ -214,14 +214,14 @@ function put(node, text) {
 
 // One polite voice for what changes without the operator: the live slide, an unplugged output, a timer. Each kind
 // is said only when it changes, never its first reading unless `fresh` (a timer that appears has just started), and
-// nothing before the first poll is drawn, so opening the app is quiet.
+// nothing before the first poll is drawn, so opening the app is quiet. `as` stands for text that moves by itself.
 const heard = new Map();
 let saying = [];
-function announce(kind, text, fresh = false) {
+function announce(kind, text, fresh = false, as = text) {
   if (!text) return;
   const was = heard.get(kind);
-  heard.set(kind, text);
-  if (!app.hearing || was === text || (was === undefined && !fresh)) return;
+  heard.set(kind, as);
+  if (!app.hearing || was === as || (was === undefined && !fresh)) return;
   // One redraw can change several things, and a second write would cut off the first.
   if (saying.push(text) > 1) return;
   queueMicrotask(() => {
@@ -2677,7 +2677,8 @@ function renderOnAir() {
   const chips = onAirChips();
   for (const [kind, name] of Object.entries(app.live === null ? {} : SAID_LAYERS)) {
     const up = chips.find((chip) => chip.kind === kind);
-    announce(`layer ${kind}`, up ? `${up.k}: ${up.n}` : `${name} off`);
+    const text = up ? `${up.k}: ${up.n}` : `${name} off`;
+    announce(`layer ${kind}`, text, false, up && kind === "message" ? shownAs(app.message) : text);
   }
   const strip = $("#onAirStrip");
   fill(strip, JSON.stringify([chips.map((chip) => [chip.kind, chip.k]), !!describeLive(app.live)]), () => (chips.length
@@ -8658,15 +8659,18 @@ function wentUp(live) {
   return live?.type === "cue" ? `${cueKey(live.cue)}#${live.index}` : JSON.stringify(live ?? null);
 }
 
+// A message counting down with a timer has its words filled again each second; it is new only when its id or values are.
+function shownAs(message) {
+  return message ? JSON.stringify([message.message, message.values]) : null;
+}
+
 // A message, prop, lower third or timer that this state puts up and the last didn't.
 function wentUpBeside(state) {
   const key = (each) => JSON.stringify(each ?? null);
   const fresh = (now, was) => now != null && key(now) !== key(was);
   const props = new Set((app.upProps ?? []).map(key));
   const timers = new Set((app.timers ?? []).map((reading) => reading.timer));
-  // A message counting down with a timer has its words filled again each second; it is new only when its id or values are.
-  const shown = (message) => message && { message: message.message, values: message.values };
-  return fresh(shown(state.message), shown(app.message)) || fresh(state.lower_third, app.lowerThird)
+  return fresh(shownAs(state.message), shownAs(app.message)) || fresh(state.lower_third, app.lowerThird)
     || (state.props ?? []).some((prop) => !props.has(key(prop))) || (state.timers ?? []).some((reading) => !timers.has(reading.timer));
 }
 

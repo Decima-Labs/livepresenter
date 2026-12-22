@@ -5,7 +5,7 @@
 # clear button, with the Screens drawer shut. The strip has one chip per layer up, named as on the wall; the sound
 # chip's × fades the music out in the engine, the message chip's × takes the message down, and the strip reads
 # "Only the slide is up" once the layers have gone. A × is 24 pixels to press, and a screen reader is told a layer went
-# up or off but not each second of a timer.
+# up or off but not each second of a timer, nor of a message that counts down with one.
 # Paths: ^crates/app/ui/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-live-fold
@@ -23,6 +23,7 @@ start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin" "LIVEPRESENTER_AUDIO_S
 setup_to /dev/null "$cli" media import "$files/bug.png" --id bug --name "Offering"
 setup_to /dev/null "$cli" media import "$files/walk-in.m4a" --id walk-in --name "Walk-in"
 setup_to /dev/null "$cli" message add page "Page" "Parent of Ava in the blue room, please come to the nursery door now"
+setup_to /dev/null "$cli" message add soon "Soon" "We start in {Countdown}"
 setup_to /dev/null "$cli" timer add count "Countdown" --countdown 5:00
 setup_to /dev/null "$cli" live show "Amazing grace"
 setup_to /dev/null "$cli" message show page
@@ -48,6 +49,10 @@ ask quiet "$(quiet_for 3500)"'const x=d.$("#onAirStrip [data-chip=message] .x").
 ask sound-x 'd.$("#onAirStrip [data-chip=sound] .x").click();await d.until(s=>!s.chips.some(c=>c.startsWith("sound=")))'
 wait_for --within 10 "the music to fade out" '"$cli" audio status 2>> "$log" | grep -q "\"playing\":null"'
 "$cli" audio status 2>> "$log" | grep -q '"playing":null' && ok "the sound chip's × fades the music out in the engine" || fail "after the sound ×: engine $("$cli" audio status), app $(cat "$evidence/sound-x.json")"
+
+setup_to /dev/null "$cli" message show soon
+ask ticking 'const words=()=>d.$("#onAirStrip [data-chip=message]").title;await d.until(()=>d.$("#said").textContent.startsWith("Message: We start in "));const was=words();'"$(quiet_for 3500)"'if(words()===was)throw new Error("the message never counted down: "+was);'
+[ -z "$(ui ticking error)" ] && ok "a message that counts down with a timer is said once as it goes up, not each second" || fail "the counting message read aloud: $(cat "$evidence/ticking.json")"
 
 ask msg-x 'd.$("#onAirStrip [data-chip=message] .x").click();await d.until(s=>!s.chips.some(c=>c.startsWith("message=")));await d.until(()=>d.$("#said").textContent==="Message off")'
 ! status | grep -qF '"message":{' && [ -z "$(ui msg-x error)" ] && ok "the message chip's × takes the message down, and a screen reader is told" || fail "after the message ×: engine $(status), app $(cat "$evidence/msg-x.json")"
