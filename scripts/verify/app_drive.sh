@@ -38,7 +38,8 @@ real_user="$(python3 -I -c 'import os; print(os.path.realpath(os.path.expanduser
 # no_real_user <what> [VAR=value...]: stops the loop before the engine or app starts with a path in
 # the real user's home, other than the checkout, the build or the tools cache: the folders it is given
 # or inherits, its HOME, and the account's home that a Mac's own frameworks use unless
-# CFFIXED_USER_HOME says otherwise.
+# CFFIXED_USER_HOME says otherwise. LIVEPRESENTER_PERF_ENGINE names the engine a speed loop times, which
+# only the loop reads, and main-run.sh builds it beside $bin.
 no_real_user() {
   local what="$1" found
   shift
@@ -47,6 +48,7 @@ import os, sys
 real, *allowed = (os.path.realpath(p) for p in sys.argv[1:5])
 given = {"HOME": os.environ["HOME"], "CFFIXED_USER_HOME": real}
 given.update((k, v) for k, v in os.environ.items() if k.startswith(("CFFIXED_", "TMPDIR", "XDG_", "LIVEPRESENTER_", "LP_")))
+given.pop("LIVEPRESENTER_PERF_ENGINE", None)
 given.update(pair.split("=", 1) for pair in sys.argv[5:] if "=" in pair)
 for name, value in given.items():
     path = os.path.realpath(value) if value.startswith("/") else ""

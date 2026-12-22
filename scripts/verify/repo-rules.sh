@@ -14,7 +14,7 @@
 # select starts a few dozen git commands at most, not one per file in the tree. It proves an
 # absolute core.hooksPath (as a worktree rewrite leaves it) is refused in setup.sh by the repo rules, that pre-pr refuses
 # until setup runs, that setup.sh puts the relative .githooks path back, and then the relative value is accepted. Last it starts
-# two `main-run.sh` runs at once and checks each builds into a target folder of its own, and that `merge.sh` refuses
+# two `main-run.sh` runs at once and checks each builds into a target folder of its own, that a nightly run hands the speed loops a release engine they agree to start, and that `merge.sh` refuses
 # an unformatted head and a head that lacks origin's main, merging nothing, and merges a clean head by its exact commit. Each check runs in a worktree of the scratch copy of its own, eight at a time
 # Paths: ^scripts/merge\.sh$
 # Paths: ^scripts/pre-pr\.sh$
@@ -220,7 +220,17 @@ main_runs() {
   git -C "$tree" config user.email "loop@example.invalid"
   git -C "$tree" remote set-url origin "$origin"
   printf '#!/bin/bash\n(cd target && pwd -P) >> "$MAIN_RUN_TARGETS"\nsleep 3\n' > "$tree/scripts/pre-pr.sh"
-  printf '#!/bin/bash\necho "$* on $LIVEPRESENTER_PERF_ENGINE" >> "$MAIN_RUN_TARGETS"\n' > "$tree/scripts/check/run_loops.sh"
+  # The stand-in loop has no engine to time, but checks the folders it would start one with as every app loop does
+  cat > "$tree/scripts/check/run_loops.sh" <<'SH'
+#!/bin/bash
+loops="$*" loop=stand-in usage="" snap=""
+set --
+mkdir -p target/debug
+for binary in livepresenterd livepresenter livepresenter-app; do printf '#!/bin/bash\n' > "target/debug/$binary" && chmod +x "target/debug/$binary"; done
+source scripts/verify/app_drive.sh
+no_real_user "the engine" "${as_mac_user[@]}"
+echo "$loops on $LIVEPRESENTER_PERF_ENGINE" >> "$MAIN_RUN_TARGETS"
+SH
   printf '#!/bin/bash\n' | tee "$tree/scripts/verify/nightly/"*.sh > /dev/null
   mkdir "$tree/planted-bin" && printf '#!/bin/bash\n' > "$tree/planted-bin/cargo" && chmod +x "$tree/planted-bin/cargo"
   git -C "$tree" -c commit.gpgsign=false commit -q --no-verify -am "Stand in for pre-pr to record the target folder"
@@ -239,11 +249,12 @@ main_runs() {
   else
     note "FAIL two main-runs at once shared a target folder: $(tr '\n' ' ' < "$targets" 2>/dev/null)"
   fi
-  (cd "$tree" && PATH="$tree/planted-bin:$PATH" MAIN_RUN_TARGETS="$targets" scripts/main-run.sh --nightly) > "$evidence/main-run-nightly.log" 2>&1
+  # The clone is the user's home here, as the real one is in it, so its target folders are the user's own
+  (cd "$tree" && HOME="$tree" PATH="$tree/planted-bin:$PATH" MAIN_RUN_TARGETS="$targets" scripts/main-run.sh --nightly) > "$evidence/main-run-nightly.log" 2>&1
   if grep -q "^app-import-speed.sh app-library-perf.sh on .*/target/release/livepresenterd$" "$targets"; then
     note "ok   the nightly run holds a release engine to the photo import and library budgets"
   else
-    note "FAIL the nightly run never judged a release engine's speed: $(tail -3 "$evidence/main-run-nightly.log")"
+    note "FAIL the nightly run never judged a release engine's speed: $(tail -3 "$evidence/main-run-nightly.log") $(cat "$tree"/evidence/main-run/*/run-1.log | tail -3)"
   fi
 }
 
