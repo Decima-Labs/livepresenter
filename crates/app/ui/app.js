@@ -1043,18 +1043,20 @@ function sameEnds(was, now) {
 const withoutChords = (line) => line.replace(/\[[^\]]*\]/g, "");
 const chordCount = (sections) => sections.reduce((n, s) => n + (s.chords?.match(/\[/g)?.length ?? 0), 0);
 
-// Which changed lines `now` each of the lines `was` became, as [places in was, places in now]: the pairs that keep
-// the most of the words, where up to three lines may have become up to three. A line mostly changed has no pair.
+// Which of the lines `now` each of the lines `was` became, as [places in was, places in now]: the pairs that keep the
+// most of the words, first of all in lines left as they were, where up to three lines may have become up to three. A
+// line mostly changed has no pair.
 function pairedLines(was, now) {
   const best = Array.from({ length: was.length + 1 }, () => Array(now.length + 1).fill({ kept: 0, pairs: [] }));
   const places = (from, count) => Array.from({ length: count }, (_, n) => from + n);
   for (let i = was.length - 1; i >= 0; i -= 1) for (let j = now.length - 1; j >= 0; j -= 1) {
     let top = { kept: 0, pairs: [] };
     for (let a = 1; a <= Math.min(3, was.length - i); a += 1) for (let b = 1; b <= Math.min(3, now.length - j); b += 1) {
-      const old = was.slice(i, i + a).join(" ");
-      const same = sameEnds(old, now.slice(j, j + b).join(" ")).reduce((x, y) => x + y);
+      const [old, line] = [was.slice(i, i + a).join(" "), now.slice(j, j + b).join(" ")];
+      const same = sameEnds(old, line).reduce((x, y) => x + y);
       const rest = best[i + a][j + b];
-      if (same * 2 >= old.length && same + rest.kept > top.kept) top = { kept: same + rest.kept, pairs: [[places(i, a), places(j, b)], ...rest.pairs] };
+      const kept = rest.kept + (a === b && a === 1 && old === line ? 2 * same : same);
+      if (same * 2 >= old.length && kept > top.kept) top = { kept, pairs: [[places(i, a), places(j, b)], ...rest.pairs] };
     }
     best[i][j] = [best[i + 1][j], best[i][j + 1]].reduce((x, y) => (y.kept > x.kept ? y : x), top);
   }
@@ -1110,41 +1112,24 @@ function keptChords(song, id, text) {
   const all = [...own, ...song.sections.flatMap(paired)];
   const lines = text.split("\n");
   const chorded = [...lines];
-  const times = (list, line) => list.filter((one) => one === line).length;
-  // The next lines with words, up to one that is somewhere else.
-  const run = (list, from, elsewhere) => {
-    const places = [];
-    for (let n = from; n < list.length && places.length < 24; n += 1) {
-      if (!list[n].trim()) continue;
-      if (elsewhere(list[n], n)) break;
-      places.push(n);
-    }
-    return places;
-  };
-  const owned = own.map(([words]) => words);
-  let at = 0;
-  for (let i = 0; i < lines.length; i += 1) {
-    const line = lines[i];
-    if (!line.trim()) continue;
-    const next = owned.indexOf(line, at);
-    if (next >= 0) at = next + 1;
-    const same = own[next] ?? all.find(([words]) => words === line);
-    if (same) {
-      chorded[i] = same[1];
-      continue;
-    }
-    // A line still to come lower down means this one was added, not changed.
-    const olds = run(owned, at, (words, n) => times(lines.slice(i), words) >= times(owned.slice(n), words));
-    if (!olds.length) continue;
-    const news = run(lines, i, (words) => all.some(([one]) => one === words));
-    const bare = olds.map((n) => withoutChords(own[n][1]).replace(/\s+/g, " "));
-    for (const [from, to] of pairedLines(bare, news.map((n) => lines[n]))) {
+  const worded = (list) => list.flatMap((line, n) => (line.trim() ? [n] : []));
+  const elsewhere = (n) => all.find(([words]) => words === lines[n]);
+  const left = { olds: new Set(worded(own.map(([words]) => words))), news: new Set(worded(lines)) };
+  const pair = () => {
+    const [olds, news] = [[...left.olds], [...left.news]];
+    for (const [from, to] of pairedLines(olds.map((n) => own[n][0]), news.map((n) => lines[n]))) {
       const moved = movedChords(from.map((n) => own[olds[n]][1]), to.map((n) => lines[news[n]]));
-      to.forEach((n, k) => { chorded[news[n]] = moved[k]; });
+      from.forEach((n) => left.olds.delete(olds[n]));
+      const [words, marked] = own[olds[from[0]]];
+      to.forEach((n, k) => { chorded[news[n]] = lines[news[n]] === words ? marked : moved[k]; left.news.delete(news[n]); });
     }
-    at = olds.at(-1) + 1;
-    i = news.at(-1);
-  }
+  };
+  const found = (n) => { chorded[n] = elsewhere(n)[1]; left.news.delete(n); };
+  // A line from another group is found first; what's then left was moved within this one, unchanged or not.
+  for (const n of left.news) if (elsewhere(n) && !own.some(([words]) => words === lines[n])) found(n);
+  pair();
+  for (const n of left.news) if (elsewhere(n)) found(n);
+  pair();
   return chorded.some((line) => line.includes("[")) ? chorded.join("\n") : undefined;
 }
 
@@ -5356,7 +5341,11 @@ function openEditor(shown) {
     if (e.svc.on) Object.assign(e, { theme: cue.theme ?? e.theme, background: cue.background ?? e.background });
   }
   if (left) left.leaving = false;
-  else Object.assign(app.edit, editKept());
+  else {
+    Object.assign(app.edit, editKept());
+    const chords = song.sections.flatMap((s) => (s.chords ?? s.text).split("\n\n").filter((chunk) => chunk.trim()));
+    app.edit.chorded = new Map(editRows().map((r, i) => [r.key, chordCount([{ chords: chords[i] }])]));
+  }
   const picked = (app.edit.sung[cue?.arrangement] ?? app.edit.sung[""])[shown] ?? editLive()?.key;
   app.edit.at = editRows().find((r) => r.key === picked)?.at ?? app.edit.at;
   editAsText(false);
@@ -5465,7 +5454,9 @@ function saveEdit(e = app.edit) {
   e.again = e.unsent = false;
   const kept = editKept(e);
   const song = editedSong(e);
-  const saved = chordCount(e.song.sections) > chordCount(song.sections) ? "Saved. Some chords went with the words you changed" : "Saved";
+  // A slide deleted takes its chords with it, which needs no saying.
+  const had = editRows(e).reduce((n, r) => n + (e.chorded.get(r.key) ?? 0), 0);
+  const saved = had > chordCount(song.sections) ? "Saved. Some chords went with the words you changed" : "Saved";
   e.saving = invoke("song_replace", { song, opened: e.stored })
     .then((stored) => { app.liveSlidesFor = ""; Object.assign(e, kept, { stored, fault: null }); editLive(e.sung, e); return saved; },
       (fault) => { e.unsent = fault?.kind !== "refused"; e.fault = e.unsent ? null : fault; return faultText(fault); })
