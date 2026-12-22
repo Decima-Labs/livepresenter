@@ -3,8 +3,8 @@ American Standard Version (asv.lpb)
 Licence: public domain.
 
 Source: https://ebible.org/Scriptures/eng-asv_usfm.zip
-sha256 00b7b6c76cb1eb67b22ca51bd5ac13c2df526c13e1c38e78b862a7a2367f7071,
-source files dated 30 Oct 2026.
+sha256 61922caa2ecb1c052314dfcc2ec57e49fe95dc9e5564e92c17d4ac2ac2a10f63,
+source files dated 7 Dec 2026.
 
 The licence, as copr.htm in that zip states it:
 
