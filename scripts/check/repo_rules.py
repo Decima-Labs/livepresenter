@@ -498,6 +498,8 @@ DEFAULT_PORT = re.compile(r"pub const DEFAULT_PORT: u16 = (\d+);")
 # --port, and the app's network switch, open the engine's default port.
 FIXED_PORT = re.compile(r"""\.bind\(\(\s*["'][^"']*["']\s*,\s*([1-9]\d*)\s*\)\)|--port[= ]+"?([1-9]\d*)\b"""
                         r"""|network\.json\b[^\n]*\\?"port\\?"\s*:\s*([1-9]\d*)""")
+# A port asked of macOS, let go and named to a server that starts later.
+PICKED_PORT = re.compile(r"""\.bind\(\(\s*["'][^"']*["']\s*,\s*0\s*\)\)[^\n]*\bprint\([^\n]*getsockname""")
 DEFAULT_PORT_SWITCH = re.compile(r"#netOn\b[^\n]*\.click\(")
 
 
@@ -530,13 +532,16 @@ def loops_hold_fixed_ports_serially(files: list[pathlib.Path], problems: list[st
         for number, masked, command in shell_commands(text):
             code = "\n".join(line for line in command.splitlines() if not line.lstrip().startswith("#"))
             ports = {port for found in FIXED_PORT.findall(code) for port in found if port}
+            if PICKED_PORT.search(code):
+                problems.append(f"{name}:{number}: a port from a bind to port 0 can go to any connection on the Mac "
+                                f"before the server binds it; take one from `free_port` in {SETUP_HELPER}")
             if default and (DEFAULT_PORT_SWITCH.search(code) or opens_default_port(masked)):
                 ports.add(default.group(1))
             for port in sorted(ports - serial, key=int):
                 problems.append(f"{name}:{number}: it binds port {port}, which another loop beside it, or another "
                                 f"worktree's pre-pr, may hold; add `# Serial: port {port}, <why>` to its header so "
-                                "run_loops.sh runs it under a lock every run on this Mac shares, or bind port 0 and "
-                                "read the port it got")
+                                "run_loops.sh runs it under a lock every run on this Mac shares, or take one "
+                                f"from `free_port` in {SETUP_HELPER}")
 
 
 PROVES = re.compile(r"\A#![^\n]*\n# Proves: \S")

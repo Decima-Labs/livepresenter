@@ -264,7 +264,7 @@ over "a MIDI pad" "Words from the pad"
 
 setup_to "$scratch/desk.json" "$cli" tokens new "Desk" --kind device --scope live:view --scope live:cue --scope live:control
 desk="$(field "$scratch/desk.json" token)"
-port="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1])')"
+port="$(free_port)"
 setup_to /dev/null "$cli" network on --port "$port"
 osc() { python3 -I "$root/scripts/verify/osc_send.py" "$port" 127.0.0.1 "$1" "$desk" "$2"; }
 osc /v1/live/show-cue '{"cue":{"kind":"input","input":"STUCK-4"}}'

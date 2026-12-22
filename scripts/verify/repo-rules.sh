@@ -563,6 +563,7 @@ plant "pre-pr state at a fixed path in /tmp" "names a fixed path in /tmp" "scrip
 plant "file beside the harness that isn't text" "no loop's \`# Paths:\` header matches it" "scripts/check/planted.bin" $'\xcb'
 plant "default port opened with no Serial line" "add \`# Serial: port 1026" "scripts/verify/text-slide.sh" '"$cli" network on > /dev/null'
 plant "socket bound to a fixed port with no Serial line" "add \`# Serial: port 4100" "scripts/verify/text-slide.sh" $'python3 -I -c \'import socket; s=socket.socket(); s.bind(("127.0.0.1", 4100)); s.listen()\' &'
+plant "port picked by a bind to port 0" "take one from \`free_port\`" "scripts/verify/text-slide.sh" $'port="$(python3 -I -c \'import socket; s=socket.socket(); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1])\')"'
 allowed "fixed port its header names" "scripts/verify/app-companion.sh" '"$cli" network on --port 1026 > /dev/null'
 
 subject() { spawn subject_in "$@"; }

@@ -85,7 +85,7 @@ for k in 0 1 2 3 4 5; do
     -c:v h264_videotoolbox -b:v 6M -pix_fmt yuv420p -c:a aac -shortest "$files/video-$k.mp4"
 done
 
-port="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+port="$(free_port)"
 vars=(HOME="$scratch/user" "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin" LIVEPRESENTER_DISPLAYS="$scratch/displays.json")
 pid_now() { field "$home/engine.json" pid 2>/dev/null; }
 now_ms() { python3 -I -c 'import time; print(int(time.time() * 1000))'; }

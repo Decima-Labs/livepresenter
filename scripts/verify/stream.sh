@@ -85,7 +85,6 @@ trap cleanup EXIT
 # holds <json file> <python expression> [<arg>...]: whether the expression holds of the file's JSON as r, the args in sys.argv[3:]
 holds() { python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if eval(sys.argv[2]) else 1)' "$@" 2>>"$log"; }
 make() { setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y "$@"; }
-free_port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 # api <method> <path> [<body>]: asks the engine, printing the answer, and fails unless it is a 200
 api() {
   curl -sf --max-time 30 -X "$1" -H "Authorization: Bearer $(cat "$home/api-token")" -H "Content-Type: application/json" \

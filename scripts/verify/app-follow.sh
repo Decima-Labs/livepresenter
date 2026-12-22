@@ -45,7 +45,7 @@ for at in "$main" "$home"; do
   on "$at" playlist create sunday "Sunday Morning" > /dev/null
   on "$at" playlist add sunday '{"kind":"song","song":"harbour-lights"}' > /dev/null
 done
-port="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1])')"
+port="$(free_port)"
 on "$main" network on --port "$port" > /dev/null
 on "$main" tokens new "Backup Mac" --kind device --scope live:view > "$scratch/watcher.json"
 watcher="$(pick token < "$scratch/watcher.json")"

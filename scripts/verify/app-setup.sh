@@ -233,7 +233,7 @@ ask remote 'd.$(".snav [data-pane=remote]").click();await d.until(s=>s.remote!==
   && ok "Remote & Companion gives the address a remote points at, and says no remote has a key yet" || fail "the Remote pane: $(cat "$evidence/remote.json")"
 
 phone() { "$cli" remote status 2>> "$log" < /dev/null; }
-phone_port=$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("",0)); print(s.getsockname()[1])')
+phone_port=$(free_port)
 # The PIN pairs a phone, so the loop reads it once and writes it nowhere: it is masked in the evidence at once.
 mask_pin() {
   python3 -I - "$1" "$evidence/report.jsonl" "$evidence/$2.json" <<'PY'

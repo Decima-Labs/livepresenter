@@ -160,7 +160,7 @@ ask backon 'd.$("#backBtn").click();await d.until(s=>s.nextUp.startsWith("Next Â
   && ok "the following Back goes on to the picture before the sound as it plays on" || fail "Back past the sound: engine shows $(shown) and plays $(playing), app $(cat "$evidence/backon.json")"
 
 setup_to /dev/null "$cli" audio stop
-port="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+port="$(free_port)"
 setup_to /dev/null "$cli" remote on --port "$port"
 wait_for "the phone remote to listen on $port" 'curl -s -o /dev/null -m 2 "http://127.0.0.1:$port/"' || fail "the phone remote never listened on $port"
 pin="$("$cli" remote pair --label Booth 2>> "$log" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["pin"])')"

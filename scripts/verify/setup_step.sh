@@ -69,6 +69,19 @@ setup_into() {
   printf -v "$name" '%s' "$output"
 }
 
+# free_port: prints a port nothing holds, for a server the loop is about to start. macOS gives the ports from 49152 up to
+# every connection it opens and every bind to port 0, so one of those can be taken before the server binds it. These
+# are below them.
+free_port() {
+  python3 -I -c 'import random, socket
+while True:
+    port = random.randrange(20000, 49000)
+    with socket.socket() as s:
+        try: s.bind(("0.0.0.0", port))
+        except OSError: continue
+    print(port); break'
+}
+
 # A loaded Mac stretches every wait, so a loop waits for what it needs rather than a fixed time.
 #   wait_for [--within <seconds>] <what> <condition> [<show>]   evaluates the condition every 0.1 s for up to 30 s,
 #       and on timeout prints "waited 30s for <what>; last saw: ..." with <show>, or else the condition, and fails.

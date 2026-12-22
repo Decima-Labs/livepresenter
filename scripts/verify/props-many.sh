@@ -99,7 +99,7 @@ code="$(deck deck-clear /v1/live/clear-prop '{"media":"church-logo"}')"
 code="$(deck deck-show /v1/live/show-prop '{"media":"church-logo"}')"
 [ "$code" = 200 ] && [ "$(up)" = "bug,church-logo" ] && ok "a Companion key puts the logo back on top" || fail "Companion's show: $code $(head -c 300 "$evidence/deck-show.json"), up $(up)"
 
-phone_port="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1])')"
+phone_port="$(free_port)"
 expect remote-on 0 '"state":"on"' "the phone remote turns on" remote on --port "$phone_port"
 # phone <step> <method> <path> [curl args]: asks the remote as a paired phone would; prints the status
 phone() {

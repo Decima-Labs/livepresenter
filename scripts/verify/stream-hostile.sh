@@ -63,7 +63,6 @@ cleanup() {
 trap cleanup EXIT
 
 holds() { python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if eval(sys.argv[2]) else 1)' "$@" 2>>"$log"; }
-free_port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 # ask <name> <method> <path> [<body file>]: the engine's answer in $evidence/<name>.json, its HTTP status printed
 ask() {
   curl -s -o "$evidence/$1.json" -w '%{http_code}' --max-time 30 -X "$2" -H "Authorization: Bearer $(cat "$home/api-token")" \

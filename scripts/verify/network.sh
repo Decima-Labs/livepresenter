@@ -71,7 +71,6 @@ trap cleanup EXIT
 } > "$evidence/revision.txt"
 
 jq_() { python3 -I -c 'import json,sys; v=json.load(sys.stdin); print(eval(sys.argv[1]))' "$1"; }
-free_port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1])'; }
 
 start_engine() {
   "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &

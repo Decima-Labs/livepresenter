@@ -98,7 +98,6 @@ trap cleanup EXIT
 
 # Reads stdin's JSON and prints the expression $1 of it, called v, with any further arguments in sys.argv.
 jq_() { python3 -I -c 'import json,sys; v=json.load(sys.stdin); print(eval(sys.argv[1]))' "$@"; }
-free_port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1])'; }
 
 # $1, when given, shortens a PIN's life to that many seconds.
 start_engine() {

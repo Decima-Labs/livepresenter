@@ -29,7 +29,7 @@ keychain="$scratch/scratch.keychain-db"
 stub_pid=""
 trap 'stop "$stub_pid"; security delete-keychain "$keychain" 2> /dev/null; cleanup' EXIT
 key="live_$(python3 -I -c 'import secrets; print(secrets.token_hex(10))')"
-port="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+port="$(free_port)"
 holds() { python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if eval(sys.argv[2]) else 1)' "$@" 2>> "$log"; }
 # port_bindable: true once this shell can bind 127.0.0.1:$port. !LISTEN is not enough — after the previous
 # stub exits the port can sit in TIME_WAIT and ffmpeg's listen then fails with Address already in use.

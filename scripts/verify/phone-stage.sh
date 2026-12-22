@@ -58,7 +58,6 @@ trap cleanup EXIT
 
 # Reads stdin's JSON and prints the expression $1 of it, called v.
 jq_() { python3 -I -c 'import json,sys; v=json.load(sys.stdin); print(eval(sys.argv[1]))' "$1"; }
-free_port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1])'; }
 quiet() { "$cli" "$@" > /dev/null 2>> "$log" < /dev/null; }
 lan() {
   local name="$1" method="$2" path="$3"
