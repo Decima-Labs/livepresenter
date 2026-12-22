@@ -17,7 +17,7 @@ source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 shims="$scratch/shims" frames="$scratch/frames"
 setup mkdir -p "$shims" "$frames"
 cc -dynamiclib -Wall -Werror -I "$root/crates/decklink-sys/shim" -o "$shims/fake.dylib" "$root/crates/decklink-sys/shim/fake.c" 2>> "$log" || { fail "the fake DeckLink shim doesn't compile"; exit 1; }
-cards='DeckLink Duo 2|3c|2|1|2;DeckLink 8K Pro|6b1f09a2|4|5;Mini Monitor YUV|9a|1|2'
+cards='DeckLink Duo 2|3c|4|1|2;DeckLink 8K Pro|6b1f09a2|4|5;Mini Monitor YUV|9a|1|2'
 first=000000000000003c second=000000000000003d
 start_engine LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_FRAMES="$frames"
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
@@ -28,9 +28,9 @@ sent() { "$cli" output decklink audience show 2>> "$log" < /dev/null | python3 -
 pick() { printf '{const p=d.$("#dlForm [data-feed=%s] [data-field=%s]");p.value="%s";p.dispatchEvent(new Event("change"));}' "$1" "$2" "$3"; }
 
 ask opened 'await d.until(s=>s.link==="up");d.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=decklink]").click();await d.until(s=>s.pane&&s.card.includes("Mini")&&s.foot.includes("no DeckLink"))'
-[ "$(ui opened card | tr , "\\n" | sed "s/^ //" | LC_ALL=C sort | paste -sd, -)" = "DeckLink 8K Pro,DeckLink Duo 2,Mini Monitor YUV" ] && [ "$(ui opened audienceOutputs)" = 8 ] && [ "$(ui opened overlayOutputs)" = 3 ] \
+[ "$(ui opened card | tr , "\\n" | sed "s/^ //" | LC_ALL=C sort | paste -sd, -)" = "DeckLink 8K Pro,DeckLink Duo 2,Mini Monitor YUV" ] && [ "$(ui opened audienceOutputs)" = 10 ] && [ "$(ui opened overlayOutputs)" = 5 ] \
   && [ "$(ui opened audience)" = "///|" ] && [ "$(ui opened overlay)" = "///|" ] \
-  && ok "Setup › DeckLink names each card, offers all seven outputs for the audience and only the two that key for the words overlay, and sends nothing yet" || fail "the DeckLink pane: $(cat "$evidence/opened.json")"
+  && ok "Setup › DeckLink names each card, offers all nine outputs for the audience and only the four that key for the words overlay, and sends nothing yet" || fail "the DeckLink pane: $(cat "$evidence/opened.json")"
 
 ask send "$(pick audience output $first)$(pick audience mode Hp59)$(pick overlay output $second)$(pick overlay mode Hp59)"'d.$("#dlForm").requestSubmit();await d.until(s=>s.audience.includes("|Sending")&&s.overlay.includes("|Sending"))'
 [ "$(sent audience)" = "$first/sdi/Hp59/bgra_8bit" ] && [ "$(sent overlay)" = "$second/sdi/Hp59/external" ] && [ -e "$frames/$first.frame" ] && [ -e "$frames/$second.frame" ] \
