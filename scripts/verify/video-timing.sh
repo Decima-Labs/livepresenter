@@ -1,9 +1,11 @@
 #!/bin/bash
 # Proves: The live video keeps to the clock and to its sound: a clip whose frames come 60 a second, then hold still, then
 # move and hold again plays each part when it's due, its position moving on through the stills, and ends when its sound
-# does; a looping clip goes round four times without its picture standing still or drifting from its sound; one trimmed to
-# its middle repeats that part of its sound with no hole; one paused, resumed, sought and only then set to loop still comes
-# round with its sound; and turning the loop off lets that pass play out and ends the sound with the picture
+# does; sought to or trimmed to start in a still, playing or held, it shows that still until the next frame is due, and
+# past its last frame the last one; a looping clip goes round four times without its picture standing still or drifting
+# from its sound; one trimmed to its middle repeats that part of its sound with no hole; one paused, resumed, sought and
+# only then set to loop still comes round with its sound; and turning the loop off lets that pass play out and ends the
+# sound with the picture
 # Owns: ^crates/engine/src/(video|audio)\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -112,6 +114,39 @@ holds "$evidence/uneven.json" "r['heard_ms'] >= 4700 and r['sound_off_ms'] < 250
   && ok "and its sound plays to the end with it" || fail "the uneven clip's sound: $(cat "$evidence/uneven.json")"
 [[ "$(cat "$evidence/still.txt")" = [78]?0[0-3]* && "$(cat "$evidence/moved.txt")" = 0[0-3]f* ]] \
   && ok "its picture stands still until the next frame is due" || fail "at 2.2 s it showed $(cat "$evidence/still.txt"), after 3.3 s $(cat "$evidence/moved.txt")"
+
+# shows <name> <colour>: the audience frame's middle is that part of the uneven clip
+shows() {
+  middle "$1" > "$evidence/$1.txt"
+  case "$2" in red) [[ "$(cat "$evidence/$1.txt")" = [78]?0[0-3]* ]] ;; green) [[ "$(cat "$evidence/$1.txt")" = 0[0-3]f* ]] ;; esac
+}
+# lands <what> <name> <from ms> <before ms> <colour>: the picture is that colour while the position is between the two
+lands() {
+  local at
+  wait_for "$1" '[ "$(position)" -ge '"$3"' ]' position
+  shows "$2" "$5" && at="$(position)" && [ "$at" -lt "$4" ] \
+    && ok "$1 shows the picture in force there (at $at ms)" || fail "$1 showed $(cat "$evidence/$2.txt") by $(position) ms"
+}
+cue uneven
+for held in "4400 green" "1500 red"; do
+  run live seek "${held% *}"
+  wait_for "the held picture" "shows held-${held% *} ${held#* }" 'cat "$evidence"/held-*.txt' \
+    && ok "a seek held at ${held% *} ms shows the picture in force there" || fail "a seek held at ${held% *} ms showed $(cat "$evidence/held-${held% *}.txt")"
+done
+run live play
+lands "played on, it" on 2000 3000 red
+lands "its next part, once due," due 3050 4000 green
+run live seek 1500
+lands "a seek into a still while it plays" while 1600 3000 red
+run live seek 4100
+lands "a seek past the last frame" past 4150 5100 green
+run live stop
+run media settings uneven --start-ms 1500 --end-ms 4500
+cue uneven
+run live play
+lands "a trim that starts in a still" cut 1700 3000 red
+lands "its next part, once due," cut-due 3050 4400 green
+run live stop
 
 smooth="r['still_ms'] < 250 and r['off_ms'] < 250 and r['sound_off_ms'] < 250"
 cue round

@@ -51,6 +51,12 @@ const SOUND_FORMATS: &str = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,wav,flac,
 const SOUND_CODECS: &str = sound_codecs!();
 /// The mix's samples per second; every decoder and the output run at it, in stereo `f32`.
 pub const SOUND_RATE: u32 = 48_000;
+/// Starts a video sought to a point with the frame showing there: the last one due by then, or within
+/// the millisecond a position is rounded to. An accurate seek gives only the frames after the point,
+/// so a still would show the next frame early, and nothing at all past the last one.
+const SHOWING: &str = "split[before][after];\
+    [before]setpts=PTS-0.001/TB,tpad=stop=-1:stop_mode=clone,fps=1000:start_time=0:round=up,trim=end_frame=1[now];\
+    [after]select='gt(t,0.001)'[rest];[now][rest]interleave,";
 /// Wider or taller than 8K is refused before any frame is decoded.
 pub const MAX_SIDE: u32 = 8192;
 const MAX_PIXELS: &str = "67108864";
@@ -255,8 +261,9 @@ impl Tools {
 
     /// Starts decoding `file`'s first video stream, with `VideoToolbox` where the Mac can, as
     /// `width` x `height` RGBA frames no faster than `rate` on the child's standard output, starting
-    /// `from` a point in it, mirrored left to right when `flip` and then turned by `rotation`. Before
-    /// each frame, a line on its standard error says how many microseconds after `from` it's due.
+    /// `from` a point in it with the frame showing there, mirrored left to right when `flip` and then
+    /// turned by `rotation`. Before each frame, a line on its standard error says how many microseconds
+    /// after `from` it's due.
     pub fn stream(
         &self,
         file: &Path,
@@ -267,10 +274,15 @@ impl Tools {
         until: Option<Duration>,
     ) -> Result<Child> {
         let mut command = quiet(&self.ffmpeg);
+        let (seek, showing) = if from.is_zero() {
+            ("-accurate_seek", "")
+        } else {
+            ("-noaccurate_seek", SHOWING)
+        };
         command
             .args(["-nostdin", "-loglevel", "quiet", "-hwaccel", "videotoolbox"])
             .args(input_options())
-            .arg("-ss")
+            .args([seek, "-ss"])
             .arg(format!("{:.3}", from.as_secs_f64()))
             .arg("-i")
             .arg(file_url(file)?)
@@ -278,7 +290,7 @@ impl Tools {
             // Frames that come faster than the rate are dropped, but none are made up: filling a
             // jump in a file's timestamps with copies lets a small file queue gigabytes of frames.
             .arg(format!(
-                "select='isnan(prev_selected_t)+gte(t-prev_selected_t,{:.6})',{}scale={width}:{height}:flags=bilinear,format=rgba",
+                "{showing}select='isnan(prev_selected_t)+gte(t-prev_selected_t,{:.6})',{}scale={width}:{height}:flags=bilinear,format=rgba",
                 0.9 * f64::from(rate.1) / f64::from(rate.0),
                 turn_filters(rotation, flip),
             ));
