@@ -66,7 +66,7 @@ async fn keep(
     let saved = shared.settings.change(|kept| {
         let settings = next(kept).map_err(|error| Box::new(json_refused(&error)))?;
         if let Some(refusal) =
-            beyond(shared, caller, kept, &settings).or_else(|| fault(shared, &settings))
+            beyond(shared, caller, kept, &settings).or_else(|| fault(shared, kept, &settings))
         {
             return Err(Box::new(refusal));
         }
@@ -107,8 +107,9 @@ fn beyond(shared: &Shared, caller: &Caller, kept: &Settings, next: &Settings) ->
     .find_map(|scope| unarmed_agent(shared, caller, scope))
 }
 
-/// Why the settings can't be kept, if they can't.
-fn fault(shared: &Shared, settings: &Settings) -> Option<Response> {
+/// Why the settings can't be kept, if they can't. A theme or picture deleted since it was chosen
+/// stands in the way only of choosing it again, never of another change.
+fn fault(shared: &Shared, kept: &Settings, settings: &Settings) -> Option<Response> {
     if settings.people.len() > PEOPLE_MAX {
         return Some(problem(
             ProblemCode::InvalidRequest,
@@ -119,12 +120,12 @@ fn fault(shared: &Shared, settings: &Settings) -> Option<Response> {
         return Some(problem(ProblemCode::InvalidRequest, &fault));
     }
     if let Some(theme) = [
-        &settings.stream_theme,
-        &settings.song_theme,
-        &settings.lower_third_theme,
+        (&kept.stream_theme, &settings.stream_theme),
+        (&kept.song_theme, &settings.song_theme),
+        (&kept.lower_third_theme, &settings.lower_third_theme),
     ]
     .into_iter()
-    .flatten()
+    .filter_map(|(kept, next)| next.as_ref().filter(|_| kept != next))
     .find(|theme| shared.themes.find(theme).is_none())
     {
         return Some(problem(
@@ -136,6 +137,7 @@ fn fault(shared: &Shared, settings: &Settings) -> Option<Response> {
         ));
     }
     if let Some(logo) = &settings.logo
+        && kept.logo != settings.logo
         && !shared.media.holds(logo)
     {
         return Some(problem(
@@ -151,6 +153,7 @@ fn fault(shared: &Shared, settings: &Settings) -> Option<Response> {
     }
     if let Some(media) = OutputName::ALL
         .into_iter()
+        .filter(|output| kept.outputs.of(*output).wall != settings.outputs.of(*output).wall)
         .filter_map(|output| match &settings.outputs.of(output).wall {
             Some(Wall::Media { media }) => Some(media),
             _ => None,

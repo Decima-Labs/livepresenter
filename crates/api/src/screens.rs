@@ -595,7 +595,10 @@ impl OutputFit {
                 "an output's scale is {SCALE_MIN} to {SCALE_MAX} percent"
             ));
         }
-        if self.x.abs() > SHIFT_MAX || self.y.abs() > SHIFT_MAX {
+        if [self.x, self.y]
+            .into_iter()
+            .any(|shift| !(-SHIFT_MAX..=SHIFT_MAX).contains(&shift))
+        {
             return Some(format!(
                 "an output's picture moves at most {SHIFT_MAX} pixels each way"
             ));
@@ -619,7 +622,7 @@ impl OutputFit {
         } = self.colour;
         if [brightness, contrast, saturation]
             .into_iter()
-            .any(|change| change.abs() > ADJUST_MAX)
+            .any(|change| !(-ADJUST_MAX..=ADJUST_MAX).contains(&change))
         {
             return Some(format!(
                 "an output's brightness, contrast and saturation change by at most {ADJUST_MAX} percent"

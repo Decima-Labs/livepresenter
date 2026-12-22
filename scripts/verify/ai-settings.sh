@@ -7,7 +7,9 @@
 # assistant still changes the settings nobody sees live, and turns, swaps and deletes items that aren't up, which
 # doesn't push an edited stream theme to the stream; once armed it may do it all; and a person's token needs no arm. A setting a command doesn't mention stays: `settings set`, `media settings` and the assistant's
 # settings_change and media_settings_change change only what they are given, inside one output too, `--clear` and null
-# clear one, and a change that isn't one, or that names a setting there isn't, even as null, is refused whole
+# clear one, and a change that isn't one, or that names a setting there isn't, even as null, is refused whole. A
+# setting naming a theme or picture deleted since doesn't stop the others being changed, and a number past its range
+# is refused
 # Owns: ^crates/engine/src/server/settings_routes\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -262,6 +264,14 @@ for change in '{"kind":null}' '{"shape":null}' '{"stream_themes":null}' '{"outpu
 done
 [ "$(send "$person" PATCH /v1/settings '{"outputs":{"audience":{"wall":null}}}')" = 200 ] || fail "clearing a back wall: $(cat "$evidence/sent.json")"
 only "null inside one output clears its back wall and keeps the rest" 'outputs={"audience":{"scale":90,"x":20,"y":0},"stage":{"scale":80,"x":0,"y":0}}'
+
+got=""
+for part in '"x":-32768' '"y":-32768' '"brightness":-128'; do got="$got $(send "$person" PATCH /v1/settings "{\"outputs\":{\"audience\":{$part}}}")"; done
+[ "$got" = " 422 invalid_request 422 invalid_request 422 invalid_request" ] && ok "an output's place or brightness past the end of its range is refused" || fail "numbers past their range got$got"
+again
+"$cli" theme delete --anyway stream-words > /dev/null 2>> "$log" && "$cli" media delete --anyway spare > /dev/null 2>> "$log" || fail "deleting the theme and picture the settings name: $(tail -1 "$log")"
+got="$(send "$person" PUT /v1/settings "$(with verses_per_slide 4)") $(send "$person" PATCH /v1/settings '{"logo":"board"}') $(send "$person" PATCH /v1/settings '{"logo":"spare"}')"
+[ "$got" = "200 200 404 media_not_found" ] && only "settings naming a deleted theme and picture don't stop the others being changed, and neither can be chosen anew" verses_per_slide=4 'logo="board"' || fail "with a deleted theme and picture: $got"
 
 "$cli" media settings board --rotation right --flip > /dev/null 2>> "$log"
 "$cli" media settings board --scaling stretch > /dev/null 2>> "$log"
