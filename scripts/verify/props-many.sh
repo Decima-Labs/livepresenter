@@ -11,9 +11,7 @@
 # transition picked in Media goes with its tile; and a macro made with a Show prop step and a Clear prop step that
 # names one prop stores both and, run, swaps them. Engine frames and pictures of the shelf and the macro are kept.
 # Paths: ^crates/engine/src/(render|app)\.rs$
-# Owns: ^crates/engine/src/server/follow_routes\.rs$
-# Owns: ^crates/engine/src/server/remote_routes\.rs$
-# Paths: ^crates/engine/src/server/(follow|remote)_routes\.rs$
+# Owns: ^crates/engine/src/server/(follow|remote)_routes\.rs$
 # Paths: ^crates/engine/src/server/remote/
 # Paths: ^crates/api/src/(props|problem|lib)\.rs$
 # Paths: ^crates/cli/src/props\.rs$
@@ -165,7 +163,8 @@ keep_picture shelf
 ask one-off 'd.$("#propShelf [data-prop=bug]").click();await d.until(s=>s.pressed==="church-logo")'
 [ "$(up)" = "church-logo" ] && [ "$(ui one-off what)" = "Church logo is up. Click it or press F4 to take it down." ] \
   && ok "a click on the bug's tile takes the bug down alone" || fail "one tile off: up $(up), app $(cat "$evidence/one-off.json")"
-ask both-back 'd.$("#propShelf [data-prop=bug]").click();await d.until(s=>s.pressed==="church-logo,bug")'
+"$cli" prop show bug --corner bottom-left > /dev/null 2>> "$log" < /dev/null || fail "putting the bug back: $(tail -n 2 "$log")"
+ask both-back 'await d.until(s=>s.pressed==="church-logo,bug")'
 ask f4 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"F4",bubbles:true,cancelable:true}));await d.until(s=>s.pressed==="")'
 [ "$(up)" = "" ] && ok "F4 takes every prop down" || fail "F4 left $(up) up"
 

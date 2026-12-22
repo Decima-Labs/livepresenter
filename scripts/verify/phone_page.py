@@ -6,8 +6,7 @@ item of that title, and waits until the page shows what `then` asks. With --drop
 request named, as `/state 2` for the second to /state, before the page has to show `want`; with a
 title of Next and no command, it then taps Next, whose request is lost too.
 
-usage: phone_page.py [--drop <path n,...>] <url> <cookie file> <phone|ipad> <want> <out.png> <out.json> [<title> <then> <command>...]
-Exits 3 when Playwright for Python with its WebKit isn't installed."""
+usage: phone_page.py [--drop <path n,...>] <url> <cookie file> <phone|ipad> <want> <out.png> <out.json> [<title> <then> <command>...]"""
 
 import json
 import subprocess
@@ -16,10 +15,7 @@ import time
 from collections import Counter
 from urllib.parse import urlsplit
 
-try:
-    from playwright.sync_api import sync_playwright
-except ImportError:
-    sys.exit(3)
+from playwright.sync_api import sync_playwright
 
 drops = set()
 if sys.argv[1] == "--drop":

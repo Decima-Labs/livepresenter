@@ -131,7 +131,7 @@ ask put-back 'd.$("#toastUndo").click();await d.until(s=>s.ids==="welcome-card")
 [ -n "$was_card" ] && [ "$("$cli" layout show welcome-card 2>> "$log")" = "$was_card" ] && ok "Undo puts the deleted layout back as it was" || fail "undoing a layout's delete: $(cat "$evidence/put-back.json")"
 names() { "$cli" layout list 2>> "$log" | python3 -I -c 'import json,sys; print(json.dumps(sorted((l["id"], l["name"]) for l in json.load(sys.stdin)["layouts"]), ensure_ascii=False))'; }
 save_new='d.$("#layNew").click();d.type("#layName",NAME);await d.until(s=>!d.$("#laySave").disabled);const n=d.snap("").ids.split(",").filter(Boolean).length;d.$("#laySave").click();await d.until(s=>s.ids.split(",").filter(Boolean).length===n+1)'
-ask alike "${save_new/NAME/\"Welcome Card!\"}"
+ask alike 'await d.until(s=>s.ids==="welcome-card");'"${save_new/NAME/\"Welcome Card!\"}"
 ask nonlatin-sunday "${save_new/NAME/\"日曜日\"}"
 ask nonlatin-worship "${save_new/NAME/\"礼拝\"}"
 [ "$(names)" = '[["layout", "日曜日"], ["layout-2", "礼拝"], ["welcome-card", "Welcome card"], ["welcome-card-2", "Welcome Card!"]]' ] \
@@ -156,12 +156,12 @@ said() { printf 'let m="";try{await invoke("%s",%s)}catch(f){m=faultText(f)}thro
 big='{id:"long",name:"Long",items:Array.from({length:32},()=>({frame:{x:0,y:0,width:100,height:100},content:{kind:"text",text:"é".repeat(2000),style:{size:16}}}))}'
 save_args="{layout:$big,opened:null}"
 preview_args="{preview:{layout:$big}}"
-ask oversize "$(said layout_save "$save_args")"
-ask oversize-preview "$(said layout_preview "$preview_args")"
+ask --throws oversize "$(said layout_save "$save_args")"
+ask --throws oversize-preview "$(said layout_preview "$preview_args")"
 [[ "$(ui oversize error)" == *"shorten its text boxes"* ]] && [[ "$(ui oversize-preview error)" == *"shorten its text boxes"* ]] \
   && ok "a layout too big for the engine is refused on save and preview saying what to shorten: $(ui oversize error)" || fail "the oversize layout: $(ui oversize error) / $(ui oversize-preview error)"
 hostile_text='{preview:{layout:{id:"x",name:"X",items:[{frame:{x:0,y:0,width:100,height:100},content:{kind:"text",text:"a‮SENTINEL",style:{size:16}}}]}}}'
-ask preview-hostile "$(said layout_preview "$hostile_text")"
+ask --throws preview-hostile "$(said layout_preview "$hostile_text")"
 [ "$(ui preview-hostile error)" != "said: " ] && [[ "$(ui preview-hostile error)" != *"invalid args"* ]] && [[ "$(ui preview-hostile error)" != *SENTINEL* ]] \
   && ok "the preview refuses hostile text with its reason alone: $(ui preview-hostile error)" || fail "the hostile preview: $(ui preview-hostile error)"
 

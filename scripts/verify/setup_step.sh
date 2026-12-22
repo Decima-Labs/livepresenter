@@ -125,6 +125,12 @@ windows() {
   fi
   "$bin" "$1"
 }
+#   needs_playwright <loop>   stops the loop, saying what to install, on a Mac that can't open a page in WebKit
+needs_playwright() {
+  python3 -I -c 'import playwright.sync_api' 2> /dev/null && return 0
+  echo "$1: opening a page needs Playwright for Python; run python3 -m pip install playwright && python3 -m playwright install webkit" >&2
+  exit 2
+}
 #   no_cameras <folder>   makes empty camera and sound input lists in <folder> and points every engine
 #       started from here at them, so a loop never lists or opens the Mac's own cameras or microphones, and points
 #       the speech model's fetch at a closed loopback port, so no loop fetches it from the internet. An engine

@@ -62,7 +62,7 @@ start_engine() {
   wait_engine "$engine_pid" "$home"
 }
 if start_engine; then ok "the engine started with its audience window and every screen off (pid $engine_pid)"; else fail "the engine never came up: $(tail -3 "$evidence/engine.log")"; exit 1; fi
-quiet() { "$cli" --home "$home" "$@" > /dev/null 2>> "$log" < /dev/null || note "     ($* exited $?)"; }
+quiet() { "$cli" --home "$home" "$@" > /dev/null 2>> "$log" < /dev/null || fail "$* exited $?"; }
 quiet live show "first words"
 quiet live transition audience dissolve --ms 5000
 hold 1
@@ -85,6 +85,7 @@ logged=$(( $(warned) - before_warned ))
 if ps -p "$engine_pid" > /dev/null; then ok "the engine is still running"; else fail "the engine stopped: $(tail -3 "$evidence/engine.log")"; fi
 if [ "$logged" -le 3 ]; then ok "through 4 s of the dissolve the hidden window was logged $logged time(s), not once a frame"; else fail "through 4 s of the dissolve the engine logged the hidden window $logged times"; fi
 if python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1]) < 0.8 else 1)' "$used"; then ok "the engine used ${used}s of CPU in those 4 s, near idle"; else fail "the engine used ${used}s of CPU in 4 s, spinning while its window can't be seen"; fi
+if grep -q "can't be seen" "$evidence/engine.log"; then ok "macOS called the audience window hidden"; else fail "macOS never called the audience window hidden, so nothing here proves what the engine does then"; fi
 
 # meet <fault>...: hands the engine trouble, a word at a time
 meet() {

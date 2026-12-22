@@ -188,7 +188,7 @@ setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lav
 setup_to "$files/song-motion.json" python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["background"]="motion"; print(json.dumps(s))' "$files/song.json"
 expect import-motion 0 '"kind":"video"' "a video for a song's background imports into the media library" media import "$files/motion.mp4" --id motion
 expect update-motion 0 '"background":"motion"' "song update gives the song a moving background" song update "$files/song-motion.json"
-"$cli" live cue '{"kind":"song","song":"harbour-lights"}' --slide 2 > "$evidence/cue-motion.json" 2>> "$log"
+setup_to "$evidence/cue-motion.json" "$cli" live cue '{"kind":"song","song":"harbour-lights"}' --slide 2
 grep -qF '"video"' "$evidence/cue-motion.json" && fail "a moving background shows the video player: $(head -c 300 "$evidence/cue-motion.json")" || ok "a slide over a moving background is the song's slide, not a video the operator plays"
 first="$(moving motion-first)"
 wait_for "the background video to move on under the words" '[[ "$(moving motion-on)" =~ ^[0-9]+$ ]] && [ "$(moving motion-on)" -gt $((${first//[^0-9]/0} + 40)) ]' 'moving motion-on' \

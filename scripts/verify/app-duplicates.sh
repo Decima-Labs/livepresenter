@@ -74,7 +74,7 @@ grep -q '"Find Duplicate Songs…"' "$root/crates/app/src/bundled.rs" && [ -n "$
 
 setup_to "$scratch/lone-pine-2.json" printf '%s' '{"id":"lone-pine-2","title":"Lone Pine (2)","sections":[{"id":"v1","text":"One tree on the hill"}]}'
 setup_to /dev/null "$cli" song add "$scratch/lone-pine-2.json"
-ask pick-kept 'd.$("#sheetDupes").close();d.$("#dupesBtn").click();await d.until(s=>s.dupes&&s.groups.length===2);const [one,two]=d.$$("#dupesList > .dupes"),pick=[...one.querySelectorAll("input")].at(-1).value;d.$(`#dupesList input[value="${pick}"]`).click();two.querySelector(".btn").click();await d.until(s=>s.groups.length===1);throw "said: "+(d.$("#dupesList input:checked").value===pick)'
+ask --throws pick-kept 'd.$("#sheetDupes").close();d.$("#dupesBtn").click();await d.until(s=>s.dupes&&s.groups.length===2);const [one,two]=d.$$("#dupesList > .dupes"),pick=[...one.querySelectorAll("input")].at(-1).value;d.$(`#dupesList input[value="${pick}"]`).click();two.querySelector(".btn").click();await d.until(s=>s.groups.length===1);throw "said: "+(d.$("#dupesList input:checked").value===pick)'
 [ "$(ui pick-kept error)" = "said: true" ] && ok "merging one song keeps the copy picked for another" || fail "a pick after another merge: $(cat "$evidence/pick-kept.json")"
 
 finish

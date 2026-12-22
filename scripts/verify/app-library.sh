@@ -460,7 +460,7 @@ ask stacked 'd.$("#bibleLayout [data-layout=\"stacked\"]").click();await d.until
 [[ "$(field "$evidence/after-stacked.json" live cue)" == *'"parallel": {"bible": "two", "layout": "stacked"}, '* ]] && [[ "$(field "$evidence/after-stacked.json" live slide text)" == "Made-up verse 16"*"Second verse 16"*"John 3:16 LOOP · TWO" ]] \
   && ok "Stacked puts the second translation under the first, on the cards and live" \
   || fail "Stacked: the engine shows $(field "$evidence/after-stacked.json" live cue): $(field "$evidence/after-stacked.json" live slide text), the app $(cat "$evidence/stacked.json")"
-ask second-off 'd.$("#bibleLayout [data-layout=\"side_by_side\"]").click();d.$("#bibleWith").value="";d.$("#bibleWith").dispatchEvent(new Event("change"));await d.until(s=>s.slides.length===6&&/^1(,1)*$/.test('"$columns"')&&d.$("#bibleLayout").hidden)'
+ask second-off 'd.$("#bibleLayout [data-layout=\"side_by_side\"]").click();d.$("#bibleWith").value="";d.$("#bibleWith").dispatchEvent(new Event("change"));await d.until(s=>s.slides.length===3&&/^1(,1)*$/.test('"$columns"')&&d.$("#bibleLayout").hidden)'
 ask switch "$(pick "Second Made-Up Translation")"'await d.until(s=>s.meta.startsWith("John 3:16-18 TWO")&&s.slides.length>0)'
 [ "$(ui switch ref)" = "John 3:16-18" ] && [[ "$(ui switch meta)" == "John 3:16-18 TWO · "* ]] \
   && ok "picking another translation keeps the typed passage and opens it in that translation" \

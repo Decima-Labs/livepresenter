@@ -151,7 +151,7 @@ grep -qF '"place":{"corner":"top_left","width":12}' "$evidence/app-corner.out" &
 ask moved 'const c=d.$("#propCorner");c.value="bottom_right";c.dispatchEvent(new Event("change"));await d.until(s=>s.pressed==="church-logo")'
 wait_for "the prop that is up to move to the bottom right" '"$cli" live status 2>/dev/null | grep -qF "\"corner\":\"bottom_right\""' '"$cli" live status' && ok "picking another place moves the prop that is up" || fail "the prop didn't move"
 ask f4 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"F4",bubbles:true,cancelable:true}));await d.until(s=>s.pressed==="")'
-"$cli" live status > "$evidence/app-f4.out" 2>> "$log"
+setup_to "$evidence/app-f4.out" "$cli" live status
 grep -qF '"prop"' "$evidence/app-f4.out" && fail "F4 left the prop up: $(head -c 300 "$evidence/app-f4.out")" || ok "F4, ProPresenter's Clear props, takes the prop down and unpresses its tile"
 ask key 'd.$("#propShelf [data-prop=church-logo]").click();await d.until(s=>s.pressed==="church-logo"&&!s.keyOff);d.$("#clearPropBtn").click();await d.until(s=>s.pressed==="")'
 "$cli" live status > "$evidence/app-key.out" 2>> "$log"

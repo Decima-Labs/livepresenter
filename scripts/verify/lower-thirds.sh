@@ -130,7 +130,8 @@ status > "$evidence/app-shown.out"
 grep -qF '"lower_third":{"name":"Pastor Dan Smith","second":"Lead Pastor"}' "$evidence/app-shown.out" && [ "$(ui shown text)" = "Pastor Dan Smith, Lead Pastor" ] \
   && ok "Show lower third puts them on the stream alone and the banner names them" || fail "the app's lower third: $(head -c 300 "$evidence/app-shown.out") $(cat "$evidence/shown.json")"
 ask f8 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"F8",bubbles:true,cancelable:true}));await d.until(s=>!s.banner)'
-status | grep -qF '"lower_third"' && fail "F8 left the lower third up" || ok "F8, Clear lower third, takes it down"
+setup_to "$evidence/app-f8.out" status
+grep -qF '"lower_third"' "$evidence/app-f8.out" && fail "F8 left the lower third up" || ok "F8, Clear lower third, takes it down"
 ask timed 'd.$("#lowerBtn").click();await d.until(s=>s.open);d.type("#lowerName","");d.$("#lowerPeople [data-person]").click();const o=d.$("#lowerOn");o.value="stream_and_audience";d.$("#lowerHide").value="2";d.$("#lowerShow").click();await d.until(s=>!s.open&&s.banner)'
 status > "$evidence/app-timed.out"
 grep -qF '"on":"stream_and_audience","hide_after_s":2' "$evidence/app-timed.out" && grep -qF '"second":"Lead Pastor"' "$evidence/app-timed.out" \

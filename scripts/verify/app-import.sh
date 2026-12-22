@@ -159,7 +159,7 @@ ask big 'd.$("#sheetSong").close();const f=new File([new Uint8Array(40000)],"Hug
 [[ "$(ui big empty)" == *"the most this kind of file can be"* ]] && [ "$(ui big songBtnOff)" = True ] \
   && ok "a file bigger than its kind allows is refused before it is read" || fail "the oversized file: $(cat "$evidence/big.json")"
 
-ask sign 'try{await window.__TAURI_INTERNALS__.invoke("media_file_import",new Uint8Array([80,75]),{headers:{"x-id":"signed","x-name":"Deck%+5"}})}catch(e){throw new Error(JSON.stringify(e))}'
+ask --throws sign 'try{await window.__TAURI_INTERNALS__.invoke("media_file_import",new Uint8Array([80,75]),{headers:{"x-id":"signed","x-name":"Deck%+5"}})}catch(e){throw new Error(JSON.stringify(e))}'
 [[ "$(ui sign error)" == *"no readable x-name"* ]] && ok "a percent escape with a sign in it is refused, not read as a control character" || fail "the signed escape: $(cat "$evidence/sign.json")"
 
 ask deck 'd.$("#sheetSong").close();'"$(pick "$files/deck.pptx" "Advent Week 2.pptx")"'await d.until(s=>s.pptx&&s.pptxFile!=="")'

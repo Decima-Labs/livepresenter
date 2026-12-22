@@ -118,9 +118,9 @@ press='const press=(n,w)=>d.$$("#cgList > div").find(r=>r.textContent.includes(n
 ask edit-moved "$press"'d.$("#clearGroupsBtn").click();await d.until(s=>s.sheet&&s.list.length===2);press("Words and the prop","Edit").click();press("Words and the prop","Up").click();await d.until(s=>s.list[0]==="Words and the prop"&&!press("All but the logo","Up").disabled);const n=d.$("#cgName");n.value="Words, prop";n.dispatchEvent(new Event("input"));d.$("#cgSave").click();await d.until(s=>s.list.includes("Words, prop")||s.formErr!=="")'
 [ "$(group_names)" = "['Words, prop', 'All but the logo']" ] \
   && ok "a group moved while it's being changed is the one its Save changes" || fail "changing a group after moving it: $(groups_now) $(cat "$evidence/edit-moved.json")"
-ask focus-kept 'const b=()=>d.$("#cgLayers [data-layer=slide]");b().focus();b().click();const layer=document.activeElement===b()&&b().getAttribute("aria-pressed")==="true";const i=()=>d.$("#cgIcons [data-icon=star]");i().focus();i().click();throw "said: "+[layer,document.activeElement===i()&&i().getAttribute("aria-pressed")==="true"]'
+ask --throws focus-kept 'const b=()=>d.$("#cgLayers [data-layer=slide]");b().focus();b().click();const layer=document.activeElement===b()&&b().getAttribute("aria-pressed")==="true";const i=()=>d.$("#cgIcons [data-icon=star]");i().focus();i().click();throw "said: "+[layer,document.activeElement===i()&&i().getAttribute("aria-pressed")==="true"]'
 [ "$(ui focus-kept error)" = "said: true,true" ] && ok "a layer or icon pressed in the sheet keeps the keyboard's focus" || fail "the focus after a press: $(ui focus-kept error)"
-ask put-back "$press"'press("Words, prop","Delete").click();await d.until(s=>s.list.length===1&&s.toast!=="");const said=d.$("#toastText").textContent;d.$("#toastUndo").click();await d.until(s=>s.list.length===2);throw "said: "+said'
+ask --throws put-back "$press"'press("Words, prop","Delete").click();await d.until(s=>s.list.length===1&&s.toast!=="");const said=d.$("#toastText").textContent;d.$("#toastUndo").click();await d.until(s=>s.list.length===2);throw "said: "+said'
 [ "$(ui put-back error)" = "said: Deleted Words, prop" ] && [ "$(group_names)" = "['Words, prop', 'All but the logo']" ] \
   && ok "Undo puts a deleted group back in its place" || fail "undoing a group's delete: $(groups_now) $(ui put-back error)"
 

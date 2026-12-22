@@ -51,6 +51,7 @@ while [ "$#" -gt 0 ]; do
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
 source "$root/scripts/verify/setup_step.sh"
+needs_playwright remote
 bin="$(cd "$bin" && pwd)" || { echo "remote: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -364,7 +365,6 @@ case $? in
   0) [ "$(live_item)" = harbour-lights ] && ok "in WebKit, a song tapped just after the playlist moved goes up, and the page shows the new order with it marked (page-list.png)" \
        || fail "the page put up $(live_item)"
      [ "$(jq_ 'v["liveInk"]' < "$evidence/page-list.json")" = "rgb(255, 255, 255)" ] && ok "the live item is white on its blue, which can be read" || fail "the live item's words are $(jq_ 'v["liveInk"]' < "$evidence/page-list.json")" ;;
-  3) note "skip the page in WebKit: Playwright for Python with its WebKit isn't installed (pip install playwright && playwright install webkit)" ;;
   *) fail "the page after the playlist moved: live $(live_item); $(cat "$evidence/page-list.json" 2>/dev/null)" ;;
 esac
 "$cli" playlist move sunday 0 2 > /dev/null 2>> "$log" < /dev/null
@@ -386,7 +386,6 @@ drops() {
   python3 -I "$root/scripts/verify/phone_page.py" --drop "$2" "http://127.0.0.1:$port/" "$scratch/first.cookie" phone "$3" "$evidence/$1.png" "$evidence/$1.json" ${4:+Next "$4"} 2>> "$log"
   case $? in
     0) ok "$5" ;;
-    3) note "skip $1: Playwright for Python with its WebKit isn't installed" ;;
     *) fail "$5: $(cat "$evidence/$1.json" 2> /dev/null)" ;;
   esac
 }
@@ -528,7 +527,8 @@ start_engine 2 || { fail "the engine didn't restart; $(tail -c 300 "$evidence/en
 expect restarted 0 "\"port\":$port" "the remote is still on after a restart" remote status
 wait_for "the remote to listen again" listening || fail "nothing listens on $port after a restart"
 [ "$(lan after-restart GET /state -H "$(with "$first")")" = 200 ] && ok "and the phone stays paired" || fail "the paired phone after a restart: $(cat "$evidence/after-restart.body")"
-status | grep -qF '"pairing"' && fail "a PIN outlived the restart: $(status)" || ok "and the PIN waiting is dropped"
+setup_to "$evidence/status-restarted.json" status
+grep -qF '"pairing"' "$evidence/status-restarted.json" && fail "a PIN outlived the restart: $(cat "$evidence/status-restarted.json")" || ok "and the PIN waiting is dropped"
 security find-generic-password -s "$old_service" "$keychain" > /dev/null 2>&1 \
   && fail "the old phone remote password is still in the Keychain" || ok "and the password it used to sign in with is out of the Keychain"
 

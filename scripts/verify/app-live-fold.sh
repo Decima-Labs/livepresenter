@@ -5,7 +5,8 @@
 # clear button, with the Screens drawer shut. The strip has one chip per layer up, named as on the wall; the sound
 # chip's × fades the music out in the engine, the message chip's × takes the message down, and the strip reads
 # "Only the slide is up" once the layers have gone. A × is 24 pixels to press, and a screen reader is told a layer went
-# up or off but not each second of a timer, nor of a message that counts down with one.
+# up or off but not each second of a timer, nor of a message that counts down with one. A step of an app loop
+# whose script throws fails, one asked twice reads its second answer, and an engine that panicked fails the loop.
 # Paths: ^crates/app/ui/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-live-fold
@@ -61,6 +62,17 @@ ask resized 'const box=document.createElement("div");document.body.append(box);l
 [ "$(ui resized error)" = "" ] && grep -qF '"error":"ResizeObserver loop completed with undelivered notifications.' "$report" \
   && ok "a resize a ResizeObserver makes, which WebKit reports as a page error, isn't counted as one" \
   || fail "a ResizeObserver that resizes what it watches: $(cat "$evidence/resized.json"), page errors $(grep -c '"tag":"page-error"' "$report")"
+
+# The driver's own checks. failures_of <command>: how many steps it fails, kept out of this loop's own count.
+failures_of() { (log=/dev/null failures=0; "$@" > /dev/null 2>&1; echo "$failures"); }
+[ "$(failures_of ask made-to-throw 'throw new Error("made to throw")')" = 1 ] \
+  && ok "a step whose script throws fails" || fail "a step whose script threw passed: $(cat "$evidence/made-to-throw.json")"
+ask --throws twice 'throw "first"'
+ask --throws twice 'throw "second"'
+[ "$(ui twice error)" = second ] && ok "a step asked twice reads its second answer" || fail "a step asked twice read $(cat "$evidence/twice.json")"
+setup_to "$evidence/engine-planted.log" echo "thread 'main' panicked at made/up.rs"
+[ "$(failures_of engine_panics)" = 1 ] && ok "a panic in any engine's log fails the loop" || fail "an engine's log with a panic in it passed"
+setup rm "$evidence/engine-planted.log"
 
 setup_to /dev/null "$cli" timer stop count
 ask none 'd.$("#onAirStrip [data-chip=lower] .x").click();d.$("#onAirStrip [data-chip=props] .x").click();await d.until(s=>s.chips.length===0)'

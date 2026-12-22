@@ -18,4 +18,8 @@ if [ "${#missing[@]}" -gt 0 ]; then
   echo "setup: install ${missing[*]} (macOS: brew install gitleaks cargo-deny cargo-audit sccache)" >&2
   exit 1
 fi
+if ! python3 -I -c 'import playwright.sync_api' 2>/dev/null; then
+  echo "setup: install Playwright, which the loops open the phone's page with: python3 -m pip install playwright && python3 -m playwright install webkit" >&2
+  exit 1
+fi
 echo "setup: hooks on; prove a change with scripts/pre-pr.sh before you push"
