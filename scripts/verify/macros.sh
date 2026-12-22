@@ -4,7 +4,8 @@
 # that step's own problem and its number while the steps before it stay done; a macro that isn't stored or was deleted
 # exits 3. A macro that runs a macro, has no commands or more than 32, a bidi or invisible name, a repeated key, an
 # unknown field or command, or another id in an update is refused with 422, quoting nothing it was sent.
-# `library:read` lists but can't add, `live:cue` can't run, an unarmed assistant runs no step, and an armed one lists
+# A token that may not run a macro's steps can't store that macro, or point a song's slide, a playlist item, a bundle or a
+# MIDI trigger at one, while its edits that keep what a person attached still land. `library:read` lists but can't add, `live:cue` can't run, an unarmed assistant runs no step, and an armed one lists
 # and runs macros over MCP. Macros survive a restart, a hand edit to the file makes a change fail rather than lose it,
 # and a hand-written macro that runs a macro keeps the engine from starting
 # Paths: ^crates/engine/
@@ -190,10 +191,58 @@ expect viewer-run 5 "(scope_missing)" "a live:cue token can't run a macro (exit 
 seen="$(live after-viewer)"
 [ "$seen" = "-|-|-" ] && ok "a refused run changed nothing ($seen)" || fail "after a refused run the live state is $seen"
 
+"$cli" tokens new "Planning laptop" --kind device --scope library:read --scope library:write --scope live:view > "$evidence/mint-writer.out" 2>&1 < /dev/null
+writer="$(field "$evidence/mint-writer.out" token 2>/dev/null)"
+"$cli" tokens new "Booth laptop" --kind device --scope library:read --scope library:write --scope live:view --scope live:control > "$evidence/mint-booth.out" 2>&1 < /dev/null
+booth="$(field "$evidence/mint-booth.out" token 2>/dev/null)"
+# Sends JSON $4 as step $1 with token $2, a method and path in $3, and prints the status.
+as() {
+  curl -s -o "$evidence/as-$1.json" -w '%{http_code}' --max-time 10 -X "${3%% *}" -H "Authorization: Bearer $2" -H 'Content-Type: application/json' --data-binary "$4" "http://127.0.0.1:$port/v1/${3#* }"
+}
+# Expects that change to be refused to a token that writes the library but can't run the macro's steps.
+planted() {
+  local code
+  code="$(as "$1" "$writer" "$2" "$3")"
+  [ "$code" = 403 ] && grep -qF '"scope_missing"' "$evidence/as-$1.json" && ok "a token that can't run the screens can't $4: 403" || fail "a token that can't run the screens could $4: $code $(head -c 200 "$evidence/as-$1.json")"
+}
+kept() {
+  local code
+  code="$(as "$1" "$2" "$3" "$4")"
+  [ "$code" = 200 ] && ok "$5" || fail "$5: $code $(head -c 200 "$evidence/as-$1.json")"
+}
+song() { printf '{"id":"%s","title":"%s","sections":[{"id":"v1","text":"First light"%s}]}' "$1" "$2" "$3"; }
+slide=',"macros":[{"slide":0,"macro":"worship"}]'
+item='{"kind":"media","media":"red","macro":"worship"}'
+trigger='{"triggers":[{"on":{"kind":"note","number":3},"macro":"worship"}]}'
+planted new-macro "POST library/macros" "{\"id\":\"planted\",\"name\":\"P\",\"commands\":[$clear]}" "store a macro that clears them"
+planted edit-macro "PUT library/macros/worship" "{\"id\":\"worship\",\"name\":\"P\",\"commands\":[$clear]}" "change what a stored macro does"
+planted new-song "POST library/songs" "$(song dawn Dawn "$slide")" "add a song whose slide runs one"
+kept plain-song "$writer" "POST library/songs" "$(song dawn Dawn "")" "it still adds a song that runs none"
+planted edit-song "PUT library/songs/dawn" "$(song dawn Dawn "$slide")" "point a song's slide at one"
+planted new-playlist "POST library/playlists" "{\"id\":\"rally\",\"name\":\"Rally\",\"items\":[$item]}" "make a playlist whose item runs one"
+kept plain-playlist "$writer" "POST library/playlists" '{"id":"rally","name":"Rally","items":[{"kind":"media","media":"red"}]}' "it still makes a playlist that runs none"
+planted new-item "POST library/playlists/rally/items" "{\"cue\":$item}" "add a playlist item that runs one"
+planted edit-item "PUT library/playlists/rally/items/0" "{\"cue\":$item}" "point a playlist item at one"
+planted later-item "POST library/playlists/rally/items" '{"cue":{"kind":"media","media":"red","macro":"not-yet"}}' "point an item at a macro still to be stored"
+planted trigger "PUT midi" "$trigger" "point a MIDI trigger at one"
+kept booth-song "$booth" "PUT library/songs/dawn" "$(song dawn Dawn "$slide")" "a token that runs the screens points a slide at a macro"
+kept booth-item "$booth" "PUT library/playlists/rally/items/0" "{\"cue\":$item}" "and a playlist item"
+kept booth-trigger "$booth" "PUT midi" "$trigger" "and a MIDI trigger"
+kept same-song "$writer" "PUT library/songs/dawn" "$(song dawn "Dawn again" "$slide")" "a token that can't run them still retitles that song"
+kept same-item "$writer" "PUT library/playlists/rally/items/0" "{\"cue\":${item/\"macro\"/\"play\":true,\"macro\"}}" "and changes that item's other settings"
+kept passage "$booth" "POST library/playlists" '{"id":"easter","name":"Easter","items":[{"kind":"scripture","bible":"kjv","passage":{"book":"John","chapter":3,"verses":{"first":16,"last":16}},"macro":"worship"}]}' "a playlist whose passage runs a macro is made"
+expect export-easter 0 "" "and exported as a bundle" playlist export easter "$files/easter.lpbundle"
+expect delete-easter 0 "" "then deleted" playlist delete easter
+expect plant-bundle 5 "(scope_missing)" "a token that can't run the screens can't import that bundle (exit 5)" --token "$writer" playlist import "$files/easter.lpbundle"
+expect import-easter 0 '"easter"' "a person still imports it" playlist import "$files/easter.lpbundle"
+
 "$cli" mcp install --name "Booth assistant" --allow-live > "$files/install.json" 2>> "$log" < /dev/null
 agent="$(field "$files/install.json" mcpServers livepresenter env LIVEPRESENTER_TOKEN 2>/dev/null)"
 "$cli" mcp disarm > /dev/null 2>> "$log" < /dev/null
 expect agent-unarmed 5 "(ai_not_armed)" "an assistant can't run a macro before a person arms AI (exit 5)" --token "$agent" macro run speaking
+setup_to "$files/stdin" printf '[%s]' "$clear"
+expect agent-plants 5 "(ai_not_armed)" "nor store one that would run later (exit 5)" --token "$agent" macro add later "Later"
+: > "$files/stdin"
 seen="$(live after-unarmed)"
 [ "$seen" = "-|-|-" ] && ok "no step of an unarmed assistant's macro ran ($seen)" || fail "after an unarmed run the live state is $seen"
 "$cli" mcp arm --seconds 120 > /dev/null 2>> "$log" < /dev/null

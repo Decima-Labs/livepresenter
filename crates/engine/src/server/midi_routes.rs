@@ -70,6 +70,13 @@ async fn set(
             ),
         );
     }
+    let macros = |set: &MidiTriggers| set.triggers.iter().map(|on| on.r#macro.clone()).collect();
+    let standing = macros(&shared.midi.get());
+    if let Some(response) =
+        super::macro_routes::unpointable(&shared, &caller, &macros(&triggers), &standing)
+    {
+        return response;
+    }
     match shared.midi.set(triggers) {
         Ok(kept) => {
             tracing::info!(

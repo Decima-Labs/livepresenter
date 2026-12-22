@@ -1,5 +1,6 @@
 //! The stored macros' routes, and running one, which is a live command; see `run` in the server.
 
+use std::collections::BTreeSet;
 use std::pin::Pin;
 use std::sync::Arc;
 
@@ -9,8 +10,9 @@ use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
+use livepresenter_api::command::{Command, LiveCmd};
 use livepresenter_api::library::MacroId;
-use livepresenter_api::macros::{Macro, MacroList};
+use livepresenter_api::macros::{Macro, MacroList, MacroRef};
 use livepresenter_api::{Problem, ProblemCode, Scope, routes};
 use tokio::sync::OwnedMutexGuard;
 
@@ -51,10 +53,8 @@ pub(super) async fn run(
     let Some(stored) = shared.macros.find(id) else {
         return not_found(id);
     };
-    for command in stored.commands.commands() {
-        if let Some(response) = forbidden(&shared, caller, command) {
-            return response;
-        }
+    if let Some(response) = unrunnable(&shared, caller, &stored) {
+        return response;
     }
     let token = caller.id.clone();
     let turn = holding(turn);
@@ -62,6 +62,32 @@ pub(super) async fn run(
     task.await.unwrap_or_else(|error| {
         tracing::error!(%error, "a macro stopped");
         problem(ProblemCode::MacroStopped, "see the engine log")
+    })
+}
+
+/// Why the caller may not run every step of `stored`, if it may not.
+fn unrunnable(shared: &Shared, caller: &Caller, stored: &Macro) -> Option<Response> {
+    let mut steps = stored.commands.commands().iter();
+    steps.find_map(|command| forbidden(shared, caller, command))
+}
+
+/// Why the caller may not point a song, an item or a trigger at `named`, if it may not: each runs
+/// for whoever goes live next, so storing it takes what running it would. Those in `standing` are
+/// pointed at already, so an edit that keeps them passes.
+pub(super) fn unpointable(
+    shared: &Shared,
+    caller: &Caller,
+    named: &BTreeSet<MacroId>,
+    standing: &BTreeSet<MacroId>,
+) -> Option<Response> {
+    named.difference(standing).find_map(|id| {
+        if let Some(stored) = shared.macros.find(id) {
+            return unrunnable(shared, caller, &stored);
+        }
+        let run = MacroRef {
+            r#macro: id.clone(),
+        };
+        forbidden(shared, caller, &Command::Live(LiveCmd::RunMacro(run)))
     })
 }
 
@@ -149,7 +175,8 @@ async fn add(
     body: Body,
 ) -> Response {
     match object_body::<Macro>(body) {
-        Ok(stored) => logged(&caller, "added", shared.macros.add(stored)),
+        Ok(stored) => unrunnable(&shared, &caller, &stored)
+            .unwrap_or_else(|| logged(&caller, "added", shared.macros.add(stored))),
         Err(response) => *response,
     }
 }
@@ -169,7 +196,8 @@ async fn update(
             ProblemCode::InvalidRequest,
             "the id in the body must be the one in the path",
         ),
-        Ok(stored) => logged(&caller, "updated", shared.macros.update(stored)),
+        Ok(stored) => unrunnable(&shared, &caller, &stored)
+            .unwrap_or_else(|| logged(&caller, "updated", shared.macros.update(stored))),
         Err(response) => *response,
     }
 }

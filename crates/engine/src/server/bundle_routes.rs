@@ -1,6 +1,7 @@
 //! A playlist's bundle, sent as it's written so a bundle of large videos is never held whole, and
 //! taken in as a file staged beside the media library before any of it is added.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use axum::Extension;
@@ -125,7 +126,7 @@ async fn import(
     else {
         return problem(ProblemCode::MediaStoreFailed, "the engine is stopping");
     };
-    let library = shared.clone();
+    let (library, by) = (shared.clone(), caller.clone());
     let imported = tokio::task::spawn_blocking(move || {
         let _held = (alone, arriving);
         bundles::import(
@@ -134,6 +135,10 @@ async fn import(
             &library.themes,
             &library.layouts,
             &library.media,
+            |macros| {
+                super::macro_routes::unpointable(&library, &by, macros, &BTreeSet::new())
+                    .map_or(Ok(()), |response| Err(Box::new(response)))
+            },
         )
     })
     .await;
@@ -149,6 +154,7 @@ async fn import(
             problem(ProblemCode::PlaylistExists, &error.to_string())
         }
         Ok(Err(ImportError::Media(error))) => import_refused(error),
+        Ok(Err(ImportError::Refused(response))) => *response,
         Ok(Err(ImportError::Failed(error))) => {
             tracing::error!(error = format!("{error:#}"), "couldn't import a bundle");
             problem(ProblemCode::MediaStoreFailed, "see the engine log")

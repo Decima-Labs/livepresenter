@@ -13,7 +13,7 @@ use livepresenter_api::bundles::{
     media_part,
 };
 use livepresenter_api::library::{
-    Cue, MEDIA_PAGES_MAX, MediaId, MediaKind, Playlist, PlaylistId, SongId,
+    Cue, MEDIA_PAGES_MAX, MacroId, MediaId, MediaKind, Playlist, PlaylistId, SongId,
 };
 use livepresenter_api::theme::ThemeId;
 
@@ -261,6 +261,8 @@ pub enum ImportError {
     PlaylistExists(PlaylistId),
     #[error(transparent)]
     Media(crate::media::ImportError),
+    #[error("the token may not run a macro it names")]
+    Refused(Box<axum::response::Response>),
     #[error(transparent)]
     Failed(anyhow::Error),
 }
@@ -440,19 +442,26 @@ fn read_manifest(file: &File, parts: &PartMap) -> Result<BundleManifest, ImportE
 /// takes back what it added when anything fails partway. What the library already holds is kept.
 ///
 /// # Errors
-/// The bundle doesn't check out, the playlist's id is taken, or the library couldn't keep it.
+/// The bundle doesn't check out, the playlist's id is taken, `may_point` refuses the macros its
+/// playlist and new songs run, or the library couldn't keep it.
 pub fn import(
     path: &Path,
     songs: &Songs,
     themes: &Themes,
     layouts: &Layouts,
     media: &Media,
+    may_point: impl Fn(&BTreeSet<MacroId>) -> Result<(), Box<axum::response::Response>>,
 ) -> Result<BundleImported, ImportError> {
     let file = File::open(path).map_err(|error| ImportError::Failed(error.into()))?;
     let parts = parts(&file)?;
     let manifest = read_manifest(&file, &parts)?;
     let library = (songs, themes, layouts, media);
     let plan = check(&manifest, &parts, library)?;
+    let mut uses = Uses::default();
+    manifest.playlist.items.iter().for_each(|cue| uses.cue(cue));
+    let new_songs = plan.songs.iter().filter_map(|at| manifest.songs.get(*at));
+    new_songs.for_each(|song| uses.song(song));
+    may_point(&uses.macros).map_err(ImportError::Refused)?;
     let mut added = BundleItems::default();
     match add(&manifest, &plan, &file, &parts, library, &mut added) {
         Ok(playlist) => {
