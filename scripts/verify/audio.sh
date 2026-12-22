@@ -142,6 +142,9 @@ playing idle "r == {'playing': None, 'media': [], 'crossfade_ms': 0, 'repeat': F
   && ok "audio status says nothing plays before a play" || fail "status before a play: $(head -c 300 "$evidence/status-idle.json")"
 
 # Two tones in turn, played once.
+"$cli" audio play $(printf 'low %.0s' {1..50}) $(printf 'high %.0s' {1..50}) --shuffle > "$evidence/shuffle.json" 2>> "$log"
+holds "$evidence/shuffle.json" "r['media'].count('high') == 50 and r['media'][50:] != ['high'] * 50" && ok "audio play --shuffle plays the list in a new order" || fail "audio play --shuffle: $(tail -n 1 "$log") $(head -c 300 "$evidence/shuffle.json")"
+"$cli" audio stop > /dev/null 2>> "$log"
 "$cli" audio play low high --crossfade-ms 1000 --once > "$evidence/play-once.json" 2> "$evidence/play-once.err"
 holds "$evidence/play-once.json" "r['playing']['media'] == 'low' and r['media'] == ['low', 'high'] and r['crossfade_ms'] == 1000 and r['repeat'] is False" \
   && ok "audio play starts the first track and replies with the list" || fail "audio play: $(head -c 300 "$evidence/play-once.json") $(head -c 300 "$evidence/play-once.err")"

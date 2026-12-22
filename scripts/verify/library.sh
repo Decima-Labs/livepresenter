@@ -117,7 +117,7 @@ for verb in song playlist bible media; do
 done
 ok "a token without library:read can list none of songs, playlists, Bibles or media (exit 5)"
 
-"$cli" tokens new "Assistant" --kind agent --scope library:read > "$evidence/mint-agent.out" 2>&1
+"$cli" tokens new "Assistant" --kind agent --scope live:control > "$evidence/mint-agent.out" 2>&1
 agent="$(field "$evidence/mint-agent.out" token 2>/dev/null)"
 printf '%s\n' \
   '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"loop","version":"1"}}}' \

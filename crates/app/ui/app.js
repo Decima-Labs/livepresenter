@@ -8571,6 +8571,7 @@ function linkFrom(fault) {
     case "not_running": case "no_home": return "down";
     case "bad_token": return "badToken";
     case "refused": return fault.status === 401 || fault.status === 403 ? "refused" : "up";
+    case "other_version": return "up";
     default: return "lost";
   }
 }
@@ -8827,7 +8828,7 @@ async function send(command) {
   } catch (fault) {
     refused = fault;
     showError(faultText(fault));
-    if (fault?.kind && fault.kind !== "refused") app.link = linkFrom(fault);
+    if (fault?.kind && !["refused", "other_version"].includes(fault.kind)) app.link = linkFrom(fault);
   } finally {
     app.sending = false;
     renderLink();

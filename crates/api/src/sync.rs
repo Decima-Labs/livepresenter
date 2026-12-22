@@ -186,13 +186,13 @@ pub struct SyncJoin {
     pub code: String,
 }
 
-/// The new library, and its code, shown only here.
+/// The new library, and its code.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SyncCreated {
     pub status: SyncStatus,
     /// Type it on each other engine to join; anyone with it and the folder can read and change
-    /// the whole library. It is never shown again.
+    /// the whole library. `sync_code` gives it again to a person's admin token.
     pub code: String,
 }
 
@@ -257,7 +257,7 @@ pub(crate) fn add_paths(
         routes::SYNC_CREATE.into(),
         json!({ "post": {
             "operationId": "sync_create",
-            "summary": "Start a shared library in a folder this Mac syncs, and show the code other engines join it with, once",
+            "summary": "Start a shared library in a folder this Mac syncs, and show the code other engines join it with",
             "description": people_only,
             "x-scope": "admin",
             "x-people-only": true,

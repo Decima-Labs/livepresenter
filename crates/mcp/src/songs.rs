@@ -68,7 +68,7 @@ impl SongTool {
             .into_generator();
         let (description, schema, read_only) = match self {
             Self::List => (
-                "List the songs in the library: id, title and CCLI number",
+                "List every song in the library: id, title and CCLI number. Use song_find to look for one",
                 json!({ "type": "object", "properties": {}, "additionalProperties": false }),
                 true,
             ),
@@ -88,7 +88,8 @@ impl SongTool {
                 false,
             ),
             Self::Import => (
-                "Add a song from the text of a CCLI SongSelect lyrics .txt or .usr file",
+                super::operations::by_id("song_import")
+                    .map_or("", |import| import.summary.as_str()),
                 generator.root_schema_for::<SongImport>().to_value(),
                 false,
             ),
@@ -99,7 +100,7 @@ impl SongTool {
             "inputSchema": schema,
             "annotations": {
                 "readOnlyHint": read_only,
-                "destructiveHint": false,
+                "destructiveHint": matches!(self, Self::Update),
                 "openWorldHint": false,
             },
         })
@@ -111,7 +112,7 @@ impl SongTool {
             refused(&format!(
                 "those aren't {}'s arguments: {}",
                 self.name(),
-                livepresenter_api::songs::file_fault(&failure)
+                livepresenter_api::problem::json_fault(&failure)
             ))
         };
         match self {

@@ -59,8 +59,8 @@ pub mod xml;
 use std::borrow::Cow;
 
 pub use auth::{
-    AgentScope, AiArm, ArmRequest, Grant, Me, MintedToken, NewToken, TokenInfo, TokenKind,
-    TokenList, TokenName,
+    AGENT_TOKEN, AgentScope, AiArm, ArmRequest, Grant, Me, MintedToken, NewToken, TokenInfo,
+    TokenKind, TokenList, TokenName,
 };
 pub use command::{
     AllLayers, ArmedScope, Back, Clear, ClearLayer, ClearLayers, Command, Kind, LiveCmd, Next,

@@ -137,7 +137,7 @@ impl LookTool {
             "inputSchema": schema.to_value(),
             "annotations": {
                 "readOnlyHint": read_only,
-                "destructiveHint": false,
+                "destructiveHint": matches!(self, Self::ThemeUpdate | Self::LayoutUpdate),
                 "openWorldHint": false,
             },
         })

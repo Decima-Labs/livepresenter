@@ -36,6 +36,9 @@ impl From<AgentScope> for Scope {
     }
 }
 
+/// How every agent's token starts.
+pub const AGENT_TOKEN: &str = "lp_agt_";
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TokenKind {

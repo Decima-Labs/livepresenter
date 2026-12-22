@@ -9766,10 +9766,10 @@
       },
       "SyncCreated": {
         "additionalProperties": false,
-        "description": "The new library, and its code, shown only here.",
+        "description": "The new library, and its code.",
         "properties": {
           "code": {
-            "description": "Type it on each other engine to join; anyone with it and the folder can read and change\nthe whole library. It is never shown again.",
+            "description": "Type it on each other engine to join; anyone with it and the folder can read and change\nthe whole library. `sync_code` gives it again to a person's admin token.",
             "type": "string"
           },
           "status": {
@@ -17333,6 +17333,15 @@
             "schema": {
               "$ref": "#/components/schemas/TimerId"
             }
+          },
+          {
+            "description": "The stage screen; the first when left out",
+            "in": "query",
+            "name": "screen",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/StageScreen"
+            }
           }
         ],
         "responses": {
@@ -17373,6 +17382,15 @@
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/TimerId"
+            }
+          },
+          {
+            "description": "The stage screen; the first when left out",
+            "in": "query",
+            "name": "screen",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/StageScreen"
             }
           }
         ],
@@ -17918,6 +17936,7 @@
     },
     "/v1/stream/destination": {
       "delete": {
+        "description": "Only a person's admin token may call this",
         "operationId": "stream_destination_forget",
         "responses": {
           "200": {
@@ -17943,9 +17962,11 @@
         },
         "summary": "Forget the server and remove its stream key from the Keychain",
         "x-cli": "stream forget",
+        "x-people-only": true,
         "x-scope": "admin"
       },
       "put": {
+        "description": "Only a person's admin token may call this",
         "operationId": "stream_destination_set",
         "requestBody": {
           "content": {
@@ -17981,6 +18002,7 @@
         },
         "summary": "Set the server to stream to and its stream key, which goes in the Keychain",
         "x-cli": "stream set",
+        "x-people-only": true,
         "x-scope": "admin"
       }
     },
@@ -18112,7 +18134,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Start a shared library in a folder this Mac syncs, and show the code other engines join it with, once",
+        "summary": "Start a shared library in a folder this Mac syncs, and show the code other engines join it with",
         "x-cli": "sync create",
         "x-people-only": true,
         "x-scope": "admin"

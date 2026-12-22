@@ -103,7 +103,7 @@ expect clear-timed 0 "" "it clears" lower-third clear
 expect save 0 '"people":[{"name":"Pastor Dan Smith","second":"Lead Pastor"}]' "lower-third save keeps a person on the quick list" lower-third save "Pastor Dan Smith" --second "Lead Pastor"
 expect resave 0 '"people":[{"name":"Pastor Dan Smith","second":"Senior Pastor"}]' "saving the same name changes their second line" lower-third save "Pastor Dan Smith" --second "Senior Pastor"
 expect keep 0 '"people":[{"name":"Pastor Dan Smith","second":"Senior Pastor"}]' "settings set leaves the quick list as it is" settings set --lower-third-theme lt-red
-expect forget-none 1 "isn't on the quick list" "forgetting someone not on the list is refused" lower-third forget "Nobody"
+expect forget-none 3 "isn't on the quick list" "forgetting someone not on the list is refused" lower-third forget "Nobody"
 expect forget 0 '"lower_third_theme":"lt-red"' "lower-third forget takes them off" lower-third forget "Pastor Dan Smith"
 grep -qF '"people"' "$evidence/forget.out" && fail "the person is still kept: $(head -c 300 "$evidence/forget.out")" || ok "the quick list is empty again"
 settings() { "$cli" settings show 2>> "$log" < /dev/null; }

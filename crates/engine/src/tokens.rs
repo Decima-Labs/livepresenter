@@ -125,7 +125,7 @@ impl Tokens {
         let prefix = match new.grant.kind() {
             TokenKind::Human => "lp_hum_",
             TokenKind::Device => "lp_dev_",
-            TokenKind::Agent => "lp_agt_",
+            TokenKind::Agent => livepresenter_api::AGENT_TOKEN,
         };
         let token = format!("{prefix}{}", random_hex(32)?);
         let info = TokenInfo {

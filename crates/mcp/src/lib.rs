@@ -6,6 +6,7 @@
 
 mod bibles;
 mod decklink;
+mod listing;
 mod looks;
 mod operations;
 mod paths;
@@ -23,6 +24,7 @@ use paths::Roots;
 use base64::Engine as _;
 use livepresenter_api::client::{Client, ClientError};
 use livepresenter_api::library::Cue;
+use livepresenter_api::stage::StageQuery;
 use livepresenter_api::{Kind, PRODUCT_NAME, Scope};
 use schemars::SchemaGenerator;
 use schemars::generate::SchemaSettings;
@@ -42,6 +44,7 @@ const PARSE_ERROR: i64 = -32700;
 const INVALID_REQUEST: i64 = -32600;
 const METHOD_NOT_FOUND: i64 = -32601;
 const INVALID_PARAMS: i64 = -32602;
+const NO_SUCH_TOOL: &str = "no tool has that name; tools/list names them all";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Reading {
@@ -75,6 +78,7 @@ enum Tool {
     Look(looks::LookTool),
     Slides,
     SyncNow,
+    Schema,
     Operation(&'static operations::Operation),
 }
 
@@ -83,6 +87,13 @@ enum Tool {
 struct SlidesOf {
     /// A song, a passage of a Bible translation, or an item from the media tool.
     cue: Cue,
+}
+
+#[derive(serde::Deserialize, schemars::JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct SchemaOf {
+    /// A tool's name, as tools/list gives it.
+    name: String,
 }
 
 impl Tool {
@@ -114,7 +125,7 @@ impl Tool {
         .chain(bibles::BibleTool::ALL.into_iter().map(Self::Bible))
         .chain(decklink::DeckLinkTool::ALL.into_iter().map(Self::DeckLink))
         .chain(looks::LookTool::ALL.into_iter().map(Self::Look))
-        .chain([Self::Slides, Self::SyncNow])
+        .chain([Self::Slides, Self::SyncNow, Self::Schema])
         .collect::<Vec<_>>();
         let served: Vec<&str> = written.iter().filter_map(|tool| tool.serves()).collect();
         written
@@ -137,6 +148,14 @@ impl Tool {
             Self::Look(looks::LookTool::ThemeAdd) => Some("theme_import"),
             Self::Operation(operation) => Some(&operation.id),
             tool => Some(tool.name()),
+        }
+    }
+
+    /// The scope a token needs to use it.
+    fn scope(self) -> Option<Scope> {
+        match self {
+            Self::Bible(bibles::BibleTool::Show) => Some(Scope::LiveControl),
+            tool => operations::by_id(tool.serves()?)?.scope,
         }
     }
 
@@ -167,18 +186,26 @@ impl Tool {
             Self::Look(tool) => tool.name(),
             Self::Slides => "slides",
             Self::SyncNow => "sync_now",
+            Self::Schema => "tool_schema",
             Self::Operation(operation) => &operation.id,
         }
     }
 
+    fn asks(self, description: &str, schema: &Value) -> Value {
+        json!({
+            "name": self.name(),
+            "description": description,
+            "inputSchema": schema,
+            "annotations": { "readOnlyHint": true, "openWorldHint": false },
+        })
+    }
+
     fn describe(self) -> Value {
         let read = |description: &str| {
-            json!({
-                "name": self.name(),
-                "description": description,
-                "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
-                "annotations": { "readOnlyHint": true, "openWorldHint": false },
-            })
+            self.asks(
+                description,
+                &json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+            )
         };
         match self {
             Self::Song(tool) => tool.describe(),
@@ -187,12 +214,14 @@ impl Tool {
             Self::DeckLink(tool) => tool.describe(),
             Self::Look(tool) => tool.describe(),
             Self::Operation(operation) => operation.describe(),
-            Self::Slides => json!({
-                "name": self.name(),
-                "description": "Read the slides a song, Bible passage or media item opens as, without showing anything",
-                "inputSchema": schema_generator().root_schema_for::<SlidesOf>().to_value(),
-                "annotations": { "readOnlyHint": true, "openWorldHint": false },
-            }),
+            Self::Slides => self.asks(
+                "Read the slides a song, Bible passage or media item opens as, without showing anything",
+                &schema_of::<SlidesOf>(),
+            ),
+            Self::Schema => self.asks(
+                "Read a tool's arguments in full, for a tool whose description says they are only outlined",
+                &schema_of::<SchemaOf>(),
+            ),
             Self::SyncNow => json!({
                 "name": self.name(),
                 "description": "Sync the library with the church's shared folder now rather than at the next pass: send this Mac's changes and take the others'. A slow folder can take minutes; every other tool still answers meanwhile",
@@ -209,12 +238,20 @@ impl Tool {
             Self::Read(Reading::AiArmStatus) => read(
                 "Say whether a person has let AI run the screens, and for how many more seconds",
             ),
-            Self::Read(Reading::AudienceFrame) => read("See the audience screen as a PNG image"),
-            Self::Read(Reading::StreamFrame) => read("See the stream screen as a PNG image"),
-            Self::Read(Reading::Stage) => read(
-                "Read what the stage screen shows: the live words, the next slide's, the first started timer and the clock",
+            Self::Read(Reading::AudienceFrame) => read(
+                "See the audience screen as a PNG image, once it has finished moving to the live slide",
             ),
-            Self::Read(Reading::StageFrame) => read("See the stage screen as a PNG image"),
+            Self::Read(Reading::StreamFrame) => read(
+                "See the stream screen as a PNG image, once it has finished moving to the live slide",
+            ),
+            Self::Read(Reading::Stage) => self.asks(
+                "Read what a stage screen shows: the live words, the next slide's, a timer and the clock",
+                &schema_of::<StageQuery>(),
+            ),
+            Self::Read(Reading::StageFrame) => self.asks(
+                "See a stage screen as a PNG image",
+                &schema_of::<StageQuery>(),
+            ),
             Self::Read(Reading::DeckLinkDevices) => read(
                 "List the Blackmagic DeckLink cards and their outputs, or say why none can be used",
             ),
@@ -266,6 +303,10 @@ impl Tool {
     }
 }
 
+fn schema_of<T: schemars::JsonSchema>() -> Value {
+    schema_generator().root_schema_for::<T>().to_value()
+}
+
 fn schema_generator() -> SchemaGenerator {
     SchemaSettings::draft2020_12()
         .with(|settings| {
@@ -289,14 +330,14 @@ pub fn serve(
     input: impl BufRead,
     output: impl Write + Send,
 ) -> io::Result<()> {
-    let (roots, output) = (Roots::open(home), Mutex::new(output));
-    thread::scope(|scope| answer_all(scope, &connect, &roots, input, &output))
+    let output = Mutex::new(output);
+    thread::scope(|scope| answer_all(scope, &connect, home, input, &output))
 }
 
 fn answer_all<'scope>(
     scope: &'scope thread::Scope<'scope, '_>,
     connect: &'scope (impl Fn() -> Result<Client, ClientError> + Sync),
-    roots: &'scope Roots,
+    home: &'scope Path,
     mut input: impl BufRead,
     output: &'scope Mutex<impl Write + Send>,
 ) -> io::Result<()> {
@@ -329,14 +370,14 @@ fn answer_all<'scope>(
         } else if let Some(id) = slow_call(&line) {
             waiting.retain(|one| !one.is_finished());
             if waiting.len() < SLOW_AT_ONCE {
-                let work = move || say(output, answer(connect, roots, &line));
+                let work = move || say(output, answer(connect, home, &line));
                 waiting.push(thread::Builder::new().spawn_scoped(scope, work)?);
                 continue;
             }
             let full = "too many slow calls are waiting; read sync_status or record_status";
             Some(success(&id, refused(full)))
         } else {
-            answer(connect, roots, &line)
+            answer(connect, home, &line)
         };
         say(output, reply)?;
     }
@@ -377,7 +418,7 @@ fn skip_line(input: &mut impl BufRead) -> io::Result<()> {
 
 fn answer(
     connect: &impl Fn() -> Result<Client, ClientError>,
-    roots: &Roots,
+    home: &Path,
     line: &[u8],
 ) -> Option<Value> {
     if line.trim_ascii().is_empty() {
@@ -445,9 +486,9 @@ fn answer(
         "ping" => success(id, json!({})),
         "tools/list" => success(
             id,
-            json!({ "tools": Tool::all().into_iter().map(Tool::describe).collect::<Vec<_>>() }),
+            json!({ "tools": usable(connect).into_iter().map(listing::listed).collect::<Vec<_>>() }),
         ),
-        "tools/call" => match call(connect, roots, params) {
+        "tools/call" => match call(connect, home, params) {
             Ok(result) => success(id, result),
             Err(message) => error(id, INVALID_PARAMS, &message),
         },
@@ -457,6 +498,15 @@ fn answer(
             "this server answers initialize, ping, tools/list and tools/call",
         ),
     })
+}
+
+/// The tools the token's scopes allow, or all of them while no engine says which it holds.
+fn usable(connect: &impl Fn() -> Result<Client, ClientError>) -> Vec<Tool> {
+    let mut tools = Tool::all();
+    if let Ok(me) = connect().and_then(|client| client.me()) {
+        tools.retain(|tool| tool.scope().is_none_or(|scope| me.grant.allows(scope)));
+    }
+    tools
 }
 
 fn initialize(params: &Map<String, Value>) -> Value {
@@ -475,25 +525,48 @@ fn initialize(params: &Map<String, Value>) -> Value {
 
 fn call(
     connect: &impl Fn() -> Result<Client, ClientError>,
-    roots: &Roots,
+    home: &Path,
     params: &Map<String, Value>,
 ) -> Result<Value, String> {
     let name = params
         .get("name")
         .and_then(Value::as_str)
         .ok_or("tools/call needs the tool's name")?;
-    let tool = Tool::by_name(name)
-        .ok_or_else(|| "no tool has that name; tools/list names them all".to_owned())?;
+    let tool = Tool::by_name(name).ok_or(NO_SUCH_TOOL)?;
     let arguments = match params.get("arguments") {
         None | Some(Value::Null) => Value::Object(Map::new()),
         Some(arguments @ Value::Object(_)) => arguments.clone(),
         Some(_) => return Err("arguments is an object".into()),
     };
+    let wrong = |failure: &serde_json::Error| {
+        refused(&format!(
+            "those aren't {name}'s arguments: {}",
+            livepresenter_api::problem::json_fault(failure)
+        ))
+    };
+    if tool == Tool::Schema {
+        return Ok(
+            match serde_json::from_str::<SchemaOf>(&arguments.to_string()) {
+                Ok(asked) => {
+                    let tool = Tool::by_name(&asked.name).ok_or(NO_SUCH_TOOL)?;
+                    as_text(Ok(listing::whole(tool).get("inputSchema")))
+                }
+                Err(failure) => wrong(&failure),
+            },
+        );
+    }
     let client = match connect() {
         Ok(client) => client,
         Err(failure) => return Ok(refused(&failure.to_string())),
     };
     Ok(match tool {
+        Tool::Read(reading @ (Reading::Stage | Reading::StageFrame)) => {
+            match serde_json::from_str::<StageQuery>(&arguments.to_string()) {
+                Ok(asked) if reading == Reading::Stage => as_text(client.stage(&asked)),
+                Ok(asked) => as_image(client.stage_frame(&asked)),
+                Err(failure) => wrong(&failure),
+            }
+        }
         Tool::Read(reading) => {
             if arguments.as_object().is_some_and(|given| !given.is_empty()) {
                 return Ok(refused(&format!("{name} takes no arguments")));
@@ -512,36 +585,26 @@ fn call(
                 Reading::SyncStatus => as_text(client.sync_status()),
                 Reading::Media => as_text(client.media()),
                 Reading::Usage => as_text(client.usage()),
-                Reading::Stage => {
-                    as_text(client.stage(&livepresenter_api::stage::StageQuery::default()))
-                }
-                Reading::AudienceFrame => as_image(client.audience_frame(false)),
-                Reading::StreamFrame => as_image(client.stream_frame(false)),
-                Reading::StageFrame => {
-                    as_image(client.stage_frame(&livepresenter_api::stage::StageQuery::default()))
-                }
+                Reading::AudienceFrame => as_settled(client.audience_frame_settled()),
+                Reading::StreamFrame => as_settled(client.stream_frame_settled()),
+                Reading::Stage | Reading::StageFrame => refused(NO_SUCH_TOOL),
             }
         }
         Tool::Command(kind) => match kind.parse(&arguments.to_string()) {
             Ok(command) => as_text(client.send(&command)),
-            Err(failure) => refused(&format!(
-                "those aren't {name}'s arguments: {}",
-                livepresenter_api::problem::json_fault(&failure)
-            )),
+            Err(failure) => wrong(&failure),
         },
         Tool::Song(tool) => tool.call(&client, &arguments),
         Tool::Playlist(tool) => tool.call(&client, &arguments),
         Tool::Bible(tool) => tool.call(&client, &arguments),
         Tool::DeckLink(tool) => tool.call(&client, arguments),
         Tool::Look(tool) => tool.call(&client, &arguments),
-        Tool::Operation(operation) => operation.call(&client, &arguments, roots),
+        Tool::Operation(operation) => operation.call(&client, &arguments, &Roots::open(home)),
         Tool::Slides => match serde_json::from_str::<SlidesOf>(&arguments.to_string()) {
             Ok(SlidesOf { cue }) => as_text(client.slides(&cue)),
-            Err(failure) => refused(&format!(
-                "those aren't {name}'s arguments: {}",
-                livepresenter_api::problem::json_fault(&failure)
-            )),
+            Err(failure) => wrong(&failure),
         },
+        Tool::Schema => refused(NO_SUCH_TOOL),
         Tool::SyncNow => {
             if arguments.as_object().is_some_and(|given| !given.is_empty()) {
                 return Ok(refused(&format!("{name} takes no arguments")));
@@ -561,6 +624,19 @@ fn as_text<T: serde::Serialize>(outcome: Result<T, ClientError>) -> Value {
     }
 }
 
+/// A screen's picture, with a word of warning when it never stopped moving.
+fn as_settled(outcome: Result<(Vec<u8>, bool), ClientError>) -> Value {
+    let moving = outcome.as_ref().is_ok_and(|(_, settled)| !settled);
+    let mut result = as_image(outcome.map(|(png, _)| png));
+    if moving && let Some(content) = result.get_mut("content").and_then(Value::as_array_mut) {
+        content.push(json!({
+            "type": "text",
+            "text": "this screen was still moving from one slide to the next, so the picture may hold both; look again",
+        }));
+    }
+    result
+}
+
 fn as_image(outcome: Result<Vec<u8>, ClientError>) -> Value {
     match outcome {
         Ok(png) => as_image_bytes(&png),
@@ -577,7 +653,7 @@ fn as_image_bytes(png: &[u8]) -> Value {
 }
 
 fn refused(text: &str) -> Value {
-    json!({ "content": [{ "type": "text", "text": text }], "isError": true })
+    json!({ "content": [{ "type": "text", "text": listing::refusal(text) }], "isError": true })
 }
 
 fn success(id: &Value, result: Value) -> Value {

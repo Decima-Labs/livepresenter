@@ -1,4 +1,4 @@
-use anyhow::{Result, bail};
+use anyhow::Result;
 use clap::Subcommand;
 use livepresenter_api::client::Client;
 use livepresenter_api::library::Label;
@@ -75,7 +75,10 @@ pub fn run(action: LowerThirdAction, client: &Client) -> Result<String> {
             let before = settings.people.len();
             settings.people.retain(|kept| kept.name.as_str() != name);
             if settings.people.len() == before {
-                bail!("{name} isn't on the quick list; see livepresenter settings show");
+                return Err(crate::NotFound(format!(
+                    "{name} isn't on the quick list; see livepresenter settings show"
+                ))
+                .into());
             }
             return Ok(serde_json::to_string(&keep(client, settings.people)?)?);
         }

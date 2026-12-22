@@ -5,7 +5,9 @@
 use std::collections::BTreeMap;
 use std::sync::LazyLock;
 
+use livepresenter_api::Scope;
 use livepresenter_api::client::{Answer, Client, Request, Sent, path_segment};
+use serde::Deserialize;
 use serde_json::{Map, Value, json};
 
 use super::paths::{self, Roots};
@@ -16,9 +18,9 @@ use super::{as_image_bytes, refused};
 /// back to its default whatever they aren't given, so an assistant has `settings_change` and
 /// `media_settings_change` in their place.
 const LEFT_OUT: [&str; 4] = ["command", "openapi", "settings_set", "media_settings"];
-/// An agent's token never holds `admin`, so its operations would only ever be refused.
-const ADMIN: &str = "admin";
-const READ_SCOPES: [&str; 2] = ["library:read", "live:view"];
+const READ_SCOPES: [Scope; 2] = [Scope::LibraryRead, Scope::LiveView];
+/// The POSTs that replace or remove something already there, as every PUT, PATCH and DELETE may.
+const REPLACES: [&str; 4] = ["backup_restore", "song_merge", "media_relink", "media_swap"];
 const SCHEMAS: &str = "#/components/schemas/";
 const DEFS: &str = "#/$defs/";
 
@@ -57,8 +59,10 @@ pub(crate) struct Operation {
     pub(crate) id: String,
     verb: Verb,
     path: String,
-    summary: String,
-    scope: Option<String>,
+    pub(crate) summary: String,
+    pub(crate) scope: Option<Scope>,
+    cli: Option<String>,
+    people_only: bool,
     params: Vec<Param>,
     body: Body,
     /// The media type of an answer that is neither JSON nor a PNG, which goes to a file.
@@ -96,11 +100,21 @@ static DOCUMENT: LazyLock<Document> = LazyLock::new(|| {
     }
 });
 
-/// Every operation in the document an agent may reach, whether or not another tool serves it.
+/// Every operation in the document an agent may reach, whether or not another tool serves it. An
+/// agent's token never holds `admin`, and a people-only operation refuses it whatever it holds.
 pub(crate) fn reachable() -> impl Iterator<Item = &'static Operation> {
     DOCUMENT.operations.iter().filter(|operation| {
-        !LEFT_OUT.contains(&operation.id.as_str()) && operation.scope.as_deref() != Some(ADMIN)
+        !LEFT_OUT.contains(&operation.id.as_str())
+            && operation.scope != Some(Scope::Admin)
+            && !operation.people_only
     })
+}
+
+pub(crate) fn by_id(id: &str) -> Option<&'static Operation> {
+    DOCUMENT
+        .operations
+        .iter()
+        .find(|operation| operation.id == id)
 }
 
 impl Operation {
@@ -168,11 +182,30 @@ impl Operation {
             verb,
             path: path.to_owned(),
             summary: text("summary").unwrap_or_default(),
-            scope: text("x-scope"),
+            scope: operation
+                .get("x-scope")
+                .and_then(|scope| Scope::deserialize(scope).ok()),
+            cli: text("x-cli"),
+            people_only: operation.get("x-people-only") == Some(&Value::Bool(true)),
             params,
             body,
             saved,
         })
+    }
+
+    /// How the API's own words point a reader at this operation: its CLI command and its route.
+    pub(crate) fn pointers(&self) -> impl Iterator<Item = String> {
+        let verb = match self.verb {
+            Verb::Get => "GET",
+            Verb::Post => "POST",
+            Verb::Put => "PUT",
+            Verb::Patch => "PATCH",
+            Verb::Delete => "DELETE",
+        };
+        let command = self.cli.as_ref().map(|cli| format!("livepresenter {cli}"));
+        command
+            .into_iter()
+            .chain([format!("`{verb} {}`", self.path)])
     }
 
     pub(crate) fn describe(&self) -> Value {
@@ -228,23 +261,22 @@ impl Operation {
             object.insert("$defs".into(), Value::Object(defs));
         }
         let mut description = self.summary.clone();
-        if self.scope.as_deref() == Some("live:control") {
+        if self.scope == Some(Scope::LiveControl) {
             description.push_str(
                 ". This changes what the congregation sees or hears, so it works only while a person in the booth has let AI run the screens",
             );
         }
-        let read_only = self.verb == Verb::Get
-            || self
-                .scope
-                .as_deref()
-                .is_some_and(|scope| READ_SCOPES.contains(&scope));
+        let read_only =
+            self.verb == Verb::Get || self.scope.is_some_and(|scope| READ_SCOPES.contains(&scope));
+        let replaces = matches!(self.verb, Verb::Put | Verb::Patch | Verb::Delete)
+            || REPLACES.contains(&self.id.as_str());
         json!({
             "name": self.id,
             "description": description,
             "inputSchema": schema,
             "annotations": {
                 "readOnlyHint": read_only,
-                "destructiveHint": !read_only && self.verb == Verb::Delete,
+                "destructiveHint": !read_only && replaces,
                 "idempotentHint": self.verb != Verb::Post,
                 "openWorldHint": false,
             },
@@ -268,7 +300,7 @@ impl Operation {
         };
         if let Some(stranger) = given.keys().find(|key| !known(key)) {
             return Err(refused(&format!(
-                "{name} takes no argument {stranger}; tools/list gives its arguments"
+                "{name} takes no argument {stranger}; tool_schema gives its arguments"
             )));
         }
         let mut path = self.path.clone();

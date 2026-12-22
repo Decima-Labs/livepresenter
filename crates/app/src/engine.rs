@@ -142,6 +142,10 @@ pub enum Fault {
     Unreachable {
         detail: String,
     },
+    /// The engine did it and answered in words another version of LivePresenter uses.
+    OtherVersion {
+        detail: String,
+    },
     /// A file the operator picked that the app can't read as what it says it is.
     Unreadable {
         detail: String,
@@ -196,6 +200,7 @@ impl From<ClientError> for Fault {
                 detail,
             },
             ClientError::Unanswered => Self::Unanswered { detail },
+            ClientError::Unreadable(_) => Self::OtherVersion { detail },
             ClientError::Transport(_) => Self::Unreachable { detail },
         }
     }

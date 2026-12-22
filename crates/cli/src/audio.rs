@@ -22,6 +22,9 @@ pub enum AudioAction {
         /// Stop after the last track rather than starting the list again
         #[arg(long)]
         once: bool,
+        /// Play the list in a new order each time through
+        #[arg(long)]
+        shuffle: bool,
     },
     /// Fade the walk-in music out and stop it
     Stop {
@@ -73,6 +76,7 @@ pub fn run(action: AudioAction, client: &Client) -> Result<String> {
             media,
             crossfade_ms,
             once,
+            shuffle,
         } => {
             let play = AudioPlay {
                 media: media
@@ -81,7 +85,7 @@ pub fn run(action: AudioAction, client: &Client) -> Result<String> {
                     .collect::<Result<_, _>>()?,
                 crossfade_ms: FadeMs::try_from(crossfade_ms)?,
                 repeat: !once,
-                shuffle: false,
+                shuffle,
             };
             serde_json::to_string(&client.audio_play(&play)?)?
         }
