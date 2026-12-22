@@ -255,9 +255,9 @@ check "a hard link to api-token is refused" "$out" 22 'r["result"].get("isError"
 check "a FIFO inside the engine home is refused without hanging" "$out" 23 'r["result"].get("isError") is True and "regular file" in r["result"]["content"][0]["text"]'
 check "a mixed-case secret name is never sent" "$out" 24 'r["result"].get("isError") is True and "secret files" in r["result"]["content"][0]["text"]'
 check "save_to never creates TOKENS.JSON" "$out" 25 'r["result"].get("isError") is True and "secret files" in r["result"]["content"][0]["text"]'
-[ ! -e "$home/TOKENS.JSON" ] && ok "and leaves no TOKENS.JSON behind" || fail "save_to wrote $home/TOKENS.JSON"
+! ls -1 "$home" | grep -qx 'TOKENS.JSON' && ok "and leaves no TOKENS.JSON behind" || fail "save_to wrote $home/TOKENS.JSON"
 check "save_to never creates Remote.JSON" "$out" 26 'r["result"].get("isError") is True and "secret files" in r["result"]["content"][0]["text"]'
-[ ! -e "$home/Remote.JSON" ] && ok "and leaves no Remote.JSON behind" || fail "save_to wrote $home/Remote.JSON"
+! ls -1 "$home" | grep -qx 'Remote.JSON' && ok "and leaves no Remote.JSON behind" || fail "save_to wrote $home/Remote.JSON"
 rm -f "$outside" "$home/escape-link" "$home/escape-dir" "$home/token-alias" "$home/pipe"
 rm -rf "${escape_dir:?}"
 
