@@ -5,7 +5,7 @@
 # which nobody had, and steps it to Lanterns; taking Morning Sails live steps it on past Welcome; a song the operator
 # added to the playlist moves nothing; Morning Sails, pushed down a row by it, still steps Services LIVE to its own
 # item; and back to Lanterns steps it back. Welcome, filled with a song, and Morning Sails once the filled Welcome is taken
-# out, each step it to their own item, and a move Planning Center fails is tried again while its item stays live. When someone else has control, Services LIVE stays where they have it,
+# out and Morning Sails is removed and put back, each step it to their own item, and a move Planning Center fails is tried again while its item stays live. When someone else has control, Services LIVE stays where they have it,
 # control is never taken from them, and Setup says why it didn't move. Turned off with the CLI, the status says so.
 # Pictures of the Setup pane off, on, and refused are kept.
 # Paths: ^crates/engine/src/planning_center(\.rs|/)
@@ -195,9 +195,11 @@ go 1 lanterns
 wait_for "the failed move to be tried again" '[ "$(current)" = 2 ] && [ "$(status)" = "True " ]' 'status; calls' \
   && [ ! -e "$scratch/flaky" ] && ok "a move Planning Center failed is tried again while Lanterns stays live" || fail "after a failed move: current $(current), $(status)"
 "$cli" playlist remove planning-center-9001 2 > /dev/null 2>> "$log" < /dev/null || fail "taking Welcome out"
+sails="$("$cli" playlist show planning-center-9001 < /dev/null 2>> "$log" | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["items"][3]))')"
+"$cli" playlist remove planning-center-9001 3 > /dev/null 2>> "$log" < /dev/null && "$cli" playlist add planning-center-9001 "$sails" --at 3 > /dev/null 2>> "$log" < /dev/null || fail "removing Morning Sails and putting it back"
 go 3 morning-sails
 wait_for "Services LIVE to reach Morning Sails with Welcome gone" '[ "$(current)" = 4 ]' 'calls' \
-  && ok "Morning Sails still steps it to its own item once Welcome is taken out" || fail "Morning Sails with Welcome gone: current $(current), calls $(calls)"
+  && ok "Morning Sails still steps it to its own item once Welcome is taken out and Morning Sails is removed and put back" || fail "Morning Sails with Welcome gone: current $(current), calls $(calls)"
 
 setup touch "$scratch/taken"
 before="$(calls)"

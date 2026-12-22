@@ -183,10 +183,13 @@ async fn import(
         change: None,
         problem: None,
     };
-    let (cues, matched, placeholders, _) = match_items(&shared, items);
+    let live = super::planning_center_sync::live_songs(&shared).await;
+    let made = match_items(&shared, items, Some(&live));
+    let (matched, placeholders) = (made.matched, made.placeholders);
     let _turn = super::planning_center_sync::one_at_a_time().await;
     let replaced = shared.songs.playlist(&id).is_some();
-    let (saved, taken) = pulled(&shared, id, name, &seen, cues).await;
+    let (saved, mut taken) = pulled(&shared, id, name, &seen, made.cues).await;
+    taken.waiting = made.waiting;
     match saved {
         Ok(playlist) => {
             if let Err(error) = super::planning_center_sync::link(&shared, link, seen, taken) {
@@ -254,14 +257,23 @@ async fn pulled(
     (saved, taken)
 }
 
+/// What a plan's items make.
+#[derive(Default)]
+pub(super) struct Made {
+    pub cues: Vec<Cue>,
+    pub matched: Vec<PlanningCenterMatched>,
+    pub placeholders: Vec<Label>,
+    /// Songs whose new order in the plan was left off, because the operator's own stands.
+    pub kept: Vec<Label>,
+    /// Live songs as the plan last had them, whose new order waits.
+    pub waiting: Vec<Seen>,
+}
+
 /// Turns a plan's items into cues: a song matches the library by CCLI number, then by title, and
 /// sings in the plan's arrangement; a header becomes a playlist header, and one with no name is left
-/// out; everything else becomes a placeholder. Last come the songs whose new order in the plan was
-/// left off, because the operator's own stands.
-pub(super) fn match_items(
-    shared: &Shared,
-    items: Vec<Item>,
-) -> (Vec<Cue>, Vec<PlanningCenterMatched>, Vec<Label>, Vec<Label>) {
+/// out; everything else becomes a placeholder. An arrangement a song has takes a new order only
+/// when `live` names the songs on the screens and the song isn't one.
+pub(super) fn match_items(shared: &Shared, items: Vec<Item>, live: Option<&[SongId]>) -> Made {
     let songs = shared.songs.list().songs;
     let mut by_ccli: HashMap<u32, SongId> = HashMap::new();
     let mut by_title: HashMap<String, SongId> = HashMap::new();
@@ -274,14 +286,13 @@ pub(super) fn match_items(
             by_title.entry(key).or_insert(song.id);
         }
     }
-    let (mut cues, mut matched, mut placeholders) = (Vec::new(), Vec::new(), Vec::new());
-    let mut kept = Vec::new();
-    for item in items {
-        let named = item.seen().title;
+    let mut made = Made::default();
+    let plan: Vec<Seen> = items.iter().map(Item::seen).collect();
+    for (item, seen) in items.into_iter().zip(&plan) {
         let (title, found, planned) = match item {
             Item::Header { title, .. } => {
                 if let Some(title) = label_or(&title, "") {
-                    cues.push(Cue::Header { title, color: None });
+                    made.cues.push(Cue::Header { title, color: None });
                 }
                 continue;
             }
@@ -309,11 +320,10 @@ pub(super) fn match_items(
         };
         if let Some((song, by)) = found {
             let arrangement = planned.and_then(|planned| {
-                let (sung, left) = sung_in(shared, &song, &named, &planned)?;
-                kept.extend(left.then(|| label.clone()));
-                Some(sung)
+                let free = live.is_some_and(|live| !live.contains(&song));
+                sung_in(shared, &song, (seen, &planned), &plan, free, &mut made)
             });
-            cues.push(Cue::Song {
+            made.cues.push(Cue::Song {
                 r#macro: None,
                 song: song.clone(),
                 theme: None,
@@ -323,32 +333,34 @@ pub(super) fn match_items(
                 advance_s: None,
                 track: None,
             });
-            matched.push(PlanningCenterMatched {
+            made.matched.push(PlanningCenterMatched {
                 item: label,
                 song,
                 by,
             });
         } else {
-            cues.push(Cue::Placeholder {
+            made.cues.push(Cue::Placeholder {
                 title: label.clone(),
             });
-            placeholders.push(label);
+            made.placeholders.push(label);
         }
     }
-    (cues, matched, placeholders, kept)
+    made
 }
 
 /// The name the song keeps the plan's arrangement under. One it already has by that name, ignoring
-/// case, takes the plan's new order while it's still as a plan last gave it, and otherwise is kept
-/// as the operator left it, which is answered too when the plan's order is new. One it hasn't is
-/// added, its sections matched by name ("Verse 1" sings `verse-1`, or `verse` when the song numbers
-/// none) and the rest left out. None when no section matches or the song can't take another.
+/// case, takes a new order only as a plan last gave it, sung so by no other item of `plan` and with
+/// the song `free`; `made` is told when it's kept. Otherwise the plan's is added, its sections matched
+/// by name ("Verse 1" sings `verse-1`, or `verse` when the song numbers none) and the rest left out.
+/// None when no section matches or the song can't take another arrangement.
 fn sung_in(
     shared: &Shared,
     id: &SongId,
-    title: &str,
-    planned: &PlanArrangement,
-) -> Option<(Label, bool)> {
+    (item, planned): (&Seen, &PlanArrangement),
+    plan: &[Seen],
+    free: bool,
+    made: &mut Made,
+) -> Option<Label> {
     let mut name = label_or(&planned.name, "")?;
     let mut song = shared.songs.find(id)?;
     let order_of = |parts: &[String]| -> Vec<SectionId> {
@@ -356,19 +368,30 @@ fn sung_in(
         named.take(ARRANGEMENT_MAX).collect()
     };
     let order = order_of(&planned.sequence);
+    let given = |seen: &Seen| Some(order_of(&seen.order_of(&item.title, &planned.name)?));
+    let wanted: Vec<_> = plan.iter().filter_map(given).collect();
     let linked = shared.planning_center.linked();
-    let seen = linked.iter().flat_map(|linked| &linked.seen);
-    let given = seen.filter_map(|seen| seen.order_of(title, &planned.name));
-    let given: Vec<_> = given.map(|parts| order_of(&parts)).collect();
+    let last = linked.iter().flat_map(|k| k.waiting.iter().chain(&k.seen));
+    let last: Vec<_> = last.filter_map(|s| Some((s, given(s)?))).collect();
     if let Some(kept) = song
         .arrangements
         .iter_mut()
         .find(|a| a.name.as_str().to_lowercase() == name.as_str().to_lowercase())
     {
         name = kept.name.clone();
-        if order.is_empty() || kept.order == order || !given.contains(&kept.order) {
-            let left = kept.order != order && !given.is_empty() && !given.contains(&order);
-            return Some((name, left));
+        if wanted.contains(&kept.order) {
+            return Some(name);
+        }
+        let from = last.iter().find(|(_, last)| *last == kept.order);
+        let Some((from, _)) = from.filter(|_| !order.is_empty()) else {
+            if !last.is_empty() && last.iter().all(|(_, last)| *last != order) {
+                made.kept.extend(label_or(&item.title, "Untitled item"));
+            }
+            return Some(name);
+        };
+        if !free {
+            made.waiting.push((*from).clone());
+            return Some(name);
         }
         kept.order = order;
     } else if order.is_empty() {
@@ -380,7 +403,7 @@ fn sung_in(
         });
     }
     match shared.songs.update(song) {
-        Ok(_) => Some((name, false)),
+        Ok(_) => Some(name),
         Err(error) => {
             tracing::info!(song = %id, %error, "left a plan's arrangement off a song");
             None

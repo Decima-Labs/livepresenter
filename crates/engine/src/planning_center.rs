@@ -117,6 +117,12 @@ pub struct LinkedPlan {
     /// The playlist's items and where each came from; None until a file kept without them is read.
     #[serde(default)]
     pub rows: Option<Vec<Row>>,
+    /// The plan's items the operator removed, so one they put back is the plan's again.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub removed: Vec<Row>,
+    /// Songs as the plan last had them whose new order waits until they're off the screens.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub waiting: Vec<Seen>,
     /// Whether the playlist still holds an item the plan dropped while it was live.
     #[serde(default)]
     pub holding: bool,
@@ -874,7 +880,10 @@ impl Items {
                 let own = item.attributes.custom_arrangement_sequence.clone();
                 let own = own.filter(|own| !own.is_empty()).map(|sequence| {
                     let name = arranged.and_then(|a| a.name.as_deref()).unwrap_or("Order");
-                    let name = format!("{name} · {dates}");
+                    // Two items can sing one song in orders of their own, in one plan or two on a
+                    // date, and a name is cut to a label's length, so the id has to fit in it.
+                    let id = id.as_deref().unwrap_or_default();
+                    let name = format!("{name:.80} · {dates:.60} · item {id}");
                     PlanArrangement { name, sequence }
                 });
                 Item::Song {

@@ -18,7 +18,7 @@ use livepresenter_api::planning_center::{
 };
 
 use super::planning_center_files::{PlanItem, Wanted, attached, bring_in};
-use super::planning_center_routes::{match_items, off_thread};
+use super::planning_center_routes::{Made, match_items, off_thread};
 use super::{Shared, object_body, problem};
 use crate::planning_center::{Item, Refusal, Row, label_or, title_key};
 use crate::tokens::Caller;
@@ -243,7 +243,7 @@ fn matched(shared: &Shared, title: &Label, item: Option<&Item>) -> Option<Found>
 /// The library's song for a plan's song item, by CCLI number, then by title, in the plan's
 /// arrangement.
 fn song(shared: &Shared, item: &Item) -> Option<Found> {
-    let (cues, matched, ..) = match_items(shared, vec![item.clone()]);
+    let Made { cues, matched, .. } = match_items(shared, vec![item.clone()], None);
     let cue = cues
         .into_iter()
         .next()

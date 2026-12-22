@@ -29,12 +29,8 @@ pub struct Row {
 }
 
 impl Row {
-    pub fn new(cue: Cue, from: Origin) -> Self {
-        Self {
-            cue,
-            from,
-            gave: None,
-        }
+    pub fn new(cue: Cue, from: Origin, gave: Option<Cue>) -> Self {
+        Self { cue, from, gave }
     }
 }
 
@@ -49,12 +45,23 @@ pub fn key(cue: &Cue) -> Option<String> {
 }
 
 impl LinkedPlan {
-    /// The playlist's items as they stand, each with where it came from. In a link kept before
-    /// rows were, the plan's are told by their keys, in the plan's order.
+    /// The playlist's items as they stand, each with where it came from.
     pub fn rows_of(&self, items: &[Cue]) -> Vec<Row> {
-        if let Some(rows) = &self.rows {
-            return followed(rows.clone(), items);
-        }
+        let mut now = self.clone();
+        now.follow(items);
+        now.rows.unwrap_or_default()
+    }
+
+    /// Takes the playlist's items as they stand.
+    pub fn follow(&mut self, items: &[Cue]) {
+        self.rows = Some(match self.rows.take() {
+            Some(rows) => followed(rows, &mut self.removed, items),
+            None => self.told(items),
+        });
+    }
+
+    /// The rows of a link kept before rows were: the plan's are told by their keys, in its order.
+    fn told(&self, items: &[Cue]) -> Vec<Row> {
         let named = (0_usize..).zip(&self.seen);
         let named = named.filter(|(_, seen)| !seen.nameless());
         let places = named.map(|(at, _)| Origin::Plan(at));
@@ -66,7 +73,7 @@ impl LinkedPlan {
                 .iter()
                 .position(|(left, _)| Some(*left) == key.as_ref());
             let from = at.map_or(Origin::Operator, |at| ours.remove(at).1);
-            Row::new(cue.clone(), from)
+            Row::new(cue.clone(), from, None)
         };
         items.iter().map(told).collect()
     }
@@ -89,7 +96,7 @@ impl PlanningCenter {
         let kept = self.change_links(|links| {
             let linked = links.iter_mut().find(|kept| kept.link.playlist == *id);
             if let (Some(linked), Some(now)) = (linked, now()) {
-                linked.rows = Some(linked.rows_of(&now.items));
+                linked.follow(&now.items);
             }
         });
         if let Err(error) = kept {
@@ -99,8 +106,9 @@ impl PlanningCenter {
 }
 
 /// The rows once their items read as `items`: those that read the same keep where they came from,
-/// and when as many are new as are gone, each new one stands in for one gone, in order.
-fn followed(mut rows: Vec<Row>, items: &[Cue]) -> Vec<Row> {
+/// and when as many are new as are gone, each new one stands in for one gone, in order. Otherwise
+/// the plan's that are gone go to `removed`, and a new one that reads as one there is it, put back.
+fn followed(mut rows: Vec<Row>, removed: &mut Vec<Row>, items: &[Cue]) -> Vec<Row> {
     let same = |(row, item): &(&Row, &Cue)| row.cue == **item;
     let head = rows.iter().zip(items).take_while(same).count();
     let (left, now) = (rows.iter().skip(head).rev(), items.iter().skip(head).rev());
@@ -119,9 +127,16 @@ fn followed(mut rows: Vec<Row>, items: &[Cue]) -> Vec<Row> {
         for (slot, row) in found.iter_mut().filter(|row| row.is_none()).zip(gone) {
             *slot = Some(row);
         }
+    } else {
+        let new = found.iter_mut().zip(middle);
+        for (slot, item) in new.filter(|(slot, _)| slot.is_none()) {
+            let back = removed.iter().rposition(|row| row.cue == *item);
+            *slot = back.map(|at| removed.remove(at));
+        }
+        removed.extend(gone.into_iter().filter(|row| row.from != Origin::Operator));
     }
     rows.extend(found.into_iter().zip(middle).map(|(row, item)| {
-        let mut row = row.unwrap_or_else(|| Row::new(item.clone(), Origin::Operator));
+        let mut row = row.unwrap_or_else(|| Row::new(item.clone(), Origin::Operator, None));
         row.cue = item.clone();
         row
     }));
