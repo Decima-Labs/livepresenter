@@ -205,7 +205,7 @@ stop_engine
 plug "$mac" "$(projector 2 3024)"
 setup_to "$home/displays.json" printf '{"audience":{"to":"window"}}\n'
 start_engine
-listed first "r['displays'] == [json.loads('$mac'), {'id': '2', 'name': 'EPSON PJ', 'width': 1920, 'height': 1080, 'x': 3024, 'y': 0, 'main': False}] and a == {'screen': 'audience', 'chosen': {'to': 'window'}, 'shown': True, 'on': None, 'full_screen': False} and s == {'screen': 'stage', 'chosen': {'to': 'off'}, 'shown': False, 'on': None, 'full_screen': False} and r['windows'] is False" \
+listed first "r['displays'] == [json.loads('$mac') | {'mirrored': False}, {'id': '2', 'name': 'EPSON PJ', 'width': 1920, 'height': 1080, 'x': 3024, 'y': 0, 'main': False, 'mirrored': False}] and a == {'screen': 'audience', 'chosen': {'to': 'window'}, 'shown': True, 'on': None, 'full_screen': False} and s == {'screen': 'stage', 'chosen': {'to': 'off'}, 'shown': False, 'on': None, 'full_screen': False} and r['windows'] is False" \
   && ok "both displays are listed with the main one marked; kept from before the stage screen could be placed, the audience screen goes in a window and the stage screen nowhere" \
   || fail "screens displays: $(head -c 600 "$evidence/displays-first.json")"
 
