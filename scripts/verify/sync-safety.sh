@@ -10,7 +10,8 @@
 # read the shared one, then takes the shared one, keeps its own as a copy that reaches the others, and lists the change.
 # An edit made there while the first pass runs is kept as a copy too. When the shared songs' folders arrive only after
 # the joining engine shared its own songs under their ids, the shared ones win on both engines and the joiner's stay as
-# copies, whichever were edited first and whichever records arrive first
+# copies, whichever were edited first and whichever records arrive first. A record numbered so high that no edit could
+# be numbered above it is refused, and both engines go on sharing edits to its song
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^scripts/verify/sync_seal\.py$
@@ -190,6 +191,17 @@ check "and has nothing left to do once they have" "0 0 0" "$(sync "$e")"
 want="Meanwhile copy; Newer; Ours copy; Shared early; Shared later again; Shared split again; Shared tie; c harbour copy; d harbour copy; e early again copy; e later copy; e split copy; e tie copy"
 for home in "$e" "$a"; do check "then engine ${home##*/} has the shared songs, and the joiner's as copies" "$want" "$(titles "$home")"; done
 check "and the joiner's sync status lists all four" 4 "$(on "$e" sync status | read_out 'len(v["conflicts"])')"
+
+setup rm "$song_dir/newer.lpsync"
+sync "$a" "$b" > /dev/null
+setup_to "$files/top.json" printf '{"kind":"song","id":"harbour","device":"00000000000000fe","lamport":281474976710655,"value":{"id":"harbour","title":"Top","sections":[{"id":"chorus","text":"Bring us in"}]}}'
+setup python3 -I "$root/scripts/verify/sync_seal.py" "$b" "$song_dir/top.lpsync" < "$files/top.json"
+harbour() { on "$1" song show harbour | read_out 'v["title"]'; }
+for home in "$b" "$a"; do check "engine ${home##*/} refuses a record numbered as high as one can be" "0 0 1 Newer" "$(sync "$home") $(harbour "$home")"; done
+setup mv "$song_dir/top.lpsync" "$files/"
+song "$a" harbour "After"
+sync "$a" "$b" > /dev/null
+check "and an edit after it still reaches engine B" "After" "$(harbour "$b")"
 
 [ "$failures" -eq 0 ] || { note "sync-safety: $failures step(s) failed; evidence in ${evidence#"$root"/}"; exit 1; }
 note "sync-safety: passed; evidence in ${evidence#"$root"/}"
