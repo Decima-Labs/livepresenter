@@ -2156,25 +2156,8 @@ fn remember_cleared(shared: &Shared, live: &Live) {
 }
 
 /// Carries out one command with the turn held: alone, or shared across a macro's steps so a
-/// camera start can let it go once under way.
+/// camera start can let it go once under way. The singer waits after one that changes the live slide.
 async fn perform(shared: &Shared, command: Command, turn: Turn) -> Response {
-    if matches!(
-        command,
-        Command::Live(
-            LiveCmd::ShowText(_)
-                | LiveCmd::ShowCue(_)
-                | LiveCmd::Clear(_)
-                | LiveCmd::Next(_)
-                | LiveCmd::Back(_)
-        )
-    ) {
-        shared.ear.speech.moved_by_hand();
-    }
-    carry_out(shared, command, turn).await
-}
-
-/// Carries out one command as [`perform`] does, for the singer, who gives way to every other.
-async fn carry_out(shared: &Shared, command: Command, turn: Turn) -> Response {
     if let Some(response) = following(shared) {
         return response;
     }
@@ -2182,6 +2165,17 @@ async fn carry_out(shared: &Shared, command: Command, turn: Turn) -> Response {
         Ok(command) => command,
         Err(response) => return response,
     };
+    if matches!(
+        command,
+        Command::Live(LiveCmd::ShowText(_) | LiveCmd::ShowCue(_) | LiveCmd::Clear(_))
+    ) {
+        shared.ear.speech.moved_by_hand();
+    }
+    carry_out(shared, command, turn).await
+}
+
+/// Carries out a command [`resolved`] leaves as it is, for [`perform`] or for the singer.
+async fn carry_out(shared: &Shared, command: Command, turn: Turn) -> Response {
     let Command::Live(given) = &command;
     let given = given.clone();
     if matches!(given, LiveCmd::ShowText(_) | LiveCmd::ShowCue(_)) {

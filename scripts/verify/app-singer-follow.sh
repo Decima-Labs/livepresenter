@@ -1,8 +1,9 @@
 #!/bin/bash
-# Proves: Gives the engine a made-up three-channel Dante input that plays the first two verses of Amazing Grace (1779,
+# Proves: Gives the engine a made-up four-channel Dante input that plays the first two verses of Amazing Grace (1779,
 # public domain), one line pair at a time with a gap after each, spoken by macOS's `say`, on channel 2, a quiet
-# hiss on channel 1 and a prayer that shares the song's words on channel 3, and a stand-in that serves the pinned
-# speech model, with the operator app headless against it, through `app_drive.sh`. The song is sung verse 1, a switched-off tag that repeats verse 2's first slide, verse 2,
+# hiss on channel 1, a prayer that shares the song's words on channel 3 and lines with little between them on channel
+# 4, and a stand-in that serves the pinned speech model, with the operator app headless against it, through
+# `app_drive.sh`. The song is sung verse 1, a switched-off tag that repeats verse 2's first slide, verse 2,
 # then verse 1 again. With the song live at its first slide, it checks that the live slide moves through the song as
 # each line is sung, never back and never onto the switched-off tag; that the first verse sung again goes to its
 # second place in the song, not its first; and that another song live, sharing a few of its words, stays where it is
@@ -10,6 +11,9 @@
 # once it is off the song's live slide stays where it is while its lines are sung. The volunteer wins over the singer:
 # a slide put up by hand while the line before it is still sung is never taken back, and a camera put up while the
 # engine is still finding it isn't covered by the slide the words call for. The prayer never moves the song's slide.
+# Lines sung one soon after another are each followed: past a slide whose macro takes the message off, past the
+# volunteer taking it off, and onto a slide of four words with one telling word and a slide of one word. A slide whose
+# macro steps on to the next is put up once, not again and again while its line is still heard.
 # Owns: ^crates/engine/src/sung\.rs$
 # Owns: ^crates/engine/src/speech\.rs$
 # Owns: ^crates/engine/src/server/singer_routes\.rs$
@@ -33,7 +37,7 @@ files="$scratch/files"
 setup mkdir -p "$inputs" "$files"
 dante="com.audinate.dante.DanteVirtualSoundcard:0"
 setup_to "$inputs/ffmpeg.txt" printf '%s\n' "[AVFoundation indev @ 0x1] AVFoundation video devices:" "[AVFoundation indev @ 0x1] AVFoundation audio devices:" "[AVFoundation indev @ 0x1] [0] Dante Virtual Soundcard  [uid:$dante]"
-setup_to "$inputs/profiler.json" printf '%s\n' '{ "SPAudioDataType": [ { "_items": [ { "_name": "Dante Virtual Soundcard", "coreaudio_device_input": 3, "coreaudio_device_output": 2 } ] } ] }'
+setup_to "$inputs/profiler.json" printf '%s\n' '{ "SPAudioDataType": [ { "_items": [ { "_name": "Dante Virtual Soundcard", "coreaudio_device_input": 4, "coreaudio_device_output": 2 } ] } ] }'
 
 lines=(
   "Amazing grace, how sweet the sound, that saved a wretch like me."
@@ -51,8 +55,17 @@ for i in 0 1 2 3; do
 done
 setup say -o "$scratch/prayer.aiff" "Father, that is my prayer, to give my heart and my fears to you. And that is my hope, that my heart and my fears are yours. To that grace we come, and to that grace we give my heart, my fears, and all that I am."
 parts+=(-i "$scratch/prayer.aiff")
+soon=("I once was lost, but now am found." "'Twas grace that taught my heart." "Lord, I need you." "Hallelujah, hallelujah, hallelujah.")
+for i in 0 1 2 3; do
+  setup say -o "$scratch/soon-$i.aiff" "${soon[$i]}"
+  parts+=(-i "$scratch/soon-$i.aiff")
+done
+# Nine seconds' quiet first, so the cue by hand that starts the song no longer holds the singer off.
+soon_track="[6:a]aresample=48000,aformat=channel_layouts=mono,adelay=9000,apad=pad_dur=1.8[s0]"
+for i in 1 2 3; do soon_track+=";[$((i + 6)):a]aresample=48000,aformat=channel_layouts=mono,apad=pad_dur=1.8[s$i]"; done
+soon_track+=";[s0][s1][s2][s3]concat=n=4:v=0:a=1,apad=whole_dur=60[soon]"
 setup "$ff" -nostdin -hide_banner -loglevel error -y -f lavfi -i "anoisesrc=r=48000:color=pink:amplitude=0.003:seed=7" "${parts[@]}" \
-  -filter_complex "[1:a][2:a][3:a][4:a]concat=n=4:v=0:a=1[sung];[5:a]aresample=48000,aformat=channel_layouts=mono,apad=whole_dur=60[prayer];[0][sung][prayer]amerge=inputs=3" -c:a pcm_s16le "$inputs/0.mov"
+  -filter_complex "[1:a][2:a][3:a][4:a]concat=n=4:v=0:a=1[sung];[5:a]aresample=48000,aformat=channel_layouts=mono,apad=whole_dur=60[prayer];$soon_track;[0][sung][prayer][soon]amerge=inputs=4" -c:a pcm_s16le "$inputs/0.mov"
 
 setup python3 -I - "$files" <<'PY'
 import json, sys
@@ -64,6 +77,14 @@ json.dump({"id": "amazing-grace", "title": "Amazing Grace", "sections": [
 json.dump({"id": "open-fields", "title": "Open Fields", "sections": [
     {"id": "verse-1", "text": "Open fields beneath the sky\nRivers running wide\n\nEvery morning, grace anew\nSaved and sweet and found"},
 ]}, open(f"{sys.argv[1]}/fields.json", "w"))
+for song, macro, slides in [
+    ("short-lines", "message-off", ["I once was lost\nBut now am found", "'Twas grace that taught my heart", "Lord, I need You", "Hallelujah", "How precious did that grace appear"]),
+    ("steps-on", "step-on", ["'Twas grace that taught my heart to fear\nAnd grace my fears relieved", "Through many dangers, toils and snares"]),
+]:
+    text = "\n\n".join(["Amazing grace, how sweet the sound", *slides])
+    json.dump({"id": song, "title": song, "sections": [
+        {"id": "verse-1", "text": text, "macros": [{"slide": 1, "macro": macro}]},
+    ]}, open(f"{sys.argv[1]}/{song}.json", "w"))
 PY
 
 # A camera whose list the engine waits for until `camera_found` gives it, as a slow USB bus keeps it waiting.
@@ -98,6 +119,12 @@ wait_for "the stand-in to serve the model" '[ -s "$scratch/port" ]' 'ls "$scratc
 start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin" "LIVEPRESENTER_SOUND_INPUTS=$inputs" "LIVEPRESENTER_VIDEO_INPUTS=$cameras" "LIVEPRESENTER_SPEECH_MODEL_URL=http://127.0.0.1:$(cat "$scratch/port")/$name"
 setup_to /dev/null "$cli" song add "$files/grace.json"
 setup_to /dev/null "$cli" song add "$files/fields.json"
+setup_to "$files/message-off.json" printf '%s' '[{"area":"live","type":"clear","layers":["message"]}]'
+setup_to "$files/step-on.json" printf '%s' '[{"area":"live","type":"next"}]'
+setup_to /dev/null "$cli" macro add message-off "Message off" < "$files/message-off.json"
+setup_to /dev/null "$cli" macro add step-on "Step on" < "$files/step-on.json"
+setup_to /dev/null "$cli" song add "$files/short-lines.json"
+setup_to /dev/null "$cli" song add "$files/steps-on.json"
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
 
 # where: the live song and slide number, or what else is live.
@@ -180,6 +207,35 @@ sing 3
 wait_for "the prayer's words" 'heard "heart|fears"' '"$cli" singer heard' || fail "the prayer was never heard"
 moves="$(follow prayer 14 never)"
 [ "$moves" = "amazing-grace@6" ] && ok "a prayer that shares the song's words leaves its slide where it is" || fail "a prayer moved the song: $moves"
+
+# The lines come too fast for a busy Mac to read each one every time, so they are sung until each has been followed,
+# up to six times over.
+soon=""
+followed() { [[ "$soon" == *"short-lines@$1 short-lines@$2"* ]]; }
+for try in 1 2 3 4 5 6; do
+  sing 1
+  cue short-lines 0
+  sing 4
+  soon+="$(follow "soon-$try" 25 short-lines@2)"
+  "$cli" live clear --message > /dev/null 2>> "$log" || fail "taking the message off by hand"
+  soon+=" $(follow "soon-$try-on" 20 short-lines@4); "
+  followed 1 2 && followed 2 3 && followed 3 4 && break
+done
+followed 1 2 && ok "a slide whose macro takes the message off goes on to the next line sung: $soon" || fail "after a macro takes the message off: $soon"
+followed 2 3 && ok "after the volunteer takes the message off, a slide of four words with one telling word goes up as it is sung: $soon" || fail "a slide of four words after the volunteer takes the message off: $soon"
+followed 3 4 && ok "a slide of one word goes up as it is sung over and over: $soon" || fail "a slide of one word: $soon"
+
+stepped() { grep -c "runs its macro.*step-on" "$evidence/engine.log"; }
+for try in 1 2 3; do
+  sing 1
+  cue steps-on 0
+  sing 2
+  moves="$(follow "steps-on-$try" 40 steps-on@2)"
+  [ "$(stepped)" = 0 ] || break
+done
+stayed="$(follow steps-on-after 6 never)"
+[ "$stayed" = "steps-on@2" ] && [ "$(stepped)" = 1 ] \
+  && ok "a slide whose macro steps on to the next is put up once while its line is still heard" || fail "a slide whose macro steps on: $moves, then $stayed, the macro run $(stepped) times"
 
 sing 2
 cue open-fields 0

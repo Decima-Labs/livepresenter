@@ -13,8 +13,8 @@ use livepresenter_api::singer::SingerChoice;
 use livepresenter_api::{ArmedScope, Live, ProblemCode, Scope, routes};
 
 use super::{
-    Access, Shared, UserEvent, ask, carry_out, guarded, holding, object_body, or_waiting, problem,
-    unarmed_agent,
+    Access, Shared, UserEvent, ask, carry_out, following, guarded, holding, object_body,
+    or_waiting, problem, unarmed_agent,
 };
 use crate::singer::{self, KeptSinger, Listed};
 use crate::tokens::Caller;
@@ -60,7 +60,7 @@ pub(super) async fn put_up(shared: &Shared, was: &Live, show: ShowCue) -> bool {
     let Ok(state) = ask(&shared.proxy, None, UserEvent::State).await else {
         return false;
     };
-    if state.live != *was || shared.ear.speech.sung().is_none() {
+    if state.live != *was || shared.ear.speech.sung().is_none() || following(shared).is_some() {
         return false;
     }
     let own = shared.clone();

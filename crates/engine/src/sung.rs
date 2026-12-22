@@ -28,7 +28,8 @@ pub const SMALL: &[&str] = &[
 /// [`crate::words::folded`] gives them, and whether it is switched off. The slide that holds the
 /// most of the last words `heard` in a row wins, looking first at the slides after the live one,
 /// then those before it, so a chorus sung again goes to its next place. It goes up only when it
-/// holds enough of them, and more than the live slide does.
+/// holds enough of them, and more than the live slide does. The next slide also goes up once all of
+/// it is sung, as "Lord, I need You" has too few telling words to pass otherwise.
 pub fn sung_slide(slides: &[(Vec<String>, bool)], live: usize, heard: &[String]) -> Option<usize> {
     let tail = heard
         .get(heard.len().saturating_sub(TAIL)..)
@@ -41,18 +42,25 @@ pub fn sung_slide(slides: &[(Vec<String>, bool)], live: usize, heard: &[String])
                 .unwrap_or(0)
         })
     };
+    let whole = |at: usize| {
+        slides
+            .get(at)
+            .map(|(words, _)| words)
+            .filter(|words| words.len() >= NEED && has(tail, words))
+            .filter(|words| !slides.get(live).is_some_and(|(up, _)| has(up, words)))
+            .map_or(0, Vec::len)
+    };
     let on = |at: &usize| slides.get(*at).is_some_and(|(_, off)| !off);
     let after = live.saturating_add(1)..slides.len();
     let next = after.clone().find(on);
     let mut most = held(live);
     let mut best = None;
     for at in after.chain((0..live.min(slides.len())).rev()).filter(on) {
-        let need = if Some(at) == next {
-            NEED
+        let (count, need) = if Some(at) == next {
+            (held(at).max(whole(at)), NEED)
         } else {
-            NEED_ELSEWHERE
+            (held(at), NEED_ELSEWHERE)
         };
-        let count = held(at);
         if count >= need && count > most {
             most = count;
             best = Some(at);
@@ -61,16 +69,24 @@ pub fn sung_slide(slides: &[(Vec<String>, bool)], live: usize, heard: &[String])
     best
 }
 
-/// Whether `count` of the words `heard`, one after another, are in `words` just so. Prayer and talk
-/// share a song's words but not its lines, so at least [`TELLING`] must be more than small words,
-/// unless there are as many as [`TAIL`].
+/// Whether `line` is in `words`, one word after another.
+fn has(words: &[String], line: &[String]) -> bool {
+    words.windows(line.len()).any(|run| run == line)
+}
+
+/// Whether `count` of the words `heard`, one after another, are in `words` just so, or are `words`
+/// over and over when they are fewer than [`NEED`], as in "Hallelujah". Prayer and talk share a
+/// song's words but not its lines, so at least [`TELLING`] must be more than small words, unless
+/// there are as many as [`TAIL`].
 pub fn in_a_row(heard: &[String], words: &[String], count: usize) -> bool {
     let telling = |run: &[String]| {
         run.iter()
             .filter(|word| !SMALL.contains(&word.as_str()))
             .count()
     };
+    let over_and_over =
+        |run: &[String]| words.len() < NEED && words.iter().cycle().take(count).eq(run);
     heard.windows(count).any(|run| {
-        (count >= TAIL || telling(run) >= TELLING) && words.windows(count).any(|line| line == run)
+        (count >= TAIL || telling(run) >= TELLING) && (has(words, run) || over_and_over(run))
     })
 }
