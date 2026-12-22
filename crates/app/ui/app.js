@@ -4669,7 +4669,7 @@ $("#edBgFile").addEventListener("change", async () => {
   }
 });
 const MEDIA_SHEET = {
-  pptx: ["Import a PowerPoint", "PowerPoint presentation", "Each slide comes in as a picture, exactly as designed, with its speaker notes for the stage screen. It goes in Media, ready to add to a playlist."],
+  pptx: ["Import a PowerPoint", "PowerPoint presentation", "Each slide comes in as a picture, with its speaker notes for the stage screen. Theme colors, tables, charts and fonts can come out different from PowerPoint. For an exact copy, choose File > Export > PDF in PowerPoint and import the PDF."],
   keynote: ["Import a Keynote presentation", "Keynote presentation", "Keynote's own files can't be read, so it comes in by way of PowerPoint."],
   pdf: ["Import a PDF", "PDF", "Each page comes in as a picture, fitted to the screen, with any comments on it as speaker notes for the stage screen. It goes in Media, ready to add to a playlist."],
   image: ["Import a picture", "Picture", "It goes in Media, ready to show or add to a playlist."],
