@@ -1,7 +1,8 @@
 #!/bin/bash
 # Proves: `lower-third show` puts a name over a second line in a band low on the left of the stream frame while the
 # audience frame stays clean, and with `--audience` on both; it is set in the starter lower third until
-# `settings set --lower-third-theme` names another theme, which must exist; a stream look that leaves out lower-third
+# `settings set --lower-third-theme` names another theme, which must exist, and in the
+# installed font that theme names, bold or not; a stream look that leaves out lower-third
 # keeps it off the stream; `--hide-after 2` takes it down by itself, while one shown in its place before the timer
 # runs out stays; a plain `live clear` leaves it up, `live clear --lower-third` takes it down alone and
 # `live clear --all` takes it down with the words; and `lower-third save` and `forget` keep the quick list of people in
@@ -60,6 +61,15 @@ expect red-show 0 '"lower_third"' "the name goes up in the red theme" lower-thir
 frame stream-red stream; frame audience-red
 red stream-red && ok "the stream shows the band in the theme's red, low on the left" || fail "the band on the stream: $(pad stream-red)"
 ! red audience-red && ok "the audience frame has no band" || fail "the audience frame has the band: $(pad audience-red)"
+setup python3 -I -c 'import json, sys; f = json.load(open(sys.argv[1])); t = f["theme"]; t["id"] = "lt-named"; t["name"] = "Named font"; t["text"]["font_name"] = "Papyrus"; json.dump(f, open(sys.argv[2], "w"))' "$scratch/lt-red.json" "$scratch/lt-named.json"
+expect named-import 0 "lt-named" "the red theme in Papyrus, a font every Mac has, imports" theme import "$scratch/lt-named.json"
+expect named-set 0 "" "it becomes the lower-third theme" settings set --lower-third-theme lt-named
+expect named-show 0 '"lower_third"' "the name goes up in it" lower-third show "Pastor Dan Smith" --second "Lead Pastor"
+frame stream-named stream
+# Papyrus has no bold, so its thin strokes cover far less of the name's line than any bold face's.
+thin="$(box "$evidence/stream-named.png" 145 800 500 70)"
+red stream-named && [ $((16#${thin:2:2})) -lt 64 ] && ok "the name is set in the theme's installed font" || fail "the name is in another face, though the theme names Papyrus: $thin"
+expect red-back 0 "" "the red theme comes back" settings set --lower-third-theme lt-red
 expect both 0 '"on":"stream_and_audience"' "lower-third show --audience puts it on both" lower-third show "Pastor Dan Smith" --second "Lead Pastor" --audience
 frame stream-both stream; frame audience-both
 red stream-both && red audience-both && ok "with --audience both frames show the band" || fail "with --audience: stream $(pad stream-both), audience $(pad audience-both)"

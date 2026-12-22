@@ -6,6 +6,7 @@ use glyphon::cosmic_text::Wrap;
 use glyphon::{
     Attrs, Buffer, Color, Family, FontSystem, Metrics, Shaping, Style, TextArea, TextBounds, Weight,
 };
+use livepresenter_api::FontName;
 use livepresenter_api::layouts::{BoxStyle, Content, Fit, Frame, Items, ShapeKind};
 use livepresenter_api::library::MediaId;
 use livepresenter_api::theme::{
@@ -154,16 +155,7 @@ impl TextBox {
         self.buffer.set_metrics(Metrics::new(size, size * spacing));
         // Measured with no bottom, so lines past the box are laid out and counted, not dropped.
         self.buffer.set_size(Some(width.max(size)), None);
-        let installed = theme
-            .font_name
-            .as_ref()
-            .map(livepresenter_api::FontName::as_str)
-            .filter(|name| over.font.is_none() && has_family(fs, name));
-        let name = installed.unwrap_or(match over.font.unwrap_or(theme.font) {
-            FontFamily::Sans => SANS,
-            FontFamily::Serif => SERIF,
-            FontFamily::Monospace => MONOSPACE,
-        });
+        let name = family_of(fs, theme, over.font);
         let family = Family::Name(name);
         let align = match over.align.unwrap_or(theme.align) {
             Align::Left => glyphon::cosmic_text::Align::Left,
@@ -171,7 +163,7 @@ impl TextBox {
             Align::Right => glyphon::cosmic_text::Align::Right,
         };
         let weight = if over.bold.unwrap_or(theme.bold) {
-            bold(name)
+            bold(fs, name)
         } else {
             Weight::NORMAL
         };
@@ -484,27 +476,38 @@ fn shrunk(picture: Picture, width: f32, height: f32) -> Picture {
     if step < 2 {
         return picture;
     }
+    averaged(&picture, step)
+}
+
+/// `picture` with each `step` by `step` pixels averaged into one, each counting for its colour as
+/// much as it shows.
+pub(super) fn averaged(picture: &Picture, step: u32) -> Picture {
     let (to_width, to_height) = (picture.width / step, picture.height / step);
     let row = usize::try_from(picture.width).unwrap_or(0) * 4;
     let block = usize::try_from(step).unwrap_or(1);
     let mut rgba = Vec::new();
     for y in 0..usize::try_from(to_height).unwrap_or(0) {
         for x in 0..usize::try_from(to_width).unwrap_or(0) {
-            let mut sum = [0_u32; 4];
+            let mut sum = [0_u64; 4];
             for below in 0..block {
                 let start = (y * block + below) * row + x * block * 4;
                 let pixels = picture
                     .rgba
                     .get(start..start + block * 4)
                     .unwrap_or_default();
-                for pixel in pixels.as_chunks::<4>().0 {
-                    for (total, value) in sum.iter_mut().zip(pixel) {
-                        *total += u32::from(*value);
+                for [red, green, blue, alpha] in pixels.as_chunks::<4>().0 {
+                    for (total, value) in sum.iter_mut().zip([red, green, blue, &1]) {
+                        *total += u64::from(*value) * u64::from(*alpha);
                     }
                 }
             }
-            let count = step * step;
-            rgba.extend(sum.map(|total| u8::try_from(total / count).unwrap_or(u8::MAX)));
+            let [_, _, _, shows] = sum;
+            let counts = [shows, shows, shows, u64::from(step) * u64::from(step)];
+            rgba.extend(
+                sum.iter()
+                    .zip(counts)
+                    .map(|(total, count)| u8::try_from(total / count.max(1)).unwrap_or(u8::MAX)),
+            );
         }
     }
     Picture {
@@ -522,6 +525,22 @@ fn channel(value: f32) -> u8 {
 #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
 fn whole(value: f32) -> u32 {
     value.clamp(0.0, 65_536.0) as u32
+}
+
+/// The family `theme`'s words are drawn in, unless a box has its `own` font.
+pub(super) fn family_of<'a>(
+    fs: &FontSystem,
+    theme: &'a TextStyle,
+    own: Option<FontFamily>,
+) -> &'a str {
+    let installed = theme.font_name.as_ref().map(FontName::as_str);
+    installed
+        .filter(|name| own.is_none() && has_family(fs, name))
+        .unwrap_or(match own.unwrap_or(theme.font) {
+            FontFamily::Sans => SANS,
+            FontFamily::Serif => SERIF,
+            FontFamily::Monospace => MONOSPACE,
+        })
 }
 
 /// Whether a font by this family name is loaded; a theme's installed font another computer lacks

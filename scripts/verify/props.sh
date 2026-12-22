@@ -4,13 +4,16 @@
 # whose stream leaves out props keeps it off the stream alone; `live clear` leaves it up and `prop clear` takes it down;
 # a video or an unknown item is refused as a prop; a small opaque logo shown with `--corner top-right` sits small in
 # that corner, inset from the edges, leaving the middle of the slide uncovered, and with `--width 20` sits wider, while
-# a width past 50 or one without a corner is refused; `live clear --props` takes the prop down and leaves the words, and
+# a width past 50 or one without a corner is refused; a logo drawn 16 times the size it shows at blends its fine black
+# and white strokes to an even grey rather than a pattern of its own, and its white bars leave no grey rim over a white
+# slide; `live clear --props` takes the prop down and leaves the words, and
 # `live clear --all` takes the words, the message and the prop down together; and in the app, Add to props on a picture in Media
 # puts it on the props shelf, the media bin's Props tab, a click on its tile puts it up and a second click takes it down, the
 # prop's place picker moves the prop that is up into a corner, F4 and the Clear panel's Props key (ProPresenter's
 # Clear props) take it down and unpress its tile, a prop put up from the CLI gets a pressed tile, and Remove from props
 # takes the tile off the shelf
 # Paths: ^crates/engine/src/(render|app)\.rs$
+# Paths: ^crates/engine/src/(render/levels\.rs|page\.wgsl)$
 # Paths: ^crates/api/src/(props|screens|command)\.rs$
 # Paths: ^crates/cli/src/(props|screens)\.rs$
 # Paths: ^crates/app/ui/
@@ -93,6 +96,26 @@ yellow bug-wide 300 950 && ! yellow bug-wide 1757 105 && ok "the wider bug moves
 expect bug-too-wide 1 "5 to 50 percent" "a corner prop over half the screen's width is refused" prop show bug --corner top-left --width 60
 expect bug-no-corner 2 "--corner" "a width without a corner is refused" prop show bug --width 20
 expect bug-clear 0 "" "prop clear takes the bug down" prop clear
+setup "$ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "color=c=white:s=640x360" -frames:v 1 "$files/white.png"
+# White strokes 4 pixels wide on black on its left, and white bars 323 wide with clear black between them on its right.
+setup "$ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "color=c=black:s=3840x1920,format=rgba,geq=r='255*if(lt(X,1920),lt(mod(X,8),4),lt(mod(X,640),323))':g='255*if(lt(X,1920),lt(mod(X,8),4),lt(mod(X,640),323))':b='255*if(lt(X,1920),lt(mod(X,8),4),lt(mod(X,640),323))':a='255*if(lt(X,1920),1,lt(mod(X,640),323))'" -frames:v 1 "$files/fine.png"
+expect import-white 0 '"kind":"image"' "a white slide imports" media import "$files/white.png" --id white
+expect import-fine 0 '"kind":"image"' "a big logo of fine strokes imports" media import "$files/fine.png" --id fine
+expect white-up 0 "" "the white slide goes live" live cue '{"kind":"media","media":"white"}'
+expect fine-up 0 '"width":12' "the big logo goes up small" prop show fine --corner top-right
+frame fine
+fine="$(python3 -I -B - "$root/scripts/verify" "$evidence/fine.png" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from png_stats import decode
+_, _, rows = decode(open(sys.argv[2], "rb").read())
+strokes, bars = ([rows[y][x * 4] for y in range(56, 156) for x in range(*span)] for span in ((1648, 1750), (1764, 1872)))
+print(max(strokes) - min(strokes), min(bars))
+PY
+)"
+[ "${fine% *}" -le 12 ] && ok "its fine strokes blend to an even grey" || fail "its fine strokes make a pattern: greys ${fine% *} apart"
+[ "${fine#* }" -ge 250 ] && ok "its white bars leave no grey rim on the white slide" || fail "its white bars have a grey rim: down to ${fine#* } of 255"
+expect words-back 0 "" "the words go live again" live show "Silent night"
 expect bug-again 0 '"corner":"top_right"' "the bug goes up again" prop show bug --corner top-right
 expect clear-props 0 '"live"' "live clear --props takes the bug down alone" live clear --props
 grep -qF '"prop"' "$evidence/clear-props.out" && fail "the bug is still in the live state: $(head -c 300 "$evidence/clear-props.out")" || ok "the live state has no bug after live clear --props"

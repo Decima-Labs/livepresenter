@@ -187,6 +187,8 @@ impl From<DeckLinkOverlayChoice> for Wanted {
 #[derive(Debug)]
 pub struct Feed {
     sizes: PerRole<AtomicU64>,
+    /// How many nanoseconds each output shows a frame for.
+    frames: PerRole<AtomicU64>,
     latest: Mutex<PerRole<Option<Frame>>>,
     /// Sound for the audience screen's output, which carries it embedded; the Words Overlay is a
     /// key and carries none.
@@ -323,6 +325,7 @@ impl DeckLink {
         });
         let feed = Arc::new(Feed {
             sizes: PerRole::default(),
+            frames: PerRole::default(),
             latest: Mutex::default(),
             sound: Mutex::default(),
             queue: Arc::clone(&queue),
@@ -476,6 +479,17 @@ impl Feed {
         let width = u32::try_from(packed >> 32).ok()?;
         let height = u32::try_from(packed & u64::from(u32::MAX)).ok()?;
         (packed != 0).then_some((width, height))
+    }
+
+    /// How long the fastest running output shows each frame.
+    pub fn every(&self) -> Option<Duration> {
+        Role::ALL
+            .into_iter()
+            .filter(|role| self.size(*role).is_some())
+            .map(|role| self.frames.get(role).load(Ordering::Acquire))
+            .filter(|nanos| *nanos > 0)
+            .min()
+            .map(Duration::from_nanos)
     }
 
     pub fn send(&self, role: Role, frame: Frame) {
@@ -995,6 +1009,14 @@ impl Worker {
         });
         slot.problem = None;
         slot.health = None;
+        let nanos = offered
+            .mode
+            .frame_duration
+            .saturating_mul(1_000_000_000)
+            .checked_div(offered.mode.time_scale)
+            .and_then(|nanos| u64::try_from(nanos).ok());
+        let frames = self.feed.frames.get(role);
+        frames.store(nanos.unwrap_or_default(), Ordering::Release);
         self.feed.set_size(role, Some((width, height)));
         let _ = self.proxy.send_event(UserEvent::DeckLinkStarted);
         Ok(())

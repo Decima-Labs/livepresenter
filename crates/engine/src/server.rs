@@ -47,7 +47,7 @@ use crate::macros::Macros;
 use crate::media::{self, Media};
 use crate::messages::Messages;
 use crate::ndi::Ndi;
-use crate::render::{Picture, Placed, Scene, fills_canvas};
+use crate::render::{Levels, Picture, Placed, Scene, fills_canvas};
 use crate::screen_looks::ScreenLooks;
 use crate::songs::Songs;
 use crate::sound_outputs::Outlet;
@@ -2901,18 +2901,18 @@ async fn show_prop(shared: &Shared, show: ShowProp) -> Response {
     }
     let library = Arc::clone(&shared.media);
     let media = show.media.clone();
-    let read = tokio::task::spawn_blocking(move || library.page(&media, 0))
+    let read = tokio::task::spawn_blocking(move || library.page(&media, 0).map(Levels::of))
         .await
         .map_err(|error| anyhow::anyhow!("reading a prop stopped: {error}"))
         .and_then(|read| read);
     match read {
-        Ok(picture) => {
+        Ok(levels) => {
             let shown = ShownProp {
                 media: show.media,
                 place: show.place,
                 transition: show.transition,
             };
-            screens(shared, ScreenOp::ShowProp(shown, picture)).await
+            screens(shared, ScreenOp::ShowProp(shown, levels)).await
         }
         Err(error) => {
             tracing::error!(error = format!("{error:#}"), "couldn't show a prop");

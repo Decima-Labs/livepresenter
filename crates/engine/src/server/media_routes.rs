@@ -29,7 +29,7 @@ use super::{
 };
 use crate::app::{Turned, UserEvent};
 use crate::media::{SettingsError, SwapError, VolumeError};
-use crate::render::{Picture, Placed, fills_canvas};
+use crate::render::{Levels, Picture, Placed, fills_canvas};
 use crate::shelf::StoreError;
 use crate::tokens::Caller;
 use crate::uses::Uses;
@@ -779,24 +779,13 @@ async fn show_turned(shared: &Shared, media: &MediaId) {
             })
             .and_then(Result::ok);
         let placed = layout.map(|items| Placed::new(items, |boxed| library.page(boxed, 0)));
-        (still, placed)
+        let prop = still.as_ref().filter(|_| prop).cloned().map(Levels::of);
+        (still.filter(|_| behind), placed, prop)
     })
     .await;
-    let Ok((still, placed)) = read else {
+    let Ok((background, placed, prop)) = read else {
         tracing::warn!(%media, "reading a turned picture again stopped");
         return;
-    };
-    let (background, prop) = match (behind, prop) {
-        (true, true) => {
-            let copy = still.as_ref().map(|picture| Picture {
-                width: picture.width,
-                height: picture.height,
-                rgba: picture.rgba.clone(),
-            });
-            (still, copy)
-        }
-        (true, false) => (still, None),
-        (false, _) => (None, still),
     };
     let _ = shared.proxy.send_event(UserEvent::Turned(Box::new(Turned {
         media: media.clone(),
