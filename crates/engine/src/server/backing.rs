@@ -148,8 +148,8 @@ pub(super) async fn start(shared: &Shared, cue: Cue, from: Option<PlaylistPlace>
     });
 }
 
-/// Puts each slide up at its time in the track while the track plays, no other song's track has
-/// started and the song is still live.
+/// Puts each slide up at its time in the track, the last of any due together, while the track
+/// plays, no other song's track has started and the song is still live.
 async fn follow(shared: &Shared, follow: Follow) {
     let Follow {
         generation,
@@ -166,10 +166,10 @@ async fn follow(shared: &Shared, follow: Follow) {
         }) else {
             break;
         };
-        let due = times
-            .peek()
-            .filter(|(at, _)| playing.position_ms >= u64::from(*at))
-            .map(|(_, slide)| *slide);
+        let due =
+            std::iter::from_fn(|| times.next_if(|(at, _)| playing.position_ms >= u64::from(*at)))
+                .last()
+                .map(|(_, slide)| slide);
         let due = match due {
             Some(slide) => Some((
                 slide,
@@ -192,7 +192,6 @@ async fn follow(shared: &Shared, follow: Follow) {
         let Some((slide, turn)) = due else {
             continue;
         };
-        times.next();
         if index >= slide {
             continue;
         }

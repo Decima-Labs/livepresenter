@@ -17,7 +17,7 @@ use livepresenter_api::songselect::{self, SongImport};
 use livepresenter_api::{LIBRARY_BODY_MAX_BYTES, ProblemCode, Scope, routes};
 
 use super::macro_routes::unpointable;
-use super::{Access, Shared, guarded, object_body, problem};
+use super::{Access, Shared, guarded, media_routes, object_body, problem};
 use crate::merge::MergeFault;
 use crate::shelf::StoreError;
 use crate::tokens::Caller;
@@ -154,6 +154,17 @@ fn song_id(id: Result<Path<String>, PathRejection>) -> Result<SongId, Box<Respon
         .map_err(|error| Box::new(problem(ProblemCode::InvalidRequest, &error.to_string())))
 }
 
+/// The refusal for a slide box holding a video, which would show its first frame and never play.
+fn boxed_video(shared: &Shared, song: &Song, stored: Option<&Song>) -> Option<Response> {
+    let media = media_routes::boxed_video(shared, song, stored)?;
+    Some(problem(
+        ProblemCode::InvalidRequest,
+        &format!(
+            "{media} is a video; a slide's box places images and presentation pages, and a video goes behind the words as a background or a first box filling the screen"
+        ),
+    ))
+}
+
 async fn show(State(shared): State<Shared>, id: Result<Path<String>, PathRejection>) -> Response {
     let id = match song_id(id) {
         Ok(id) => id,
@@ -186,6 +197,9 @@ async fn add(
     };
     if let Some(response) = unpointable(&shared, &caller, &macros(&song), &BTreeSet::new()) {
         return response;
+    }
+    if let Some(refusal) = boxed_video(&shared, &song, None) {
+        return refusal;
     }
     let added = shared.songs.add(song);
     if let Ok(song) = &added {
@@ -307,6 +321,9 @@ async fn update(
     let standing = standing.unwrap_or_default();
     if let Some(response) = unpointable(&shared, &caller, &macros(&song), &standing) {
         return response;
+    }
+    if let Some(refusal) = boxed_video(&shared, &song, shared.songs.find(&id).as_ref()) {
+        return refusal;
     }
     let updated = shared.songs.update(song, was.as_deref());
     if let Err(StoreError::Exists(changed)) = &updated {

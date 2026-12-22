@@ -1999,20 +1999,23 @@ pub fn propresenter_bring_cancel(bringing: tauri::State<'_, Bringing>) {
 #[derive(Debug, Serialize)]
 pub struct PictureFolder {
     pictures: usize,
+    left_out: usize,
     bytes: u64,
 }
 
 /// How many pictures the folder holds and their size, or why it can't come in.
 #[tauri::command(async)]
 pub fn picture_folder(folder: PathBuf) -> Result<PictureFolder, Fault> {
-    let pictures = livepresenter_api::picture_folder::pictures(&folder).map_err(unreadable)?;
-    let bytes = pictures
+    let found = livepresenter_api::picture_folder::pictures(&folder).map_err(unreadable)?;
+    let bytes = found
+        .pictures
         .iter()
         .filter_map(|picture| std::fs::metadata(picture).ok())
         .map(|meta| meta.len())
         .sum();
     Ok(PictureFolder {
-        pictures: pictures.len(),
+        pictures: found.pictures.len(),
+        left_out: found.left_out,
         bytes,
     })
 }
@@ -2025,10 +2028,10 @@ pub fn media_folder_import(
     name: Label,
     folder: PathBuf,
 ) -> Result<MediaSummary, Fault> {
-    let pictures = livepresenter_api::picture_folder::pictures(&folder).map_err(unreadable)?;
+    let found = livepresenter_api::picture_folder::pictures(&folder).map_err(unreadable)?;
     Ok(engine
         .client()?
-        .media_import_pictures(&id, &name, pictures)?)
+        .media_import_pictures(&id, &name, found.pictures)?)
 }
 
 /// Imports the playlist bundle the web view sent in pieces, with its songs, themes and media.

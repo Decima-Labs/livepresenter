@@ -16,7 +16,7 @@ use glyphon::{
 };
 use livepresenter_api::Live;
 use livepresenter_api::SlideText;
-use livepresenter_api::layouts::{BoxStyle, Content};
+use livepresenter_api::layouts::{BoxStyle, Content, Frame};
 use livepresenter_api::library::{MediaId, Scaling, Slide};
 use livepresenter_api::props::{Corner, PropPlace, ShownProp};
 use livepresenter_api::screens::{
@@ -2571,6 +2571,14 @@ fn stage_frame() -> (u32, u32) {
 
 fn canvas_width() -> f32 {
     f32_from(canvas().0)
+}
+
+/// Whether the box covers the whole screen.
+pub fn fills_canvas(frame: Frame) -> bool {
+    let (width, height) = canvas();
+    (frame.x, frame.y) == (0, 0)
+        && u32::from(frame.width) >= width
+        && u32::from(frame.height) >= height
 }
 
 fn canvas_height() -> f32 {

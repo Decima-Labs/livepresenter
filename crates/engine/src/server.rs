@@ -16,7 +16,7 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post};
 use livepresenter_api::home::SINGER_FILE;
-use livepresenter_api::layouts::Items;
+use livepresenter_api::layouts::{Content, Items, Opacity, ShapeKind};
 use livepresenter_api::library::{
     Cue, MEDIA_FILE_MAX_BYTES, MediaId, MediaImport, MediaKind, PlaylistPlace, Scaling, Slide,
     SlideList,
@@ -46,7 +46,7 @@ use crate::macros::Macros;
 use crate::media::{self, Media};
 use crate::messages::Messages;
 use crate::ndi::Ndi;
-use crate::render::{Picture, Placed, Scene};
+use crate::render::{Picture, Placed, Scene, fills_canvas};
 use crate::screen_looks::ScreenLooks;
 use crate::songs::Songs;
 use crate::sound_outputs::Outlet;
@@ -1193,6 +1193,40 @@ fn check_named(shared: &Shared, cue: &Cue) -> Result<(), Box<Response>> {
     Ok(())
 }
 
+/// A video filling the screen behind a slide's other boxes becomes the slide's background, since a
+/// background plays and a box shows only a video's first frame.
+fn play_behind(shared: &Shared, slide: &mut Slide) {
+    let Slide::Text {
+        background,
+        items: Some(items),
+        ..
+    } = slide
+    else {
+        return;
+    };
+    let mut boxes = items.items().to_vec();
+    let Some(first) = boxes.first_mut() else {
+        return;
+    };
+    let (Content::Media { media, .. }, Ok(clear)) = (&first.content, Opacity::try_from(0)) else {
+        return;
+    };
+    if !fills_canvas(first.frame) || !shared.media.is_video(media) {
+        return;
+    }
+    let video = media.clone();
+    // A slide's boxes are never none, so one that held only the video keeps a clear box.
+    first.content = Content::Shape {
+        shape: ShapeKind::Rectangle,
+        fill: livepresenter_api::theme::Rgb([0; 3]),
+        opacity: clear,
+    };
+    if let Ok(boxes) = Items::try_from(boxes) {
+        *background = Some(video);
+        *items = boxes;
+    }
+}
+
 fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
     let (code, detail) = match cue {
         Cue::Song {
@@ -1208,7 +1242,12 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
             |theme| shared.themes.find(theme),
             shared.settings.get().ccli_licence,
         ) {
-            Some(slides) => return Ok(slides),
+            Some(mut slides) => {
+                for slide in &mut slides {
+                    play_behind(shared, slide);
+                }
+                return Ok(slides);
+            }
             None => (
                 ProblemCode::SongNotFound,
                 format!("no song is called {song}; see livepresenter song list"),
@@ -2648,12 +2687,7 @@ fn loop_videos(shared: &Shared, set: &SetLoop) {
 /// The background behind the live words, when it's a video.
 fn moving(shared: &Shared, background: Option<&MediaId>) -> Option<MediaId> {
     background
-        .filter(|media| {
-            matches!(
-                shared.media.slides(media).as_deref(),
-                Some([Slide::Video { .. }])
-            )
-        })
+        .filter(|media| shared.media.is_video(media))
         .cloned()
 }
 

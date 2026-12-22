@@ -270,6 +270,38 @@ print(relink["to"] == "wide" and len(relink["uses"]) == 3, after["missing"] == [
 [ "$relinked" = "True True True True True" ] && ok "media relink red wide points the playlist cue, layout picture and macro step at wide, and nothing is missing after" \
   || fail "media relink: $relinked $(head -c 300 "$evidence/relink.json") $(head -c 300 "$evidence/relink.err")"
 
+# A song's own background, a picture on one of its slides and a macro's prop, all naming one picture that is then deleted.
+setup_to /dev/null "$cli" media import "$files/red.png" --id gone
+setup_to "$files/laden.json" echo '{"id":"laden","title":"Laden","background":"gone","sections":[{"id":"v1","text":"ONE\n\nTWO","looks":[{"slide":1,"items":[{"frame":{"x":0,"y":0,"width":400,"height":300},"content":{"kind":"media","media":"gone","fit":"fit"}}]}]}]}'
+setup_to /dev/null "$cli" song add "$files/laden.json"
+setup_to /dev/null "$cli" macro add badge Badge <<< '[{"area":"live","type":"show_prop","media":"gone"}]'
+setup_to /dev/null "$cli" media delete gone --anyway
+"$cli" media missing > "$evidence/missing-song.json" 2>> "$log"
+[ "$(field "$evidence/missing-song.json" missing 2>> "$log")" = '[{"media": "gone", "kinds": ["image"], "was": "image", "uses": [{"kind": "song", "song": "laden"}, {"kind": "slide", "song": "laden", "section": "v1", "slide": 1}, {"kind": "macro", "macro": "badge", "step": 0}]}]' ] \
+  && ok "media missing names a song's background, a slide's picture and a macro's prop" || fail "a song's missing media: $(head -c 500 "$evidence/missing-song.json")"
+"$cli" media relink gone green > /dev/null 2> "$evidence/relink-boxed.err" && fail "a video was relinked into a slide's box" \
+  || { grep -qF "green is a video, and a place naming gone takes a picture" "$evidence/relink-boxed.err" && ok "relinking them to a video is refused, saying why" || fail "relinking to a video: $(head -c 300 "$evidence/relink-boxed.err")"; }
+"$cli" media relink gone wide > /dev/null 2>> "$log"
+"$cli" song show laden > "$evidence/relinked-song.json" 2>> "$log"
+[ "$("$cli" media missing 2>> "$log")" = '{"missing":[]}' ] && [ "$(grep -o '"wide"' "$evidence/relinked-song.json" | wc -l | tr -d ' ')" = 2 ] \
+  && ok "relinking them to a picture mends the song, its slide and the macro" || fail "relinking the song: $(head -c 400 "$evidence/relinked-song.json")"
+
+# dusk is black for its first half second, then blue, so a box holding its first frame alone stays black.
+boxed() { setup_to "$files/$1.json" printf '{"id":"%s","title":"%s","sections":[{"id":"v1","text":"ONE","looks":[{"slide":0,"items":[{"frame":{"x":0,"y":0,"width":%s,"height":%s},"content":{"kind":"media","media":"boxed-dusk","fit":"fill"}}]}]}]}' "$1" "$1" "$2" "$3"; }
+setup_to /dev/null "$cli" media import "$files/dusk.mp4" --id boxed-dusk
+boxed small 400 300
+boxed full 1920 1080
+"$cli" song add "$files/small.json" > /dev/null 2> "$evidence/boxed.err" && fail "a video went into a small slide box, where it never plays" \
+  || { grep -qF "boxed-dusk is a video" "$evidence/boxed.err" && ok "a video in a small box on a song slide is refused, saying where one goes" || fail "a video in a box: $(head -c 300 "$evidence/boxed.err")"; }
+setup_to /dev/null "$cli" song add "$files/full.json"
+"$cli" live cue '{"kind":"song","song":"full"}' > /dev/null 2>> "$log"
+moved() { "$cli" frame --out "$evidence/boxed-full.png" > /dev/null 2>> "$log" && near "$(band "$evidence/boxed-full.png" top)" 0000ff; }
+wait_for --within 20 "the full-screen video to move off its first frame" moved
+moved && ok "a video filling the screen behind a slide's words plays" || fail "a full-screen video stayed on its first frame: $(band "$evidence/boxed-full.png" top)"
+setup_to /dev/null "$cli" live clear
+for song in laden full; do setup_to /dev/null "$cli" song delete "$song"; done
+for media in gone boxed-dusk; do "$cli" media delete "$media" --anyway > /dev/null 2>> "$log"; done
+
 stop_engine
 start_engine "$home" "$ffmpeg_cache/bin" engine-restart
 "$cli" media list > "$evidence/list-restart.json" 2>> "$log"

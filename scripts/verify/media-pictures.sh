@@ -1,6 +1,6 @@
 #!/bin/bash
 # Proves: A folder of pictures imports as one presentation of a page per picture, from the CLI and from the app's Import,
-# in Finder's name order (2 before 10), each page titled by its picture's file name, skipping hidden files, other files and subfolders, each picture fitted to the
+# an iPhone's HEIC photos too, in Finder's name order (2 before 10), saying how many other files were left out, each page titled by its picture's file name, skipping hidden files, other files and subfolders, each picture fitted to the
 # screen and centred on black with its clear parts black; an empty folder or one of over 1000 pictures is refused before
 # anything is sent, in the CLI and the app; and a zip that claims to be pictures but holds words, a video, a sound, a picture
 # over 8192 pixels wide, an HLS playlist naming a local file or over 1000 entries is refused as `media_unreadable`, keeping nothing and leaving the engine up
@@ -24,6 +24,7 @@ paint 0x00FF00 180x320 "$folder/2.jpg"
 paint 0x0000FF@0.5 100x100,format=rgba "$folder/10 Notices.PNG"
 paint 0xFFFFFF 320x180 "$folder/.hidden.png"
 paint 0xFFFF00 9000x100 "$files/wide.png"
+setup_to /dev/null sips -s format heic "$folder/1.png" --out "$files/photo.heic"
 setup_to "$folder/notes.txt" printf 'not a picture\n'
 setup_to "$files/empty/notes.txt" printf 'not a picture\n'
 setup "$ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "sine=d=1" "$files/tone.wav"
@@ -71,6 +72,8 @@ pages() { find "$home/media/$1" -maxdepth 1 -name 'page-*.png' | wc -l | tr -d '
   && ok "the CLI imports a folder of three pictures, a text file, a hidden picture and a subfolder as a presentation of three pages, named for the folder" \
   || fail "importing the folder: $(head -c 300 "$evidence/import-easter.json") $(head -c 300 "$evidence/import-easter.err"), $(pages easter) pages"
 
+grep -qF "left out 1 file in" "$evidence/import-easter.err" && ok "and says one other file was left out" || fail "what the folder left out: $(head -c 300 "$evidence/import-easter.err")"
+
 page easter 0; page easter 1; page easter 2
 looks easter 0 960 540 ff0000 4 4 ff0000 1914 1074 ff0000 \
   && ok "page 1 is 1.png, a wide picture filling the screen" || fail "page 1 isn't 1.png filling the screen"
@@ -81,6 +84,13 @@ looks easter 2 960 540 000080 500 540 000080 300 540 000000 1620 540 000000 \
 "$cli" live status > "$evidence/live-easter-2.json" 2>> "$log"
 [ "$(python3 -I -c 'import json,sys; f=lambda v: v.get("title") if isinstance(v,dict) and v.get("kind")=="page" else next((t for t in map(f, v.values() if isinstance(v,dict) else v if isinstance(v,list) else []) if t), None); print(f(json.load(open(sys.argv[1]))))' "$evidence/live-easter-2.json" 2>/dev/null)" = "10 Notices" ] \
   && ok "page 3 is titled 10 Notices, its file's name, not by its page number" || fail "page 3's title: $(head -c 400 "$evidence/live-easter-2.json")"
+
+setup mkdir -p "$files/phone"
+setup cp "$files/photo.heic" "$files/phone/1.heic"
+"$cli" media import "$files/phone" --id phone > /dev/null 2> "$evidence/import-phone.err"
+page phone 0
+looks phone 0 960 540 ff0000 && ok "a folder of an iPhone's HEIC photos imports, and one shows" || fail "HEIC photos in a folder: $(head -c 300 "$evidence/import-phone.err")"
+"$cli" media delete phone > /dev/null 2>> "$log"
 
 # client <name> <folder> <words>: the CLI refuses the folder with those words before sending it, and nothing is kept
 client() {
@@ -115,7 +125,7 @@ ask idle 'await d.until(s=>s.link==="up"&&s.importBtn)'
 # chosen <folder>: Import, then A folder of pictures, with the folder handed over as the picker would
 chosen() { printf 'd.pickFolder=async()=>%s;try{d.$("#importBtn").click();await d.until(s=>s.chooser);d.$("#impFolder").click();' "$(python3 -I -c 'import json,sys; print(json.dumps(sys.argv[1]))' "$1")"; }
 ask app-sheet "$(chosen "$folder")"'await d.until(s=>s.pptx&&s.pptxSize.includes("pictures"))}finally{delete d.pickFolder}'
-[ "$(ui app-sheet pptxH)" = "Import a folder of pictures" ] && [ "$(ui app-sheet pptxFile)" = "Easter Morning" ] && [[ "$(ui app-sheet pptxSize)" == "3 pictures · "* ]] && [ "$(ui app-sheet pptxOff)" = False ] \
+[ "$(ui app-sheet pptxH)" = "Import a folder of pictures" ] && [ "$(ui app-sheet pptxFile)" = "Easter Morning" ] && [[ "$(ui app-sheet pptxSize)" == "3 pictures · "*" · 1 other file left out" ]] && [ "$(ui app-sheet pptxOff)" = False ] \
   && ok "A folder of pictures in Import shows the folder's name and its three pictures before anything is sent" || fail "the folder sheet: $(cat "$evidence/app-sheet.json")"
 
 ask app-in 'd.$("#pptxImport").click();await d.until(s=>!s.pptx&&s.cue==="Easter Morning"&&s.cards.length===3)'

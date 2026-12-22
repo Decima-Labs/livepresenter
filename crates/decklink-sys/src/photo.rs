@@ -15,6 +15,8 @@ use core_foundation::string::{CFString, CFStringRef};
 const PHOTO_TYPES: [&str; 3] = ["public.jpeg", "public.heic", "public.heif"];
 const ALPHA_PREMULTIPLIED_LAST: u32 = 1;
 const INTERPOLATION_HIGH: i32 = 3;
+/// How `VideoToolbox` names HEVC, which a HEIF photo's tiles are stored in.
+const HEVC: u32 = u32::from_be_bytes(*b"hvc1");
 
 #[repr(C)]
 struct Rect {
@@ -65,6 +67,20 @@ unsafe extern "C" {
     fn CGContextSetInterpolationQuality(context: CFTypeRef, quality: i32);
     fn CGContextDrawImage(context: CFTypeRef, rect: Rect, image: CFTypeRef);
     static kCGColorSpaceSRGB: CFStringRef;
+}
+
+#[allow(unsafe_code)]
+#[link(name = "VideoToolbox", kind = "framework")]
+unsafe extern "C" {
+    fn VTIsHardwareDecodeSupported(codec: u32) -> u8;
+}
+
+/// Loads the decoder a HEIF photo needs, so a process that then gives up opening files can still
+/// read one. Without this its photo comes out blank, and `ImageIO` reports nothing.
+pub fn load_heif_decoder() {
+    #[allow(unsafe_code)]
+    // SAFETY: the call takes a plain number and touches nothing of ours.
+    let _ = unsafe { VTIsHardwareDecodeSupported(HEVC) };
 }
 
 /// An opened JPEG or HEIF photo.
@@ -184,7 +200,8 @@ impl Photo {
     }
 }
 
-/// `image` drawn over clear pixels at `width` x `height` in sRGB, as 8-bit RGBA rows.
+/// `image` drawn over clear pixels at `width` x `height` in sRGB, as 8-bit RGBA rows; None when
+/// nothing is drawn, which is all that shows its decoding failed.
 fn draw(image: &CFType, width: u32, height: u32) -> Option<Vec<u8>> {
     let (w, h) = (usize::try_from(width).ok()?, usize::try_from(height).ok()?);
     let mut pixels = vec![0_u8; w.checked_mul(h)?.checked_mul(4)?];
@@ -224,7 +241,7 @@ fn draw(image: &CFType, width: u32, height: u32) -> Option<Vec<u8>> {
         CGContextDrawImage(context.as_CFTypeRef(), rect, image.as_CFTypeRef());
     }
     drop(context);
-    Some(pixels)
+    pixels.iter().any(|byte| *byte != 0).then_some(pixels)
 }
 
 fn key(name: CFStringRef) -> CFString {

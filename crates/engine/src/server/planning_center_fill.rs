@@ -286,9 +286,18 @@ fn song(shared: &Shared, item: &Item) -> Option<Found> {
     })
 }
 
-/// The Bible passage a title such as "Scripture: John 3:16-17" names, in the first translation.
+/// The Bible passage a title such as "Scripture: John 3:16-17" names, in the translation Scripture
+/// opens in.
 fn passage(shared: &Shared, title: &Label) -> Option<Found> {
-    let bible = shared.bibles.list().bibles.into_iter().next()?.id;
+    let held = shared.bibles.list().bibles;
+    let picked = shared.settings.get().bible;
+    let bible = held
+        .iter()
+        .find(|bible| Some(&bible.id) == picked.as_ref())
+        .or_else(|| held.iter().find(|bible| bible.id.to_string() == "kjv"))
+        .or_else(|| held.first())?
+        .id
+        .clone();
     let written = title.as_str();
     let tail = written.split_once(':').map(|(_, rest)| rest.trim());
     let verses = std::iter::once(written)
@@ -297,7 +306,12 @@ fn passage(shared: &Shared, title: &Label) -> Option<Found> {
         .find_map(|text| shared.bibles.lookup(&bible, text).ok())?;
     Some(Found {
         by: PlanningCenterFillBy::Passage,
-        with: Label::try_from(verses.reference).ok()?,
+        with: Label::try_from(format!(
+            "{} {}",
+            verses.reference,
+            bible.to_string().to_uppercase()
+        ))
+        .ok()?,
         cue: Some(Cue::Scripture {
             r#macro: None,
             bible,
