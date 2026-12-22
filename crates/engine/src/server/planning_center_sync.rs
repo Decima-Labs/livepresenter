@@ -142,7 +142,7 @@ pub(super) struct Taken {
 
 /// What the plan last made of a playlist pulled before. For one pulled before it was linked, every
 /// item that could have come from a plan counts as the plan's.
-pub(super) fn before(shared: &Shared, id: &PlaylistId, items: &[Cue]) -> Taken {
+pub(super) fn before(shared: &Shared, id: &PlaylistId, standing: &[Cue], plan: &[Item]) -> Taken {
     shared
         .planning_center
         .linked()
@@ -150,15 +150,37 @@ pub(super) fn before(shared: &Shared, id: &PlaylistId, items: &[Cue]) -> Taken {
         .find(|kept| kept.link.playlist == *id)
         .map_or_else(
             || Taken {
-                ours: items.iter().filter_map(key).collect(),
+                ours: standing.iter().filter_map(key).collect(),
                 ..Taken::default()
             },
             |kept| Taken {
+                sung: Some(given(shared, &kept, plan)),
                 ours: kept.ours,
-                sung: kept.sung,
                 held: None,
             },
         )
+}
+
+/// The arrangements the plan had given at its last read. A link an older build kept has none, so
+/// they're the ones of the songs the plan sings now just as it did then; any other song's is left
+/// unknown.
+fn given(shared: &Shared, linked: &LinkedPlan, plan: &[Item]) -> Vec<Sung> {
+    if let Some(sung) = &linked.sung {
+        return sung.clone();
+    }
+    let now: Vec<Seen> = plan.iter().map(Item::seen).collect();
+    let as_it_was = plan
+        .iter()
+        .zip(&now)
+        .filter(|(_, item)| titled(&linked.seen, &item.title).eq(titled(&now, &item.title)))
+        .map(|(item, _)| item.clone())
+        .collect();
+    let (cues, _, _) = super::planning_center_routes::match_items(shared, as_it_was);
+    cues.iter().filter_map(sung).collect()
+}
+
+fn titled<'a>(seen: &'a [Seen], title: &'a str) -> impl Iterator<Item = &'a Seen> {
+    seen.iter().filter(move |item| item.title == title)
 }
 
 /// Brings a plan's fresh items into a playlist's standing ones, keeping the live item where it is.
@@ -197,13 +219,10 @@ async fn take(shared: &Shared, linked: LinkedPlan, items: Vec<Item>) -> LinkedPl
         },
         ..linked.clone()
     };
+    let given = given(shared, &linked, &items);
     if seen == linked.seen && !linked.holding {
-        let sung = linked.sung.or_else(|| {
-            let (cues, _, _) = super::planning_center_routes::match_items(shared, items);
-            Some(cues.iter().filter_map(sung).collect())
-        });
         return LinkedPlan {
-            sung,
+            sung: Some(given),
             ..fresh_check
         };
     }
@@ -213,7 +232,7 @@ async fn take(shared: &Shared, linked: LinkedPlan, items: Vec<Item>) -> LinkedPl
     let saved = shared.songs.playlist_change(&id, |playlist| {
         let was = Taken {
             ours: linked.ours.clone(),
-            sung: linked.sung.clone(),
+            sung: Some(given),
             held: None,
         };
         let (items, made) = bring(shared, &playlist.items, cues, was, live);
@@ -323,7 +342,8 @@ fn merged(
         }
         let Some(item) = now.get(at) else { continue };
         if Some(at) == live_at {
-            sung_now.extend(last);
+            let has_it = sung(item) == sung(&cue);
+            sung_now.extend(if has_it { sung(&cue) } else { last });
             out.push(item.clone());
         } else {
             sung_now.extend(sung(&cue));
@@ -357,8 +377,8 @@ fn merged(
 }
 
 /// The standing item, taking the plan's arrangement when the plan has changed it since it `last`
-/// gave one. A plan that stops naming one leaves one the operator set, and so does one whose last
-/// arrangement isn't known.
+/// gave one, or when what it last gave isn't known. A plan that names none leaves one the operator
+/// set.
 fn carried(item: &Cue, fresh: &Cue, last: Option<&Sung>) -> Cue {
     let mut kept = item.clone();
     if let (
@@ -369,7 +389,7 @@ fn carried(item: &Cue, fresh: &Cue, last: Option<&Sung>) -> Cue {
         Cue::Song { arrangement, .. },
     ) = (&mut kept, fresh)
     {
-        let takes = last.map_or(standing.is_none(), |last| {
+        let takes = last.map_or(arrangement.is_some(), |last| {
             *arrangement != last.arrangement
                 && (arrangement.is_some() || *standing == last.arrangement)
         });
