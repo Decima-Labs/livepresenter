@@ -6,7 +6,8 @@
 # it back. A song brought in some other way while the card offers ways in moves it on to the screens step, and once a
 # slide goes live the card tucks into a corner off the slides until Open brings it back. Start makes Sample service and
 # goes on to the screens step, which with only the Mac's own display says to plug in the projector and changes nothing.
-# Connect goes through the screens step to Setup › Planning Center with the application ID box ready to type in. Then,
+# Connect goes through the screens step to Setup › Planning Center with the application ID box ready to type in. With
+# the projector that filled by itself unplugged, before or after the screens step opens, Use these still finishes. Then,
 # on a second empty home with a made-up ProPresenter library in the app's Documents › ProPresenter and two displays
 # beside the Mac's own, the card finds that folder on its own, one click brings its song over, its Brought over sheet
 # sits over the screens step's card, which waits hidden until Done, the screens step suggests the projector for the audience and the second display for the stage, and Use these puts each full screen
@@ -78,12 +79,32 @@ ask pco 'openWelcome();await d.until(s=>s.welcome&&s.ways.length===3);d.$("[data
 [ "$(ui pco pane)" = pco ] && [ "$(ui pco active)" = pcoAppId ] \
   && ok "Connect Planning Center goes through the screens step to Setup › Planning Center, the application ID box ready" || fail "Connect: $(cat "$evidence/pco.json")"
 
+projector='{"id":"2","name":"EPSON PJ","width":1920,"height":1080,"x":3024,"y":0,"main":false}'
+# audience <test>: whether the engine's audience screen, a, passes the test
+audience() { "$cli" screens displays 2>> "$log" | python3 -I -c 'import json,sys; a={s["screen"]: s for s in json.load(sys.stdin)["screens"]}["audience"]; sys.exit(0 if eval(sys.argv[1]) else 1)' "$1"; }
+waiting="a['on'] is None and a['chosen'].get('connected') is False"
+to_screens='openWelcome();await d.until(s=>s.welcome&&s.ways.length===3);d.$("[data-way=pco]").click();await d.until(s=>s.title==="Your screens"&&s.use)'
+use='d.$("#welcomeUse").click();await d.until(s=>!s.welcome||s.err!=="")'
+setup_to "$scratch/displays.json" printf '[%s,%s]\n' "$mac" "$projector"
+wait_for "EPSON PJ to fill by itself" 'audience "a[\"on\"] == \"2\""' '"$cli" screens displays'
+ask fills "$to_screens"
+setup_to "$scratch/displays.json" printf '[%s]\n' "$mac"
+wait_for "the engine to see EPSON PJ unplugged" 'audience "$waiting"' '"$cli" screens displays'
+ask fills-out "$use"
+[ "$(ui fills picks)" = '[["audience", "display:2"], ["stage", "off"]]' ] && [ "$(ui fills-out welcome)" = False ] && audience "$waiting" \
+  && ok "with EPSON PJ filled by itself and unplugged while the screens step is up, Use these finishes and the audience screen waits for it" \
+  || fail "Use these with EPSON PJ unplugged meanwhile: $(cat "$evidence/fills.json") then $(cat "$evidence/fills-out.json")"
+ask out "$to_screens;window.onTop=[d.\$('[data-welcome-screen=audience]').selectedOptions[0]?.textContent??'nothing']"
+ask out-used "$use"
+[ "$(ui out onTop)" = '["EPSON PJ (not connected)"]' ] && [ "$(ui out-used welcome)" = False ] && audience "$waiting" && [ ! -e "$home/displays.json" ] \
+  && ok "opened with EPSON PJ out, the screens step shows the audience screen on EPSON PJ (not connected), and Use these finishes and chooses nothing" \
+  || fail "Use these with EPSON PJ out: $(cat "$evidence/out.json") then $(cat "$evidence/out-used.json")"
+
 exec 3>&-
 stop "$app_pid"
 stop "$engine_pid"
 home="$scratch/home2"
 export LIVEPRESENTER_HOME="$home"
-projector='{"id":"2","name":"EPSON PJ","width":1920,"height":1080,"x":3024,"y":0,"main":false}'
 stage='{"id":"3","name":"Stage TV","width":1920,"height":1080,"x":4944,"y":0,"main":false}'
 setup_to "$scratch/displays.json" printf '[%s,%s,%s]\n' "$mac" "$projector" "$stage"
 library="$scratch/mac2/Documents/ProPresenter"
@@ -139,8 +160,7 @@ assert screens["audience"]["on"] == "2" and screens["audience"]["full_screen"], 
 assert screens["stage"]["on"] == "3" and screens["stage"]["full_screen"], screens
 PY
 setup_to "$scratch/displays.json" printf '[%s,%s]\n' "$mac" "$stage"
-unplugged() { "$cli" screens displays 2>> "$log" | python3 -I -c 'import json,sys; a={s["screen"]: s for s in json.load(sys.stdin)["screens"]}["audience"]; sys.exit(0 if a.get("on") is None and a["chosen"].get("connected") is False else 1)'; }
-wait_for "the engine to see EPSON PJ unplugged" unplugged '"$cli" screens displays' \
+wait_for "the engine to see EPSON PJ unplugged" 'audience "$waiting"' '"$cli" screens displays' \
   && ok "with EPSON PJ unplugged after Use these, the audience screen shows nowhere and says EPSON PJ isn't connected, rather than moving onto Stage TV" \
   || fail "after unplugging EPSON PJ the engine's screens: $("$cli" screens displays 2>&1 | head -c 600)"
 setup_to "$scratch/displays.json" printf '[%s,%s,%s]\n' "$mac" "$projector" "$stage"

@@ -2892,10 +2892,18 @@ async function welcomeChoose() {
   bringFolder(folder, fault);
 }
 
+const chosenFor = (screen) => app.displays?.screens?.find((s) => s.screen === screen)?.chosen;
+
 function placeOf(screen) {
-  const chosen = app.displays?.screens?.find((s) => s.screen === screen)?.chosen;
+  const chosen = chosenFor(screen);
   return !chosen ? null : chosen.to === "display" ? `display:${chosen.display}` : chosen.to;
 }
+
+// The displays a screen can go on: those connected, and the one it waits for while that's unplugged.
+const displayOptions = (chosen) => [
+  ...(app.displays?.displays ?? []).map((d) => el("option", { value: `display:${d.id}` }, d.main ? `${d.name} (this Mac's screen)` : d.name)),
+  ...(chosen?.to === "display" && !chosen.connected ? [el("option", { value: `display:${chosen.display}` }, `${chosen.name} (not connected)`)] : []),
+];
 
 // This Mac's own display is the operator's, so the first other display gets the room's slides
 // and a second the stage; a screen with no display to suggest stays where it is.
@@ -2919,9 +2927,8 @@ async function welcomeScreens(then = null) {
 }
 
 function welcomeScreenRow(screen, label) {
-  const displays = app.displays.displays ?? [];
   const select = el("select", { className: "input sm", ariaLabel: `The ${screen} screen shows on` },
-    ...displays.map((d) => el("option", { value: `display:${d.id}` }, d.main ? `${d.name} (this Mac's screen)` : d.name)),
+    ...displayOptions(chosenFor(screen)),
     el("option", { value: "window" }, "A window"),
     el("option", { value: "off" }, "Not shown"));
   select.dataset.welcomeScreen = screen;
@@ -2959,9 +2966,12 @@ async function welcomeUse() {
   welcome.busy = true;
   renderWelcome();
   // A display picked is kept by name even when it's where the screen already is, so unplugging
-  // it later says so instead of moving the screen onto whatever display is left.
+  // it later says so instead of moving the screen onto whatever display is left. One unplugged
+  // since can't be chosen, so a screen already waiting for it goes on waiting.
+  await loadDisplays();
+  const connected = (value) => app.displays?.displays?.some((d) => `display:${d.id}` === value);
   for (const [screen, value] of Object.entries(welcome.picks)) {
-    if (!value || (value === placeOf(screen) && !value.startsWith("display:"))) continue;
+    if (!value || (value === placeOf(screen) && !connected(value))) continue;
     await displayChoose(screen, value.startsWith("display:") ? { to: "display", display: value.slice("display:".length), full_screen: true } : { to: value });
     if (app.displays?.fault) {
       welcome.busy = false;
@@ -8700,8 +8710,7 @@ function displayPicker(screen, up) {
   const chosen = at.chosen;
   const select = el("select", { className: "input", disabled: !up, "data-shows-on": screen, ariaLabel: `The ${SCREEN_NAMES[screen]} screen shows on` },
     el("option", { value: "window" }, "A window"),
-    ...displays.displays.map((d) => el("option", { value: `display:${d.id}` }, d.main ? `${d.name} (this Mac's screen)` : d.name)),
-    ...(chosen.to === "display" && !chosen.connected ? [el("option", { value: `display:${chosen.display}` }, `${chosen.name} (not connected)`)] : []),
+    ...displayOptions(chosen),
     el("option", { value: "off" }, "Not shown"));
   select.value = chosen.to === "display" ? `display:${chosen.display}` : chosen.to;
   const full = el("button", { type: "button", className: "check", "data-full-screen": screen, disabled: !up || chosen.to !== "display" }, "Full screen");
