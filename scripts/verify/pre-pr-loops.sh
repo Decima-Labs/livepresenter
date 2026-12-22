@@ -7,7 +7,7 @@
 # run starts first a loop it has never timed and then the ones that last took longest, longest first, and keeps the time each took; that a run
 # whose parent, as pre-pr is, ends with TERM, and a run killed with KILL, each leave nothing their loop started running,
 # in its group or out of it; that a loop whose header
-# says "# Runs alone:" ran with no other loop running; that two runs at once, as two worktrees' pre-pr runs are,
+# says "# Runs alone:" ran with no other loop running, not even one of another run; that two runs at once, as two worktrees' pre-pr runs are,
 # never run two loops whose headers name the same port in "# Serial: port <n>" beside each other; that each loop's output prints in one piece; and that a failing
 # loop fails the run naming it, "FAILED at loop <name>", while the output of the loops that passed still prints; that a
 # loop's writer into a closed pipe dies of SIGPIPE and one past the file size limit of SIGXFSZ; that a loop's child
@@ -57,6 +57,7 @@ setup mkdir -p "$loops/runs"
 for n in 1 2 3 4 5 6 7 8; do made "quick-$n.sh" 1 0; done
 for n in 1 2 3 4 5 6 7 8 9 10 11 12; do made "group-$n.sh" 1 0 "# Proves: a made-up loop" 6; done
 made timed.sh 1 0 "# Runs alone: it times itself"
+made long.sh 2 0
 # Each run takes slots in a pool of its own, reading the load the step says, so the Mac's real loops never hold it up.
 setup mkdir -p "$loops/slots"
 # occupy: another process takes four of the pool's six slots, as other pre-prs' loops do, until vacate.
@@ -98,6 +99,22 @@ for i in range(0, 27, 3):
     name = blocks[i].split(" ")[0]
     assert blocks[i:i + 3] == [f"{name} line {n}" for n in (1, 2, 3)], blocks[i:i + 3]
 PY
+
+# Another worktree's run has a loop going when this one comes to its alone loop, and starts more while that runs.
+tag=alone
+rm -f "${loops:?}/runs/"*
+"$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --times "$loops/times" --load 0 long.sh > /dev/null 2> "$evidence/alone-long.err" &
+long_run=$!
+wait_for "the other run's loop to be running" '[ -e "$loops/runs/long.sh.on" ]'
+"$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --times "$loops/times" --load 0 timed.sh > /dev/null 2> "$evidence/alone.err" &
+timed_run=$!
+wait_for "the alone loop to be running" '[ -e "$loops/runs/timed.sh.on" ]'
+"$root/scripts/check/run_loops.sh" --dir "$loops" --slots "$loops/slots" --times "$loops/times" --load 0 quick-1.sh quick-2.sh > /dev/null 2> "$evidence/alone-quick.err"; code_quick=$?
+wait "$long_run"; code_long=$?
+wait "$timed_run"; code_timed=$?
+[ "$code_long$code_timed$code_quick" = 000 ] && ! grep -qv '^--$' "$loops/runs/timed.sh.beside" && ! grep -q timed "$loops/runs/"{long,quick-1,quick-2}.sh.beside \
+  && ok "an alone loop waited for another run's loop to end, and no loop of any run started until it had" \
+  || fail "an alone loop beside other runs' loops: exits $code_long $code_timed $code_quick, beside it: $(tr '\n' ' ' < "$loops/runs/timed.sh.beside")"
 
 # Two runs at once, as two worktrees' pre-pr runs are, each with a loop naming the same port in "# Serial:".
 # A made-up port, so the real loops' locks never hold this one up.
