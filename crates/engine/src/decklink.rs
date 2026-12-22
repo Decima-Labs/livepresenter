@@ -38,9 +38,9 @@ const STUCK: &str =
 const UNFINISHED: &str =
     "the DeckLink card hasn't finished that change; read the output's status to see where it ended";
 const OFF: &str = "DeckLink output is off; see the engine log";
-/// The most sound, in interleaved stereo samples, that waits for a card: a second, so a card that
-/// falls behind loses the oldest rather than playing later and later behind the picture.
-const SOUND_HELD: usize = 48_000 * 2;
+/// The most sound, in interleaved stereo samples, that waits for a card: 120 ms, just over what
+/// the mix writes ahead, as after a stall any older would keep it behind the picture.
+const SOUND_HELD: usize = 48_000 * 2 * 12 / 100;
 /// Formats a mode may offer, best first: BGRA needs no conversion, and 10-bit keeps more of the
 /// picture than 8-bit YUV when the card converts.
 const PREFERRED: [PixelFormat; 4] = [
