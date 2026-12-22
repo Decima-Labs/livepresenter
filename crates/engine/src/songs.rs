@@ -113,7 +113,7 @@ pub struct Songs {
     lyrics: ThemeId,
     library: Shelf<Song>,
     playlists: Shelf<Playlist>,
-    places: Places,
+    pub(crate) places: Places,
     usage: Shelf<SongUse>,
     pub(crate) merges: Shelf<crate::merge::MergeRecord>,
 }

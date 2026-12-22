@@ -4,13 +4,16 @@
 //! ProPresenter's do; Trigger Slide then puts up that item's slide.
 
 use axum::extract::{Extension, State};
-use livepresenter_api::library::{Cue, PlaylistId, PlaylistPlace};
+use livepresenter_api::library::{Cue, MediaId, PlaylistId, PlaylistPlace};
 use livepresenter_api::midi::{ProAction, ProHeard};
 use livepresenter_api::songs::SectionId;
 use livepresenter_api::{Command, Live, State as Screens};
 use serde_json::{Value, json};
 
-use super::{Shared, UserEvent, ask};
+use super::{
+    Reached, Shared, Step, UserEvent, ask, beyond, end_on, item_at, landed_on, past_sound, placed,
+};
+use crate::midi::Picked;
 use crate::tokens::Caller;
 
 /// Runs `action` with the note's velocity, as `caller`, and says what it did.
@@ -41,7 +44,8 @@ pub(super) async fn run(
         ProAction::SelectItem => select_item(shared, number).await,
         ProAction::TriggerSlide => trigger_slide(shared, caller, number).await,
         ProAction::NextItem | ProAction::PreviousItem => {
-            step_item(shared, caller, action == ProAction::NextItem).await
+            let next = action == ProAction::NextItem;
+            step_item(shared, caller, if next { Step::Next } else { Step::Back }).await
         }
         _ => match body(shared, action, number).await {
             Ok(body) => send(shared, caller, body).await.map(|()| None),
@@ -72,6 +76,8 @@ async fn body(shared: &Shared, action: ProAction, number: usize) -> Result<Value
         ProAction::ClearBackground => clear(json!(["media"])),
         ProAction::ClearProps => clear(json!(["props"])),
         ProAction::ClearMessages => clear(json!(["message"])),
+        ProAction::ClearAudio => clear(json!(["audio"])),
+        ProAction::BailToLogo => json!({ "type": "show_prop", "media": logo(shared)? }),
         ProAction::VideoToStart => json!({ "type": "seek", "position_ms": 0 }),
         ProAction::VideoPlay => json!({ "type": "play" }),
         ProAction::VideoPause => json!({ "type": "pause" }),
@@ -96,6 +102,12 @@ async fn body(shared: &Shared, action: ProAction, number: usize) -> Result<Value
         }
         _ => return Err("LivePresenter doesn't run this ProPresenter MIDI action".to_owned()),
     })
+}
+
+/// The church's logo, which Clear to Logo puts up as F12 does.
+pub(super) fn logo(shared: &Shared) -> Result<MediaId, String> {
+    let logo = shared.settings.get().logo;
+    logo.ok_or_else(|| "no logo is chosen in Media".to_owned())
 }
 
 /// What the screens show now.
@@ -136,14 +148,14 @@ fn at(index: usize) -> u32 {
 fn select_playlist(shared: &Shared, number: usize) -> Result<Option<SectionId>, String> {
     let playlists = shared.songs.playlists().playlists;
     let playlist = nth(&playlists, number, "playlist")?;
-    shared.midi_seen.pick(Some(playlist.id.clone()), None);
+    shared.midi_seen.pick(Picked::Playlist(playlist.id.clone()));
     Ok(None)
 }
 
 async fn select_item(shared: &Shared, number: usize) -> Result<Option<SectionId>, String> {
-    let playlist = match shared.midi_seen.picked().0 {
-        Some(playlist) => playlist,
-        None => {
+    let playlist = match shared.midi_seen.picked() {
+        Picked::Playlist(playlist) | Picked::Item(PlaylistPlace { playlist, .. }, _) => playlist,
+        Picked::Nothing => {
             live_item(shared)
                 .await?
                 .1
@@ -151,10 +163,10 @@ async fn select_item(shared: &Shared, number: usize) -> Result<Option<SectionId>
                 .playlist
         }
     };
-    nth(&items(shared, &playlist)?, number, "item")?;
-    shared
-        .midi_seen
-        .pick(Some(playlist), Some(at(number.saturating_sub(1))));
+    let cue = nth(&items(shared, &playlist)?, number, "item")?.clone();
+    let at = at(number.saturating_sub(1));
+    let place = PlaylistPlace { playlist, at };
+    shared.midi_seen.pick(Picked::Item(place, cue));
     Ok(None)
 }
 
@@ -164,12 +176,10 @@ async fn trigger_slide(
     number: usize,
 ) -> Result<Option<SectionId>, String> {
     let (cue, from) = match shared.midi_seen.picked() {
-        (Some(playlist), Some(item)) => {
-            let cue = items(shared, &playlist)?
-                .get(item as usize)
-                .cloned()
-                .ok_or("the picked item is gone")?;
-            (cue, Some(PlaylistPlace { playlist, at: item }))
+        Picked::Item(place, cue) => {
+            let place = placed(shared, place, &cue).ok_or("the picked item is gone")?;
+            let cue = item_at(shared, &place).ok_or("the picked item is gone")?;
+            (cue, Some(place))
         }
         _ => live_item(shared).await?,
     };
@@ -177,38 +187,41 @@ async fn trigger_slide(
     show(shared, caller, cue, at(slide), from).await
 }
 
-/// The item after or before the live one in its playlist, stepping over headers, at its start.
+/// The item after or before the live one in its playlist, wherever that now is, at its first slide
+/// that is on; it plays a sound item, and goes on from one played since.
 async fn step_item(
     shared: &Shared,
     caller: &Caller,
-    forward: bool,
+    step: Step,
 ) -> Result<Option<SectionId>, String> {
-    let from = live_item(shared)
-        .await?
-        .1
-        .ok_or("the live item isn't from a playlist")?;
-    let items = items(shared, &from.playlist)?;
-    let mut index = from.at as usize;
-    let cue = loop {
-        index = if forward {
-            index.checked_add(1)
-        } else {
-            index.checked_sub(1)
-        }
+    let state = screens(shared).await?;
+    let place = match state.live {
+        Live::Cue {
+            cue,
+            from: Some(from),
+            ..
+        } => placed(shared, *from, &cue),
+        _ => None,
+    }
+    .ok_or("the live item isn't from a playlist")?;
+    let place = past_sound(shared, state.landed, &place, step).unwrap_or(place);
+    let reached = beyond(shared, &place, step)
+        .await
         .ok_or("there's no item that way in the playlist")?;
-        let cue = items
-            .get(index)
-            .ok_or("there's no item that way in the playlist")?;
-        if !cue.is_header() {
-            break cue.clone();
+    shared.midi_seen.pick(Picked::Nothing);
+    match reached {
+        Reached::Slide(up) => {
+            let slide = end_on(shared, &up.cue, Step::Next).unwrap_or(up.slide);
+            show(shared, caller, up.cue, slide, up.from).await
         }
-    };
-    shared.midi_seen.pick(None, None);
-    let place = PlaylistPlace {
-        playlist: from.playlist,
-        at: at(index),
-    };
-    show(shared, caller, cue, 0, Some(place)).await
+        Reached::Sound(place, media) => {
+            let played = landed_on(shared, place, media).await;
+            if !played.status().is_success() {
+                return Err(format!("the sound was refused with {}", played.status()));
+            }
+            Ok(None)
+        }
+    }
 }
 
 /// Puts up `cue` at `slide`, and says which song section that slide is in.

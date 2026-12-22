@@ -1843,7 +1843,8 @@ impl Stepless {
 }
 
 /// The live item's slide one step from the one showing; past either end of an item that went up
-/// from a playlist, the playlist's next item's first slide or the one before's last.
+/// from a playlist, or from one deleted since, the playlist's next item's first slide or the one
+/// before's last.
 async fn stepped(shared: &Shared, step: Step) -> Result<Reached, Stepless> {
     let state = ask(&shared.proxy, None, UserEvent::State)
         .await
@@ -1872,30 +1873,22 @@ async fn stepped(shared: &Shared, step: Step) -> Result<Reached, Stepless> {
         && matches!(step, Step::Next)
         && let Some(back) = remembered(&shared.set_aside)
     {
-        return back_to(shared, back);
+        return back_to(shared, back).await;
     }
-    let count = cue_slides(shared, &cue)
-        .map(|slides| slides.len())
-        .map_err(|_| Stepless::Gone)?;
     let from = from.and_then(|place| placed(shared, place, &cue));
-    let landed = state.landed.map(|place| {
-        let sound = |cue: &Cue| matches!(cue, Cue::Media { .. });
-        shared.songs.place_now(&place, sound).unwrap_or(place)
-    });
     if let Some(place) = &from
-        && let Some(sound) = landed.filter(|sound| {
-            sound.playlist == place.playlist
-                && match step {
-                    Step::Next => sound.at > place.at,
-                    Step::Back => sound.at < place.at,
-                }
-        })
+        && let Some(sound) = past_sound(shared, state.landed, place, step)
     {
         return beyond(shared, &sound, step)
             .await
             .ok_or(Stepless::PlaylistEdge(step));
     }
     let cue = as_it_stands(shared, from.as_ref(), cue);
+    let count = match cue_slides(shared, &cue) {
+        Ok(slides) => slides.len(),
+        Err(_) if from.is_some() => 0,
+        Err(_) => return Err(Stepless::Gone),
+    };
     let count = u32::try_from(count).unwrap_or(u32::MAX);
     let off = switched_off(shared, &cue);
     let to = match step {
@@ -1911,19 +1904,41 @@ async fn stepped(shared: &Shared, step: Step) -> Result<Reached, Stepless> {
     }
 }
 
+/// The sound item the steps have landed on since the live one at the place, the step's way of it.
+fn past_sound(
+    shared: &Shared,
+    landed: Option<PlaylistPlace>,
+    place: &PlaylistPlace,
+    step: Step,
+) -> Option<PlaylistPlace> {
+    let sound = |cue: &Cue| matches!(cue, Cue::Media { .. });
+    landed
+        .map(|landed| shared.songs.place_now(&landed, sound).unwrap_or(landed))
+        .filter(|sound| {
+            sound.playlist == place.playlist
+                && match step {
+                    Step::Next => sound.at > place.at,
+                    Step::Back => sound.at < place.at,
+                }
+        })
+}
+
 fn remembered(slot: &Mutex<Option<ShowCue>>) -> Option<ShowCue> {
     slot.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
-/// The playlist slide a picture, video or live input went up over, at its place found again.
-fn back_to(shared: &Shared, back: ShowCue) -> Result<Reached, Stepless> {
-    let count = cue_slides(shared, &back.cue)
-        .map(|slides| slides.len())
-        .map_err(|_| Stepless::Gone)?;
-    if usize::try_from(back.slide).is_ok_and(|slide| slide >= count) {
-        return Err(Stepless::Gone);
-    }
+/// The playlist slide a picture, video or live input went up over, at its place found again, or
+/// the item after it once it is deleted.
+async fn back_to(shared: &Shared, back: ShowCue) -> Result<Reached, Stepless> {
     let from = back.from.and_then(|place| placed(shared, place, &back.cue));
+    let there = cue_slides(shared, &back.cue)
+        .is_ok_and(|slides| usize::try_from(back.slide).is_ok_and(|slide| slide < slides.len()));
+    if !there {
+        let place = from.ok_or(Stepless::Gone)?;
+        return beyond(shared, &place, Step::Next)
+            .await
+            .ok_or(Stepless::PlaylistEdge(Step::Next));
+    }
     Ok(Reached::Slide(ShowCue { from, ..back }))
 }
 
@@ -1938,11 +1953,11 @@ fn placed(shared: &Shared, place: PlaylistPlace, cue: &Cue) -> Option<PlaylistPl
 
 /// The live cue as its playlist's item stands now, so a transition changed on it moves its next
 /// slide. Once the item is arranged or dressed otherwise the cue stays as it went up, since its
-/// slides are counted in the order it went up in.
+/// slides are counted in the order it went up in. A song merged into another goes on as that one.
 fn as_it_stands(shared: &Shared, place: Option<&PlaylistPlace>, cue: Cue) -> Cue {
     place
         .and_then(|place| item_at(shared, place))
-        .filter(|item| item.same_item(&cue))
+        .filter(|item| item.same_item(&cue) || cue_slides(shared, &cue).is_err())
         .unwrap_or(cue)
 }
 
@@ -1975,13 +1990,8 @@ async fn beyond(shared: &Shared, place: &PlaylistPlace, step: Step) -> Option<Re
             at,
             ..place.clone()
         };
-        if let Cue::Media { media, .. } = &cue
-            && shared
-                .media
-                .slides(media)
-                .is_some_and(|slides| slides.is_empty())
-        {
-            return Some(Reached::Sound(from, media.clone()));
+        if let Some(media) = sound(shared, &cue) {
+            return Some(Reached::Sound(from, media));
         }
         if let Some(slide) = end_on(shared, &cue, step) {
             let ready = input_routes::ready(shared, &cue).await;
@@ -1996,6 +2006,23 @@ async fn beyond(shared: &Shared, place: &PlaylistPlace, step: Step) -> Option<Re
             passed.get_or_insert(reached);
         }
     }
+}
+
+/// The sound the cue plays, when it is one.
+fn sound(shared: &Shared, cue: &Cue) -> Option<MediaId> {
+    let Cue::Media { media, .. } = cue else {
+        return None;
+    };
+    let slides = shared.media.slides(media)?;
+    slides.is_empty().then(|| media.clone())
+}
+
+/// The slide of the live cue that Next shows after the one at `index`, unless it goes on past it.
+fn next_within(shared: &Shared, cue: &Cue, index: u32) -> Option<Slide> {
+    let slides = cue_slides(shared, cue).ok()?;
+    let count = u32::try_from(slides.len()).ok()?;
+    let next = first_on(&switched_off(shared, cue), index.saturating_add(1)..count)?;
+    slides.into_iter().nth(usize::try_from(next).ok()?)
 }
 
 /// The places of the cue's switched-off slides.
@@ -2042,6 +2069,9 @@ fn shown_after(items: &[Cue], at: u32, step: Step) -> Option<u32> {
 /// and answers with what is live, which stays up. One that won't play is landed on all the same, so
 /// the next step goes on past it.
 async fn landed_on(shared: &Shared, place: PlaylistPlace, media: MediaId) -> Response {
+    if let Some(response) = following(shared) {
+        return response;
+    }
     let played = audio_routes::start(shared, vec![media], Duration::ZERO, false).await;
     if let Some(sound) = item_at(shared, &place) {
         shared.songs.went_up(&place, &sound);
@@ -2165,9 +2195,10 @@ async fn cleared(shared: &Shared, layers: &ClearLayers) -> Result<Command, Respo
     ))
 }
 
-/// Keeps the slide a clear takes off, for Next to go on from.
+/// Keeps the slide a clear takes off, for Next to go on from, through a second clear.
 fn remember_cleared(shared: &Shared, live: &Live) {
     let was = match live {
+        Live::Nothing => return,
         Live::Cue {
             cue, index, from, ..
         } => Some(ShowCue {
@@ -2175,7 +2206,7 @@ fn remember_cleared(shared: &Shared, live: &Live) {
             slide: *index,
             from: from.as_deref().cloned(),
         }),
-        _ => None,
+        Live::Text { .. } => None,
     };
     *shared
         .cleared
@@ -2206,14 +2237,10 @@ async fn perform(shared: &Shared, command: Command, turn: Turn) -> Response {
 async fn carry_out(shared: &Shared, command: Command, turn: Turn) -> Response {
     let Command::Live(given) = &command;
     let given = given.clone();
-    if matches!(given, LiveCmd::ShowText(_) | LiveCmd::ShowCue(_)) {
-        *shared
-            .cleared
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = None;
-        if let Err(response) = set_aside(shared, &given).await {
-            return response;
-        }
+    if matches!(given, LiveCmd::ShowText(_) | LiveCmd::ShowCue(_))
+        && let Err(response) = going_up(shared, &given).await
+    {
+        return response;
     }
     let response = perform_now(shared, command, turn).await;
     if response.status().is_success() {
@@ -2222,9 +2249,13 @@ async fn carry_out(shared: &Shared, command: Command, turn: Turn) -> Response {
     response
 }
 
-/// Keeps the playlist slide that a picture, video or live input from outside the playlist goes up
-/// over, and lets it go when anything else goes up.
-async fn set_aside(shared: &Shared, given: &LiveCmd) -> Result<(), Response> {
+/// Lets a cleared slide go as something goes up. Keeps the playlist slide that a picture, video or
+/// live input from outside the playlist goes up over, and lets it go when anything else goes up.
+async fn going_up(shared: &Shared, given: &LiveCmd) -> Result<(), Response> {
+    *shared
+        .cleared
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = None;
     let over = matches!(
         given,
         LiveCmd::ShowCue(ShowCue {

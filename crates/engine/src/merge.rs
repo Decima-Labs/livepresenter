@@ -143,6 +143,7 @@ impl Songs {
         self.merges.add(record)?;
         let song = self.update(song)?;
         for (id, items) in changes {
+            self.places.replaced(&id, &items);
             self.playlist_change(&id, |playlist| {
                 for (at, cue) in items {
                     if let Some(item) = playlist.items.get_mut(at) {

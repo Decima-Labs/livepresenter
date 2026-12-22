@@ -12,18 +12,25 @@ let look = null;
 let props = null;
 let up = [];
 
+// The booth's answer, or null when none comes.
 async function call(path, body) {
   const init = { method: body === undefined ? "GET" : "POST", credentials: "same-origin" };
   if (body !== undefined) {
     init.headers = { "Content-Type": "application/json" };
     init.body = JSON.stringify(body);
   }
-  return fetch(path, init);
+  return fetch(path, init).catch(() => null);
+}
+
+async function read(path) {
+  const response = await call(path);
+  return response?.ok ? response.json().catch(() => null) : null;
 }
 
 function signedOut() {
   clearInterval(polling);
   polling = null;
+  $("lost").textContent = "";
   shown = null;
   listed = null;
   looks = null;
@@ -96,6 +103,10 @@ function chordSheet(chorded) {
 }
 
 async function answer(response) {
+  if (!response) {
+    $("err").textContent = "No answer from the booth. Check what is live before tapping again.";
+    return;
+  }
   if (response.status === 401) return signedOut();
   const body = await response.json().catch(() => ({}));
   if (!response.ok) {
@@ -107,20 +118,23 @@ async function answer(response) {
 }
 
 async function refresh() {
+  polling ??= setInterval(refresh, 1500);
   try {
     const response = await call(shown ? `/state?playlist=${encodeURIComponent(shown)}` : "/state");
-    if (response.status === 401) return signedOut();
-    if (response.ok) show(await response.json());
+    if (response?.status === 401) return signedOut();
+    if (!response?.ok) throw new Error("no state");
+    const now = await response.json();
+    $("lost").textContent = "";
+    show(now);
   } catch {
-    $("err").textContent = "Can't reach the booth";
+    $("lost").textContent = "Can't reach the booth";
   }
 }
 
 async function loadPlaylists() {
   listed = [];
-  const response = await call("/playlists");
-  if (!response.ok) return;
-  listed = (await response.json()).playlists;
+  listed = (await read("/playlists"))?.playlists ?? null;
+  if (!listed) return;
   const pick = $("playlistPick");
   pick.replaceChildren(...listed.map(({ id, name }) => new Option(name, id)));
   const known = (id) => id && listed.some((one) => one.id === id);
@@ -131,18 +145,24 @@ async function loadPlaylists() {
 async function openPlaylist(id) {
   shown = id;
   $("playlistPick").value = id;
-  const response = await call(`/playlist?playlist=${encodeURIComponent(id)}`);
-  if (!response.ok || shown !== id) return;
-  const { items, list: read } = await response.json();
-  list = read;
-  tappable = items;
+  const found = await read(`/playlist?playlist=${encodeURIComponent(id)}`);
+  if (shown !== id) return;
+  list = found?.list ?? "";
+  if (!found) return;
+  tappable = found.items;
   $("items").replaceChildren(
-    ...items.map(({ title }, at) => {
+    ...tappable.map(({ title, inert }, at) => {
       const item = document.createElement("li");
+      if (inert === "header") {
+        item.className = "label";
+        item.textContent = title;
+        return item;
+      }
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = title;
       button.dataset.at = at;
+      button.disabled = inert === "placeholder";
       item.append(button);
       return item;
     }),
@@ -152,9 +172,8 @@ async function openPlaylist(id) {
 
 async function loadLooks() {
   looks = [];
-  const response = await call("/looks");
-  if (!response.ok) return;
-  looks = (await response.json()).looks;
+  looks = (await read("/looks"))?.looks ?? null;
+  if (!looks) return;
   $("looks").replaceChildren(
     ...looks.map(({ id, name }) => {
       const button = document.createElement("button");
@@ -175,9 +194,8 @@ function markLook() {
 
 async function loadProps() {
   props = [];
-  const response = await call("/props");
-  if (!response.ok) return;
-  props = (await response.json()).props;
+  props = (await read("/props"))?.props ?? null;
+  if (!props) return;
   $("props").replaceChildren(
     ...props.map(({ id, name }) => {
       const button = document.createElement("button");
@@ -213,13 +231,13 @@ $("signin").addEventListener("submit", async (event) => {
     credentials: "same-origin",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ pin: $("pin").value }),
-  });
-  if (response.ok) {
+  }).catch(() => null);
+  if (response?.ok) {
     $("pin").value = "";
     $("signinErr").textContent = "";
     return refresh();
   }
-  const body = await response.json().catch(() => ({}));
+  const body = response ? await response.json().catch(() => ({})) : { error: "Can't reach the booth. Try again." };
   $("signinErr").textContent = body.error ?? "Couldn't pair this phone";
 });
 

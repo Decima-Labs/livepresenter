@@ -305,6 +305,9 @@ shot dark-let-go
 setup rm "${inputs:?}/0.mp4"
 make -f lavfi -i "color=c=red:s=640x360:r=30:d=2" -c:v mpeg4 -pix_fmt yuv420p "$inputs/0.mp4"
 
+# Three crashes this close together leave the next start clear, so this one follows a stop on purpose, which counts afresh.
+stop_pid "$engine_pid"
+start_engine || fail "the engine never started after a stop: $(tail -c 300 "$evidence/engine.log")"
 show failing 0x1100000a1234
 "$cli" live freeze > /dev/null 2>> "$log"
 "$cli" stage note "Before the camera broke" > /dev/null 2>> "$log"

@@ -3,14 +3,16 @@
 # same made-up song, playlist and message. The main opens its API to the network and makes a key that only watches.
 # On the backup, `follow set` refuses an address with a path, a made-up key, a key that can also run the screens and
 # a main that isn't there, keeping nothing; with the watching key it follows. The backup then shows what the main
-# shows: a playlist's slide with its place, a background put behind the words and taken off, a message with its values, the look with its languages, words cleared off
+# shows: a playlist's slide with its place, a background put behind the words and taken off, a message with its values,
+# a lower third, the look with its languages, words cleared off
 # a slide, the stage note, freeze and unfreeze, and a clear; a slide of a song only the main holds is named in
 # `waiting`; a camera that sends the backup nothing holds up neither the main's next slide there nor
 # `follow take-over`. While following, the backup's
 # own Next and Show are refused (exit 4) and change nothing. When the main stops answering, the backup says it is
 # quiet and still follows, never taking over on its own, and hears the main again when it comes back. A restart
 # follows again. A device's token can't set, stop or take over (exit 5); a person's `follow take-over` keeps the main's slide, takes
-# nothing more from the main, and Back there runs on from that slide; taken over survives a restart, and `follow
+# nothing more from the main, and Back there runs on from that slide, and Next from the slide the main had just
+# cleared; taken over survives a restart, and `follow
 # resume` shows the main's screens again. Its countdown shows the main's time left and holds with it; taken over
 # mid-countdown it keeps that time, and at zero puts the timer's playlist item up itself. A countdown to a time of
 # day that passed while the main ran counts on past it on a backup that follows again after it, not to tomorrow's. While following, the backup
@@ -206,6 +208,10 @@ wait_for "the backup to freeze" '[ "$(live "$backup" screens frozen)" = True ]' 
 on "$main" live unfreeze > /dev/null
 on "$main" message clear > /dev/null
 wait_for "the backup to unfreeze" '[ -z "$(live "$backup" screens frozen)" ] || [ "$(live "$backup" screens frozen)" = False ]' 'live "$backup" screens' && ok "and unfreezes with it" || fail "the backup's unfreeze"
+on "$main" lower-third show "Pastor Mark" --hide-after 300 > /dev/null
+wait_for "the backup to show the main's lower third" '[ "$(live "$backup" lower_third name)" = "Pastor Mark" ]' 'live "$backup" lower_third' && ok "the backup shows the main's lower third" || fail "the backup's lower third"
+on "$main" lower-third clear > /dev/null
+wait_for "the backup to take the lower third down" '[ -z "$(live "$backup" lower_third)" ]' 'live "$backup" lower_third' && ok "and takes it down with the main" || fail "the backup's lower third stayed"
 wait_for "the backup to take the message down" '[ -z "$(live "$backup" message)" ]' 'live "$backup" message' && ok "the backup takes the message down with the main" || fail "the backup's message stayed"
 
 on "$main" live cue '{"kind":"song","song":"only-on-main"}' > /dev/null
@@ -254,8 +260,14 @@ wait_for "the restarted backup to follow the main's Next" '[ "$(slide "$backup")
 stdin="$scratch/watcher" expect "$backup" deck-set 5 "(people_only)" "a device's token can't set the main (exit 5)" --token "$deck" follow set "$address"
 expect "$backup" deck-stop 5 "(people_only)" "nor stop following (exit 5)" --token "$deck" follow stop
 expect "$backup" deck-take-over 5 "(people_only)" "a device's token can't take over (exit 5)" --token "$deck" follow take-over
-expect "$backup" take-over 0 '"state":"took_over"' "follow take-over takes over" follow take-over
 on "$main" live back > /dev/null
+wait_for "the backup to follow the main's Back" '[ "$(slide "$backup")" = harbour-lights/1 ]' 'slide "$backup"'
+on "$main" live clear > /dev/null
+wait_for "the backup to clear with the main" '[ "$(live "$backup" live type)" = nothing ]' 'live "$backup" live'
+expect "$backup" take-over 0 '"state":"took_over"' "follow take-over takes over" follow take-over
+expect "$backup" next-after-clear 0 "" "the backup's Next runs once it has taken over" live next
+[ "$(slide "$backup")" = harbour-lights/2 ] && ok "and goes on from the slide the main had cleared" || fail "Next after taking over from a cleared main: $(slide "$backup")"
+on "$main" playlist go sunday 0 > /dev/null
 hold 2
 [ "$(slide "$backup")" = harbour-lights/2 ] && ok "the backup keeps the main's last slide and takes nothing more from it" || fail "the backup moved with the main after taking over: $(slide "$backup")"
 expect "$backup" own-back 0 "" "the backup runs its own screens now" live back

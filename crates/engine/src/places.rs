@@ -4,7 +4,7 @@
 use std::collections::VecDeque;
 use std::sync::{Mutex, PoisonError};
 
-use livepresenter_api::library::{Cue, Playlist, PlaylistPlace};
+use livepresenter_api::library::{Cue, Playlist, PlaylistId, PlaylistPlace};
 
 /// The live item, the sound beside it and the slide set aside, with a few to spare.
 const FOLLOWED: usize = 8;
@@ -35,6 +35,18 @@ impl Places {
             items,
             at: Some(from.at),
         });
+    }
+
+    /// Follows items put in the stead of those there, as songs merged into another are.
+    pub fn replaced(&self, playlist: &PlaylistId, by: &[(usize, Cue)]) {
+        let mut places = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        for place in places.iter_mut().filter(|p| p.from.playlist == *playlist) {
+            for (at, cue) in by {
+                if let Some(item) = place.items.get_mut(*at) {
+                    item.clone_from(cue);
+                }
+            }
+        }
     }
 
     /// Follows the playlist's items to how it stands now, and says where the latest that `is` the
