@@ -176,7 +176,7 @@ for binary in "$app/Contents/MacOS/"* "$app/Contents/Helpers/"*; do
   [ "$(basename "$binary")" = ffmpeg ] && entitlements=(--entitlements scripts/ffmpeg.entitlements)
   codesign --force --sign "$identity" --keychain "$keychain" --options runtime --timestamp ${entitlements[@]+"${entitlements[@]}"} "$binary"
 done
-codesign --force --sign "$identity" --keychain "$keychain" --options runtime --timestamp "$app"
+codesign --force --sign "$identity" --keychain "$keychain" --options runtime --timestamp --entitlements scripts/app.entitlements "$app"
 codesign --verify --deep --strict "$app"
 
 notarize() {
