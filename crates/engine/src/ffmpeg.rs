@@ -436,8 +436,14 @@ impl Tools {
                 ]);
             }
         }
+        // A plain mov has no index until it is closed, so a power cut or a full disk would lose all
+        // of it. In fragments, two seconds at a time, it plays up to the last one written; closed
+        // properly it is an ordinary mov. Unflushed, a still picture's fragments stay in memory;
+        // without `delay_moov` the first frame lasts 44 ms longer.
         command
-            .args(["-c:a", "aac_at", "-b:a", "192k", "-f", "mov", "-y"])
+            .args(["-c:a", "aac_at", "-b:a", "192k", "-f", "mov"])
+            .args(["-movflags", "+hybrid_fragmented+delay_moov"])
+            .args(["-frag_duration", "2000000", "-flush_packets", "1", "-y"])
             .arg(file);
         command.spawn().context("starting FFmpeg to record")
     }

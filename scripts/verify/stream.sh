@@ -9,7 +9,9 @@
 # when the stub comes back; an engine killed as a crash would streams on once it is back, and one stopped on purpose or
 # gone for longer than two minutes doesn't; the audience screen records meanwhile; an RTMPS server without TLS is named; bad starts,
 # stops and bitrates are refused; a server answering with an object nested 250,000 deep is named and the engine
-# stays up; no command line but the stub's holds the key.
+# stays up; when the screens change shape mid-stream, as a 4:3 projector is plugged in, the stream goes on showing what
+# they show, between black bars, while a recording started then takes the new shape; no command line but the stub's
+# holds the key.
 # Owns: ^crates/engine/src/stream\.rs$
 # Owns: ^crates/engine/src/rtmp\.rs$
 # Owns: ^crates/engine/src/server/stream_routes\.rs$
@@ -53,6 +55,7 @@ setup mkdir -p "$files" "$mac"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_FFMPEG_DIR LIVEPRESENTER_KEYCHAIN
 export LIVEPRESENTER_HOME="$home"
 export LIVEPRESENTER_AUDIO_SINK="$scratch/sink.f32"
+export LIVEPRESENTER_DISPLAYS="$scratch/displays.json"
 keychain="$scratch/scratch.keychain-db"
 no_cameras "$scratch/inputs"
 log="$evidence/steps.log"
@@ -113,10 +116,13 @@ received() {
 }
 
 make -f lavfi -i "color=c=navy:s=640x360" -frames:v 1 "$files/logo.png"
+make -f lavfi -i "color=c=0x00C800:s=640x360" -frames:v 1 "$files/green.png"
 make -f lavfi -i "sine=frequency=660:sample_rate=48000:duration=120,volume=2.5" -ac 2 -c:a flac "$files/walk.flac"
 setup_into key python3 -I -c 'import secrets; print("lp-stream-" + secrets.token_hex(12))'
 setup_to "$scratch/key" printf '%s\n' "$key"
 
+builtin_display='{"id":"1","name":"Built-in Retina Display","width":3024,"height":1964,"x":0,"y":0,"main":true}'
+setup_to "$LIVEPRESENTER_DISPLAYS" printf '[%s]\n' "$builtin_display"
 scratch_keychain "$keychain"
 start_engine() {
   HOME="$mac" LIVEPRESENTER_KEYCHAIN="$keychain" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" RUST_LOG="info,livepresenterd=debug" \
@@ -127,6 +133,7 @@ start_engine() {
 }
 start_engine
 setup_to /dev/null "$cli" media import "$files/logo.png" --id logo
+setup_to /dev/null "$cli" media import "$files/green.png" --id green
 setup_to /dev/null "$cli" media import "$files/walk.flac" --id walk
 setup_to /dev/null "$cli" live cue '{"kind":"media","media":"logo"}'
 setup_to /dev/null "$cli" audio play walk
@@ -186,11 +193,35 @@ wait_for --within 40 "the stream to reconnect" "status back && holds '$evidence/
   && ok "the stream reconnected on its own: $(python3 -I -c 'import json,sys; g=json.load(open(sys.argv[1]))["streaming"]; print(g["reconnects"], "reconnects,", g["frames_dropped"], "frames dropped")' "$evidence/status-back.json")" \
   || fail "the stream never reconnected"
 wait_for --within 20 "the second stub to receive 3 s" "[ \"\$(stat -f %z '$scratch/second.flv' 2> /dev/null || echo 0)\" -gt 200000 ]" "ls -l '$scratch/second.flv'"
+# A 4:3 projector plugged in now gives the audience screen a new shape while the stream keeps its own, so a recording
+# started after it and the stream each need a picture of their own size.
+setup_to "$LIVEPRESENTER_DISPLAYS" printf '[%s,%s]\n' "$builtin_display" '{"id":"2","name":"EPSON 4:3","width":1024,"height":768,"x":3024,"y":0,"main":false}'
+wait_for "the 4:3 projector to shape the screens" "grep -q 'canvas shaped width=1440 height=1080' '$evidence/engine.log'"
+api POST /v1/record '{"feed":"stream"}' > "$evidence/record-reshaped.json" 2>> "$log" || fail "recording after the reshape: $(cat "$evidence/record-reshaped.json")"
+setup_to /dev/null "$cli" live cue '{"kind":"media","media":"green"}'
+wait_for --within 30 "4 s of the reshaped recording" "api GET /v1/record > '$evidence/record-reshaped.json' && holds '$evidence/record-reshaped.json' 'r[\"recording\"][\"seconds\"]>=4'" "cat '$evidence/record-reshaped.json'"
+api DELETE /v1/record > "$evidence/record-reshaped.json" 2>> "$log"
 api DELETE /v1/stream > "$evidence/stop.json" 2>> "$log" && holds "$evidence/stop.json" 'r["streaming"] is None' \
   && ok "the stream stops" || fail "stopping the stream: $(cat "$evidence/stop.json")"
 wait_for "the stub to finish" '! kill -0 "$stub_pid" 2> /dev/null' || stop_pid "$stub_pid"
 probe second-stub "$scratch/second.flv"
 received second-stub 30
+# last_picture <name> <file>: the size of the file's picture, and its last frame's colours in the middle and at both sides
+last_picture() {
+  make -i "$2" -map 0:v -vf scale=192:108 -f rawvideo -pix_fmt rgb24 "$scratch/$1.rgb"
+  setup_to "$scratch/$1.csv" "$ffprobe" -v error -select_streams v -show_entries stream=width,height -of csv=p=0 "$2"
+  setup_to "$evidence/last-$1.json" python3 -I -c 'import json,sys
+rgb=open(sys.argv[1],"rb").read()[-192*108*3:]; at=lambda x,y: list(rgb[(y*192+x)*3:][:3])
+print(json.dumps({"size":open(sys.argv[2]).read().strip(),"middle":at(96,54),"left":at(8,54),"right":at(183,54)}))' "$scratch/$1.rgb" "$scratch/$1.csv"
+}
+last_picture stream "$scratch/second.flv"
+holds "$evidence/last-stream.json" 'r["size"]=="1920,1080" and r["middle"][1]>150 and r["middle"][2]<60 and max(r["left"]+r["right"])<30' \
+  && ok "after a 4:3 projector reshaped the screens the stream goes on, showing the green cued since between black bars: $(cat "$evidence/last-stream.json")" \
+  || fail "after a 4:3 projector reshaped the screens the stream shows: $(cat "$evidence/last-stream.json")"
+last_picture reshaped "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["last_file"] or "")' "$evidence/record-reshaped.json")"
+holds "$evidence/last-reshaped.json" 'r["size"]=="1440,1080" and r["middle"][1]>150 and r["middle"][2]<60' \
+  && ok "a recording started beside it takes the new shape and the same green: $(cat "$evidence/last-reshaped.json")" \
+  || fail "a recording started beside the reshaped stream shows: $(cat "$evidence/last-reshaped.json")"
 
 # live_for <status name> <seconds>: the stream is live at the bitrate asked for and has gone that long
 live_for() {

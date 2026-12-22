@@ -1570,20 +1570,23 @@ impl Screen {
         let Some(taps) = self.taps.clone() else {
             return;
         };
-        for feed in taps.wanted() {
-            self.record_one(&taps, feed, look, patterns, drawn);
+        for (feed, size) in taps.wanted() {
+            self.record_one(&taps, feed, size, look, patterns, drawn);
         }
     }
 
+    /// Draws `feed` whole at `size`, which a recording or stream keeps until it ends, whatever
+    /// shape the canvas has taken since it started.
     fn record_one(
         &mut self,
         taps: &crate::stream::Taps,
         feed: RecordFeed,
+        size: (u32, u32),
         look: Look,
         patterns: Patterns,
         drawn: &mut DrawnFrames,
     ) {
-        let (width, height) = crate::render::canvas();
+        let (width, height) = size;
         let (pattern, look, moving) = match feed {
             RecordFeed::Audience => (patterns.audience, look.audience, MovingScreen::Audience),
             RecordFeed::Stream => (patterns.stream, look.stream, MovingScreen::Stream),
@@ -1600,7 +1603,7 @@ impl Screen {
             ),
         };
         match frame {
-            Ok(bgra) => taps.send(feed, bgra, (width, height)),
+            Ok(bgra) => taps.send(feed, bgra, size),
             Err(error) => tracing::warn!(%error, "couldn't draw a frame to record"),
         }
     }

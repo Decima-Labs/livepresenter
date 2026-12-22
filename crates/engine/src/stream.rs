@@ -349,7 +349,8 @@ impl Streamer {
         started.is_ok()
     }
 
-    /// Ends the publisher first, so nothing more goes to the server, then the recorder feeding it.
+    /// Ends the publisher first, so nothing more goes to the server, then the recorder feeding it,
+    /// and forgets any trouble the server gave, as a stream ended on purpose has none to report.
     fn end(&self) {
         let going = self
             .going
@@ -361,9 +362,11 @@ impl Streamer {
         {
             tracing::warn!("the stream's publisher didn't stop in time");
         }
-        let _ = self.tap.stop();
-        let _going = self.going.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut going = self.going.lock().unwrap_or_else(PoisonError::into_inner);
+        *going = None;
         forget_crashed(&self.crashed);
+        drop(going);
+        let _ = self.tap.stop();
     }
 
     /// # Errors
@@ -408,12 +411,11 @@ impl Taps {
         [&self.record, self.stream.tap()]
     }
 
-    /// The screens to draw a frame of on each change.
-    pub fn wanted(&self) -> Vec<RecordFeed> {
-        let mut feeds: Vec<RecordFeed> =
-            self.each().iter().filter_map(|tap| tap.wanted()).collect();
-        feeds.dedup();
-        feeds
+    /// The screens to draw a frame of on each change, and each frame's size.
+    pub fn wanted(&self) -> Vec<(RecordFeed, (u32, u32))> {
+        let mut wanted: Vec<_> = self.each().iter().filter_map(|tap| tap.wanted()).collect();
+        wanted.dedup();
+        wanted
     }
 
     pub fn send(&self, feed: RecordFeed, bgra: Vec<u8>, size: (u32, u32)) {

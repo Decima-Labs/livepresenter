@@ -12,6 +12,7 @@ use std::path::{Path, PathBuf};
 use std::process::Child;
 use std::sync::mpsc::{Receiver, SyncSender, TrySendError, sync_channel};
 use std::sync::{Arc, Condvar, Mutex, MutexGuard, PoisonError};
+use std::thread::JoinHandle;
 use std::time::{Duration, Instant};
 
 use livepresenter_api::record::{RecordFeed, RecordFormat, RecordStart, RecordStatus, Recording};
@@ -34,6 +35,12 @@ const SOUND_QUEUE: usize = 300;
 /// waited on either would starve the other and stall both.
 const PICTURE_QUEUE: usize = 15;
 const LOG_TAIL: u64 = 400;
+/// The free space a recording leaves on its disk, for the engine's own files and the rest of the
+/// Mac.
+const DISK_SPARE: u64 = 500_000_000;
+/// How often a recording looks at that, and has the disk hold what is written so far.
+const DISK_EVERY: Duration = Duration::from_secs(2);
+const DISK_FULL: &str = "the disk is almost full";
 
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -145,14 +152,15 @@ impl Recorder {
         }
     }
 
-    /// The screen the renderer draws a frame of on each change, while one is recording.
-    pub fn wanted(&self) -> Option<RecordFeed> {
+    /// The screen the renderer draws a frame of on each change and the frame's size, while one is
+    /// recording.
+    pub fn wanted(&self) -> Option<(RecordFeed, (u32, u32))> {
         self.inner
             .lock()
             .job
             .as_ref()
             .filter(|job| !job.stop)
-            .map(|job| job.feed)
+            .map(|job| (job.feed, job.size))
     }
 
     /// The feed going and how long it has gone, and why the last one stopped on its own.
@@ -205,6 +213,9 @@ impl Recorder {
         std::fs::create_dir_all(folder).map_err(|error| {
             Refusal::Failed(format!("{} couldn't be made: {error}", folder.display()))
         })?;
+        if disk_full(folder) {
+            return Err(Refusal::Failed(DISK_FULL.to_owned()));
+        }
         let file = new_file(folder);
         self.begin(
             feed,
@@ -443,11 +454,23 @@ fn pace(inner: &Inner, mut child: Child, listener: UnixListener, socket_dir: &Pa
         let _ = picturer.join();
     }
     let finished = finish(&mut child);
-    let problem = problem.or(finished.err()).map(|why| {
-        let tail = log_tail(&socket_dir.join("ffmpeg.log"));
-        tracing::warn!(%why, ffmpeg = %tail, "the recording stopped");
-        why
-    });
+    let (file, stopped) = inner
+        .lock()
+        .job
+        .as_ref()
+        .map_or((None, false), |job| (job.file.clone(), job.stop));
+    // A stream's server is let go of before its FFmpeg, whose complaint about that is no problem.
+    let problem = problem
+        .or(finished.err())
+        .filter(|_| !stopped || file.is_some())
+        .map(|mut why| {
+            if file.as_deref().is_some_and(disk_full) {
+                DISK_FULL.clone_into(&mut why);
+            }
+            let tail = log_tail(&socket_dir.join("ffmpeg.log"));
+            tracing::warn!(%why, ffmpeg = %tail, "the recording stopped");
+            why
+        });
     let _ = std::fs::remove_dir_all(socket_dir);
     let mut state = inner.lock();
     if let Some(file) = state.job.take().and_then(|job| job.file) {
@@ -470,7 +493,13 @@ fn feed(
         .job
         .as_ref()
         .map_or_else(Instant::now, |job| job.started);
-    let size = inner.lock().job.as_ref().map_or((0, 0), |job| job.size);
+    let (size, file) = inner
+        .lock()
+        .job
+        .as_ref()
+        .map_or(((0, 0), None), |job| (job.size, job.file.clone()));
+    let mut looked = started;
+    let mut settling: Option<JoinHandle<()>> = None;
     let black = Arc::new(vec![0; size.0 as usize * size.1 as usize * 4]);
     let mut frames: u64 = 0;
     let mut due_frames: u64 = 0;
@@ -490,6 +519,19 @@ fn feed(
         };
         if stop {
             return None;
+        }
+        if let Some(file) = file.as_deref().filter(|_| looked.elapsed() >= DISK_EVERY) {
+            looked = Instant::now();
+            if disk_full(file) {
+                return Some(DISK_FULL.to_owned());
+            }
+            if settling.as_ref().is_none_or(JoinHandle::is_finished) {
+                let file = file.to_owned();
+                settling = std::thread::Builder::new()
+                    .name("record-settle".into())
+                    .spawn(move || settle(&file))
+                    .ok();
+            }
         }
         pending.extend(sound);
         let elapsed = started.elapsed();
@@ -521,6 +563,14 @@ fn feed(
         if let (Some(job), 2..) = (inner.lock().job.as_mut(), frames - before) {
             job.held += frames - before - 1;
         }
+    }
+}
+
+/// Has the disk hold what is written of `file`. The Mac otherwise keeps it in memory a while, and
+/// a power cut would lose that. A slow disk takes its time over it, so not on the paced thread.
+fn settle(file: &Path) {
+    if let Err(error) = std::fs::File::open(file).and_then(|file| file.sync_all()) {
+        tracing::debug!(%error, "the disk couldn't be made to hold the recording so far");
     }
 }
 
@@ -583,7 +633,10 @@ fn finish(child: &mut Child) -> Result<(), String> {
             Ok(None) => {
                 let _ = child.kill();
                 let _ = child.wait();
-                return Err("FFmpeg didn't finish the file in time; it may not play".to_owned());
+                return Err(
+                    "FFmpeg didn't finish the file in time; its last seconds may be missing"
+                        .to_owned(),
+                );
             }
             Err(error) => return Err(format!("FFmpeg couldn't be waited for: {error}")),
         }
@@ -599,6 +652,11 @@ fn log_tail(log: &Path) -> String {
     let mut tail = String::new();
     let _ = file.take(LOG_TAIL).read_to_string(&mut tail);
     tail.trim().to_owned()
+}
+
+/// Whether the disk `path` is on has less left than a recording leaves free.
+fn disk_full(path: &Path) -> bool {
+    disk_free(path).is_some_and(|free| free < DISK_SPARE)
 }
 
 /// Free space on the disk `folder` is on, or on its nearest folder that exists.
