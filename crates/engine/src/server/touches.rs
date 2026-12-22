@@ -6,17 +6,20 @@ use std::collections::{BTreeMap, BTreeSet};
 use std::fmt;
 
 use axum::response::Response;
-use livepresenter_api::command::{Command, LiveCmd};
+use livepresenter_api::command::{Command, LiveCmd, ShowCue};
 use livepresenter_api::library::{
-    BibleId, Cue, LayoutId, LookId, MacroId, MediaId, MessageId, PlaylistId, Slide, SongId,
-    StageLayoutId, TimerId,
+    BibleId, Cue, LayoutId, LookId, MacroId, MediaId, MessageId, PlaylistId, PlaylistPlace, Slide,
+    SongId, StageLayoutId, TimerId,
 };
 use livepresenter_api::macros::Macro;
 use livepresenter_api::screens::{OutputName, Wall};
 use livepresenter_api::settings::Settings;
 use livepresenter_api::{ArmedScope, Live, ProblemCode, State, ThemeId};
 
-use super::{ARM_FIRST, Shared, UserEvent, ask, item_at, problem, trusted};
+use super::at_zero::going_up;
+use super::{
+    ARM_FIRST, Reached, Shared, Step, UserEvent, ask, beyond, first_from, problem, trusted,
+};
 use crate::tokens::Caller;
 use crate::uses::Uses;
 
@@ -189,6 +192,29 @@ pub(super) fn goes_on(cue: &Cue) -> bool {
         )
 }
 
+/// The items from the one a countdown is set to put up through the one that would go up now, since an
+/// edit to one passed over could put that up instead. An input may not be ready by then, so the
+/// item after it counts too.
+async fn up_at_zero(shared: &Shared, named: &PlaylistPlace, item: Option<&Cue>) -> Vec<Cue> {
+    let held = shared.songs.playlist(&named.playlist);
+    let (Some(held), Some(mut place)) = (held, going_up(shared, named, item)) else {
+        return Vec::new();
+    };
+    let (mut items, first) = (held.items, usize::try_from(place.at).unwrap_or(usize::MAX));
+    let mut reached = first_from(shared, &place, Step::Next).await;
+    while let Some(Reached::Slide(ShowCue { from: Some(at), .. }) | Reached::Sound(at, _)) = reached
+    {
+        place = at;
+        let last = usize::try_from(place.at).unwrap_or(usize::MAX);
+        if !matches!(items.get(last), Some(Cue::Input { .. })) {
+            items.truncate(last.saturating_add(1));
+            break;
+        }
+        reached = beyond(shared, &place, Step::Next).await;
+    }
+    items.into_iter().skip(first).collect()
+}
+
 impl<'a> InUse<'a> {
     pub(super) async fn now(shared: &'a Shared) -> Result<Self, Response> {
         let state = ask(&shared.proxy, None, UserEvent::State).await?;
@@ -210,7 +236,7 @@ impl<'a> InUse<'a> {
             }
             match ahead {
                 Ahead::Playlist(id) => used.playlist(&id, place),
-                Ahead::Zero(timer, from) => used.zero(&timer, from),
+                Ahead::Zero(timer, from) => used.zero(&timer, from).await,
             }
         }
         Ok(used)
@@ -309,7 +335,7 @@ impl<'a> InUse<'a> {
         }
     }
 
-    fn zero(&mut self, timer: &TimerId, from: Option<PlaylistId>) {
+    async fn zero(&mut self, timer: &TimerId, from: Option<PlaylistId>) {
         let timer = self.shared.timers.find(timer);
         let Some(at_zero) = timer.and_then(|timer| timer.at_zero) else {
             return;
@@ -320,7 +346,7 @@ impl<'a> InUse<'a> {
         let Some(place) = at_zero.go else { return };
         self.note(Item::Playlist(place.playlist.clone()), AT_ZERO);
         self.note(Item::LivePlaylist(place.playlist.clone()), AT_ZERO);
-        if let Some(cue) = item_at(self.shared, &place) {
+        for cue in up_at_zero(self.shared, &place, at_zero.item.as_ref()).await {
             if goes_on(&cue) {
                 self.goes_up(&place.playlist, AT_ZERO);
             }

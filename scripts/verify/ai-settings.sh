@@ -5,12 +5,13 @@
 # output's back wall, with the frame and the kept settings as they were. A video looping live, behind a song's words or
 # as a back wall looks the same two loops after the assistant tries to turn it, swap its file or delete it. The same
 # assistant still changes the settings nobody sees live, and turns, swaps and deletes items that aren't up, which
-# doesn't push an edited stream theme to the stream; once armed it may do it all; and a person's token needs no arm. The
+# leaves the stream as it was; once armed it may do it all; and a person's token needs no arm. The
 # same holds for what else is in use: the stream's theme, the live song, a started timer, the walk-in music, a stage
 # screen's layout, a playlist going up by itself, an item that would start one doing so, a timer's at_zero, ProPresenter's
 # MIDI map and a restore. So does all that goes up with it: the macro an item runs and what its steps name, there or
 # still missing, all of a live playlist once any item in it goes on by itself, and what a timer an item starts puts up
-# in turn. A bundle that would add something in use is refused with none of it added, and so is a change whose body ends
+# in turn. A timer set to a header is followed to the item after it, and one whose playlist has moved to the item it
+# remembers. A bundle that would add something in use is refused with none of it added, and so is a change whose body ends
 # only after its playlist has gone up. Each refusal names what is in use and what a person can do, and the ones not in
 # use are still edited. A setting a command doesn't mention stays: `settings set`, `media settings` and the assistant's
 # settings_change and media_settings_change change only what they are given, inside one output too, `--clear` and null
@@ -279,6 +280,17 @@ put_up sunday
 "$cli" timer start first > /dev/null 2>> "$log" || fail "starting the first timer"
 unarmed audience "the song moving is what a started timer puts up at zero" PUT /v1/library/songs/moving "$(sed 's/Hold/Changed/' "$scratch/moving.json")"
 "$cli" timer reset first > /dev/null 2>> "$log" || fail "resetting the first timer"
+# counts <timer> <playlist> <place>: only it runs, a new timer that puts up that place at zero.
+counts() { local go=",\"at_zero\":{\"go\":{\"playlist\":\"$2\",\"at\":$3}}"; person_adds timers "$(timed "$1" "$go")"; "$cli" timer start "$1" > /dev/null 2>> "$log" || fail "starting the timer $1"; }
+listed parted "{$board},{\"kind\":\"header\",\"title\":\"Worship\"},{\"kind\":\"song\",\"song\":\"moving\"}"
+counts headed parted 1
+unarmed audience "the song moving is what a started timer puts up at zero" PUT /v1/library/songs/moving "$(sed 's/Hold/Changed/' "$scratch/moving.json")"
+"$cli" timer reset headed > /dev/null 2>> "$log" || fail "resetting the timer set to a header"
+listed shifted "{$board},{\"kind\":\"song\",\"song\":\"moving\"}"
+counts shifts shifted 1
+setup_to /dev/null "$cli" playlist add shifted "{$board}" --at 0
+unarmed audience "the song moving is what a started timer puts up at zero" DELETE /v1/library/songs/moving ''
+"$cli" timer reset shifts > /dev/null 2>> "$log" || fail "resetting the timer whose item moved"
 
 setup_to /dev/null "$cli" media import "$scratch/spare.png" --id ghost
 listed pack '{"kind":"media","media":"ghost"}'

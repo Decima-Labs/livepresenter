@@ -60,7 +60,11 @@ async fn its_item_live(shared: &Shared, timer: &TimerId) -> bool {
 
 /// Where a countdown puts up from: the item it was set to, wherever it now stands nearest the place
 /// it was named at, else that place.
-fn going_up(shared: &Shared, named: &PlaylistPlace, item: Option<&Cue>) -> Option<PlaylistPlace> {
+pub(super) fn going_up(
+    shared: &Shared,
+    named: &PlaylistPlace,
+    item: Option<&Cue>,
+) -> Option<PlaylistPlace> {
     let items = shared.songs.playlist(&named.playlist)?.items;
     let at = usize::try_from(named.at).ok()?;
     let nearest = |same: fn(&Cue, &Cue) -> bool| {
