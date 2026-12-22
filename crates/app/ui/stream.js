@@ -26,8 +26,10 @@ function renderStream() {
   const str = app.stream;
   if (!str) return;
   const on = str.fault ? null : str.streaming;
-  $("#strPill").hidden = !on;
-  $("#strPill").dataset.state = on ? on.state : "";
+  const stopped = stoppedItself(stops.stream, on, str);
+  $("#strPill").hidden = !(on || stopped);
+  $("#strPill").dataset.state = on ? on.state : stopped ? "stopped" : "";
+  if (stopped) put($("#strPillTime"), "STREAM stopped");
   if (on) put($("#strPillTime"), on.state === "live" ? `STREAM ${recordClock(on.seconds)}` : `STREAM ${on.state}`);
   if (str.fault) {
     put($("#strHealth"), faultText(str.fault));

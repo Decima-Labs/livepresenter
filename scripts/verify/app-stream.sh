@@ -5,9 +5,10 @@
 # time, the bitrate sent against the target, the frames dropped and the reconnects; when the stub goes away the loop waits
 # for its port to free before the next stub listens, and when that stub comes back the line counts a reconnect and says
 # Live again. Back in the show, a STREAM pill by On Air counts the time beside the REC pill, and the Live header still
-# fits Brightness and the transition button. End stream stops it, and the stub received H.264 and AAC stereo that
-# ffprobe reads. Forget takes the key out of the Keychain. No log or evidence holds the key, and no keychain dialog
-# opens during the run.
+# fits Brightness and the transition button. End stream stops it without a warning, and the stub received
+# H.264 and AAC stereo that ffprobe reads. A stream whose encoder dies is named in the show, by On Air and in the
+# status bar, as stopped, with why; one ended while its server can't be reached warns of nothing. Forget takes
+# the key out of the Keychain. No log or evidence holds the key, and no keychain dialog opens during the run.
 # Paths: ^crates/app/
 # Paths: ^crates/engine/src/stream\.rs$
 # Paths: ^crates/engine/src/rtmp\.rs$
@@ -16,7 +17,7 @@
 export LIVEPRESENTER_HEADLESS=1
 loop=app-stream
 usage="usage: scripts/verify/app-stream.sh [--bin <dir>]: starts the engine on a scratch home and keychain and the operator app headless against it, saves a server and key in Setup › Record › Stream, goes live to a local RTMP stub and checks the health line, a reconnect, End stream and Forget"
-snap='const x=(s)=>($(s)||{}).textContent||"";const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",setupBtn:!!$(".modes [data-mode=setup]"),pane:v("#setup")&&v("#pane-record"),url:$("#strUrl").value,keyEmpty:$("#strKey").value==="",keyHint:$("#strKey").placeholder,forget:v("#strForget"),btn:x("#strBtn"),ready:!$("#strBtn").disabled,pressed:$("#strBtn").getAttribute("aria-pressed"),health:x("#strHealth"),state:$("#strHealth").dataset.state||"",locked:$("#strUrl").disabled&&$("#strKey").disabled,err:v("#strErr")?x("#strErr"):"",nav:x(".snav [data-pane=record]"),run:v("#run"),pill:v("#strPill")?x("#strPillTime"):"",rec:v("#recPill"),fits:(()=>{const h=$(".livehead").getBoundingClientRect(),m=$("#moves > summary").getBoundingClientRect(),p=$("#recPill").getBoundingClientRect();return m.right<=h.right+0.5&&m.width>0&&p.height<=m.height})()}'
+snap='const x=(s)=>($(s)||{}).textContent||"";const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",setupBtn:!!$(".modes [data-mode=setup]"),pane:v("#setup")&&v("#pane-record"),url:$("#strUrl").value,keyEmpty:$("#strKey").value==="",keyHint:$("#strKey").placeholder,forget:v("#strForget"),btn:x("#strBtn"),ready:!$("#strBtn").disabled,pressed:$("#strBtn").getAttribute("aria-pressed"),health:x("#strHealth"),state:$("#strHealth").dataset.state||"",locked:$("#strUrl").disabled&&$("#strKey").disabled,err:v("#strErr")?x("#strErr"):"",nav:x(".snav [data-pane=record]"),run:v("#run"),pill:v("#strPill")?x("#strPillTime"):"",rec:v("#recPill"),pillState:$("#strPill").dataset.state||"",warned:v("#stoppedOut")?x("#stoppedOut"):"",fits:(()=>{const h=$(".livehead").getBoundingClientRect(),m=$("#moves > summary").getBoundingClientRect(),p=$("#recPill").getBoundingClientRect();return m.right<=h.right+0.5&&m.width>0&&p.height<=m.height})()}'
 read -r _ _ ffmpeg_cache < <("$(git rev-parse --show-toplevel)/scripts/lgpl-ffmpeg.sh") || { echo "$loop: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
@@ -86,11 +87,21 @@ ask back 'await d.until(s=>s.state==="live"&&s.health.includes(" · 1 reconnect"
 [ "$(ui back state)" = live ] && ok "the stream came back on its own: $(ui lost health), then $(ui back health)" || fail "the reconnect: $(cat "$evidence/lost.json") $(cat "$evidence/back.json")"
 
 ask ended 'd.$("#strBtn").click();await d.until(s=>s.btn==="Go live"&&s.state==="")'
-[ "$(ui ended pressed)" = false ] && [ "$(ui ended locked)" = False ] && ok "End stream stops it: $(ui ended health)" || fail "after End stream: $(cat "$evidence/ended.json")"
+[ "$(ui ended pressed)" = false ] && [ "$(ui ended locked)" = False ] && [ "$(ui ended warned)" = "" ] && [ "$(ui ended health)" = "Ready to go live" ] && ok "End stream stops it: $(ui ended health)" || fail "after End stream: $(cat "$evidence/ended.json")"
 wait_for "the stub to finish" '! kill -0 "$stub_pid" 2> /dev/null' || stop "$stub_pid"
 "$ffmpeg_cache/bin/ffprobe" -v error -count_frames -show_entries stream=codec_type,codec_name,nb_read_frames,channels -of json "$scratch/second.flv" > "$evidence/probe.json" 2>> "$log"
 holds "$evidence/probe.json" 'sorted((s["codec_type"],s["codec_name"]) for s in r["streams"])==[("audio","aac"),("video","h264")] and all(int(s["nb_read_frames"])>10 for s in r["streams"]) and [s for s in r["streams"] if s["codec_type"]=="audio"][0]["channels"]==2' \
   && ok "the stub received H.264 and AAC stereo" || fail "what the stub received: $(cat "$evidence/probe.json")"
+
+stub "$scratch/third.flv" || fail "the third RTMP stub never listened"
+ask third 'd.$("#strBtn").click();await d.until(s=>s.state==="live");d.$(".modes [data-mode=run]").click()'
+stop_pid -KILL $(pgrep -P "$engine_pid" -f "f32le -ac 2 -ar 48000 -i unix:")
+ask died 'await d.until(s=>s.warned!=="")'
+[ "$(ui died run)" = True ] && [[ "$(ui died warned)" == "Stream stopped: "?* ]] && [ "$(ui died pill)" = "STREAM stopped" ] && [ "$(ui died pillState)" = stopped ] && [ "$(ui died fits)" = True ] \
+  && ok "a stream whose encoder dies is named in the show, by On Air and in the status bar: $(ui died warned)" || fail "a stream whose encoder died: $(cat "$evidence/died.json")"
+stop "$stub_pid"
+ask unreached 'd.$("#stoppedOut").click();await d.until(s=>s.pane&&s.warned==="");d.$("#strBtn").click();await d.until(s=>s.btn==="End stream"&&/refused|reach/.test(s.health));d.$("#strBtn").click();await d.until(s=>s.btn==="Go live"&&s.ready);await d.hold(1500)'
+[ "$(ui unreached warned)" = "" ] && [ "$(ui unreached health)" = "Ready to go live" ] && ok "ended while its server can't be reached, a stream warns of nothing" || fail "a stream ended while its server can't be reached: $(cat "$evidence/unreached.json")"
 
 ask forgot 'd.$("#strForget").click();await d.until(s=>!s.forget&&s.health==="Save a server and stream key to go live")'
 security find-generic-password -s "LivePresenter stream" -a "stream key" "$keychain" > /dev/null 2>&1 && fail "the key is still in the keychain" \
