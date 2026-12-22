@@ -1,7 +1,7 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home with no pictures, and the operator app headless against it, then in
 # the Layouts sheet builds a layout of the slide's words, a shape and a picture chosen from a file, which goes into
-# Media, drags and sizes boxes, reads the engine's preview where the shape and picture sit, saves it, shows words
+# Media, drags and sizes boxes, an oval by its corner too, changes a number without losing the focus, reads the engine's preview where the shape and picture sit, saves it, shows words
 # live in it from the words pane and reads the audience frame, adds it to a playlist as an announcement and puts
 # that item's one slide live with no words typed, reopens and saves it again without adding a second, refuses a
 # hostile name without quoting it, and deletes it
@@ -76,6 +76,10 @@ ask enter-box "$(key 1 Enter)"
 ask space-box "$(key 0 " ")"
 [ "$(ui enter-box pressed)" = 1 ] && [ "$(ui enter-box focused)" = 1 ] && [ "$(ui space-box pressed)" = 0 ] && [ "$(ui space-box focused)" = 0 ] \
   && ok "Return or Space on a focused box chooses it, as a click does, and the focus stays on it" || fail "choosing a box by key: $(cat "$evidence/enter-box.json" "$evidence/space-box.json" | head -c 400)"
+
+ask corner "$(key 1 Enter)"'const oval=(v)=>{const c=d.$$("#layPanel select").find(s=>[...s.options].some(o=>o.value==="ellipse"));c.value=v;c.dispatchEvent(new Event("change",{bubbles:true}))};oval("ellipse");'"$(set_control '[data-key=\"opacity\"]' 40)"'await d.hold(100);const b=d.$$("#layCanvas .lbox")[1];b.scrollIntoView();const g=b.querySelector(".grip").getBoundingClientRect(),hit=document.elementFromPoint(g.right-3,g.bottom-3),{opacity,borderRadius}=getComputedStyle(b);oval("rectangle");'"$(set_control '[data-key=\"opacity\"]' 100)"'const x=d.$("#layPanel [data-frame=x]");x.focus();x.dispatchEvent(new Event("change",{bubbles:true}));d.report({tag:"corner",hit:hit?.className,opacity,borderRadius,focus:document.activeElement?.dataset?.frame??document.activeElement?.tagName})'
+grep -q '"tag":"corner","hit":"grip","opacity":"1","borderRadius":"0px","focus":"x"' "$report" \
+  && ok "a see-through oval's corner grip shows whole at its corner, and a number changed in the panel keeps the focus" || fail "an oval's corner and the panel's focus: $(grep -m1 '"tag":"corner"' "$report")"
 
 # The picture's import can redraw the preview once more after the drag, so wait for the drawing that has the shape.
 ask previewed 'window.__probe=[960,'"$((${shape_y:-600} + 100))"'];try{await d.until(s=>/^[0-3].[c-f]..[0-3]/.test(s.px))}catch{}'

@@ -223,7 +223,7 @@ function renderStagePanel() {
     });
     return input;
   };
-  panel.replaceChildren(el("h3", { className: "lab" }, STAGE_PARTS[placed.part]?.label ?? placed.part),
+  redraw(panel, el("h3", { className: "lab" }, STAGE_PARTS[placed.part]?.label ?? placed.part),
     el("div", { className: "row4" }, field("X", number("x", CANVAS.width - 1)), field("Y", number("y", CANVAS.height - 1)),
       field("Width", number("width", CANVAS.width)), field("Height", number("height", CANVAS.height))),
     ...(placed.part === "timer" ? [field("Shows", stageTimerPick())] : []));

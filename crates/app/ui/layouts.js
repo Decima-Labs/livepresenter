@@ -168,8 +168,7 @@ function renderLayouts() {
     const box = el("div", { className: `lbox ${item.content.kind}`, style: {
       left: `${(x / CANVAS.width) * 100}%`, top: `${(y / CANVAS.height) * 100}%`,
       width: `${(width / CANVAS.width) * 100}%`, height: `${(height / CANVAS.height) * 100}%`,
-      ...(item.content.kind === "shape" ? { background: item.content.fill, opacity: String(item.content.opacity / 100), borderRadius: item.content.shape === "ellipse" ? "50%" : "0" } : {}),
-    } }, el("span", {}, boxLabel(item.content)), el("i", { className: "grip" }));
+    } }, ...(item.content.kind === "shape" ? [el("i", { className: "fill", style: { background: item.content.fill, opacity: String(item.content.opacity / 100), borderRadius: item.content.shape === "ellipse" ? "50%" : "0" } })] : []), el("span", {}, boxLabel(item.content)), el("i", { className: "grip" }));
     box.dataset.item = String(index);
     Object.assign(box, { tabIndex: 0 });
     box.setAttribute("role", "button");
@@ -266,7 +265,7 @@ function renderPanel() {
   const last = lay.draft.items.length - 1;
   parts.push(el("div", { className: "row" }, act("Bring forward", () => moveBox(1), lay.chosen === last),
     act("Send back", () => moveBox(-1), lay.chosen === 0), el("span", { className: "spacer" }), act("Remove box", removeBox, false)));
-  panel.replaceChildren(el("h3", { className: "lab" }, KINDS[content.kind]?.label ?? content.kind), ...parts);
+  redraw(panel, el("h3", { className: "lab" }, KINDS[content.kind]?.label ?? content.kind), ...parts);
 }
 
 function schedulePreview() {
