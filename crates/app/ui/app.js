@@ -11653,17 +11653,19 @@ setInterval(() => { if (app.link === "up" && (!app.sound || app.sound.fault || a
 $("#lostOut").addEventListener("click", (event) => { setMode("setup"); showPane(event.currentTarget.dataset.pane); });
 $$("#dlForm select").forEach((select) => select.addEventListener("change", () => dlRow(select.closest("[data-feed]").dataset.feed)));
 
-// The update chip offers a newer LivePresenter; one press installs it once nothing is live, recording or streaming, then reopens the app.
+// The update chip offers a newer LivePresenter; one press installs it once nothing is live and every output is off, then reopens the app, and another puts it off.
 const UPDATE_TEXT = {
   checking: () => "Checking for updates…",
   current: (status) => `LivePresenter ${status.version} is up to date`,
   available: (status) => `Update to ${status.version}`,
   downloading: (status) => `Downloading ${status.version}${status.percent == null ? "…" : ` · ${status.percent}%`}`,
   verifying: (status) => `Verifying ${status.version}…`,
-  waiting: (status) => `${status.version} installs once nothing is live`,
+  waiting: (status) => `${status.version} installs once nothing is live and the outputs are off`,
+  put_off: (status) => `Update to ${status.version} is ready`,
   installing: (status) => `Installing ${status.version}…`,
   failed: (status) => status.reason,
 };
+const UPDATE_PRESS = { available: "update_install", waiting: "update_put_off", put_off: "update_install", failed: "update_check" };
 const UPDATE_CURRENT_MS = 6000;
 async function pollUpdate() {
   const status = await invoke("update_status").catch(() => ({ state: "idle" }));
@@ -11676,13 +11678,30 @@ async function pollUpdate() {
   if (!text) return;
   chip.dataset.state = status.state;
   $("#updateText").textContent = text(status);
-  chip.disabled = !["available", "failed"].includes(status.state);
-  const waits = "It waits until nothing is on screen, playing, recording or streaming";
-  chip.title = { available: `Download it and reopen LivePresenter. ${waits}`, waiting: waits, failed: "Check again" }[status.state] ?? "";
+  chip.disabled = !UPDATE_PRESS[status.state];
+  const waits = "It waits until nothing is on screen, playing, recording or streaming, and no screen is on a display, DeckLink or NDI";
+  chip.title = { available: `Download it and reopen LivePresenter. ${waits}`, waiting: `Press to put it off. ${waits}`, put_off: `Install it and reopen LivePresenter. ${waits}`, failed: "Check again" }[status.state] ?? "";
 }
 $("#updateChip").addEventListener("click", () => {
-  if (app.update?.state === "available") invoke("update_install").then(pollUpdate, () => {});
-  else if (app.update?.state === "failed") invoke("update_check").then(pollUpdate, () => {});
+  const command = UPDATE_PRESS[app.update?.state];
+  if (command) invoke(command).then(pollUpdate, () => {});
 });
+function openUpdateQuit() {
+  sheetError($("#updateErr"), null);
+  $("#updateH").textContent = `Install ${app.update?.version ?? "the update"} before quitting?`;
+  if (!$("#sheetUpdate").open) $("#sheetUpdate").showModal();
+}
+async function updateQuit(install) {
+  const buttons = $$("#sheetUpdate footer button");
+  for (const button of buttons) button.disabled = true;
+  try {
+    await invoke("update_quit", { install });
+  } catch (fault) {
+    sheetError($("#updateErr"), fault);
+  }
+  for (const button of buttons) button.disabled = false;
+}
+$("#updateQuit").addEventListener("click", () => updateQuit(false));
+$("#updateInstallQuit").addEventListener("click", () => updateQuit(true));
 pollUpdate();
 setInterval(pollUpdate, POLL_MS);

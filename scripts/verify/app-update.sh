@@ -11,7 +11,10 @@
 # moves; an app killed with the update downloaded reopens as the version it was; a check that answers after the update
 # started doesn't offer it again; a check that can't reach the feed says so, the window goes on answering and pressing
 # the chip checks again; a moment's gap between songs doesn't start the install, and neither do a recording, a stream or
-# frozen screens with nothing else live, nor a second copy of the app; and `update-sign.sh channels` never moves a feed back to an older version.
+# frozen screens with nothing else live, nor the audience screen on a made-up projector, nor a second copy of the app;
+# and `update-sign.sh channels` never moves a feed back to an older version. One press puts a waiting update off, which
+# then doesn't install however long the screens are clear, and the next has it wait again without a second download.
+# Closing the window offers a downloaded update, refused while words are live, and installs it as the app quits.
 # Owns: ^crates/app/src/updates\.rs$
 # Owns: ^scripts/update-sign\.sh$
 # Paths: ^crates/app/
@@ -109,7 +112,13 @@ url="http://127.0.0.1:$(sed -nE 's/.* port ([0-9]+) .*/\1/p' "$server_log" | hea
 offer() {
   setup_to "$feed/$1" "$root/scripts/update-sign.sh" pack "$key" "$real/$2/LivePresenter.app" "$3" "$url/packs" "$feed/packs"
 }
-update_env=("LIVEPRESENTER_KEYCHAIN=$keychain" "LIVEPRESENTER_UPDATE_FEED=$url" "LIVEPRESENTER_UPDATE_PUBKEY=$pubkey" "LIVEPRESENTER_UPDATE_QUIET=5")
+# Only a made-up Mac's own display, so the projector plugged into the Mac the loop runs on is no output here
+plug() { local IFS=,; setup_to "$scratch/displays.json" printf '[%s]\n' "$*"; }
+mac='{"id":"1","name":"Built-in Retina Display","width":3024,"height":1964,"x":0,"y":0,"main":true}'
+projector='{"id":"2","name":"EPSON PJ","width":1920,"height":1080,"x":3024,"y":0,"main":false}'
+plug "$mac"
+audience_on() { "$cli" screens displays 2>> "$log" | python3 -I -c 'import json,sys; sys.exit(0 if any(s["on"] for s in json.load(sys.stdin)["screens"]) else 1)'; }
+update_env=("LIVEPRESENTER_DISPLAYS=$scratch/displays.json" "LIVEPRESENTER_KEYCHAIN=$keychain" "LIVEPRESENTER_UPDATE_FEED=$url" "LIVEPRESENTER_UPDATE_PUBKEY=$pubkey" "LIVEPRESENTER_UPDATE_QUIET=5")
 plist() { plutil -extract "$2" raw "$1/Contents/Info.plist" 2>/dev/null; }
 unchanged() { [ "$(plist "$installed" LivePresenterVersion)" = 0.9.0-beta.1 ] && [ ! -e "$installed/Contents/Resources/update-marker.txt" ] && kill -0 "$app_pid" 2>/dev/null; }
 engine_now() { field "$home/engine.json" pid 2>/dev/null; }
@@ -255,6 +264,21 @@ ask gap 'await d.hold(7000)'
   && ok "a moment's gap between songs doesn't start the install: $(ui gap text)" \
   || fail "the update installed in a gap between songs: $(cat "$evidence/gap.json"), installed version $(plist "$installed" LivePresenterVersion), engine $engine_before then $(engine_now)"
 
+# One press puts it off, and it stays off with nothing live; the next has it wait again with what it downloaded
+downloads() { grep -c 'GET /packs/' "$server_log"; }
+downloads_before="$(downloads)"
+ask put-off 'd.$("#updateChip").click();await d.until(s=>s.state==="put_off")'
+setup_append "$log" "$cli" live clear
+ask left-off 'await d.hold(7000)'
+[ "$(ui left-off state)" = put_off ] && unchanged && [ "$(engine_now)" = "$engine_before" ] \
+  && ok "one press puts the update off, and with nothing live it doesn't install: $(ui left-off text)" \
+  || { fail "the update couldn't be put off: $(cat "$evidence/put-off.json") $(cat "$evidence/left-off.json"), installed version $(plist "$installed" LivePresenterVersion)"; exit 1; }
+setup_append "$log" "$cli" live show "More words"
+ask wait-again 'd.$("#updateChip").click();await d.until(s=>s.state==="waiting")'
+[ "$(ui wait-again state)" = waiting ] && [ "$(downloads)" = "$downloads_before" ] \
+  && ok "the next press has it wait again without a second download" \
+  || fail "pressed after it was put off: $(cat "$evidence/wait-again.json"), downloads $downloads_before then $(downloads)"
+
 # With nothing on the screens, what is still being recorded, streamed or held frozen keeps the engine from being stopped
 # still_waits <tag> <what holds it>: past the quiet the install waits for, whether the update is still waiting
 still_waits() {
@@ -275,8 +299,13 @@ still_waits streaming "a stream going"
 setup_append "$log" "$cli" live freeze
 setup_append "$log" "$cli" stream stop
 still_waits frozen "the screens frozen"
-setup_append "$log" "$cli" live show "Last words"
+plug "$mac" "$projector"
+wait_for "the audience screen to fill the projector" audience_on || exit 1
 setup_append "$log" "$cli" live unfreeze
+still_waits projector "the audience screen on a projector"
+setup_append "$log" "$cli" live show "Last words"
+plug "$mac"
+wait_for "the audience screen to leave the unplugged projector" '! audience_on' || exit 1
 
 # A second copy of the app on the same library would start the old engine again, so the update waits for it to quit
 env -u LIVEPRESENTER_APP_DRIVE -u LIVEPRESENTER_APP_DRIVE_OUT "${update_env[@]}" "$installed_bin/livepresenter-app" > "$evidence/second.log" 2>&1 &
@@ -326,4 +355,25 @@ grep -q "Update Song" "$evidence/songs-after.json" && cmp -s "$evidence/songs-be
   || fail "the library after the update: songs $(head -c 200 "$evidence/songs-after.json"), settings $(head -c 200 "$evidence/settings-after.json")"
 ask after 'await d.hold(1500)'
 [ "$(ui after state)" != available ] && [ "$(ui after state)" != failed ] && ok "the new app offers nothing more" || fail "after the update the chip says: $(cat "$evidence/after.json")"
+
+# A downloaded update is offered as the window closes, and goes in as the app quits, only with nothing live
+made next 0.9.0-beta.3
+offer beta.json next 0.9.0-beta.3
+setup_append "$log" "$cli" live show "Closing words"
+ask quit-ready "$check"'await d.until(s=>s.state==="available");d.$("#updateChip").click();await d.until(s=>s.state==="waiting");d.$("#updateChip").click();await d.until(s=>s.state==="put_off")'
+setup_append "$log" "$cli" live clear
+printf ':close\n' >&3
+ask quit-asks 'await d.until(()=>d.$("#sheetUpdate").open)'
+setup_append "$log" "$cli" live show "One more song"
+ask quit-live 'd.$("#updateInstallQuit").click();await d.until(()=>!d.$("#updateErr").hidden)'
+[ "$(ui quit-live state)" = put_off ] && kill -0 "$app_pid" 2>/dev/null && [ "$(plist "$installed" LivePresenterVersion)" = 0.9.0-beta.2 ] && [ "$(engine_now)" = "$engine_pid" ] \
+  && ok "closing the window offers the update, and with words live since, installing it is refused" \
+  || fail "closing with an update ready: $(cat "$evidence/quit-asks.json") $(cat "$evidence/quit-live.json"), installed version $(plist "$installed" LivePresenterVersion)"
+setup_append "$log" "$cli" live clear
+printf '%s window.__drive.$("#updateInstallQuit").click();\n' "$prelude" >&3
+wait_for --within 120 "the app to quit" '! kill -0 "$app_pid" 2>/dev/null'
+[ "$(plist "$installed" LivePresenterVersion)" = 0.9.0-beta.3 ] && codesign --verify --deep --strict "$installed" 2>>"$log" && [ -z "$(pgrep -f "^$installed_bin/")" ] \
+  && ok "with nothing live, Install and quit puts 0.9.0-beta.3 in and the app doesn't reopen" \
+  || fail "after Install and quit: installed version $(plist "$installed" LivePresenterVersion), running $(pgrep -fl "^$installed_bin/")"
+start_app opened "${update_env[@]}" && ok "the app opens as the version it quit into" || fail "the app didn't open after Install and quit: $(tail -3 "$evidence/app.log")"
 finish
