@@ -58,7 +58,8 @@ pub(crate) fn chordpro(text: &str) -> Result<Draft, ImportError> {
             "soc" => parts.open("chorus", value),
             "sov" => parts.open("verse", value),
             "sob" => parts.open("bridge", value),
-            "eoc" | "eov" | "eob" => parts.close(),
+            "sot" | "sog" => parts.open("tab", value),
+            "eoc" | "eov" | "eob" | "eot" | "eog" => parts.close(),
             _ => {
                 if let Some(kind) = name.strip_prefix("start_of_") {
                     parts.open(kind, value);
@@ -136,7 +137,7 @@ impl Parts {
     fn open(&mut self, kind: &str, label: &str) {
         self.finish();
         self.inside = true;
-        let name = match (kind, label) {
+        let name = match (kind, label_in(label)) {
             ("verse" | "chorus" | "bridge" | "part", label) if !label.is_empty() => {
                 label.to_owned()
             }
@@ -180,6 +181,17 @@ impl Parts {
                 self.done.push((name, lines));
             }
         }
+    }
+}
+
+/// The name in a part's value: all of it, or the `label` when it's written `label="Verse 1"`.
+fn label_in(value: &str) -> &str {
+    match value.split_once("label=") {
+        Some((_, label)) => match label.chars().next() {
+            Some(quote @ ('"' | '\'')) => label.split(quote).nth(1).unwrap_or_default(),
+            _ => label.split_whitespace().next().unwrap_or_default(),
+        },
+        None => value,
     }
 }
 

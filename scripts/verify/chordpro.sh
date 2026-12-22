@@ -1,5 +1,5 @@
 #!/bin/bash
-# Proves: Imports made-up ChordPro songs through the CLI: one marked with start_of_verse and start_of_chorus, one named
+# Proves: Imports made-up ChordPro songs through the CLI: one marked with start_of_verse, sot and labels, one named
 # by comment directives as SongSelect's ChordPro download is, and one of bare blocks. It checks each one's title,
 # authors, copyright, CCLI number, sections, the slide break inside a verse, the chorus that {chorus} repeats, that
 # no chord, tab or comment line reaches the words and that the chords are kept beside them, then cues one live. Moving
@@ -98,7 +98,7 @@ put("lanterns.cho", """{title: Lantern Hill}
 {key: G}
 # a note for the band TABLINE
 
-{start_of_verse}
+{start_of_verse: label="Verse 1"}
 [G]Up on the [C]hill the [G]lanterns burn
 [Em]Every [D]road will [G]turn
 
@@ -114,6 +114,9 @@ put("lanterns.cho", """{title: Lantern Hill}
 {start_of_tab}
 e|--3--2--0--TABLINE--|
 {end_of_tab}
+{sot}
+B|--1--1--0--TABLINE--|
+{eot}
 
 {start_of_verse: Verse 2}
 [G]Down in the [C]valley the [G]rivers run
