@@ -10,7 +10,7 @@
 # screen's layout, a playlist going up by itself, an item that would start one doing so, a timer's at_zero, ProPresenter's
 # MIDI map and a restore. So does all that goes up with it: the macro an item runs and what its steps name, there or
 # still missing, all of a live playlist once any item in it goes on by itself, and what a timer an item starts puts up
-# in turn. Each refusal names what is in use and what a person can do, and the ones not in
+# in turn. A bundle that would add something in use is refused with none of it added. Each refusal names what is in use and what a person can do, and the ones not in
 # use are still edited. A setting a command doesn't mention stays: `settings set`, `media settings` and the assistant's
 # settings_change and media_settings_change change only what they are given, inside one output too, `--clear` and null
 # clear one, and a change that isn't one, or that names a setting there isn't, even as null, is refused whole. A
@@ -278,6 +278,15 @@ put_up sunday
 "$cli" timer start first > /dev/null 2>> "$log" || fail "starting the first timer"
 unarmed audience "the song moving is what a started timer puts up at zero" PUT /v1/library/songs/moving "$(sed 's/Hold/Changed/' "$scratch/moving.json")"
 "$cli" timer reset first > /dev/null 2>> "$log" || fail "resetting the first timer"
+
+setup_to /dev/null "$cli" media import "$scratch/spare.png" --id ghost
+listed pack '{"kind":"media","media":"ghost"}'
+listed haunted "{$board,\"advance_s\":900},{\"kind\":\"media\",\"media\":\"ghost\"}"
+setup_to /dev/null "$cli" playlist export pack --out "$scratch/pack.lpbundle"
+setup_to /dev/null "$cli" playlist delete pack
+setup_to /dev/null "$cli" media delete ghost --anyway
+put_up haunted
+unarmed audience "the media item ghost is going up by itself, item after item" POST /v1/library/bundles "@$scratch/pack.lpbundle"
 
 put_up sunday
 # edits <token> <theme> <timer> <stage layout> <playlist> <song file>: changes each, printing the refusals.

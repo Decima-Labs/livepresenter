@@ -19,7 +19,7 @@ use livepresenter_api::library::Label;
 use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::playlist_routes::playlist_id;
-use super::touches::Touches;
+use super::touches::{Item, Touches, goes_on, refusal};
 use super::{
     Access, Caller, Shared, UPLOAD_WITHIN, UPLOADS_AT_ONCE, guarded, import_refused, problem,
     receive,
@@ -37,7 +37,7 @@ pub(super) fn routes() -> Router<Shared> {
         )
         .route(
             routes::BUNDLES,
-            guarded(Access::Library(Touches::Nothing), post(import)),
+            guarded(Access::Library(Touches::Body), post(import)),
         )
 }
 
@@ -165,6 +165,7 @@ async fn import(
         return problem(ProblemCode::MediaStoreFailed, "the engine is stopping");
     };
     let (library, by) = (shared.clone(), caller.clone());
+    let handle = tokio::runtime::Handle::current();
     let imported = tokio::task::spawn_blocking(move || {
         let _held = (alone, arriving);
         bundles::import(
@@ -173,8 +174,18 @@ async fn import(
             &library.themes,
             &library.layouts,
             &library.media,
-            |macros| {
-                super::macro_routes::unpointable(&library, &by, macros, &BTreeSet::new())
+            |playlist, uses, lacked| {
+                let id = &playlist.id;
+                let goes = playlist.items.iter().any(goes_on);
+                let items = [Item::Playlist(id.clone())]
+                    .into_iter()
+                    .chain(goes.then(|| Item::LivePlaylist(id.clone())))
+                    .chain(lacked.songs.into_iter().map(Item::Song))
+                    .chain(lacked.themes.into_iter().map(Item::Theme))
+                    .chain(lacked.layouts.into_iter().map(Item::Layout))
+                    .chain(lacked.media.into_iter().map(Item::Media));
+                super::macro_routes::unpointable(&library, &by, &uses.macros, &BTreeSet::new())
+                    .or_else(|| handle.block_on(refusal(&library, &by, items)))
                     .map_or(Ok(()), |response| Err(Box::new(response)))
             },
         )
