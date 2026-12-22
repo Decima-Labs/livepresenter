@@ -454,8 +454,23 @@ impl Songs {
     /// Follows the item that went up from the place through what changes in its playlist.
     pub fn went_up(&self, from: &PlaylistPlace, cue: &Cue) {
         if let Some(playlist) = self.playlist(&from.playlist) {
-            self.places.follow(from, cue, playlist.items);
+            self.places.follow(from, cue, playlist.items, false);
         }
+    }
+
+    /// Follows the item picked at the place, apart from those that went up.
+    pub fn picked(&self, at: &PlaylistPlace, cue: &Cue) {
+        if let Some(playlist) = self.playlist(&at.playlist) {
+            self.places.follow(at, cue, playlist.items, true);
+        }
+    }
+
+    /// Where the item last picked stands now, as one there if it isn't followed any more.
+    pub fn picked_now(&self, at: PlaylistPlace, cue: &Cue) -> Option<PlaylistPlace> {
+        let playlist = self.playlist(&at.playlist)?;
+        self.places
+            .find(&playlist, |place| place.picked)
+            .or_else(|| self.place_of(at, cue))
     }
 
     /// Where the item that went up from the place as such a cue stands now.
@@ -466,7 +481,7 @@ impl Songs {
     ) -> Option<PlaylistPlace> {
         let playlist = self.playlist(&from.playlist)?;
         self.places.find(&playlist, |place| {
-            place.from == *from && went_up(&place.cue)
+            !place.picked && place.from == *from && went_up(&place.cue)
         })
     }
 

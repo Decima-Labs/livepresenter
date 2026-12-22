@@ -166,6 +166,7 @@ async fn select_item(shared: &Shared, number: usize) -> Result<Option<SectionId>
     let cue = nth(&items(shared, &playlist)?, number, "item")?.clone();
     let at = at(number.saturating_sub(1));
     let place = PlaylistPlace { playlist, at };
+    shared.songs.picked(&place, &cue);
     shared.midi_seen.pick(Picked::Item(place, cue));
     Ok(None)
 }
@@ -177,7 +178,8 @@ async fn trigger_slide(
 ) -> Result<Option<SectionId>, String> {
     let (cue, from) = match shared.midi_seen.picked() {
         Picked::Item(place, cue) => {
-            let place = placed(shared, place, &cue).ok_or("the picked item is gone")?;
+            let place = shared.songs.picked_now(place, &cue);
+            let place = place.ok_or("the picked item is gone")?;
             let cue = item_at(shared, &place).ok_or("the picked item is gone")?;
             (cue, Some(place))
         }

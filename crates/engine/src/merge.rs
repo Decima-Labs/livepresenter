@@ -204,16 +204,20 @@ impl Songs {
         }
         let mut count = 0u32;
         for (playlist, items) in by_playlist {
-            if self.playlist(playlist).is_none() {
+            let Some(now) = self.playlist(playlist) else {
                 continue;
-            }
+            };
+            let kept = |item: &Cue| matches!(item, Cue::Song { song, .. } if song == keep);
+            let back: Vec<(usize, Cue)> = items
+                .iter()
+                .filter(|moved| now.items.get(moved.at).is_some_and(kept))
+                .map(|moved| (moved.at, moved.cue.clone()))
+                .collect();
+            self.places.replaced(playlist, &back);
             self.playlist_change(playlist, |list| {
-                for moved in items {
-                    let item = list.items.get_mut(moved.at);
-                    if let Some(item) =
-                        item.filter(|item| matches!(item, Cue::Song { song, .. } if song == keep))
-                    {
-                        item.clone_from(&moved.cue);
+                for (at, cue) in back {
+                    if let Some(item) = list.items.get_mut(at).filter(|item| kept(item)) {
+                        *item = cue;
                         count += 1;
                     }
                 }

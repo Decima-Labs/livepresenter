@@ -1927,11 +1927,12 @@ fn remembered(slot: &Mutex<Option<ShowCue>>) -> Option<ShowCue> {
     slot.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
-/// The playlist slide a picture, video or live input went up over, at its place found again, or
-/// the item after it once it is deleted.
+/// The playlist slide a picture, video or live input went up over, at its place found again and in
+/// the song its own was merged into, or the item after it once it is deleted.
 async fn back_to(shared: &Shared, back: ShowCue) -> Result<Reached, Stepless> {
     let from = back.from.and_then(|place| placed(shared, place, &back.cue));
-    let there = cue_slides(shared, &back.cue)
+    let cue = as_it_stands(shared, from.as_ref(), back.cue);
+    let there = cue_slides(shared, &cue)
         .is_ok_and(|slides| usize::try_from(back.slide).is_ok_and(|slide| slide < slides.len()));
     if !there {
         let place = from.ok_or(Stepless::Gone)?;
@@ -1939,7 +1940,11 @@ async fn back_to(shared: &Shared, back: ShowCue) -> Result<Reached, Stepless> {
             .await
             .ok_or(Stepless::PlaylistEdge(Step::Next));
     }
-    Ok(Reached::Slide(ShowCue { from, ..back }))
+    Ok(Reached::Slide(ShowCue {
+        cue,
+        slide: back.slide,
+        from,
+    }))
 }
 
 /// The live item's place in its playlist as it stands now, once the playlist has been changed or

@@ -10,7 +10,8 @@
 # played isn't played again after an item goes in above it. Next and Back pass over a camera that isn't connected, or are refused with why when nothing
 # lies past it; a camera that won't start and a sound whose output is unplugged are each refused once, and the next
 # press goes on past them. Next goes on from a live countdown, slide or song deleted while it is up, through a live song
-# merged into another from the same slide, and from where the screens were after they are cleared twice
+# merged into another from the same slide, also once the merge is undone or a picture is up over it, and from where the
+# screens were after they are cleared twice
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 set -uo pipefail
@@ -277,6 +278,25 @@ press next
 lands "one 5 2" "Next goes on through a live song merged into another, from the same slide"
 press next
 lands "last 6 0" "and into the item after it"
+
+song kept 4; song doubled 4
+for name in kept doubled; do setup_to /dev/null "$cli" song add "$files/$name.json"; done
+setup "$ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "color=c=red:s=64x36" -frames:v 1 "$files/crest.png"
+setup_to /dev/null "$cli" media import "$files/crest.png" --id crest
+playlist undone "$one" '{"kind":"song","song":"doubled"}' "$last"
+go undone 1
+setup_to "$files/merged.json" "$cli" song merge kept doubled
+press next
+setup_to /dev/null "$cli" song merge-undo "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["undo"])' "$files/merged.json")"
+press next; press next
+lands "kept 1 3" "Next goes on through a live song whose merge is undone, in the song that is up"
+press next
+lands "last 2 0" "and into the item after it once the merge is undone"
+go undone 1; press next
+by_hand '{"kind":"media","media":"crest"}'
+setup_to /dev/null "$cli" song merge kept doubled
+press next
+lands "kept 1 1" "Next goes back from a picture to the slide it went up over, in the song that one was merged into"
 
 go order 0
 "$cli" live clear > "$said" 2>&1; "$cli" live clear >> "$said" 2>&1
