@@ -106,8 +106,18 @@ impl Revised {
     pub fn is_never(&self) -> bool {
         *self == Self::default()
     }
+
+    /// Whether a later change can still be dated past this one.
+    pub fn leaves_room(&self) -> bool {
+        let dated = [self.files, self.settings].into_iter().flatten();
+        dated
+            .map(|at| at >> REVISION_SALT_BITS)
+            .all(|at| at <= LATEST_MS)
+    }
 }
 
+/// The latest time a change is taken to be made at, in the year 2248.
+const LATEST_MS: u64 = 1 << 43;
 /// Low bits of a revision that are random, so two made at once still have an order.
 const REVISION_SALT_BITS: u32 = 20;
 /// The revision of settings from before changes were dated.
