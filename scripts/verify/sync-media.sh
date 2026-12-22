@@ -12,8 +12,8 @@
 # A picture deleted and imported again under its id replaces the shared one; one a joining engine held already under a
 # shared id stays apart. A video replaced before changes were dated arrives whole, and leaves the other engine's name
 # and volume alone. One that goes live while its replacement is being checked keeps its file until it's cleared.
-# While FFmpeg fails on a Mac, `sync status` says why the video that arrived isn't up yet and its chunks are kept, and
-# it lands after a restart. A Mac without room for the video says how much it needs and takes nothing of it.
+# While FFmpeg fails on a Mac, `sync status` and going live say why the video that arrived isn't up yet, its chunks are
+# kept, and it lands after a restart. A Mac without room for the video says how much it needs and takes nothing of it.
 # Paths: ^crates/engine/
 # Paths: ^crates/api/
 # Paths: ^crates/cli/
@@ -275,6 +275,9 @@ synced "$home_a" playlist add vigil '{"kind":"media","media":"surge"}'
 for pass in 1 2; do on "$home_b" sync now; done
 [[ "$(problem "$home_b")" =~ ^surge\ ([0-9]+)\ of\ ([0-9]+):\ this\ Mac\ couldn\'t\ check\ it ]] && [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" ] \
   && ok "while FFmpeg fails, sync status says the video is all here but couldn't be checked" || fail "with FFmpeg failing: $(problem "$home_b")"
+LIVEPRESENTER_HOME="$home_b" "$cli" live cue '{"kind":"media","media":"surge"}' < /dev/null > "$evidence/go-unchecked.out" 2>&1
+grep -qF "is in the shared library but not on this Mac: this Mac couldn't check it" "$evidence/go-unchecked.out" && grep -qF "(media_not_found)" "$evidence/go-unchecked.out" \
+  && ok "and going live on it says the same, not that it's arriving" || fail "going live on the unchecked video: $(head -c 300 "$evidence/go-unchecked.out")"
 setup rm "$files/broken"
 stop_pid "$pid_b"
 start_engine pid_b b "$home_b" || fail "engine B never restarted"

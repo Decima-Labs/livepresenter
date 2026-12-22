@@ -5,7 +5,9 @@
 # of the playlist goes live meanwhile, and leaves the picture that has arrived off the list; the header's sync popover
 # names it too, and the playlist on the shelf marks it arriving rather than missing. Once the rest arrives and a pass runs, the list goes away.
 # A picture replaced on the first while the second shows it is named there as waiting for the live one to go.
-# A video that is all here but that FFmpeg fails to check says why, with no bar, in Cloud sync and the popover.
+# A video that is all here but that FFmpeg fails to check stops being called arriving: Cloud sync and the popover say
+# why, with no bar, the shelf and the open run sheet call it missing, the item says why and offers Relink… and Find
+# missing files…, and once FFmpeg works a folder that holds a copy brings it back.
 # Paths: ^crates/engine/
 # Paths: ^crates/api/
 # Paths: ^crates/cli/
@@ -14,7 +16,7 @@
 export LIVEPRESENTER_HEADLESS=1
 loop=app-sync-media
 usage="usage: scripts/verify/app-sync-media.sh [--bin <dir>]: starts two engines on scratch homes sharing a library in a scratch folder and the operator app headless against the second, then proves Cloud sync and the sync popover list a video the shared playlist uses that is still arriving, with how much of it is here, the shelf marks it arriving, and drop it once it has all arrived"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const x=(s)=>($(s)||{}).textContent||"";return {tag,cloudPane:v("#pane-cloud"),macs:x("#cloudMacs"),row:v("#cloudMediaRow"),head:x("#cloudMediaHead"),items:$$("#cloudMedia li").map(l=>[...l.children].map(c=>c.textContent).join(" | ")),bars:$$("#cloudMedia [role=progressbar]").map(b=>b.getAttribute("aria-valuenow")),badges:$$("#shelf .warn-badge").map(b=>b.textContent).join("|"),pop:v("#syncPop"),popConflicts:$$("#popConflicts li").map(l=>l.textContent).join("|")}'
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const x=(s)=>($(s)||{}).textContent||"";return {tag,cloudPane:v("#pane-cloud"),macs:x("#cloudMacs"),row:v("#cloudMediaRow"),head:x("#cloudMediaHead"),items:$$("#cloudMedia li").map(l=>[...l.children].map(c=>c.textContent).join(" | ")),bars:$$("#cloudMedia [role=progressbar]").map(b=>b.getAttribute("aria-valuenow")),badges:$$("#shelf .warn-badge").map(b=>b.textContent).join("|"),pop:v("#syncPop"),popConflicts:$$("#popConflicts li").map(l=>l.textContent).join("|"),sheet:$$("#cueSlides .sheethead .m").map(m=>m.textContent),empty:v("#cueEmpty")?x("#cueEmptyHead")+" | "+x("#cueEmptyWhy"):"",relink:v("#relinkBtn"),relinkAll:v("#relinkAllBtn"),toast:x("#toastText")}'
 read -r _ _ ffmpeg_cache < <("$(git rev-parse --show-toplevel)/scripts/lgpl-ffmpeg.sh") || { echo "$loop: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
 export LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin"
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
@@ -81,9 +83,30 @@ ask replaced '$("#syncChip").click();loadSync();await d.until(s=>s.popConflicts!
 make -f lavfi -i "color=c=0x114477:s=320x180:r=10:d=2" -c:v mpeg4 "$files/tide.mp4"
 setup touch "$files/broken"
 a media import "$files/tide.mp4" --id tide && a playlist add sunday '{"kind":"media","media":"tide"}' && a sync now
-b live clear && b sync now
-ask broken 'loadSync();showPane("cloud");await d.until(s=>s.items.length===1&&s.items[0].startsWith("tide")&&s.popConflicts.startsWith("tide"))'
+b live clear
+tide_blobs=()
+while IFS= read -r blob; do tide_blobs+=("$blob"); done < <(find "$shared/LivePresenter Library/blobs" -mindepth 1 -maxdepth 1 -type d -newer "$files/broken")
+[ "${#tide_blobs[@]}" = 2 ] || { fail "the new video wrote ${#tide_blobs[@]} files' chunks to the folder, want 2"; exit 1; }
+setup mv "${tide_blobs[@]}" "$files/aside/"
+b sync now
+tide='d.$$("#shelf .item").find(i=>i.querySelector(".t").textContent.startsWith("tide")).click();'
+ask coming 'loadLibrary();loadSync();await d.until(s=>s.badges==="1 arriving|Arriving");'"$tide"'await d.until(s=>s.empty.startsWith("Still arriving"));d.$("#sheetBtn").click();await d.until(s=>s.sheet.length===3)'
+[ "$(ui coming relink)" = False ] && ok "a video on its way is marked arriving, with nothing to relink" || fail "a video on its way: $(cat "$evidence/coming.json")"
+for blob in "${tide_blobs[@]}"; do setup mv "$files/aside/${blob##*/}" "$blob"; done
+b sync now
+ask broken 'loadSync();showPane("cloud");await d.until(s=>s.items.length===1&&s.items[0].startsWith("tide")&&s.bars.length===0&&s.popConflicts.startsWith("tide"))'
 [[ "$(first broken items)" == "tide"*" | this Mac couldn't check it"* ]] && [ "$(ui broken bars)" = "[]" ] && [[ "$(ui broken popConflicts)" == "tide"*"isn't here: this Mac couldn't check it"* ]] \
   && ok "a video this Mac couldn't check says so in Cloud sync, with no bar, and in the popover" || fail "a video FFmpeg failed on: $(cat "$evidence/broken.json")"
+[ "$(ui broken head)" = "1 picture or video couldn't be brought in, for the reason shown, and the rest of the playlist goes live now" ] \
+  && ok "Cloud sync's heading no longer calls it arriving" || fail "the heading over a video FFmpeg failed on: $(ui broken head)"
+[ "$(ui broken badges)" = "1 missing|Missing" ] && [[ "$(ui broken sheet)" == *"Not on this Mac"* ]] \
+  && ok "the shelf and the open run sheet call it missing" || fail "its marks: $(ui broken badges), the run sheet: $(ui broken sheet)"
+ask opened "$tide"'await d.until(s=>s.empty!==""&&!s.empty.startsWith("Opening"))'
+[[ "$(ui opened empty)" == "Not on this Mac | "*"this Mac couldn't check it"* ]] && [ "$(ui opened relink)$(ui opened relinkAll)" = TrueTrue ] \
+  && ok "the item says why and offers Relink… and Find missing files…" || fail "opening it: $(cat "$evidence/opened.json")"
+setup mv "$files/broken" "$files/mended"
+harbour64="$(base64 < "$files/harbour.png" | tr -d '\n')"
+ask found 'const t=new DataTransfer();t.items.add(new File([Uint8Array.from(atob("'"$harbour64"'"),c=>c.charCodeAt(0))],"Tide.png"));const i=d.$("#relinkFolder");i.files=t.files;i.dispatchEvent(new Event("change"));await d.until(s=>s.toast.startsWith("Relinked")&&s.badges==="")'
+[ "$(ui found toast)" = "Relinked 1 of 1 missing file." ] && ok "a folder that holds a copy brings it back" || fail "Find missing files…: $(cat "$evidence/found.json")"
 
 finish

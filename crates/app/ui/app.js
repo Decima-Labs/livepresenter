@@ -518,7 +518,11 @@ function slideFace(s) {
 
 // What's wrong with a cue before it goes live, as { label, head, why, relink }, or null when nothing is.
 function cueWarning(cue) {
-  if (cue?.kind === "media" && app.missingMedia?.has(cue.media) && arrivingIds().includes(cue.media)) {
+  const shared = cue?.kind === "media" && app.missingMedia?.has(cue.media) ? sharedMedia().find((item) => item.id === cue.media) : null;
+  if (shared?.problem) {
+    return { label: "Missing", head: "Not on this Mac", why: `It's in the shared library but isn't here: ${shared.problem}. Choose Relink… to pick a copy of it yourself, or Find missing files… to pick a folder that holds one.`, relink: true };
+  }
+  if (shared) {
     return { label: "Arriving", head: "Still arriving", why: "Its file is on its way from the shared library and goes live once it's all here; the rest of the playlist goes live now.", relink: false, arriving: true };
   }
   if (cue?.kind === "media" && app.missingMedia?.has(cue.media)) {
@@ -530,9 +534,9 @@ function cueWarning(cue) {
   return null;
 }
 
-// The media the shared library is still bringing to this Mac, by id.
-function arrivingIds() {
-  return app.sync?.status?.state === "on" ? (app.sync.status.media ?? []).map((item) => item.id) : [];
+// The media the shared library is still bringing to this Mac, and what it can't bring, which has a problem.
+function sharedMedia() {
+  return app.sync?.status?.state === "on" ? app.sync.status.media ?? [] : [];
 }
 
 function warnBadge(warning) {
@@ -550,7 +554,7 @@ function playlistBadges(playlist) {
   const arriving = warnings.filter((w) => w.arriving).length;
   const unfilled = warnings.length - missing - arriving;
   return [
-    ...(missing ? [warnBadge({ label: `${missing} missing`, why: "Some of its media isn't in the library any more." })] : []),
+    ...(missing ? [warnBadge({ label: `${missing} missing`, why: "Some of its media isn't in this Mac's library." })] : []),
     ...(arriving ? [warnBadge({ label: `${arriving} arriving`, why: "Some of its media is still on its way from the shared library; the rest goes live now." })] : []),
     ...(unfilled ? [warnBadge({ label: `${unfilled} to fill`, why: "Some of its items have nothing from the library yet. Open each and choose Fill with…" })] : []),
   ];
@@ -2831,7 +2835,7 @@ function renderSheet() {
     const header = cue.kind === "header";
     const head = el("button", { className: `sheethead${header ? " plhead" : ""}`, type: "button", title: "Open this item on its own" },
       el("span", { className: "t" }, cueLabel(cue)),
-      el("span", { className: "m" }, header ? "" : fault ? faultText(fault) : `${list.length} slide${list.length === 1 ? "" : "s"}`));
+      el("span", { className: "m" }, header ? "" : fault ? (cue.kind === "media" && cueWarning(cue)?.head) || faultText(fault) : `${list.length} slide${list.length === 1 ? "" : "s"}`));
     if (header && cue.color) head.style.setProperty("--hc", cue.color);
     head.dataset.at = String(at);
     head.addEventListener("click", () => pickCue(cue, { playlist: playlist.id, at }));
@@ -5926,7 +5930,7 @@ async function relinkPicked(cue, file) {
 // holds them all.
 async function relinkFolder(files) {
   const takes = /\.(png|jpe?g|webp|bmp|tiff?|mp4|mov|m4v|pptx|pdf)$/i;
-  const arriving = new Set(arrivingIds());
+  const arriving = new Set(sharedMedia().filter((item) => !item.problem).map((item) => item.id));
   const missing = [...(app.missingMedia ?? [])].filter((id) => !arriving.has(id));
   if (!files.length || !missing.length) return;
   const byId = new Map();
@@ -9728,11 +9732,17 @@ async function loadSync() {
   if (app.sync?.busy || app.syncAsked !== asked) return;
   const sync = { ...app.sync, ...read };
   if (JSON.stringify(sync) === JSON.stringify(app.sync)) return;
-  const arrived = JSON.stringify(arrivingIds());
+  const waits = () => JSON.stringify(sharedMedia().map((item) => [item.id, item.problem]));
+  const before = waits();
   app.sync = sync;
   renderSync();
+  if (waits() === before) return;
+  // The library can be as it was while what an item waits for has changed, so its marks are drawn here.
+  app.loaded += 1;
+  renderShelf();
+  renderPick();
   // A file that has all arrived is in the library now, so the library is read again for it.
-  if (JSON.stringify(arrivingIds()) !== arrived) loadLibrary();
+  loadLibrary();
 }
 
 // One sync request at a time; a fault shows under the pane and leaves what's shown as it was.
@@ -10255,8 +10265,13 @@ function renderArriving(media) {
   $("#cloudMediaRow").hidden = !media.length;
   if ($("#cloudMedia").dataset.drawn === drawn) return;
   $("#cloudMedia").dataset.drawn = drawn;
-  const what = media.length === 1 ? "picture or video" : "pictures and videos";
-  $("#cloudMediaHead").textContent = `${media.length} ${what} still arriving · each goes live once it's here, and the rest of the playlist goes live now`;
+  const count = (n) => `${n} ${n === 1 ? "picture or video" : "pictures and videos"}`;
+  const stuck = media.filter((item) => item.problem).length;
+  const coming = media.length - stuck;
+  $("#cloudMediaHead").textContent = `${[
+    coming && `${count(coming)} still arriving · each goes live once it's here`,
+    stuck && `${count(stuck)} couldn't be brought in, for the reason shown`,
+  ].filter(Boolean).join(" · ")}, and the rest of the playlist goes live now`;
   $("#cloudMedia").replaceChildren(...media.map((item) => {
     const share = item.bytes ? Math.floor((item.have * 100) / item.bytes) : 0;
     const name = el("span", { className: "t", title: item.name ?? item.id }, item.name ?? item.id);

@@ -25,6 +25,7 @@ use livepresenter_api::lower_thirds::ShowLowerThird;
 use livepresenter_api::messages::{ShowMessage, ShownMessage};
 use livepresenter_api::props::{ClearProp, PROPS_MAX, ShowProp, ShownProp};
 use livepresenter_api::screens::{FrameQuery, SetLook};
+use livepresenter_api::sync::SyncMedia;
 use livepresenter_api::{
     AiArm, ArmRequest, ArmedScope, Command, Health, Kind, Me, MintedToken, NewToken, Problem,
     ProblemCode, Scope, State, Theme, ThemeId, ThemeList, TokenKind, TokenList, routes,
@@ -1088,9 +1089,22 @@ fn media_slides(
     Err(Box::new(problem(code, &detail)))
 }
 
-/// Why an item the library doesn't hold can't be played: it's still arriving, or never came.
+/// Why an item the library doesn't hold can't be played: it's still arriving, this Mac can't take
+/// it in, or it never came.
 fn not_held(shared: &Shared, media: &MediaId) -> (ProblemCode, String) {
     match shared.sync.arriving(&media.to_string()) {
+        Some(SyncMedia {
+            id,
+            name,
+            problem: Some(why),
+            ..
+        }) => (
+            ProblemCode::MediaNotFound,
+            format!(
+                "{} is in the shared library but not on this Mac: {why}",
+                name.unwrap_or(id)
+            ),
+        ),
         Some(arriving) => (
             ProblemCode::MediaArriving,
             format!(
