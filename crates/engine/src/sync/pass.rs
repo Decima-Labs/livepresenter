@@ -16,7 +16,7 @@ use hmac::Mac;
 use livepresenter_api::Theme;
 use livepresenter_api::library::Playlist;
 use livepresenter_api::songs::Song;
-use livepresenter_api::sync::{SyncConflict, SyncKind as Kind, SyncMedia, SyncPass};
+use livepresenter_api::sync::{SyncConflict, SyncKind as Kind, SyncMedia, SyncNewer, SyncPass};
 use livepresenter_api::theme::THEME_ID_MAX_CHARS;
 use rustix::fs::{AtFlags, Dir, Mode, OFlags};
 use rustix::io::Errno;
@@ -90,6 +90,10 @@ pub(super) struct Memory {
     /// their chunks aren't fetched and assembled again every pass.
     #[serde(default)]
     pub(super) refused_media: BTreeSet<String>,
+    /// The manifests whose items this Mac couldn't take in for now, so a long video isn't put
+    /// together again every pass.
+    #[serde(skip)]
+    pub(super) failed_media: super::carry::Failed,
     /// How far through the shared media's chunks the passes have got opening each to check it.
     #[serde(default)]
     pub(super) media_audit: u64,
@@ -163,6 +167,8 @@ struct Envelope {
     id: String,
     device: String,
     lamport: u64,
+    #[serde(default)]
+    value: Option<Value>,
 }
 
 enum Read {
@@ -264,6 +270,7 @@ impl Memory {
         let build = this_build();
         if memory.build != build {
             memory.read_again();
+            memory.refused_media.clear();
             memory.build = build;
         }
         memory
@@ -309,6 +316,17 @@ impl Memory {
     /// How many engines share the library, as far as their records show.
     pub(super) fn macs(&self) -> Option<u32> {
         u32::try_from(self.devices.len()).ok().filter(|n| *n > 0)
+    }
+
+    /// The items whose newest record this engine is too old to read.
+    pub(super) fn newer(&self) -> Vec<SyncNewer> {
+        let held = self.items.values().filter(|known| known.held());
+        held.map(|known| SyncNewer {
+            kind: known.kind,
+            id: known.id.clone(),
+            title: known.title.clone(),
+        })
+        .collect()
     }
 
     fn saw(&mut self, device: &str) {
@@ -414,7 +432,7 @@ pub(super) fn run(
             path,
             (songs, themes, media),
             (
-                &mut memory.refused_media,
+                (&mut memory.refused_media, &mut memory.failed_media),
                 &mut memory.media_audit,
                 &mut memory.media_seen,
             ),
@@ -809,6 +827,9 @@ fn open_new(
                     .items
                     .entry(folder.to_owned())
                     .or_insert_with(|| Known::new(newer.kind, &newer.id));
+                if known.title.is_none() {
+                    known.title = title_of(newer.value.as_ref());
+                }
                 known.held = known.held.take().max(Some((newer.lamport, newer.device)));
                 memory.remember(mark.clone());
                 inbox.listed.push(mark);

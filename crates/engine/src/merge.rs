@@ -91,16 +91,9 @@ impl Songs {
             .iter()
             .map(find)
             .collect::<Result<Vec<_>, _>>()?;
-        let mut song = keeper.clone();
-        let landings: HashMap<SongId, Landing> = merged
-            .iter()
-            .map(|other| (other.id.clone(), fold(&mut song, other)))
-            .collect();
-        let song: Song = serde_json::to_value(&song)
-            .and_then(serde_json::from_value)
-            .map_err(|error| {
-                MergeFault::Asked(format!("the songs together would break a rule: {error}"))
-            })?;
+        let (song, landings) = folded(&keeper, &merged).map_err(|error| {
+            MergeFault::Asked(format!("the songs together would break a rule: {error}"))
+        })?;
 
         let mut moved = Vec::new();
         let mut changes: BTreeMap<PlaylistId, Vec<(usize, Cue)>> = BTreeMap::new();
@@ -192,7 +185,12 @@ impl Songs {
         {
             return Err(MergeFault::Back(back.id.clone()));
         }
-        let song = match self.find(keep) {
+        let now = self.find(keep);
+        let edited = now.as_ref().is_some_and(|now| {
+            !folded(&record.keeper, &record.merged).is_ok_and(|(merged, _)| merged == *now)
+        });
+        let song = match now {
+            Some(now) if edited => now,
             Some(_) => self.update(record.keeper.clone())?,
             None => self.add(record.keeper.clone())?,
         };
@@ -226,6 +224,7 @@ impl Songs {
             song,
             back: record.merged.iter().map(|song| song.id.clone()).collect(),
             moved: count,
+            edited,
         })
     }
 
@@ -255,26 +254,62 @@ impl Songs {
     }
 }
 
-/// Folds `other` into `keeper`: its sections whose words the keeper lacks, a translation the
-/// keeper's matching section lacks, and its orders as named arrangements.
+/// `keeper` with every one of `merged` folded in, as it reads back from the library, and where
+/// each one's playlist items land on it.
+fn folded(
+    keeper: &Song,
+    merged: &[Song],
+) -> Result<(Song, HashMap<SongId, Landing>), serde_json::Error> {
+    let mut song = keeper.clone();
+    let landings = merged
+        .iter()
+        .map(|other| (other.id.clone(), fold(&mut song, other)))
+        .collect();
+    let song = serde_json::to_value(&song).and_then(serde_json::from_value)?;
+    Ok((song, landings))
+}
+
+fn fill<T: Clone>(kept: &mut Option<T>, copy: Option<&T>) {
+    if kept.is_none() {
+        *kept = copy.cloned();
+    }
+}
+
+/// Gives `kept` the chords and translation it lacks from `section`, or answers false, changing
+/// nothing, when their words differ or either doesn't fit.
+fn complete(kept: &mut Section, section: &Section) -> bool {
+    let mut whole = kept.clone();
+    fill(&mut whole.chords, section.chords.as_ref());
+    fill(&mut whole.translation, section.translation.as_ref());
+    let fits = words(&kept.text) == words(&section.text)
+        && whole.chords_fit()
+        && (whole.translation == kept.translation
+            || kept.slides().count() == section.slides().count())
+        && (section.translation.is_none() || whole.translation == section.translation);
+    if fits {
+        *kept = whole;
+    }
+    fits
+}
+
+/// Folds `other` into `keeper`: the details and look the keeper lacks, its sections whose words
+/// the keeper lacks, chords and a translation the keeper's matching section lacks, and its orders
+/// as named arrangements.
 fn fold(keeper: &mut Song, other: &Song) -> Landing {
+    fill(&mut keeper.ccli, other.ccli.as_ref());
+    fill(&mut keeper.author, other.author.as_ref());
+    fill(&mut keeper.copyright, other.copyright.as_ref());
+    fill(&mut keeper.notes, other.notes.as_ref());
+    fill(&mut keeper.theme, other.theme.as_ref());
+    fill(&mut keeper.background, other.background.as_ref());
     let own_before = sung(keeper);
     let mut map: HashMap<&SectionId, SectionId> = HashMap::new();
     for section in &other.sections {
-        let words = words(&section.text);
-        let fits = |kept: &&mut Section| {
-            self::words(&kept.text) == words
-                && (kept.translation.is_none()
-                    || section.translation.is_none()
-                    || kept.translation == section.translation)
-        };
-        if let Some(kept) = keeper.sections.iter_mut().find(fits) {
-            if kept.translation.is_none() {
-                kept.translation.clone_from(&section.translation);
-            }
-            if kept.chords.is_none() {
-                kept.chords.clone_from(&section.chords);
-            }
+        if let Some(kept) = keeper
+            .sections
+            .iter_mut()
+            .find_map(|kept| complete(kept, section).then_some(kept))
+        {
             map.insert(&section.id, kept.id.clone());
         } else {
             if keeper.arrangement.is_empty() {

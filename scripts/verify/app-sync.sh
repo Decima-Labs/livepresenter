@@ -9,11 +9,14 @@
 # on Escape, opens Setup at Cloud sync from Sync settings, lists the song changed on two Macs, and when a pass stops
 # warns that the show is safe and says why. On a Mac with iCloud Drive, Cloud sync offers Use iCloud Drive first, which
 # fills in that folder and starts the library in it, and its status line says when it last synced, how many Macs have
-# sent changes, the edit two Macs made at once, and the timers and layouts a playlist uses that don't sync
+# sent changes, the edit two Macs made at once, and the timers and layouts a playlist uses that don't sync. A song
+# changed on a newer LivePresenter turns the chip to a warning, and the footer, the popover and Cloud sync say to
+# update this Mac to get it
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/app/
+# Paths: ^scripts/verify/sync_seal\.py$
 export LIVEPRESENTER_HEADLESS=1
 # Each pass here is asked for with sync now, so neither engine's own pass, every 30 s, lands between a step and
 # what it reads, as it does once a busy Mac stretches the loop past 30 s.
@@ -76,6 +79,8 @@ setup_to "$files/song.json" cat <<'EOF'
 EOF
 a song add "$files/song.json"
 a sync now
+# Found while the song is all the library holds, since a playlist's folder joins it later.
+song_dir="$(dirname "$(find "$shared/LivePresenter Library/items" -name '*.lpsync')")"
 b sync now
 footer synced 's.sync.startsWith("Library synced")'
 synced="$shown"
@@ -114,6 +119,18 @@ ask paneconflict 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escap
   && ok "after the other Mac's changes, Cloud sync says 2 Macs and names the conflict" || fail "the status line after the conflict: $(cat "$evidence/paneconflict.json")"
 [ -z "$(ui chipsettings leftOut)" ] && [ "$(ui paneconflict leftOut)" = "Not synced, so set up each on every Mac: timer Walk-in, layout notices. This Mac lacks layout notices." ] \
   && ok "Cloud sync names the timer and layout a playlist uses that don't sync, and the one this Mac lacks" || fail "what Cloud sync says stays on each Mac: $(cat "$evidence/paneconflict.json")"
+
+setup_to "$files/newer.json" printf '{"kind":"song","id":"harbour-lights","device":"00000000000000ff","lamport":50,"value":{"id":"harbour-lights","title":"Harbour Lights (c)","from-a-newer-version":true,"sections":[{"id":"chorus","text":"Bring us in"}]}}'
+setup python3 -I "$root/scripts/verify/sync_seal.py" "$home" "$song_dir/newer.lpsync" < "$files/newer.json"
+a sync now
+footer newer 's.sync.includes("newer")'
+popover chipnewer
+ask panenewer 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));showPane("cloud");await d.until(s=>s.macs!=="")'
+get="Update LivePresenter on this Mac to get Harbour Lights (b), changed on a newer one"
+[[ "$shown" == "Library synced at "*" · $get"* ]] && [[ "$(ui panenewer when)" == "Last synced at "*" · $get" ]] \
+  && ok "after a newer LivePresenter changes the song, the footer and Cloud sync say to update this Mac to get it" || fail "after a newer edit the footer says '$shown', Cloud sync '$(ui panenewer when)'"
+[ "$(ui chipnewer chip)" = "Update to sync" ] && [[ "$(ui chipnewer popBody)" == "$get."* ]] \
+  && ok "and the chip warns of it, its popover saying the same" || fail "the chip after a newer edit: $(cat "$evidence/chipnewer.json")"
 
 setup mv "$shared" "$scratch/moved"
 a sync now

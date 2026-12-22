@@ -397,6 +397,7 @@
           <div data-feed="overlay"><span class="k grow">Words overlay</span><span class="v small" data-state></span><input class="input" autocomplete="off" spellcheck="false" maxlength="64" placeholder="Not sent" aria-label="The words overlay's NDI name"></div>
           <div><span class="v grow small">Name a screen to send it; clear the name to stop.</span><button class="btn sm primary" type="submit" id="ndiSave">Save</button></div>
         </form>
+        <p class="small" id="ndiUnseen" hidden>If a receiver on the network can't find it, check that LivePresenter is on in System Settings › Privacy &amp; Security › Local Network.</p>
         <span class="err" id="ndiErr" role="alert" hidden></span>
         <p class="small" id="ndiCredit"><span id="ndiNotice">NDI® is a registered trademark of Vizrt NDI AB</span> <button class="btn sm" type="button" data-link="ndi">Visit ndi.video</button></p>
       </section>
@@ -507,7 +508,7 @@
       </section>
       <section class="spane" id="pane-backups" hidden>
         <h1>Backups</h1>
-        <p class="lead">Songs, playlists, themes, messages and settings are backed up each time LivePresenter starts and once a day, and the newest 20 are kept. Media files and imported Bibles aren't in a backup.</p>
+        <p class="lead">Songs, playlists, themes, messages, timers, macros, layouts, looks, stage layouts and settings are backed up each time LivePresenter starts and once a day, and the newest 20 are kept. Media files and imported Bibles aren't in a backup.</p>
         <div class="kvlist boxed" id="backupDone" role="status" hidden>
           <div><span class="v grow" id="backupDoneText"></span><button class="btn sm" type="button" id="backupUndo">Undo restore</button></div>
         </div>

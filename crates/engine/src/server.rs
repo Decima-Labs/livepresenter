@@ -775,14 +775,16 @@ pub(super) fn import_refused(error: media::ImportError) -> Response {
             problem(ProblemCode::MediaExists, &error.to_string())
         }
         error @ media::ImportError::Full => problem(ProblemCode::MediaFull, &error.to_string()),
-        media::ImportError::Unreadable(why) => problem(ProblemCode::MediaUnreadable, &why),
+        media::ImportError::Unreadable(why) | media::ImportError::Unchecked(why) => {
+            problem(ProblemCode::MediaUnreadable, &why)
+        }
         media::ImportError::NoTools(why) => problem(ProblemCode::MediaToolsMissing, &why),
         media::ImportError::Save(error) => {
             tracing::error!(
                 error = format!("{error:#}"),
                 "couldn't save the media library"
             );
-            problem(ProblemCode::MediaStoreFailed, "see the engine log")
+            problem(ProblemCode::MediaStoreFailed, crate::home::unsaved(&error))
         }
     }
 }
@@ -858,7 +860,7 @@ async fn media_delete(
                 error = format!("{error:#}"),
                 "couldn't save the media library"
             );
-            problem(ProblemCode::MediaStoreFailed, "see the engine log")
+            problem(ProblemCode::MediaStoreFailed, crate::home::unsaved(&error))
         }
     }
 }
@@ -971,7 +973,7 @@ fn theme_saved(caller: &Caller, what: &str, outcome: Result<Theme, ImportError>)
                 error = format!("{error:#}"),
                 "couldn't save the themes file"
             );
-            problem(ProblemCode::ThemeStoreFailed, "see the engine log")
+            problem(ProblemCode::ThemeStoreFailed, crate::home::unsaved(&error))
         }
     }
 }
@@ -1004,7 +1006,7 @@ async fn theme_delete(
                 error = format!("{error:#}"),
                 "couldn't save the themes file"
             );
-            problem(ProblemCode::ThemeStoreFailed, "see the engine log")
+            problem(ProblemCode::ThemeStoreFailed, crate::home::unsaved(&error))
         }
     }
 }

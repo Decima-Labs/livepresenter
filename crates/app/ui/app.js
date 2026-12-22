@@ -6474,7 +6474,7 @@ async function undoMerge() {
     const back = await invoke("song_merge_undo", { undo: { undo } });
     app.mergeUndos.pop();
     await openDuplicates();
-    $("#dupesSaid").textContent = `Took the merge back: ${back.song.title} is as it was, with its copies and playlist items.`;
+    $("#dupesSaid").textContent = `Took the merge back: ${back.song.title} ${back.edited ? "was edited since, so it stays as it is now; its copies and playlist items are back" : "is as it was, with its copies and playlist items"}.`;
   } catch (fault) {
     $("#dupesSaid").textContent = `The merge wasn't taken back: ${faultText(fault)}`;
   }
@@ -8315,6 +8315,7 @@ function renderSyncFoot() {
   else if (sync.state === "on" && !sync.last_pass) text = "Library syncs through a shared folder; first pass soon";
   else if (sync.state === "on" && sync.last_pass.problem) text = `Library sync stopped at ${at(sync.last_pass.at)}: ${sync.last_pass.problem}`;
   else if (sync.state === "on") text = `Library synced at ${at(sync.last_pass.at)}`;
+  if (sync?.state === "on" && sync.last_pass && !sync.last_pass.problem && newerText(sync)) text += ` · ${newerText(sync)}`;
   const conflict = sync?.state === "on" ? sync.conflicts[0] : undefined;
   if (conflict && Date.now() - Date.parse(conflict.at) < 86400000) {
     const whose = conflict.kept === sync.device ? "this Mac's" : "another Mac's";
@@ -8326,6 +8327,11 @@ function renderSyncFoot() {
   renderSyncChip(sync, at);
 }
 
+function newerText({ newer = [] }) {
+  const what = `${newer[0]?.title ?? `a ${newer[0]?.kind}`}${newer.length > 1 ? ` and ${newer.length - 1} more` : ""}`;
+  return newer.length ? `Update LivePresenter on this Mac to get ${what}, changed on a newer one` : "";
+}
+
 // The header chip shows only while this Mac shares a library; sync off is the normal case and says
 // nothing there. Whatever it says, the show runs from this Mac, so a stopped pass is a warning only.
 function renderSyncChip(sync, at) {
@@ -8333,15 +8339,16 @@ function renderSyncChip(sync, at) {
   $("#syncChip").hidden = sync !== null && !on;
   if ($("#syncChip").hidden && !$("#syncPop").hidden) closeSyncPop();
   const pass = on ? sync.last_pass : null;
-  const state = sync === null ? "unknown" : !pass ? "soon" : pass.problem ? "stopped" : "synced";
-  const dot = { unknown: "dot off", soon: "dot off", stopped: "dot warn", synced: "dot" }[state];
+  const state = sync === null ? "unknown" : !pass ? "soon" : pass.problem ? "stopped" : newerText(sync) ? "behind" : "synced";
+  const dot = { unknown: "dot off", soon: "dot off", stopped: "dot warn", behind: "dot warn", synced: "dot" }[state];
   $("#syncDot").className = $("#popDot").className = dot;
   $("#syncChip").dataset.state = state;
-  put($("#syncChipText"), { unknown: "Sync unknown", soon: "Syncing soon", stopped: "Sync stopped · show is safe", synced: "Synced" }[state]);
+  put($("#syncChipText"), { unknown: "Sync unknown", soon: "Syncing soon", stopped: "Sync stopped · show is safe", behind: "Update to sync", synced: "Synced" }[state]);
   put($("#popTitle"), {
     unknown: "Can't read sync",
     soon: "First pass soon",
     stopped: pass && `Sync stopped at ${at(pass.at)}`,
+    behind: pass && `Synced at ${at(pass.at)}`,
     synced: pass && `Synced at ${at(pass.at)}`,
   }[state]);
   const did = pass?.done ? ` Last pass sent ${pass.done.pushed} and took in ${pass.done.applied}.` : "";
@@ -8349,6 +8356,7 @@ function renderSyncChip(sync, at) {
     unknown: faultText(app.sync?.fault) || "LivePresenter didn't say.",
     soon: "This Mac shares its library through a folder and keeps it in step on its own.",
     stopped: `${pass?.problem ?? ""} Nothing on screen depends on it; the next pass tries again.`,
+    behind: `${on ? newerText(sync) : ""}. This Mac keeps its own copy until then.`,
     synced: `Songs, services and themes match the other Macs.${did}`,
   }[state]);
   const recent = on ? sync.conflicts.filter((conflict) => Date.now() - Date.parse(conflict.at) < 86400000) : [];
@@ -8356,7 +8364,7 @@ function renderSyncChip(sync, at) {
   $("#popConflicts").replaceChildren(...recent.slice(0, 3).map((conflict) =>
     el("li", {}, `${conflict.title ?? `A ${conflict.kind}`} was changed on two Macs at once; ${conflict.kept === sync.device ? "this Mac's" : "another Mac's"} edit was kept`)),
   ...arriving.slice(0, 3).map((item) =>
-    el("li", {}, item.have === item.bytes ? `The new version of ${item.name ?? item.id} is here; it takes the old one's place once that's off the screens` : `${item.name ?? item.id} is still arriving${item.bytes ? `, ${Math.floor((item.have * 100) / item.bytes)}% here` : ""}; it goes live once it's here`)));
+    el("li", {}, item.problem ? `${item.name ?? item.id} isn't here: ${item.problem}` : item.have === item.bytes ? `The new version of ${item.name ?? item.id} is here; it takes the old one's place once that's off the screens` : `${item.name ?? item.id} is still arriving${item.bytes ? `, ${Math.floor((item.have * 100) / item.bytes)}% here` : ""}; it goes live once it's here`)));
 }
 
 // Options holds the picked item's settings that aren't run every service; it shows when any of them apply.
@@ -8894,7 +8902,7 @@ function renderNdi(fill) {
   if (!ndi) return;
   if (ndi.fault) {
     $("#ndiRuntime").textContent = faultText(ndi.fault);
-    $("#ndiGet").hidden = true;
+    $("#ndiGet").hidden = $("#ndiUnseen").hidden = true;
     return;
   }
   const problem = ndi.runtime.problem?.includes("isn't installed") ? null : ndi.runtime.problem;
@@ -8907,6 +8915,7 @@ function renderNdi(fill) {
     if (fill) row.querySelector("input").value = sender?.name ?? "";
     row.querySelector("[data-state]").textContent = !sender ? "" : sender.problem ?? (sender.receivers === 1 ? "1 receiver" : `${sender.receivers} receivers`);
   }
+  $("#ndiUnseen").hidden = !ndi.senders.some((s) => !s.problem && !s.receivers);
 }
 
 async function ndiSave(event) {
@@ -9384,7 +9393,7 @@ async function backupRestore(id, undoing) {
   try {
     const restored = await invoke("backup_restore", { restore: { backup: id } });
     const from = app.backups.list?.find((backup) => backup.id === id);
-    app.backups.done = undoing ? null : { undo: restored.undo, text: `Restored the backup from ${from ? backupTime(from) : id}.` };
+    app.backups.done = undoing ? null : { undo: restored.undo, text: `Restored the backup from ${from ? backupTime(from) : id}.${restored.left?.length ? ` It's from an older LivePresenter that didn't back up ${restored.left.join(" and ")}, so those stay as they were.` : ""}` };
     app.backups.asking = null;
     if (undoing) toast("Undid the restore");
   } catch (fault) {
@@ -10225,9 +10234,9 @@ function renderCloudStatus(status) {
     return;
   }
   const pass = status.last_pass;
-  $("#cloudDot").className = !pass ? "dot off" : pass.problem ? "dot warn" : "dot";
+  $("#cloudDot").className = !pass ? "dot off" : pass.problem || newerText(status) ? "dot warn" : "dot";
   $("#cloudWhen").textContent = !pass ? "On · first sync soon"
-    : pass.problem ? `Stopped at ${at(pass.at)} · ${pass.problem}` : `Last synced at ${at(pass.at)}`;
+    : pass.problem ? `Stopped at ${at(pass.at)} · ${pass.problem}` : [`Last synced at ${at(pass.at)}`, newerText(status)].filter(Boolean).join(" · ");
   $("#cloudMacs").textContent = status.macs == null ? "" : status.macs === 1 ? "Only this Mac so far" : `${status.macs} Macs`;
   $("#cloudMacs").title = "Counts each Mac that has sent a change";
   const conflict = status.conflicts[0];
@@ -10250,8 +10259,9 @@ function renderArriving(media) {
   $("#cloudMediaHead").textContent = `${media.length} ${what} still arriving · each goes live once it's here, and the rest of the playlist goes live now`;
   $("#cloudMedia").replaceChildren(...media.map((item) => {
     const share = item.bytes ? Math.floor((item.have * 100) / item.bytes) : 0;
-    return el("li", {},
-      el("span", { className: "t", title: item.name ?? item.id }, item.name ?? item.id),
+    const name = el("span", { className: "t", title: item.name ?? item.id }, item.name ?? item.id);
+    if (item.problem) return el("li", {}, name, el("span", { className: "why" }, item.problem));
+    return el("li", {}, name,
       el("div", { className: "rail", role: "progressbar", "aria-label": `${item.name ?? item.id} arriving`, "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(share) }, el("div", { className: "fill", style: { width: `${share}%` } })),
       el("span", { className: "small" }, item.bytes == null ? "Not sent yet" : `${share}% · ${megabytes(item.have)} of ${megabytes(item.bytes)}`));
   }));

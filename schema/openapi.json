@@ -451,6 +451,13 @@
       "BackupRestored": {
         "additionalProperties": false,
         "properties": {
+          "left": {
+            "description": "What an older LivePresenter didn't put in this backup, such as \"stage layouts\", left as it\nwas; left out when everything was restored.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "restored": {
             "$ref": "#/components/schemas/BackupId"
           },
@@ -3437,7 +3444,7 @@
                 "type": "string"
               },
               "waiting": {
-                "description": "What the backup can't show yet, such as a video its library doesn't hold.",
+                "description": "What the backup can't show yet, such as a video its library doesn't hold, or what only\nthe newer LivePresenter on the main has.",
                 "type": [
                   "string",
                   "null"
@@ -4719,6 +4726,10 @@
             },
             "type": "array"
           },
+          "edited": {
+            "description": "Set when the kept song was edited after the merge, so it stays as edited, with what came\nfrom the merged songs still in it.",
+            "type": "boolean"
+          },
           "moved": {
             "description": "How many playlist items cue their old song again; an item changed since the merge stays.",
             "format": "uint32",
@@ -4727,7 +4738,7 @@
           },
           "song": {
             "$ref": "#/components/schemas/Song",
-            "description": "The kept song as it was before the merge."
+            "description": "The kept song as it now is: as before the merge, unless it was edited since."
           }
         },
         "required": [
@@ -8715,7 +8726,7 @@
             "description": "The song kept."
           },
           "merge": {
-            "description": "1 to 20 other songs folded into it and taken out of the library. Their sections whose\nwords the kept song lacks are added to it, a translation the kept song lacks is copied\nonto its section, and each order they're sung in that the kept song lacks becomes one of\nits named arrangements. Every playlist item that cued them cues the kept song instead, in\nthe same order of sections.",
+            "description": "1 to 20 other songs folded into it and taken out of the library. A CCLI number, author,\ncopyright, notes, theme or background the kept song lacks comes from the first that has\none. Their sections whose words the kept song lacks are added to it, chords and a\ntranslation it lacks are copied onto the section they fit, or added with a section of\ntheir own when they fit none, and each order they're sung in that the kept song lacks becomes one of\nits named arrangements. Every playlist item that cued them cues the kept song instead, in\nthe same order of sections.",
             "items": {
               "$ref": "#/components/schemas/SongId"
             },
@@ -9723,11 +9734,42 @@
               "string",
               "null"
             ]
+          },
+          "problem": {
+            "description": "Why this Mac can't take it in now, such as a full disk; left out while it is only arriving.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "id",
           "have"
+        ],
+        "type": "object"
+      },
+      "SyncNewer": {
+        "additionalProperties": false,
+        "description": "An item waiting for this Mac to be updated.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SyncKind"
+          },
+          "title": {
+            "description": "Its title or name when this Mac last synced it, or the new one when it never had it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "id"
         ],
         "type": "object"
       },
@@ -9831,6 +9873,13 @@
                 "description": "The pictures and videos the shared songs and playlists use that haven't all reached\nthis Mac yet, with how much of each has; empty once every one is here. Each goes live\nonce it has arrived, and the rest of the playlist goes live meanwhile.",
                 "items": {
                   "$ref": "#/components/schemas/SyncMedia"
+                },
+                "type": "array"
+              },
+              "newer": {
+                "description": "Items changed on a newer LivePresenter in a way this one can't read. This Mac keeps its\nown copy of each, and shares no change to it, until it is updated; left out when there\nare none.",
+                "items": {
+                  "$ref": "#/components/schemas/SyncNewer"
                 },
                 "type": "array"
               },

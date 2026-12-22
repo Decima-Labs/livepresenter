@@ -667,7 +667,7 @@ fn disk_full(path: &Path) -> bool {
 }
 
 /// Free space on the disk `folder` is on, or on its nearest folder that exists.
-fn disk_free(folder: &Path) -> Option<u64> {
+pub(crate) fn disk_free(folder: &Path) -> Option<u64> {
     let existing = folder.ancestors().find(|dir| dir.is_dir())?;
     let stats = rustix::fs::statvfs(existing).ok()?;
     stats.f_bavail.checked_mul(stats.f_frsize)

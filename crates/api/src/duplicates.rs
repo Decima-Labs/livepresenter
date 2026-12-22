@@ -60,9 +60,11 @@ pub struct DuplicateSong {
 pub struct SongMerge {
     /// The song kept.
     pub keep: SongId,
-    /// 1 to 20 other songs folded into it and taken out of the library. Their sections whose
-    /// words the kept song lacks are added to it, a translation the kept song lacks is copied
-    /// onto its section, and each order they're sung in that the kept song lacks becomes one of
+    /// 1 to 20 other songs folded into it and taken out of the library. A CCLI number, author,
+    /// copyright, notes, theme or background the kept song lacks comes from the first that has
+    /// one. Their sections whose words the kept song lacks are added to it, chords and a
+    /// translation it lacks are copied onto the section they fit, or added with a section of
+    /// their own when they fit none, and each order they're sung in that the kept song lacks becomes one of
     /// its named arrangements. Every playlist item that cued them cues the kept song instead, in
     /// the same order of sections.
     #[schemars(length(min = 1, max = 20))]
@@ -90,12 +92,16 @@ pub struct MergeUndo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MergeUndone {
-    /// The kept song as it was before the merge.
+    /// The kept song as it now is: as before the merge, unless it was edited since.
     pub song: Song,
     /// The merged songs, back in the library.
     pub back: Vec<SongId>,
     /// How many playlist items cue their old song again; an item changed since the merge stays.
     pub moved: u32,
+    /// Set when the kept song was edited after the merge, so it stays as edited, with what came
+    /// from the merged songs still in it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub edited: bool,
 }
 
 pub(crate) fn add_paths(

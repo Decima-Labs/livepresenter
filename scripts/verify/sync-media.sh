@@ -12,6 +12,8 @@
 # A picture deleted and imported again under its id replaces the shared one; one a joining engine held already under a
 # shared id stays apart. A video replaced before changes were dated arrives whole, and leaves the other engine's name
 # and volume alone. One that goes live while its replacement is being checked keeps its file until it's cleared.
+# While FFmpeg fails on a Mac, `sync status` says why the video that arrived isn't up yet and its chunks are kept, and
+# it lands after a restart. A Mac without room for the video says how much it needs and takes nothing of it.
 # Paths: ^crates/engine/
 # Paths: ^crates/api/
 # Paths: ^crates/cli/
@@ -52,6 +54,8 @@ failures=0
 pid_a=""
 pid_b=""
 pid_c=""
+pid_d=""
+disk=""
 
 note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
@@ -60,6 +64,8 @@ cleanup() {
   stop_pid "$pid_a"
   stop_pid "$pid_b"
   stop_pid "$pid_c"
+  stop_pid "$pid_d"
+  [ -z "$disk" ] || hdiutil detach -quiet -force "$disk"
   rm -rf "${home_a:?}" "${home_b:?}" "${home_c:?}" "${shared:?}" "${files:?}"
 }
 trap cleanup EXIT
@@ -235,7 +241,7 @@ stop_pid "$pid_a"; stop_pid "$pid_b"; pid_a="" pid_b=""
 for home in "$home_a" "$home_b"; do setup python3 -I -c 'import json,sys; f=sys.argv[1]; m=json.load(open(f)); [x.pop("revised",0) for x in m["media"] if x["id"]=="tide"]; json.dump(m,open(f,"w"))' "$home/media.json"; done
 # Engine B's ffprobe waits at the gate while there is one.
 setup mkdir "$files/gated"; setup ln -s "$ffmpeg" "$files/gated/ffmpeg"
-setup_to "$files/gated/ffprobe" printf '#!/bin/bash\n[ ! -p "%s" ] || { : > "%s"; read -r _ < "%s"; }\nexec "%s" "$@"\n' "$files/gate" "$files/probing" "$files/gate" "$ffmpeg_cache/bin/ffprobe"
+setup_to "$files/gated/ffprobe" printf '#!/bin/bash\n[ ! -e "%s" ] || exit 1\n[ ! -p "%s" ] || { : > "%s"; read -r _ < "%s"; }\nexec "%s" "$@"\n' "$files/broken" "$files/gate" "$files/probing" "$files/gate" "$ffmpeg_cache/bin/ffprobe"
 setup chmod +x "$files/gated/ffprobe"
 start_engine pid_a a "$home_a" && LIVEPRESENTER_FFMPEG_DIR="$files/gated" start_engine pid_b b "$home_b" || { fail "the engines never restarted"; exit 1; }
 for home in "$home_a" "$home_b" "$home_b" "$home_c"; do on "$home" sync now; done
@@ -261,6 +267,29 @@ for home in "$home_a" "$home_b" "$home_c"; do on "$home" sync now; done
 [ "$(page "$home_c" moon)" = "$(page "$home_c" boat)" ] && [ "$(page "$home_a" moon)" != "$(page "$home_a" boat)" ] \
   && ok "a picture engine C already held under a shared id stays its own, and engine A's stays engine A's" || fail "the pictures both called moon replaced each other"
 [ "$(find "$library" -type f | sort)" = "$before" ] && ok "with all three alike, their passes write nothing" || fail "a pass wrote to the folder with nothing changed"
+
+problem() { LIVEPRESENTER_HOME="$1" "$cli" sync status 2>> "$log" | python3 -I -c 'import json,sys; print("; ".join("%s %s of %s: %s" % (m["id"], m["have"], m["bytes"], m.get("problem")) for m in json.load(sys.stdin).get("media", [])))'; }
+setup touch "$files/broken"
+on "$home_a" media import "$files/swell.mp4" --id surge
+synced "$home_a" playlist add vigil '{"kind":"media","media":"surge"}'
+for pass in 1 2; do on "$home_b" sync now; done
+[[ "$(problem "$home_b")" =~ ^surge\ ([0-9]+)\ of\ ([0-9]+):\ this\ Mac\ couldn\'t\ check\ it ]] && [ "${BASH_REMATCH[1]}" = "${BASH_REMATCH[2]}" ] \
+  && ok "while FFmpeg fails, sync status says the video is all here but couldn't be checked" || fail "with FFmpeg failing: $(problem "$home_b")"
+setup rm "$files/broken"
+stop_pid "$pid_b"
+start_engine pid_b b "$home_b" || fail "engine B never restarted"
+on "$home_b" sync now
+same "$home_b" surge && [ -z "$(problem "$home_b")" ] && ok "and after a restart the video lands" || fail "after a restart: $(problem "$home_b")"
+setup hdiutil create -quiet -size 25m -fs APFS -volname carry-small "$files/small.dmg"
+setup mkdir "$files/small"
+setup hdiutil attach -quiet -nobrowse -mountpoint "$files/small" "$files/small.dmg"
+disk="$files/small"
+start_engine pid_d d "$disk/home" || fail "engine D never started"
+LIVEPRESENTER_HOME="$disk/home" "$cli" sync join --folder "$shared" < "$files/code" > /dev/null 2>> "$log"
+for pass in 1 2; do on "$disk/home" sync now; done
+[[ "$(problem "$disk/home")" =~ ^walk-in\ 0\ of\ [0-9]+:\ this\ Mac\'s\ disk\ is\ full ]] && [ -z "$(find "$disk/home/sync-media" -type f)" ] \
+  && ok "a Mac without room for a video says so and takes nothing of it: $(problem "$disk/home")" || fail "with too little room: $(problem "$disk/home") $(find "$disk/home/sync-media" -type f | wc -l) chunks"
+[[ "$(held "$disk/home")" == *sermon*tide* ]] && ok "while what fits arrives" || fail "engine D holds $(held "$disk/home")"
 
 if grep -rqF "$(cat "$files/code")" "$evidence" "$library" 2>/dev/null; then fail "the code appears in the evidence or the folder"; else ok "no evidence or file in the folder holds the code"; fi
 note "done: $failures failed; evidence in $evidence"

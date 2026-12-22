@@ -17,7 +17,7 @@ use hmac::{Hmac, KeyInit, Mac};
 use livepresenter_api::home;
 use livepresenter_api::sync::{
     LIBRARY_FOLDER, SyncCode, SyncConflict, SyncCreated, SyncKind, SyncLastPass, SyncMedia,
-    SyncPass, SyncStatus,
+    SyncNewer, SyncPass, SyncStatus,
 };
 use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags};
 use rustix::io::Errno;
@@ -58,6 +58,7 @@ struct Report {
     conflicts: Vec<SyncConflict>,
     macs: Option<u32>,
     arriving: Vec<SyncMedia>,
+    newer: Vec<SyncNewer>,
 }
 
 /// Never prints the key.
@@ -142,6 +143,7 @@ impl Sharing {
             conflicts: memory.conflicts.iter().cloned().collect(),
             macs: memory.macs(),
             arriving: Vec::new(),
+            newer: memory.newer(),
         };
         Ok(Self {
             path,
@@ -169,14 +171,15 @@ impl Sharing {
             Ok(done) => (Some(done.clone()), None),
             Err(refusal) => (None, Some(format!("{refusal:#}"))),
         };
-        let (conflicts, macs, arriving) = if memory.library() == joined.library {
+        let (conflicts, macs, arriving, newer) = if memory.library() == joined.library {
             (
                 memory.conflicts.iter().cloned().collect(),
                 memory.macs(),
                 memory.arriving.clone(),
+                memory.newer(),
             )
         } else {
-            (Vec::new(), None, Vec::new())
+            (Vec::new(), None, Vec::new(), Vec::new())
         };
         *self.report.lock().unwrap_or_else(PoisonError::into_inner) = Report {
             library: joined.library,
@@ -188,6 +191,7 @@ impl Sharing {
             conflicts,
             macs,
             arriving,
+            newer,
         };
         result
     }
@@ -216,6 +220,7 @@ impl Sharing {
                 Vec::new()
             },
             left_out: Vec::new(),
+            newer: report.newer.iter().filter(|_| ours).cloned().collect(),
         }
     }
 
@@ -381,6 +386,7 @@ impl Joined {
             macs: None,
             media: Vec::new(),
             left_out: Vec::new(),
+            newer: Vec::new(),
         }
     }
 

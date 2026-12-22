@@ -5,6 +5,7 @@
 # of the playlist goes live meanwhile, and leaves the picture that has arrived off the list; the header's sync popover
 # names it too, and the playlist on the shelf marks it arriving rather than missing. Once the rest arrives and a pass runs, the list goes away.
 # A picture replaced on the first while the second shows it is named there as waiting for the live one to go.
+# A video that is all here but that FFmpeg fails to check says why, with no bar, in Cloud sync and the popover.
 # Paths: ^crates/engine/
 # Paths: ^crates/api/
 # Paths: ^crates/cli/
@@ -31,7 +32,12 @@ make() { setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error 
 make -f lavfi -i "color=c=0x2a6f97:s=640x360:d=1" -frames:v 1 "$files/harbour.png"
 make -f lavfi -i "testsrc2=s=1280x720:r=30:d=8" -c:v mpeg4 -b:v 40M "$files/walk-in.mp4"
 
-start_engine
+# The second engine's ffprobe fails while there is a broken file.
+setup mkdir "$files/gated"; setup ln -s "$ffmpeg_cache/bin/ffmpeg" "$files/gated/ffmpeg"
+setup_to "$files/gated/ffprobe" printf '#!/bin/bash\n[ ! -e "%s" ] || exit 1\nexec "%s" "$@"\n' "$files/broken" "$ffmpeg_cache/bin/ffprobe"
+setup chmod +x "$files/gated/ffprobe"
+
+start_engine LIVEPRESENTER_FFMPEG_DIR="$files/gated"
 "$engine" --home "$home_a" > "$evidence/engine-a.log" 2>&1 &
 pid_a=$!
 wait_engine "$pid_a" "$home_a"
@@ -71,5 +77,13 @@ a media import "$files/harbour.png" --id dusk && a media swap harbour dusk && a 
 b playlist go sunday 1 && b sync now
 ask replaced '$("#syncChip").click();loadSync();await d.until(s=>s.popConflicts!=="")'
 [[ "$(ui replaced popConflicts)" == *"it takes the old one's place once that's off the screens" ]] && ok "the popover says a replaced picture waits for the live one: $(ui replaced popConflicts)" || fail "the popover after a swap: $(cat "$evidence/replaced.json")"
+
+make -f lavfi -i "color=c=0x114477:s=320x180:r=10:d=2" -c:v mpeg4 "$files/tide.mp4"
+setup touch "$files/broken"
+a media import "$files/tide.mp4" --id tide && a playlist add sunday '{"kind":"media","media":"tide"}' && a sync now
+b live clear && b sync now
+ask broken 'loadSync();showPane("cloud");await d.until(s=>s.items.length===1&&s.items[0].startsWith("tide")&&s.popConflicts.startsWith("tide"))'
+[[ "$(first broken items)" == "tide"*" | this Mac couldn't check it"* ]] && [ "$(ui broken bars)" = "[]" ] && [[ "$(ui broken popConflicts)" == "tide"*"isn't here: this Mac couldn't check it"* ]] \
+  && ok "a video this Mac couldn't check says so in Cloud sync, with no bar, and in the popover" || fail "a video FFmpeg failed on: $(cat "$evidence/broken.json")"
 
 finish

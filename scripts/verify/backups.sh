@@ -5,7 +5,10 @@
 # the messages and settings back, backs up the library as it was first and lasts across a restart, that restoring that
 # first backup undoes it, that an unknown backup exits 3 (`backup_not_found`), an id that isn't a date is refused, a
 # backup with a file that won't load is refused naming the file and changing nothing (`backup_invalid`), only the
-# newest 20 are kept, and a restore is refused while sync is on (`sync_on`)
+# newest 20 are kept, and a restore is refused while sync is on (`sync_on`). A deleted stage layout comes back with a
+# restore; a backup from before stage layouts and looks were in one restores the rest and names what it left as it is,
+# while one that lost a file since is refused. On a full disk a backup, a restore and saving a message, a setting and a
+# theme each say the disk is full
 # Owns: ^crates/engine/src/(backups\.rs|server/backup_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -33,11 +36,13 @@ evidence="$root/evidence/backups/$(date +%Y%m%d-%H%M%S)-$$"
 setup mkdir -p "$evidence"
 setup_into home mktemp -d "${TMPDIR:-/tmp}/backups-home.XXXXXX"
 setup_into shared mktemp -d "${TMPDIR:-/tmp}/backups-shared.XXXXXX"
+setup_into files mktemp -d "${TMPDIR:-/tmp}/backups-files.XXXXXX"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_BIBLES_DIR
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
 failures=0
 engine_pid=""
+full=""
 
 note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
@@ -48,7 +53,8 @@ stop_engine() {
 }
 cleanup() {
   stop_engine
-  rm -rf "${home:?}" "${shared:?}"
+  [ -z "$full" ] || hdiutil detach -quiet -force "$full"
+  rm -rf "${home:?}" "${shared:?}" "${files:?}"
 }
 trap cleanup EXIT
 
@@ -62,9 +68,9 @@ field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := 
 jq_() { python3 -I -c 'import json,sys; v=json.load(sys.stdin); print(eval(sys.argv[1]))' "$1"; }
 
 start_engine() {
-  "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
+  "$engine" --home "$LIVEPRESENTER_HOME" >> "$evidence/engine.log" 2>&1 &
   engine_pid=$!
-  wait_engine "$engine_pid" "$home"
+  wait_engine "$engine_pid" "$LIVEPRESENTER_HOME"
 }
 
 # Runs the CLI as step $1, expecting exit $2 and, when $3 isn't empty, that text in what it printed.
@@ -106,7 +112,7 @@ asked_id="$(backups 'v["backups"][0]["id"]')"
 
 folder="$home/backups/$asked_id"
 held="$(cd "$folder" && ls -A | tr '\n' ' ')"
-[ "$held" = "backup.json layouts.json looks.json macros.json messages.json playlists.json settings.json songs.json themes.json timers.json usage.json " ] \
+[ "$held" = "backup.json layouts.json looks.json macros.json messages.json playlists.json settings.json songs.json stage-layouts.json themes.json timers.json usage.json " ] \
   && ok "a backup holds the library and settings files and nothing else: no token, sync key or media" \
   || fail "a backup holds $held"
 [ "$(stat -f %Lp "$folder")" = 700 ] && [ "$(stat -f %Lp "$folder/messages.json")" = 600 ] \
@@ -143,6 +149,34 @@ grep -qF "messages.json" "$evidence/broken.err" && ok "and the refusal names the
 [ "$(messages)" = fire ] && [ "$(backups 'len(v["backups"])')" = "$count" ] \
   && ok "and changes nothing, taking no backup" || fail "a refused restore changed things: messages $(messages), backups $("$cli" backup list)"
 
+layouts() { "$cli" stage-layout list < /dev/null | jq_ '" ".join(l["id"] for l in v["layouts"])'; }
+setup_to "$files/band.json" printf '{"id":"band","name":"Band","boxes":[{"part":"current","frame":{"x":40,"y":40,"width":1840,"height":440}}]}'
+"$cli" stage-layout add < "$files/band.json" > /dev/null 2>> "$log" || fail "storing a stage layout"
+expect take-band 0 '"reason":"asked"' "a new stage layout is a change to back up" backup take
+band_id="$(field "$evidence/take-band.out" id 2>> "$log")"
+"$cli" stage-layout delete band > /dev/null 2>> "$log" < /dev/null
+expect restore-band 0 '"restored"' "that backup restores" backup restore "$band_id"
+[ "$(layouts)" = band ] && ! grep -qF '"left"' "$evidence/restore-band.out" && ok "and the stage layout deleted since is back" || fail "after the restore, stage layouts: $(layouts); $(cat "$evidence/restore-band.out")"
+
+older="$home/backups/20250101-090000"
+setup cp -R "$home/backups/$band_id" "$older"
+setup rm -f "$older/stage-layouts.json" "$older/looks.json"
+expect lost 1 "(backup_invalid)" "a backup that lost files since it was taken is refused" backup restore 20250101-090000
+grep -qF "looks.json" "$evidence/lost.err" && ok "and the refusal names the file" || fail "the refusal doesn't name looks.json: $(cat "$evidence/lost.err")"
+# As the first beta took one, whose digest covers the files it knew of, in its order.
+setup python3 -I -c 'import hashlib,json,os,sys
+whole = b""
+for name in "songs playlists usage themes messages timers macros layouts settings".split():
+    held = open(os.path.join(sys.argv[1], name + ".json"), "rb").read()
+    whole += (name + ".json").encode() + len(held).to_bytes(8, "little") + held
+path = os.path.join(sys.argv[1], "backup.json")
+manifest = json.load(open(path))
+manifest["digest"] = manifest["digest"][:-64] + hashlib.sha256(whole).hexdigest()
+json.dump(manifest, open(path, "w"))' "$older"
+"$cli" message delete fire > /dev/null 2>> "$log" < /dev/null
+expect older 0 '"left":["looks","stage layouts"]' "a backup from before looks and stage layouts were in one restores, naming what it left" backup restore 20250101-090000
+[ "$(messages) $(layouts)" = "fire band" ] && ok "with its messages back and the stage layouts as they were" || fail "after the older backup: messages $(messages), stage layouts $(layouts)"
+
 for n in $(seq 1 21); do
   "$cli" message add "page-$n" "Page $n" "Page $n" > /dev/null 2>> "$log" < /dev/null
   "$cli" backup take > /dev/null 2>> "$log" < /dev/null
@@ -155,6 +189,27 @@ dirs="$(find "$home/backups" -mindepth 1 -maxdepth 1 -type d | wc -l | tr -d ' '
 "$cli" sync create --folder "$shared" > /dev/null 2>> "$log" < /dev/null
 newest="$(backups 'v["backups"][0]["id"]')"
 expect sync-on 4 "(sync_on)" "a restore is refused while the library is shared" backup restore "$newest"
+
+stop_engine
+
+setup hdiutil create -quiet -size 30m -fs APFS -volname backups-full "$files/full.dmg"
+setup mkdir "$files/full"
+setup hdiutil attach -quiet -nobrowse -mountpoint "$files/full" "$files/full.dmg"
+full="$files/full"
+export LIVEPRESENTER_HOME="$full/home"
+start_engine && first_backup 1 || { fail "the engine never started on a small disk; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+start_id="$(backups 'v["backups"][0]["id"]')"
+"$cli" theme export lyrics --out "$files/theme.json" > /dev/null 2>> "$log" < /dev/null
+setup python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["theme"].update(id="night", name="Night"); json.dump(v, open(sys.argv[1],"w"))' "$files/theme.json"
+"$cli" message add car-lights "Car lights" "A grey van has its lights on" > /dev/null 2>> "$log" < /dev/null
+dd if=/dev/zero of="$full/filler" bs=4096 2> /dev/null || :
+n=0; while [ "$n" -lt 20000 ] && /usr/bin/printf x > "$full/tiny-$n" 2> /dev/null; do n=$((n + 1)); done
+expect full-take 1 "disk is full" "a backup on a full disk says so" backup take
+expect full-restore 1 "disk is full" "and so does a restore" backup restore "$start_id"
+expect full-message 1 "disk is full" "and saving a message" message add fire "Fire drill" "A fire drill starts soon"
+expect full-settings 1 "disk is full" "and a setting" settings set --verses-per-slide 3
+expect full-theme 1 "disk is full" "and a theme" theme import "$files/theme.json"
+[ "$(messages) $(backups 'len(v["backups"])')" = "car-lights 1" ] && ok "having changed nothing" || fail "on a full disk: messages $(messages), backups $("$cli" backup list)"
 
 stop_engine
 note "evidence in $evidence"

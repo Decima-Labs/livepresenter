@@ -248,6 +248,9 @@ pub enum ImportError {
     Full,
     #[error("{0}")]
     Unreadable(String),
+    /// FFmpeg couldn't read it here, which says as much of this Mac as of the file.
+    #[error("{0}")]
+    Unchecked(String),
     #[error("{0}")]
     NoTools(String),
     #[error(transparent)]
@@ -1151,6 +1154,8 @@ impl Media {
     ) -> Result<MediaSummary, ImportError> {
         let unreadable =
             |why: String| ImportError::Unreadable(format!("the media item {}: {why}", bundled.id));
+        let unchecked =
+            |why: String| ImportError::Unchecked(format!("the media item {}: {why}", bundled.id));
         if revised.files.is_none() || !self.holds(&bundled.id) {
             self.check_new(&bundled.id)?;
         }
@@ -1192,8 +1197,8 @@ impl Media {
             let played = self
                 .tools()?
                 .sound_only(&source)
-                .map_err(|error| unreadable(format!("{error:#}")))?
-                .ok_or_else(|| unreadable("its sound isn't something FFmpeg plays".into()))?;
+                .map_err(|error| unchecked(format!("{error:#}")))?
+                .ok_or_else(|| unchecked("its sound isn't something FFmpeg plays".into()))?;
             duration_ms = played
                 .length
                 .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
@@ -1202,7 +1207,7 @@ impl Media {
             let probe = self
                 .tools()?
                 .probe(&source)
-                .map_err(|error| unreadable(format!("{error:#}")))?;
+                .map_err(|error| unchecked(format!("{error:#}")))?;
             if probe.format.ends_with("_pipe") || !VIDEO_CODECS.contains(&probe.codec.as_str()) {
                 return Err(unreadable(format!("{} video isn't supported", probe.codec)));
             }
@@ -1794,7 +1799,7 @@ fn create_private_dir(dir: &Path) -> Result<()> {
 }
 
 /// Whether `error` came from a disk with no room left.
-fn disk_full(error: &anyhow::Error) -> bool {
+pub(crate) fn disk_full(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
         cause
             .downcast_ref::<std::io::Error>()

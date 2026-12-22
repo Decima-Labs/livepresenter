@@ -12,6 +12,7 @@ use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::{Access, Shared, guarded, object_body, problem};
 use crate::backups::{Kept, RestoreError};
+use crate::home::unsaved;
 use crate::tokens::Caller;
 
 type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
@@ -41,6 +42,7 @@ fn kept(shared: &Shared) -> Vec<&dyn Kept> {
         &*shared.macros,
         &*shared.layouts,
         &*shared.looks,
+        &*shared.stage_layouts,
         &*shared.settings,
     ]);
     kept
@@ -78,14 +80,17 @@ async fn list(State(shared): State<Shared>) -> Response {
 }
 
 async fn take(State(shared): State<Shared>, Extension(caller): Extension<Caller>) -> Response {
-    match shared.backups.take(&kept(&shared), BackupReason::Asked) {
+    let taken = off_the_loop(shared, |shared| {
+        shared.backups.take(&kept(shared), BackupReason::Asked)
+    });
+    match taken.await {
         Ok(backup) => {
             tracing::info!(by = caller.id, id = %backup.id, "backed up the library");
             Json(backup).into_response()
         }
         Err(error) => {
             tracing::error!(error = format!("{error:#}"), "couldn't back up the library");
-            problem(ProblemCode::BackupFailed, "see the engine log")
+            problem(ProblemCode::BackupFailed, unsaved(&error))
         }
     }
 }
@@ -105,7 +110,11 @@ async fn restore(
             "a restore would reach every Mac sharing this library; leave it first with livepresenter sync leave",
         );
     }
-    match shared.backups.restore(&kept(&shared), &backup) {
+    let asked = backup.clone();
+    let restored = off_the_loop(shared, move |shared| {
+        shared.backups.restore(&kept(shared), &asked)
+    });
+    match restored.await {
         Ok(restored) => {
             tracing::info!(by = caller.id, id = %backup, undo = %restored.undo, "restored a backup");
             Json(restored).into_response()
@@ -118,7 +127,18 @@ async fn restore(
         }
         Err(RestoreError::Failed(error)) => {
             tracing::error!(error = format!("{error:#}"), "couldn't restore a backup");
-            problem(ProblemCode::BackupFailed, &format!("{error}"))
+            let why = format!("{error}: {}", unsaved(&error));
+            problem(ProblemCode::BackupFailed, &why)
         }
     }
+}
+
+/// Copies a library without holding up other requests while the disk is slow.
+async fn off_the_loop<T: Send + 'static, E: From<anyhow::Error> + Send + 'static>(
+    shared: Shared,
+    work: impl FnOnce(&Shared) -> Result<T, E> + Send + 'static,
+) -> Result<T, E> {
+    tokio::task::spawn_blocking(move || work(&shared))
+        .await
+        .unwrap_or_else(|error| Err(anyhow::Error::from(error).into()))
 }

@@ -198,9 +198,9 @@ pub(super) async fn every_beat(shared: Shared) {
         }
         let follow = Arc::clone(&shared.follow);
         match tokio::task::spawn_blocking(move || follow.fetch()).await {
-            Ok(Ok(want)) => {
+            Ok(Ok((want, new))) => {
                 shared.follow.answered();
-                mirror(&shared, &want, &mut camera).await;
+                mirror(&shared, (&want, new), &mut camera).await;
             }
             Ok(Err(why)) => {
                 if shared.follow.unanswered(why.clone()) {
@@ -245,7 +245,11 @@ pub(super) async fn start_camera(shared: &Shared, show: LiveCmd, turn: Turn) -> 
     Some(format!("slide: {}", detail(response).await))
 }
 
-async fn mirror(shared: &Shared, want: &LiveState, camera: &mut Option<Camera>) {
+async fn mirror(
+    shared: &Shared,
+    (want, new): (&LiveState, Option<String>),
+    camera: &mut Option<Camera>,
+) {
     let turn = holding(Arc::clone(&shared.live).lock_owned().await);
     if shared.follow.mode() != Mode::Following {
         return;
@@ -278,6 +282,7 @@ async fn mirror(shared: &Shared, want: &LiveState, camera: &mut Option<Camera>) 
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     });
+    let missing = missing.or(new);
     shared.kept.changed();
     if shared.follow.waiting(missing.clone()) {
         if let Some(what) = missing {

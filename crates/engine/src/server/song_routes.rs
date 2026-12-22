@@ -350,7 +350,7 @@ pub(super) fn refused(error: &StoreError, codes: [ProblemCode; 4]) -> Response {
         StoreError::Invalid(why) => problem(ProblemCode::InvalidRequest, why),
         StoreError::Save(error) => {
             tracing::error!(error = format!("{error:#}"), "couldn't save a library file");
-            problem(failed, "see the engine log")
+            problem(failed, crate::home::unsaved(error))
         }
     }
 }
