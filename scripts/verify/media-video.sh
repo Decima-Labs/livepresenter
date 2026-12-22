@@ -8,9 +8,10 @@
 # video live is refused with `no_video_live`; a 1080p60 video plays without the engine's memory growing; a 4K video
 # put live and played starts without running ffprobe again; a jump in a
 # video's timestamps doesn't balloon its decoder; a pipe swapped in for a video's original is refused at once while
-# words still go live; stop works on a video deleted while it played; an assistant's command waiting behind a person's
-# slow play is refused if the AI window closes or its token is revoked first; the next slide over a trimmed
-# video runs no FFmpeg; a body that isn't a JSON object is refused
+# words still go live; HDR (HLG) and untagged HD colours, a wide-pixel video's shape and an interlaced one's moving
+# edges are right waiting and playing; stop works on a video deleted while it played; an assistant's command waiting
+# behind a person's slow play is refused if the AI window closes or its token is revoked first; the next slide over a
+# trimmed video runs no FFmpeg; a body that isn't a JSON object is refused
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
@@ -260,6 +261,34 @@ wait_for "the 4K video to move" 'status uhd && [ "$(video uhd position_ms)" -gt 
 [ "$probed" -gt 0 ] && [ "$(video uhd position_ms)" -gt 0 ] && [ "$(probes)" = "$probed" ] \
   && ok "a 4K video put live and played starts on the probe kept at import, without running ffprobe again" \
   || fail "a 4K video put live and played: ffprobe ran $(($(probes) - probed)) time(s), status $(cat "$evidence/status-uhd.json")"
+
+# What a phone, an old camera and a DVD give: HLG colours, HD that doesn't name its matrix, and wide pixels in fields.
+make -f lavfi -i "color=c=red:s=1280x720:r=30:d=3" -vf "format=gbrp,scale=in_primaries=bt709:in_transfer=bt709:out_primaries=bt2020:out_transfer=arib-std-b67:out_color_matrix=bt2020nc:out_range=tv,format=p010le" \
+  -c:v hevc_videotoolbox -tag:v hvc1 -color_primaries bt2020 -color_trc arib-std-b67 -colorspace bt2020nc "$files/hlg.mov"
+make -f lavfi -i "color=c=0x00C800:s=1280x720:r=30:d=3" -vf "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=colorspace=unknown" -c:v mpeg4 -q:v 2 "$files/untagged.mkv"
+make -f lavfi -i "color=c=0x808080:s=1440x1080:r=60:d=3" -f lavfi -i "color=c=white:s=100x1080:r=60:d=3" \
+  -filter_complex "[0][1]overlay=x='mod(n*20,1200)+100',separatefields,select='eq(mod(n,4),0)+eq(mod(n,4),3)',weave=first_field=top,setsar=4/3,format=yuv420p" -c:v mpeg2video -b:v 40M -flags +ildct+ilme "$files/fields.mkv"
+# combed <name>: the most any two lines of the frame next to each other differ, in 255ths
+combed() {
+  "$ffmpeg" -nostdin -hide_banner -loglevel error -i "file:$evidence/frame-$1.png" -vf "crop=1920:41:0:520,format=gray" -frames:v 1 -f rawvideo pipe:1 \
+    | python3 -I -c 'import sys; d = sys.stdin.buffer.read(); print(max(abs(a - b) for a, b in zip(d, d[1920:])))'
+}
+# converted <id> <x> <rrggbb>: whether the video's frame has the colour at x, waiting and playing
+converted() {
+  "$cli" media import "$files/$1".* --id "$1" > /dev/null 2>> "$log" || return 1
+  cue "$1" && shot "$1-waiting" || return 1
+  "$cli" live play > /dev/null 2>> "$log"
+  wait_for "$1 to play" 'status "$1" && [ "$(video "$1" position_ms)" -gt 300 ]' 'cat "$evidence/status-$1.json"'
+  shot "$1-playing"
+  "$cli" live stop > /dev/null 2>> "$log"
+  looks "$1-waiting" "$2" 540 "$3" && looks "$1-playing" "$2" 540 "$3"
+}
+seen() { echo "$(at "$evidence/frame-$1-waiting.png" "$2" 540) waiting, $(at "$evidence/frame-$1-playing.png" "$2" 540) playing"; }
+converted hlg 960 ff0000 && ok "a phone's HDR red shows as red ($(seen hlg 960))" || fail "a phone's HDR red shows as $(seen hlg 960)"
+converted untagged 960 00c800 && ok "HD video that doesn't name its colours shows them right ($(seen untagged 960))" || fail "HD green that doesn't name its colours shows as $(seen untagged 960)"
+converted fields 20 808080 && ok "a video of wide pixels fills the width it was made for ($(seen fields 20))" || fail "the left edge of a wide-pixel video is $(seen fields 20)"
+[ "$(combed fields-waiting)" -lt 40 ] && [ "$(combed fields-playing)" -lt 40 ] && ok "an interlaced video's moving edge isn't combed (lines differ by $(combed fields-waiting) waiting, $(combed fields-playing) playing)" \
+  || fail "an interlaced video's moving edge is combed: lines differ by $(combed fields-waiting) waiting, $(combed fields-playing) playing"
 
 # decoder_mib <id>: the resident memory of the decoders reading that item, in MiB
 decoder_mib() { ps -o rss= -p "$(pgrep -d, -f "file:$home/media/$1/" || echo 0)" 2>/dev/null | awk '{n += $1} END {print int(n / 1024)}'; }

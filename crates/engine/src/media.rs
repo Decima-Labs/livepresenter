@@ -643,11 +643,13 @@ impl Media {
         };
         let (width, height, start, rotation, flip) = facts;
         if let Some(start) = start {
-            let rgba = self.tools()?.still(
-                &self.folder(id).join(SOURCE),
+            let tools = self.tools()?;
+            let source = self.folder(id).join(SOURCE);
+            let rgba = tools.still(
+                &source,
                 Duration::from_millis(start),
-                width,
-                height,
+                (width, height),
+                probed(&tools, &source)?.conversion,
             )?;
             let picture = Picture {
                 width,
@@ -750,7 +752,7 @@ impl Media {
             rotation,
             fit_turned(rotation, probe.width, probe.height, wide, high),
         );
-        let rgba = tools.still(&source, at, width, height)?;
+        let rgba = tools.still(&source, at, (width, height), probe.conversion)?;
         let picture = Picture {
             width,
             height,
@@ -850,7 +852,7 @@ impl Media {
         let child = tools
             .stream(
                 &source,
-                (width, height),
+                ((width, height), probe.conversion),
                 (rotation, flip),
                 most,
                 from,
@@ -988,7 +990,9 @@ impl Media {
             MediaKind::Video
         };
         let (width, height) = fit(probe.width, probe.height, PAGE_MAX_WIDTH, PAGE_MAX_HEIGHT);
-        let rgba = tools.picture(&source, width, height).map_err(unreadable)?;
+        let rgba = tools
+            .still(&source, Duration::ZERO, (width, height), probe.conversion)
+            .map_err(unreadable)?;
         let png = crate::render::encode_png(&rgba, width, height).map_err(ImportError::Save)?;
         crate::home::write_private(&staging.dir.join(page_file(0)), &png)
             .map_err(ImportError::Save)?;
