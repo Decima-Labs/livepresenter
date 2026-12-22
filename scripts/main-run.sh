@@ -1,7 +1,7 @@
 #!/bin/bash
 set -euo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/main-run.sh [--nightly]: checks origin/main on this Mac in a throwaway worktree with scripts/pre-pr.sh --all (every lint, the whole build, cargo deny and audit, gitleaks over all history, every loop); run it after each merge; --nightly also runs the loops in scripts/verify/nightly/, too slow for each merge, on a release build"
+usage="usage: scripts/main-run.sh [--nightly]: checks origin/main on this Mac in a throwaway worktree with scripts/pre-pr.sh --all (every lint, the whole build, cargo deny and audit, gitleaks over all history, every loop); run it after each merge; --nightly also runs, on a release build, the loops in scripts/verify/nightly/, too slow for each merge, and those whose budgets only a release engine is held to"
 nightly=false
 case "${1-}" in
   "") ;;
@@ -28,7 +28,9 @@ claim() {
   for n in 1 2 3; do
     if mkdir "$pool/$n.lock" 2>/dev/null; then echo "$$" > "$pool/$n.lock/pid"; lock="$pool/$n.lock"; slot="$pool/$n"; return 0; fi
     held="$(cat "$pool/$n.lock/pid" 2>/dev/null || true)"
-    if [ -n "$held" ] && ! kill -0 "$held" 2>/dev/null; then mv "$pool/$n.lock" "$pool/$n.lock.stale.$$" 2>/dev/null && rm -rf "${pool:?}/$n.lock.stale.$$"; fi
+    # A run killed before it wrote its pid leaves a lock with none; one just made may still be about to
+    if [ -n "$held" ]; then ! kill -0 "$held" 2>/dev/null; else [ -n "$(find "$pool/$n.lock" -maxdepth 0 -mmin +1 2>/dev/null)" ]; fi || continue
+    mv "$pool/$n.lock" "$pool/$n.lock.stale.$$" 2>/dev/null && rm -rf "${pool:?}/$n.lock.stale.$$"
   done
   return 1
 }
@@ -51,6 +53,8 @@ record() { printf '%s %s %s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)" "$sha" "$1" >> "
 nightly_loops() {
   local loop
   (cd "$tree" && CARGO_PROFILE_RELEASE_DEBUG_ASSERTIONS=true cargo build --locked --release -p livepresenter-engine -p livepresenter-cli -p livepresenter-app) || return 1
+  # A debug engine renders too slowly for these to judge it, and the background policy would slow a release one as much
+  (cd "$tree" && LIVEPRESENTER_PERF_ENGINE="$PWD/target/release/livepresenterd" scripts/check/run_loops.sh app-import-speed.sh app-library-perf.sh) || return 1
   for loop in "$tree"/scripts/verify/nightly/*.sh; do
     echo "main-run: nightly loop ${loop##*/}" >&2
     (cd "$tree" && taskpolicy -c background "$loop" --bin target/release) || return 1

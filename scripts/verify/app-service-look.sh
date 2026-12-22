@@ -9,7 +9,7 @@
 # place.
 # Paths: ^crates/app/
 # Paths: ^crates/engine/src/songs\.rs$
-# Paths: ^crates/engine/src/server/settings_routes\.rs$
+# Owns: ^crates/engine/src/server/settings_routes\.rs$
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-service-look
 usage="usage: scripts/verify/app-service-look.sh [--bin <dir>]: starts the engine on a scratch home with a song and a picture and the operator app headless against it, then opens the song's editor from a playlist item, gives the item its own theme and background, checks the song keeps its own look, fixes a typo, and picks a church theme for every song. Exit 0 passed, 1 a step failed, 2 a problem with the loop itself."

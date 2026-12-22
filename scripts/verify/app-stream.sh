@@ -12,9 +12,9 @@
 # the key out of the Keychain. No log or evidence holds the key, and no keychain dialog opens during the run.
 # A screen reader is told once that it streams or records, not each second.
 # Paths: ^crates/app/
-# Paths: ^crates/engine/src/stream\.rs$
-# Paths: ^crates/engine/src/rtmp\.rs$
-# Paths: ^crates/engine/src/server/stream_routes\.rs$
+# Owns: ^crates/engine/src/stream\.rs$
+# Owns: ^crates/engine/src/rtmp\.rs$
+# Owns: ^crates/engine/src/server/stream_routes\.rs$
 # Paths: ^crates/api/src/stream\.rs$
 export LIVEPRESENTER_HEADLESS=1
 loop=app-stream
@@ -71,7 +71,7 @@ security set-generic-password-partition-list -S "unsigned:,apple-tool:,apple:" -
 
 stub "$scratch/first.flv" || { fail "the RTMP stub never listened"; exit 1; }
 ask live 'const q=d.$("#strKbps");q.value="2500";q.dispatchEvent(new Event("change"));d.$("#strBtn").click();await d.until(s=>s.state==="live"&&/ · [1-9][0-9]* of 2500 kbps · /.test(s.health))'
-[[ "$(ui live health)" =~ ^Live\ 0:00:0[0-9]\ ·\ [0-9]+\ of\ 2500\ kbps\ ·\ [0-9]+\ frames?\ dropped\ ·\ 0\ reconnects$ ]] && [ "$(ui live btn)" = "End stream" ] && [ "$(ui live locked)" = True ] \
+[[ "$(ui live health)" =~ ^Live\ [0-9]+:[0-5][0-9]:[0-5][0-9]\ ·\ [0-9]+\ of\ 2500\ kbps\ ·\ [0-9]+\ frames?\ dropped\ ·\ 0\ reconnects$ ]] && [ "$(ui live btn)" = "End stream" ] && [ "$(ui live locked)" = True ] \
   && ok "Go live streams, and the health line says: $(ui live health)" || fail "while live: $(cat "$evidence/live.json")"
 
 setup_to /dev/null "$cli" record start

@@ -9,9 +9,10 @@
 # control is never taken from them, and Setup says why it didn't move. Turned off with the CLI, the status says so.
 # Pictures of the Setup pane off, on, and refused are kept.
 # Paths: ^crates/engine/src/planning_center(\.rs|/)
+# Owns: ^crates/engine/src/server/(planning_center_routes|planning_center_sync)\.rs$
 # Paths: ^crates/engine/src/server/planning_center_(live|routes|sync)\.rs$
 # Paths: ^crates/api/src/(planning_center|client|lib)\.rs$
-# Paths: ^crates/cli/src/planning_center\.rs$
+# Owns: ^crates/cli/src/planning_center\.rs$
 # Paths: ^crates/app/src/(engine|main)\.rs$
 # Paths: ^crates/app/ui/
 loop=planning-center-live

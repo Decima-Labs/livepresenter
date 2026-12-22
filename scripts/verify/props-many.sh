@@ -11,6 +11,8 @@
 # transition picked in Media goes with its tile; and a macro made with a Show prop step and a Clear prop step that
 # names one prop stores both and, run, swaps them. Engine frames and pictures of the shelf and the macro are kept.
 # Paths: ^crates/engine/src/(render|app)\.rs$
+# Owns: ^crates/engine/src/server/follow_routes\.rs$
+# Owns: ^crates/engine/src/server/remote_routes\.rs$
 # Paths: ^crates/engine/src/server/(follow|remote)_routes\.rs$
 # Paths: ^crates/engine/src/server/remote/
 # Paths: ^crates/api/src/(props|problem|lib)\.rs$

@@ -12,10 +12,10 @@
 # the status is read, 1,500 times over, never hangs, and forgetting just as a stream starts ends it. No log or file in
 # the engine's home holds a key, and no keychain dialog opens.
 # Owns: ^scripts/verify/rtmp_hostile\.py$
-# Paths: ^crates/engine/src/stream\.rs$
-# Paths: ^crates/engine/src/rtmp\.rs$
-# Paths: ^crates/engine/src/server/stream_routes\.rs$
-# Paths: ^crates/engine/src/keychain\.rs$
+# Owns: ^crates/engine/src/stream\.rs$
+# Owns: ^crates/engine/src/rtmp\.rs$
+# Owns: ^crates/engine/src/server/stream_routes\.rs$
+# Owns: ^crates/engine/src/keychain\.rs$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/stream-hostile.sh [--bin <dir>]: starts the built engine on a scratch home with a scratch keychain and streams to RTMP servers on loopback that misbehave"

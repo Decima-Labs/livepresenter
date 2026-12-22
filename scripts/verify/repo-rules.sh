@@ -220,8 +220,14 @@ main_runs() {
   git -C "$tree" config user.email "loop@example.invalid"
   git -C "$tree" remote set-url origin "$origin"
   printf '#!/bin/bash\n(cd target && pwd -P) >> "$MAIN_RUN_TARGETS"\nsleep 3\n' > "$tree/scripts/pre-pr.sh"
+  printf '#!/bin/bash\necho "$* on $LIVEPRESENTER_PERF_ENGINE" >> "$MAIN_RUN_TARGETS"\n' > "$tree/scripts/check/run_loops.sh"
+  printf '#!/bin/bash\n' | tee "$tree/scripts/verify/nightly/"*.sh > /dev/null
+  mkdir "$tree/planted-bin" && printf '#!/bin/bash\n' > "$tree/planted-bin/cargo" && chmod +x "$tree/planted-bin/cargo"
   git -C "$tree" -c commit.gpgsign=false commit -q --no-verify -am "Stand in for pre-pr to record the target folder"
   git -C "$origin" fetch -q "$tree" "+HEAD:refs/heads/main"
+  # Two of the three folders were being taken by runs killed before they wrote their pid
+  mkdir -p "$tree/target/main-run/1.lock" "$tree/target/main-run/2.lock" && touch -t 202601010000 "$tree/target/main-run/1.lock" "$tree/target/main-run/2.lock" \
+    || { note "FAIL couldn't leave two locks with no pid"; return; }
   # Both runs fetch origin's main; with the clone already up to date neither moves the ref under the other's lock
   git -C "$tree" fetch -q origin "+refs/heads/main:refs/remotes/origin/main"
   (cd "$tree" && MAIN_RUN_TARGETS="$targets" scripts/main-run.sh) > "$evidence/main-run-a.log" 2>&1 &
@@ -229,9 +235,15 @@ main_runs() {
   (cd "$tree" && MAIN_RUN_TARGETS="$targets" scripts/main-run.sh) > "$evidence/main-run-b.log" 2>&1
   wait "$first_run"
   if [ "$(sort -u "$targets" 2>/dev/null | grep -c "^$(cd "$tree/target/main-run" && pwd -P)/[0-9]$")" = 2 ]; then
-    note "ok   two main-runs at once build into target folders of their own: $(tr '\n' ' ' < "$targets")"
+    note "ok   two main-runs at once build into target folders of their own, past two locks left with no pid: $(tr '\n' ' ' < "$targets")"
   else
     note "FAIL two main-runs at once shared a target folder: $(tr '\n' ' ' < "$targets" 2>/dev/null)"
+  fi
+  (cd "$tree" && PATH="$tree/planted-bin:$PATH" MAIN_RUN_TARGETS="$targets" scripts/main-run.sh --nightly) > "$evidence/main-run-nightly.log" 2>&1
+  if grep -q "^app-import-speed.sh app-library-perf.sh on .*/target/release/livepresenterd$" "$targets"; then
+    note "ok   the nightly run holds a release engine to the photo import and library budgets"
+  else
+    note "FAIL the nightly run never judged a release engine's speed: $(tail -3 "$evidence/main-run-nightly.log")"
   fi
 }
 
@@ -324,7 +336,7 @@ picks_in() {
     note "FAIL $label runs: ${got:-no loop}; want: ${want:-no loop}"
   fi
 }
-layouts_only="app-controls.sh app-import.sh app-layouts.sh app-library.sh app-live.sh app-looks.sh app-macros.sh app-screens.sh app-setup.sh app-sync.sh app-video.sh app-window.sh bundle.sh layout-draw.sh layouts.sh mcp.sh "
+layouts_only="app-controls.sh app-import.sh app-layouts.sh app-library.sh app-live.sh app-looks.sh app-macros.sh app-screens.sh app-setup.sh app-sync.sh app-video.sh app-window.sh layout-draw.sh layouts.sh mcp.sh "
 picks "a layouts-only change" "$layouts_only" 'echo "// planted" >> crates/engine/src/layouts.rs; echo "// planted" >> crates/engine/src/server/layout_routes.rs'
 picks "a change to the CLI's layouts commands" "app-layouts.sh layout-draw.sh layouts.sh " 'echo "// planted" >> crates/cli/src/layouts.rs'
 picks "a docs-only change" "" 'echo planted >> README.md'
@@ -516,6 +528,7 @@ plant "large binary" "over 1 MiB" "crates/app/ui/planted.bin" "$(head -c 1100000
 plant "crate no loop names" "no loop's \`# Paths:\` header matches it" "crates/planted/src/lib.rs" '#![forbid(unsafe_code)]'
 plant "loop with no paths" "name the paths it drives" "scripts/verify/planted-loop.sh" $'#!/bin/bash\n# Proves: nothing\nexit 0'
 plant "loop owning a page file" "claims crates/app/ui/app.js, but index.html loads every file" "scripts/verify/planted-loop.sh" $'#!/bin/bash\n# Proves: nothing\n# Owns: ^crates/app/ui/app\\.js$\n# Paths: ^crates/cli/\nexit 0'
+plant "loop naming a file another loop owns" "names crates/engine/src/stream.rs, but another loop claims it" "scripts/verify/planted-loop.sh" $'#!/bin/bash\n# Proves: nothing\n# Paths: ^crates/engine/src/stream\\.rs$\nexit 0'
 plant "the shared map back" "each loop names its own paths" "scripts/verify/map.tsv" $'^crates/engine/\tlayouts.sh'
 plant "narrow route file given the whole router" "can't touch the whole router" "crates/engine/src/server/layout_routes.rs" 'pub(super) fn planted(router: Router<Shared>) -> Router<Shared> { router }'
 plant "narrow route file with a fallback" "can't touch the whole router" "crates/engine/src/server/layout_routes.rs" 'fn planted() -> Router<Shared> { Router::new().fallback(|| async {}) }'

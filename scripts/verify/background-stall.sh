@@ -3,7 +3,9 @@
 # decoding each is frozen and every FFmpeg started after it fails for a while, both hold their picture until FFmpeg
 # works again and then move on by themselves, with the words up throughout; and a stop while a background waits to try
 # again is final, so no decoder starts for it
+# Owns: ^crates/engine/src/video\.rs$
 # Paths: ^crates/engine/src/(video|media|ffmpeg)\.rs$
+# Owns: ^crates/engine/src/server/settings_routes\.rs$
 # Paths: ^crates/engine/src/server/(live|settings)_routes\.rs$
 loop=background-stall
 usage="usage: scripts/verify/background-stall.sh [--bin <dir>]: launches the engine on a scratch home with a made-up clip looping behind a song's words and as the audience screen's back wall, freezes the FFmpeg it started for each, and proves from the audience frames that both start moving again by themselves"

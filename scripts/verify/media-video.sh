@@ -13,6 +13,7 @@
 # that starts part way in; stop works on a video deleted while it played; an assistant's command waiting behind a
 # person's slow play is refused if the AI window closes or its token is revoked first; the next slide over a trimmed
 # video runs no FFmpeg; a body that isn't a JSON object is refused
+# Owns: ^crates/engine/src/video\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
@@ -328,7 +329,7 @@ near "$(at "$home/media/hlg/page-0.png" 960 540)" b44320 && converted hlg 960 ff
 # decoder_mib <id>: the resident memory of the decoders reading that item, in MiB
 decoder_mib() { ps -o rss= -p "$(pgrep -d, -f "file:$home/media/$1/" || echo 0)" 2>/dev/null | awk '{n += $1} END {print int(n / 1024)}'; }
 "$cli" media import "$files/gap.mkv" --id gap > /dev/null 2>> "$log" || fail "importing gap.mkv"
-cue gap && "$cli" live play > /dev/null 2>> "$log"
+cue gap && "$cli" live play > /dev/null 2>> "$log" || fail "playing gap.mkv: $(tail -n 2 "$log")"
 peak=0
 for _ in $(seq 1 8); do
   hold 0.25
@@ -337,7 +338,7 @@ for _ in $(seq 1 8); do
   [ "$peak" -gt 500 ] && break
 done
 "$cli" live stop > /dev/null 2>> "$log"
-[ "$peak" -lt 300 ] && ok "a video with a jump in its timestamps decodes without its memory growing (${peak} MiB at most)" || fail "a jump in a video's timestamps: its decoder reached ${peak} MiB within two seconds"
+[ "$peak" -gt 0 ] && [ "$peak" -lt 300 ] && ok "a video with a jump in its timestamps decodes without its memory growing (${peak} MiB at most)" || fail "a jump in a video's timestamps: its decoder reached ${peak} MiB within two seconds"
 
 rm -f "${home:?}/media/big/source" && mkfifo "$home/media/big/source"
 cue big

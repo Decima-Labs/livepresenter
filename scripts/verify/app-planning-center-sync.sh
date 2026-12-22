@@ -7,7 +7,7 @@
 # Next runs on from there, that once it's off the screens the line stops saying it's held, and that a plan Planning
 # Center can't read says so on the line and leaves the playlist as it was.
 # Paths: ^crates/app/
-# Paths: ^crates/engine/src/server/planning_center_sync\.rs$
+# Owns: ^crates/engine/src/server/planning_center_sync\.rs$
 loop=app-planning-center-sync
 usage="usage: scripts/verify/app-planning-center-sync.sh [--bin <dir>]: starts the engine against a stand-in Planning Center whose plan changes and the operator app headless, then checks the pulled playlist's line says what changed and the live mark stays on the live song"
 snap='const line=$$("#shelf .pco-line")[0];return {tag,link:$("#link").dataset.state||"",shelf:app.shelf,line:line?.textContent||"",warn:!!line?.classList.contains("warn"),rows:$$("#shelf .item[data-playlist=\"planning-center-9001\"]").map(b=>b.querySelector(".t").textContent),live:$$("#shelf .item.is-live[data-playlist=\"planning-center-9001\"]").map(b=>Number(b.dataset.at)),from:app.liveFrom?.at??-1,song:app.live?.cue?.song||"",cards:$$("#cueSlides .card").length}'
