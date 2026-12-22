@@ -103,7 +103,7 @@ near() { python3 -I -c 'import sys; a, b = (bytes.fromhex(x) for x in sys.argv[1
 make() { setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y "$@"; }
 make -f lavfi -i color=c=0xFF0000:s=640x360 -frames:v 1 "$files/red.png"
 make -f lavfi -i color=c=0x0000FF:s=5000x3000 -frames:v 1 -c:v mjpeg -q:v 3 "$files/wide.jpg"
-make -f lavfi -i color=c=0x00FF00:s=1280x720:r=30:d=2 -c:v h264_videotoolbox -b:v 2M "$files/green.mp4"
+make -f lavfi -i color=c=0x00FF00:s=1280x720:r=30:d=2 -vf scale=out_color_matrix=bt709 -c:v h264_videotoolbox -b:v 2M "$files/green.mp4"
 make -f lavfi -i testsrc=s=320x240:r=10:d=1 -c:v mpeg4 "$files/clip.avi"
 make -f lavfi -i "color=c=black:s=1280x720:r=30:d=2[a];color=c=0x0000FF:s=1280x720:r=30:d=2[b];[a][b]overlay=enable='gte(t,0.5)'" -c:v h264_videotoolbox -b:v 2M "$files/dusk.mp4"
 setup_to "$files/list.m3u8" printf '#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nfile:///etc/passwd\n#EXT-X-ENDLIST\n'

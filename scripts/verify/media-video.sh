@@ -277,7 +277,6 @@ combed() {
   "$ffmpeg" -nostdin -hide_banner -loglevel error -i "file:$evidence/frame-$1.png" -vf "crop=1920:41:0:520,format=gray" -frames:v 1 -f rawvideo pipe:1 \
     | python3 -I -c 'import sys; d = sys.stdin.buffer.read(); print(max(abs(a - b) for a, b in zip(d, d[1920:])))'
 }
-# taken <id>: whether the video made under that name imports
 taken() { "$cli" media import "$files/$1".* --id "$1" > /dev/null 2>> "$log"; }
 # converted <id> <x> <rrggbb>: whether the video's frame has the colour at x, waiting and playing
 converted() {
@@ -295,8 +294,7 @@ taken fields && converted fields 20 808080 && ok "a video of wide pixels fills t
 [ "$(combed fields-waiting)" -lt 40 ] && [ "$(combed fields-playing)" -lt 40 ] && ok "an interlaced video's moving edge isn't combed (lines differ by $(combed fields-waiting) waiting, $(combed fields-playing) playing)" \
   || fail "an interlaced video's moving edge is combed: lines differ by $(combed fields-waiting) waiting, $(combed fields-playing) playing"
 
-# The same videos as the version before this one left them: no colours or fields in the probe, and page 0 drawn, and its
-# size kept, without a thought for either.
+# The same videos as an older version left them: page 0 drawn, its size kept and the original probed without a thought for colours, fields or pixel shape.
 stop_pid "$engine_pid"
 for old in hlg fields; do
   make -i "$home/media/$old/source" -frames:v 1 -vf "scale=iw:ih:flags=lanczos,format=rgba" "$home/media/$old/page-0.png"
@@ -321,8 +319,7 @@ converted hlg 960 ff0000 && ok "HDR an older version imported shows the same red
 converted fields 20 808080 && [ "$(combed fields-waiting)" -lt 40 ] && ok "a wide, interlaced video an older version imported keeps its shape from waiting to playing ($(seen fields 20))" \
   || fail "a wide, interlaced video an older version imported: the left edge is $(seen fields 20), and lines differ by $(combed fields-waiting) waiting"
 "$cli" media settings fields --start-ms 500 > /dev/null 2>> "$log"
-converted fields 20 808080 && [ "$(combed fields-waiting)" -lt 40 ] && ok "and still does with a start part way in ($(seen fields 20))" \
-  || fail "with a start part way in its left edge is $(seen fields 20), and lines differ by $(combed fields-waiting) waiting"
+converted fields 20 808080 && [ "$(combed fields-waiting)" -lt 40 ] && ok "and still does with a start part way in ($(seen fields 20))" || fail "with a start part way in its left edge is $(seen fields 20), and lines differ by $(combed fields-waiting) waiting"
 { "$cli" playlist create old "Old" && "$cli" playlist add old '{"kind":"media","media":"hlg"}' && "$cli" playlist export old --out "$scratch/old.lpbundle" \
   && "$cli" live clear && "$cli" playlist delete old && "$cli" media delete hlg && "$cli" playlist import "$scratch/old.lpbundle"; } > /dev/null 2>> "$log" || fail "taking an older version's video through a bundle: $(tail -n 1 "$log")"
 near "$(at "$home/media/hlg/page-0.png" 960 540)" b44320 && converted hlg 960 ff0000 \
