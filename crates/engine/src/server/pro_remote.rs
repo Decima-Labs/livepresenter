@@ -160,9 +160,9 @@ async fn bridge(shared: Shared, door: Door, mut socket: WebSocket, signing_in: S
     let mut told = None;
     loop {
         if watches {
-            let now = up(shared).await.map(|(path, _, slide)| (path, slide));
+            let now = up(shared).await;
             if now != told
-                && let Some((path, slide)) = &now
+                && let Some((path, _, slide)) = &now
                 && tell(&mut socket, json!({ "action": "presentationTriggerIndex", "slideIndex": slide, "presentationPath": path, "presentationDestination": 0 })).await.is_err()
             {
                 break;

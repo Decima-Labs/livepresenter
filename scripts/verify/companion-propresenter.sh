@@ -6,7 +6,8 @@
 # `authenticated: 0`, are closed and change nothing; a page in a browser (an Origin) and a plain GET are refused
 # before any WebSocket opens; then Next and Back step the live song, a playlist item's slide goes up by
 # `playlist:item`, one out of range changes nothing, the current presentation is told by name, path and
-# sung groups with its slide's number, so is one asked for by path, a slide changed elsewhere is told unasked, a
+# sung groups with its slide's number, so is one asked for by path, a slide changed elsewhere is told unasked, so is
+# a second song put up on its own at the slide the first was on, a
 # numbered slide goes up in a song put up on its own, the looks list names the four looks and which is up, a look
 # button sets both screens, a church's own look is listed and its button sets the screens, clock buttons start, stop and reset the first timer, the stage message is shown and hidden,
 # Clear Text, Clear Messages and Clear All take off what they name, Clear Audio runs, Clear to Logo puts the logo up or
@@ -188,8 +189,13 @@ wait_for --within 10 "the watching deck to sign in" 'said pushed "\"authenticate
 first="int(r['slideIndex']) == 0 and r['presentationPath'] == '0:1'"
 wait_for --within 5 "the slide changed elsewhere to be told" 'told pushed presentationTriggerIndex "$first"' \
   && ok "a slide changed elsewhere is told to Companion unasked" || fail "slide feedback: $(head -c 600 "$evidence/pushed.out")"
-stop_pid "$watching"
+alone_told() { grep -cF '"presentationPath":"live"' "$evidence/pushed.out"; }
+"$cli" live cue '{"kind":"song","song":"still-waters"}' > /dev/null 2>> "$log" < /dev/null
+wait_for --within 5 "the song put up on its own to be told" '[ "$(alone_told)" = 1 ]' alone_told
 "$cli" live cue '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log" < /dev/null
+wait_for --within 5 "the second song on its own to be told" '[ "$(alone_told)" = 2 ]' alone_told \
+  && ok "another song put up on its own at the same slide is told, so Companion asks for its name and slides" || fail "a second song on its own: $(head -c 900 "$evidence/pushed.out")"
+stop_pid "$watching"
 pro alone "$port" "$(auth "$deck")" "$current"
 alone="$(python3 -I -c 'import json,sys; print(next((r["presentationPath"] for r in map(json.loads, filter(lambda l: l.startswith("{"), open(sys.argv[1]))) if r["action"] == "presentationCurrent"), ""))' "$evidence/alone.out")"
 pro numbered "$port" "$(auth "$deck")" "{\"action\":\"presentationTriggerIndex\",\"slideIndex\":\"2\",\"presentationPath\":\"$alone\"}"
