@@ -73,9 +73,25 @@ pub struct KeptDisplay {
     pub height: u32,
     pub x: i32,
     pub y: i32,
-    /// The numbers of the displays with its name seen plugged in beside it, which can't be it.
+    /// The displays with its name seen plugged in beside it.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub beside: Vec<String>,
+    pub beside: Vec<Beside>,
+}
+
+/// Where a display with a kept one's name was last seen. macOS gives a number to another display
+/// after a restart, so a number is only known to be this one still in the same place.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Beside {
+    pub id: String,
+    pub x: i32,
+    pub y: i32,
+}
+
+impl Beside {
+    fn is(&self, display: &Display) -> bool {
+        self.id == display.id && (self.x, self.y) == (display.x, display.y)
+    }
 }
 
 impl KeptDisplay {
@@ -85,16 +101,63 @@ impl KeptDisplay {
         self.name == other.name
             && (self.id == other.id
                 || ((self.x, self.y) == (other.x, other.y)
-                    && !self.beside.contains(&other.id)
-                    && !other.beside.contains(&self.id)))
+                    && !self.saw(&other.id)
+                    && !other.saw(&self.id)))
+    }
+
+    fn saw(&self, id: &str) -> bool {
+        self.beside.iter().any(|seen| seen.id == id)
+    }
+
+    fn in_place(&self, display: &Display) -> bool {
+        (self.x, self.y) == (display.x, display.y)
     }
 
     /// Whether it could have come back as this display. The operator's own is only ever one kept
     /// in the main display's place.
     fn could_be(&self, display: &Display) -> bool {
         self.name == display.name
-            && !self.beside.contains(&display.id)
-            && (!display.main || (self.x, self.y) == (display.x, display.y))
+            && (!display.main || self.in_place(display))
+            && !self.beside.iter().any(|seen| seen.is(display))
+    }
+
+    /// Keeps up with the noted displays that moved since the last look and never left, as macOS
+    /// moves the others when one is unplugged. While `on`, the display this was, is still plugged
+    /// in too, one that takes the kept place isn't noted there: the two may have been told apart
+    /// before macOS put them back in their places.
+    fn follow(&mut self, on: Option<&Display>, before: &[Display], displays: &[Display]) {
+        let now = |id: &str| {
+            displays
+                .iter()
+                .find(|display| display.id == id && display.name == self.name)
+        };
+        let gone = on.is_none_or(|on| now(&on.id).is_none());
+        let place = (self.x, self.y);
+        for seen in &mut self.beside {
+            let stayed = before
+                .iter()
+                .any(|last| last.name == self.name && seen.is(last));
+            if let Some(now) = now(&seen.id)
+                && stayed
+                && (gone || place != (now.x, now.y))
+            {
+                (seen.x, seen.y) = (now.x, now.y);
+            }
+        }
+    }
+
+    /// This, being the display `on`, with the others of its name plugged in now noted.
+    fn note(&mut self, on: &str, displays: &[Display]) {
+        for display in displays.iter().filter(|now| now.name == self.name) {
+            self.beside.retain(|seen| seen.id != display.id);
+            if display.id != on {
+                self.beside.push(Beside {
+                    id: display.id.clone(),
+                    x: display.x,
+                    y: display.y,
+                });
+            }
+        }
     }
 }
 
@@ -174,27 +237,28 @@ impl Kept {
             }
         }
         *kept.of_mut(choice.screen) = placement;
-        Some(kept.noted(displays))
+        Some(kept.noted(displays, displays))
     }
 
     /// This with the displays now plugged in beside each screen's own noted, so none of them is
-    /// taken for it once it's unplugged. The kept display itself stays as it was chosen, so it's
-    /// known again even after another was taken for it.
+    /// taken for it once it's unplugged. `before` is the displays at the last look. The kept
+    /// display itself stays as it was chosen, so it's known again even after another was taken
+    /// for it.
     #[must_use]
-    pub fn noted(mut self, displays: &[Display]) -> Self {
+    pub fn noted(mut self, before: &[Display], displays: &[Display]) -> Self {
+        let last = self.clone();
         for screen in DisplayScreen::ALL {
-            let on = self.found(screen, displays).map(|on| on.id.clone());
-            if let Some(on) = on
-                && let KeptPlacement::Display { display: kept, .. } = self.of_mut(screen)
+            let on = last.found(screen, before);
+            if let KeptPlacement::Display { display, .. } = self.of_mut(screen) {
+                display.follow(on, before, displays);
+            }
+        }
+        let followed = self.clone();
+        for screen in DisplayScreen::ALL {
+            if let Some(on) = followed.found(screen, displays)
+                && let KeptPlacement::Display { display, .. } = self.of_mut(screen)
             {
-                for display in displays {
-                    if display.name == kept.name
-                        && display.id != on
-                        && !kept.beside.contains(&display.id)
-                    {
-                        kept.beside.push(display.id.clone());
-                    }
-                }
+                display.note(&on.id, displays);
             }
         }
         self
@@ -204,7 +268,12 @@ impl Kept {
     /// remembers that display, so once it's unplugged the screen waits for it or for a different
     /// projector, rather than moving to the operator's display or another screen's.
     #[must_use]
-    pub fn filling(mut self, filled: &mut Option<Filled>, displays: &[Display]) -> Self {
+    pub fn filling(
+        mut self,
+        filled: &mut Option<Filled>,
+        before: &[Display],
+        displays: &[Display],
+    ) -> Self {
         if self.audience != KeptPlacement::Unchosen {
             *filled = None;
             return self;
@@ -223,6 +292,7 @@ impl Kept {
         if let Some(filled) = kept {
             beside = filled.beside;
             self.audience = on(filled.display);
+            self = self.noted(before, displays);
             if self.found(DisplayScreen::Audience, displays).is_none()
                 && let Some(new) = self.plugged_in(&beside, displays)
             {
@@ -238,7 +308,7 @@ impl Kept {
                 .find(|display| !display.main && !taken.contains(&display.id.as_str()))
                 .map_or(KeptPlacement::Window, |display| on(display.into()));
         }
-        self = self.noted(displays);
+        self = self.noted(displays, displays);
         let fills = self.found(DisplayScreen::Audience, displays);
         for display in displays {
             // With the projector out, a new one can be the main display for a while, as when
@@ -290,7 +360,8 @@ impl Kept {
     /// The connected display a screen's kept one is now, or None while it's unplugged: the one
     /// with its number and name, else of those it could have come back as the one in its place,
     /// the only one its size, the only one left. Displays are matched for every screen at once, so
-    /// one is never taken for two, and one that could be either screen's is taken for neither. Two
+    /// one is never taken for two, and one that could be either screen's is taken for neither. Nor
+    /// is one out of its place with a number seen beside it, as it could be either display. Two
     /// screens put on one display under two numbers both stay on it.
     fn found<'a>(&self, screen: DisplayScreen, displays: &'a [Display]) -> Option<&'a Display> {
         let wanted = self.display(screen)?;
@@ -307,7 +378,7 @@ impl Kept {
             kept.iter()
                 .filter(|other| other.is(one))
                 .find_map(|other| same(other))
-                .filter(|display| one.could_be(display) && (one.x, one.y) == (display.x, display.y))
+                .filter(|display| one.could_be(display) && one.in_place(display))
         };
         if let Some(on) = same(wanted).or_else(|| shared(wanted)) {
             return Some(on);
@@ -322,7 +393,7 @@ impl Kept {
             .filter(|display| !kept.iter().any(|kept| same(kept) == Some(*display)))
             .collect();
         let signs: [fn(&KeptDisplay, &Display) -> bool; 3] = [
-            |kept, display| (kept.x, kept.y) == (display.x, display.y),
+            KeptDisplay::in_place,
             |kept, display| (kept.width, kept.height) == (display.width, display.height),
             |_, _| true,
         ];
@@ -334,10 +405,9 @@ impl Kept {
                 .iter()
                 .filter_map(|kept| {
                     let display = only(free.iter().filter(|display| fits(kept, display)))?;
-                    lost.iter()
-                        .filter(|other| fits(other, display))
-                        .all(|other| other.is(kept))
-                        .then_some((*kept, *display))
+                    let known = kept.in_place(display) || !kept.saw(&display.id);
+                    let mut others = lost.iter().filter(|other| fits(other, display));
+                    (known && others.all(|other| other.is(kept))).then_some((*kept, *display))
                 })
                 .collect();
             if let Some((_, display)) = pairs.iter().find(|(kept, _)| *kept == wanted) {

@@ -480,14 +480,18 @@ impl App {
     /// Looks at the displays again and puts the audience screen where its choice says, if that
     /// changed. A display that can't be listed leaves the screens where they are.
     fn place(&mut self, event_loop: &ActiveEventLoop) {
+        let before = self.shown_displays();
         match crate::displays::list(event_loop) {
             Ok(listed) => self.listed = listed,
             Err(error) => tracing::warn!("the displays couldn't be listed: {error:#}"),
         }
         self.next_look = Instant::now() + DISPLAY_LOOK;
         let displays = self.shown_displays();
-        self.note_displays(&displays);
-        let kept = self.kept.clone().filling(&mut self.filled, &displays);
+        self.note_displays(&before, &displays);
+        let kept = self
+            .kept
+            .clone()
+            .filling(&mut self.filled, &before, &displays);
         let plan = kept.plan(DisplayScreen::Audience, &displays);
         if self.placed.as_ref() != Some(&plan) {
             tracing::info!(screen = "audience", plan = ?plan, "screen placed");
@@ -651,8 +655,8 @@ impl App {
 
     /// Notes which displays are plugged in beside each screen's own, and keeps that for after a
     /// restart. What can't be written still holds for as long as the engine runs.
-    fn note_displays(&mut self, displays: &[Display]) {
-        let noted = self.kept.clone().noted(displays);
+    fn note_displays(&mut self, before: &[Display], displays: &[Display]) {
+        let noted = self.kept.clone().noted(before, displays);
         if noted == self.kept {
             return;
         }
@@ -704,7 +708,10 @@ impl App {
             self.place(event_loop);
         }
         let displays = self.shown_displays();
-        let kept = self.kept.clone().filling(&mut self.filled, &displays);
+        let kept = self
+            .kept
+            .clone()
+            .filling(&mut self.filled, &displays, &displays);
         Ok(Displays {
             screens: DisplayScreen::ALL
                 .into_iter()

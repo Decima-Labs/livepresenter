@@ -14,7 +14,8 @@
 # it's given a display, then fills a second monitor while the audience screen stays on the projector, keeps it across a
 # restart, goes nowhere while that monitor is unplugged and finds it again under a new number. With each screen on one of
 # two displays of the same name, unplugging either takes only its own screen off, and the other stays where it was; two
-# screens put on the one display both follow it to its new number. Where the operator's own displays have the projector's
+# screens put on the one display both follow it to its new number. When macOS gives two alike each other's old numbers,
+# or moves one into the other's place, the words go to the one in the projector's place or to neither, never to its twin. Where the operator's own displays have the projector's
 # name, unplugging it never puts the words on the main one or on another seen beside it, even after a restart; one plugged
 # in since is taken for it, but the projector is kept as chosen and gets the audience screen again once it's back
 # Owns: ^crates/engine/src/displays\.rs$
@@ -186,6 +187,11 @@ placed fresh-own-twin-back "a['on'] == '2' and a['chosen']['connected']" && ok "
 plug "$twin_mac" "$(projector 6 3024)"
 placed fresh-own-twin-renumbered "a['on'] == '6'" && ok "and under a new number too" \
   || fail "first run, the operator's display alike, projector renumbered: $(head -c 600 "$evidence/displays-fresh-own-twin-renumbered.json")"
+plug "$twin_mac" "$(projector 6 3024)" "$(projector 22 4944)"
+placed fresh-lobby-twin "len(r['displays']) == 3 and a['on'] == '6'" || fail "first run, a lobby display alike: $(head -c 600 "$evidence/displays-fresh-lobby-twin.json")"
+plug "$twin_mac" "$(projector 22 3024)"
+placed fresh-lobby-twin-moved "len(r['displays']) == 2 and not a['shown']" && ok "nor on a lobby display of that name that macOS moves into the unplugged projector's place" \
+  || fail "first run, a lobby display alike moved into the projector's place: $(head -c 600 "$evidence/displays-fresh-lobby-twin-moved.json")"
 stop_engine
 # A displays.json from before the displays seen beside each screen's own were kept
 plug "$twin_mac"
@@ -276,6 +282,53 @@ placed twin-audience-gone "s['on'] == '10' and not a['shown'] and a['chosen']['c
 plug "$mac" "$(projector 12 4944)" "$(projector 11 3024)"
 placed twins-back "a['on'] == '11' and s['on'] == '12'" && ok "both back under new numbers, each screen finds the one in its old place" \
   || fail "two alike plugged back in: $(head -c 600 "$evidence/displays-twins-back.json")"
+plug "$mac" "$(projector 11 4944)" "$(projector 12 3024)"
+placed twins-settled "a['on'] == '12' and s['on'] == '11'" && ok "once macOS puts the two back in their places, each screen follows its place" \
+  || fail "two alike put back in their places after a look: $(head -c 600 "$evidence/displays-twins-settled.json")"
+plug "$mac" "$(projector 11 5020)" "$(projector 12 3100)"
+placed twins-moved "'5020' in str(r['displays']) and a['on'] == '12' and s['on'] == '11'" && ok "both moved elsewhere while plugged in, each screen stays on its own" \
+  || fail "two alike both moved: $(head -c 600 "$evidence/displays-twins-moved.json")"
+plug "$mac"
+placed twins-out "not a['shown'] and not s['shown']" || fail "two alike unplugged: $(head -c 600 "$evidence/displays-twins-out.json")"
+plug "$mac" "$(projector 11 3024)" "$(projector 12 4944)"
+placed twins-swapped "a['on'] == '11' and s['on'] == '12'" && ok "plugged back in with each other's numbers, each screen still finds the one in its old place" \
+  || fail "two alike with each other's numbers: $(head -c 600 "$evidence/displays-twins-swapped.json")"
+# After a restart of the Mac: another display has the projector's number, and the projector its twin's
+stage --off || fail "taking the stage screen off the twin: $(head -c 300 "$evidence/stage.err")"
+stop_engine
+lobby="$(spare 7)"
+plug "$mac" "${lobby/3024,\"y\"/-1920,\"y\"}" "$(projector 10 3024)" "$(projector 13 4944)"
+start_engine
+listed twins-reused "a['on'] == '10'" && ok "back in its place with its twin's old number, the projector gets the words, not the twin" \
+  || fail "the projector with its twin's old number: $(head -c 600 "$evidence/displays-twins-reused.json")"
+plug "$mac" "$(projector 10 3100)"
+placed twins-reused-alone "'3100' in str(r['displays']) and a['on'] == '10'" && ok "and keeps them when it moves" \
+  || fail "the projector with its twin's old number moved: $(head -c 600 "$evidence/displays-twins-reused-alone.json")"
+plug "$mac" "$(projector 10 3024)" "$(projector 13 4944)"
+placed twins-reused-both "len(r['displays']) == 3 and a['on'] == '10'" || fail "the twin back: $(head -c 600 "$evidence/displays-twins-reused-both.json")"
+stop_engine
+plug "$mac" "$(projector 13 3100)"
+start_engine
+listed twin-alone "not a['shown'] and a['chosen']['connected'] is False" && listed twin-alone "not a['shown']" \
+  && ok "started with only one that has its twin's number, out of its place, the words go nowhere" \
+  || fail "one that could be the twin: $(head -c 600 "$evidence/displays-twin-alone.json")"
+plug "$mac" "$(projector 13 3100)" "$(projector 16 5020)"
+placed twins-unsure "len(r['displays']) == 3 and not a['shown'] and a['chosen']['connected'] is False" && listed twins-unsure "not a['shown']" \
+  && ok "out of its place with its twin's old number, the projector can't be told from the twin: the words go to neither and it says not connected" \
+  || fail "two alike that can't be told apart: $(head -c 600 "$evidence/displays-twins-unsure.json")"
+plug "$mac" "$(projector 10 3024)" "$(projector 13 4944)"
+placed twins-sure "a['on'] == '10'" || fail "two alike back in their places: $(head -c 600 "$evidence/displays-twins-sure.json")"
+plug "$mac" "$(projector 13 3024)"
+placed twin-moved "len(r['displays']) == 2 and not a['shown'] and a['chosen']['connected'] is False" \
+  && ok "the projector unplugged and its twin moved into its place by macOS, the words don't land on the twin" \
+  || fail "the twin moved into the unplugged projector's place: $(head -c 600 "$evidence/displays-twin-moved.json")"
+stop_engine
+start_engine
+listed twin-moved-restart "not a['shown'] and a['chosen']['connected'] is False" && ok "nor after a restart" \
+  || fail "the twin in the projector's place after a restart: $(head -c 600 "$evidence/displays-twin-moved-restart.json")"
+plug "$mac" "$(projector 17 3024)" "$(projector 13 4944)"
+placed twin-moved-back "a['on'] == '17'" && ok "both in their places again, the projector gets the words" \
+  || fail "the projector back and its twin moved back: $(head -c 600 "$evidence/displays-twin-moved-back.json")"
 
 # The operator's own displays are the projector's twins: the main one, and a second one plugged in after the choice
 kept_audience() { python3 -I -c 'import json,sys; d=json.load(open(sys.argv[1]))["audience"]["display"]; sys.exit(0 if (d["id"], d["x"]) == ("2", 3024) else 1)' "$home/displays.json"; }
