@@ -115,8 +115,8 @@ pub struct Soundtrack {
     /// Where the video starts and ends, as its [`Stream`] says.
     pub start: Duration,
     pub end: Option<Duration>,
-    /// The output and its channels, or None for the Mac's default.
-    pub device: Option<crate::sound_outputs::Route>,
+    /// The output chosen for it, or None for the Mac's default.
+    pub outlet: Option<crate::sound_outputs::Outlet>,
     pub levels: Arc<Levels>,
     /// The live video's loop, which hushes its sound under walk-in music while it is on.
     pub looping: Option<Arc<Looping>>,
@@ -140,15 +140,16 @@ impl Soundtrack {
             hush: self.looping.clone(),
         };
         match audio.play(
+            audio.turn(),
             &self.tools,
             vec![track(from), track(self.start)],
             Duration::ZERO,
             self.end.is_some(),
             crate::audio::Destination {
-                device: self.device,
+                outlet: self.outlet.clone(),
                 bus: self.bus.clone(),
+                levels: Arc::clone(&self.levels),
             },
-            &self.levels,
         ) {
             Ok(_) => Some(audio),
             Err(error) => {

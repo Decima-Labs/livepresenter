@@ -14,7 +14,8 @@ use serde::{Deserialize, Serialize};
 
 macro_rules! sound_codecs {
     () => {
-        "aac,mp3,mp3float,flac,alac,opus,vorbis,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le"
+        "aac,mp3,mp3float,flac,alac,opus,vorbis,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,\
+         pcm_s16be,pcm_s24be,pcm_s32be,pcm_f32be,ac3,eac3"
     };
 }
 
@@ -47,7 +48,7 @@ pub const VIDEO_CODECS: [&str; 8] = [
     "mpeg2video",
 ];
 /// Sound is read through its own lists, so a sound file can't pass for a picture.
-const SOUND_FORMATS: &str = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,wav,flac,aac,ogg";
+const SOUND_FORMATS: &str = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,wav,aiff,flac,aac,ogg";
 const SOUND_CODECS: &str = sound_codecs!();
 /// The mix's samples per second; every decoder and the output run at it, in stereo `f32`.
 pub const SOUND_RATE: u32 = 48_000;
@@ -574,9 +575,9 @@ impl Tools {
 
     /// Starts FFmpeg sending `channels` of `f32` samples at [`SOUND_RATE`], written to its
     /// standard input, to the first channels of the sound output at `device` in
-    /// [`Self::sound_devices`]' list, or the Mac's default for none.
-    pub fn speaker(&self, device: Option<u32>, channels: u16) -> Result<Child> {
-        let mut command = quiet(&self.ffmpeg);
+    /// [`Self::sound_devices`]' list, or the Mac's default for none. `run` stands in for FFmpeg.
+    pub fn speaker(&self, run: Option<&Path>, device: Option<u32>, channels: u16) -> Result<Child> {
+        let mut command = quiet(run.unwrap_or(&self.ffmpeg));
         command
             .args(["-loglevel", "error", "-f", "f32le", "-ac"])
             .arg(channels.to_string())
@@ -977,7 +978,7 @@ pub(crate) fn finish(
     Ok((status?, stdout, stderr))
 }
 
-fn wait(child: &mut Child, within: Duration) -> Result<std::process::ExitStatus> {
+pub(crate) fn wait(child: &mut Child, within: Duration) -> Result<std::process::ExitStatus> {
     let deadline = Instant::now() + within;
     loop {
         if let Some(status) = child.try_wait().context("waiting for FFmpeg")? {

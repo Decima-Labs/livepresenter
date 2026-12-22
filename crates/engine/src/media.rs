@@ -870,7 +870,7 @@ impl Media {
                 tools,
                 media: id.clone(),
                 source,
-                device: None,
+                outlet: None,
                 levels: self.levels(),
                 looping: None,
                 bus: None,

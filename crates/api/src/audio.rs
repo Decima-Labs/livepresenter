@@ -112,6 +112,7 @@ pub struct AudioTrack {
 /// What the walk-in music is doing.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+#[allow(clippy::struct_excessive_bools)]
 pub struct AudioStatus {
     /// The track playing, or null when nothing is.
     pub playing: Option<AudioTrack>,
@@ -124,6 +125,10 @@ pub struct AudioStatus {
     /// Whether the music is held where it is.
     #[serde(default)]
     pub paused: bool,
+    /// Whether music or video sound is playing whose sound output is gone or takes no sound. The
+    /// recording, the stream, NDI and DeckLink still get it, and it plays on once the output is back.
+    #[serde(default)]
+    pub output_lost: bool,
 }
 
 /// A sound output on this Mac that walk-in music can play through.

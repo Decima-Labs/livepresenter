@@ -271,6 +271,11 @@
             },
             "type": "array"
           },
+          "output_lost": {
+            "default": false,
+            "description": "Whether music or video sound is playing whose sound output is gone or takes no sound. The\nrecording, the stream, NDI and DeckLink still get it, and it plays on once the output is back.",
+            "type": "boolean"
+          },
           "paused": {
             "default": false,
             "description": "Whether the music is held where it is.",

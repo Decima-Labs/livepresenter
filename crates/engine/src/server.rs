@@ -49,12 +49,13 @@ use crate::ndi::Ndi;
 use crate::render::{Picture, Placed, Scene};
 use crate::screen_looks::ScreenLooks;
 use crate::songs::Songs;
+use crate::sound_outputs::Outlet;
 use crate::stage_layouts::StageLayouts;
 use crate::sync::Sharing;
 use crate::themes::{DeleteError, ImportError, Themes};
 use crate::timers::Timers;
 use crate::tokens::{Caller, MintError, RevokeError, Tokens};
-use crate::video::Player;
+use crate::video::{Player, Soundtrack};
 
 mod announce;
 mod at_zero;
@@ -1678,7 +1679,8 @@ async fn health() -> Json<Health> {
 async fn state(axum::extract::State(shared): axum::extract::State<Shared>) -> Response {
     match ask(&shared.proxy, None, UserEvent::State).await {
         Ok(state) => {
-            let audio = Some(shared.audio.status()).filter(|status| status.playing.is_some());
+            let audio = Some(audio_routes::now(&shared))
+                .filter(|status| status.playing.is_some() || status.output_lost);
             Json(State { audio, ..state }).into_response()
         }
         Err(response) => response,
@@ -3004,7 +3006,7 @@ async fn seek_now(shared: &Shared, at_ms: u64) -> Response {
 }
 
 /// Starts the video `media` from a point in it, with its sound through the chosen output when
-/// `with_sound`. A chosen output that isn't connected leaves the picture playing without it.
+/// `with_sound`. The room goes without the sound while a chosen output isn't connected.
 fn starter(shared: &Shared, media: &MediaId, with_sound: bool) -> crate::video::Starter {
     let library = Arc::clone(&shared.media);
     let kept = Arc::clone(&shared.sound);
@@ -3014,19 +3016,14 @@ fn starter(shared: &Shared, media: &MediaId, with_sound: bool) -> crate::video::
     Arc::new(move |from| {
         let mut stream = library.playback(&media, from)?;
         let sound = stream.sound.take().filter(|_| with_sound);
-        stream.sound = sound.and_then(|mut sound| {
-            match crate::sound_outputs::route(&sound.tools, kept.get().for_video()) {
-                Ok(device) => {
-                    sound.device = device;
-                    sound.looping = Some(Arc::clone(&looping));
-                    sound.bus = Some(Arc::clone(&bus));
-                    Some(sound)
-                }
-                Err(error) => {
-                    tracing::warn!(%media, "the video plays without its sound: {error:#}");
-                    None
-                }
-            }
+        stream.sound = sound.map(|sound| Soundtrack {
+            outlet: Some(Outlet {
+                kept: Arc::clone(&kept),
+                video: true,
+            }),
+            looping: Some(Arc::clone(&looping)),
+            bus: Some(Arc::clone(&bus)),
+            ..sound
         });
         Ok(stream)
     })

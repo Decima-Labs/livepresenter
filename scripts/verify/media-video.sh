@@ -306,6 +306,10 @@ for kind in play pause stop; do
 done
 [ "$codes" = " invalid_request invalid_request invalid_request" ] && ok "play, pause and stop refuse a body that isn't a JSON object" || fail "a [] body to play, pause and stop answered$codes"
 
+for camera in pcm_s16be:mov ac3:mp4 pcm_s24be:aiff; do
+  setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "testsrc2=s=320x180:d=1" -f lavfi -i "sine=d=1" $([ "$camera" = pcm_s24be:aiff ] && echo -map 1) -c:v mpeg4 -c:a "${camera%:*}" "$files/${camera%:*}.${camera#*:}"
+  "$cli" media import "$files/${camera%:*}.${camera#*:}" --id "camera-${camera#*:}" > /dev/null 2>> "$log" && ok "a ${camera#*:} with ${camera%:*} sound is taken" || fail "importing a ${camera#*:} with ${camera%:*} sound: $(tail -n 1 "$log")"
+done
 "$cli" media import "$files/gap.mkv" --id held > /dev/null 2>> "$log" || fail "importing gap.mkv as held"
 "$cli" tokens new "Queued assistant" --kind agent --scope live:control > "$evidence/queued-mint.json" 2>> "$log"
 queued="$(field "$evidence/queued-mint.json" token 2>/dev/null)"

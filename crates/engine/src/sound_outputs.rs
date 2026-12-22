@@ -5,6 +5,7 @@
 
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
+use std::sync::Arc;
 use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
@@ -13,6 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
 use crate::ffmpeg::Tools;
+use crate::settings::Store;
 
 /// A folder holding `ffmpeg.txt` and `profiler.json` read in place of asking the Mac, which is
 /// how the loops give the engine outputs that don't depend on the machine they run on.
@@ -39,7 +41,7 @@ impl Kept {
     }
 }
 
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct KeptOutput {
     pub device: String,
@@ -47,6 +49,24 @@ pub struct KeptOutput {
     /// The first of the pair of channels it plays on; none is 1 and 2.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub pair: Option<u16>,
+}
+
+/// Whose sound it is, walk-in music's or video's, which says the output it plays through.
+#[derive(Debug, Clone)]
+pub struct Outlet {
+    pub kept: Arc<Store<Kept>>,
+    pub video: bool,
+}
+
+impl Outlet {
+    pub fn chosen(&self) -> Option<KeptOutput> {
+        let kept = self.kept.get();
+        if self.video {
+            kept.for_video().cloned()
+        } else {
+            kept.chosen
+        }
+    }
 }
 
 /// A sound output and its place in FFmpeg's list, which is how FFmpeg is told to play to it.
@@ -86,18 +106,10 @@ pub fn pair_fault(pair: u16, device: &AudioOutput) -> Option<String> {
 /// # Errors
 /// FFmpeg or macOS couldn't list them.
 pub fn list(tools: &Tools) -> Result<Vec<Device>> {
-    let (ffmpeg, profiler) = match std::env::var_os(DEVICES_ENV) {
-        Some(dir) => {
-            let dir = PathBuf::from(dir);
-            if !dir.is_absolute() {
-                bail!("{DEVICES_ENV} is {}, not a full path", dir.display());
-            }
-            (
-                read(&dir.join("ffmpeg.txt"))?,
-                read(&dir.join("profiler.json"))?,
-            )
-        }
-        None => (tools.sound_devices()?, profiler()?),
+    let ffmpeg = ffmpeg_list(tools)?;
+    let profiler = match made_up("profiler.json")? {
+        Some(made_up) => made_up,
+        None => profiler()?,
     };
     let profiler: Value =
         serde_json::from_str(&profiler).context("macOS's list of sound devices isn't JSON")?;
@@ -118,22 +130,66 @@ pub fn list(tools: &Tools) -> Result<Vec<Device>> {
             ))
         })
         .collect();
-    Ok(ffmpeg
-        .lines()
-        .filter_map(device_line)
-        .filter_map(|(index, name, device)| {
-            let &(_, default, channels) = outputs.iter().find(|(output, ..)| *output == name)?;
-            Some(Device {
-                index,
+    // macOS lists a USB mixer that is two devices of one name as an output and an input, and only
+    // the input's id says which of FFmpeg's two it is.
+    let shared = items.iter().any(|item| {
+        item.get("coreaudio_device_output").is_none()
+            && outputs
+                .iter()
+                .any(|(name, ..)| item.get("_name") == Some(&Value::from(*name)))
+    });
+    let inputs = if shared {
+        made_up("inputs.txt")?.map_or_else(|| tools.video_devices(), Ok)?
+    } else {
+        String::new()
+    };
+    let listed: Vec<_> = ffmpeg.lines().filter_map(device_line).collect();
+    let heard = |id: &str| {
+        inputs
+            .lines()
+            .filter_map(crate::singer::device_line)
+            .any(|(_, _, input)| input == id)
+    };
+    let mut devices = Vec::new();
+    for name in outputs.iter().map(|(name, ..)| name) {
+        if devices.iter().any(|d: &Device| d.output.name == *name) {
+            continue;
+        }
+        let mut same: Vec<_> = listed.iter().filter(|(_, n, _)| n == name).collect();
+        let real = outputs.iter().filter(|(n, ..)| n == name);
+        if same.len() > real.clone().count() {
+            same.sort_by_key(|(_, _, id)| heard(id));
+        }
+        for ((index, _, device), &(_, default, channels)) in same.into_iter().zip(real) {
+            devices.push(Device {
+                index: *index,
                 output: AudioOutput {
-                    device: device.to_owned(),
-                    name: name.to_owned(),
+                    device: (*device).to_owned(),
+                    name: (*name).to_owned(),
                     default,
                     channels,
                 },
-            })
-        })
-        .collect())
+            });
+        }
+    }
+    devices.sort_by_key(|device| device.index);
+    Ok(devices)
+}
+
+/// FFmpeg's list of sound devices, inputs among them.
+fn ffmpeg_list(tools: &Tools) -> Result<String> {
+    made_up("ffmpeg.txt")?.map_or_else(|| tools.sound_devices(), Ok)
+}
+
+/// The list a loop made up in place of the Mac's, if one did.
+fn made_up(name: &str) -> Result<Option<String>> {
+    let Some(dir) = std::env::var_os(DEVICES_ENV).map(PathBuf::from) else {
+        return Ok(None);
+    };
+    if !dir.is_absolute() {
+        bail!("{DEVICES_ENV} is {}, not a full path", dir.display());
+    }
+    read(&dir.join(name)).map(Some)
 }
 
 /// Where the chosen output sits in FFmpeg's list now, which changes as devices come and go, and
@@ -142,25 +198,33 @@ pub fn route(tools: &Tools, chosen: Option<&KeptOutput>) -> Result<Option<Route>
     let Some(chosen) = chosen else {
         return Ok(None);
     };
-    let devices = list(tools)?;
-    let Some(found) = devices.iter().find(|d| d.output.device == chosen.device) else {
+    let listed = ffmpeg_list(tools)?;
+    let Some(index) = listed
+        .lines()
+        .filter_map(device_line)
+        .find_map(|(index, _, device)| (device == chosen.device).then_some(index))
+    else {
         bail!(
             "the chosen sound output, {}, isn't connected; connect it or choose another",
             chosen.name
         );
     };
     let pair = chosen.pair.unwrap_or(1);
-    if let Some(fault) = pair_fault(pair, &found.output) {
+    // Only macOS's own list, which takes a quarter of a second or more, counts a device's channels,
+    // and any output has the first two.
+    if pair > 1
+        && let Some(fault) = list(tools)?
+            .iter()
+            .find(|d| d.output.device == chosen.device)
+            .and_then(|found| pair_fault(pair, &found.output))
+    {
         bail!(
             "the chosen channels on {} won't play: {fault}; choose another pair",
             chosen.name
         );
     }
-    tracing::info!(device = found.index, name = %found.output.name, pair, "sound plays through the chosen output");
-    Ok(Some(Route {
-        index: found.index,
-        pair,
-    }))
+    tracing::info!(device = index, name = %chosen.name, pair, "sound plays through the chosen output");
+    Ok(Some(Route { index, pair }))
 }
 
 /// What walk-in music and video sound play through, given the Mac's outputs.

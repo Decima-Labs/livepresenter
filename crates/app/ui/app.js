@@ -29,7 +29,7 @@ const SHELF_EMPTY = {
   media: ["No media yet", "Bring in pictures, videos or a PowerPoint with Import at the top."],
   audio: ["No audio yet", "Bring in walk-in music or sound effects with Import audio below."],
 };
-const NO_AUDIO = { playing: null, media: [], crossfade_ms: 0, repeat: false, fading_out: false, paused: false };
+const NO_AUDIO = { playing: null, media: [], crossfade_ms: 0, repeat: false, fading_out: false, paused: false, output_lost: false };
 const BOOKS = ("Gen:Genesis Exod:Exodus Lev:Leviticus Num:Numbers Deut:Deuteronomy Josh:Joshua Judg:Judges Ruth 1Sam:1_Samuel 2Sam:2_Samuel "
   + "1Kgs:1_Kings 2Kgs:2_Kings 1Chr:1_Chronicles 2Chr:2_Chronicles Ezra Neh:Nehemiah Esth:Esther Job Ps:Psalms Prov:Proverbs "
   + "Eccl:Ecclesiastes Song:Song_of_Songs Isa:Isaiah Jer:Jeremiah Lam:Lamentations Ezek:Ezekiel Dan:Daniel Hos:Hosea Joel Amos "
@@ -5000,7 +5000,7 @@ const IMPORT_KINDS = {
   pro: "propresenter", pro6: "propresenter", pptx: "pptx", pdf: "pdf",
   png: "image", jpg: "image", jpeg: "image", webp: "image", bmp: "image", tif: "image", tiff: "image",
   mp4: "video", mov: "video", m4v: "video", lpbundle: "bundle", key: "keynote",
-  mp3: "audio", m4a: "audio", wav: "audio", aac: "audio", flac: "audio", ogg: "audio",
+  mp3: "audio", m4a: "audio", wav: "audio", aac: "audio", flac: "audio", ogg: "audio", aif: "audio", aiff: "audio",
 };
 const KEYNOTE_REFUSAL = "LivePresenter can't open Keynote files directly. In Keynote, choose File > Export To > PowerPoint and import that file. Your presenter notes come along. (PDF works too, without notes.)";
 // What each choice under Import lets the file picker show.
@@ -7874,7 +7874,7 @@ function renderSoundCue() {
   $("#soundAll").disabled = !up || app.audio === undefined;
   $("#soundAll").textContent = `Play all ${all.length} in order`;
   const list = app.audio?.media ?? [];
-  $("#soundFade").disabled = !up || !playing || app.audio.fading_out;
+  $("#soundFade").disabled = !up || (app.audio !== undefined && (!playing || app.audio.fading_out));
   $("#soundNow").textContent = !playing ? "Not playing"
     : app.audio.fading_out ? "Fading out"
     : list.length > 1 ? `Track ${playing.index + 1} of ${list.length}: ${named("media", playing.media)?.name ?? playing.media}; the list starts again after the last`
@@ -8521,7 +8521,7 @@ async function setLogo(media) {
 
 // Fade out, and F5 as ProPresenter's Clear audio, fade the music out over two seconds.
 async function fadeSound() {
-  if (!app.audio?.playing || app.audio.fading_out) return;
+  if (app.audio && (!app.audio.playing || app.audio.fading_out)) return;
   await soundCommand("audio_stop", { stop: { fade_ms: 2000 } });
   setTimeout(() => soundCommand("audio_status"), 2300);
 }
@@ -8651,7 +8651,9 @@ function took(state) {
   app.video = state?.video ?? null;
   app.level = state?.sound ?? null;
   app.lostInput = state?.lost_input;
+  const soundLost = !!app.audio?.output_lost;
   if (state && app.audio !== undefined) app.audio = state.audio ?? NO_AUDIO;
+  if (!!app.audio?.output_lost !== soundLost) renderLost();
   app.videoAt = performance.now();
   app.screens = { ...PLAIN_SCREENS, ...state?.screens };
   // A clicker or remote sets a slide's macro off too, so every answer is looked at, but not one from before the app opened.
@@ -9617,6 +9619,7 @@ function lostOutputs() {
   const sound = [[app.sound?.chosen, "nothing plays"], [app.sound?.video, "video sound doesn't play"]]
     .filter(([chosen]) => chosen && !chosen.connected)
     .map(([chosen, what]) => ({ line: `${chosen.name} unplugged: ${what}`, pane: "sound" }));
+  if (app.audio?.output_lost && !sound.length) sound.push({ line: `${app.sound?.chosen?.name ?? "The sound output"} takes no sound: trying it again`, pane: "sound" });
   const sent = Object.keys(OUTPUT_SCREENS).flatMap((screen) => screenOutputs(screen) ?? [])
     .filter((o) => o.problem && !o.starting)
     .map((o) => ({ line: `${o.text} isn't sending: ${o.problem}`, pane: o.pane }));
@@ -9749,6 +9752,16 @@ async function loadDecklink(fill) {
     app.decklink = { fault };
   }
   renderDecklink(fill);
+}
+
+// Listing the cards holds up the frames and sound going to them, so while one is sending only its state is read.
+async function refreshDecklink() {
+  if (app.mode !== "setup" || app.pane !== "decklink") return;
+  if (!DL_FEEDS.some((feed) => app.decklink?.status?.[feed]?.running)) return loadDecklink(false);
+  const read = await invoke("outputs").catch(() => null);
+  if (!read) return loadDecklink(false);
+  app.decklink.status = read.decklink;
+  renderDecklink(false);
 }
 
 function renderDecklink(fill) {
@@ -12243,7 +12256,7 @@ $("#singerChannel").addEventListener("change", singerChoose);
 $("#singerSwitch").addEventListener("click", singerSwitch);
 setInterval(() => { if (app.link === "up" && app.mode === "setup" && app.pane === "sound" && !app.singerBusy) loadSinger(); }, 250);
 setInterval(() => { if (app.link === "up" && app.mode === "run") loadHeard(); else renderHeard(); }, 500);
-setInterval(() => { if (app.mode === "setup" && app.pane === "decklink") loadDecklink(false); }, 2000);
+setInterval(refreshDecklink, 2000);
 $("#dlForm").addEventListener("submit", dlSave);
 setInterval(loadOutputs, 3000);
 // Displays are cheap to read; sound outputs run FFmpeg and System Information, so they're read only while one is chosen.
