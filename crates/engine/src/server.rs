@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use axum::Json;
 use axum::Router;
-use axum::body::Body;
+use axum::body::{Body, Bytes};
 use axum::extract::rejection::{
     JsonRejection, PathRejection, QueryRejection, RawPathParamsRejection,
 };
@@ -17,6 +17,7 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post};
+use http_body_util::channel::Channel;
 use livepresenter_api::home::SINGER_FILE;
 use livepresenter_api::inputs::InputId;
 use livepresenter_api::layouts::{Content, Items, Opacity, ShapeKind};
@@ -891,6 +892,9 @@ struct Arm {
     by: String,
 }
 
+/// How much of a body streamed in or out is held in memory at once.
+const CHUNKS_AHEAD: usize = 4;
+
 #[derive(Debug, Clone, Copy)]
 enum Access {
     AnyToken,
@@ -931,13 +935,49 @@ fn guarded(access: Access, route: MethodRouter<Shared>) -> MethodRouter<Shared> 
                 let (Some(Extension(shared)), Some(id)) = (shared, id) else {
                     return problem(ProblemCode::InvalidRequest, "the path names nothing");
                 };
-                if let Some(refusal) = touches::refusal(&shared, &caller, kind.item(id)).await {
+                let named = kind.item(id);
+                if let Some(refusal) = touches::refusal(&shared, &caller, named.clone()).await {
                     return refusal;
                 }
+                let again = touches::refusal(&shared, &caller, named);
+                return checked_again(next, request, again).await;
             }
             next.run(request).await
         },
     ))
+}
+
+/// Runs the handler, holding back the end of the body until `again` lets it go: a slow body can
+/// end long after the first check, with what it changes gone live meanwhile.
+async fn checked_again(
+    next: Next,
+    request: Request,
+    again: impl Future<Output = Option<Response>>,
+) -> Response {
+    use http_body_util::BodyExt as _;
+    let (head, mut body) = request.into_parts();
+    let (mut sender, arriving) = Channel::<Bytes, axum::Error>::new(CHUNKS_AHEAD);
+    let handled = next.run(Request::from_parts(head, Body::new(arriving)));
+    let carried = async move {
+        while let Some(frame) = body.frame().await {
+            match frame {
+                Ok(frame) => sender.send(frame).await.ok()?,
+                Err(error) => {
+                    sender.abort(error);
+                    return None;
+                }
+            }
+        }
+        again.await
+    };
+    tokio::pin!(handled);
+    tokio::select! {
+        response = &mut handled => response,
+        refusal = carried => match refusal {
+            Some(refusal) => refusal,
+            None => handled.await,
+        },
+    }
 }
 
 async fn fonts() -> Json<livepresenter_api::FontList> {

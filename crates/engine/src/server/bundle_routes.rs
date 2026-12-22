@@ -21,13 +21,11 @@ use livepresenter_api::{ProblemCode, Scope, routes};
 use super::playlist_routes::playlist_id;
 use super::touches::{Item, Touches, goes_on, refusal};
 use super::{
-    Access, Caller, Shared, UPLOAD_WITHIN, UPLOADS_AT_ONCE, guarded, import_refused, problem,
-    receive,
+    Access, CHUNKS_AHEAD, Caller, Shared, UPLOAD_WITHIN, UPLOADS_AT_ONCE, guarded, import_refused,
+    problem, receive,
 };
 use crate::bundles::{self, GatherError, ImportError};
 use crate::uses::Uses;
-
-const CHUNKS_AHEAD: usize = 4;
 
 pub(super) fn routes() -> Router<Shared> {
     Router::new()

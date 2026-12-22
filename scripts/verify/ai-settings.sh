@@ -10,7 +10,8 @@
 # screen's layout, a playlist going up by itself, an item that would start one doing so, a timer's at_zero, ProPresenter's
 # MIDI map and a restore. So does all that goes up with it: the macro an item runs and what its steps name, there or
 # still missing, all of a live playlist once any item in it goes on by itself, and what a timer an item starts puts up
-# in turn. A bundle that would add something in use is refused with none of it added. Each refusal names what is in use and what a person can do, and the ones not in
+# in turn. A bundle that would add something in use is refused with none of it added, and so is a change whose body ends
+# only after its playlist has gone up. Each refusal names what is in use and what a person can do, and the ones not in
 # use are still edited. A setting a command doesn't mention stays: `settings set`, `media settings` and the assistant's
 # settings_change and media_settings_change change only what they are given, inside one output too, `--clear` and null
 # clear one, and a change that isn't one, or that names a setting there isn't, even as null, is refused whole. A
@@ -289,6 +290,20 @@ put_up haunted
 unarmed audience "the media item ghost is going up by itself, item after item" POST /v1/library/bundles "@$scratch/pack.lpbundle"
 
 put_up sunday
+library="$(held)"
+setup mkfifo "$scratch/slowly"
+curl -sv -o "$evidence/sent.json" -w '%{http_code}' --max-time 60 -T - -H "Authorization: Bearer $plain" -H 'Content-Type: application/json' -H 'Expect: 100-continue' "$base/v1/library/playlists/loop/items/1" < "$scratch/slowly" > "$scratch/slow-status" 2> "$scratch/slow.log" &
+slow_pid=$!
+exec 7> "$scratch/slowly"
+wait_for "the engine to ask for the slow body" 'grep -q "100 Continue" "$scratch/slow.log"' || fail "the engine never asked for the slow body"
+put_up loop
+printf '{"cue":{%s}}' "$board" >&7
+exec 7>&-
+wait "$slow_pid"
+got="$(cat "$scratch/slow-status") $(field "$evidence/sent.json" code 2>> "$log")"
+[ "$got" = "403 scope_missing" ] && [ "$(held)" = "$library" ] && ok "a change whose body ends only once its playlist is going up by itself is refused, and nothing changes" || fail "the change whose body ended late got $got"
+put_up sunday
+
 # edits <token> <theme> <timer> <stage layout> <playlist> <song file>: changes each, printing the refusals.
 edits() {
   local token="$1" got
