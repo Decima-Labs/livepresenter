@@ -3,17 +3,19 @@
 //! either the workspace `ProPresenter` keeps in Application Support or a folder of files.
 
 use std::collections::{BTreeMap, HashMap, HashSet};
-use std::io::Read;
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
 use super::playlists::{ProItem, ProPlaylist, is_media, playlists};
 use super::workspace::{self, DeckCue, Workspace};
-use super::{PRO_FILE_MAX_BYTES, ProError, ProImport, read_with};
+use super::{PRO_FILE_MAX_BYTES, ProError, ProImport, ProRead, read_with};
 use crate::client::{Client, ClientError};
 use crate::library::{Cue, LIBRARY_ID_MAX_CHARS, Label, MediaId, Playlist, PlaylistId, SongId};
+use crate::songs::Song;
 use crate::songselect::{hashed, slug};
 
 /// A church's library is hundreds of songs; this bounds a folder that is something else.
@@ -165,31 +167,32 @@ pub fn bring(
     found.playlists.sort();
 
     let mut run = Run::new(client, std::mem::take(&mut found.media), progress)?;
-    run.names = found
-        .songs
-        .iter()
-        .filter_map(|path| Some(own_id("song", path.file_stem()?.to_str()?)))
-        .collect();
+    let name = |path: &Path| Some(path.file_stem()?.to_str()?.to_owned());
+    let names = found.songs.iter().filter_map(|path| name(path));
+    run.names = names.map(|name| own_id("song", &name)).collect();
     progress.total.store(found.songs.len(), Ordering::Relaxed);
     progress
         .playlists
         .store(!found.playlists.is_empty(), Ordering::Relaxed);
+    let songs = found.songs.iter();
+    run.settle(songs.map(|path| (relative(folder, path), name(path), file_bytes(path))))?;
     for path in &found.songs {
         if progress.stopped() {
             return Ok(run.said);
         }
-        let name = path.file_stem().and_then(|stem| stem.to_str());
-        run.song(relative(folder, path), name, file_bytes(path), || {
-            Ok(Vec::new())
-        });
+        let file = relative(folder, path);
+        run.song(file, name(path), file_bytes(path), || Ok(Vec::new()));
     }
-    for path in &found.playlists {
+    let read = |path: &Path| playlists(&file_bytes(path)?).map_err(|error| error.to_string());
+    let lists = found.playlists.iter();
+    let lists = lists.map(|path| (relative(folder, path), read(path)));
+    let lists: Vec<_> = lists.collect();
+    run.shared = shared(lists.iter().filter_map(|(_, lists)| lists.as_ref().ok()));
+    for (file, lists) in lists {
         if progress.stopped() {
             return Ok(run.said);
         }
-        let lists =
-            file_bytes(path).and_then(|bytes| playlists(&bytes).map_err(|error| error.to_string()));
-        run.playlists(relative(folder, path), lists);
+        run.playlists(file, lists);
     }
     Ok(progress.finished(run.said))
 }
@@ -208,24 +211,25 @@ fn from_workspace(
         return Err(BringError::TooMany);
     }
     let mut run = Run::new(client, HashMap::new(), progress)?;
-    run.names = presentations
-        .iter()
-        .map(|presentation| own_id("song", presentation.name()))
-        .collect();
+    let names = presentations.iter().map(|song| own_id("song", song.name()));
+    run.names = names.collect();
     let lists = workspace.playlists();
-    run.media.saved(lists.iter().flatten());
+    run.shared = shared(lists.iter());
     progress.total.store(presentations.len(), Ordering::Relaxed);
     progress.playlists.store(
         lists.as_ref().is_ok_and(|lists| !lists.is_empty()),
         Ordering::Relaxed,
     );
+    let name = |presentation: &workspace::Presentation| Some(presentation.name().to_owned());
+    let songs = presentations.iter();
+    run.settle(songs.map(|song| (song.path.clone(), name(song), workspace.pro(song))))?;
     for presentation in &presentations {
         if progress.stopped() {
             return Ok(run.said);
         }
         run.song(
             presentation.path.clone(),
-            Some(presentation.name()),
+            name(presentation),
             workspace.pro(presentation),
             || workspace.deck(presentation),
         );
@@ -241,28 +245,56 @@ fn own_id(kind: &str, name: &str) -> String {
         .unwrap_or_else(|| hashed(kind, name))
 }
 
-/// The first id and name that's `free` and not yet `given` to something else this run, of those
-/// `names` make and then the last of them numbered.
-fn give<T: TryFrom<String> + Clone + Eq + std::hash::Hash>(
-    given: &mut HashSet<T>,
-    kind: &str,
-    names: &[String],
-    free: impl Fn(&T) -> bool,
-) -> Option<(T, Label)> {
-    let last = names.last()?;
-    let numbered = (2..FILES_MAX).map(|n| {
-        let id: String = own_id(kind, last)
-            .chars()
-            .take(LIBRARY_ID_MAX_CHARS - 5)
-            .collect();
-        (format!("{id}-{n}"), format!("{last} ({n})"))
-    });
+/// The ids and names something may be kept under: those of `names`, then the last one numbered.
+fn spelled<T: TryFrom<String>>(kind: &str, names: [String; 2]) -> impl Iterator<Item = (T, Label)> {
+    let [_, last] = names.clone();
+    let room = LIBRARY_ID_MAX_CHARS - 5;
+    let id: String = own_id(kind, &last).chars().take(room).collect();
+    let numbered = (2..FILES_MAX).map(move |n| (format!("{id}-{n}"), format!("{last} ({n})")));
     names
-        .iter()
-        .map(|name| (own_id(kind, name), name.clone()))
+        .map(|name| (own_id(kind, &name), name))
+        .into_iter()
         .chain(numbered)
         .filter_map(|(id, name)| Some((T::try_from(id).ok()?, Label::try_from(name).ok()?)))
-        .find(|(id, _)| free(id) && given.insert(id.clone()))
+}
+
+/// The ids and titles a song may be kept under: its own, its file's, then its library's.
+fn titles(song: &Song, file: &str, library: &str) -> impl Iterator<Item = (SongId, Label)> {
+    let within = format!("{} ({library})", song.title.as_str());
+    std::iter::once((song.id.clone(), song.title.clone()))
+        .chain(spelled("song", [file.to_owned(), within]))
+}
+
+/// How alike two songs are: the thousandths of their words that both have, whatever their case
+/// and lines, or more when nothing but id and title differs.
+fn alike(one: &Song, other: &Song) -> usize {
+    let words = |song: &Song| -> HashSet<String> {
+        let texts = song.sections.iter().map(|part| part.text.as_str());
+        let words = texts.flat_map(|text| text.split(|c: char| !c.is_alphanumeric()));
+        words.map(str::to_lowercase).collect()
+    };
+    let mut named = other.clone();
+    (named.id, named.title) = (one.id.clone(), one.title.clone());
+    if named == *one {
+        return 1001;
+    }
+    let (ours, theirs) = (words(one), words(other));
+    ours.intersection(&theirs).count() * 1000 / ours.union(&theirs).count().max(1)
+}
+
+/// The library folder a presentation is filed in.
+pub(super) fn library_of(file: &str) -> &str {
+    file.rsplit('/').nth(1).unwrap_or_default()
+}
+
+/// The ids that the names of more than one playlist spell.
+fn shared<'a>(lists: impl Iterator<Item = &'a Vec<ProPlaylist>>) -> HashSet<String> {
+    let mut seen = HashSet::new();
+    lists
+        .flatten()
+        .map(|list| own_id("playlist", list.name.trim()))
+        .filter(|id| !seen.insert(id.clone()))
+        .collect()
 }
 
 type Files = BTreeMap<(String, String), Option<Named>>;
@@ -272,11 +304,12 @@ struct Run<'a> {
     client: &'a Client,
     stored: HashSet<SongId>,
     given: HashSet<SongId>,
+    /// The song held already that each file brought before, by the file.
+    held: HashMap<String, (SongId, Label)>,
     /// The ids the names of this library's song files spell.
     names: HashSet<String>,
-    /// The songs brought, by their file's name and all they hold: one filed in two libraries is
-    /// one song.
-    same: HashMap<(String, String), SongId>,
+    /// The songs brought, by file name and all they hold: one filed in two libraries is one song.
+    same: HashMap<(String, String), (SongId, Label)>,
     /// What each presentation brought, if anything, by the lowercased library and name of the
     /// file it came from.
     by_file: Files,
@@ -284,6 +317,8 @@ struct Run<'a> {
     /// The playlists the library held before the run and the folder each is in.
     taken: HashMap<PlaylistId, Option<Label>>,
     given_lists: HashSet<PlaylistId>,
+    /// The ids that the names of more than one of this library's playlists spell.
+    shared: HashSet<String>,
     said: Vec<Brought>,
     progress: &'a Progress,
 }
@@ -294,6 +329,7 @@ impl<'a> Run<'a> {
         media: HashMap<String, Vec<PathBuf>>,
         progress: &'a Progress,
     ) -> Result<Self, ClientError> {
+        let held = client.media()?.media;
         Ok(Self {
             client,
             progress,
@@ -304,18 +340,14 @@ impl<'a> Run<'a> {
                 .map(|song| song.id)
                 .collect(),
             given: HashSet::new(),
+            held: HashMap::new(),
             names: HashSet::new(),
             same: HashMap::new(),
             by_file: BTreeMap::new(),
             media: MediaFiles {
                 by_name: media,
-                stored: client
-                    .media()?
-                    .media
-                    .into_iter()
-                    .map(|media| media.id)
-                    .collect(),
-                given: HashSet::new(),
+                stored: held.iter().map(|media| media.id.clone()).collect(),
+                names: held.into_iter().map(|media| media.name.into()).collect(),
                 brought: HashMap::new(),
             },
             taken: client
@@ -325,8 +357,47 @@ impl<'a> Run<'a> {
                 .map(|playlist| (playlist.id, playlist.folder))
                 .collect(),
             given_lists: HashSet::new(),
+            shared: HashSet::new(),
             said: Vec::new(),
         })
+    }
+
+    /// Settles which file brought each song held already, before a new song can take its id: of
+    /// those spelling that id, the most like it, if they share a quarter of their words. When two
+    /// are as like it as each other both come over beside it, so that neither's words are lost.
+    fn settle(
+        &mut self,
+        files: impl Iterator<Item = (String, Option<String>, Result<Vec<u8>, String>)>,
+    ) -> Result<(), ClientError> {
+        let mut found = Vec::new();
+        for (file, name, bytes) in files {
+            if self.stored.is_empty() || self.progress.stopped() {
+                return Ok(());
+            }
+            let Some(Ok(read)) = bytes.ok().map(|bytes| read(&bytes, name.as_deref())) else {
+                continue;
+            };
+            let name = name.unwrap_or_default();
+            let ids = titles(&read.song, &name, library_of(&file)).enumerate();
+            let ids = ids.take_while(|(at, (id, _))| *at < 3 || self.stored.contains(id));
+            for (_, (id, title)) in ids.filter(|(_, (id, _))| self.stored.contains(id)) {
+                let alike = alike(&self.client.song(&id)?, &read.song);
+                if alike >= 250 {
+                    found.push((alike, file.clone(), id, title, read.song.sections.clone()));
+                }
+            }
+        }
+        found.sort_by_key(|(alike, ..)| std::cmp::Reverse(*alike));
+        for (alike, file, id, title, sections) in found.iter().chain(&found) {
+            let tied = found.iter().any(|(other, rival, theirs, _, words)| {
+                let differs = words != sections && !self.held.contains_key(rival);
+                differs && (other, theirs) == (alike, id)
+            });
+            if !tied && !self.held.contains_key(file) && self.given.insert(id.clone()) {
+                self.held.insert(file.clone(), (id.clone(), title.clone()));
+            }
+        }
+        Ok(())
     }
 
     /// One song's `.pro` bytes, or why there are none, from the file `file` named `name`. One
@@ -334,12 +405,11 @@ impl<'a> Run<'a> {
     fn song(
         &mut self,
         file: String,
-        name: Option<&str>,
+        name: Option<String>,
         bytes: Result<Vec<u8>, String>,
         deck: impl FnOnce() -> Result<Vec<DeckCue>, String>,
     ) {
-        let library = file.rsplit('/').nth(1).unwrap_or_default().to_owned();
-        let read = bytes.and_then(|bytes| song(self, &bytes, name, &library));
+        let read = bytes.and_then(|bytes| song(self, &bytes, name.as_deref(), &file));
         let (landed, named) = match read {
             Ok(Opened::Song(from_file, landed)) => (
                 Ok(Came {
@@ -357,8 +427,8 @@ impl<'a> Run<'a> {
             Err(said) => (Err(said), None),
         };
         if let Some(name) = name {
-            let file = (library.to_lowercase(), name.to_lowercase());
-            self.by_file.insert(file, named);
+            let at = (library_of(&file).to_lowercase(), name.to_lowercase());
+            self.by_file.insert(at, named);
         }
         self.said.push(Brought::from(file, landed));
         self.progress.done.fetch_add(1, Ordering::Relaxed);
@@ -411,7 +481,6 @@ impl<'a> Run<'a> {
                 return;
             }
         };
-        self.media.saved(&lists);
         for list in lists {
             let file = format!("{file} › {}", list.name.trim());
             let landed = playlist(self, list);
@@ -424,7 +493,7 @@ impl<'a> Run<'a> {
 struct Found {
     songs: Vec<PathBuf>,
     playlists: Vec<PathBuf>,
-    /// The media files under the folder by the id their name spells.
+    /// The media files under the folder by their lowercased name.
     media: HashMap<String, Vec<PathBuf>>,
 }
 
@@ -432,25 +501,12 @@ struct Found {
 struct MediaFiles {
     by_name: HashMap<String, Vec<PathBuf>>,
     stored: HashSet<MediaId>,
-    given: HashSet<MediaId>,
+    /// The names of the items in Media.
+    names: HashSet<String>,
     brought: HashMap<PathBuf, MediaId>,
 }
 
 impl MediaFiles {
-    /// Counts the files `lists` play where they were saved among those of their name.
-    fn saved<'a>(&mut self, lists: impl IntoIterator<Item = &'a ProPlaylist>) {
-        for item in lists.into_iter().flat_map(|list| &list.items) {
-            if let ProItem::Media { file, .. } = item
-                && file.is_file()
-            {
-                let files = self.by_name.entry(media_id(file)).or_default();
-                if !files.contains(file) {
-                    files.push(file.clone());
-                }
-            }
-        }
-    }
-
     /// The file a cue plays: at the path `ProPresenter` saved when it's still there, or else the
     /// file of the same name under the folder being brought, as when the library moved Macs: of
     /// several, the one whose folders are most like those of the path saved.
@@ -462,55 +518,60 @@ impl MediaFiles {
         if here(saved) {
             return Some(saved.to_path_buf());
         }
-        let name = |path: &Path| Some(path.file_name()?.to_str()?.to_lowercase());
+        let name = saved.file_name()?.to_str()?.to_lowercase();
         let alike = |path: &&PathBuf| {
             let pairs = path.components().rev().zip(saved.components().rev());
             pairs.take_while(|(one, other)| one == other).count()
         };
-        let files = self.by_name.get(&media_id(saved))?.iter();
-        let named = files.filter(|path| name(path) == name(saved) && here(path));
-        named.max_by_key(alike).cloned()
+        let files = self.by_name.get(&name)?.iter();
+        files.filter(|path| here(path)).max_by_key(alike).cloned()
     }
 
-    /// The library's id for the cue's file, sending it to Media the first time it's needed. A
-    /// file whose name's id is in Media already, as on a second run, is taken to be that one, so
-    /// one of several with its name goes under its folder's name too.
+    /// The library's id for the cue's file, sending it to Media the first time it's needed. The
+    /// id is made from what the file holds, so another file of the same name is never taken for it.
     fn bring(&mut self, client: &Client, saved: &Path) -> Result<MediaId, Missing> {
         let path = self.find(saved).ok_or(Missing::NotFound)?;
         if let Some(id) = self.brought.get(&path) {
             return Ok(id.clone());
         }
-        let stem = path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .ok_or(Missing::Refused)?;
-        let folder = path.parent().and_then(Path::file_name).unwrap_or_default();
-        let names = [
-            stem.trim().to_owned(),
-            format!("{} ({})", stem.trim(), folder.to_string_lossy()),
-        ];
-        let shared = self
-            .by_name
-            .get(&media_id(&path))
-            .is_some_and(|files| files.len() > 1);
-        let names = names.get(usize::from(shared)..).unwrap_or_default();
-        let (id, name) = give(&mut self.given, "media", names, |_| true).ok_or(Missing::Refused)?;
+        let stem = path.file_stem().and_then(|stem| stem.to_str());
+        let stem = stem.ok_or(Missing::Refused)?.trim();
+        let mut file = std::fs::File::open(&path).map_err(|_| Missing::Refused)?;
+        let holds = holds(&mut file).map_err(|_| Missing::Refused)?;
+        let id = slug(stem, LIBRARY_ID_MAX_CHARS - holds.len() - 1);
+        let id = if id.is_empty() { "media" } else { &id };
+        let id = MediaId::try_from(format!("{id}-{holds}")).map_err(|_| Missing::Refused)?;
         if !self.stored.contains(&id) {
-            let file = std::fs::File::open(&path).map_err(|_| Missing::Refused)?;
+            let folder = path.parent().and_then(Path::file_name).unwrap_or_default();
+            let within = format!("{stem} ({})", folder.to_string_lossy());
+            let (_, name) = spelled::<MediaId>("media", [stem.to_owned(), within])
+                .find(|(_, name)| !self.names.contains(name.as_str()))
+                .ok_or(Missing::Refused)?;
             client
                 .media_import(&id, &name, file)
                 .map_err(|_| Missing::Refused)?;
             self.stored.insert(id.clone());
+            self.names.insert(name.into());
         }
         self.brought.insert(path, id.clone());
         Ok(id)
     }
 }
 
-/// The id a media file's name spells.
-fn media_id(path: &Path) -> String {
-    let stem = path.file_stem().and_then(|stem| stem.to_str());
-    own_id("media", stem.unwrap_or_default().trim())
+/// The start of a hash of all a file holds, leaving it to be read from its start again.
+fn holds(file: &mut std::fs::File) -> std::io::Result<String> {
+    let mut hash = Sha256::new();
+    let mut chunk = vec![0; 1 << 20];
+    loop {
+        match file.read(&mut chunk)? {
+            0 => break,
+            read => hash.update(chunk.get(..read).unwrap_or_default()),
+        }
+    }
+    file.rewind()?;
+    let hash = hash.finalize();
+    let start = hash.first_chunk().copied().unwrap_or_default();
+    Ok(format!("{:016x}", u64::from_be_bytes(start)))
 }
 
 enum Missing {
@@ -555,7 +616,8 @@ fn walk(
                 Some("pro" | "pro6") => found.songs.push(path),
                 None if in_playlists => found.playlists.push(path),
                 _ if is_media(&path) => {
-                    found.media.entry(media_id(&path)).or_default().push(path);
+                    let same_name = found.media.entry(name.to_lowercase()).or_default();
+                    same_name.push(path);
                 }
                 _ => {}
             }
@@ -628,47 +690,42 @@ fn file_bytes(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// Imports one song's `.pro` bytes unless a song with its id is stored, giving the id it is kept
-/// under. A song with no title of its own takes `name`, the file's, and so does one whose title
-/// is another file's name or another song's.
-fn song(
-    run: &mut Run<'_>,
-    bytes: &[u8],
-    name: Option<&str>,
-    library: &str,
-) -> Result<Opened, String> {
-    let about = ProImport {
-        id: None,
-        title: name.map(str::to_owned),
-    };
-    let mut read = match read_with(bytes, &about) {
+/// Reads a song's `.pro` bytes, one with no title of its own taking `name`, the file's.
+fn read(bytes: &[u8], name: Option<&str>) -> Result<ProRead, ProError> {
+    let title = name.map(str::to_owned);
+    read_with(bytes, &ProImport { id: None, title })
+}
+
+/// Imports one song's `.pro` bytes unless the library holds it, giving the id it is kept under. A
+/// song whose title is another file's name or another song's takes the name of its own `file`.
+fn song(run: &mut Run<'_>, bytes: &[u8], name: Option<&str>, file: &str) -> Result<Opened, String> {
+    let mut read = match read(bytes, name) {
         Ok(read) => read,
         Err(error @ ProError::NoWords) => return Ok(Opened::NoWords(error.to_string())),
         Err(error) => return Err(error.to_string()),
     };
-    let file = name.unwrap_or_default().to_owned();
+    let name = name.unwrap_or_default();
     let whole = serde_json::to_string(&read.song).map_err(|error| error.to_string())?;
-    let same = (file.to_lowercase(), whole);
-    let brought = run.same.get(&same).cloned();
-    if brought.is_none() {
-        let own = read.song.id.clone();
-        let anothers = |id: &str| run.names.contains(id) && own_id("song", &file) != id;
-        if anothers(&String::from(own.clone())) || !run.given.insert(own) {
-            let names = [
-                file.clone(),
-                format!("{} ({library})", read.song.title.as_str()),
-            ];
-            (read.song.id, read.song.title) = give(&mut run.given, "song", &names, |_| true)
-                .ok_or("too many songs have its title")?;
-        }
-        run.same.insert(same, read.song.id.clone());
-    }
+    let same = (name.to_lowercase(), whole);
+    let own = own_id("song", name);
+    let held = run.same.get(&same).or_else(|| run.held.get(file)).cloned();
+    let already = held.is_some();
+    let free = |id: &SongId| {
+        let spelled = String::from(id.clone());
+        !run.stored.contains(id) && (spelled == own || !run.names.contains(&spelled))
+    };
+    let mut ids = titles(&read.song, name, library_of(file));
+    let new = || ids.find(|(id, _)| free(id) && run.given.insert(id.clone()));
+    let kept = held.or_else(new).ok_or("too many songs have its title")?;
+    drop(ids);
+    (read.song.id, read.song.title) = kept.clone();
+    run.same.insert(same, kept);
     let title = read.song.title.as_str().to_owned();
     let from_file = FromFile {
-        song: brought.clone().unwrap_or_else(|| read.song.id.clone()),
+        song: read.song.id.clone(),
         arrangements: read.arrangements,
     };
-    if brought.is_some() || run.stored.contains(&from_file.song) {
+    if already {
         return Ok(Opened::Song(
             from_file,
             Came::already(format!(
@@ -676,10 +733,8 @@ fn song(
             )),
         ));
     }
-    let song = run
-        .client
-        .song_add(&read.song)
-        .map_err(|error| error.to_string())?;
+    let song = run.client.song_add(&read.song);
+    let song = song.map_err(|error| error.to_string())?;
     let added = format!("Added {} to Songs", song.title.as_str());
     Ok(Opened::Song(
         FromFile {
@@ -780,20 +835,15 @@ enum Named {
 /// has none.
 fn filed<'a>(files: &'a Files, library: &str, file: &str) -> Option<&'a Named> {
     let at = (library.to_lowercase(), file.to_lowercase());
-    let same_name = || {
-        files
-            .iter()
-            .find(|((_, name), named)| *name == at.1 && named.is_some())
-    };
-    files
-        .get(&at)
-        .or_else(|| same_name().map(|(_, named)| named))?
-        .as_ref()
+    let mut brought = files.iter().filter(|(_, named)| named.is_some());
+    let same_name = || Some(brought.find(|((_, name), _)| *name == at.1)?.1);
+    files.get(&at).or_else(same_name)?.as_ref()
 }
 
-/// Stores one playlist under an id made from its name, and its folder's when another folder has
-/// one of that name, each presentation pointing at the song brought from its file, or a
-/// placeholder holding its place when there is none.
+/// Stores one playlist under an id made from its name, and its folder's when this library has
+/// another of that name, each presentation pointing at the song brought from its file, or a
+/// placeholder holding its place when there is none. One with a name of its own is found again
+/// whatever folder it was filed in since.
 fn playlist(run: &mut Run<'_>, list: ProPlaylist) -> Landed {
     let client = run.client;
     let media = &mut run.media;
@@ -804,12 +854,13 @@ fn playlist(run: &mut Run<'_>, list: ProPlaylist) -> Landed {
         .folder
         .and_then(|folder| Label::try_from(folder.trim().to_owned()).ok());
     let within = folder.as_ref().map_or("Playlist", Label::as_str);
-    let names = [
-        name.as_str().to_owned(),
-        format!("{within} {}", name.as_str()),
-    ];
-    let free = |id: &PlaylistId| run.taken.get(id).is_none_or(|held| *held == folder);
-    let (id, _) = give(&mut run.given_lists, "playlist", &names, free)
+    let plain = name.as_str();
+    let names = [plain.to_owned(), format!("{within} {plain}")];
+    let alone = !run.shared.contains(&own_id("playlist", plain));
+    let taken = &run.taken;
+    let free = |id: &PlaylistId| taken.get(id).is_none_or(|at| alone || *at == folder);
+    let (id, _) = spelled("playlist", names)
+        .find(|(id, _)| free(id) && run.given_lists.insert(id.clone()))
         .ok_or("its name makes no playlist id")?;
     if run.taken.contains_key(&id) {
         return Ok(Came::already(format!(

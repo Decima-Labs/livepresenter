@@ -217,7 +217,10 @@ pub fn read_with(bytes: &[u8], about: &ProImport) -> Result<ProRead, ProError> {
     };
     let (notes, notes_cut) = notes(&file, &placed);
     song.notes = notes;
-    fits(&song)?;
+    // A larger song could never be sent back edited, or after a delete.
+    if serde_json::to_vec(&song).is_ok_and(|song| song.len() > LIBRARY_BODY_MAX_BYTES) {
+        return Err(ProError::Looks);
+    }
     let left_out = left_out(
         &file,
         chosen.map(|arrangement| arrangement.id.as_str()),
@@ -509,11 +512,8 @@ fn designs_left(file: &Presentation) -> Vec<String> {
         ));
     }
     if left.hidden > 0 {
-        lines.push(format!(
-            "{} hidden {}",
-            left.hidden,
-            plural(left.hidden, "text box", "text boxes"),
-        ));
+        let boxes = plural(left.hidden, "text box", "text boxes");
+        lines.push(format!("{} hidden {boxes}", left.hidden));
     }
     if left.crowded > 0 {
         lines.push(format!(
@@ -619,19 +619,10 @@ fn dress<'a>(
     placed
 }
 
-/// Refuses a song stored so large that it could never be sent back edited, or after a delete.
-fn fits(song: &Song) -> Result<(), ProError> {
-    let size = serde_json::to_vec(song).map_or(usize::MAX, |song| song.len());
-    (size <= LIBRARY_BODY_MAX_BYTES)
-        .then_some(())
-        .ok_or(ProError::Looks)
-}
-
 /// The words on each cue's slide, by the cue's id.
 fn words_by_cue(file: &Presentation) -> HashMap<&str, &str> {
     let cues = file.cues.iter();
-    cues.map(|(id, words)| (id.as_str(), words.as_str()))
-        .collect()
+    cues.map(|(id, words)| (&**id, &**words)).collect()
 }
 
 /// How many slides a cue's words make.
@@ -655,17 +646,12 @@ fn slides_off(file: &Presentation, kept: &[&Group]) -> Vec<Vec<u16>> {
             .iter()
             .filter_map(|id| Some((id, cues.get(id.as_str()).filter(|words| !words.is_empty())?)));
         let slides = shown.flat_map(|(id, words)| std::iter::repeat_n(on(id), slides_in(words)));
-        slides
-            .zip(0..)
-            .filter(|(on, _)| !on)
-            .map(|(_, at)| at)
-            .collect()
+        let slides = slides.zip(0..);
+        slides.filter_map(|(on, at)| (!on).then_some(at)).collect()
     };
     if kept.is_empty() {
-        file.cues
-            .iter()
-            .map(|(id, _)| off(std::slice::from_ref(id)))
-            .collect()
+        let ids = file.cues.iter().map(|(id, _)| std::slice::from_ref(id));
+        ids.map(off).collect()
     } else {
         kept.iter().map(|group| off(&group.cues)).collect()
     }

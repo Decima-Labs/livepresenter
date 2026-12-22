@@ -11,6 +11,7 @@ use std::path::{Component, Path, PathBuf};
 use loro::{LoroDoc, LoroValue};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
+use super::bring::library_of;
 use super::design::rgb;
 use super::playlists::{ProItem, ProPlaylist, decoded, is_media};
 use crate::playlists::{PLAYLIST_ITEMS_MAX, PLAYLISTS_MAX};
@@ -305,14 +306,7 @@ impl Workspace {
             Some(("presentation", presentation)) => ProItem::Presentation {
                 name,
                 library: at(presentation, "document_path")
-                    .and_then(|path| {
-                        urls(path)
-                            .first()?
-                            .text()
-                            .rsplit('/')
-                            .nth(1)
-                            .map(str::to_owned)
-                    })
+                    .and_then(|path| Some(library_of(urls(path).first()?.text()).to_owned()))
                     .unwrap_or_default(),
                 file: at(presentation, "document_path")
                     .and_then(|path| urls(path).first().map(|url| stem(url.text()).to_owned()))
