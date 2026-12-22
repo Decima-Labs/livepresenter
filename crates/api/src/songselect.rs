@@ -447,6 +447,18 @@ fn heading(line: &str) -> Option<String> {
     )
 }
 
+/// Whether what follows a heading's first word only numbers or repeats it, as in "Verse 2",
+/// "Chorus B" or "Chorus x2", so a lyric such as "Bridge the gap" stays a line of the song.
+fn only_numbered(line: &str) -> bool {
+    line.to_lowercase().split_whitespace().skip(1).all(|word| {
+        let word = word.trim_start_matches('(').trim_end_matches(')');
+        let after = word
+            .trim_start_matches('x')
+            .trim_start_matches(|c: char| c.is_ascii_digit());
+        after.chars().count() <= 1 || word.chars().all(|c| matches!(c, 'i' | 'v' | 'x'))
+    })
+}
+
 /// A song from words typed or pasted into New song: a line like "Verse 1", "[Chorus]" or
 /// "Bridge:" starts a section and isn't sung, a blank line starts a slide, and words before any
 /// heading are the first verse.
@@ -463,11 +475,10 @@ pub fn typed(id: SongId, title: &str, words: &str) -> Result<Song, ImportError> 
     }
     let mut sections: Vec<(String, Vec<String>)> = Vec::new();
     for line in words.lines().map(str::trim_end) {
-        let bare = line
-            .trim()
-            .trim_start_matches('[')
-            .trim_end_matches([']', ':']);
-        if let Some(name) = heading(bare) {
+        let whole = line.trim();
+        let bare = whole.trim_start_matches('[').trim_end_matches([']', ':']);
+        let marked = bare.len() < whole.len();
+        if let Some(name) = heading(bare).filter(|_| marked || only_numbered(bare)) {
             sections.push((name, Vec::new()));
             continue;
         }
