@@ -8,8 +8,9 @@
 # lets the turn go while that camera starts, so words go out at once over it, and once it ends; so do words from a MIDI pad, a
 # lighting desk's OSC and Companion's ProPresenter connection after one that shows a camera; an engine killed with a
 # slide live comes back to it without running its macro again, one killed with a camera live and frozen comes back to
-# both, its macro not run again either, and one killed with a camera live that then sends nothing answers at once with
-# all else back and takes words; a camera whose feed dies leaves the screens; a name that
+# both, its picture held and its macro not run again either; one killed with a camera live that then sends nothing
+# answers at once with all else back and takes words, which wait for unfreeze if the screens were frozen; one whose
+# frozen camera then won't start stays frozen; a camera whose feed dies leaves the screens; a name that
 # carries another camera's id, or an id with a bracket, lists the right id; an id with a control character is refused.
 # NDI sources a fake NDI runtime (`crates/decklink-sys/shim/fake_ndi.c`) finds are listed as `ndi:` and their name,
 # hostile and overlong names left out and a camera claiming an `ndi:` id skipped; an NDI cue shows the source live and
@@ -277,11 +278,11 @@ ran="$(message)"
 "$cli" live freeze > /dev/null 2>> "$log"
 crash '"frozen":true'
 wait_for --within 10 "the camera to come back frozen" '[ -n "$(feeding 0)" ] && [ "$(screen "s[\"live\"][\"slide\"][\"kind\"] == \"input\" and s[\"screens\"][\"frozen\"]")" = True ]' '"$cli" live status' \
-  && ok "a camera live and frozen comes back after a crash, frozen" || fail "the frozen camera after a crash: $("$cli" live status 2>&1 | head -c 300)"
+  && wait_for "the camera's picture to be held" 'shot refrozen && looks refrozen 960 540 ff0000' 'at "$evidence/frame-refrozen.png" 960 540' \
+  && ok "a camera live and frozen comes back after a crash, its picture held" || fail "the frozen camera after a crash: $("$cli" live status 2>&1 | head -c 300)"
 again="$(message)"
 [ "$ran" = parent ] && [ "$again" = None ] \
   && ok "a camera put back after a crash doesn't run its macro again" || fail "the macro's camera after a crash: its message was '$ran', then '$again' once back"
-"$cli" live unfreeze > /dev/null 2>> "$log"
 
 "$cli" stage note "Beside the camera" > /dev/null 2>> "$log"
 goes_dark() { setup rm "${inputs:?}/0.mp4"; setup mkfifo "${inputs:?}/0.mp4"; }
@@ -289,12 +290,32 @@ crash "Beside the camera" goes_dark
 wait_for --within 5 "the engine to answer with the note back" '[ "$(screen "s[\"screens\"].get(\"note\")")" = "Beside the camera" ]' '"$cli" live status'
 back=$?
 wait_for "the dark camera's FFmpeg" '[ -n "$(feeding 0)" ]' 'feeding 0'
+shot dark
 "$cli" live show "Over the dark camera" > "$evidence/dark.out" 2>&1
 [ "$back" = 0 ] && [ "$(screen 's["live"].get("text")')" = "Over the dark camera" ] \
   && ok "an engine back from a crash to a camera that sends nothing answers at once and takes words" \
   || fail "after a crash with a camera that sends nothing: $(head -c 300 "$evidence/dark.out"), engine $(tail -n 2 "$evidence/engine.log" | cut -c1-300)"
+shot dark-words
+held="$(screen 's["screens"].get("frozen", False)')"
+"$cli" live unfreeze > /dev/null 2>> "$log"
+shot dark-let-go
+[ "$held" = True ] && cmp -s "$evidence/frame-dark.png" "$evidence/frame-dark-words.png" && ! cmp -s "$evidence/frame-dark.png" "$evidence/frame-dark-let-go.png" \
+  && ok "screens frozen at the crash stay frozen while the camera starts, so words wait for unfreeze" \
+  || fail "words over a starting camera on frozen screens: frozen $held, frames $(cd "$evidence" && shasum frame-dark.png frame-dark-words.png frame-dark-let-go.png | cut -c1-8 | tr '\n' ' ')"
 setup rm "${inputs:?}/0.mp4"
 make -f lavfi -i "color=c=red:s=640x360:r=30:d=2" -c:v mpeg4 -pix_fmt yuv420p "$inputs/0.mp4"
+
+show failing 0x1100000a1234
+"$cli" live freeze > /dev/null 2>> "$log"
+"$cli" stage note "Before the camera broke" > /dev/null 2>> "$log"
+lines="$(wc -l < "$evidence/engine.log")"
+breaks() { setup mv "$inputs/0.mp4" "$scratch/0.mp4"; }
+crash "Before the camera broke" breaks
+wait_for "the camera to fail" 'tail -n "+$((lines + 1))" "$evidence/engine.log" | grep -qF "put back the camera that was live"' 'tail -n 2 "$evidence/engine.log"'
+[ "$(screen 's["live"]["type"], s["screens"].get("frozen", False)')" = "('nothing', True)" ] \
+  && ok "a frozen camera that won't start after a crash leaves the screens frozen" || fail "a frozen camera that failed after a crash: $("$cli" live status 2>&1 | head -c 300)"
+"$cli" live unfreeze > /dev/null 2>> "$log"
+setup mv "$scratch/0.mp4" "$inputs/0.mp4"
 
 show dying 0x1100000a1234
 wait_for "the camera's FFmpeg" '[ -n "$(feeding 0)" ]' 'feeding 0'

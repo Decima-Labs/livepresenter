@@ -469,7 +469,7 @@ fn timer_steps(
     steps
 }
 
-fn shows_camera(live: &Live) -> bool {
+pub(super) fn shows_camera(live: &Live) -> bool {
     matches!(
         live,
         Live::Cue {

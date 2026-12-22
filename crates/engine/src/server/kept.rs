@@ -9,7 +9,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use livepresenter_api::command::{Command, LiveCmd};
-use livepresenter_api::screens::Freeze;
+use livepresenter_api::screens::{Freeze, Unfreeze};
 use livepresenter_api::timers::TimerKind;
 use livepresenter_api::{Live, State as LiveState};
 use serde::{Deserialize, Serialize};
@@ -155,8 +155,10 @@ async fn put_back(shared: &Shared, turn: Turn) -> Option<Camera> {
             reading.seconds.saturating_sub(since)
         };
     }
-    // Frozen, the screens hold the frame they showed, so they freeze once the slide is back.
-    let frozen = std::mem::take(&mut screens.screens.frozen);
+    let frozen = screens.screens.frozen;
+    // Frozen, the screens hold the frame they showed, so they freeze once the slide is back. A
+    // camera may take a minute, and what goes up meanwhile must not show, so they freeze first.
+    screens.screens.frozen &= follow_routes::shows_camera(&screens.live);
     let Ok(have) = ask(&shared.proxy, None, UserEvent::State).await else {
         return None;
     };
@@ -167,7 +169,7 @@ async fn put_back(shared: &Shared, turn: Turn) -> Option<Camera> {
         .clone()
         .map(LiveCmd::ShowLowerThird)
         .into_iter()
-        .chain((frozen && camera.is_none()).then_some(LiveCmd::Freeze(Freeze {})));
+        .chain((frozen && !screens.screens.frozen).then_some(LiveCmd::Freeze(Freeze {})));
     for command in more {
         let response = perform_now(shared, Command::Live(command), Arc::clone(&turn)).await;
         if !response.status().is_success() && missing.is_none() {
@@ -216,9 +218,13 @@ async fn put_camera_back(shared: &Shared, camera: Option<Camera>) {
         return;
     }
     reclaim(shared, &turn).await;
+    // Let go only to take the camera's picture, which the screens then hold.
     if let Ok(now) = ask(&shared.proxy, None, UserEvent::State).await
+        && now.screens.frozen
         && follow_routes::same_live(&now.live, &live)
     {
-        perform_now(shared, Command::Live(LiveCmd::Freeze(Freeze {})), turn).await;
+        for command in [LiveCmd::Unfreeze(Unfreeze {}), LiveCmd::Freeze(Freeze {})] {
+            perform_now(shared, Command::Live(command), Arc::clone(&turn)).await;
+        }
     }
 }
