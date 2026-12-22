@@ -327,8 +327,15 @@ impl Drawing<'_> {
             Some(shapes) => self.shapes(shapes, &links, &places, canvas, place, 0)?,
             None => true,
         };
-        let page = loss::Page::new(&slide, layout.as_ref(), master.as_ref(), theme.as_ref());
-        Ok(complete && !page.lost())
+        let go_on = || self.go_on();
+        let page = loss::Page::new(
+            &slide,
+            layout.as_ref(),
+            master.as_ref(),
+            theme.as_ref(),
+            &go_on,
+        );
+        Ok(complete && !page.lost()?)
     }
 
     /// A master's theme, used only to tell what drawing without it loses, so one that can't be

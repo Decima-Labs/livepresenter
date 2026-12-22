@@ -4,7 +4,8 @@
 # colour, centred in their box, a group's shapes take its scale, a picture is stretched over its frame and one that is
 # really an HLS playlist is left out, an import names the slides that lost parts of their design and no others, links
 # percent-encoded or in other capitals are followed; 2000 placeholders over
-# a 5000-shape layout import within 8 s, and a deck still drawing stops within 5 s when its caller hangs up and when
+# a 5000-shape layout import within 8 s, as do 6000 paragraphs and 2000 placeholders over a layout and theme whose
+# styles sit behind 90000 empty elements, and a deck still drawing stops within 5 s when its caller hangs up and when
 # the engine gets SIGTERM; then links climbing out through encoded dots or slashes, a slide of too many words, a slide
 # covered 100 times over, 10001 shapes, an element of 300 attributes, elements nested 1000 deep, a part padded after
 # its deflated end, groups nested nine deep, a zip bomb, a name or link climbing out of the file, an external link, an
@@ -16,7 +17,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/media-pptx.sh [--bin <dir>]: imports a generated PowerPoint deck into the built engine on a scratch home, cues each slide live and proves from the audience frame that backgrounds, filled shapes, layout placeholders, words, groups and pictures are drawn where the deck puts them, and a picture that is really an HLS playlist is left out; that an import names the slides that lost parts of their design; that links percent-encoded or in other capitals are followed as PowerPoint does; that a deck of many placeholders imports quickly, and one still drawing stops when its caller hangs up and when the engine stops; then proves hostile decks (links whose encoded dots or slashes climb out, a slide of too many words, shapes covering it a hundred times, over 10000 shapes, an element of 300 attributes, elements nested 1000 deep, a part padded after its deflated end, groups nested too deep, a zip bomb, a name or link climbing out, an external link, an oversized part, a lying size, encryption, XML entities, an external entity naming a local file, a zip that isn't a deck) are refused as media_unreadable, keep nothing and quote nothing"
+usage="usage: scripts/verify/media-pptx.sh [--bin <dir>]: imports a generated PowerPoint deck into the built engine on a scratch home, cues each slide live and proves from the audience frame that backgrounds, filled shapes, layout placeholders, words, groups and pictures are drawn where the deck puts them, and a picture that is really an HLS playlist is left out; that an import names the slides that lost parts of their design; that links percent-encoded or in other capitals are followed as PowerPoint does; that a deck of many placeholders, and one of many paragraphs over a huge style list, import quickly, and one still drawing stops when its caller hangs up and when the engine stops; then proves hostile decks (links whose encoded dots or slashes climb out, a slide of too many words, shapes covering it a hundred times, over 10000 shapes, an element of 300 attributes, elements nested 1000 deep, a part padded after its deflated end, groups nested too deep, a zip bomb, a name or link climbing out, an external link, an oversized part, a lying size, encryption, XML entities, an external entity naming a local file, a zip that isn't a deck) are refused as media_unreadable, keep nothing and quote nothing"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -82,7 +83,7 @@ inked() {
 }
 colours() { local n="$1" out=""; shift; while [ "$#" -gt 1 ]; do out="$out $1,$2=$(at "$evidence/frame-$n.png" "$1" "$2")"; shift 2; done; echo "$out"; }
 
-for kind in good lossy logo encoded encoded-climb encoded-slash bomb traversal climbing-link external oversized lying encrypted entities wordy fills crowded attributes deep-xml padded deep-groups playlist-picture placeholders pictures not-a-deck; do
+for kind in good lossy logo encoded encoded-climb encoded-slash bomb traversal climbing-link external oversized lying encrypted entities wordy fills crowded attributes deep-xml padded deep-groups playlist-picture placeholders wide-styles pictures not-a-deck; do
   setup python3 -I "$root/scripts/verify/make_pptx.py" "$kind" "$files/$kind.pptx"
 done
 
@@ -146,6 +147,12 @@ started=$SECONDS
 took=$((SECONDS - started))
 [ "$(field "$evidence/import-placeholders.json" kind 2>/dev/null)" = presentation ] && [ "$took" -le 8 ] \
   && ok "a slide of 2000 placeholders over a layout of 5000 imports in ${took}s" || fail "the placeholder deck took ${took}s: $(head -c 300 "$evidence/import-placeholders.err")"
+
+started=$SECONDS
+"$cli" media import "$files/wide-styles.pptx" --id wide-styles > "$evidence/import-wide-styles.json" 2> "$evidence/import-wide-styles.err"
+took=$((SECONDS - started))
+[ "$(field "$evidence/import-wide-styles.json" kind 2>/dev/null)" = presentation ] && [ "$(lost wide-styles)" = none ] && [ "$took" -le 8 ] \
+  && ok "6000 paragraphs and 2000 placeholders over styles behind 90000 empty elements lose nothing and import in ${took}s" || fail "the wide-styles deck took ${took}s and lost $(lost wide-styles): $(head -c 300 "$evidence/import-wide-styles.err")"
 
 # drawing <seconds>: whether an import is still being drawn after that many seconds
 drawing() {

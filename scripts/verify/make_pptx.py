@@ -394,6 +394,24 @@ def main():
             placeholders(2_000, "title", lambda i: 99_999).replace(f"<p:spPr>{xfrm(10, 10, 10, 10)}</p:spPr>", "<p:spPr/>")
         )
         write(parts, out)
+    elif kind == "wide-styles":
+        # 6000 paragraphs, then 2000 placeholders, that lose nothing, so each is compared in full with a layout and a
+        # theme whose styles sit behind tens of thousands of elements that say nothing.
+        lossy(parts)
+        junk = "<a:x/>" * 90_000
+        title = '<p:nvSpPr><p:cNvPr id="2" name="t"/><p:cNvSpPr/><p:nvPr><p:ph type="title"/></p:nvPr></p:nvSpPr>'
+        theme = parts["ppt/theme/theme1.xml"]
+        parts["ppt/theme/theme1.xml"] = theme.replace('<a:clrScheme name="Loop">', f'<a:clrScheme name="Loop">{junk}')
+        parts["ppt/slideLayouts/slideLayout1.xml"] = (
+            f'<?xml version="1.0" encoding="UTF-8"?><p:sldLayout xmlns:p="{P}" xmlns:a="{A}"><p:cSld><p:spTree>'
+            f'<p:sp>{title}<p:spPr>{xfrm(160, 700, 1600, 300)}{junk}</p:spPr><p:txBody><a:bodyPr/><a:lstStyle>{junk}'
+            '<a:lvl1pPr algn="ctr"/></a:lstStyle></p:txBody></p:sp></p:spTree></p:cSld></p:sldLayout>'
+        )
+        line = '<a:p><a:pPr algn="ctr"/><a:r><a:rPr sz="4400"/><a:t>a</a:t></a:r></a:p>'
+        titled = [f"<p:sp>{title}<p:spPr/><p:txBody><a:bodyPr/>{line * count}</p:txBody></p:sp>" for count in (6_000, 1)]
+        layout_link = rels(("rL", "slideLayout", "../slideLayouts/slideLayout1.xml", ""))
+        slides(parts, [slide(titled[0]), slide(titled[1] * 2_000)], layout_link)
+        write(parts, out)
     elif kind == "pictures":
         # 480 pictures, slow enough to still be drawing when the caller hangs up or the engine stops.
         body = slide("".join(picture(100 * i, 100, 90, 90) for i in range(10)))

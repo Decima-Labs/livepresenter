@@ -86,6 +86,8 @@ const app = {
   restoring: false,
   // Media items deleted while their Undo is still on offer, kept off the shelf until the engine deletes them.
   leaving: new Set(),
+  // The PowerPoints last dropped in whose slides lost parts of their design.
+  lossy: [],
   draggingMedia: null,
   // A song row or the open passage dragged, which the docked playlist takes.
   draggingCue: null,
@@ -1389,7 +1391,10 @@ async function renameInLibrary(shelf, id, name) {
     showError(faultText(fault));
     return;
   }
-  showError(null);
+  // Naming a PowerPoint just dropped in must not clear the only word of what its slides lost.
+  const lost = lossesSaid(app.lossy);
+  if (shelf === "media") app.lossy = app.lossy.map((item) => (item.id === id ? { ...item, name } : item));
+  showError(lost && $("#cueErr").textContent === lost ? lossesSaid(app.lossy) : null);
   if (shelf === "playlists") storePlaylist(stored);
   else {
     storeMedia(stored);
@@ -1802,6 +1807,7 @@ async function importDropped(files) {
       left.push(file.name);
     }
   }
+  app.lossy = came.filter(lossSaid);
   const lost = lossesSaid(came);
   if (lost) showError(lost);
   await loadLibrary();

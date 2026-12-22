@@ -5,8 +5,8 @@
 # it again offers to replace it; that an OpenLyrics file previews the same way, read by the engine; that a
 # ProPresenter file, 7's .pro or 6's .pro6, imports the same way, the editor's own import takes both, and a batch of
 # them says what each left out; that a text file that isn't a song says why and can't be imported; that a PowerPoint
-# goes to Media under its own name, and one whose slides lost parts names them and points to a PDF, picked, dropped or
-# replacing another; and that a playlist bundle from another Mac brings back its playlist and media,
+# goes to Media under its own name, and one whose slides lost parts names them and points to a PDF, picked, dropped (still
+# after it is named) or replacing another; and that a playlist bundle from another Mac brings back its playlist and media,
 # keeps the song the library already holds, says so, names a timer this Mac lacks, and is refused a
 # second time. Bring over from ProPresenter takes a picked ProPresenter folder's songs and playlists in one go and says what each left out, and New playlist then
 # starts in the folder those playlists came in
@@ -249,10 +249,13 @@ ask lossy-many "$(pick_many "$files/lossy.pptx" "Themed Two.pptx" "$files/deck.p
 
 # drop <name> <selector>: JS dropping the PowerPoint that loses parts on that part of the page under that name
 drop() { printf 'const t=new DataTransfer();t.items.add(new File([Uint8Array.from(atob("%s"),c=>c.charCodeAt(0))],"%s"));const e=new Event("drop",{bubbles:true,cancelable:true});Object.defineProperty(e,"dataTransfer",{value:t});d.$("%s").dispatchEvent(e);' "$lossy" "$1" "$2"; }
-ask lossy-drop 'd.$("#batchDone").click();'"$(drop Dropped.pptx "#mediaBin")"'await d.until(()=>!d.$("#cueErr").hidden);d.report({tag:"dropped-said",said:d.$("#cueErr").textContent})'
+ask lossy-drop 'd.$("#batchDone").click();'"$(drop Dropped.pptx "#mediaBin")"'await d.until(()=>!d.$("#cueErr").hidden);d.report({tag:"dropped-said",said:d.$("#cueErr").textContent});await d.until(()=>document.activeElement?.classList.contains("renamer"));document.activeElement.value="Sunday Talk";document.activeElement.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true}));await d.until(()=>d.$("#toast").textContent.includes("Renamed to Sunday Talk"));d.report({tag:"dropped-named",said:d.$("#cueErr").textContent,hidden:d.$("#cueErr").hidden})'
 kept dropped-said
 [ "$(ui dropped-said said)" = "Dropped: $lost" ] && [ "$(kind_of dropped)" = presentation ] \
   && ok "a dropped PowerPoint that lost parts names its slides" || fail "the dropped PowerPoint: $(cat "$evidence/dropped-said.json" "$evidence/lossy-drop.json")"
+kept dropped-named
+[ "$(ui dropped-named said)" = "Sunday Talk: $lost" ] && [ "$(ui dropped-named hidden)" = False ] \
+  && ok "naming it leaves the slides it lost on show, under the new name" || fail "the dropped PowerPoint once named: $(cat "$evidence/dropped-named.json" "$evidence/lossy-drop.json")"
 
 ask lossy-listed 'showError(null);d.$("[data-shelf=playlists]").click();await d.until(()=>d.$("#shelf .seg[data-playlist=evening]"));'"$(drop Listed.pptx "#shelf .seg[data-playlist=evening]")"'await d.until(()=>named("playlists","evening").items.some(i=>i.media==="listed"));d.report({tag:"listed-said",said:d.$("#cueErr").textContent})'
 kept listed-said
