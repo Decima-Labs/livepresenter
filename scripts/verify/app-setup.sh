@@ -44,6 +44,9 @@ start_engine LIVEPRESENTER_KEYCHAIN="$keychain" LIVEPRESENTER_NDI_LIBRARY="$scra
 "$cli" live show "Grace upon grace" > /dev/null 2>> "$log" < /dev/null
 setup_to "$scratch/harbour.json" printf '%s' '{"id":"harbour-lights","title":"Harbour Lights","ccli":1234567,"sections":[{"id":"verse-1","text":"Lanterns on the water"}]}'
 "$cli" song add "$scratch/harbour.json" > /dev/null 2>> "$log" < /dev/null
+setup_to "$scratch/copy.json" sed 's/"id":"harbour-lights"/"id":"harbour-copy"/' "$scratch/harbour.json"
+setup_to /dev/null "$cli" song add "$scratch/copy.json"
+setup_to /dev/null "$cli" live cue '{"kind":"song","song":"harbour-copy"}'
 "$cli" live cue '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log" < /dev/null
 "$cli" playlist create sunday "Sunday Morning" > /dev/null 2>> "$log" < /dev/null
 "$cli" playlist add sunday '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log" < /dev/null
@@ -69,7 +72,7 @@ ask layer 'd.$("#screenCards [data-screen=audience] [data-layer=message]").click
 [ "$(look 'l["audience"]')" = '{"slide": true, "media": true, "message": false, "props": true, "lower_third": true}' ] && [ "$(look 'l["stream"]["message"]')" = true ] \
   && ok "switching Messages off on the audience screen changes only the audience screen in the engine" || fail "the audience layer: engine $(look l), app $(cat "$evidence/layer.json")"
 
-ask stage 'const s=d.$("#screenCards [data-screen=stage] select:not([data-shows-on])");s.value="notes";s.dispatchEvent(new Event("change"));await d.until(s=>s.cards.endsWith("stage:notes"))'
+ask stage 'const s=d.$("#screenCards [data-screen=stage] select:not([data-shows-on])");s.value="notes";s.dispatchEvent(new Event("change"));await d.until(s=>s.cards.includes("stage:notes "))'
 [ "$(look 'l["stage"]')" = '"notes"' ] && ok "choosing the stage note on the stage card sets the stage screen in the engine" || fail "the stage choice: engine $(look l), app $(cat "$evidence/stage.json")"
 
 "$cli" live look --stream media,message > /dev/null 2>> "$log" < /dev/null
@@ -134,7 +137,7 @@ done
 
 ask ccli 'd.$(".snav [data-pane=ccli]").click();await d.until(s=>s.ccliPane&&s.usage!=="")'
 [ "$(ui ccli usage)" = "Harbour Lights=CCLI 1234567 · 1 day" ] && [[ "$(ui ccli ccli)" == "1 song shown since "*-01 ]] && [ "$(ui ccli look)" = False ] \
-  && ok "SongSelect & CCLI lists the song shown live this quarter, with its CCLI number and the days it was shown" || fail "the CCLI pane: engine $("$cli" usage list), app $(cat "$evidence/ccli.json")"
+  && ok "SongSelect & CCLI lists a song shown live this quarter once, though two copies of it were shown, with its CCLI number and the days it was shown" || fail "the CCLI pane: engine $("$cli" usage list), app $(cat "$evidence/ccli.json")"
 
 licence() { printf 'const i=d.$("#ccliLicence");i.value="%s";i.dispatchEvent(new Event("change"));' "$1"; }
 ask licence "$(licence 7654321)"'await d.until(s=>s.licenceNote==="Saved")'
@@ -290,7 +293,7 @@ keys=$("$cli" tokens list 2>> "$log" < /dev/null)
 person=$("$cli" tokens new "Worship leader" --kind human --scope live:control 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["info"]["id"])')
 ask people 'await loadRemotes()'
 [ "$(ui people remotes)" = "Lobby screen=A remote that only watches" ] && ok "a person's key is not a remote's, so the pane doesn't list it" || fail "the remotes beside a person's key: $(cat "$evidence/people.json")"
-ask ownkey 'try{await invoke("remote_revoke",{id:"'"$person"'"})}catch(f){throw new Error(JSON.stringify(f))}'
+ask --throws ownkey 'try{await invoke("remote_revoke",{id:"'"$person"'"})}catch(f){throw new Error(JSON.stringify(f))}'
 [[ "$(ui ownkey error)" == *not_a_remote* ]] && [[ "$("$cli" tokens list 2>> "$log" < /dev/null)" == *"Worship leader"* ]] \
   && ok "the pane's revoke refuses a key that isn't a remote's and leaves it working" || fail "revoking a person's key through the pane: $(cat "$evidence/ownkey.json")"
 

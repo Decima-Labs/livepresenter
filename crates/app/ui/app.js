@@ -10294,7 +10294,7 @@ async function saveLicence() {
 
 async function loadUsage() {
   try {
-    app.usage = { uses: (await invoke("usage")).uses };
+    app.usage = await invoke("usage", { from: quarterStart() });
   } catch (fault) {
     app.usage = { fault };
   }
@@ -10304,22 +10304,16 @@ async function loadUsage() {
 // Each song shown live this quarter, with its CCLI number and the days it was shown.
 function renderUsage() {
   const from = quarterStart();
-  const uses = (app.usage?.uses ?? []).filter((use) => use.day >= from);
-  const songs = new Map();
-  for (const use of uses) {
-    const song = songs.get(use.song) ?? { title: use.title, ccli: use.ccli, days: 0 };
-    song.days += 1;
-    songs.set(use.song, song);
-  }
+  const songs = app.usage?.songs ?? [];
   if (!$("#ccliFrom").value) $("#ccliFrom").value = from;
   if (!$("#ccliTo").value) $("#ccliTo").value = localDay();
-  $("#ccliExport").disabled = !app.usage?.uses?.length;
+  $("#ccliExport").disabled = !app.usage?.logged;
   $("#ccliCount").textContent = !app.usage ? "Reading the log" : app.usage.fault ? "Unknown"
-    : `${songs.size} song${songs.size === 1 ? "" : "s"} shown since ${from}`;
+    : `${songs.length} song${songs.length === 1 ? "" : "s"} shown since ${from}`;
   emptyInto("usage", !app.usage ? null : app.usage.fault ? ["Can't read the usage log", faultText(app.usage.fault)]
-    : !songs.size ? ["No songs shown this quarter", "A song is logged here the first time each day it goes live."] : null);
-  $("#usageList").hidden = !songs.size;
-  $("#usageList").replaceChildren(...[...songs.values()].sort((a, b) => b.days - a.days || a.title.localeCompare(b.title)).map((song) =>
+    : !songs.length ? ["No songs shown this quarter", "A song is logged here the first time each day it goes live."] : null);
+  $("#usageList").hidden = !songs.length;
+  $("#usageList").replaceChildren(...songs.map((song) =>
     el("div", {}, el("span", { className: "k grow" }, song.title),
       el("span", { className: "v small" }, [song.ccli ? `CCLI ${song.ccli}` : "No CCLI number", `${song.days} day${song.days === 1 ? "" : "s"}`].join(" · ")))));
 }

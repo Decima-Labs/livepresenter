@@ -55,7 +55,7 @@ use livepresenter_api::sync::{
 };
 use livepresenter_api::theme::{THEME_FILE_MAX_BYTES, file_fault, starter_pack};
 use livepresenter_api::timers::{AtZero, Overrun, Timer, TimerKind, TimerList};
-use livepresenter_api::usage::{Day, UsageList, between, report};
+use livepresenter_api::usage::{Day, between, by_song, report};
 use livepresenter_api::{Command, Scope, State, Theme, ThemeFile, ThemeId, ThemeList, home};
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request};
@@ -899,9 +899,13 @@ pub fn planning_center_links(
     Ok(engine.client()?.planning_center_links()?)
 }
 
+/// The songs shown live since the day `from`, and whether the log holds any use at all to report.
 #[tauri::command(async)]
-pub fn usage(engine: tauri::State<'_, Engine>) -> Result<UsageList, Fault> {
-    Ok(engine.client()?.usage()?)
+pub fn usage(engine: tauri::State<'_, Engine>, from: Day) -> Result<serde_json::Value, Fault> {
+    let mut uses = engine.client()?.usage()?.uses;
+    let logged = !uses.is_empty();
+    uses.retain(|used| between(used, Some(&from), None));
+    Ok(serde_json::json!({ "logged": logged, "songs": by_song(&uses) }))
 }
 
 /// CCLI's song usage report of the songs shown live from `from` to `to`, each a YYYY-MM-DD day and kept.
