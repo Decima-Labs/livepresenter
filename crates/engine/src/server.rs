@@ -1554,34 +1554,41 @@ fn object_body<T: serde::de::DeserializeOwned>(
 
 /// `kept` with each part `change` names set to its value, inside an object too, and each it gives
 /// as null cleared.
-fn merged<T: serde::Serialize + serde::de::DeserializeOwned>(
+fn merged<T: serde::Serialize + serde::de::DeserializeOwned + schemars::JsonSchema>(
     kept: &T,
     change: Map<String, Value>,
 ) -> Result<T, serde_json::Error> {
+    let schema = schemars::generate::SchemaSettings::draft2020_12()
+        .with(|settings| settings.inline_subschemas = true)
+        .into_generator()
+        .into_root_schema_for::<T>();
     let mut whole = serde_json::to_value(kept)?;
-    merge(&mut whole, Value::Object(change));
+    merge(&mut whole, Value::Object(change), schema.as_value());
     serde_json::from_value(whole)
 }
 
-fn merge(kept: &mut Value, change: Value) {
-    let Value::Object(change) = change else {
-        *kept = change;
-        return;
+/// Only a type with one fixed set of parts lists `properties`. One of several kinds, such as a back
+/// wall or a mask, holds only its own kind's parts, so it's changed whole.
+fn merge(kept: &mut Value, change: Value, schema: &Value) {
+    let (change, parts) = match (change, schema.get("properties")) {
+        (Value::Object(change), Some(parts)) => (change, parts),
+        (change, _) => {
+            *kept = change;
+            return;
+        }
     };
-    // One of several kinds, such as a back wall or a mask, holds only its own kind's parts, so
-    // it's changed whole.
-    let whole = ["kind", "shape"]
-        .iter()
-        .any(|tag| change.contains_key(*tag));
-    if whole || !kept.is_object() {
+    if !kept.is_object() {
         *kept = Value::Object(Map::new());
     }
     for (name, value) in change {
-        if let Value::Object(kept) = kept {
-            if value.is_null() {
+        if let Value::Object(kept) = &mut *kept {
+            let part = parts.get(&name);
+            if part.is_some() && value.is_null() {
                 kept.remove(&name);
             } else {
-                merge(kept.entry(name).or_insert(Value::Null), value);
+                // An unknown part goes in as it came, even as null, for the type to refuse.
+                let part = part.unwrap_or(&Value::Null);
+                merge(kept.entry(name).or_insert(Value::Null), value, part);
             }
         }
     }

@@ -7,7 +7,7 @@
 # assistant still changes the settings nobody sees live, and turns, swaps and deletes items that aren't up, which
 # doesn't push an edited stream theme to the stream; once armed it may do it all; and a person's token needs no arm. A setting a command doesn't mention stays: `settings set`, `media settings` and the assistant's
 # settings_change and media_settings_change change only what they are given, inside one output too, `--clear` and null
-# clear one, and a change that isn't one is refused whole
+# clear one, and a change that isn't one, or that names a setting there isn't, even as null, is refused whole
 # Owns: ^crates/engine/src/server/settings_routes\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -253,6 +253,14 @@ only "a change inside one output keeps its place and the other outputs, and a ne
 again
 got="$(send "$person" PATCH /v1/settings '{"verses_per_slide":4,"licence":1}') $(send "$person" PATCH /v1/settings '{"verses_per_slide":4,"song_theme":"nowhere"}') $(send "$person" PATCH /v1/settings '[]')"
 [ "$got" = "422 invalid_request 404 theme_not_found 422 invalid_request" ] && only "a change with an unknown setting, a theme that doesn't exist or no settings in it is refused whole" || fail "bad changes got $got"
+again
+for change in '{"kind":null}' '{"shape":null}' '{"stream_themes":null}' '{"outputs":{"audience":{"kind":null}}}' '{"outputs":{"audience":{"wall":{"kind":"colour","colour":"#00ff00","media":null}}}}'; do
+  got="$(send "$person" PATCH /v1/settings "$change")"
+  [ "$got" = "422 invalid_request" ] && only "$change names no setting there is, so it is refused whole" || fail "$change got $got; now $(kept)"
+  again
+done
+[ "$(send "$person" PATCH /v1/settings '{"outputs":{"audience":{"wall":null}}}')" = 200 ] || fail "clearing a back wall: $(cat "$evidence/sent.json")"
+only "null inside one output clears its back wall and keeps the rest" 'outputs={"audience":{"scale":90,"x":20,"y":0},"stage":{"scale":80,"x":0,"y":0}}'
 
 "$cli" media settings board --rotation right --flip > /dev/null 2>> "$log"
 "$cli" media settings board --scaling stretch > /dev/null 2>> "$log"
@@ -262,8 +270,8 @@ got="$(send "$person" PATCH /v1/settings '{"verses_per_slide":4,"licence":1}') $
 "$cli" live clear > /dev/null 2>> "$log"
 tool media_settings_change '{"id":"board","body":{"flip":true}}'
 [ "$(media board)" = "stretch right True" ] && ok "the assistant's media_settings_change keeps what it isn't given" || fail "media_settings_change left $(media board): $(head -c 300 "$evidence/tool-media_settings_change.json")"
-got="$(send "$person" PATCH /v1/library/media/board/settings '{"rotation":"none","loops":true}') $(send "$person" PATCH /v1/library/media/board/settings '{"rotate":"none"}') $(send "$person" PATCH /v1/library/media/nothing/settings '{}')"
-[ "$got" = "422 invalid_request 422 invalid_request 404 media_not_found" ] && [ "$(media board)" = "stretch right True" ] && ok "a change a picture can't take is refused whole" || fail "bad media changes got $got, board $(media board)"
+got="$(send "$person" PATCH /v1/library/media/board/settings '{"rotation":"none","loops":true}') $(send "$person" PATCH /v1/library/media/board/settings '{"rotate":"none"}') $(send "$person" PATCH /v1/library/media/board/settings '{"rotate":null}') $(send "$person" PATCH /v1/library/media/board/settings '{"kind":null}') $(send "$person" PATCH /v1/library/media/nothing/settings '{}')"
+[ "$got" = "422 invalid_request 422 invalid_request 422 invalid_request 422 invalid_request 404 media_not_found" ] && [ "$(media board)" = "stretch right True" ] && ok "a change a picture can't take is refused whole" || fail "bad media changes got $got, board $(media board)"
 
 if grep -qF -e "$plain" -e "$booth" -e "$person" -e "$local_token" "$evidence/engine.log"; then fail "the engine log holds a token secret"; else ok "the engine log holds no token secret"; fi
 if [ "$failures" -eq 0 ]; then note "ai-settings: passed; evidence in ${evidence#"$root"/}"; exit 0; fi
