@@ -231,7 +231,7 @@ kept booth-trigger "$booth" "PUT midi" "$trigger" "and a MIDI trigger"
 kept same-song "$writer" "PUT library/songs/dawn" "$(song dawn "Dawn again" "$slide")" "a token that can't run them still retitles that song"
 kept same-item "$writer" "PUT library/playlists/rally/items/0" "{\"cue\":${item/\"macro\"/\"play\":true,\"macro\"}}" "and changes that item's other settings"
 kept passage "$booth" "POST library/playlists" '{"id":"easter","name":"Easter","items":[{"kind":"scripture","bible":"kjv","passage":{"book":"John","chapter":3,"verses":{"first":16,"last":16}},"macro":"worship"}]}' "a playlist whose passage runs a macro is made"
-expect export-easter 0 "" "and exported as a bundle" playlist export easter "$files/easter.lpbundle"
+expect export-easter 0 "" "and exported as a bundle" playlist export easter --out "$files/easter.lpbundle"
 expect delete-easter 0 "" "then deleted" playlist delete easter
 expect plant-bundle 5 "(scope_missing)" "a token that can't run the screens can't import that bundle (exit 5)" --token "$writer" playlist import "$files/easter.lpbundle"
 expect import-easter 0 '"easter"' "a person still imports it" playlist import "$files/easter.lpbundle"
