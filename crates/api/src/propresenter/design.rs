@@ -58,6 +58,8 @@ const SERIF: [&str; 18] = [
 /// One cue's look and what it holds that the song can't.
 #[derive(Debug, Default)]
 pub(super) struct Look {
+    /// Whether the cue is switched on, when it says.
+    pub on: Option<bool>,
     /// The slide's own background colour, when it draws one.
     pub background: Option<Rgb>,
     /// Its shapes and its words box, in the file's order, without the background.
@@ -85,6 +87,8 @@ pub(super) struct Left {
     pub crowded: usize,
     /// Text boxes placed off the canvas, whose words are shown in the theme's layout.
     pub unplaced: usize,
+    /// Text boxes switched off, whose words the slide doesn't show.
+    pub hidden: usize,
 }
 
 impl Left {
@@ -97,6 +101,7 @@ impl Left {
         self.shapes += other.shapes;
         self.crowded += other.crowded;
         self.unplaced += other.unplaced;
+        self.hidden += other.hidden;
     }
 }
 
@@ -671,6 +676,7 @@ fn word(
     parts: &mut [Option<u8>; 3],
 ) -> Result<Option<char>, ProError> {
     Ok(match control(bytes)? {
+        Control::Byte(byte) => Some(crate::songselect::windows_1252(byte)),
         Control::Shown(c) => Some(c),
         Control::Hide => {
             state.destination = Destination::Hidden;

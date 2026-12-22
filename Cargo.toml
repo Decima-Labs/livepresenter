@@ -21,6 +21,7 @@ clap = { version = "4", features = ["derive", "env"] }
 chacha20poly1305 = { version = "0.11", default-features = false, features = ["alloc"] }
 crc32fast = "1.5"
 dirs = "7"
+encoding_rs = "0.8"
 getrandom = "0.4"
 hmac = "0.13"
 glyphon = "0.12"

@@ -16,6 +16,7 @@ bring = ["client", "dep:loro", "dep:rusqlite"]
 base64.workspace = true
 crc32fast = { workspace = true, optional = true }
 dirs.workspace = true
+encoding_rs.workspace = true
 loro = { workspace = true, optional = true }
 roxmltree.workspace = true
 rusqlite = { workspace = true, optional = true }

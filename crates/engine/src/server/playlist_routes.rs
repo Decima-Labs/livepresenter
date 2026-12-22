@@ -1,7 +1,7 @@
 //! The playlists' routes: a service's running order, built and reordered a cue at a time.
 
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
-use axum::extract::{Extension, Path, Query, State};
+use axum::extract::{DefaultBodyLimit, Extension, Path, Query, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
@@ -10,7 +10,7 @@ use livepresenter_api::playlists::{
     PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistName, PlaylistRemove, PlaylistReplace,
     PlaylistTheme,
 };
-use livepresenter_api::{ProblemCode, Scope, routes};
+use livepresenter_api::{LIBRARY_BODY_MAX_BYTES, ProblemCode, Scope, routes};
 
 use super::song_routes::refused;
 use super::{Access, Shared, guarded, object_body, problem};
@@ -24,7 +24,10 @@ type Place = Result<Path<(String, u32)>, PathRejection>;
 pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
     let write = |route| guarded(Access::Scope(Scope::LibraryWrite), route);
     router
-        .route(routes::PLAYLISTS, write(post(create)))
+        .route(
+            routes::PLAYLISTS,
+            write(post(create).layer(DefaultBodyLimit::max(LIBRARY_BODY_MAX_BYTES))),
+        )
         .route(
             routes::PLAYLIST,
             guarded(Access::Scope(Scope::LibraryRead), get(show)).merge(write(delete(remove))),

@@ -21,12 +21,13 @@ use crate::songs::{
     ARRANGEMENT_MAX, NamedArrangement, SectionId, SlideLabel, SlideLook, SlideNote,
     SlideTransition, Song,
 };
-use crate::songselect::{Draft, ImportError, windows_1252};
+use crate::songselect::{Draft, ImportError};
 use crate::theme::{CANVAS_HEIGHT, CANVAS_WIDTH, FONT_SIZE_MAX, FONT_SIZE_MIN, Rgb};
-use crate::{SLIDE_TEXT_MAX_CHARS, SlideText, routes};
+use crate::{LIBRARY_BODY_MAX_BYTES, SLIDE_TEXT_MAX_CHARS, SlideText, routes};
 
 #[cfg(feature = "bring")]
 pub mod bring;
+mod charset;
 mod design;
 mod moves;
 pub mod playlists;
@@ -76,6 +77,10 @@ pub enum ProError {
     NoTitle,
     #[error("it holds no slides with words")]
     NoWords,
+    #[error(
+        "with every slide's look, it is larger than a song can be ({LIBRARY_BODY_MAX_BYTES} bytes)"
+    )]
+    Looks,
     #[error("{0}")]
     Song(ImportError),
 }
@@ -177,11 +182,7 @@ pub fn read_with(bytes: &[u8], about: &ProImport) -> Result<ProRead, ProError> {
             .map(|(_, words)| (String::new(), vec![words.clone()]))
             .collect()
     } else {
-        let cues: HashMap<&str, &str> = file
-            .cues
-            .iter()
-            .map(|(id, words)| (id.as_str(), words.as_str()))
-            .collect();
+        let cues = words_by_cue(&file);
         let mut sections = Vec::new();
         for group in &kept {
             let text = group_words(group, &cues)?;
@@ -204,6 +205,7 @@ pub fn read_with(bytes: &[u8], about: &ProImport) -> Result<ProRead, ProError> {
             one_line(file.ccli.publisher.as_deref().unwrap_or_default())
         )),
         sections,
+        off: slides_off(&file, &kept),
         chorded: false,
     };
     let mut song = draft.into_song(about.id.clone())?;
@@ -215,6 +217,7 @@ pub fn read_with(bytes: &[u8], about: &ProImport) -> Result<ProRead, ProError> {
     };
     let (notes, notes_cut) = notes(&file, &placed);
     song.notes = notes;
+    fits(&song)?;
     let left_out = left_out(
         &file,
         chosen.map(|arrangement| arrangement.id.as_str()),
@@ -505,6 +508,13 @@ fn designs_left(file: &Presentation) -> Vec<String> {
             plural(left.unplaced, "its", "their"),
         ));
     }
+    if left.hidden > 0 {
+        lines.push(format!(
+            "{} hidden {}",
+            left.hidden,
+            plural(left.hidden, "text box", "text boxes"),
+        ));
+    }
     if left.crowded > 0 {
         lines.push(format!(
             "{} {} past the {LAYOUT_ITEMS_MAX} a slide holds",
@@ -532,11 +542,7 @@ fn dress<'a>(
         song.arrangement.clone()
     }
     .into_iter();
-    let cues: HashMap<&str, &str> = file
-        .cues
-        .iter()
-        .map(|(id, words)| (id.as_str(), words.as_str()))
-        .collect();
+    let cues = words_by_cue(file);
     for (group, text) in kept.iter().zip(words) {
         if text.trim().is_empty() {
             continue;
@@ -559,11 +565,7 @@ fn dress<'a>(
             let Some(cue_words) = cues.get(cue.as_str()).filter(|w| !w.is_empty()) else {
                 continue;
             };
-            let parts = cue_words
-                .split("\n\n")
-                .filter(|part| !part.trim().is_empty())
-                .count()
-                .max(1);
+            let parts = slides_in(cue_words);
             let items = file
                 .looks
                 .get(cue)
@@ -615,6 +617,58 @@ fn dress<'a>(
         }
     }
     placed
+}
+
+/// Refuses a song stored so large that it could never be sent back edited, or after a delete.
+fn fits(song: &Song) -> Result<(), ProError> {
+    let size = serde_json::to_vec(song).map_or(usize::MAX, |song| song.len());
+    (size <= LIBRARY_BODY_MAX_BYTES)
+        .then_some(())
+        .ok_or(ProError::Looks)
+}
+
+/// The words on each cue's slide, by the cue's id.
+fn words_by_cue(file: &Presentation) -> HashMap<&str, &str> {
+    let cues = file.cues.iter();
+    cues.map(|(id, words)| (id.as_str(), words.as_str()))
+        .collect()
+}
+
+/// How many slides a cue's words make.
+fn slides_in(words: &str) -> usize {
+    words
+        .split("\n\n")
+        .filter(|part| !part.trim().is_empty())
+        .count()
+        .max(1)
+}
+
+/// Which slides are switched off in the section each of `kept`, or with no groups each cue, makes.
+/// The format writes `isEnabled` only when it's true, so a slide without it is off, unless no
+/// slide has it, as in a file from something that never writes the field.
+fn slides_off(file: &Presentation, kept: &[&Group]) -> Vec<Vec<u16>> {
+    let cues = words_by_cue(file);
+    let says = file.looks.values().any(|look| look.on.is_some());
+    let on = |id: &str| !says || file.looks.get(id).is_some_and(|look| look.on == Some(true));
+    let off = |ids: &[String]| {
+        let shown = ids
+            .iter()
+            .filter_map(|id| Some((id, cues.get(id.as_str()).filter(|words| !words.is_empty())?)));
+        let slides = shown.flat_map(|(id, words)| std::iter::repeat_n(on(id), slides_in(words)));
+        slides
+            .zip(0..)
+            .filter(|(on, _)| !on)
+            .map(|(_, at)| at)
+            .collect()
+    };
+    if kept.is_empty() {
+        file.cues
+            .iter()
+            .map(|(id, _)| off(std::slice::from_ref(id)))
+            .collect()
+    } else {
+        kept.iter().map(|group| off(&group.cues)).collect()
+    }
 }
 
 /// A look's boxes over a background filling the canvas, when it places the slide's words.
@@ -965,14 +1019,26 @@ fn cue_of(bytes: &[u8]) -> Result<CueRead, ProError> {
             (10, Field::Bytes(action)) => {
                 design::action(action, &mut look)?;
                 // Action.slide, SlideType.presentation, PresentationSlide.base_slide,
-                // Slide.elements, Slide.Element.element, Graphics.Element.text, Text.rtf_data.
-                for rtf in path(action, &[23, 2, 1, 1, 1, 13, 5])? {
-                    if boxes.len() >= BOXES_MAX {
-                        return Err(ProError::TooMany);
-                    }
-                    let words = plain(rtf)?;
-                    if !words.is_empty() {
-                        boxes.push(words);
+                // Slide.elements, Slide.Element.element, Graphics.Element.
+                for element in path(action, &[23, 2, 1, 1, 1])? {
+                    let mut hidden = false;
+                    each(element, |field, value| {
+                        if let (16, Field::Varint(value)) = (field, value) {
+                            hidden = value != 0;
+                        }
+                        Ok(())
+                    })?;
+                    // Graphics.Element.text, Text.rtf_data.
+                    for rtf in path(element, &[13, 5])? {
+                        if boxes.len() >= BOXES_MAX {
+                            return Err(ProError::TooMany);
+                        }
+                        let words = plain(rtf)?;
+                        if hidden && !words.is_empty() {
+                            look.left.hidden += 1;
+                        } else if !words.is_empty() {
+                            boxes.push(words);
+                        }
                     }
                 }
                 // Action.slide, SlideType.presentation, PresentationSlide.transition.
@@ -987,6 +1053,7 @@ fn cue_of(bytes: &[u8]) -> Result<CueRead, ProError> {
                     }
                 }
             }
+            (12, Field::Varint(value)) => look.on = Some(value != 0),
             (1 | 10, _) => return Err(ProError::Malformed),
             _ => {}
         }
@@ -1145,16 +1212,19 @@ const HIDDEN: [&str; 33] = [
     "rsidtbl",
 ];
 
-#[derive(Clone, Copy)]
+#[derive(Clone, Copy, Default)]
 struct Scope {
     hidden: bool,
     /// Inside `\v` hidden text, which runs until `\v0`.
     concealed: bool,
     /// How many characters stand in for each `\u` character, for readers without Unicode.
     fallback: usize,
+    font: Option<i64>,
 }
 
 enum Control {
+    /// One byte of the words, in the character set of the font around it.
+    Byte(u8),
     Shown(char),
     Word(String, Option<i64>),
     Hide,
@@ -1165,11 +1235,10 @@ enum Control {
 /// every other destination that isn't shown.
 fn plain(rtf: &[u8]) -> Result<String, ProError> {
     let mut stack = vec![Scope {
-        hidden: false,
-        concealed: false,
         fallback: 1,
+        ..Scope::default()
     }];
-    let mut out = String::new();
+    let mut words = charset::Words::default();
     let mut high: Option<u16> = None;
     let mut skip = 0_usize;
     let mut bytes = rtf.iter().copied().peekable();
@@ -1195,15 +1264,13 @@ fn plain(rtf: &[u8]) -> Result<String, ProError> {
             }
             b'\r' | b'\n' => continue,
             b'\\' => match control(&mut bytes)? {
-                Control::Shown(c) => c,
+                shown @ (Control::Byte(_) | Control::Shown(_)) => shown,
                 Control::Hide => {
                     scope.hidden = true;
                     continue;
                 }
                 Control::Ignored => continue,
                 Control::Word(word, number) => match word.as_str() {
-                    "par" | "line" => '\n',
-                    "tab" => ' ',
                     "v" => {
                         scope.concealed = number != Some(0);
                         continue;
@@ -1226,7 +1293,7 @@ fn plain(rtf: &[u8]) -> Result<String, ProError> {
                             && !scope.hidden
                             && !scope.concealed
                         {
-                            push(&mut out, c);
+                            words.shown(c);
                         }
                         continue;
                     }
@@ -1234,27 +1301,54 @@ fn plain(rtf: &[u8]) -> Result<String, ProError> {
                         scope.hidden = true;
                         continue;
                     }
-                    _ => continue,
+                    word => {
+                        words.control(word, number, &mut scope.font);
+                        match named_character(word) {
+                            Some(c) => Control::Shown(c),
+                            None => continue,
+                        }
+                    }
                 },
             },
-            byte => windows_1252(byte),
+            byte => Control::Byte(byte),
         };
         if skip > 0 {
             skip -= 1;
         } else if !scope.hidden && !scope.concealed {
-            push(&mut out, shown);
+            match shown {
+                Control::Byte(byte) => words.byte(scope.font, byte),
+                Control::Shown(c) => words.shown(c),
+                Control::Word(..) | Control::Hide | Control::Ignored => {}
+            }
         }
-        if out.len() > SLIDE_TEXT_MAX_CHARS * 4 {
+        if words.len() > SLIDE_TEXT_MAX_CHARS * 4 {
             return Err(ProError::Song(ImportError::Words));
         }
     }
-    Ok(out
+    Ok(words
+        .finish()
         .lines()
         .map(str::trim)
         .collect::<Vec<_>>()
         .join("\n")
         .trim_matches('\n')
         .to_owned())
+}
+
+/// The character a control word names.
+fn named_character(word: &str) -> Option<char> {
+    Some(match word {
+        "par" | "line" => '\n',
+        "tab" | "emspace" | "enspace" | "qmspace" => ' ',
+        "lquote" => '‘',
+        "rquote" => '’',
+        "ldblquote" => '“',
+        "rdblquote" => '”',
+        "emdash" => '—',
+        "endash" => '–',
+        "bullet" => '•',
+        _ => return None,
+    })
 }
 
 /// The character a `\u` escape stands for, holding a high surrogate until its low half comes.
@@ -1279,7 +1373,7 @@ fn control(bytes: &mut Peekable<impl Iterator<Item = u8>>) -> Result<Control, Pr
     };
     if !next.is_ascii_alphabetic() {
         return Ok(match next {
-            b'\\' | b'{' | b'}' => Control::Shown(char::from(next)),
+            b'\\' | b'{' | b'}' => Control::Byte(next),
             b'\'' => {
                 let hex = [bytes.next(), bytes.next()];
                 let [Some(high), Some(low)] = hex else {
@@ -1289,7 +1383,7 @@ fn control(bytes: &mut Peekable<impl Iterator<Item = u8>>) -> Result<Control, Pr
                     .ok()
                     .and_then(|hex| u8::from_str_radix(hex, 16).ok())
                     .ok_or(ProError::Malformed)?;
-                Control::Shown(windows_1252(byte))
+                Control::Byte(byte)
             }
             b'*' => Control::Hide,
             b'~' => Control::Shown(' '),

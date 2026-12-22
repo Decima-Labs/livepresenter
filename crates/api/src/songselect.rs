@@ -182,6 +182,8 @@ pub struct Draft {
     pub copyright: Option<String>,
     /// Each section's heading and lines, in the order they are sung.
     pub sections: Vec<(String, Vec<String>)>,
+    /// The slides switched off in each of `sections`, counted from 0; one past the end has none.
+    pub off: Vec<Vec<u16>>,
     /// The lines hold `[chord]`s, which the words leave out and the section's chords keep.
     pub chorded: bool,
 }
@@ -234,10 +236,13 @@ impl Draft {
             let wanted = SectionId::try_from(slug(&name, SECTION_ID_MAX_CHARS))
                 .or_else(|_| SectionId::try_from(format!("part-{}", place + 1)))?;
             let candidate = Section::plain(wanted.clone(), text.clone(), chords);
+            let slides = candidate.slides().count();
+            let mut off = self.off.get(place).cloned().unwrap_or_default();
+            off.retain(|slide| usize::from(*slide) < slides);
             let chords = candidate.chords_fit().then_some(candidate.chords).flatten();
             if let Some(same) = sections
                 .iter()
-                .find(|s| s.id == wanted && s.text == text && s.chords == chords)
+                .find(|s| s.id == wanted && s.text == text && s.chords == chords && s.off == off)
             {
                 arrangement.push(same.id.clone());
                 continue;
@@ -249,7 +254,10 @@ impl Draft {
                 .find(|candidate| sections.iter().all(|s| &s.id != candidate))
                 .ok_or(SongError::Sections)?;
             arrangement.push(id.clone());
-            sections.push(Section::plain(id, text, chords));
+            sections.push(Section {
+                off,
+                ..Section::plain(id, text, chords)
+            });
         }
         if sections.is_empty() {
             return Err(ImportError::NotSongSelect);
@@ -295,14 +303,19 @@ fn unspelled_id(title: &str, ccli: Option<u32>) -> String {
     if let Some(number) = ccli {
         return format!("song-{number}");
     }
-    let hash = title
+    hashed("song", title)
+}
+
+/// An id made from a hash of `text`.
+pub(crate) fn hashed(kind: &str, text: &str) -> String {
+    let hash = text
         .nfc()
         .collect::<String>()
         .bytes()
         .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
             (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
         });
-    format!("song-{:08x}", hash >> 32)
+    format!("{kind}-{:08x}", hash >> 32)
 }
 
 /// Lowercase letters, digits and single dashes, at most `max` long, with accents dropped, so

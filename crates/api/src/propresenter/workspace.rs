@@ -177,6 +177,7 @@ impl Workspace {
         let root = self.root(presentation)?;
         Ok(cues(&root)
             .into_iter()
+            .filter(|cue| !matches!(at(cue, "isEnabled"), Some(LoroValue::Bool(false))))
             .filter_map(|cue| {
                 let actions = list(at(cue, "actions"));
                 let file = actions.iter().find_map(|action| {
@@ -560,7 +561,11 @@ const ACTION: Schema = &[
         Message(&[("presentation", 2, Message(PRESENTATION_SLIDE))]),
     ),
 ];
-const CUE: Schema = &[("uuid", 1, Id), ("actions", 10, Message(ACTION))];
+const CUE: Schema = &[
+    ("uuid", 1, Id),
+    ("actions", 10, Message(ACTION)),
+    ("isEnabled", 12, Whole),
+];
 const GROUP: Schema = &[("name", 2, Text), ("color", 3, Message(COLOR))];
 const PRESENTATION: Schema = &[
     ("name", 3, Text),

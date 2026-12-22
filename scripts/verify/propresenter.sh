@@ -19,7 +19,10 @@
 # while one selector still imports, and a query field holding escape codes isn't quoted back. Last, a `library:read`
 # token can't import. A ProPresenter 6 `.pro6`, written as XML, imports with its CCLI fields, groups, chosen
 # and named arrangements, plain-text and RTF slides and notes and the same left-out report, and one with an external entity,
-# text that isn't base64, 1001 slides or no title is refused without quoting it
+# text that isn't base64, 1001 slides or no title is refused without quoting it. Slides switched off stay
+# off, hidden text boxes stay out and are counted, and words kept as bytes of a Korean, Chinese, Japanese, Arabic or
+# Russian font are read in it. A deck of 120 styled slides can be edited, deleted and put back, and one whose song
+# would be too large for that is refused.
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 set -uo pipefail
@@ -129,16 +132,18 @@ def rtf(words):
             b"{\\colortbl;\\red255\\green255\\blue255;}\n{\\*\\expandedcolortbl;;}\n"
             b"\\pard\\qc\\f0\\fs120 \\cf1 " + b(words).replace(b"\n", b"\\\n") + b"}")
 
-def element(words):
+def element(words, more=b""):
     # Slide.Element.element, Graphics.Element: a name, a fixed64 bounds field and the text.
-    return ld(1, ld(1, ld(2, "Box") + varint(9 << 3 | 1) + bytes(8) + ld(13, ld(5, rtf(words)))))
+    data = words if isinstance(words, bytes) else rtf(words)
+    return ld(1, ld(1, ld(2, "Box") + varint(9 << 3 | 1) + bytes(8) + ld(13, ld(5, data)) + more))
 
-def cue(cid, *boxes, notes=None):
-    slide = ld(1, b"".join(element(words) for words in boxes) + ld(1, ld(1, ld(2, "Shape"))))
+def cue(cid, *boxes, notes=None, on=False, hidden=()):
+    slide = ld(1, b"".join(element(words) for words in boxes)
+               + b"".join(element(words, vi(16, 1)) for words in hidden) + ld(1, ld(1, ld(2, "Shape"))))
     if notes is not None:
         slide += ld(2, ld(1, rtf(notes)))
     action = uuid(1, cid + "-action") + ld(23, ld(2, slide))
-    return ld(13, uuid(1, cid) + ld(2, "") + varint(13 << 3 | 1) + bytes(8) + ld(10, action))
+    return ld(13, uuid(1, cid) + ld(2, "") + varint(13 << 3 | 1) + bytes(8) + ld(10, action) + (vi(12, 1) if on else b""))
 
 def group(gid, name, *cues):
     return ld(12, ld(1, uuid(1, gid) + ld(2, name) + ld(3, varint(1 << 3 | 5) + bytes(4))) + b"".join(uuid(2, c) for c in cues))
@@ -173,6 +178,48 @@ put("habits.pro", ld(3, "Long Harbour") + uuid(10, "A-1") + arrangement("A-1", "
     + group("G-1", "Verse 1", *[f"C-{n}" for n in range(1, 7)]) + group("G-2", "Chorus", "C-7")
     + b"".join(verse) + cue("C-7", "Shine\\u8203? on, shine\\uc0\\u8203  on")
     + ccli("Ada Example\nBo Sample", "Long Harbour", "Loop Test Music\r\nTide Songs\n", 2026))
+
+# ProPresenter writes a cue's isEnabled only when it is on, so C-2 and C-4 are switched off.
+put("switched-off.pro", ld(3, "Dimmed Harbour") + group("G-1", "Verse 1", "C-1", "C-2", "C-3") + group("G-2", "Verse 1", "C-5", "C-6", "C-7")
+    + group("G-3", "Chorus", "C-4", "C-8")
+    + cue("C-1", "Low lamp", on=True) + cue("C-2", "High lamp\\line\\line higher still") + cue("C-3", "Last lamp", on=True)
+    + cue("C-5", "Low lamp", on=True) + cue("C-6", "High lamp\\line\\line higher still", on=True) + cue("C-7", "Last lamp", on=True)
+    + cue("C-4", "A resting line") + cue("C-8", "A sung line", on=True, hidden=["MARKER one", "MARKER two"]))
+put("switched-off-loose.pro", ld(3, "Dimmed Loose") + cue("C-1", "One loose line") + cue("C-2", "") + cue("C-3", "Another loose line", on=True))
+
+def hexed(words, codepage):
+    return "".join("\\'%02x" % byte for byte in words.encode(codepage))
+fonts = ("\\deff0{\\fonttbl\\f0\\fswiss\\fcharset0 Helvetica;{\\f1\\fnil\\fcharset129 AppleSDGothicNeo;}\\f2\\fnil\\fcharset134 PingFangSC;"
+         "\\f3\\fnil\\fcharset128 HiraginoSans;\\f4\\fnil\\fcharset136 PingFangTC;\\f5\\fnil\\fcharset178 GeezaPro;\\f6\\fnil\\fcharset204 Lucida;}")
+def rich(body, head="\\ansicpg1252"):
+    return ("{\\rtf1\\ansi" + head + fonts + "\\f0 " + body + "}").encode()
+foreign = [
+    rich("\\f1 " + hexed("주님의 사랑", "cp949") + "\\f0  caf\\'e9 \\'91hi\\'92"),
+    rich("{\\f2 " + hexed("主的爱", "gbk") + "} caf\\'e9"),
+    rich("\\f3 " + hexed("主の愛", "cp932") + "\\'83\\\\\\'95\\'5c\\'83A\\plain  caf\\'e9"),
+    rich("\\f4 " + hexed("主的愛功", "big5")),
+    rich("\\f5 " + hexed("محبة", "cp1256") + "\\line\\f6 " + hexed("Любовь", "cp1251")),
+    rich("\\f1\\uc2\\u51452" + hexed("주", "cp949") + "\\u45784" + hexed("님", "cp949")),
+    rich("\\f1 20\\'b0"),
+    rich("don\\rquote t \\lquote hush\\rquote  \\ldblquote wait\\rdblquote  a\\emdash b\\endash c \\bullet  d\\emspace e\\enspace f\\qmspace g"),
+    ("{\\rtf1\\ansi\\ansicpg936 " + hexed("恩典", "gbk") + "}").encode(),
+]
+put("charsets.pro", ld(3, "Many Tongues") + b"".join(cue(f"C-{n}", words) for n, words in enumerate(foreign)))
+
+import struct
+def f64(field, x):
+    return varint(field << 3 | 1) + struct.pack("<d", x)
+def rect(x, y, w, h):
+    return ld(3, ld(1, f64(1, x) + f64(2, y)) + ld(2, f64(1, w) + f64(2, h)))
+def styled(cid, words):
+    shape = ld(1, ld(1, rect(80, 60, 1760, 380) + f64(5, 0.6) + ld(8, ld(3, vi(1, 1))) + ld(9, ld(1, b"".join(varint(n << 3 | 5) + struct.pack("<f", 0.5) for n in (1, 2, 3, 4))) + vi(4, 1))))
+    slide = shape * 3 + ld(1, ld(1, rect(100, 80, 1720, 340) + f64(5, 1) + ld(13, ld(5, rtf(words))))) + ld(6, f64(1, 1920) + f64(2, 1080))
+    return ld(13, uuid(1, cid) + ld(10, uuid(1, cid + "-a") + ld(23, ld(2, ld(1, slide)))))
+def deck(name, slides, words):
+    return ld(3, name) + b"".join(group(f"G-{n}", f"Part {n}", *[f"C-{n}-{m}" for m in range(slides)]) for n in range(40)) + b"".join(
+        styled(f"C-{n}-{m}", words.format(n=n, m=m)) for n in range(40) for m in range(slides))
+put("big-deck.pro", deck("Long Styled Deck", 3, "Slide {n} {m} with the lanterns low along the quay\\line and the boats coming home around the bay"))
+put("swollen.pro", deck("Swollen MARKER", 1, "{n} a" + "\\line\\line b" * 600))
 
 put("truncated.pro", lamplit[: len(lamplit) // 2])
 put("overlong.pro", ld(3, "MARKER") + varint(13 << 3 | 2) + varint(1 << 40) + b"MARKER")
@@ -277,6 +324,7 @@ checks = {
     "slides": text.get("verse-1") == "Lanterns low along the quay\n\nThe boats come ‘round’ the bay",
     "boxes": text.get("chorus") == "Shine on, shine on\nOver the water “home”",
     "breaks": text.get("verse-2") == "Gulls on the wire\nand the tide\nrunning \ufb01late",
+    "on": not any(x.get("off") for x in s["sections"]),
     "notes": s.get("notes") == "Capo 2, start soft",
     "slide notes": [x.get("notes") for x in s["sections"][:2]] == [[{"slide": 0, "note": "Speaker NOTE"}], [{"slide": 0, "note": "Band drops out"}]],
     "hidden": not any(word in json.dumps([x["text"] for x in s["sections"]]) for word in ("NOTE", "Band drops"))
@@ -382,6 +430,38 @@ PY
 [ "$(head -c 2 "$evidence/habits-check.txt")" = ok ] \
   && ok "its zero-width spaces are dropped, the long verse comes in as Verse 1 and Verse 1 (2) sung in turn wherever the verse was, and the credits join on one line" \
   || fail "the ProPresenter habits import: $(cat "$evidence/habits-check.txt")"
+expect import-off 0 '"title":"Dimmed Harbour"' "a .pro with slides and text boxes switched off imports" song import-pro "$files/switched-off.pro"
+expect import-off-loose 0 '"title":"Dimmed Loose"' "a .pro with no groups and a slide switched off imports" song import-pro "$files/switched-off-loose.pro"
+python3 -I - "$evidence/import-off.out" "$evidence/import-off-loose.out" > "$evidence/off-check.txt" <<'PY'
+import json, sys
+s, loose = (json.load(open(path)) for path in sys.argv[1:])
+got = [(x["id"], x["text"], x.get("off", [])) for x in s["sections"]]
+verse = "Low lamp\n\nHigh lamp\n\nhigher still\n\nLast lamp"
+want = [("verse-1", verse, [1, 2]), ("verse-1-2", verse, []), ("chorus", "A resting line\n\nA sung line", [0])]
+parts = [(x["text"], x.get("off", [])) for x in loose["sections"]]
+print("ok" if got == want and parts == [("One loose line", [0]), ("Another loose line", [])] else f"wrong: {got} {parts}")
+PY
+[ "$(cat "$evidence/off-check.txt")" = ok ] && grep -qF "2 hidden text boxes" "$evidence/import-off.err" \
+  && ok "a slide switched off in ProPresenter stays off, apart from the same words sung with every slide on, and hidden text boxes are left out and counted" \
+  || fail "the switched-off slides: $(cat "$evidence/off-check.txt") $(cat "$evidence/import-off.err")"
+expect import-charsets 0 '"title":"Many Tongues"' "a .pro whose words are bytes in their font's character set imports" song import-pro "$files/charsets.pro"
+python3 -I - "$evidence/import-charsets.out" > "$evidence/charsets-check.txt" <<'PY'
+import json, sys
+got = [x["text"] for x in json.load(open(sys.argv[1]))["sections"]]
+want = ["주님의 사랑 café ‘hi’", "主的爱 café", "主の愛ソ表ア café", "主的愛功", "محبة\nЛюбовь", "주님", "20°",
+        "don’t ‘hush’ “wait” a—b–c • d e f g", "恩典"]
+print("ok" if got == want else "wrong: " + "; ".join(f"{g!r} for {w!r}" for g, w in zip(got, want) if g != w))
+PY
+[ "$(cat "$evidence/charsets-check.txt")" = ok ] && ok "Korean, Chinese, Japanese, Arabic and Russian words, and quotes, dashes, bullets and spaces named by control words, are read as ProPresenter shows them" \
+  || fail "the character sets: $(cat "$evidence/charsets-check.txt")"
+expect import-big 0 '"title":"Long Styled Deck"' "a deck of 120 styled slides imports" song import-pro "$files/big-deck.pro"
+[ "$(wc -c < "$evidence/import-big.out")" -gt 65536 ] && ok "it is $(wc -c < "$evidence/import-big.out" | tr -d ' ') bytes as a song, past the engine's usual body" || fail "the big deck is too small to prove anything"
+setup cp "$evidence/import-big.out" "$files/big-song.json"
+expect big-update 0 '"title":"Long Styled Deck"' "it can be edited" song update "$files/big-song.json"
+expect big-delete 0 "" "it can be deleted" song delete long-styled-deck
+expect big-restore 0 '"title":"Long Styled Deck"' "and put back" song add "$files/big-song.json"
+expect refuse-swollen 1 "larger than a song can be (4194304 bytes)" "a small file whose song would be past what an edit can send is refused" song import-pro "$files/swollen.pro"
+marker_free refuse-swollen "refusing a swollen song"
 expect refuse-format-chars 1 "control or invisible character" "slides holding any of 33 more invisible format characters or U+FFFC are refused" song import-pro "$files/format-chars.pro"
 marker_free refuse-format-chars "refusing invisible format characters"
 python3 -I - "$files" "$cli" > "$evidence/format-each.txt" 2>&1 <<'PY'

@@ -11,7 +11,7 @@ use livepresenter_api::song_find::{SONG_HITS_DEFAULT, SongFind};
 use livepresenter_api::songs::{NamedArrangement, SectionId, Song, file_fault};
 use livepresenter_api::songselect::{self, SONGSELECT_MAX_BYTES, SongImport};
 
-const SONG_FILE_MAX_BYTES: u64 = 64 * 1024;
+const SONG_FILE_MAX_BYTES: u64 = livepresenter_api::LIBRARY_BODY_MAX_BYTES as u64;
 
 #[derive(Debug, Subcommand)]
 pub enum SongAction {
