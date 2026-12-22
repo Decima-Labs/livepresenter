@@ -7,7 +7,7 @@ use livepresenter_api::client::Client;
 use livepresenter_api::command::{Command, LiveCmd, ShowCue};
 use livepresenter_api::library::{Cue, Label, Playlist, PlaylistId, PlaylistPlace};
 use livepresenter_api::playlists::{
-    PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistName, PlaylistTheme,
+    PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistName, PlaylistReplace, PlaylistTheme,
 };
 
 #[derive(Debug, Subcommand)]
@@ -31,6 +31,15 @@ pub enum PlaylistAction {
         /// Where it goes, counting from 0; the end when left out
         #[arg(long)]
         at: Option<u32>,
+    },
+    /// Put a cue in place of the one at a place, counting from 0
+    Replace {
+        id: String,
+        at: u32,
+        cue: String,
+        /// The cue expected there; the change is refused when that place holds another
+        #[arg(long)]
+        was: Option<String>,
     },
     /// Put the cue at a place, counting from 0, on every audience screen from the playlist, so
     /// Next runs on into the playlist's next item
@@ -93,9 +102,18 @@ pub fn run(action: PlaylistAction, client: &Client) -> Result<String> {
             folder: folder.map(Label::try_from).transpose()?,
         })?,
         PlaylistAction::Add { id: name, cue, at } => {
-            let cue: Cue =
-                serde_json::from_str(&cue).context("the cue isn't one LivePresenter knows")?;
+            let cue = read_cue(&cue)?;
             client.playlist_add(&id(name)?, &PlaylistAdd { cue, at })?
+        }
+        PlaylistAction::Replace {
+            id: name,
+            at,
+            cue,
+            was,
+        } => {
+            let cue = read_cue(&cue)?;
+            let was = was.as_deref().map(read_cue).transpose()?;
+            client.playlist_replace(&id(name)?, at, &PlaylistReplace { cue, was })?
         }
         PlaylistAction::Go {
             id: name,
@@ -116,10 +134,15 @@ pub fn run(action: PlaylistAction, client: &Client) -> Result<String> {
             }));
             return Ok(serde_json::to_string(&client.send(&command)?)?);
         }
-        PlaylistAction::Remove { id: name, at } => client.playlist_remove(&id(name)?, at)?,
-        PlaylistAction::Move { id: name, from, to } => {
-            client.playlist_move(&id(name)?, PlaylistMove { from, to })?
-        }
+        PlaylistAction::Remove { id: name, at } => client.playlist_remove(&id(name)?, at, None)?,
+        PlaylistAction::Move { id: name, from, to } => client.playlist_move(
+            &id(name)?,
+            &PlaylistMove {
+                from,
+                to,
+                was: None,
+            },
+        )?,
         PlaylistAction::Folder { id: name, folder } => client.playlist_folder(
             &id(name)?,
             &PlaylistFolder {
@@ -153,6 +176,10 @@ pub fn run(action: PlaylistAction, client: &Client) -> Result<String> {
     })?)
 }
 
+fn read_cue(cue: &str) -> Result<Cue> {
+    serde_json::from_str(cue).context("the cue isn't one LivePresenter knows")
+}
+
 /// Has the song at `at` sung in its named arrangement `name`, or its own order when none is given.
 fn sing_in(
     client: &Client,
@@ -160,12 +187,13 @@ fn sing_in(
     at: u32,
     name: Option<String>,
 ) -> Result<Playlist> {
-    let mut cue = client
+    let was = client
         .playlist(playlist)?
         .items
         .get(usize::try_from(at)?)
         .cloned()
         .with_context(|| format!("{playlist} has no item at {at}"))?;
+    let mut cue = was.clone();
     let Cue::Song {
         song,
         arrangement: picked,
@@ -193,8 +221,8 @@ fn sing_in(
             Some(found.name.clone())
         }
     };
-    client.playlist_add(playlist, &PlaylistAdd { cue, at: Some(at) })?;
-    Ok(client.playlist_remove(playlist, at + 1)?)
+    let was = Some(was);
+    Ok(client.playlist_replace(playlist, at, &PlaylistReplace { cue, was })?)
 }
 
 /// Writes the bundle beside `out` first, so a bundle cut short never takes the name of a whole one.

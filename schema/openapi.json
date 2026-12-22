@@ -1791,6 +1791,17 @@
                   "type": {
                     "const": "set_look",
                     "type": "string"
+                  },
+                  "words_cleared": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/WordsCleared"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Clears the live slide's words off the audience or stream screen until the next slide goes\nup, or puts them back. Left out, naming a screen's layers puts back that screen's words."
                   }
                 },
                 "required": [
@@ -3895,6 +3906,10 @@
           },
           "stream": {
             "$ref": "#/components/schemas/Layers"
+          },
+          "words_cleared": {
+            "$ref": "#/components/schemas/WordsCleared",
+            "description": "The screens the live slide's words are cleared off. The next slide put up shows its words\nagain."
           }
         },
         "required": [
@@ -6196,6 +6211,17 @@
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
+          },
+          "was": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The cue expected at `from`; the move is refused when that place holds another."
           }
         },
         "required": [
@@ -6234,6 +6260,30 @@
         "required": [
           "playlist",
           "at"
+        ],
+        "type": "object"
+      },
+      "PlaylistReplace": {
+        "additionalProperties": false,
+        "description": "Puts a cue in place of the one at a place in a playlist.",
+        "properties": {
+          "cue": {
+            "$ref": "#/components/schemas/Cue"
+          },
+          "was": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The cue expected there; the change is refused when that place holds another."
+          }
+        },
+        "required": [
+          "cue"
         ],
         "type": "object"
       },
@@ -7260,6 +7310,17 @@
                 "type": "null"
               }
             ]
+          },
+          "words_cleared": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WordsCleared"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Clears the live slide's words off the audience or stream screen until the next slide goes\nup, or puts them back. Left out, naming a screen's layers puts back that screen's words."
           }
         },
         "type": "object"
@@ -9500,7 +9561,7 @@
             "type": "integer"
           },
           "refused": {
-            "description": "Files in the folder that didn't open with the key, weren't where they were written, or\nheld something this library refuses; none of them changed anything, and each is tried\nagain next pass in case it was only half synced.",
+            "description": "Files in the folder that couldn't be read, didn't open with the key, weren't where they\nwere written, or need a newer LivePresenter; none of them changed anything. Each is read\nagain once it changes, and an item that needs a newer LivePresenter counts on every pass.",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
@@ -10239,6 +10300,23 @@
             "type": "object"
           }
         ]
+      },
+      "WordsCleared": {
+        "additionalProperties": false,
+        "description": "Which screens the live slide's words are cleared off.",
+        "properties": {
+          "audience": {
+            "type": "boolean"
+          },
+          "stream": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "audience",
+          "stream"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -12333,7 +12411,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Delete a media item and its files",
+        "summary": "Delete a media item and its files. An assistant deletes an item that is on a screen only with live:control and while a person lets AI run the screens",
         "x-cli": "media delete",
         "x-scope": "library:write"
       },
@@ -12500,6 +12578,55 @@
       }
     },
     "/v1/library/media/{id}/settings": {
+      "patch": {
+        "operationId": "media_settings_change",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaSummary"
+                }
+              }
+            },
+            "description": "The item with its settings"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Change the settings of a picture or video the body names and keep the rest: how it fills the screen, its turn and flip, and where a video starts and ends and whether it loops; null clears one. An assistant changes an item that is on a screen only with live:control and while a person lets AI run the screens",
+        "x-cli": "media settings",
+        "x-scope": "library:write"
+      },
       "post": {
         "operationId": "media_settings",
         "parameters": [
@@ -12596,7 +12723,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Swap a media item's file with another item's of the same kind",
+        "summary": "Swap a media item's file with another item's of the same kind. An assistant swaps an item that is on a screen only with live:control and while a person lets AI run the screens",
         "x-cli": "media swap",
         "x-scope": "library:write"
       }
@@ -13188,6 +13315,15 @@
               "minimum": 0,
               "type": "integer"
             }
+          },
+          {
+            "description": "The cue expected there, as JSON; the removal is refused when that place holds another",
+            "in": "query",
+            "name": "was",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -13214,6 +13350,64 @@
         },
         "summary": "Take the cue at a place out of a playlist",
         "x-cli": "playlist remove",
+        "x-scope": "library:write"
+      },
+      "put": {
+        "operationId": "playlist_replace",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PlaylistId"
+            }
+          },
+          {
+            "description": "The item's place, counting from 0",
+            "in": "path",
+            "name": "at",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaylistReplace"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Playlist"
+                }
+              }
+            },
+            "description": "The playlist as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put a cue in place of the one at a place in a playlist",
+        "x-cli": "playlist replace",
         "x-scope": "library:write"
       }
     },
@@ -16790,6 +16984,44 @@
         "summary": "Read the operator's settings, such as how many verses a Bible slide holds",
         "x-cli": "settings show",
         "x-scope": "library:read"
+      },
+      "patch": {
+        "operationId": "settings_change",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Settings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            },
+            "description": "Every setting, as kept"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Change the operator's settings the body names and keep the rest; null clears one. A change inside an output keeps the rest of that output, and a list, a back wall or a mask is changed whole. An assistant changes outputs or stream_theme, which change the live screens, only with the scope for them and while a person lets AI run the screens",
+        "x-cli": "settings set",
+        "x-scope": "library:write"
       },
       "put": {
         "operationId": "settings_set",

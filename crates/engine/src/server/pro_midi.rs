@@ -247,7 +247,7 @@ async fn send(shared: &Shared, caller: &Caller, mut body: Value) -> Result<(), S
     }
     let command = serde_json::from_value::<Command>(body).map_err(|error| error.to_string())?;
     let id = command.kind().operation().id;
-    let response = super::run(State(shared.clone()), Extension(caller.clone()), command).await;
+    let response = super::run_on(State(shared.clone()), Extension(caller.clone()), command).await;
     if response.status().is_success() {
         Ok(())
     } else {

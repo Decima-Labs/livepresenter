@@ -17,7 +17,8 @@
 # screen's: an item set to cut cuts in on the dissolving audience screen, and one set to a 3 s fade dissolves on the
 # stream screen, which cuts. Every other loop sets
 # `LIVEPRESENTER_CUT` through `setup_step.sh`, so the engine always cuts and a frame read just after a change shows
-# it; this loop unsets it
+# it; this loop unsets it. With the words cleared off a slide, the screens frozen and another slide put up, a message going
+# up and an unfreeze after Clear both dissolve from the frame without words, never from the old words
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
@@ -320,6 +321,36 @@ hold 0.6
 falling="$(band_red band-falling)"
 [ "$falling" -gt $((settled + 20)) ] && [ "$falling" -lt 245 ] && ok "part way through, the message band dissolves out (red $falling)" || fail "the message band coming down: red $falling, settled at $settled"
 wait_for "the band to go" '[ "$(band_red band-gone)" -ge 245 ]' && ok "the slide shows under where the band was" || fail "after the band: red $(band_red band-gone)"
+
+# lit <name>: how bright the brightest pixel above the message band is on the audience screen, 0 to 255.
+lit() {
+  "$cli" frame --screen audience --out "$evidence/frame-$1.png" > /dev/null 2>> "$log"
+  python3 -I -B - "$root/scripts/verify" "$evidence/frame-$1.png" 2>> "$log" <<'PY' || echo none
+import sys
+sys.path.insert(0, sys.argv[1])
+from png_stats import decode
+_, _, rows = decode(open(sys.argv[2], "rb").read())
+print(max(max(row[0::4]) for row in rows[:810]))
+PY
+}
+quiet live transition audience cut
+quiet live show "Sung before the clear"
+words="$(lit words)"
+quiet run '{"area":"live","type":"set_look","words_cleared":{"audience":true,"stream":true}}'
+quiet live freeze
+quiet live show "Put up while frozen"
+quiet live transition audience dissolve --ms 3000
+quiet message show name --value "Name=Pastor Dave"
+hold 0.6
+over="$(lit held-message)"
+[ "$words" -gt 200 ] && [ "$over" = 0 ] && ok "a message dissolving in over a frozen frame keeps the words cleared off it dark" || fail "a message over a frozen frame with its words cleared: brightest $over, with words $words"
+quiet message clear
+quiet live transition clear dissolve --ms 3000
+quiet live clear
+quiet live unfreeze
+hold 0.6
+freed="$(lit unfrozen)"
+[ "$freed" = 0 ] && ok "unfreezing to nothing dissolves from the frame without words" || fail "unfreezing after the words were cleared: brightest $freed"
 
 # watch_loop <name> <colour>...: reads the audience screen's middle colour, at least 30 times, until
 # it has seen every colour named. A busy Mac can pace the reads with the 2 s clip so that they keep

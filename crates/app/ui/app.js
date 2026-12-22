@@ -122,6 +122,9 @@ const app = {
   liveSlidesRead: 0,
   liveSlidesSaid: "",
   liveSlides: null,
+  // Where the live slide is in its song and every slide's words as last known, so it's found again once
+  // the song has changed, even when another slide has the words it went up with.
+  liveAt: null,
   liveOff: [],
   liveSong: null,
   // What the Next monitor shows Next will reach from the live slide. Only the engine decides where
@@ -349,8 +352,21 @@ function liveKey() {
   return JSON.stringify([app.live, app.message?.text ?? null, app.screens, app.upProps.map((prop) => prop.media)]);
 }
 
+function wordsOff(screen) {
+  const { look } = app.screens;
+  return !look[screen].slide || !!look.words_cleared?.[screen];
+}
+
 function wordsCleared() {
-  return !app.screens.look.audience.slide;
+  return wordsOff("audience") && wordsOff("stream");
+}
+
+// The same slide put up again after an edit isn't the next slide, so words that were cleared stay off.
+async function showAgain(command) {
+  const cleared = app.screens.look.words_cleared;
+  const refused = await send(command);
+  if (!refused && cleared) await send({ area: "live", type: "set_look", words_cleared: cleared });
+  return refused;
 }
 
 // Each transition the app offers, as "kind:ms"; Clear is offered a cut or a fade.
@@ -795,10 +811,27 @@ async function buildSample() {
 }
 
 function unchanged(part, ...inputs) {
-  const key = JSON.stringify([app.loaded, app.link === "up", cueKey(liveCue()?.cue), liveCue()?.index, ...inputs]);
+  return sameInputs(part, app.loaded, app.link === "up", cueKey(liveCue()?.cue), liveCue()?.index, ...inputs);
+}
+
+// For a part with controls in it, which what's live and a library read must not draw again in use.
+function sameInputs(part, ...inputs) {
+  const key = JSON.stringify(inputs);
   if (app.drawn[part] === key) return true;
   app.drawn[part] = key;
   return false;
+}
+
+// Draws a part's controls again with the focus left on the one in use. Lost to the page, the next
+// arrow key would step the live slide.
+function redraw(part, ...children) {
+  const controls = () => [...part.querySelectorAll("button, select, input")];
+  const name = (one) => `${one.tagName} ${one.ariaLabel ?? one.textContent}`;
+  const focused = document.activeElement;
+  const at = controls().indexOf(focused);
+  part.replaceChildren(...children);
+  const again = at < 0 ? null : controls()[at];
+  if (again && name(again) === name(focused)) again.focus({ preventScroll: true });
 }
 
 // Case and accents don't matter, so "cafe" finds "Café".
@@ -941,7 +974,7 @@ function cueItems(cue, at, from) {
   if (cue.kind === "header") return from ? [{ label: "Edit header…", run: () => editHeader(cue, from) }] : [];
   if (cue.kind === "placeholder") return from ? [{ label: "Fill with…", run: () => pickCue(cue, from).then(() => $("#fillBtn").click()) }] : [];
   if (cue.kind === "media") return mediaItems(cue.media);
-  return [{ label: "Show", run: () => app.link === "up" && !app.sending && !locked() && showSlide(cue, at, from) }];
+  return [{ label: "Show", run: () => app.link === "up" && !app.sending && showSlide(cue, at, from) }];
 }
 
 async function editSong(cue, at, from) {
@@ -1052,7 +1085,7 @@ async function saveQuick(update) {
   renderQuick();
   try {
     const cue = q.spot ? await quickSong(q, words) : await passageSong(q, words);
-    if (live) send({ area: "live", type: "show_cue", cue, slide: q.index, ...fromPart(live.from) });
+    if (live) showAgain({ area: "live", type: "show_cue", cue, slide: q.index, ...fromPart(live.from) });
     if (app.quick === q) closeQuick(true);
   } catch (fault) {
     q.busy = false;
@@ -1074,6 +1107,7 @@ async function quickSong(q, words) {
     // Chords stay only on words left as they were; changed words would no longer match them.
     return text === section.text ? section : { ...section, text, chords: undefined };
   });
+  if (cueKey(liveCue()?.cue) === cueKey(q.cue)) noteLive(app.slides.list);
   await invoke("song_replace", { song: { ...song, sections } });
   await loadSlides(app.pick.cue);
   return q.cue;
@@ -1097,7 +1131,7 @@ async function passageSong(q, words) {
   const song = { kind: "song", song: made.id };
   for (const key of ["transition", "macro", "advance_s"]) if (cue[key] != null) song[key] = cue[key];
   await loadLibrary();
-  if (q.from) await changeItem(() => song, q.from);
+  if (q.from && !await changeItem(() => song, q.from)) throw { detail: `The playlist wasn't changed, so ${title} is a song of its own in Songs only.` };
   await pickCue(song, q.from);
   toast(`${title} is now a song of its own; the Bible stays as it was`);
   return song;
@@ -1568,7 +1602,7 @@ function binTile(button, kind) {
   button.prepend(el("span", { className: "pic" }, el("span", { className: "again" }, "Click to show")));
   button.addEventListener("click", () => { button.armed = button.getAttribute("aria-current") === "true"; }, { capture: true });
   const show = () => {
-    if (button.getAttribute("aria-current") === "true" && app.link === "up" && !app.sending && !locked()) showSlide(app.pick.cue, 0, null);
+    if (button.getAttribute("aria-current") === "true" && app.link === "up" && !app.sending) showSlide(app.pick.cue, 0, null);
   };
   button.addEventListener("click", (event) => {
     if (!button.armed || kind === "audio" || event.detail > 1) return;
@@ -1758,7 +1792,9 @@ async function binDropped(into, given, files) {
     bin.chosen.clear();
     renderBin();
   }
+  app.dropping = into;
   const cues = files ? await importDropped(files) : given;
+  if (into.at < 0) return toast("The item under that drop left the playlist while the files came in, so they're in Media only.");
   if (!cues.length || locked() || app.link !== "up") return;
   const picture = cues.find((cue) => cue.kind === "media" && ["image", "video"].includes(named("media", cue.media)?.kind));
   if ("slide" in into) return picture && slideBackdrop(into.slide, picture.media);
@@ -1767,13 +1803,13 @@ async function binDropped(into, given, files) {
   const from = { playlist: playlist.id, at: into.at };
   if (into.onto === "song") {
     if (!picture) return;
-    await changeItem((item) => ({ ...item, background: picture.media }), from);
+    if (!await changeItem((item) => ({ ...item, background: picture.media }), from)) return;
     return toast(`${cueLabel(picture)} is behind ${cueLabel(playlist.items[into.at])} in ${playlist.name}`);
   }
   let rest = cues;
   let at = into.at;
   if (into.onto === "placeholder") {
-    await changeItem(() => cues[0], from);
+    if (!await changeItem(() => cues[0], from)) return;
     rest = cues.slice(1);
     at += 1;
   }
@@ -1787,9 +1823,7 @@ async function binDropped(into, given, files) {
     return;
   }
   showError(null);
-  const was = app.liveFrom;
-  if (rest.length && !append && was?.playlist === playlist.id && was.at >= at) keepLiveFrom({ ...was, at: was.at + rest.length });
-  if (stored) storePlaylist(stored);
+  if (stored) storePlaylist(stored, append ? undefined : inserted(at, rest.length));
   toast(`Added ${cues.length === 1 ? cueLabel(cues[0]) : `${cues.length} item${cues.length === 1 ? "" : "s"}`} to ${playlist.name}`);
 }
 
@@ -1879,14 +1913,64 @@ function pcoLine(playlist) {
   return line;
 }
 
-// A Planning Center check or another Mac can move the playlist under the live item; the place is
-// found again by the item, so Next and the live mark stay on it.
-function refindLiveFrom() {
-  const from = app.liveFrom;
-  const items = from && named("playlists", from.playlist)?.items;
-  if (!items || cueKey(items[from.at]) === from.key) return;
-  const at = items.findIndex((item) => cueKey(item) === from.key);
-  if (at >= 0) keepLiveFrom({ ...from, at });
+function sameJson(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+// Where the item at a place is once its playlist's items read otherwise, or -1 when it's gone. What stayed at the
+// top, at the end or in a list as long as it was isn't its twin moved there. An item changed where it is keeps
+// its place, unless what's there now is another that moved in.
+function itemNow(was, now, at) {
+  if (at >= was.length) return now.length;
+  if (at < 0) return -1;
+  const shift = now.length - was.length;
+  const least = Math.min(was.length, now.length);
+  const same = (i, to) => sameJson(was[i], now[to]);
+  let head = 0;
+  while (head < least && same(head, head)) head += 1;
+  if (at < head) return at;
+  let end = was.length;
+  while (end > was.length - least && same(end - 1, end - 1 + shift)) end -= 1;
+  if (at >= end) return at + shift;
+  const still = (i) => !shift && same(i, i);
+  if (still(at)) return at;
+  const open = now.map((_, i) => i).filter((i) => i >= head && i < end + shift && !still(i)).sort((a, b) => Math.abs(a - at) - Math.abs(b - at));
+  const moved = was.filter((_, i) => i >= head && i < end && i !== at && !still(i));
+  const free = open.filter((i) => !moved.some((cue) => sameJson(cue, now[i])));
+  const alike = (cue) => cue.kind === was[at].kind && (cue.kind === "header" || (cue.song ?? cue.media ?? cueKey(cue)) === (was[at].song ?? was[at].media ?? cueKey(was[at])));
+  return open.find((i) => same(at, i)) ?? free.find((i) => !shift && i === at && alike(now[i])) ?? free.find((i) => cueKey(now[i]) === cueKey(was[at])) ?? -1;
+}
+
+function inserted(at, count = 1) {
+  return (place) => (place < at ? place : place + count);
+}
+
+// Every place the app holds in a playlist goes with its item as the running order changes, whether here, on
+// another Mac or from Planning Center, so nothing done to the open item lands on its neighbour. `known` says
+// where a change made here put each item and `replaced` which it swapped. What reads otherwise than they say
+// was changed elsewhere. The live place keeps what its item reads as now, since a theme picked while it's up
+// is on the item and not on the live cue.
+function followItems(playlist, known, replaced) {
+  const was = named("playlists", playlist.id)?.items;
+  const now = playlist.items;
+  if (was && !known && replaced === undefined && sameJson(was, now)) return;
+  const put = known ?? ((at) => at);
+  const want = [];
+  was?.forEach((cue, at) => { if (put(at) >= 0) want[put(at)] = at === replaced ? now[at] : cue; });
+  const here = Array.from(want, (cue, at) => cue ?? now[at]);
+  const to = (at) => itemNow(here, now, put(at));
+  if (was) {
+    const places = [app.pick.from, app.held, app.edit?.svc, app.quick?.from, app.record?.from, app.draggingItem, app.dropping];
+    for (const place of new Set(places)) if (place?.playlist === playlist.id && place.at !== null) place.at = to(place.at);
+    if (app.pick.from?.at < 0) app.pick = { ...app.pick, from: null };
+    if (app.held?.at < 0) app.held = null;
+  }
+  const live = app.liveFrom;
+  if (live?.playlist !== playlist.id) return;
+  const item = live.item ?? live.key;
+  const at = was && cueKey(was[live.at]) === item ? to(live.at)
+    : cueKey(now[live.at]) === item ? live.at : now.findIndex((cue) => cueKey(cue) === item);
+  if (at >= 0 && (at !== live.at || cueKey(now[at]) !== item)) keepLiveFrom({ ...live, at, item: cueKey(now[at]) });
 }
 
 function shutPlaylist(id) {
@@ -1948,24 +2032,18 @@ function stepItem(delta) {
 // the toast's Undo or Command-Z puts the item back while it's still where the move left it.
 async function moveItem(playlist, from, to, undoable = true) {
   const cue = named("playlists", playlist)?.items[from];
+  if (!cue) return;
   let stored;
   try {
-    stored = await invoke("playlist_move", { id: playlist, from, to });
+    stored = await invoke("playlist_move", { id: playlist, from, to, was: cue });
   } catch (fault) {
     showError(faultText(fault));
+    loadLibrary();
     return;
   }
   showError(null);
-  const moved = (place) => {
-    if (place?.playlist !== playlist) return place;
-    const at = place.at === from ? to : from < place.at && place.at <= to ? place.at - 1 : to <= place.at && place.at < from ? place.at + 1 : place.at;
-    return { ...place, at };
-  };
-  app.pick = { ...app.pick, from: moved(app.pick.from) };
-  keepLiveFrom(moved(app.liveFrom));
-  app.held = moved(app.held);
-  storePlaylist(stored);
-  if (cue && undoable) {
+  storePlaylist(stored, (at) => (at === from ? to : from < at && at <= to ? at - 1 : to <= at && at < from ? at + 1 : at));
+  if (undoable) {
     const key = cueKey(cue);
     const back = async () => cueKey(named("playlists", playlist)?.items[to]) === key && moveItem(playlist, to, from, false);
     offerPlUndo(`Moved ${cueLabel(cue)} ${to < from ? "up" : "down"}. ⌘Z moves it back.`, back, `Moved ${cueLabel(cue)} back`);
@@ -1973,7 +2051,7 @@ async function moveItem(playlist, from, to, undoable = true) {
   return true;
 }
 
-// A playlist add, replace or move, a group's transition or a turn of what's on screen can be taken back only while
+// A playlist add, replace, move or removal, a group's transition or a turn of what's on screen can be taken back only while
 // its toast shows, and only until something goes live. `back` says whether it put things back, and a toast
 // then names what it reversed. Only this and dropPlUndo set app.plUndo (scripts/check/repo_rules.py), so
 // every undo ends with its toast; `ms` is how long its toast stays. Z is Put back's alone (see putBack).
@@ -2814,9 +2892,9 @@ async function loadLibrary() {
     return;
   }
   const wasEmpty = firstRun();
+  for (const playlist of answers[SHELVES.indexOf("playlists")].list ?? []) followItems(playlist);
   SHELVES.forEach((shelf, i) => { app.library[shelf] = answers[i]; });
   app.pcoLinks = links;
-  refindLiveFrom();
   // Songs brought in some other way while the card still offers ways in answer it, so it goes on
   // to the screens, as each of its own ways does.
   if (wasEmpty && !firstRun() && app.welcome?.step === "start") welcomeScreens();
@@ -2836,6 +2914,7 @@ async function loadLibrary() {
   app.loaded += 1;
   renderShelf();
   renderPick();
+  renderPlaylistSheet();
   renderLive();
   renderBiblePane();
   if (settings) offerWelcome();
@@ -2892,10 +2971,18 @@ async function welcomeChoose() {
   bringFolder(folder, fault);
 }
 
+const chosenFor = (screen) => app.displays?.screens?.find((s) => s.screen === screen)?.chosen;
+
 function placeOf(screen) {
-  const chosen = app.displays?.screens?.find((s) => s.screen === screen)?.chosen;
+  const chosen = chosenFor(screen);
   return !chosen ? null : chosen.to === "display" ? `display:${chosen.display}` : chosen.to;
 }
+
+// The displays a screen can go on: those connected, and the one it waits for while that's unplugged.
+const displayOptions = (chosen) => [
+  ...(app.displays?.displays ?? []).map((d) => el("option", { value: `display:${d.id}` }, d.main ? `${d.name} (this Mac's screen)` : d.name)),
+  ...(chosen?.to === "display" && !chosen.connected ? [el("option", { value: `display:${chosen.display}` }, `${chosen.name} (not connected)`)] : []),
+];
 
 // This Mac's own display is the operator's, so the first other display gets the room's slides
 // and a second the stage; a screen with no display to suggest stays where it is.
@@ -2919,9 +3006,8 @@ async function welcomeScreens(then = null) {
 }
 
 function welcomeScreenRow(screen, label) {
-  const displays = app.displays.displays ?? [];
   const select = el("select", { className: "input sm", ariaLabel: `The ${screen} screen shows on` },
-    ...displays.map((d) => el("option", { value: `display:${d.id}` }, d.main ? `${d.name} (this Mac's screen)` : d.name)),
+    ...displayOptions(chosenFor(screen)),
     el("option", { value: "window" }, "A window"),
     el("option", { value: "off" }, "Not shown"));
   select.dataset.welcomeScreen = screen;
@@ -2959,9 +3045,12 @@ async function welcomeUse() {
   welcome.busy = true;
   renderWelcome();
   // A display picked is kept by name even when it's where the screen already is, so unplugging
-  // it later says so instead of moving the screen onto whatever display is left.
+  // it later says so instead of moving the screen onto whatever display is left. One unplugged
+  // since can't be chosen, so a screen already waiting for it goes on waiting.
+  await loadDisplays();
+  const connected = (value) => app.displays?.displays?.some((d) => `display:${d.id}` === value);
   for (const [screen, value] of Object.entries(welcome.picks)) {
-    if (!value || (value === placeOf(screen) && !value.startsWith("display:"))) continue;
+    if (!value || (value === placeOf(screen) && !connected(value))) continue;
     await displayChoose(screen, value.startsWith("display:") ? { to: "display", display: value.slice("display:".length), full_screen: true } : { to: value });
     if (app.displays?.fault) {
       welcome.busy = false;
@@ -3063,10 +3152,10 @@ function renderLive() {
   const held = shown && !frame && $("#program canvas.frame");
   if (!held && !unchanged("program", liveKey(), frame)) $("#program").replaceChildren(livePicture(shown, frame));
   const theme = shown && themeById(shown.theme);
-  fill($("#whatson"), JSON.stringify([frozen, shown?.what, theme?.name, wordsCleared(), known]), () => (frozen
+  fill($("#whatson"), JSON.stringify([frozen, shown?.what, theme?.name, wordsOff("audience"), known]), () => (frozen
     ? [el("b", {}, "Frozen."), " Turn Freeze off to send changes."]
     : shown
-    ? [el("b", {}, shown.what), theme ? ` in ${theme.name}` : "", ...(wordsCleared() ? [" · ", el("b", {}, "words cleared")] : [])]
+    ? [el("b", {}, shown.what), theme ? ` in ${theme.name}` : "", ...(wordsOff("audience") ? [" · ", el("b", {}, "words cleared")] : [])]
     : [known ? "Clear. Type words and show them." : "Waiting for the engine."]));
   $("#whatson").dataset.live = shown ? "live" : known ? "clear" : "unknown";
   announce("live", !known ? "" : frozen ? "Screens frozen" : shown ? `Live: ${shown.what}` : "Screens clear");
@@ -3129,7 +3218,7 @@ async function runFromPlaylist() {
   const live = liveCue();
   const run = live && !live.from ? playlistHolding(live.cue) : null;
   if (!run) return;
-  const refused = await send({ area: "live", type: "show_cue", cue: live.cue, slide: live.index, from: { playlist: run.playlist, at: run.at } });
+  const refused = await showAgain({ area: "live", type: "show_cue", cue: live.cue, slide: live.index, from: { playlist: run.playlist, at: run.at } });
   if (!refused) {
     keepLiveFrom({ playlist: run.playlist, at: run.at, key: cueKey(live.cue) });
     toast(`Running from ${run.name}. Next goes on to its next item.`);
@@ -3305,10 +3394,12 @@ async function recordTimes() {
 }
 
 async function saveTimes() {
-  const { from, media, times } = app.record;
+  const record = app.record;
+  const { from, media, times } = record;
   app.record = null;
   invoke("audio_stop", { stop: { fade_ms: 1000 } }).catch(() => {});
-  await changeItem(({ track: _, ...bare }) => ({ ...bare, track: { media, slides_ms: times } }), from);
+  const saved = await changeItem(({ track: _, ...bare }) => ({ ...bare, track: { media, slides_ms: times } }), from);
+  if (!saved && from.at >= 0) app.record = record;
   renderTrack();
 }
 
@@ -3325,15 +3416,14 @@ function keepTime(was, live, at) {
   renderTrack();
 }
 
-// The item goes back in its place changed, as the playlist has no edit in place.
 async function changeItem(change, from = app.pick.from) {
   const item = from && named("playlists", from.playlist)?.items[from.at];
   if (!item || app.link !== "up") return;
   const cue = change(item);
+  const { at } = from;
   let stored;
   try {
-    await invoke("playlist_add", { id: from.playlist, cue, at: from.at });
-    stored = await invoke("playlist_remove", { id: from.playlist, at: from.at + 1 });
+    stored = await invoke("playlist_replace", { id: from.playlist, at, cue, was: item });
   } catch (fault) {
     showError(faultText(fault));
     loadLibrary();
@@ -3341,26 +3431,26 @@ async function changeItem(change, from = app.pick.from) {
   }
   showError(null);
   if (app.pick.from?.playlist === from.playlist && app.pick.from?.at === from.at) app.pick = { ...app.pick, cue };
-  storePlaylist(stored);
+  storePlaylist(stored, undefined, at);
+  return true;
 }
 
 // A new header goes in above the picked item and opens with its name ready to type.
 async function addHeader() {
   const from = app.pick.from;
   if (!from || app.link !== "up") return;
+  const { playlist, at } = from;
   const cue = { kind: "header", title: "New header" };
   let stored;
   try {
-    stored = await invoke("playlist_add", { id: from.playlist, cue, at: from.at });
+    stored = await invoke("playlist_add", { id: playlist, cue, at });
   } catch (fault) {
     showError(faultText(fault));
     return;
   }
   showError(null);
-  const was = app.liveFrom;
-  if (was?.playlist === from.playlist && was.at >= from.at) keepLiveFrom({ ...was, at: was.at + 1 });
-  storePlaylist(stored);
-  pickCue(cue, { ...from });
+  storePlaylist(stored, inserted(at));
+  pickCue(cue, { playlist, at });
   $("#headName").focus();
   $("#headName").select();
 }
@@ -3386,13 +3476,12 @@ function wordsLive() {
   return live?.type === "text" || (live?.type === "cue" && ["text", "layout"].includes(live.slide?.kind));
 }
 
-// F2 only clears, so a nervous second press leaves the words off; Z is what brings them back.
+// F2 only clears, so a nervous second press leaves the words off; Z or the next slide brings them back.
 async function clearWords() {
   if ($("#clearWords").disabled) return;
   if (wordsCleared()) return toast("Words cleared. Z brings them back.", true);
   if (!wordsLive()) return toast("No words are up.");
-  const { audience, stream } = app.screens.look;
-  if (!await send({ area: "live", type: "set_look", audience: { ...audience, slide: false }, stream: { ...stream, slide: false } })) toast("Words cleared. Z brings them back.", true);
+  if (!await send({ area: "live", type: "set_look", words_cleared: { audience: true, stream: true } })) toast("Words cleared. Z brings them back.", true);
 }
 
 function renderMessage() {
@@ -3424,7 +3513,8 @@ function emptyInto(prefix, empty) {
 }
 
 // Puts a playlist the engine answered with on the shelf at once, then reads the shelf again.
-function storePlaylist(playlist) {
+function storePlaylist(playlist, known, replaced) {
+  followItems(playlist, known, replaced);
   app.libraryEdits += 1;
   const list = shelfList("playlists");
   app.library.playlists = { list: list.some((p) => p.id === playlist.id) ? list.map((p) => (p.id === playlist.id ? playlist : p)) : [...list, playlist] };
@@ -3557,6 +3647,7 @@ function openPlaylistSheet(cue) {
   if (app.link !== "up") return;
   app.plFor = cue;
   app.plSwapOpen = false;
+  app.drawn.plBgs = null;
   $("#plFind").value = "";
   $("#plH").textContent = cue ? `Add ${cueLabel(cue)} to a playlist` : "New playlist";
   $("#plNameLab").textContent = cue ? "Or make a new playlist with it" : "Name";
@@ -3579,6 +3670,8 @@ function renderPlaylistSheet() {
   const swappable = (playlist) => heldAt(playlist) >= 0 && playlist.items[heldAt(playlist)].kind !== "header";
   $("#plFind").hidden = !cue || !shelfList("playlists").length;
   $("#plList").hidden = !lists.length;
+  const focus = document.activeElement?.closest("#plList button");
+  const at = focus?.closest("[data-playlist]").dataset.playlist;
   $("#plSwapRow").hidden = !lists.some(swappable);
   $("#plSwapShow").setAttribute("aria-expanded", String(app.plSwapOpen));
   $("#plList").replaceChildren(...lists.map((playlist) => {
@@ -3595,6 +3688,7 @@ function renderPlaylistSheet() {
     line.dataset.playlist = playlist.id;
     return line;
   }));
+  if (focus) $(`#plList [data-playlist="${at}"] ${"replace" in focus.dataset ? "[data-replace]" : "button:last-child"}`)?.focus();
   $("#plCreate").textContent = "Make and add";
   $("#plCreate").disabled = !up || !$("#plName").value.trim();
   $("#plCreate").hidden = !cue;
@@ -3616,6 +3710,7 @@ function renderPlaylistBackground(cue) {
   $("#plBgField").hidden = !timer;
   if (!timer) return;
   const pictures = shelfList("media").filter((item) => item.kind === "image" || item.kind === "video");
+  if (sameInputs("plBgs", cue, pictures.map((item) => [item.id, item.name]))) return;
   $("#plBgs").replaceChildren(...[{ id: null, name: "None" }, ...pictures].map((item) => {
     const button = el("button", { className: "gbtn", type: "button", "aria-pressed": String(item.id === (cue.background ?? null)) }, item.name);
     if (item.id) {
@@ -3644,17 +3739,16 @@ async function addToPlaylist(playlist, replace, after = heldAt(playlist), unlive
   const before = playlist.items[landed - 1];
   let stored;
   try {
-    stored = await invoke("playlist_add", { id: playlist.id, cue: app.plFor, at });
-    if (replace) stored = await invoke("playlist_remove", { id: playlist.id, at: held + 1 });
+    stored = replace && was ? await invoke("playlist_replace", { id: playlist.id, at: held, cue, was }) : await invoke("playlist_add", { id: playlist.id, cue, at });
   } catch (fault) {
     if ($("#sheetPlaylist").open) sheetError($("#plErr"), fault);
     else showError(faultText(fault));
     loadLibrary();
     return;
   }
-  if (at !== null) app.held = { playlist: playlist.id, at };
   $("#sheetPlaylist").close();
-  storePlaylist(stored);
+  storePlaylist(stored, replace ? undefined : inserted(landed), replace ? landed : undefined);
+  if (at !== null) app.held = { playlist: playlist.id, at };
   if (replace) {
     const putBack = async () => cueKey(named("playlists", playlist.id)?.items[held]) === cueKey(cue) && swapItem(playlist.id, held, was);
     offerPlUndo(`Put ${cueLabel(cue)} in place of ${old} in ${stored.name}. ⌘Z puts ${old} back.`, putBack, `Put ${old} back in ${stored.name}`);
@@ -3692,32 +3786,23 @@ function addPicked(next) {
 // Undo of an add takes the item out again, leaving the open and live places where they were.
 // Undo of a Replace puts the old item back where it was, the way Replace put the new one there.
 async function swapItem(playlist, at, cue) {
-  let stored;
-  try {
-    await invoke("playlist_add", { id: playlist, cue, at });
-    stored = await invoke("playlist_remove", { id: playlist, at: at + 1 });
-  } catch (fault) {
-    showError(faultText(fault));
-    loadLibrary();
-    return false;
-  }
-  storePlaylist(stored);
+  if (!await changeItem(() => cue, { playlist, at })) return false;
+  if (app.pick.from?.playlist === playlist && app.pick.from.at === at) loadSlides(cue);
   return true;
 }
 
 async function takeOut(playlist, at) {
   let stored;
   try {
-    stored = await invoke("playlist_remove", { id: playlist, at });
+    stored = await invoke("playlist_remove", { id: playlist, at, was: named("playlists", playlist)?.items[at] });
   } catch (fault) {
     showError(faultText(fault));
+    loadLibrary();
     return;
   }
-  const shifted = (place) => (place?.playlist === playlist && place.at > at ? { ...place, at: place.at - 1 } : place?.playlist === playlist && place.at === at ? null : place);
-  app.pick = { ...app.pick, from: shifted(app.pick.from) };
-  keepLiveFrom(shifted(app.liveFrom));
-  app.held = shifted(app.held);
-  storePlaylist(stored);
+  showError(null);
+  if (app.liveFrom?.playlist === playlist && app.liveFrom.at === at) keepLiveFrom(null);
+  storePlaylist(stored, (place) => (place === at ? -1 : place > at ? place - 1 : place));
   return true;
 }
 
@@ -3738,23 +3823,30 @@ async function createPlaylist() {
   toast(cue ? `Made ${made.name} with ${cueLabel(cue)} in it` : `Made ${made.name}`);
 }
 
-// Remove acts on the playlist item that's open.
+// Remove acts on the playlist item that's open. Undo puts it back whole, open and live again if it still was.
 async function removeItem() {
   const from = app.pick.from;
-  if (!from || app.link !== "up") return;
-  let stored;
-  try {
-    stored = await invoke("playlist_remove", { id: from.playlist, at: from.at });
-  } catch (fault) {
-    showError(faultText(fault));
-    return;
-  }
-  showError(null);
-  const was = app.liveFrom;
-  if (was?.playlist === from.playlist && was.at === from.at) keepLiveFrom(null);
-  app.pick = { ...app.pick, from: null };
-  app.held = null;
-  storePlaylist(stored);
+  const list = from && named("playlists", from.playlist);
+  const cue = list?.items[from.at];
+  if (!cue || app.link !== "up") return;
+  const { playlist, at } = from;
+  const open = app.pick.cue;
+  const live = app.liveFrom?.playlist === playlist && app.liveFrom.at === at ? app.liveFrom : null;
+  if (!await takeOut(playlist, at)) return;
+  const back = async () => {
+    let stored;
+    try {
+      stored = await invoke("playlist_add", { id: playlist, cue, at });
+    } catch (fault) {
+      showError(faultText(fault));
+      return false;
+    }
+    storePlaylist(stored, inserted(at));
+    if (live && !app.liveFrom && cueKey(liveCue()?.cue) === live.key) keepLiveFrom(live);
+    if (app.pick.cue === open && !app.pick.from) pickCue(cue, { playlist, at });
+    return true;
+  };
+  offerPlUndo(`Removed ${cueLabel(cue)} from ${list.name}. ⌘Z puts it back.`, back, `Put ${cueLabel(cue)} back in ${list.name}`);
 }
 
 function sheetError(box, fault) {
@@ -4880,7 +4972,7 @@ function aimAt(index) {
 
 // Return shows the slide picked with Jump to, or the picture or video tile picked with a click.
 function showPicked() {
-  if (app.link !== "up" || app.sending || locked()) return;
+  if (app.link !== "up" || app.sending) return;
   const at = aimedSlide();
   if (at >= 0) return showSlide(app.pick.cue, at, app.pick.from);
   showSlide(app.pick.cue, 0, null);
@@ -4967,10 +5059,9 @@ function openEditor(shown) {
     e.svc = { playlist: from.playlist, at: from.at, on: Boolean(cue.theme || cue.background) };
     if (e.svc.on) Object.assign(e, { theme: cue.theme ?? e.theme, background: cue.background ?? e.background });
   }
-  app.edit.sung = editSung();
-  const live = editLiveAt();
-  const picked = Number.isInteger(shown) ? (app.edit.sung[cue?.arrangement] ?? app.edit.sung[""])[shown] : null;
-  if (picked ?? live) app.edit.at = (picked ?? live).split(",").map(Number);
+  Object.assign(app.edit, editKept());
+  const picked = (app.edit.sung[cue?.arrangement] ?? app.edit.sung[""])[shown] ?? editLive()?.key;
+  app.edit.at = editRows().find((r) => r.key === picked)?.at ?? app.edit.at;
   editAsText(false);
   setMode("edit");
   renderEditor();
@@ -4991,10 +5082,13 @@ function slideSlots(section, list, field) {
 }
 
 // What each slide has of its own besides its words, kept in step with them as slides come and go.
-const SLIDE_OWN = ["looks", "labels", "moves", "offs", "notes", "fires"];
+const SLIDE_OWN = ["looks", "labels", "moves", "offs", "notes", "fires", "keys"];
+
+// A slide's key names it while the editor is open, however slides move around it; a copy gets its own.
+let slideKeys = 0;
 
 function editRows() {
-  return app.edit.sections.flatMap((s, si) => s.slides.map((text, i) => ({ id: s.id, at: [si, i], text, label: s.labels?.[i] ?? null, note: s.notes?.[i] ?? null, fire: s.fires?.[i] ?? null, off: Boolean(s.offs?.[i]) })));
+  return app.edit.sections.flatMap((s, si) => s.slides.map((text, i) => ({ id: s.id, at: [si, i], text, label: s.labels?.[i] ?? null, note: s.notes?.[i] ?? null, fire: s.fires?.[i] ?? null, off: Boolean(s.offs?.[i]), key: s.keys?.[i] })));
 }
 
 function editedSong() {
@@ -5036,15 +5130,16 @@ function lookPicked(e) {
 
 async function saveServiceLook(e) {
   const s = e.svc;
-  const item = named("playlists", s.playlist)?.items[s.at];
-  const cue = { kind: "song", song: e.song.id, ...(s.on && e.theme ? { theme: e.theme } : {}), ...(s.on && e.background ? { background: e.background } : {}), ...(item?.transition ? { transition: item.transition } : {}) };
+  const { at } = s;
+  const item = named("playlists", s.playlist)?.items[at];
   e.saved = "Saving";
   $("#edSaved").textContent = e.saved;
   try {
     if (item?.kind !== "song" || item.song !== e.song.id) throw { detail: "The playlist changed since this song was opened from it; open the song from the playlist again." };
-    await invoke("playlist_add", { id: s.playlist, cue, at: s.at });
-    const stored = await invoke("playlist_remove", { id: s.playlist, at: s.at + 1 });
-    storePlaylist(stored);
+    const { theme: _, background: __, ...bare } = item;
+    const cue = { ...bare, ...(s.on && e.theme ? { theme: e.theme } : {}), ...(s.on && e.background ? { background: e.background } : {}) };
+    const stored = await invoke("playlist_replace", { id: s.playlist, at, cue, was: item });
+    storePlaylist(stored, undefined, at);
     if (app.pick.kind === "cue" && app.pick.from?.playlist === s.playlist && app.pick.from.at === s.at) {
       app.pick = { ...app.pick, cue };
       loadSlides(cue);
@@ -5079,22 +5174,29 @@ function saveEdit() {
   if (e.saving) { e.again = true; return; }
   e.again = false;
   e.unsent = false;
-  const sung = editSung();
+  const kept = editKept();
   e.saving = invoke("song_replace", { song: editedSong() })
-    .then(() => { app.liveSlidesFor = ""; e.sung = sung; return "Saved"; }, (fault) => { e.unsent = fault?.kind !== "refused"; return faultText(fault); })
+    .then(() => { app.liveSlidesFor = ""; Object.assign(e, kept); editLive(e.sung, e); return "Saved"; }, (fault) => { e.unsent = fault?.kind !== "refused"; return faultText(fault); })
     .then((said) => { e.saving = null; if (e.again) saveEdit(); else e.saved = said; if (app.edit === e) $("#edSaved").textContent = e.saved; });
 }
 
-// Where each slide the engine shows for the song comes from, in sung order, as "section,slide", for
-// its own order under "" and for each named arrangement under its name, as a live item may sing either.
+// The key of each slide the engine shows for the song, in sung order, for its own order under "" and
+// for each named arrangement under its name, as a live item may sing either.
 function editSung() {
   const e = app.edit;
   const own = e.arrangement?.length ? e.arrangement : e.sections.map((s) => s.id);
-  const laid = (order) => order.flatMap((id) => {
-    const si = e.sections.findIndex((s) => s.id === id);
-    return si < 0 ? [] : e.sections[si].slides.flatMap((text, i) => (text.trim() ? [`${si},${i}`] : []));
-  });
+  const keys = new Map(e.sections.map((s) => [s.id, s.slides.flatMap((text, i) => {
+    const key = ((s.keys ??= [])[i] ??= ++slideKeys);
+    return text.trim() ? [key] : [];
+  })]));
+  const laid = (order) => order.flatMap((id) => keys.get(id) ?? []);
   return Object.fromEntries([["", laid(own)], ...e.arrangements.map((named) => [named.name, laid(named.order)])]);
+}
+
+// The song's sung order and each slide's words by its key, as they are when it's saved.
+function editKept() {
+  const sung = editSung();
+  return { sung, said: new Map(editRows().map((r) => [r.key, r.text.trim().replace(/\n\s*\n/g, "\n")])) };
 }
 
 // The order the editor's chips show and change: the picked named arrangement, else the song's own.
@@ -5165,32 +5267,68 @@ function newArrangement() {
   saveEdit();
 }
 
-// The edited slide that is on screen, found once each time what's live changes, from the song as
-// the engine last had it.
-function editLiveAt() {
-  const e = app.edit;
+const liveShown = (live) => [cueKey(live.cue), live.cue.arrangement, live.index].join("#");
+const liveKnown = (live) => app.liveAt?.shown === liveShown(live) && app.liveAt.text === live.slide.text;
+
+// Keeps the live slide's place among `list`, its song's slides, as it goes up. The editor keeps it while open.
+function noteLive(list) {
+  const live = liveCue();
+  if (live?.cue.kind !== "song" || (app.mode === "edit" && app.edit.song.id === live.cue.song) || liveKnown(live)) return;
+  if (list?.[live.index]?.text === live.slide.text) app.liveAt = { shown: liveShown(live), text: live.slide.text, at: live.index, words: list.map((s) => s.text) };
+}
+
+// Where the slide at `at` in the words `was` is in the words `now`, or -1 if it can't be told. Between the
+// slides that are the same at either end, it's the one with its words if as many have them as did; with
+// fewer, its own words were changed, so it's still in its place if no slide came or went.
+function slideNow(was, at, now) {
+  const most = Math.min(was.length, now.length);
+  let head = 0;
+  while (head < most && was[head] === now[head]) head += 1;
+  if (at < head) return at;
+  let tail = 0;
+  while (tail < most - head && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail += 1;
+  if (at >= was.length - tail) return at + now.length - was.length;
+  const alike = (list) => list.flatMap((words, i) => (i >= head && i < list.length - tail && words === was[at] ? [i] : []));
+  const had = alike(was);
+  const has = alike(now);
+  if (has.length >= had.length) return has[had.indexOf(at)];
+  return was.length === now.length ? at : -1;
+}
+
+// The edited slide that is on screen, and its place in `sung`, or null there once it's gone. It's
+// found once each time what's live changes: from where it was last known to be or, if that isn't known, by
+// its place in the song as the engine last had it, or by its words where a save has moved it since it went
+// up. Its key and which time round it is then hold it.
+function editLive(sung, e = app.edit) {
   const live = liveCue();
   if (!e || live?.cue.kind !== "song" || live.cue.song !== e.song.id) return null;
-  const key = `${cueKey(live.cue)}#${live.index}`;
-  if (e.liveKey !== key) {
-    e.liveKey = key;
-    e.liveAt = (e.sung[live.cue.arrangement] ?? e.sung[""])[live.index] ?? null;
+  const order = (by) => by[live.cue.arrangement] ?? by[""];
+  const shown = liveShown(live);
+  const had = order(e.sung);
+  const words = had.map((key) => e.said.get(key));
+  if (e.liveShown !== shown) {
+    const same = words.flatMap((text, i) => (text === live.slide.text ? [i] : [])).sort((x, y) => Math.abs(x - live.index) - Math.abs(y - live.index));
+    const at = liveKnown(live) ? slideNow(app.liveAt.words, app.liveAt.at, words) : same[0] ?? live.index;
+    Object.assign(e, { liveShown: shown, liveSlide: had[at], liveRound: had.slice(0, Math.max(at, 0)).filter((key) => key === had[at]).length });
   }
-  return e.liveAt;
+  const place = (keys) => {
+    const places = keys.flatMap((key, i) => (key === e.liveSlide ? [i] : []));
+    return places[Math.min(e.liveRound, places.length - 1)] ?? null;
+  };
+  app.liveAt = { shown, text: live.slide.text, at: place(had) ?? -1, words };
+  return { key: e.liveSlide, slide: place(order(sung ?? editSung())) };
 }
 
 // The engine keeps showing a slide as it was put live, so saved words reach the screens only when
 // Update screen is pressed, on the live slide where a save moved it.
 async function updateScreen() {
   const e = app.edit;
-  const at = e ? editLiveAt() : null;
-  if (!at) return;
+  if (!editLive()) return;
   while (e.saving) await e.saving;
+  const slide = app.edit === e ? editLive(e.sung)?.slide ?? null : null;
+  if (slide === null) return;
   const live = liveCue();
-  if (app.edit !== e || !live) return;
-  const sung = e.sung[live.cue.arrangement] ?? e.sung[""];
-  const slide = sung.indexOf(at);
-  send({ area: "live", type: "show_cue", cue: live.cue, slide: slide >= 0 ? slide : Math.min(live.index, sung.length - 1), ...fromPart(live.from) });
+  showAgain({ area: "live", type: "show_cue", cue: live.cue, slide, ...fromPart(live.from) });
 }
 
 // The engine draws the stage screen, so its view is a picture and not typed on. The engine draws one
@@ -5219,15 +5357,15 @@ function stageView(here, next) {
 
 function renderEditLive() {
   const e = app.edit;
-  if (!e) return;
+  if (!e || app.mode !== "edit") return;
   const shown = describeLive(app.live);
   const frame = shown && app.frame?.key === liveKey() ? app.frame.url : null;
   const held = shown && !frame && $("#edProgram canvas.frame");
   $("#edProgram").className = `program${shown ? "" : " clear"}`;
   if (!held && !unchanged("edProgram", frame)) $("#edProgram").replaceChildren(livePicture(shown, frame));
-  const at = editLiveAt();
-  $("#edLiveSay").hidden = at !== `${e.at[0]},${e.at[1]}`;
-  $("#edUpdate").disabled = !at || app.link !== "up" || app.sending;
+  const live = editLive();
+  $("#edLiveSay").hidden = !live || live.key !== e.sections[e.at[0]]?.keys[e.at[1]];
+  $("#edUpdate").disabled = (live?.slide ?? null) === null || app.link !== "up" || app.sending;
   $("#edBack").disabled = $("#backBtn").disabled;
   $("#edNext").disabled = $("#nextBtn").disabled;
   $("#edClear").disabled = $("#clearAll").disabled;
@@ -5408,7 +5546,7 @@ function addSlide(copy) {
   const [si, i] = e.at;
   const section = e.sections[si];
   section.slides.splice(i + 1, 0, copy ? section.slides[i] : "New slide");
-  for (const list of SLIDE_OWN) section[list]?.splice(i + 1, 0, copy && section[list][i] ? structuredClone(section[list][i]) : null);
+  for (const list of SLIDE_OWN) section[list]?.splice(i + 1, 0, copy && list !== "keys" && section[list][i] ? structuredClone(section[list][i]) : null);
   e.at = [si, i + 1];
   renderEditor();
   saveEdit();
@@ -5499,6 +5637,14 @@ function dropSlides(onto) {
   putSlides(e, to, onto[1] - before, takeSlides(e, ats));
 }
 
+// A picked shape, picture or text box goes on its own; the words box stays, as without it the slide has none.
+function deletePicked() {
+  const e = app.edit;
+  if (e.box === null || e.box === undefined) return deleteSlides();
+  const theme = themeById(shownTheme(e));
+  if (slideItems(e, theme)[e.box]?.content.kind !== "words") slideRemove(e, theme);
+}
+
 // A song keeps at least one slide.
 function deleteSlides() {
   const e = app.edit;
@@ -5520,7 +5666,7 @@ function deleteSlides() {
 // Copied slides stay on the app, not the song, so they paste into another song too.
 function copySlides() {
   const e = app.edit;
-  app.slideClip = pickedSlides(e).map(([si, i]) => ({ text: e.sections[si].slides[i], own: SLIDE_OWN.map((list) => structuredClone(e.sections[si][list]?.[i] ?? null)) }));
+  app.slideClip = pickedSlides(e).map(([si, i]) => ({ text: e.sections[si].slides[i], own: SLIDE_OWN.map((list) => (list === "keys" ? null : structuredClone(e.sections[si][list]?.[i] ?? null))) }));
   toast(`Copied ${app.slideClip.length} slide${app.slideClip.length === 1 ? "" : "s"}`);
 }
 
@@ -5574,16 +5720,34 @@ function editAsText(on) {
   if (on) $("#edText").value = songText(e);
 }
 
+// Slides typed as text keep the key of the slide with their words, in their group or any other, else of
+// the one in their place. A group cut to paste elsewhere is still found in the song as typing began.
+function carryKeys(e, sections) {
+  const had = [e, JSON.parse(e.undo.at(-1))].flatMap((one) => one.sections.flatMap((s) => s.slides.map((text, i) => ({ id: s.id, i, text: text.trim(), key: s.keys?.[i] }))));
+  const rules = [(o, id, i, text) => o.id === id && o.text === text, (o, id, i, text) => o.text === text, (o, id, i) => o.id === id && o.i === i];
+  const used = new Set();
+  for (const s of sections) s.keys = [];
+  for (const rule of rules) {
+    for (const s of sections) {
+      s.slides.forEach((text, i) => {
+        s.keys[i] ??= had.find((o) => o.key && !used.has(o.key) && rule(o, s.id, i, text.trim()))?.key;
+        used.add(s.keys[i]);
+      });
+    }
+  }
+}
+
 function textTyped() {
   const e = app.edit;
   if (e.typing !== "text") remember(e, "text");
   const sections = textSections($("#edText").value, e.sections[0]?.id ?? "verse-1");
   const ids = sections.map((s) => s.id);
+  carryKeys(e, sections);
   if (e.arrangement) e.arrangement = [...e.arrangement.filter((id) => ids.includes(id)), ...ids.filter((id) => !e.sections.some((s) => s.id === id))];
   // Typed as text, a group keeps its slides' own boxes, labels and transitions in order.
   e.sections = sections.map((s) => {
     const was = e.sections.find((o) => o.id === s.id);
-    return { ...s, translation: was?.translation, ...Object.fromEntries(SLIDE_OWN.map((list) => [list, was?.[list]?.slice(0, s.slides.length)])), color: was?.color ?? null };
+    return { ...s, translation: was?.translation, ...Object.fromEntries(SLIDE_OWN.map((list) => [list, was?.[list]?.slice(0, s.slides.length)])), keys: s.keys, color: was?.color ?? null };
   });
   e.at = [0, 0];
   renderEditor();
@@ -6481,7 +6645,11 @@ $("#themeMenu").addEventListener("keydown", (event) => {
   const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
   if (event.key === "Escape" || event.key === "Tab") closeMenu(true);
   else if (step) items[(at + step + items.length) % items.length]?.focus();
-  else return;
+  else {
+    // Space presses the choice, and neither it nor a sideways arrow steps the slides behind the menu.
+    if ([" ", "ArrowLeft", "ArrowRight"].includes(event.key)) event.stopPropagation();
+    return;
+  }
   event.preventDefault();
   event.stopPropagation();
 });
@@ -7686,6 +7854,7 @@ function followLive() {
     app.liveSlidesFor = cueKey(cue);
     loadLiveSlides(cue, app.liveSlidesFor);
   }
+  if (app.liveSlidesOf === cueKey(cue)) noteLive(app.liveSlides);
 }
 
 // Whether the video that was playing has just reached its end, still live, and is set to go on to
@@ -7726,7 +7895,7 @@ function adoptLiveFrom() {
 async function loadLiveFrom() {
   const place = await invoke("place_get").catch(() => null);
   if (app.liveFrom || typeof place?.playlist !== "string" || !Number.isInteger(place.at) || typeof place.key !== "string") return;
-  app.liveFrom = { playlist: place.playlist, at: place.at, key: place.key };
+  app.liveFrom = { playlist: place.playlist, at: place.at, key: place.key, item: place.item ?? undefined };
   renderButtons();
 }
 
@@ -8311,11 +8480,16 @@ function picturesTo(now, want) {
       commands.push({ area: "live", type: "seek", position_ms: want.video.position_ms }, { area: "live", type: want.video.playing ? "play" : "pause" });
     }
   }
-  if (!same(now.screens, want.screens)) {
+  const uncleared = ({ look, ...rest }) => ({ ...rest, look: { ...look, words_cleared: null } });
+  if (!same(uncleared(now.screens), uncleared(want.screens))) {
     const look = lookShowing(want.screens);
     const { audience, stream, stage } = want.screens.look;
     commands.push(look ? { area: "live", type: "use_look", look } : { area: "live", type: "set_look", audience, stream, stage });
   }
+  // A slide or a look going up shows the words, so words that were cleared are cleared after it.
+  const shows = { audience: false, stream: false };
+  const cleared = want.screens.look.words_cleared ?? shows;
+  if (!same((!commands.length && now.screens.look.words_cleared) || shows, cleared)) commands.push({ area: "live", type: "set_look", words_cleared: cleared });
   if (!same(now.message, want.message)) {
     commands.push(want.message ? { area: "live", type: "show_message", ...want.message } : { area: "live", type: "clear_message" });
   }
@@ -8700,8 +8874,7 @@ function displayPicker(screen, up) {
   const chosen = at.chosen;
   const select = el("select", { className: "input", disabled: !up, "data-shows-on": screen, ariaLabel: `The ${SCREEN_NAMES[screen]} screen shows on` },
     el("option", { value: "window" }, "A window"),
-    ...displays.displays.map((d) => el("option", { value: `display:${d.id}` }, d.main ? `${d.name} (this Mac's screen)` : d.name)),
-    ...(chosen.to === "display" && !chosen.connected ? [el("option", { value: `display:${chosen.display}` }, `${chosen.name} (not connected)`)] : []),
+    ...displayOptions(chosen),
     el("option", { value: "off" }, "Not shown"));
   select.value = chosen.to === "display" ? `display:${chosen.display}` : chosen.to;
   const full = el("button", { type: "button", className: "check", "data-full-screen": screen, disabled: !up || chosen.to !== "display" }, "Full screen");
@@ -10073,13 +10246,24 @@ function renderSetup() {
   const up = app.link === "up";
   $("#identifyBtn").disabled = !up;
   renderFits(up);
-  const { look, patterns = {} } = app.screens;
+  renderScreenCards(up);
   const pictures = { audience: app.frame?.url, stream: app.words, stage: app.stage, stage_two: app.stageTwo };
+  for (const card of $("#screenCards").children) {
+    const url = up ? pictures[card.dataset.screen] : null;
+    const canvas = card.querySelector("canvas.frame");
+    if (!url) canvas?.remove();
+    else if (!canvas) card.querySelector(".slide").append(frameCanvas(url));
+    else if (canvas.dataset.frame !== url) paint(canvas, url);
+  }
+}
+
+function renderScreenCards(up) {
+  const { look, patterns = {} } = app.screens;
   const sends = Object.fromEntries(Object.keys(OUTPUT_SCREENS).map((screen) => [screen, screenOutputs(screen)]));
   const streamTheme = app.settings?.stream_theme ?? "";
   const stageLayouts = (stl.stored?.list ?? []).map((layout) => [layout.id, layout.name]);
   const stageTwoLayout = app.screens.stage_two_layout ?? "";
-  if (unchanged("setup", JSON.stringify([up, look, patterns, pictures, sends, app.displays, streamTheme, app.themes.map((t) => [t.id, t.name]), stageLayouts, stageTwoLayout]))) return;
+  if (sameInputs("setup", up, look, patterns, sends, app.displays, streamTheme, app.themes.map((t) => [t.id, t.name]), stageLayouts, stageTwoLayout)) return;
   const sendsTo = (screen) => {
     if (!(screen in sends)) return "";
     const list = sends[screen];
@@ -10104,7 +10288,6 @@ function renderSetup() {
       })));
   const card = (screen, name, what, controls) => {
     const picture = slide(null, null, up ? "" : "Not connected");
-    if (up && pictures[screen]) picture.append(frameCanvas(pictures[screen]));
     const article = el("article", { className: "scard" }, picture,
       el("div", { className: "sb" }, el("h3", {}, name), el("p", { className: "what" }, what), sendsTo(screen), controls, screen === "stage_two" ? "" : pattern(screen)));
     article.dataset.screen = screen;
@@ -10114,8 +10297,10 @@ function renderSetup() {
     ...Object.entries(LAYER_NAMES).map(([layer, label]) => {
       const button = el("button", { type: "button", className: "check", disabled: !up }, label);
       button.dataset.layer = layer;
-      button.setAttribute("aria-pressed", String(look[screen][layer]));
-      button.addEventListener("click", () => send({ area: "live", type: "set_look", [screen]: { ...look[screen], [layer]: !look[screen][layer] } }));
+      const words = layer === "slide";
+      const on = words ? !wordsOff(screen) : look[screen][layer];
+      button.setAttribute("aria-pressed", String(on));
+      button.addEventListener("click", () => send({ area: "live", type: "set_look", [screen]: { ...look[screen], [layer]: !on }, words_cleared: words ? undefined : look.words_cleared }));
       return button;
     }));
   const stage = el("select", { className: "input", disabled: !up, ariaLabel: "The stage screen shows" },
@@ -10141,7 +10326,7 @@ function renderSetup() {
   stageTwoPick.dataset.stageTwoLayout = "";
   stageTwoPick.addEventListener("focus", loadStageLayouts);
   stageTwoPick.addEventListener("change", () => send({ area: "live", type: "set_stage_layout", screen: "stage_two", ...(stageTwoPick.value ? { layout: stageTwoPick.value } : {}) }));
-  $("#screenCards").replaceChildren(
+  redraw($("#screenCards"),
     card("audience", "Audience", "The screens in the room", el("div", { className: "places" }, displayPicker("audience", up), layers("audience"), languages("audience"))),
     card("stream", "Stream", "What the stream, a lobby TV or a back-wall display show; the words alone also go out keyed", el("div", { className: "places" }, displayPicker("stream", up), streamPick, layers("stream"))),
     card("stage", "Stage", "What the people on stage see", el("div", { className: "places" }, displayPicker("stage", up), stage, languages("stage"))),
@@ -10202,7 +10387,7 @@ function fitLook(output) {
   const look = app.screens?.look;
   if (!look) return "Unknown";
   if (output === "stage") return STAGE_SHOWS[look.stage] ?? look.stage;
-  const layers = Object.entries(LAYER_NAMES).filter(([layer]) => look.audience[layer]).map(([, name]) => name);
+  const layers = Object.entries(LAYER_NAMES).filter(([layer]) => (layer === "slide" ? !wordsOff("audience") : look.audience[layer])).map(([, name]) => name);
   return layers.length === Object.keys(LAYER_NAMES).length ? "Every layer" : layers.length ? layers.join(", ") : "Nothing";
 }
 
@@ -10224,12 +10409,13 @@ function renderFits(up) {
   if (kept !== app.fitKept) {
     app.fitKept = kept;
     app.fitDraft = {};
+    app.fitReset = (app.fitReset ?? 0) + 1;
   }
   app.fitOutput ??= "audience";
   const output = app.fitOutput;
   const pictures = (app.library.media?.list ?? []).filter((item) => item.kind === "image" || item.kind === "video");
   const about = Object.keys(FIT_OUTPUTS).map((o) => [fitSize(o), fitLook(o)]);
-  if (unchanged("fits", JSON.stringify([up, output, kept, about, app.fitReset ?? 0, pictures.map((p) => [p.id, p.name])]))) return;
+  if (sameInputs("fits", up, output, about, app.fitReset, pictures.map((p) => [p.id, p.name]))) return;
   const fit = app.fitDraft[output] ??= keptFit(output);
   const minis = {};
   const boxes = el("div", { className: "fit-outputs", role: "group", ariaLabel: "The output to adjust" },
@@ -10366,11 +10552,11 @@ function renderFits(up) {
   const reset = el("button", { className: "btn sm", type: "button", id: "fitReset", disabled: !up }, `Reset ${FIT_OUTPUTS[output]}`);
   reset.addEventListener("click", () => {
     app.fitDraft[output] = structuredClone(PLAIN_FIT);
-    app.fitReset = (app.fitReset ?? 0) + 1;
+    app.fitReset += 1;
     saveFits();
     renderFits(app.link === "up");
   });
-  $("#outputFits").replaceChildren(boxes, preview, el("div", { className: "fit-controls" },
+  redraw($("#outputFits"), boxes, preview, el("div", { className: "fit-controls" },
     row("Size %", "scale", 10, 200, () => fit.scale, (v) => { fit.scale = v; }),
     row("Left / right", "x", -960, 960, () => fit.x, (v) => { fit.x = v; }),
     row("Up / down", "y", -540, 540, () => fit.y, (v) => { fit.y = v; }),
@@ -10692,8 +10878,9 @@ $("#softLoop").addEventListener("click", async () => {
 // Every key the app binds. The key handlers and the Keyboard shortcuts sheet both read this, so
 // the sheet can't drift from what the keys do. An `anywhere` key, or the keys `anywhere` lists, work while typing in a box; a
 // `field` key works only in that box. The `live` keys of an entry are the ones a volunteer reaches
-// for mid-service: they work with a sheet open and with the cursor in a one-line box too, as the
-// clear keys and a clicker do in ProPresenter. Esc isn't one, so it closes a sheet first.
+// for mid-service: they work with a sheet open and with the cursor in a one-line box or the editor's slide too, as the
+// clear keys and a clicker do in ProPresenter. Esc isn't one, so it closes a sheet first. Held down, only
+// a `repeats` key runs again, so holding Esc never counts as its second press.
 const KEYS = [
   // ProPresenter's clear keys.
   { group: "Clear", keys: ["F1"], label: "Clear all", run: () => clearAll(), anywhere: true, live: ["F1"] },
@@ -10708,42 +10895,42 @@ const KEYS = [
   { group: "Clear", keys: ["F12"], label: "Logo", run: toggleLogo, anywhere: true, live: ["F12"] },
   // Before the group letters, so U unfreezes while frozen and finds a group otherwise.
   { group: "Clear", keys: ["u"], label: "Unfreeze the screens", run: unfreeze, when: () => !!app.screens?.frozen },
-  // Space is Next even on a focused slide, so it never re-sends the slide just clicked. A
-  // presentation clicker sends Page Down and Page Up.
-  { group: "Slides", keys: ["ArrowRight", " ", "PageDown"], label: "Next slide, or the picked item's first when nothing is up; after the last, the next item or the background", run: () => step(1), live: ["PageDown"], button: "#nextBtn" },
-  { group: "Slides", keys: ["ArrowLeft", "PageUp"], label: "Previous slide", run: () => step(-1), live: ["PageUp"], button: "#backBtn" },
+  // Space is Next even on a focused slide, so it never re-sends the slide just clicked, but on another
+  // control reached with Tab it presses that. A presentation clicker sends Page Down and Page Up.
+  { group: "Slides", keys: ["ArrowRight", " ", "PageDown"], label: "Next slide, or the picked item's first when nothing is up; after the last, the next item or the background", run: () => step(1), when: stepsSlides, repeats: true, live: ["PageDown"], button: "#nextBtn" },
+  { group: "Slides", keys: ["ArrowLeft", "PageUp"], label: "Previous slide", run: () => step(-1), when: stepsSlides, repeats: true, live: ["PageUp"], button: "#backBtn" },
   // ProPresenter's slide number. In a song, 1–9 go to a verse first, below.
   { group: "Slides", caps: ["0–9 then ↩"], label: "Go to the slide with that number, counting from 1", match: (event) => slideKeysHere() && slideNumberKey(event), run: slideNumber },
   { group: "Slides", keys: ["Enter"], label: "Show the slide picked with Jump to, or the picture picked with a click", when: () => !document.activeElement?.closest("button:not(.tile, .jump)") && ((slideKeysHere() && aimedSlide() >= 0) || tilePicked()), run: showPicked },
   // A playlist add or move's ⌘Z comes before Put back's.
-  { group: "Playlist", keys: ["Alt+ArrowUp"], label: "Move the open playlist item up", run: () => stepItem(-1), when: () => app.mode === "run" && !!app.pick.from },
-  { group: "Playlist", keys: ["Alt+ArrowDown"], label: "Move the open playlist item down", run: () => stepItem(1), when: () => app.mode === "run" && !!app.pick.from },
+  { group: "Playlist", keys: ["Alt+ArrowUp"], label: "Move the open playlist item up", run: () => stepItem(-1), repeats: true, when: () => app.mode === "run" && !!app.pick.from },
+  { group: "Playlist", keys: ["Alt+ArrowDown"], label: "Move the open playlist item down", run: () => stepItem(1), repeats: true, when: () => app.mode === "run" && !!app.pick.from },
   { group: "Playlist", keys: ["Shift+Enter"], label: "Add the picked song to the playlist beside the library, after its live item, to run next", run: () => addPicked(true), when: canAddPicked },
   { group: "Playlist", keys: ["Enter"], label: "Add the picked song to the playlist beside the library, after its open item", run: () => addPicked(false), when: canAddPicked },
-  { group: "Playlist", keys: ["Mod+z"], label: "Undo the last playlist add, replace or move, group transition, or turn of what's on screen", run: undoMove, when: () => app.mode === "run" && !!app.plUndo },
+  { group: "Playlist", keys: ["Mod+z"], label: "Undo the last playlist add, replace, move or removal, group transition, or turn of what's on screen", run: undoMove, when: () => app.mode === "run" && !!app.plUndo },
   { group: "Put back", keys: ["Shift+z"], label: "Show again what Put back took down", run: () => putBack(false), when: () => app.mode === "run" },
   { group: "Put back", keys: ["z", "Mod+z"], label: "Put back what was showing before, a slide or a look, up to five changes back", run: () => putBack(), when: () => app.mode === "run", button: "#putBackBtn" },
   // ProPresenter's group hot keys. Z stays Undo, as it comes first.
   { group: "Song groups", caps: ["A–Z"], label: "Next group whose name starts with the letter, like C for Chorus", match: (event) => /^[a-z]$/i.test(event.key) && slideKeysHere() && groupSlide(event.key.toLowerCase()) >= 0, run: showGroup },
   { group: "Song groups", caps: ["1–9"], label: "That verse", match: (event) => /^[1-9]$/.test(event.key) && slideKeysHere() && groupSlide(event.key) >= 0, run: showGroup },
   // ProPresenter's up and down arrows move through the playlist.
-  { group: "Library", keys: ["ArrowDown"], label: "Pick the next item in the list", run: () => stepRow(1), when: () => app.mode === "run" },
-  { group: "Library", keys: ["ArrowUp"], label: "Pick the item before", run: () => stepRow(-1), when: () => app.mode === "run" },
+  { group: "Library", keys: ["ArrowDown"], label: "Pick the next item in the list", run: () => stepRow(1), repeats: true, when: () => app.mode === "run" },
+  { group: "Library", keys: ["ArrowUp"], label: "Pick the item before", run: () => stepRow(-1), repeats: true, when: () => app.mode === "run" },
   { group: "Library", keys: ["Mod+f"], label: "Search the library", run: () => $("#find").select(), when: () => app.mode === "run", anywhere: true },
   { group: "Library", keys: ["Mod+b"], label: "Look up a Bible passage", run: openBibleKey, when: () => app.mode !== "edit" && !locked(), anywhere: true },
-  { group: "Library", keys: ["Mod+=", "Mod++"], caps: ["⌘+"], label: "Bigger slides", run: () => stepThumbs(40), when: () => app.mode === "run", anywhere: true },
-  { group: "Library", keys: ["Mod+-"], label: "Smaller slides", run: () => stepThumbs(-40), when: () => app.mode === "run", anywhere: true },
+  { group: "Library", keys: ["Mod+=", "Mod++"], caps: ["⌘+"], label: "Bigger slides", run: () => stepThumbs(40), repeats: true, when: () => app.mode === "run", anywhere: true },
+  { group: "Library", keys: ["Mod+-"], label: "Smaller slides", run: () => stepThumbs(-40), repeats: true, when: () => app.mode === "run", anywhere: true },
   { group: "Backup Mac", keys: ["Shift+Mod+t"], label: "Take over from the main Mac", run: takeOver, when: () => app.follow?.state === "following", anywhere: true, live: ["Shift+Mod+t"] },
   // Only when the cursor isn't in the words, so Cmd-C and Backspace there still work on text.
   { group: "Song editor", keys: ["Mod+e"], label: "Edit the slide's words, and close them; in the song editor, back to Run", run: editKey, when: () => app.mode === "edit" || (app.mode === "run" && (!!app.quick || (app.pick.kind === "cue" && quickable(app.pick.cue)))), anywhere: true },
   { group: "Song editor", keys: ["Mod+c"], label: "Copy the picked slides", run: copySlides, when: () => app.mode === "edit" && !String(getSelection()) },
   { group: "Song editor", keys: ["Mod+v"], label: "Paste copied slides after the picked one, in this song or another", run: pasteSlides, when: () => app.mode === "edit" && !!app.slideClip?.length },
-  { group: "Song editor", keys: ["Delete", "Backspace"], label: "Delete the picked slides", run: deleteSlides, when: () => app.mode === "edit" },
-  { group: "Song editor", keys: ["Shift+Mod+z"], label: "Redo", run: () => undoEdit(false), when: () => app.mode === "edit" },
-  { group: "Song editor", keys: ["Mod+z"], label: "Undo", run: () => undoEdit(true), when: () => app.mode === "edit" },
+  { group: "Song editor", keys: ["Delete", "Backspace"], label: "Delete the picked slides", run: deletePicked, when: () => app.mode === "edit" },
+  { group: "Song editor", keys: ["Shift+Mod+z"], label: "Redo", run: () => undoEdit(false), repeats: true, when: () => app.mode === "edit" },
+  { group: "Song editor", keys: ["Mod+z"], label: "Undo", run: () => undoEdit(true), repeats: true, when: () => app.mode === "edit" },
   // Shift+Tab comes first, as a plain Tab entry matches with Shift held too.
-  { group: "Moving around", keys: ["Shift+Tab"], label: "The control before", run: () => tabTo(-1), anywhere: true, live: ["Shift+Tab"] },
-  { group: "Moving around", keys: ["Tab"], label: "The next control; Return or Space presses it", run: () => tabTo(1), anywhere: true, live: ["Tab"] },
+  { group: "Moving around", keys: ["Shift+Tab"], label: "The control before", run: () => tabTo(-1), repeats: true, anywhere: true, live: ["Shift+Tab"] },
+  { group: "Moving around", keys: ["Tab"], label: "The next control; Return or Space presses it", run: () => tabTo(1), repeats: true, anywhere: true, live: ["Tab"] },
   { group: "Moving around", keys: ["Shift+F10"], label: "The focused row or slide's menu", run: openFocusedMenu, anywhere: true },
   { group: "Help", keys: ["?", "Mod+/"], label: "Keyboard shortcuts", run: openShortcuts, anywhere: ["Mod+/"] },
   { group: "Search box", field: "#find", keys: ["Enter"], label: "Open the typed Bible reference", when: () => app.shelf === "bibles" && !!$("#find").value.trim(), run: openTyped },
@@ -10754,8 +10941,8 @@ const KEYS = [
   { group: "Bible reference", field: "#ref", keys: ["Shift+Enter"], label: "Put the passage's first slide live", run: passageLive },
   { group: "Bible reference", field: "#ref", keys: ["Enter"], label: "Open the passage", run: pickPassage },
   { group: "Bible reference", field: "#ref", keys: ["Mod+Enter"], label: "Add the passage to a playlist", run: () => { if (app.pick.cue) openPlaylistSheet(app.pick.cue); } },
-  { group: "Video", field: "#scrub", keys: ["ArrowRight"], label: "Forward 5 seconds", run: () => seekTo(videoNow() + 5000), own: true },
-  { group: "Video", field: "#scrub", keys: ["ArrowLeft"], label: "Back 5 seconds", run: () => seekTo(videoNow() - 5000), own: true },
+  { group: "Video", field: "#scrub", keys: ["ArrowRight"], label: "Forward 5 seconds", run: () => seekTo(videoNow() + 5000), repeats: true, own: true },
+  { group: "Video", field: "#scrub", keys: ["ArrowLeft"], label: "Back 5 seconds", run: () => seekTo(videoNow() - 5000), repeats: true, own: true },
 ];
 
 // While following, a key that would change the screens does nothing; these still work.
@@ -10838,7 +11025,16 @@ function keyMatches(event, spec) {
   return key.length === 1 ? event.key.toLowerCase() === key : event.key === key;
 }
 
-// `typing` is where the cursor is: null, "line" for a one-line box, or "text" for any other box.
+// The editor keeps Space and the arrows from the screens, as a stray one is meant for its words.
+function stepsSlides(event) {
+  if (event.key === "PageDown" || event.key === "PageUp") return true;
+  if (app.mode === "edit") return false;
+  const tabbed = document.documentElement.classList.contains("keyed") && document.activeElement?.matches("button:not(.card, #shelf .item), summary");
+  return event.key !== " " || !tabbed;
+}
+
+// `typing` is where the cursor is: null, "line" for a one-line box or the words on the editor's slide, or "text" for any
+// other box. The editor opens with the cursor in the slide's words, so a clicker has to work there.
 function keyFor(event, field, typing, sheet = false) {
   const plain = !event.metaKey && !event.ctrlKey && !event.altKey;
   const hit = (k) => (k.match ? plain && k.match(event) : k.keys.some((spec) => keyMatches(event, spec)));
@@ -10846,7 +11042,7 @@ function keyFor(event, field, typing, sheet = false) {
   const anywhere = (k) => k.anywhere === true || !!k.anywhere?.some((spec) => keyMatches(event, spec));
   const reach = (k) => field || (sheet ? live(k) : !typing || anywhere(k) || (typing === "line" && live(k)));
   const allowed = (k) => app.follow?.state !== "following" || KEYS_WHILE_FOLLOWING.has(k.group);
-  return KEYS.find((k) => (k.field ?? null) === field && hit(k) && reach(k) && allowed(k) && (!k.when || k.when()));
+  return KEYS.find((k) => (k.field ?? null) === field && hit(k) && reach(k) && allowed(k) && (!k.when || k.when(event)));
 }
 
 const KEY_CAPS = { " ": "Space", ArrowRight: "→", ArrowLeft: "←", ArrowDown: "↓", ArrowUp: "↑", Tab: "⇥", PageDown: "Page Down", PageUp: "Page Up", Escape: "Esc", Enter: "↩", Backspace: "⌫", Delete: "⌦" };
@@ -10886,7 +11082,7 @@ for (const field of new Set(KEYS.map((k) => k.field).filter(Boolean))) {
     if (!k) return;
     event.preventDefault();
     if (k.own) event.stopPropagation();
-    k.run(event);
+    if (!event.repeat || k.repeats) k.run(event);
   });
 }
 document.addEventListener("keydown", (event) => {
@@ -10898,12 +11094,12 @@ document.addEventListener("keydown", (event) => {
   if (event.key === "Escape" && !$("#itemOpts").hidden) { closeItemOpts(); $("#itemOptsBtn").focus(); return; }
   if (event.key === "Escape" && app.quick) { closeQuick(true); return; }
   const target = event.target;
-  const typing = target instanceof HTMLInputElement ? "line"
-    : target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement || target.isContentEditable ? "text" : null;
+  const typing = target instanceof HTMLInputElement || target.isContentEditable ? "line"
+    : target instanceof HTMLTextAreaElement || target instanceof HTMLSelectElement ? "text" : null;
   const k = keyFor(event, null, typing, !!document.querySelector("dialog[open]"));
   if (!k) return;
   event.preventDefault();
-  k.run(event);
+  if (!event.repeat || k.repeats) k.run(event);
 });
 $("#toast").addEventListener("pointerenter", () => holdToast("pointer"));
 $("#toast").addEventListener("pointerleave", () => releaseToast("pointer"));
@@ -11457,7 +11653,7 @@ setInterval(() => { if (app.link === "up" && (!app.sound || app.sound.fault || a
 $("#lostOut").addEventListener("click", (event) => { setMode("setup"); showPane(event.currentTarget.dataset.pane); });
 $$("#dlForm select").forEach((select) => select.addEventListener("change", () => dlRow(select.closest("[data-feed]").dataset.feed)));
 
-// The update chip offers a newer LivePresenter; one press installs it once nothing is live, then reopens the app.
+// The update chip offers a newer LivePresenter; one press installs it once nothing is live, recording or streaming, then reopens the app.
 const UPDATE_TEXT = {
   checking: () => "Checking for updates…",
   current: (status) => `LivePresenter ${status.version} is up to date`,
@@ -11481,7 +11677,8 @@ async function pollUpdate() {
   chip.dataset.state = status.state;
   $("#updateText").textContent = text(status);
   chip.disabled = !["available", "failed"].includes(status.state);
-  chip.title = { available: "Download it and reopen LivePresenter. It waits until nothing is on screen or playing", failed: "Check again" }[status.state] ?? "";
+  const waits = "It waits until nothing is on screen, playing, recording or streaming";
+  chip.title = { available: `Download it and reopen LivePresenter. ${waits}`, waiting: waits, failed: "Check again" }[status.state] ?? "";
 }
 $("#updateChip").addEventListener("click", () => {
   if (app.update?.state === "available") invoke("update_install").then(pollUpdate, () => {});

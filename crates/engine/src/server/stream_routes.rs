@@ -9,7 +9,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
 use livepresenter_api::stream::{StreamDestination, StreamStart, StreamStatus};
-use livepresenter_api::{ProblemCode, Scope, routes};
+use livepresenter_api::{ArmedScope, ProblemCode, Scope, routes};
 
 use super::{Access, Door, Shared, guarded, object_body, problem, unarmed_agent};
 use crate::app::UserEvent;
@@ -42,6 +42,18 @@ async fn run(
         Ok(Ok(status)) => Json(status).into_response(),
         Ok(Err(refusal)) => refused(&refusal),
         Err(_) => problem(ProblemCode::StreamFailed, "the streamer stopped"),
+    }
+}
+
+/// Streams on when the engine last stopped mid-stream without meaning to.
+pub(super) async fn resume(shared: Shared) {
+    let Ok(tools) = shared.media.tools() else {
+        return;
+    };
+    let streamer = Arc::clone(&shared.bus.taps().stream);
+    let size = crate::render::canvas();
+    if let Ok(true) = tokio::task::spawn_blocking(move || streamer.resume(&tools, size)).await {
+        let _ = shared.proxy.send_event(UserEvent::Record);
     }
 }
 
@@ -84,7 +96,9 @@ async fn forget(
         return response;
     }
     tracing::info!(by = caller.id, "forgetting the stream server");
-    run(&shared, Streamer::forget).await
+    let response = run(&shared, Streamer::forget).await;
+    let _ = shared.proxy.send_event(UserEvent::Record);
+    response
 }
 
 async fn start(
@@ -92,7 +106,7 @@ async fn start(
     Extension(caller): Extension<Caller>,
     body: Body,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LiveControl) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::LiveControl) {
         return refusal;
     }
     let request: StreamStart = match object_body(body) {
@@ -118,11 +132,13 @@ async fn start(
 }
 
 async fn stop(State(shared): State<Shared>, Extension(caller): Extension<Caller>) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LiveControl) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::LiveControl) {
         return refusal;
     }
     tracing::info!(by = caller.id, "stopping the stream");
-    run(&shared, Streamer::stop).await
+    let response = run(&shared, Streamer::stop).await;
+    let _ = shared.proxy.send_event(UserEvent::Record);
+    response
 }
 
 fn refused(refusal: &Refusal) -> Response {

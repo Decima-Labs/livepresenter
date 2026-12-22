@@ -11,7 +11,8 @@
 # layout's picture and a `library:read` token, and that a GPL-configured or missing FFmpeg leaves the engine up and
 # refuses imports as `media_tools_missing`. It also checks that a three-page presentation opens as three pages, that a
 # half-done import is swept at start, and that a media file with an unknown key, a repeated id, the wrong page count,
-# a missing folder, a climbing id or no JSON stops the engine with a fix that quotes nothing from it. After the
+# a climbing id or no JSON stops the engine with a fix that quotes nothing from it, while an item whose folder is
+# missing is only left out until the folder is back. After the
 # security pass it also checks that a page comes from the stream that was checked, that a phone video or photo turned
 # a quarter is kept upright, that a blank name is refused, that twelve crawling uploads neither block an import nor let
 # a thirteenth in (`media_busy`), that a GPL ffprobe beside an LGPL ffmpeg is refused, a relative
@@ -25,7 +26,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/media.sh [--bin <dir>]: launches the built engine on a scratch home with the LGPL FFmpeg and drives the media library: importing generated images and video, refusing what isn't one, a GPL FFmpeg, a bad id and an oversized body, listing, slides, thumbnails, deleting, keeping the library across a restart, opening a presentation as its pages, a broken media file stopping the engine, turned phone media kept upright, a blank name, crawling uploads, a GPL ffprobe and an HFS+ home, and a delete on a full disk"
+usage="usage: scripts/verify/media.sh [--bin <dir>]: launches the built engine on a scratch home with the LGPL FFmpeg and drives the media library: importing generated images and video, refusing what isn't one, a GPL FFmpeg, a bad id and an oversized body, listing, slides, thumbnails, deleting, keeping the library across a restart, opening a presentation as its pages, a broken media file stopping the engine, an item whose folder is gone left out, turned phone media kept upright, a blank name, crawling uploads, a GPL ffprobe and an HFS+ home, and a delete on a full disk"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -400,11 +401,24 @@ start_engine "$deck" "$ffmpeg_cache/bin" engine-deck
 [ ! -e "$deck/media/.import-0123456789abcdef0123456789abcdef" ] && ok "an import a crash left half-done is swept away at start" || fail "a half-done import survived a start"
 stop_engine
 
+gone="$scratch/gone-home"
+library "$gone" "{\"media\":[$(item a "Kept away" image 1),$(item b Here image 1),$(item c Spare image 1)]}"
+setup mv "$gone/media/a" "$scratch/a-away"
+ids() { "$cli" --home "$gone" media list 2>> "$log" | python3 -I -c 'import json,sys; print(",".join(sorted(m["id"] for m in json.load(sys.stdin)["media"])))' 2>> "$log"; }
+start_engine "$gone" "$ffmpeg_cache/bin" engine-gone
+without="$(ids)"
+"$cli" --home "$gone" media delete c > /dev/null 2>> "$log"
+stop_engine
+setup mv "$scratch/a-away" "$gone/media/a"
+start_engine "$gone" "$ffmpeg_cache/bin" engine-back
+[ "$without" = b,c ] && [ "$(ids)" = a,b ] \
+  && ok "an item whose folder is gone is left out, and is back once its folder is, even after a change in between" || fail "with a's folder gone the library held '$without', and '$(ids)' once it was back"
+stop_engine
+
 broken() {
   local name="$1" body="$2" what="$3"
   local bad="$scratch/broken-$name"
   library "$bad" "$body"
-  [ -n "${4:-}" ] && rm -rf "${bad:?}/media/${4:?}"
   "$engine" --home "$bad" > "$evidence/broken-$name.log" 2>&1 &
   local pid=$!
   if ! wait_gone "$pid"; then
@@ -419,7 +433,6 @@ broken unknown-key "{\"media\":[{\"id\":\"a\",\"name\":\"Secret\",\"kind\":\"ima
 broken twice "{\"media\":[$(item a Secret image 1),$(item a Secret image 1)]}" "an id listed twice"
 broken no-pages "{\"media\":[$(item a Secret presentation 0)]}" "a presentation with no pages"
 broken many-pages "{\"media\":[$(item a Secret image 2)]}" "an image with two pages"
-broken folder-gone "{\"media\":[$(item a Secret image 1)]}" "an item whose folder is gone" a
 broken climbing "{\"media\":[$(item ../tokens Secret image 1)]}" "an id that climbs out of the media folder"
 broken not-json "Secret {" "a file that isn't JSON"
 broken pages-max "{\"media\":[$(item a Secret presentation 4294967295)]}" "a presentation claiming four billion pages"

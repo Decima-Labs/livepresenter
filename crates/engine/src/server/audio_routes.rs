@@ -14,7 +14,7 @@ use livepresenter_api::audio::{
     AudioOutputChoice, AudioPause, AudioPlay, AudioStatus, AudioStop, TRACKS_MAX,
 };
 use livepresenter_api::library::MediaId;
-use livepresenter_api::{ProblemCode, Scope, routes};
+use livepresenter_api::{ArmedScope, ProblemCode, Scope, routes};
 
 use super::{Access, Shared, guarded, object_body, problem, unarmed_agent};
 use crate::audio::Track;
@@ -55,7 +55,7 @@ async fn play(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LiveControl) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::LiveControl) {
         return refusal;
     }
     let mut request: AudioPlay = match object_body(body) {
@@ -166,7 +166,7 @@ async fn stop(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LiveControl) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::LiveControl) {
         return refusal;
     }
     let request: AudioStop = match object_body(body) {
@@ -189,7 +189,7 @@ async fn pause(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LiveControl) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::LiveControl) {
         return refusal;
     }
     let request: AudioPause = match object_body(body) {
@@ -229,7 +229,7 @@ async fn choose(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::OutputsAdmin) {
         return refusal;
     }
     let request: AudioOutputChoice = match object_body(body) {

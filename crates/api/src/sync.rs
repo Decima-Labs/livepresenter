@@ -189,9 +189,9 @@ pub struct SyncPass {
     pub pushed: u32,
     /// Changes from other engines, taken into this library.
     pub applied: u32,
-    /// Files in the folder that didn't open with the key, weren't where they were written, or
-    /// held something this library refuses; none of them changed anything, and each is tried
-    /// again next pass in case it was only half synced.
+    /// Files in the folder that couldn't be read, didn't open with the key, weren't where they
+    /// were written, or need a newer LivePresenter; none of them changed anything. Each is read
+    /// again once it changes, and an item that needs a newer LivePresenter counts on every pass.
     pub refused: u32,
 }
 

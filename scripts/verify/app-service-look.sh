@@ -3,7 +3,7 @@
 # through `app_drive.sh`. It checks that the song editor opened from a playlist item offers Theme and background in
 # that playlist only; that with it ticked, a theme and a background picked go on the playlist item, the song itself
 # keeps its own look, and the item's slides use the item's theme and background; that unticking it puts the item
-# back to the song's own look; that fixing a typo in the editor leaves the song without a theme of its own; and that
+# back to the song's own look, both keeping the item's arrangement, macro and advance time; that fixing a typo in the editor leaves the song without a theme of its own; and that
 # choosing a church theme for Songs in Setup's Themes shows every song without its own theme in it. A volunteer can
 # dress a song for one service without changing it for the rest, and set the church's look for every song in one
 # place.
@@ -25,16 +25,19 @@ import json, sys
 json.dump({
     "id": "harbour-lights", "title": "Harbour Lights",
     "sections": [{"id": "verse-1", "text": "Lanterns on the harbour wall\nCalling every boat home"}],
+    "arrangements": [{"name": "Twice", "order": ["verse-1", "verse-1"]}],
 }, open(f"{sys.argv[1]}/song.json", "w"))
 PY
+item='{"kind":"song","song":"harbour-lights","arrangement":"Twice","macro":"dim","advance_s":20}'
 start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin"
-"$cli" song add "$files/song.json" > /dev/null 2>> "$log"
+setup_to /dev/null "$cli" song add "$files/song.json"
 "$cli" media import "$files/red.png" --id red --name "Red card" > /dev/null 2>> "$log"
 "$cli" theme export lyrics --out "$files/church.json" > /dev/null 2>> "$log"
 setup python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["theme"].update(id="grace-church", name="Grace Church", background="#203040"); json.dump(v, open(sys.argv[1],"w"))' "$files/church.json"
 "$cli" theme import "$files/church.json" > /dev/null 2>> "$log"
+setup_to /dev/null "$cli" macro add dim "Dim the room" <<< '[{"area":"live","type":"clear"}]'
 "$cli" playlist create sunday "Sunday Morning" > /dev/null 2>> "$log"
-"$cli" playlist add sunday '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log"
+setup_to /dev/null "$cli" playlist add sunday "$item"
 
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
 
@@ -49,11 +52,11 @@ picked="$(ui dressed edTheme)"
 "$cli" song show harbour-lights > "$evidence/song.json" 2>> "$log"
 "$cli" library slides "$(python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["items"][0]))' "$evidence/sunday.json")" > "$evidence/item-slides.json" 2>> "$log"
 "$cli" library slides '{"kind":"song","song":"harbour-lights"}' > "$evidence/song-slides.json" 2>> "$log"
-python3 -I - "$evidence" "$picked" <<'PY' && ok "the picked theme ($picked) and Red card went on Sunday Morning's item and its slides; the song kept its own look" || fail "after dressing the item: $(cat "$evidence/dressed.json") item $(cat "$evidence/sunday.json") song $(cat "$evidence/song.json")"
+python3 -I - "$evidence" "$picked" "$item" <<'PY' && ok "the picked theme ($picked) and Red card went on Sunday Morning's item and its slides beside its arrangement, macro and advance time; the song kept its own look" || fail "after dressing the item: $(cat "$evidence/dressed.json") item $(cat "$evidence/sunday.json") song $(cat "$evidence/song.json")"
 import json, sys
 ev, picked = sys.argv[1], sys.argv[2]
 item = json.load(open(f"{ev}/sunday.json"))["items"][0]
-assert item == {"kind": "song", "song": "harbour-lights", "theme": picked, "background": "red"}, item
+assert item == {**json.loads(sys.argv[3]), "theme": picked, "background": "red"}, item
 song = json.load(open(f"{ev}/song.json"))
 assert "theme" not in song and "background" not in song, song
 slides = lambda name: json.load(open(f"{ev}/{name}"))
@@ -65,7 +68,7 @@ PY
 
 ask undressed 'd.$("#edSvc").click();await d.until(s=>!s.svc&&s.saved==="Saved")'
 "$cli" playlist show sunday > "$evidence/sunday-after.json" 2>> "$log"
-[ "$(python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["items"][0], sort_keys=True))' "$evidence/sunday-after.json")" = '{"kind": "song", "song": "harbour-lights"}' ] && [ "$(ui undressed saved)" = Saved ] \
+python3 -I -c 'import json,sys; sys.exit(json.load(open(sys.argv[1]))["items"][0] != json.loads(sys.argv[2]))' "$evidence/sunday-after.json" "$item" && [ "$(ui undressed saved)" = Saved ] \
   && ok "unticking puts Sunday Morning's item back to the song's own look" \
   || fail "after unticking: $(cat "$evidence/sunday-after.json")"
 

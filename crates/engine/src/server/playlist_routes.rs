@@ -1,13 +1,14 @@
 //! The playlists' routes: a service's running order, built and reordered a cue at a time.
 
-use axum::extract::rejection::{JsonRejection, PathRejection};
-use axum::extract::{Extension, Path, State};
+use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
+use axum::extract::{Extension, Path, Query, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use livepresenter_api::library::{Playlist, PlaylistId};
+use livepresenter_api::library::{Cue, Playlist, PlaylistId};
 use livepresenter_api::playlists::{
-    PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistName, PlaylistTheme,
+    PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistName, PlaylistRemove, PlaylistReplace,
+    PlaylistTheme,
 };
 use livepresenter_api::{ProblemCode, Scope, routes};
 
@@ -18,6 +19,7 @@ use crate::tokens::Caller;
 
 type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
 type Id = Result<Path<String>, PathRejection>;
+type Place = Result<Path<(String, u32)>, PathRejection>;
 
 pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
     let write = |route| guarded(Access::Scope(Scope::LibraryWrite), route);
@@ -28,7 +30,7 @@ pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
             guarded(Access::Scope(Scope::LibraryRead), get(show)).merge(write(delete(remove))),
         )
         .route(routes::PLAYLIST_ITEMS, write(post(add)))
-        .route(routes::PLAYLIST_ITEM, write(delete(take_out)))
+        .route(routes::PLAYLIST_ITEM, write(delete(take_out).put(replace)))
         .route(routes::PLAYLIST_MOVE, write(post(reorder)))
         .route(routes::PLAYLIST_FOLDER, write(post(file)))
         .route(routes::PLAYLIST_NAME, write(post(rename)))
@@ -102,22 +104,57 @@ async fn add(
 async fn take_out(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
-    path: Result<Path<(String, u32)>, PathRejection>,
+    path: Place,
+    query: Result<Query<PlaylistRemove>, QueryRejection>,
 ) -> Response {
-    let Ok(Path((id, at))) = path else {
+    let (id, at) = match place(path) {
+        Ok(place) => place,
+        Err(response) => return *response,
+    };
+    let Ok(Query(PlaylistRemove { was })) = query else {
         return problem(
             ProblemCode::InvalidRequest,
-            "the path names a playlist and a place in it, counting from 0",
+            "the query takes only was, the cue expected at that place, as JSON",
         );
     };
-    match playlist_id(Ok(id)) {
-        Ok(id) => logged(
+    let Ok(was) = was.map(|was| serde_json::from_str::<Cue>(&was)).transpose() else {
+        return problem(ProblemCode::InvalidRequest, "was isn't a cue as JSON");
+    };
+    logged(
+        &caller,
+        "removed from",
+        shared.songs.playlist_remove(&id, at, was.as_ref()),
+    )
+}
+
+async fn replace(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    path: Place,
+    body: Body,
+) -> Response {
+    let (id, at) = match place(path) {
+        Ok(place) => place,
+        Err(response) => return *response,
+    };
+    match object_body::<PlaylistReplace>(body) {
+        Ok(to) => logged(
             &caller,
-            "removed from",
-            shared.songs.playlist_remove(&id, at),
+            "changed an item in",
+            shared.songs.playlist_replace(&id, at, to),
         ),
         Err(response) => *response,
     }
+}
+
+fn place(path: Place) -> Result<(PlaylistId, u32), Box<Response>> {
+    let Ok(Path((id, at))) = path else {
+        return Err(Box::new(problem(
+            ProblemCode::InvalidRequest,
+            "the path names a playlist and a place in it, counting from 0",
+        )));
+    };
+    Ok((playlist_id(Ok(id))?, at))
 }
 
 async fn reorder(
@@ -131,7 +168,7 @@ async fn reorder(
         Err(response) => return *response,
     };
     match object_body::<PlaylistMove>(body) {
-        Ok(step) => logged(&caller, "reordered", shared.songs.playlist_move(&id, step)),
+        Ok(step) => logged(&caller, "reordered", shared.songs.playlist_move(&id, &step)),
         Err(response) => *response,
     }
 }

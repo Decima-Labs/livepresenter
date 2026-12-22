@@ -10,7 +10,7 @@ use livepresenter_api::command::{Command, LiveCmd, ShowCue};
 use livepresenter_api::library::{BackingTrack, Cue, Label, MediaId, PlaylistPlace, SongId};
 use livepresenter_api::{Live, ProblemCode};
 
-use super::{Shared, UserEvent, ask, holding, no_turn, perform, placed};
+use super::{Shared, UserEvent, ask, holding, perform, placed};
 
 /// How often a following song checks where its track is.
 const LOOK: Duration = Duration::from_millis(25);
@@ -173,9 +173,12 @@ async fn follow(shared: &Shared, follow: Follow) {
             .peek()
             .filter(|(at, _)| playing.position_ms >= u64::from(*at))
             .map(|(_, slide)| *slide);
-        let turn = match due {
-            Some(_) => holding(std::sync::Arc::clone(&shared.live).lock_owned().await),
-            None => no_turn(),
+        let due = match due {
+            Some(slide) => Some((
+                slide,
+                holding(std::sync::Arc::clone(&shared.live).lock_owned().await),
+            )),
+            None => None,
         };
         let Ok(state) = ask(&shared.proxy, None, UserEvent::State).await else {
             break;
@@ -189,7 +192,7 @@ async fn follow(shared: &Shared, follow: Follow) {
         if !live.same_item(&cue) {
             break;
         }
-        let Some(slide) = due else {
+        let Some((slide, turn)) = due else {
             continue;
         };
         times.next();

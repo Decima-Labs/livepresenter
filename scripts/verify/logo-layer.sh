@@ -60,7 +60,7 @@ run live next
 [ "$(now other)" = "harbour-lights 2 sunday/0 | banner" ] && ok "another picture up over the whole screen leaves Next stepping on" || fail "Next with another prop up: $(now other)"
 
 run prop clear
-run settings set
+run settings set --clear logo
 run live back
 run prop show crest
 run live next

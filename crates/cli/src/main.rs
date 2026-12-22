@@ -44,6 +44,7 @@ use livepresenter_api::{
     Pause, Play, ProblemCode, Seek, SetLoop, ShowCue, ShowText, SlideText, Stop, ThemeFile,
     ThemeFileFormat, ThemeId, TokenKind, TokenName,
 };
+use serde_json::{Map, Value, json};
 
 #[derive(Debug, Parser)]
 #[command(
@@ -235,29 +236,32 @@ enum MediaAction {
     /// Swap a media item's file with another item's of the same kind, each keeping its name and
     /// volume while a turn or flip goes with its file; the same swap again puts both back
     Swap { id: String, with: String },
-    /// Set how a picture or video fills the screen (fit, fill or stretch), where a video starts
-    /// and ends, in milliseconds, and whether it loops; a start or end left out plays from the
-    /// start or to the end, and a video without --loops stops at its end. --soft dissolves across
-    /// the loop point and is ignored without --loops
+    /// Change how a picture or video fills the screen (fit, fill or stretch), where a video starts
+    /// and ends, in milliseconds, and whether it loops; a setting left out stays as it is. --soft
+    /// dissolves across the loop point and is ignored when the video doesn't loop
     Settings {
         id: String,
-        #[arg(long, default_value = "fit")]
-        scaling: String,
-        /// Turn it clockwise on the screens: none, right, half or left
-        #[arg(long, default_value = "none")]
-        rotation: String,
-        /// Mirror it left to right, before any turn
         #[arg(long)]
-        flip: bool,
+        scaling: Option<String>,
+        /// Turn it clockwise on the screens: none, right, half or left
+        #[arg(long)]
+        rotation: Option<String>,
+        /// Mirror it left to right, before any turn; --flip=false stops
+        #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+        flip: Option<bool>,
         #[arg(long)]
         start_ms: Option<u64>,
         #[arg(long)]
         end_ms: Option<u64>,
+        /// Loop it; --loops=false stops it at its end
+        #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+        loops: Option<bool>,
+        /// Dissolve from the last frame into the first when the video loops; --soft=false cuts
+        #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+        soft: Option<bool>,
+        /// Play it from its start, or to its end, again
         #[arg(long)]
-        loops: bool,
-        /// Dissolve from the last frame into the first when the video loops
-        #[arg(long)]
-        soft: bool,
+        clear: Vec<MediaTrim>,
     },
     /// Put a media item in a folder on its shelf, or take it out of the one it's in with no folder
     Folder {
@@ -265,6 +269,12 @@ enum MediaAction {
         #[arg(long)]
         folder: Option<String>,
     },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum MediaTrim {
+    StartMs,
+    EndMs,
 }
 
 #[derive(Debug, Subcommand)]
@@ -284,34 +294,47 @@ enum BackupAction {
 enum SettingsAction {
     /// Print them as JSON
     Show,
-    /// Replace them; a setting left out goes back to its default, and the quick list of people
-    /// and the clear groups stay as they are unless given
+    /// Change the settings given and keep the rest; --clear puts one back to its default
     Set {
-        /// At most this many verses on a Bible slide; left out, as many as fit
+        /// At most this many verses on a Bible slide; cleared, as many as fit
         #[arg(long)]
         verses_per_slide: Option<std::num::NonZeroU8>,
         /// The church's CCLI copyright licence number, shown in a song's copyright line
         #[arg(long)]
         ccli_licence: Option<livepresenter_api::settings::LicenceNumber>,
         /// The theme the stream screen's words and the Words Overlay are drawn in, such as
-        /// lower-third; left out, the stream shows the room's words
+        /// lower-third; cleared, the stream shows the room's words
         #[arg(long)]
         stream_theme: Option<String>,
         /// The theme every song is shown in unless it has its own, such as a church's own theme;
-        /// left out, the starter lyrics theme
+        /// cleared, the starter lyrics theme
         #[arg(long)]
         song_theme: Option<String>,
         /// The church's logo, a picture from Media that F12 puts on every screen
         #[arg(long)]
         logo: Option<String>,
-        /// The theme lower thirds are set in; left out, the starter lower third
+        /// The theme lower thirds are set in; cleared, the starter lower third
         #[arg(long)]
         lower_third_theme: Option<String>,
         /// The clear groups as JSON, such as
         /// `'[{"name":"Words and props","icon":"words","layers":["slide","props"]}]'`; `[]` removes them
         #[arg(long)]
         clear_groups: Option<String>,
+        /// Put this setting back to its default; repeat it for more
+        #[arg(long)]
+        clear: Vec<Clearable>,
     },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum Clearable {
+    VersesPerSlide,
+    CcliLicence,
+    StreamTheme,
+    SongTheme,
+    Logo,
+    LowerThirdTheme,
+    ClearGroups,
 }
 
 #[derive(Debug, Subcommand)]
@@ -596,7 +619,7 @@ fn mcp_install(
         grant: grant(Kind::Agent, &scopes)?,
     })?;
     let program = std::env::current_exe().context("finding this program's own path")?;
-    let mut env = serde_json::Map::new();
+    let mut env = Map::new();
     env.insert("LIVEPRESENTER_TOKEN".into(), minted.token.into());
     if explicit_home {
         env.insert("LIVEPRESENTER_HOME".into(), serde_json::json!(home));
@@ -851,6 +874,24 @@ fn backup(action: BackupAction, client: &Client) -> Result<String> {
     })
 }
 
+/// What to change: the settings `given` that aren't null, and each of `clear` as null, which puts it
+/// back to its default.
+fn changes(given: Value, clear: &[impl ValueEnum]) -> Result<Map<String, Value>> {
+    let mut change: Map<String, Value> = serde_json::from_value(given)?;
+    change.retain(|_, value| !value.is_null());
+    for option in clear.iter().filter_map(ValueEnum::to_possible_value) {
+        let option = option.get_name();
+        let cleared = change.insert(option.replace('-', "_"), Value::Null);
+        if cleared.is_some_and(|value| !value.is_null()) {
+            bail!("--{option} and --clear {option} can't both be given");
+        }
+    }
+    if change.is_empty() {
+        bail!("give at least one setting to change; --help lists them");
+    }
+    Ok(change)
+}
+
 fn settings(action: &SettingsAction, client: &Client) -> Result<String> {
     Ok(match action {
         SettingsAction::Show => serde_json::to_string(&client.settings()?)?,
@@ -862,29 +903,22 @@ fn settings(action: &SettingsAction, client: &Client) -> Result<String> {
             logo,
             lower_third_theme,
             clear_groups,
+            clear,
         } => {
-            let kept = client.settings()?;
-            let clear_groups = match clear_groups {
-                Some(groups) => serde_json::from_str(groups)?,
-                None => kept.clear_groups,
-            };
-            serde_json::to_string(
-                &client.settings_set(&livepresenter_api::settings::Settings {
-                    verses_per_slide: *verses_per_slide,
-                    ccli_licence: *ccli_licence,
-                    stream_theme: stream_theme.clone().map(ThemeId::try_from).transpose()?,
-                    song_theme: song_theme.clone().map(ThemeId::try_from).transpose()?,
-                    logo: logo.clone().map(MediaId::try_from).transpose()?,
-                    lower_third_theme: lower_third_theme
-                        .clone()
-                        .map(ThemeId::try_from)
-                        .transpose()?,
-                    people: kept.people,
-                    welcomed: kept.welcomed,
-                    outputs: kept.outputs,
-                    clear_groups,
-                })?,
-            )?
+            let clear_groups: Option<Vec<livepresenter_api::settings::ClearGroup>> = clear_groups
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()?;
+            let given = json!({
+                "verses_per_slide": verses_per_slide,
+                "ccli_licence": ccli_licence,
+                "stream_theme": stream_theme,
+                "song_theme": song_theme,
+                "logo": logo,
+                "lower_third_theme": lower_third_theme,
+                "clear_groups": clear_groups,
+            });
+            serde_json::to_string(&client.settings_change(&changes(given, clear)?)?)?
         }
     })
 }
@@ -960,19 +994,19 @@ fn media(action: MediaAction, client: &Client) -> Result<String> {
             end_ms,
             loops,
             soft,
+            clear,
         } => {
-            let settings = livepresenter_api::library::MediaSettings {
-                scaling: serde_json::from_value(serde_json::Value::from(scaling))
-                    .context("scaling is fit, fill or stretch")?,
-                rotation: serde_json::from_value(serde_json::Value::from(rotation))
-                    .context("rotation is none, right, half or left")?,
-                flip,
-                start_ms,
-                end_ms,
-                loops,
-                soft,
-            };
-            serde_json::to_string(&client.media_settings(&MediaId::try_from(id)?, &settings)?)?
+            let given = json!({
+                "scaling": scaling,
+                "rotation": rotation,
+                "flip": flip,
+                "start_ms": start_ms,
+                "end_ms": end_ms,
+                "loops": loops,
+                "soft": soft,
+            });
+            let change = changes(given, &clear)?;
+            serde_json::to_string(&client.media_settings_change(&MediaId::try_from(id)?, &change)?)?
         }
         MediaAction::Delete { id } => {
             serde_json::to_string(&client.media_delete(&MediaId::try_from(id)?)?)?

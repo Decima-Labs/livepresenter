@@ -14,9 +14,10 @@ mod pass;
 
 use anyhow::{Context, Result, bail};
 use hmac::{Hmac, KeyInit, Mac};
+use livepresenter_api::home;
 use livepresenter_api::sync::{
-    LIBRARY_FOLDER, SyncCode, SyncConflict, SyncCreated, SyncLastPass, SyncMedia, SyncPass,
-    SyncStatus,
+    LIBRARY_FOLDER, SyncCode, SyncConflict, SyncCreated, SyncKind, SyncLastPass, SyncMedia,
+    SyncPass, SyncStatus,
 };
 use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags};
 use rustix::io::Errno;
@@ -105,7 +106,9 @@ pub enum Refusal {
 impl Sharing {
     /// # Errors
     /// `sync.json` can't be read, or isn't one this engine wrote.
-    pub fn open(path: PathBuf, memory_path: PathBuf) -> Result<Self> {
+    pub fn open(dir: &Path) -> Result<Self> {
+        let path = dir.join(home::SYNC_FILE);
+        let memory_path = dir.join(home::SYNC_STATE_FILE);
         let move_aside = || {
             format!(
                 "{} isn't a valid sync file; move it aside to stop sharing the library",
@@ -121,7 +124,16 @@ impl Sharing {
             ),
             None => None,
         };
-        let memory = pass::Memory::load_or_rebuild(&memory_path);
+        let mut memory = pass::Memory::load_or_rebuild(&memory_path);
+        let missing = |kind| {
+            let file = match kind {
+                SyncKind::Song => home::SONGS_FILE,
+                SyncKind::Playlist => home::PLAYLISTS_FILE,
+                SyncKind::Theme => home::THEMES_FILE,
+            };
+            !dir.join(file).exists()
+        };
+        memory.take_back(missing, &memory_path);
         let report = Report {
             library: memory.library().to_owned(),
             last: None,
@@ -235,7 +247,7 @@ impl Sharing {
         let key = random::<KEY_BYTES>().map_err(Refusal::Store)?;
         let joined = Joined {
             library: hex(&random::<16>().map_err(Refusal::Store)?),
-            device: hex(&random::<8>().map_err(Refusal::Store)?),
+            device: device_id().map_err(Refusal::Store)?,
             folder,
             key: hex(&key),
         };
@@ -285,7 +297,7 @@ impl Sharing {
         }
         let joined = Joined {
             library: header.library,
-            device: hex(&random::<8>().map_err(Refusal::Store)?),
+            device: device_id().map_err(Refusal::Store)?,
             folder,
             key: hex(&key),
         };
@@ -587,6 +599,15 @@ fn check(key: &[u8; KEY_BYTES], library: &str) -> [u8; 32] {
     mac.update(CHECK_LABEL);
     mac.update(library.as_bytes());
     mac.finalize().into_bytes().into()
+}
+
+/// Lower the later it is made, since the higher id wins a tie: a Mac that joins with its own item
+/// under a shared item's id loses to the one that shared it first. Nearly every id that older
+/// versions picked at random is higher still.
+fn device_id() -> Result<String> {
+    let now = u32::try_from(jiff::Timestamp::now().as_second())?;
+    let left = u32::MAX - now;
+    Ok(format!("00{left:08x}{}", hex(&random::<3>()?)))
 }
 
 /// The key as people type it: base32 in groups of four, such as ABCD-EFGH-….

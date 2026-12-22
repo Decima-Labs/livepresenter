@@ -185,10 +185,7 @@ fn run() -> Result<()> {
             layouts: shelf::Shelf::open(dir.join(livepresenter_api::home::LAYOUTS_FILE))?,
             stage_layouts: shelf::Shelf::open(dir.join(STAGE_LAYOUTS_FILE))?,
             looks: shelf::Shelf::open(dir.join(livepresenter_api::home::LOOKS_FILE))?,
-            sync: sync::Sharing::open(
-                dir.join(livepresenter_api::home::SYNC_FILE),
-                dir.join(livepresenter_api::home::SYNC_STATE_FILE),
-            )?,
+            sync: sync::Sharing::open(dir)?,
             backups: backups::Backups::open(dir.join(livepresenter_api::home::BACKUPS_DIR))?,
             planning_center: planning_center::PlanningCenter::open(dir.join(PLANNING_CENTER_FILE))?,
             settings: settings::Store::open(dir.join(SETTINGS_FILE))?,

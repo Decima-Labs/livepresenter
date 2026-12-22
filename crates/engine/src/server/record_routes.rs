@@ -7,7 +7,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
 use livepresenter_api::record::RecordStart;
-use livepresenter_api::{ProblemCode, Scope, routes};
+use livepresenter_api::{ArmedScope, ProblemCode, Scope, routes};
 
 use super::{Access, Shared, guarded, object_body, problem, unarmed_agent};
 use crate::app::UserEvent;
@@ -24,7 +24,7 @@ pub(super) fn routes() -> Router<Shared> {
 }
 
 /// Records on in a new file when the engine last stopped mid-recording without meaning to.
-pub(super) async fn resume(shared: &Shared) {
+pub(super) async fn resume(shared: Shared) {
     let recorder = shared.bus.taps().record.clone();
     let tools = shared.media.tools().ok();
     let size = crate::render::canvas();
@@ -48,7 +48,7 @@ async fn start(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LiveControl) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::LiveControl) {
         return refusal;
     }
     let request: RecordStart = match object_body(body) {
@@ -75,13 +75,14 @@ async fn start(
 }
 
 async fn stop(State(shared): State<Shared>, Extension(caller): Extension<Caller>) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LiveControl) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::LiveControl) {
         return refusal;
     }
     let recorder = shared.bus.taps().record.clone();
     match tokio::task::spawn_blocking(move || recorder.stop()).await {
         Ok(Ok(status)) => {
             tracing::info!(by = caller.id, "recording stopped");
+            let _ = shared.proxy.send_event(UserEvent::Record);
             Json(status).into_response()
         }
         Ok(Err(refusal)) => refused(&refusal),

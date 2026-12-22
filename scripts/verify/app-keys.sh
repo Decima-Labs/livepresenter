@@ -9,8 +9,8 @@
 # sheet's Open ProPresenter guide button asks the app to open that page; that ⌘F puts the cursor in the
 # library's search box; that Esc there empties the box without clearing the screens; and that a clicker's Page Down
 # and Page Up step the slides with the cursor in that box and with a sheet open, F1 clears the screens over a sheet,
-# Esc closes a sheet without clearing them, the Next and Back buttons show the first keys the sheet lists for them, and Space after F1 goes on from the slide after the one cleared, as in
-# ProPresenter.
+# Esc closes a sheet without clearing them, the Next and Back buttons show the first keys the sheet lists for them, Space after F1 goes on from the slide after the one cleared, as in
+# ProPresenter, and Esc held down asks for a second press, which still clears.
 # Paths: ^crates/app/
 # Paths: ^docs/coming-from-propresenter\.md$
 loop=app-keys
@@ -33,7 +33,7 @@ seen = json.load(open(sys.argv[1]))["keys"]
 want = [
     "Clear", "Clear all = F1", "Clear all, pressed twice = Esc", "Clear words = F2", "Clear media = F3", "Clear props = F4", "Fade audio = F5", "Clear message = F6", "Clear announcements = F7", "Clear lower third = F8", "Logo = F12", "Unfreeze the screens = U",
     "Slides", "Next slide, or the picked item's first when nothing is up; after the last, the next item or the background = → or Space or Page Down", "Previous slide = ← or Page Up", "Go to the slide with that number, counting from 1 = 0–9 then ↩", "Show the slide picked with Jump to, or the picture picked with a click = ↩",
-    "Playlist", "Move the open playlist item up = ⌥↑", "Move the open playlist item down = ⌥↓", "Add the picked song to the playlist beside the library, after its live item, to run next = ⇧↩", "Add the picked song to the playlist beside the library, after its open item = ↩", "Undo the last playlist add, replace or move, group transition, or turn of what's on screen = ⌘Z",
+    "Playlist", "Move the open playlist item up = ⌥↑", "Move the open playlist item down = ⌥↓", "Add the picked song to the playlist beside the library, after its live item, to run next = ⇧↩", "Add the picked song to the playlist beside the library, after its open item = ↩", "Undo the last playlist add, replace, move or removal, group transition, or turn of what's on screen = ⌘Z",
     "Put back", "Show again what Put back took down = ⇧Z", "Put back what was showing before, a slide or a look, up to five changes back = Z or ⌘Z",
     "Song groups", "Next group whose name starts with the letter, like C for Chorus = A–Z", "That verse = 1–9",
     "Library", "Pick the next item in the list = ↓", "Pick the item before = ↑", "Search the library = ⌘F", "Look up a Bible passage = ⌘B", "Bigger slides = ⌘+", "Smaller slides = ⌘-",
@@ -110,5 +110,12 @@ ask sheet-f1 "$(press document '{key:"/",metaKey:true}')await d.until(s=>s.open)
   && ok "Esc over a sheet leaves the screens alone, and F1 over a sheet clears them" || fail "clear keys over a sheet: after Esc $after_esc, after F1 $(live_at)"
 ask space-after-clear "d.\$(\"#sheetKeys\").close();await d.until(s=>!s.open);$(press document '{key:" "}')await d.hold(800)"
 [ "$(live_at)" = "steps 2" ] && ok "Space after F1 puts up the slide after the one cleared, as in ProPresenter" || fail "Space after Clear all: live $(live_at)"
+
+repeat="$(press document.body '{key:"Escape",repeat:true}')"
+ask esc-held "$(press document.body '{key:"Escape"}')$repeat$repeat$repeat"'await d.hold(500)'
+held_at="$(live_at)"
+ask esc-again "$(press document.body '{key:"Escape"}')"'await d.hold(500)'
+[ "$held_at" = "steps 2" ] && [ "$(ui esc-held clearedToast)" = "Press Esc again to clear all" ] && [ "$(live_at)" = "nothing " ] \
+  && ok "Esc held down clears nothing and asks for a second press, which clears" || fail "Esc held down: live $held_at, app $(cat "$evidence/esc-held.json"), after a second press $(live_at)"
 
 finish

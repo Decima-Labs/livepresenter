@@ -100,19 +100,7 @@ far() {
 }
 bearer() { printf 'Authorization: Bearer %s' "$1"; }
 # Sends one OSC message as a lighting desk would: $1 the host, $2 the address, then its string arguments.
-osc() {
-  python3 -I - "$port" "$@" <<'PY'
-import socket, sys
-def padded(text):
-    data = text.encode() + b"\0"
-    return data + b"\0" * (-len(data) % 4)
-port, host, address, strings = int(sys.argv[1]), sys.argv[2], sys.argv[3], sys.argv[4:]
-message = padded(address) + padded("," + "s" * len(strings)) + b"".join(padded(s) for s in strings)
-sender = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
-sender.setsockopt(socket.SOL_SOCKET, socket.SO_SNDBUF, 65535)
-sender.sendto(message, (host, port))
-PY
-}
+osc() { python3 -I "$root/scripts/verify/osc_send.py" "$port" "$@"; }
 live_shows() { "$cli" live status 2> /dev/null < /dev/null | grep -qF "$1"; }
 listening() { curl -s -o /dev/null -m 2 "http://127.0.0.1:$port/"; }
 # Step $1 should answer $2 with the problem code $3.

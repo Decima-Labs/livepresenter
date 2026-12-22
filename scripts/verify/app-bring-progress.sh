@@ -85,7 +85,16 @@ kept="${kept%% of 601 songs}"
   && ok "Esc does what Cancel does: the sheet stays, the bring stops after the song under way, keeps the $kept songs that landed, and offers to bring over the rest and the playlists" \
   || fail "Esc while bringing: library holds $(songs) songs and $(playlists) playlists, app $(cat "$evidence/stopped.json")"
 
-ask rest 'd.$("#batchRest").click();await d.until(s=>s.sheet&&!s.doneOff)'
+# A busy Mac can take minutes over the rest, so this waits as long as the count keeps moving and fails once 30 s bring
+# fewer than 10 songs: with the engine hung each song still counts as it times out, one every 10 s. Each ask
+# lasts at most 60 s, inside the time ask gives the app to answer.
+step=rest-0
+ask "$step" 'd.$("#batchRest").click();window.moved={now:-10,at:performance.now()}'
+while [ "$(ui "$step" doneOff)" = True ]; do
+  step="rest-$((${step#rest-} + 1))"
+  ask "$step" 'const end=performance.now()+60000,moved=window.moved;for(;;){const s=d.snap(""),at=performance.now();if(s.sheet&&!s.doneOff)break;if(s.now<moved.now||s.now>=moved.now+10)Object.assign(moved,{now:s.now,at});else if(at-moved.at>=30000)throw new Error("30s brought fewer than 10 songs, "+moved.now+" to "+s.now+" of "+s.max);if(at>=end)break;await d.hold(100)}'
+done
+setup cp "$evidence/$step.json" "$evidence/rest.json"
 [ "$(ui rest head)" = "Brought over 600 of 601 songs and 1 playlist" ] && [ "$(songs)" = 600 ] && [ "$(playlists)" = 1 ] \
   && [ "$(ui rest bar)" = False ] && [ "$(ui rest cancel)" = hidden ] && [ -z "$(ui rest skipped)" ] && [ "$(ui rest rest)" = False ] \
   && [[ "$(ui rest groups)" == '["failed:Needs a look (1)", '* ]] && [[ "$(ui rest groups)" != *already:* ]] && [ "$(ui rest retry)" = "Try it again" ] \

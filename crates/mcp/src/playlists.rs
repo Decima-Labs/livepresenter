@@ -2,7 +2,7 @@
 
 use livepresenter_api::client::Client;
 use livepresenter_api::library::{Cue, Label, Playlist, PlaylistId};
-use livepresenter_api::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove};
+use livepresenter_api::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistReplace};
 use schemars::JsonSchema;
 use schemars::generate::SchemaSettings;
 use serde::Deserialize;
@@ -17,6 +17,7 @@ pub(crate) enum PlaylistTool {
     Show,
     Create,
     Add,
+    Replace,
     Remove,
     Move,
     Folder,
@@ -47,6 +48,17 @@ struct Add {
 
 #[derive(Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
+struct Replace {
+    id: PlaylistId,
+    /// The place of the cue to replace, counting from 0
+    at: u32,
+    cue: Cue,
+    /// The cue expected there; the change is refused when that place holds another
+    was: Option<Cue>,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
 struct Remove {
     id: PlaylistId,
     /// The place of the cue to take out, counting from 0
@@ -70,11 +82,12 @@ struct Folder {
 }
 
 impl PlaylistTool {
-    pub(crate) const ALL: [Self; 8] = [
+    pub(crate) const ALL: [Self; 9] = [
         Self::List,
         Self::Show,
         Self::Create,
         Self::Add,
+        Self::Replace,
         Self::Remove,
         Self::Move,
         Self::Folder,
@@ -87,6 +100,7 @@ impl PlaylistTool {
             Self::Show => "playlist",
             Self::Create => "playlist_create",
             Self::Add => "playlist_add",
+            Self::Replace => "playlist_replace",
             Self::Remove => "playlist_remove",
             Self::Move => "playlist_move",
             Self::Folder => "playlist_folder",
@@ -118,6 +132,10 @@ impl PlaylistTool {
                 "Put a song, passage or media cue in a playlist, at a place or at the end",
                 generator.root_schema_for::<Add>().to_value(),
             ),
+            Self::Replace => (
+                "Put a cue in place of the one at a place in a playlist, such as the same song with another theme",
+                generator.root_schema_for::<Replace>().to_value(),
+            ),
             Self::Remove => (
                 "Take the cue at a place out of a playlist",
                 generator.root_schema_for::<Remove>().to_value(),
@@ -141,7 +159,7 @@ impl PlaylistTool {
             "inputSchema": schema,
             "annotations": {
                 "readOnlyHint": matches!(self, Self::List | Self::Show),
-                "destructiveHint": matches!(self, Self::Remove | Self::Delete),
+                "destructiveHint": matches!(self, Self::Replace | Self::Remove | Self::Delete),
                 "openWorldHint": false,
             },
         })
@@ -170,11 +188,21 @@ impl PlaylistTool {
             Self::Add => self.with(arguments, |Add { id, cue, at }| {
                 as_text(client.playlist_add(&id, &PlaylistAdd { cue, at }))
             }),
+            Self::Replace => self.with(arguments, |Replace { id, at, cue, was }| {
+                as_text(client.playlist_replace(&id, at, &PlaylistReplace { cue, was }))
+            }),
             Self::Remove => self.with(arguments, |Remove { id, at }| {
-                as_text(client.playlist_remove(&id, at))
+                as_text(client.playlist_remove(&id, at, None))
             }),
             Self::Move => self.with(arguments, |Move { id, from, to }| {
-                as_text(client.playlist_move(&id, PlaylistMove { from, to }))
+                as_text(client.playlist_move(
+                    &id,
+                    &PlaylistMove {
+                        from,
+                        to,
+                        was: None,
+                    },
+                ))
             }),
             Self::Folder => self.with(arguments, |Folder { id, folder }| {
                 as_text(client.playlist_folder(&id, &PlaylistFolder { folder }))

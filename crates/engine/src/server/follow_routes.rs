@@ -1,10 +1,10 @@
 //! A backup Mac's routes, and the beat that shows on this Mac what the main shows
 //! ([`crate::follow`]). While following, the beat is the only thing that changes the screens; it
-//! holds the turn for each pass, and taking over takes the turn too, so nothing from the main
+//! holds the turn for each pass, but for a camera still starting, and taking over takes the turn too, so nothing from the main
 //! lands after a person takes over.
 
-use std::sync::Arc;
-use std::time::Duration;
+use std::sync::{Arc, Mutex, PoisonError};
+use std::time::{Duration, Instant};
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Extension, State};
@@ -13,17 +13,19 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use livepresenter_api::command::{Clear, Command, LiveCmd, Pause, Play, Seek, ShowCue, ShowText};
 use livepresenter_api::follow::{FollowSet, FollowStatus};
-use livepresenter_api::library::TimerId;
+use livepresenter_api::library::{Slide, TimerId};
 use livepresenter_api::messages::{ClearMessage, ShowMessage};
 use livepresenter_api::props::{ClearProp, ShowProp, ShownProp};
-use livepresenter_api::screens::{ClearStageNote, Freeze, Look, SetLook, StageNote, Unfreeze};
+use livepresenter_api::screens::{
+    ClearStageNote, Freeze, Look, SetLook, StageNote, Unfreeze, WordsCleared,
+};
 use livepresenter_api::stage::StageScreen;
 use livepresenter_api::stage_layouts::SetStageLayout;
 use livepresenter_api::timers::TimerReading;
 use livepresenter_api::{Live, ProblemCode, Scope, State as LiveState, routes};
 
 use super::{
-    Access, Door, Shared, UserEvent, ask, guarded, no_turn, object_body, perform_now, problem,
+    Access, Door, Shared, Turn, UserEvent, ask, guarded, holding, object_body, perform_now, problem,
 };
 use crate::app::{Ticket, TimerOp};
 use crate::follow::{Mode, Refusal};
@@ -32,6 +34,8 @@ use crate::tokens::Caller;
 const BEAT: Duration = Duration::from_millis(500);
 /// A playing video further than this from the main's is moved to the main's place.
 const DRIFT_MS: u64 = 1500;
+/// How long after starting a camera that failed to start it again.
+const CAMERA_AGAIN: Duration = Duration::from_secs(10);
 const DETAIL_MAX_BYTES: usize = 16 * 1024;
 
 type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
@@ -183,16 +187,18 @@ async fn switched(shared: Shared, caller: Caller, door: Door, body: Body, mode: 
 pub(super) async fn every_beat(shared: Shared) {
     let mut beats = tokio::time::interval(BEAT);
     beats.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+    let mut camera = None;
     loop {
         beats.tick().await;
         if shared.follow.mode() != Mode::Following {
+            camera = None;
             continue;
         }
         let follow = Arc::clone(&shared.follow);
         match tokio::task::spawn_blocking(move || follow.fetch()).await {
             Ok(Ok(want)) => {
                 shared.follow.answered();
-                mirror(&shared, &want).await;
+                mirror(&shared, &want, &mut camera).await;
             }
             Ok(Err(why)) => {
                 if shared.follow.unanswered(why.clone()) {
@@ -204,16 +210,72 @@ pub(super) async fn every_beat(shared: Shared) {
     }
 }
 
-async fn mirror(shared: &Shared, want: &LiveState) {
-    let turn = shared.live.lock().await;
+/// The main's camera, started here in a task of its own, so the beat goes on while it starts.
+struct Camera {
+    live: Live,
+    began: Instant,
+    /// Why it last didn't start.
+    failed: Arc<Mutex<Option<String>>>,
+}
+
+impl Camera {
+    fn start(shared: Shared, live: Live, show: LiveCmd, turn: Turn, before: Option<Self>) -> Self {
+        let failed = before.map_or_default(|camera| camera.failed);
+        let ended = Arc::clone(&failed);
+        tokio::spawn(async move {
+            let why = start_camera(&shared, show, turn).await;
+            *ended.lock().unwrap_or_else(PoisonError::into_inner) = why;
+        });
+        Self {
+            live,
+            began: Instant::now(),
+            failed,
+        }
+    }
+}
+
+/// Puts a camera up, and says why it didn't start.
+pub(super) async fn start_camera(shared: &Shared, show: LiveCmd, turn: Turn) -> Option<String> {
+    let response = perform_now(shared, Command::Live(show), turn).await;
+    if response.status().is_success() {
+        return None;
+    }
+    Some(format!("slide: {}", detail(response).await))
+}
+
+async fn mirror(shared: &Shared, want: &LiveState, camera: &mut Option<Camera>) {
+    let turn = holding(Arc::clone(&shared.live).lock_owned().await);
     if shared.follow.mode() != Mode::Following {
         return;
     }
     let Ok(have) = ask(&shared.proxy, None, UserEvent::State).await else {
         return;
     };
-    let missing = show_as(shared, &have, want).await;
-    drop(turn);
+    let (missing, show) = show_as(shared, &have, want, &turn).await;
+    camera.take_if(|camera| !same_live(&camera.live, &want.live));
+    if let Some(show) = show
+        && camera
+            .as_ref()
+            .is_none_or(|camera| camera.began.elapsed() >= CAMERA_AGAIN)
+    {
+        let before = camera.take();
+        *camera = Some(Camera::start(
+            shared.clone(),
+            want.live.clone(),
+            show,
+            turn,
+            before,
+        ));
+    } else {
+        drop(turn);
+    }
+    let missing = missing.or_else(|| {
+        let failed = &camera.as_ref()?.failed;
+        failed
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    });
     shared.kept.changed();
     if shared.follow.waiting(missing.clone()) {
         if let Some(what) = missing {
@@ -224,12 +286,23 @@ async fn mirror(shared: &Shared, want: &LiveState) {
     }
 }
 
-/// Makes the screens, showing `have`, show `want`, with the turn held, and says the first thing
-/// that couldn't be shown.
-pub(super) async fn show_as(shared: &Shared, have: &LiveState, want: &LiveState) -> Option<String> {
+/// Makes the screens, showing `have`, show `want` in `turn`, and says the first thing that
+/// couldn't be shown. A camera may take a minute to start and lets the turn go, so the command
+/// that puts it up is handed back to run last.
+pub(super) async fn show_as(
+    shared: &Shared,
+    have: &LiveState,
+    want: &LiveState,
+    turn: &Turn,
+) -> (Option<String>, Option<LiveCmd>) {
     let mut missing = None;
+    let mut camera = None;
     for (what, command) in steps(have, want) {
-        let response = perform_now(shared, Command::Live(command), no_turn()).await;
+        if what == "slide" && shows_camera(&want.live) {
+            camera = Some(command);
+            continue;
+        }
+        let response = perform_now(shared, Command::Live(command), Arc::clone(turn)).await;
         if !response.status().is_success() && missing.is_none() {
             missing = Some(format!("{what}: {}", detail(response).await));
         }
@@ -257,7 +330,14 @@ pub(super) async fn show_as(shared: &Shared, have: &LiveState, want: &LiveState)
             missing = Some("timer: see the engine log".into());
         }
     }
-    missing
+    (missing, camera)
+}
+
+fn clear_words(cleared: WordsCleared) -> LiveCmd {
+    LiveCmd::SetLook(SetLook {
+        words_cleared: Some(cleared),
+        ..SetLook::default()
+    })
 }
 
 /// The commands that make what this Mac shows match what the main shows.
@@ -267,13 +347,18 @@ fn steps(have: &LiveState, want: &LiveState) -> Vec<(&'static str, LiveCmd)> {
     if there.frozen && !here.frozen {
         steps.push(("freeze", LiveCmd::Freeze(Freeze {})));
     }
-    if here.look != there.look {
+    let kept = Look {
+        words_cleared: there.look.words_cleared,
+        ..here.look
+    };
+    if kept != there.look {
         let Look {
             audience,
             stream,
             stage,
             audience_languages,
             stage_languages,
+            words_cleared: _,
         } = there.look;
         steps.push((
             "look",
@@ -283,10 +368,12 @@ fn steps(have: &LiveState, want: &LiveState) -> Vec<(&'static str, LiveCmd)> {
                 stage: Some(stage),
                 audience_languages: Some(audience_languages),
                 stage_languages: Some(stage_languages),
+                words_cleared: Some(here.look.words_cleared),
             }),
         ));
     }
-    if !same_live(&have.live, &want.live) {
+    let relaid = !same_live(&have.live, &want.live);
+    if relaid {
         steps.push(("slide", shown(&want.live)));
     } else if let (Some(here), Some(there)) = (have.video, want.video) {
         if here.playing != there.playing {
@@ -307,6 +394,11 @@ fn steps(have: &LiveState, want: &LiveState) -> Vec<(&'static str, LiveCmd)> {
                 }),
             ));
         }
+    }
+    // A slide going up shows its words, so clearing them follows it.
+    let words_cleared = there.look.words_cleared;
+    if words_cleared != here.look.words_cleared || (relaid && !words_cleared.is_none()) {
+        steps.push(("clear words", clear_words(words_cleared)));
     }
     let message = |shown: &Option<livepresenter_api::messages::ShownMessage>| {
         shown
@@ -398,9 +490,19 @@ fn timer_steps(
     steps
 }
 
+pub(super) fn shows_camera(live: &Live) -> bool {
+    matches!(
+        live,
+        Live::Cue {
+            slide: Slide::Input { .. },
+            ..
+        }
+    )
+}
+
 /// Whether two slides are the same one; what each slide holds is left out, so a song edited on
 /// one Mac and not yet synced to the other isn't put up again at every beat.
-fn same_live(here: &Live, there: &Live) -> bool {
+pub(super) fn same_live(here: &Live, there: &Live) -> bool {
     match (here, there) {
         (Live::Nothing, Live::Nothing) => true,
         (Live::Text { .. }, Live::Text { .. }) => here == there,

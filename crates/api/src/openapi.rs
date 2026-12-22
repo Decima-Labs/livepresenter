@@ -388,7 +388,7 @@ fn add_library(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, 
             },
             "delete": {
                 "operationId": "media_delete",
-                "summary": "Delete a media item and its files",
+                "summary": "Delete a media item and its files. An assistant deletes an item that is on a screen only with live:control and while a person lets AI run the screens",
                 "x-scope": "library:write",
                 "x-cli": "media delete",
                 "parameters": [id],
@@ -468,6 +468,9 @@ fn add_media_settings(
     id: &Value,
 ) {
     let item = generator.subschema_for::<MediaSummary>().to_value();
+    let settings = generator
+        .subschema_for::<crate::library::MediaSettings>()
+        .to_value();
     paths.insert(
         routes::MEDIA_SETTINGS.into(),
         json!({ "post": {
@@ -476,7 +479,18 @@ fn add_media_settings(
             "x-scope": "library:write",
             "x-cli": "media settings",
             "parameters": [id],
-            "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<crate::library::MediaSettings>().to_value() } } },
+            "requestBody": { "required": true, "content": { "application/json": { "schema": settings } } },
+            "responses": {
+                "200": { "description": "The item with its settings", "content": { "application/json": { "schema": item } } },
+                "default": problems,
+            },
+        }, "patch": {
+            "operationId": "media_settings_change",
+            "summary": "Change the settings of a picture or video the body names and keep the rest: how it fills the screen, its turn and flip, and where a video starts and ends and whether it loops; null clears one. An assistant changes an item that is on a screen only with live:control and while a person lets AI run the screens",
+            "x-scope": "library:write",
+            "x-cli": "media settings",
+            "parameters": [id],
+            "requestBody": { "required": true, "content": { "application/json": { "schema": settings } } },
             "responses": {
                 "200": { "description": "The item with its settings", "content": { "application/json": { "schema": item } } },
                 "default": problems,
@@ -536,7 +550,7 @@ fn add_media_name(
         routes::MEDIA_SWAP.into(),
         json!({ "post": {
             "operationId": "media_swap",
-            "summary": "Swap a media item's file with another item's of the same kind",
+            "summary": "Swap a media item's file with another item's of the same kind. An assistant swaps an item that is on a screen only with live:control and while a person lets AI run the screens",
             "x-scope": "library:write",
             "x-cli": "media swap",
             "parameters": [id],

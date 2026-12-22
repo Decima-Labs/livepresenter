@@ -11,7 +11,7 @@ use livepresenter_api::auth::Grant;
 use livepresenter_api::command::{Command, LiveCmd, ShowCue};
 use livepresenter_api::library::Cue;
 use livepresenter_api::singer::SingerChoice;
-use livepresenter_api::{Live, ProblemCode, Scope, routes};
+use livepresenter_api::{ArmedScope, Live, ProblemCode, Scope, routes};
 
 use super::{Access, Shared, UserEvent, ask, guarded, object_body, problem, unarmed_agent};
 use crate::singer::{self, KeptSinger, Listed};
@@ -97,7 +97,8 @@ async fn follow(shared: Shared) {
             slide,
             from: from.map(|from| *from),
         }));
-        let response = super::run(State(shared.clone()), Extension(singer_caller()), command).await;
+        let response =
+            super::run_on(State(shared.clone()), Extension(singer_caller()), command).await;
         if response.status().is_success() {
             tracing::info!(
                 from = index,
@@ -150,7 +151,7 @@ async fn choose(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::OutputsAdmin) {
         return refusal;
     }
     let request: SingerChoice = match object_body(body) {
@@ -213,7 +214,7 @@ async fn set_switch(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LiveControl) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::LiveControl) {
         return refusal;
     }
     let request: livepresenter_api::singer::SingerSwitch = match object_body(body) {

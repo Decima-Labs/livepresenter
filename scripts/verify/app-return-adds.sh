@@ -2,7 +2,8 @@
 # Proves: Launches the engine on a scratch home with a playlist and the operator app headless against it, through
 # `app_drive.sh`. It checks that with an item open from Sunday 9 AM, Return on a song picked from the Songs shelf adds
 # it straight after that item, saying "Added Candle Hymn after Gather Us In in Sunday 9 AM. ⌘Z removes it."; and that
-# Shift+Return adds a song after the item live from the playlist instead, so it runs next, even with another item open.
+# Shift+Return adds a song after the item live from the playlist instead, so it runs next, even with another item open, and
+# still does once the live item has been given another theme and a song has gone in above it.
 # Paths: ^crates/app/
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -36,5 +37,11 @@ ask next "$(open_item 2 "Harbour Song")"'d.$$("#cueSlides .card")[0].click();awa
 [ "$(items)" = "gather candle harbour dawn" ] && [ "$(ui next toast)" = "Added Dawn Song after Harbour Song in Sunday 9 AM. ⌘Z removes it." ] \
   && ok "Shift+Return adds Dawn Song after the live Harbour Song, so it runs next, though Gather Us In is open" \
   || fail "Shift+Return: engine $(items), app $(cat "$evidence/next.json")"
+
+setup_to /dev/null "$cli" playlist replace sunday-9-am 2 '{"kind":"song","song":"harbour","theme":"bible-verse"}'
+ask themed 'await d.until(()=>app.library.playlists.list[0].items[2].theme==="bible-verse");'"$(open_item 0 "Gather Us In")$(pick "Candle Hymn")$(press false "Candle Hymn")$(pick "Dawn Song")$(press true "Dawn Song")"
+[ "$(items)" = "gather candle candle harbour dawn dawn" ] && [ "$(ui themed toast)" = "Added Dawn Song after Harbour Song in Sunday 9 AM. ⌘Z removes it." ] \
+  && ok "with the live Harbour Song given another theme and a song added above it, Shift+Return still adds after it" \
+  || fail "Shift+Return after the live item's theme changed: engine $(items), app $(cat "$evidence/themed.json")"
 
 finish

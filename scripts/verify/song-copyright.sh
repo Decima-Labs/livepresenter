@@ -157,7 +157,7 @@ got="$(lines harbour none)"
 
 song_file bare credit-first
 "$cli" song add "$files/song-bare-credit-first.json" > /dev/null 2>> "$log"
-"$cli" settings set > /dev/null 2>> "$log"
+"$cli" settings set --clear ccli-licence > /dev/null 2>> "$log"
 got="$(lines bare bare)"
 [ "$got" = '["Harbour Lights", null, null]' ] && ok "with no author, holder, CCLI number or licence kept, the line is the title alone" || fail "bare: $got"
 "$cli" settings set --ccli-licence 7654321 > /dev/null 2>> "$log"

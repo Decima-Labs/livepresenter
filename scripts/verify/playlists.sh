@@ -1,6 +1,7 @@
 #!/bin/bash
 # Proves: Creates a playlist through the CLI, puts a song, a passage and a media item in it, one at a chosen place,
-# moves cues down and up and takes one out, files it in a folder and another out of one, checking the running order
+# moves cues down and up and takes one out, replaces one in its place, in a full playlist too, and refuses a
+# replace, move or removal naming an item that place no longer holds, files it in a folder and another out of one, checking the running order
 # after each, cues its first item live, then checks that places past the end, a missing playlist, unknown or
 # repeated keys, bad ids, bidi names, unknown cue kinds, negative or non-numeric places and a 301st item are refused
 # with the playlist untouched, that `library:read` alone can read but not change one, that an assistant can build,
@@ -174,7 +175,23 @@ full="$(python3 -I -c 'import json; print(json.dumps({"id": "full", "name": "Ful
 code="$(api POST /v1/library/playlists "$full" 10)"
 [ "$code" = 200 ] && ok "a playlist of 300 items is kept" || fail "300 items: $code $(head -c 300 "$evidence/api-10.json")"
 refused POST /v1/library/playlists/full/items '{"cue":{"kind":"song","song":"a"}}' "at most 300 items" "a 301st item is refused" 11
+expect replace-full 0 "" "an item of a full playlist can be replaced" playlist replace full 299 "$other"
+[ "$(order "$evidence/replace-full.out" | tr ' ' '\n' | grep -c .)" = 300 ] && [ "$(order "$evidence/replace-full.out" | tr ' ' '\n' | tail -1)" = song:quiet-sails ] \
+  && ok "the last of the 300 items is the new one, and none was added" || fail "replacing in a full playlist: $(order "$evidence/replace-full.out" | tail -c 100)"
 expect delete-full 0 "" "the full playlist is deleted" playlist delete full
+
+expect replace 0 "" "playlist replace changes the item at a place" playlist replace sunday-0900 2 '{"kind":"media","media":"other-loop"}' --was "$media"
+[ "$(order "$evidence/replace.out")" = "song:harbour-lights scripture:kjv media:other-loop" ] && ok "only the replaced item changed" || fail "order after replace: $(order "$evidence/replace.out")"
+moved="another item is at place 2"
+refused PUT /v1/library/playlists/sunday-0900/items/2 "{\"cue\":$song,\"was\":$media}" "$moved" "replacing an item that place no longer holds is refused" 15
+refused POST /v1/library/playlists/sunday-0900/move "{\"from\":2,\"to\":0,\"was\":$media}" "$moved" "moving an item that place no longer holds is refused" 16
+quoted="$(python3 -I -c 'import sys,urllib.parse; print(urllib.parse.quote(sys.argv[1]))' "$media")"
+refused DELETE "/v1/library/playlists/sunday-0900/items/2?was=$quoted" "" "$moved" "removing an item that place no longer holds is refused" 17
+refused DELETE "/v1/library/playlists/sunday-0900/items/2?was=loop" "" "isn't a cue" "a removal naming something that isn't a cue is refused" 18
+refused DELETE "/v1/library/playlists/sunday-0900/items/2?other=1" "" "the query takes only was" "a removal with another query is refused" 19
+expect replace-past 1 "(invalid_request)" "replacing a place the playlist lacks is refused" playlist replace sunday-0900 3 "$media"
+expect replace-back 0 "" "the item is put back" playlist replace sunday-0900 2 "$media"
+[ "$(order "$evidence/replace-back.out")" = "song:harbour-lights scripture:kjv media:welcome-loop" ] && ok "no refused change reached the playlist" || fail "order after the refusals: $(order "$evidence/replace-back.out")"
 expect list-one 0 '"id":"sunday-0900"' "the list holds the one playlist" playlist list
 
 "$cli" tokens new "Lyrics laptop" --kind device --scope library:read > "$evidence/mint-reader.out" 2>&1
@@ -183,6 +200,7 @@ expect reader-show 0 "Sunday 9am" "a library:read token can read a playlist" --t
 expect reader-create 5 "(scope_missing)" "a library:read token can't create a playlist (exit 5)" --token "$reader" playlist create evening Evening
 expect reader-add 5 "(scope_missing)" "a library:read token can't add to a playlist (exit 5)" --token "$reader" playlist add sunday-0900 "$song"
 expect reader-move 5 "(scope_missing)" "a library:read token can't reorder a playlist (exit 5)" --token "$reader" playlist move sunday-0900 0 1
+expect reader-replace 5 "(scope_missing)" "a library:read token can't replace a cue (exit 5)" --token "$reader" playlist replace sunday-0900 0 "$song"
 expect reader-remove 5 "(scope_missing)" "a library:read token can't take a cue out (exit 5)" --token "$reader" playlist remove sunday-0900 0
 expect reader-folder 5 "(scope_missing)" "a library:read token can't file a playlist in a folder (exit 5)" --token "$reader" playlist folder sunday-0900 Youth
 expect reader-delete 5 "(scope_missing)" "a library:read token can't delete a playlist (exit 5)" --token "$reader" playlist delete sunday-0900
@@ -206,6 +224,8 @@ for message in [
     call(5, "playlist_move", {"id": "evening", "from": 0, "to": 1}),
     call(6, "playlist", {"id": "evening"}),
     call(7, "playlist_remove", {"id": "evening", "at": 0}),
+    call(15, "playlist_replace", {"id": "evening", "at": 0, "cue": song, "was": song}),
+    call(16, "playlist_replace", {"id": "evening", "at": 0, "cue": song, "was": media}),
     call(8, "playlists", {}),
     call(9, "playlist_add", {"id": "evening", "cue": song, "at": 9}),
     call(10, "playlist_add", {"id": "evening", "cue": song, "extra": 1}),
@@ -224,7 +244,7 @@ tools = {t["name"]: t for t in r[1]["result"]["tools"]}
 text = lambda i: r[i]["result"]["content"][0]["text"]
 kinds = lambda i: [item["kind"] for item in json.loads(text(i))["items"]]
 error = lambda i: r[i]["result"].get("isError") is True
-names = {"playlists", "playlist", "playlist_create", "playlist_add", "playlist_remove", "playlist_move", "playlist_folder", "playlist_delete"}
+names = {"playlists", "playlist", "playlist_create", "playlist_add", "playlist_replace", "playlist_remove", "playlist_move", "playlist_folder", "playlist_delete"}
 checks = [
     names <= set(tools),
     "$ref" not in json.dumps([tools.get(n) for n in names]),
@@ -234,6 +254,7 @@ checks = [
     kinds(4) == ["media", "song"],
     kinds(6) == ["song", "media"],
     kinds(7) == ["media"],
+    error(15), kinds(16) == ["song"],
     "evening" in [p["id"] for p in json.loads(text(8))["playlists"]],
     error(9), error(10),
     json.loads(text(13))["folder"] == "Youth",
@@ -244,7 +265,7 @@ checks = [
 print("ok" if all(checks) else json.dumps(checks))
 PY
 )"
-[ "$mcp" = ok ] && ok "an assistant creates, fills, reorders, trims, files and deletes a playlist through MCP, and a bad place or key is an error" || fail "MCP playlists: $mcp $(head -c 300 "$evidence/mcp.err")"
+[ "$mcp" = ok ] && ok "an assistant creates, fills, reorders, trims, replaces in, files and deletes a playlist through MCP, and a bad place or key is an error" || fail "MCP playlists: $mcp $(head -c 300 "$evidence/mcp.err")"
 
 stop_engine
 start_engine second && ok "the engine restarts" || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine-second.log")"; exit 1; }

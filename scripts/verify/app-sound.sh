@@ -180,7 +180,9 @@ for tone in 3:330 4:550 5:770 6:880; do
   setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=${tone#*:}:sample_rate=48000:duration=6" -ac 2 -c:a aac -b:a 192k "$files/tone-${tone%%:*}.m4a"
   setup "$cli" media import "$files/tone-${tone%%:*}.m4a" --id "tone-${tone%%:*}"
 done
-ask shuffled 'd.$("#shelves [data-shelf=audio]").click();await d.until(s=>s.tracks.length===6&&s.shuffle==="false");d.$("#audioShuffle").click();await d.until(s=>s.shuffle==="true");const o=audioOrder(),at=o.indexOf("hymn");window.inOrder=[...o.slice(at),...o.slice(0,at)].join(",");for(let i=0;i<8;i++){d.$$("#shelf .track").find(b=>b.querySelector(".t").textContent==="hymn").parentElement.querySelector(":scope > button.rowplay").click();await d.hold(800);await d.until(s=>s.bar==="hymn \u00b7 1 of 6");if(app.audio.media.join(",")!==window.inOrder)break;}'
+# About one shuffle in 120 deals the bin's own order. The button is Stop while hymn plays, so the step stops it before
+# it deals again.
+ask shuffled 'd.$("#shelves [data-shelf=audio]").click();await d.until(s=>s.tracks.length===6&&s.shuffle==="false");d.$("#audioShuffle").click();await d.until(s=>s.shuffle==="true");const o=audioOrder(),at=o.indexOf("hymn");window.inOrder=[...o.slice(at),...o.slice(0,at)].join(",");const press=()=>d.$$("#shelf .track").find(b=>b.querySelector(".t").textContent==="hymn").parentElement.querySelector(":scope > button.rowplay").click();for(let i=0;i<8;i++){press();await d.hold(800);await d.until(s=>s.bar==="hymn \u00b7 1 of 6");if(app.audio.media.join(",")!==window.inOrder)break;press();await d.until(s=>s.bar==="Not playing");}'
 order="$(queued)"
 [ "$(ui shuffled shuffle)" = true ] && [ "${order%%,*}" = hymn ] && [ "$order" != "$(ui shuffled inOrder)" ] \
   && [ "$(tr , '\n' <<< "$order" | sort | tr '\n' ,)" = "$(ui shuffled inOrder | tr , '\n' | sort | tr '\n' ,)" ] \

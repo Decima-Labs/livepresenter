@@ -95,7 +95,7 @@ async fn run(
     peer: IpAddr,
 ) -> Result<(), String> {
     let id = command.kind().operation().id;
-    let response = super::run(State(shared.clone()), Extension(caller), command).await;
+    let response = super::run_on(State(shared.clone()), Extension(caller), command).await;
     if response.status().is_success() {
         tracing::info!(command = id, %peer, "ran an OSC command");
         Ok(())

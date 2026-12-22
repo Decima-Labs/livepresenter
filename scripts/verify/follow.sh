@@ -3,8 +3,10 @@
 # same made-up song, playlist and message. The main opens its API to the network and makes a key that only watches.
 # On the backup, `follow set` refuses an address with a path, a made-up key, a key that can also run the screens and
 # a main that isn't there, keeping nothing; with the watching key it follows. The backup then shows what the main
-# shows: a playlist's slide with its place, a message with its values, the look with its languages, the stage note, freeze and
-# unfreeze, and a clear; a slide of a song only the main holds is named in `waiting`. While following, the backup's
+# shows: a playlist's slide with its place, a message with its values, the look with its languages, words cleared off
+# a slide, the stage note, freeze and unfreeze, and a clear; a slide of a song only the main holds is named in
+# `waiting`; a camera that sends the backup nothing holds up neither the main's next slide there nor
+# `follow take-over`. While following, the backup's
 # own Next and Show are refused (exit 4) and change nothing. When the main stops answering, the backup says it is
 # quiet and still follows, never taking over on its own, and hears the main again when it comes back. A restart
 # follows again. A device's token can't set, stop or take over (exit 5); a person's `follow take-over` keeps the main's slide, takes
@@ -20,6 +22,7 @@
 # Owns: ^crates/api/src/follow\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/follow.sh [--bin <dir>]: launches a main and a backup engine on scratch homes, follows the main from the backup over the main's network port with a key that only watches, and proves the backup mirrors the main's slide, message, look, note and freeze, refuses its own commands while following, never takes over when the main goes quiet, and takes over from the main's slide with one command"
@@ -39,6 +42,7 @@ cli="$bin/livepresenter"
 for binary in "$engine" "$cli"; do
   [ -x "$binary" ] || { echo "follow: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 done
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { echo "follow: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
 
 evidence="$root/evidence/follow/$(date +%Y%m%d-%H%M%S)-$$"
 setup mkdir -p "$evidence"
@@ -106,13 +110,22 @@ expect() {
   fi
 }
 
+# The same camera on both Macs, played from stand-in feeds: it works on the main and sends the backup nothing.
+for side in main backup; do
+  setup mkdir -p "$scratch/$side-inputs"
+  setup_to "$scratch/$side-inputs/ffmpeg.txt" printf '[AVFoundation indev @ 0x1] AVFoundation video devices:\n[AVFoundation indev @ 0x1] [0] Studio Camera  [uid:STUDIO-1]\n'
+done
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "color=c=red:s=640x360:r=30:d=2" -c:v mpeg4 "$scratch/main-inputs/0.mp4"
+setup mkfifo "$scratch/backup-inputs/0.mp4"
+export LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin"
+
 start_main() {
-  "$engine" --home "$main" >> "$evidence/engine-main.log" 2>&1 &
+  LIVEPRESENTER_VIDEO_INPUTS="$scratch/main-inputs" "$engine" --home "$main" >> "$evidence/engine-main.log" 2>&1 &
   pid_main=$!
   wait_engine "$pid_main" "$main"
 }
 start_backup() {
-  LIVEPRESENTER_KEYCHAIN="$keychain" RUST_LOG="info,ureq=trace,ureq_proto=trace" "$engine" --home "$backup" >> "$evidence/engine-backup.log" 2>&1 &
+  LIVEPRESENTER_VIDEO_INPUTS="$scratch/backup-inputs" LIVEPRESENTER_KEYCHAIN="$keychain" RUST_LOG="info,ureq=trace,ureq_proto=trace" "$engine" --home "$backup" >> "$evidence/engine-backup.log" 2>&1 &
   pid_backup=$!
   wait_engine "$pid_backup" "$backup"
 }
@@ -173,6 +186,10 @@ wait_for "the backup to show the main's message" '[ "$(live "$backup" message va
 on "$main" live look --stage notes --audience-languages second > /dev/null
 on "$main" stage note "Wrap up in 5" > /dev/null
 wait_for "the backup to show the main's stage note" '[ "$(live "$backup" screens note)" = "Wrap up in 5" ] && [ "$(live "$backup" screens look stage)" = notes ] && [ "$(live "$backup" screens look audience_languages)" = second ]' 'live "$backup" screens' && ok "the backup takes the main's look, its languages and stage note" || fail "the backup's stage"
+on "$main" run '{"area":"live","type":"set_look","words_cleared":{"audience":true,"stream":true}}' > /dev/null
+wait_for "the backup to clear the words" '[ "$(live "$backup" screens look words_cleared audience)" = True ]' 'live "$backup" screens' && ok "the backup clears the words with the main" || fail "the backup's words"
+on "$main" playlist go sunday 0 --slide 1 > /dev/null
+wait_for "the backup to show the words again" '[ "$(slide "$backup")" = harbour-lights/1 ] && [ "$(live "$backup" screens look words_cleared audience)" != True ]' 'live "$backup" screens' && ok "and shows them again on the next slide" || fail "the backup's words stayed off"
 on "$main" live freeze > /dev/null
 wait_for "the backup to freeze" '[ "$(live "$backup" screens frozen)" = True ]' 'live "$backup" screens' && ok "the backup freezes with the main" || fail "the backup's freeze"
 on "$main" live unfreeze > /dev/null
@@ -184,6 +201,26 @@ on "$main" live cue '{"kind":"song","song":"only-on-main"}' > /dev/null
 wait_for "the backup to say what it can't show" 'status waiting | grep -qF only-on-main' 'status' && ok "a song only the main holds is named in waiting" || fail "waiting: $(status)"
 on "$main" playlist go sunday 0 --slide 1 > /dev/null
 wait_for "the backup to show everything again" '[ -z "$(status waiting)" ] && [ "$(slide "$backup")" = harbour-lights/1 ]' 'status' && ok "and waiting clears once the backup can show the main's slide" || fail "waiting stayed: $(status)"
+
+starting() { pgrep -f "file:$scratch/backup-inputs/0.mp4" 2> /dev/null; }
+main_camera() {
+  on "$main" live cue '{"kind":"input","input":"STUDIO-1"}' > "$evidence/main-camera.json"
+  wait_for "the backup to start the main's camera" '[ -n "$(starting)" ]' 'status'
+}
+main_camera
+on "$main" playlist go sunday 0 --slide 1 > /dev/null
+wait_for --within 4 "the backup to show the main's slide" '[ "$(slide "$backup")" = harbour-lights/1 ]' 'live "$backup" live' \
+  && ok "the backup shows the main's next slide while a camera that sends it nothing is starting" || fail "the backup waited behind its camera, showing $(live "$backup" live)"
+wait_for --within 90 "the backup's camera to give up" '[ -z "$(starting)" ]' 'starting'
+main_camera
+began="$(perl -MTime::HiRes=time -e 'print time')"
+on "$backup" follow take-over > "$evidence/camera-take-over.out"
+took="$(perl -MTime::HiRes=time -e "printf '%.1f', time - $began")"
+[ -n "$(starting)" ] && [ "$(status state)" = took_over ] && perl -e "exit($took < 3 ? 0 : 1)" \
+  && ok "and take-over answers while it is starting" || fail "take-over took ${took}s with a camera starting: $(status)"
+on "$main" playlist go sunday 0 --slide 1 > /dev/null
+on "$backup" follow resume > /dev/null
+wait_for --within 90 "the backup to follow again" '[ -z "$(status waiting)" ] && [ "$(slide "$backup")" = harbour-lights/1 ]' 'status'
 
 expect "$backup" own-next 4 "(following)" "the backup's own Next is refused while it follows (exit 4)" live next
 expect "$backup" own-show 4 "(following)" "and so is its own Show" live show "From the backup"
