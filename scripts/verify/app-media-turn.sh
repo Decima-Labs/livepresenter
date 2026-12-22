@@ -14,8 +14,9 @@
 # toast's Undo, which brings it back turned as it was, and goes after it.
 # Paths: ^crates/app/ui/(app\.js|index\.html|app\.css)$
 # Paths: ^crates/app/src/(engine|main)\.rs$
+# Owns: ^crates/engine/src/video\.rs$
 # Paths: ^crates/engine/src/(media|ffmpeg|app|video)\.rs$
-# Paths: ^crates/engine/src/server/media_routes\.rs$
+# Owns: ^crates/engine/src/server/media_routes\.rs$
 # Paths: ^crates/cli/src/main\.rs$
 # Paths: ^crates/api/src/(library|client|lib|openapi)\.rs$
 # Paths: ^scripts/verify/app-media-turn\.sh$

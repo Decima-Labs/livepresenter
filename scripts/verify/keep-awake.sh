@@ -8,7 +8,8 @@
 # engine killed as a crash would leaves nothing holding the Mac awake.
 # Owns: ^crates/engine/src/awake\.rs$
 # Paths: ^crates/engine/src/app\.rs$
-# Paths: ^crates/engine/src/displays\.rs$
+# Owns: ^crates/engine/src/displays\.rs$
+# Owns: ^crates/engine/src/server/stream_routes\.rs$
 # Paths: ^crates/engine/src/server/(record|stream)_routes\.rs$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1

@@ -4,7 +4,7 @@
 # was up. What was up over an hour ago stays off, and a recording cut off over an hour ago isn't started again, while
 # one cut off just now is. A message set to hide itself still does after a crash
 # Owns: ^scripts/verify/crash-restore\.sh$
-# Paths: ^crates/engine/src/server/follow_routes\.rs$
+# Owns: ^crates/engine/src/server/follow_routes\.rs$
 # Paths: ^crates/engine/src/server/(kept|record_routes)\.rs$
 # Paths: ^crates/engine/src/(record|home)\.rs$
 loop=crash-restore

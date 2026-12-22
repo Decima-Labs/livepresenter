@@ -113,6 +113,7 @@ pub mod routes {
     pub const DECKLINK_PROFILE: &str = "/v1/devices/decklink/profile";
     pub const NDI: &str = "/v1/devices/ndi";
     pub const RECORD: &str = "/v1/record";
+    pub const RECORD_FOLDER: &str = "/v1/record/folder";
     pub const STREAM: &str = "/v1/stream";
     pub const STREAM_DESTINATION: &str = "/v1/stream/destination";
     pub const THEMES: &str = "/v1/library/themes";
@@ -236,6 +237,8 @@ pub mod home {
     pub const LIVE_FILE: &str = "live.json";
     /// The recording going, kept while it goes so an engine that crashes mid-service records on in a new file.
     pub const RECORDING_FILE: &str = "recording.json";
+    /// The folder chosen for recordings.
+    pub const RECORD_FOLDER_FILE: &str = "record-folder.json";
     /// The stream going, written again every few seconds it is live so an engine that crashes mid-service streams on.
     pub const STREAMING_FILE: &str = "streaming.json";
 

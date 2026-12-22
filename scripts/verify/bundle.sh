@@ -15,7 +15,6 @@
 # A cached LGPL FFmpeg is refused when its binaries aren't the ones built here, when a same-user forged built.sha256
 # matches planted scripts, or when its source isn't the pinned tarball. `release.sh` runs it with `--dmg` on what it
 # ships; that path keeps Gatekeeper's `spctl -a -vv` verdicts in evidence and refuses an image that isn't notarized
-# Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/src/(ffmpeg|decklink)\.rs$
 # Paths: ^crates/cli/
 # Paths: ^crates/app/
@@ -24,7 +23,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 # Paths: ^scripts/release\.sh$
 # Paths: ^scripts/notarized\.sh$
-# Paths: ^scripts/(assemble-app|app-icon)\.sh$
+# Paths: ^scripts/(assemble-app\.sh|app-icon\.sh|rust-licences\.py)$
 # Paths: ^scripts/(decklink-shim\.sh|(app|engine|ffmpeg)\.entitlements)$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
@@ -193,12 +192,14 @@ missing=""
 for file in LICENSE NOTICE FFmpeg-COPYING.LGPLv2.1 FFmpeg-SOURCE.txt; do [ -s "$licenses/$file" ] || missing="$missing $file"; done
 grep -q "Cisco Systems" "$licenses/OpenH264-LICENSE" 2>/dev/null || missing="$missing OpenH264-LICENSE"
 grep -q "Tampere University" "$licenses/Kvazaar-LICENSE" 2>/dev/null || missing="$missing Kvazaar-LICENSE"
+grep -qx "Copyright (c) 2023-2024 The ggml authors" "$licenses/Rust-packages.txt" 2>/dev/null || missing="$missing whisper.cpp-LICENSE"
+grep -q "^tauri [0-9.]*: Apache-2.0 OR MIT " "$licenses/Rust-packages.txt" 2>/dev/null || missing="$missing Rust-packages"
 ls "$licenses"/engine-OFL-*.txt > /dev/null 2>&1 || missing="$missing engine-OFL"
 grep -q "Version 2.1" "$licenses/FFmpeg-COPYING.LGPLv2.1" 2>/dev/null || missing="$missing LGPL-2.1-text"
 for promise in "https://ffmpeg.org/releases/ffmpeg-" "attached to every LivePresenter release" "LIVEPRESENTER_FFMPEG_DIR" "$(grep -oE -- '--prefix=[^ ]+' "$evidence/ffmpeg-buildconf.txt" | head -1)"; do
   grep -qF -- "$promise" "$offer" 2>/dev/null || missing="$missing offer:\"$promise\""
 done
-[ -z "$missing" ] && ok "the licences, LivePresenter's, FFmpeg's and its encoders', sit in the app with FFmpeg's source offer, configure line and how to swap in another build" || fail "missing from Resources/licenses:$missing"
+[ -z "$missing" ] && ok "the licences, LivePresenter's, FFmpeg's and its encoders', whisper.cpp's and every Rust package's, sit in the app with FFmpeg's source offer, configure line and how to swap in another build" || fail "missing from Resources/licenses:$missing"
 
 fonts="$(ls "$resources/fonts"/*.woff2 2>/dev/null | wc -l | tr -d ' ')"
 font_licences="$(ls "$resources/fonts"/OFL-*.txt 2>/dev/null | wc -l | tr -d ' ')"

@@ -79,7 +79,6 @@ trap cleanup EXIT
   shasum -a 256 "$engine" "$cli"
 } > "$evidence/revision.txt"
 
-free_port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1])'; }
 # Prints the field at the path in $2... of the JSON on standard input, or nothing.
 pick() { python3 -I -c 'import json,sys
 v=json.load(sys.stdin)

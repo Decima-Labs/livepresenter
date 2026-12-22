@@ -60,6 +60,7 @@ const SHOWING: &str = "split[before][after];\
     [after]select='gt(t,0.001)'[rest];[now][rest]interleave,";
 /// Wider or taller than 8K is refused before any frame is decoded.
 pub const MAX_SIDE: u32 = 8192;
+const HD_SIDE: u32 = 1280;
 const MAX_PIXELS: &str = "67108864";
 const PROBE_WITHIN: Duration = Duration::from_secs(20);
 const CONVERT_WITHIN: Duration = Duration::from_secs(60);
@@ -98,6 +99,66 @@ pub struct Probe {
     pub seconds: Option<f64>,
     /// Whether it has a soundtrack in a codec LivePresenter plays.
     pub sound: bool,
+    pub conversion: Conversion,
+}
+
+/// What a video's frames need before a screen shows them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Conversion {
+    pub interlaced: bool,
+    pub colour: Colour,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Colour {
+    #[default]
+    AsTagged,
+    /// HLG or PQ, as phones record.
+    Hdr,
+    /// HD that doesn't name its matrix, which FFmpeg would read as standard definition.
+    UntaggedHd,
+}
+
+impl Conversion {
+    fn of(stream: &Stream, width: u32, height: u32) -> Self {
+        let untagged = matches!(stream.color_space.as_deref(), None | Some("unknown"));
+        Self {
+            interlaced: matches!(
+                stream.field_order.as_deref(),
+                Some("tt" | "bb" | "tb" | "bt")
+            ),
+            colour: match stream.color_transfer.as_deref() {
+                Some("arib-std-b67" | "smpte2084") => Colour::Hdr,
+                _ if untagged && width.max(height) >= HD_SIDE => Colour::UntaggedHd,
+                _ => Colour::AsTagged,
+            },
+        }
+    }
+
+    /// The filter that makes one picture of an interlaced frame's two fields, with its comma.
+    fn deinterlace(self) -> &'static str {
+        if self.interlaced {
+            "bwdif=mode=send_frame:deint=interlaced,"
+        } else {
+            ""
+        }
+    }
+
+    /// The filters that scale to `width` x `height` by `flags` as 8-bit RGBA in the screens' colours.
+    /// HDR is converted after scaling, as each pixel converted costs far more than one scaled.
+    fn scale(self, width: u32, height: u32, flags: &str) -> String {
+        let (matrix, convert) = match self.colour {
+            Colour::AsTagged => ("", ""),
+            Colour::Hdr => (
+                "",
+                "format=rgba64le,scale=out_primaries=bt709:out_transfer=bt709,",
+            ),
+            Colour::UntaggedHd => (":in_color_matrix=bt709", ""),
+        };
+        format!("scale={width}:{height}:flags={flags}{matrix},{convert}format=rgba")
+    }
 }
 
 impl Tools {
@@ -194,7 +255,7 @@ impl Tools {
         command.args(["-loglevel", "error"]).args(input_options());
         command.args([
             "-show_entries",
-            "format=format_name,duration:stream=codec_type,codec_name,width,height,avg_frame_rate,nb_frames",
+            "format=format_name,duration:stream=codec_type,codec_name,width,height,avg_frame_rate,nb_frames,sample_aspect_ratio,field_order,color_space,color_transfer",
             "-of",
             "json",
         ]);
@@ -220,25 +281,46 @@ impl Tools {
             }
             _ => bail!("its picture isn't 1 to {MAX_SIDE} pixels on each side"),
         };
+        let (width, conversion) = if stream
+            .codec_name
+            .as_deref()
+            .is_some_and(|codec| VIDEO_CODECS.contains(&codec))
+        {
+            let width = square_width(&stream, width);
+            (width, Conversion::of(&stream, width, height))
+        } else {
+            (width, Conversion::default())
+        };
         Ok(Probe {
             format: report.format.format_name.unwrap_or_default(),
             codec: stream.codec_name.unwrap_or_default(),
             width,
             height,
-            frame_rate: stream.avg_frame_rate.as_deref().and_then(ratio),
+            frame_rate: stream
+                .avg_frame_rate
+                .as_deref()
+                .and_then(|rate| ratio(rate, '/')),
             frames: stream.nb_frames.and_then(|n| n.parse().ok()),
             seconds: report.format.duration.and_then(|s| s.parse().ok()),
             sound,
+            conversion,
         })
     }
 
     /// The first picture in `file`, scaled to `width` x `height`, as 8-bit RGBA rows.
     pub fn picture(&self, file: &Path, width: u32, height: u32) -> Result<Vec<u8>> {
-        self.still(file, Duration::ZERO, width, height)
+        self.still(file, Duration::ZERO, (width, height), Conversion::default())
     }
 
-    /// The picture `at` a point in `file`, scaled to `width` x `height`, as 8-bit RGBA rows.
-    pub fn still(&self, file: &Path, at: Duration, width: u32, height: u32) -> Result<Vec<u8>> {
+    /// The picture `at` a point in `file`, converted as its probe says and scaled to `width` x
+    /// `height`, as 8-bit RGBA rows.
+    pub fn still(
+        &self,
+        file: &Path,
+        at: Duration,
+        (width, height): (u32, u32),
+        conversion: Conversion,
+    ) -> Result<Vec<u8>> {
         let mut command = quiet(&self.ffmpeg);
         command
             .args(["-nostdin", "-loglevel", "error"])
@@ -250,7 +332,11 @@ impl Tools {
             .arg("-i")
             .arg(file_url(file)?)
             .args(["-map", "0:v:0", "-frames:v", "1", "-vf"])
-            .arg(format!("scale={width}:{height}:flags=lanczos,format=rgba"))
+            .arg(format!(
+                "{}{}",
+                conversion.deinterlace(),
+                conversion.scale(width, height, "lanczos")
+            ))
             .args(["-f", "rawvideo", "pipe:1"]);
         let size = u64::from(width) * u64::from(height) * 4;
         let rgba = run(command, CONVERT_WITHIN, size)?;
@@ -268,7 +354,7 @@ impl Tools {
     pub fn stream(
         &self,
         file: &Path,
-        (width, height): (u32, u32),
+        ((width, height), conversion): ((u32, u32), Conversion),
         (rotation, flip): (Rotation, bool),
         rate: (u32, u32),
         from: Duration,
@@ -291,9 +377,11 @@ impl Tools {
             // Frames that come faster than the rate are dropped, but none are made up: filling a
             // jump in a file's timestamps with copies lets a small file queue gigabytes of frames.
             .arg(format!(
-                "{showing}select='isnan(prev_selected_t)+gte(t-prev_selected_t,{:.6})',{}scale={width}:{height}:flags=bilinear,format=rgba",
+                "{}{showing}select='isnan(prev_selected_t)+gte(t-prev_selected_t,{:.6})',{}{}",
+                conversion.deinterlace(),
                 0.9 * f64::from(rate.1) / f64::from(rate.0),
                 turn_filters(rotation, flip),
+                conversion.scale(width, height, "bilinear"),
             ));
         played_until(&mut command, from, until);
         command
@@ -810,6 +898,10 @@ struct Stream {
     height: Option<u32>,
     avg_frame_rate: Option<String>,
     nb_frames: Option<String>,
+    sample_aspect_ratio: Option<String>,
+    field_order: Option<String>,
+    color_space: Option<String>,
+    color_transfer: Option<String>,
     disposition: Option<Disposition>,
 }
 
@@ -842,8 +934,21 @@ struct Format {
     duration: Option<String>,
 }
 
-fn ratio(text: &str) -> Option<(u32, u32)> {
-    let (num, den) = text.split_once('/')?;
+/// How wide the picture is once its pixels are square, as a screen's are.
+fn square_width(stream: &Stream, width: u32) -> u32 {
+    stream
+        .sample_aspect_ratio
+        .as_deref()
+        .and_then(|shape| ratio(shape, ':'))
+        .and_then(|(num, den)| {
+            let square = (u64::from(width) * u64::from(num)).div_ceil(u64::from(den));
+            u32::try_from(square).ok()
+        })
+        .map_or(width, |square| square.clamp(1, MAX_SIDE))
+}
+
+fn ratio(text: &str, between: char) -> Option<(u32, u32)> {
+    let (num, den) = text.split_once(between)?;
     let (num, den) = (num.parse().ok()?, den.parse().ok()?);
     (num > 0 && den > 0).then_some((num, den))
 }

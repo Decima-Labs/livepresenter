@@ -10,6 +10,7 @@
 # onto a Bible passage goes behind its verses. With words live, a click on a tile puts it behind them, held on the
 # song's next slide; Clear media takes only it off, Undo brings it back, and the tile's Show puts it up by itself.
 # Paths: ^crates/app/
+# Owns: ^crates/engine/src/server/media_routes\.rs$
 # Paths: ^crates/engine/src/(media\.rs|server/media_routes\.rs|songs\.rs|playlists\.rs)$
 # Paths: ^crates/api/src/(library|songs|playlists|layouts)\.rs$
 loop=app-media-bin

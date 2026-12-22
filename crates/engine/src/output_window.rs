@@ -70,6 +70,25 @@ pub fn settle(window: &Window, plan: &Plan, listed: &[Listed]) {
     }
 }
 
+/// The display `plan` fills, once the window covers it, unless it's the operator's own. A made-up
+/// list has no window to cover one with, so there the plan is enough.
+pub fn covers<'a>(window: Option<&Window>, plan: &Plan, listed: &'a [Listed]) -> Option<&'a str> {
+    let Plan::On {
+        display: id,
+        full_screen: true,
+    } = plan
+    else {
+        return None;
+    };
+    let on = listed.iter().find(|listed| listed.display.id == *id)?;
+    let covered = match (&on.monitor, window) {
+        (None, _) => true,
+        (Some(monitor), Some(window)) => cover::up(window) && cover::fills(window, monitor),
+        (Some(_), None) => false,
+    };
+    (covered && !on.display.main).then_some(on.display.id.as_str())
+}
+
 fn on<'a>(plan: &Plan, listed: &'a [Listed]) -> Option<(&'a MonitorHandle, bool)> {
     let Plan::On { display: id, .. } = plan else {
         return None;

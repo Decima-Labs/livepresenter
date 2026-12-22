@@ -48,8 +48,8 @@ ask landing "$pick"'await pick("Candle Hymn");await d.until(s=>s.lands>=0)'
 
 # A headless window never has focus or a pointer, so these steps ask whether the stylesheet's hover-or-focus rule for
 # + Add matches any row, rather than hovering one.
-ask docked 'await d.until(s=>s.addOnHover)'
-[ "$(ui docked rowPad)" = 64px ] && ok "with a playlist docked, a song row shows + Add on hover or focus, with room kept for it" || fail "+ Add with a playlist docked: $(cat "$evidence/docked.json")"
+ask hovered 'await d.until(s=>s.addOnHover)'
+[ "$(ui hovered addOnHover)" = True ] && [ "$(ui hovered rowPad)" = 64px ] && ok "with a playlist docked, a song row shows + Add on hover or focus, with room kept for it" || fail "+ Add with a playlist docked: $(cat "$evidence/hovered.json")"
 
 ask unlive "$(enter true)"'await d.until(s=>s.rows.length===3)'
 [ "$(items)" = "harbour gather candle" ] && [ "$(ui unlive toast)" = "Nothing from Sunday 9 AM is live, so Candle Hymn went after Gather Us In. ⌘Z removes it." ] \

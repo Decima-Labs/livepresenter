@@ -174,16 +174,17 @@ stop_engine
 grep -qF "breaks a rule" "$evidence/engine-zero.log" && ok "a usage file with CCLI number 0 stops the engine" || fail "CCLI 0 in the file: $(tail -c 300 "$evidence/engine-zero.log")"
 
 use() { printf '{"day":"%s","song":"%s","title":"%s","ccli":%s}' "$@"; }
-setup_to "$home/usage.json" printf '{"uses":[%s,%s,%s,%s,%s,%s]}' \
+setup_to "$home/usage.json" printf '{"uses":[%s,%s,%s,%s,%s,%s,%s,%s]}' \
   "$(use 2026-02-22 quiet-sails "Quiet Sails" 7654321)" "$(use 2026-03-01 harbour-lights "Harbour Lights" 1234567)" \
   "$(use 2026-03-08 harbour-lights "Harbour Lights" 1234567)" "$(use 2026-03-08 quiet-sails "Quiet Sails" 7654321)" \
+  "$(use 2026-03-08 harbour-lights-2 "Harbour Lights" 1234567)" "$(use 2026-03-10 harbour-lights-2 "Harbour Lights" 1234567)" \
   "$(use 2026-03-15 harbour-lights "Harbour Lights (Live)" 1234567)" "$(use 2026-04-05 harbour-lights "Harbour Lights" 1234567)"
 start_engine history && ok "the engine starts on a log of past services" || { fail "the engine didn't start on a log of past services; $(tail -c 300 "$evidence/engine-history.log")"; exit 1; }
 expect report 0 "" "usage report prints CCLI's song usage report" usage report --from 2026-03-01 --to 2026-03-31
 want='"Song Title","CCLI Song Number","Author","Copyright","Digital","Print","Record","Translate"
-"Harbour Lights (Live)","1234567","","","3","","",""
+"Harbour Lights (Live)","1234567","","","4","","",""
 "Quiet Sails","7654321","","","1","","",""'
-[ "$(cat "$evidence/report.out")" = "$want" ] && ok "March's report lists each song once with the days it was shown under Digital, most used first, leaving out February and April" || fail "March's report: $(head -c 500 "$evidence/report.out")"
+[ "$(cat "$evidence/report.out")" = "$want" ] && ok "March's report lists each song once, two copies with one CCLI number as one, with the days it was shown under Digital, most used first, leaving out February and April" || fail "March's report: $(head -c 500 "$evidence/report.out")"
 stop_engine
 
 if [ "$failures" -eq 0 ]; then

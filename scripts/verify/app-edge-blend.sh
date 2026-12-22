@@ -7,7 +7,7 @@
 # preview shows the fade. A higher gamma brightens the middle of the fade. A blend wider than half the output and a
 # gamma out of range are refused, keeping what was set, and Reset takes the blend off.
 # Paths: ^crates/engine/src/render
-# Paths: ^crates/engine/src/server/settings_routes\.rs$
+# Owns: ^crates/engine/src/server/settings_routes\.rs$
 # Paths: ^crates/api/src/(screens|settings)\.rs$
 # Paths: ^crates/app/ui/
 loop=app-edge-blend

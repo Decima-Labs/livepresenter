@@ -13,7 +13,7 @@
 # CLI's 10 seconds with what it found and names that item
 # Owns: ^crates/engine/src/planning_center/files\.rs$
 # Owns: ^crates/engine/src/server/planning_center_files\.rs$
-# Paths: ^crates/engine/src/(planning_center\.rs|server/planning_center_fill\.rs)$
+# Owns: ^crates/engine/src/(planning_center\.rs|server/planning_center_fill\.rs)$
 # Paths: ^crates/api/src/planning_center\.rs$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1

@@ -7106,6 +7106,20 @@
           }
         ]
       },
+      "RecordFolder": {
+        "additionalProperties": false,
+        "description": "Where recordings go.",
+        "properties": {
+          "folder": {
+            "description": "The full path of a folder on this Mac or a drive connected to it; null for the Movies folder.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "RecordFormat": {
         "description": "How the picture is encoded. Each goes into a `.mov` file with AAC sound.",
         "oneOf": [
@@ -7159,6 +7173,13 @@
         "additionalProperties": false,
         "description": "Whether a recording is going on, where recordings go and the room left there.",
         "properties": {
+          "chosen_folder": {
+            "description": "The folder chosen for recordings; null for the Movies folder.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "disk_free_bytes": {
             "description": "Free space on the disk that folder is on, in bytes; null when it can't be read.",
             "format": "uint64",
@@ -7169,8 +7190,15 @@
             ]
           },
           "folder": {
-            "description": "The folder recordings go in.",
+            "description": "The folder the next recording goes in.",
             "type": "string"
+          },
+          "folder_problem": {
+            "description": "Why recordings go in the Movies folder rather than the one chosen, such as its drive not\nbeing connected; null when nothing is wrong.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "last_file": {
             "description": "The file the last recording made, once it has finished.",
@@ -7180,7 +7208,7 @@
             ]
           },
           "problem": {
-            "description": "Why the last recording stopped on its own, if it did.",
+            "description": "Why the last recording stopped on its own, if it did; while one is going, what had it go on\nin a new file or outside the folder chosen, if anything did, or that its drive isn't answering.",
             "type": [
               "string",
               "null"
@@ -7238,6 +7266,15 @@
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "seconds_left": {
+            "description": "About how much longer the disk has room for, in whole seconds, before the recording stops\nitself; null when the disk can't be read.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -17490,9 +17527,49 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Start recording the audience or stream screen, with only the sound LivePresenter plays (no microphone or sound desk), to a movie file in the Movies folder",
+        "summary": "Start recording the audience or stream screen, with only the sound LivePresenter plays (no microphone or sound desk), to a movie file in the folder chosen, or the Movies folder",
         "x-cli": "record start",
         "x-scope": "live:control"
+      }
+    },
+    "/v1/record/folder": {
+      "put": {
+        "operationId": "record_folder_set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordFolder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordStatus"
+                }
+              }
+            },
+            "description": "Where recordings go now"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Choose the folder recordings go in, such as one on an external drive; they go to the Movies folder while that drive is away",
+        "x-cli": "record folder",
+        "x-scope": "admin"
       }
     },
     "/v1/remote": {

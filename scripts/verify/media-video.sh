@@ -8,9 +8,12 @@
 # video live is refused with `no_video_live`; a 1080p60 video plays without the engine's memory growing; a 4K video
 # put live and played starts without running ffprobe again; a jump in a
 # video's timestamps doesn't balloon its decoder; a pipe swapped in for a video's original is refused at once while
-# words still go live; stop works on a video deleted while it played; an assistant's command waiting behind a person's
-# slow play is refused if the AI window closes or its token is revoked first; the next slide over a trimmed
+# words still go live; HDR (HLG) and untagged HD colours, a wide-pixel video's shape and an interlaced one's moving
+# edges are right waiting and playing, also for videos an older version imported, one brought in by its bundle and one
+# that starts part way in; stop works on a video deleted while it played; an assistant's command waiting behind a
+# person's slow play is refused if the AI window closes or its token is revoked first; the next slide over a trimmed
 # video runs no FFmpeg; a body that isn't a JSON object is refused
+# Owns: ^crates/engine/src/video\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
@@ -92,8 +95,11 @@ for tool in ffmpeg ffprobe; do
   printf '#!/bin/bash\necho %q >> %q\n[ -f %q ] && sleep 4\nexec %q "$@"\n' "$tool" "$scratch/tools.log" "$scratch/slow" "$ffmpeg_cache/bin/$tool" > "$scratch/ffmpeg/$tool"
   chmod +x "$scratch/ffmpeg/$tool"
 done
-LIVEPRESENTER_FFMPEG_DIR="$scratch/ffmpeg" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
-engine_pid=$!
+start_engine() {
+  LIVEPRESENTER_FFMPEG_DIR="$scratch/ffmpeg" "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
+  engine_pid=$!
+}
+start_engine
 wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 "$cli" media import "$files/ramp.mp4" --id ramp > /dev/null 2>> "$log" || fail "importing ramp.mp4"
 
@@ -261,10 +267,69 @@ wait_for "the 4K video to move" 'status uhd && [ "$(video uhd position_ms)" -gt 
   && ok "a 4K video put live and played starts on the probe kept at import, without running ffprobe again" \
   || fail "a 4K video put live and played: ffprobe ran $(($(probes) - probed)) time(s), status $(cat "$evidence/status-uhd.json")"
 
+# What a phone, an old camera and a DVD give: HLG colours, HD that doesn't name its matrix, and wide pixels in fields.
+make -f lavfi -i "color=c=red:s=1280x720:r=30:d=3" -vf "format=gbrp,scale=in_primaries=bt709:in_transfer=bt709:out_primaries=bt2020:out_transfer=arib-std-b67:out_color_matrix=bt2020nc:out_range=tv,format=p010le" \
+  -c:v hevc_videotoolbox -tag:v hvc1 -color_primaries bt2020 -color_trc arib-std-b67 -colorspace bt2020nc "$files/hlg.mov"
+make -f lavfi -i "color=c=0x00C800:s=1280x720:r=30:d=3" -vf "scale=out_color_matrix=bt709:out_range=tv,format=yuv420p,setparams=colorspace=unknown" -c:v mpeg4 -q:v 2 "$files/untagged.mkv"
+make -f lavfi -i "color=c=0x808080:s=1440x1080:r=60:d=3" -f lavfi -i "color=c=white:s=100x1080:r=60:d=3" \
+  -filter_complex "[0][1]overlay=x='mod(n*20,1200)+100',separatefields,select='eq(mod(n,4),0)+eq(mod(n,4),3)',weave=first_field=top,setsar=4/3,format=yuv420p" -c:v mpeg2video -b:v 40M -flags +ildct+ilme "$files/fields.mkv"
+# combed <name>: the most any two lines of the frame next to each other differ, in 255ths
+combed() {
+  "$ffmpeg" -nostdin -hide_banner -loglevel error -i "file:$evidence/frame-$1.png" -vf "crop=1920:41:0:520,format=gray" -frames:v 1 -f rawvideo pipe:1 \
+    | python3 -I -c 'import sys; d = sys.stdin.buffer.read(); print(max(abs(a - b) for a, b in zip(d, d[1920:])))'
+}
+taken() { "$cli" media import "$files/$1".* --id "$1" > /dev/null 2>> "$log"; }
+# converted <id> <x> <rrggbb>: whether the video's frame has the colour at x, waiting and playing
+converted() {
+  cue "$1" && shot "$1-waiting" || return 1
+  "$cli" live play > /dev/null 2>> "$log"
+  wait_for "$1 to play" 'status "$1" && [ "$(video "$1" position_ms)" -gt 300 ]' 'cat "$evidence/status-$1.json"'
+  shot "$1-playing"
+  "$cli" live stop > /dev/null 2>> "$log"
+  looks "$1-waiting" "$2" 540 "$3" && looks "$1-playing" "$2" 540 "$3"
+}
+seen() { echo "$(at "$evidence/frame-$1-waiting.png" "$2" 540) waiting, $(at "$evidence/frame-$1-playing.png" "$2" 540) playing"; }
+taken hlg && converted hlg 960 ff0000 && ok "a phone's HDR red shows as red ($(seen hlg 960))" || fail "a phone's HDR red shows as $(seen hlg 960)"
+taken untagged && converted untagged 960 00c800 && ok "HD video that doesn't name its colours shows them right ($(seen untagged 960))" || fail "HD green that doesn't name its colours shows as $(seen untagged 960)"
+taken fields && converted fields 20 808080 && ok "a video of wide pixels fills the width it was made for ($(seen fields 20))" || fail "the left edge of a wide-pixel video is $(seen fields 20)"
+[ "$(combed fields-waiting)" -lt 40 ] && [ "$(combed fields-playing)" -lt 40 ] && ok "an interlaced video's moving edge isn't combed (lines differ by $(combed fields-waiting) waiting, $(combed fields-playing) playing)" \
+  || fail "an interlaced video's moving edge is combed: lines differ by $(combed fields-waiting) waiting, $(combed fields-playing) playing"
+
+# The same videos as an older version left them: page 0 drawn, its size kept and the original probed without a thought for colours, fields or pixel shape.
+stop_pid "$engine_pid"
+for old in hlg fields; do
+  make -i "$home/media/$old/source" -frames:v 1 -vf "scale=iw:ih:flags=lanczos,format=rgba" "$home/media/$old/page-0.png"
+  rm -f "${home:?}/media/${old:?}/first-frame.png"
+done
+setup python3 -I - "$home" <<'PY'
+import json, os, sys
+home = sys.argv[1]
+def change(path, how):
+    with open(path) as file:
+        held = json.load(file)
+    how(held)
+    with open(path, "w") as out:
+        json.dump(held, out)
+for old in ("hlg", "fields"):
+    change(os.path.join(home, "media", old, "probe.json"), lambda kept: kept["probe"].pop("conversion"))
+change(os.path.join(home, "media.json"), lambda kept: [item.update(width=1440) for item in kept["media"] if item["id"] == "fields"])
+PY
+start_engine
+wait_engine "$engine_pid" "$home" || fail "the engine never started on an older version's library; $(tail -c 300 "$evidence/engine.log")"
+converted hlg 960 ff0000 && ok "HDR an older version imported shows the same red waiting and playing ($(seen hlg 960))" || fail "HDR an older version imported shows as $(seen hlg 960)"
+converted fields 20 808080 && [ "$(combed fields-waiting)" -lt 40 ] && ok "a wide, interlaced video an older version imported keeps its shape from waiting to playing ($(seen fields 20))" \
+  || fail "a wide, interlaced video an older version imported: the left edge is $(seen fields 20), and lines differ by $(combed fields-waiting) waiting"
+"$cli" media settings fields --start-ms 500 > /dev/null 2>> "$log"
+converted fields 20 808080 && [ "$(combed fields-waiting)" -lt 40 ] && ok "and still does with a start part way in ($(seen fields 20))" || fail "with a start part way in its left edge is $(seen fields 20), and lines differ by $(combed fields-waiting) waiting"
+{ "$cli" playlist create old "Old" && "$cli" playlist add old '{"kind":"media","media":"hlg"}' && "$cli" playlist export old --out "$scratch/old.lpbundle" \
+  && "$cli" live clear && "$cli" playlist delete old && "$cli" media delete hlg && "$cli" playlist import "$scratch/old.lpbundle"; } > /dev/null 2>> "$log" || fail "taking an older version's video through a bundle: $(tail -n 1 "$log")"
+near "$(at "$home/media/hlg/page-0.png" 960 540)" b44320 && converted hlg 960 ff0000 \
+  && ok "HDR from an older version's bundle shows the same red waiting and playing ($(seen hlg 960))" || fail "HDR from an older version's bundle shows as $(seen hlg 960), its page 0 $(at "$home/media/hlg/page-0.png" 960 540)"
+
 # decoder_mib <id>: the resident memory of the decoders reading that item, in MiB
 decoder_mib() { ps -o rss= -p "$(pgrep -d, -f "file:$home/media/$1/" || echo 0)" 2>/dev/null | awk '{n += $1} END {print int(n / 1024)}'; }
 "$cli" media import "$files/gap.mkv" --id gap > /dev/null 2>> "$log" || fail "importing gap.mkv"
-cue gap && "$cli" live play > /dev/null 2>> "$log"
+cue gap && "$cli" live play > /dev/null 2>> "$log" || fail "playing gap.mkv: $(tail -n 2 "$log")"
 peak=0
 for _ in $(seq 1 8); do
   hold 0.25
@@ -273,7 +338,7 @@ for _ in $(seq 1 8); do
   [ "$peak" -gt 500 ] && break
 done
 "$cli" live stop > /dev/null 2>> "$log"
-[ "$peak" -lt 300 ] && ok "a video with a jump in its timestamps decodes without its memory growing (${peak} MiB at most)" || fail "a jump in a video's timestamps: its decoder reached ${peak} MiB within two seconds"
+[ "$peak" -gt 0 ] && [ "$peak" -lt 300 ] && ok "a video with a jump in its timestamps decodes without its memory growing (${peak} MiB at most)" || fail "a jump in a video's timestamps: its decoder reached ${peak} MiB within two seconds"
 
 rm -f "${home:?}/media/big/source" && mkfifo "$home/media/big/source"
 cue big

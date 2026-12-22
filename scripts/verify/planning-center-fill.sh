@@ -9,8 +9,8 @@
 # number, and fills it too. When the plan then gains an item, `planning-center sync` adds only that item: no filled
 # placeholder comes back. A playlist that isn't there is refused (`playlist_not_found`)
 # Owns: ^crates/engine/src/server/planning_center_fill\.rs$
-# Paths: ^crates/engine/src/(planning_center\.rs|server/planning_center_(routes|sync)\.rs)$
-# Paths: ^crates/cli/src/planning_center\.rs$
+# Owns: ^crates/engine/src/(planning_center\.rs|server/planning_center_(routes|sync)\.rs)$
+# Owns: ^crates/cli/src/planning_center\.rs$
 # Paths: ^crates/api/src/planning_center\.rs$
 # Paths: ^scripts/verify/make_bible\.py$
 set -uo pipefail

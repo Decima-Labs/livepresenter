@@ -7,7 +7,8 @@
 # while one put up again part way through counts on. Next pressed just before zero, still putting a very large picture
 # up as the timer gets there, moves the playlist one item and not two. The playlist's bundle carries the picture. A
 # playlist naming a timer that doesn't exist is refused with the fix
-# Paths: ^crates/engine/src/server/at_zero\.rs$ ^scripts/verify/timer-item\.sh$ ^crates/api/src/timers\.rs$ ^crates/api/src/library\.rs$
+# Owns: ^crates/engine/src/server/at_zero\.rs$
+# Paths: ^scripts/verify/timer-item\.sh$ ^crates/api/src/timers\.rs$ ^crates/api/src/library\.rs$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/timer-item.sh [--bin <dir>]: launches the built engine on a scratch home, puts a countdown over a picture in a playlist as a timer item and proves from the engine's state that it starts, counts on the slide and puts the next item up at zero, a second time as well"

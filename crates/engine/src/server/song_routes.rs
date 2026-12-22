@@ -18,6 +18,7 @@ use livepresenter_api::{LIBRARY_BODY_MAX_BYTES, ProblemCode, Scope, routes};
 
 use super::in_use::Anyway;
 use super::macro_routes::unpointable;
+use super::touches::{Item, Stored, Touches, refusal};
 use super::{Access, Shared, guarded, media_routes, object_body, problem};
 use crate::merge::MergeFault;
 use crate::shelf::StoreError;
@@ -28,14 +29,23 @@ use crate::words::Wanted;
 type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
 
 pub(super) fn routes() -> Router<Shared> {
-    let write = |route| guarded(Access::Scope(Scope::LibraryWrite), route);
+    let write = |touches, route| guarded(Access::Library(touches), route);
     let whole = || DefaultBodyLimit::max(LIBRARY_BODY_MAX_BYTES);
     Router::new()
-        .route(routes::SONGS, write(post(add).layer(whole())))
-        .route(routes::SONGSELECT_IMPORT, write(post(import)))
+        .route(
+            routes::SONGS,
+            write(Touches::Body, post(add).layer(whole())),
+        )
+        .route(
+            routes::SONGSELECT_IMPORT,
+            write(Touches::Body, post(import)),
+        )
         .route(
             routes::PROPRESENTER_IMPORT,
-            write(post(import_pro).layer(DefaultBodyLimit::max(PRO_FILE_MAX_BYTES))),
+            write(
+                Touches::Body,
+                post(import_pro).layer(DefaultBodyLimit::max(PRO_FILE_MAX_BYTES)),
+            ),
         )
         .route(
             routes::SONG_FIND,
@@ -45,8 +55,11 @@ pub(super) fn routes() -> Router<Shared> {
             routes::SONG_DUPLICATES,
             guarded(Access::Scope(Scope::LibraryRead), get(duplicates)),
         )
-        .route(routes::SONG_MERGE, write(post(merge)))
-        .route(routes::SONG_MERGE_UNDO, write(post(merge_undo)))
+        .route(routes::SONG_MERGE, write(Touches::Body, post(merge)))
+        .route(
+            routes::SONG_MERGE_UNDO,
+            write(Touches::Body, post(merge_undo)),
+        )
         .route(
             routes::USAGE,
             guarded(Access::Scope(Scope::LibraryRead), get(usage)),
@@ -54,6 +67,7 @@ pub(super) fn routes() -> Router<Shared> {
         .route(
             routes::SONG,
             guarded(Access::Scope(Scope::LibraryRead), get(show)).merge(write(
+                Touches::Named(Stored::Song),
                 axum::routing::put(update).delete(delete).layer(whole()),
             )),
         )
@@ -90,6 +104,11 @@ async fn merge(
         Ok(asked) => asked,
         Err(response) => return *response,
     };
+    let mut songs = vec![Item::Song(asked.keep.clone())];
+    songs.extend(asked.merge.iter().cloned().map(Item::Song));
+    if let Some(refusal) = refusal(&shared, &caller, songs).await {
+        return refusal;
+    }
     match shared.songs.merge(&asked, &shared.macros, &shared.timers) {
         Ok(merged) => {
             tracing::info!(by = caller.id, song = %merged.song.id, undo = %merged.undo, "merged songs");
@@ -108,6 +127,10 @@ async fn merge_undo(
         Ok(asked) => asked,
         Err(response) => return *response,
     };
+    let kept = shared.songs.merged_into(&asked.undo).map(Item::Song);
+    if let Some(refusal) = refusal(&shared, &caller, kept).await {
+        return refusal;
+    }
     match shared
         .songs
         .merge_undo(&asked.undo, &shared.macros, &shared.timers)
@@ -203,6 +226,9 @@ async fn add(
     if let Some(response) = unpointable(&shared, &caller, &macros(&song), &BTreeSet::new()) {
         return response;
     }
+    if let Some(refusal) = refusal(&shared, &caller, [Item::Song(song.id.clone())]).await {
+        return refusal;
+    }
     if !anyway && let Some(refusal) = boxed_video(&shared, &song, None) {
         return refusal;
     }
@@ -240,6 +266,9 @@ async fn import(
             );
         }
     };
+    if let Some(refusal) = refusal(&shared, &caller, [Item::Song(song.id.clone())]).await {
+        return refusal;
+    }
     let added = shared.songs.add(song);
     if let Ok(song) = &added {
         tracing::info!(by = caller.id, song = %song.id, "imported a song from SongSelect");
@@ -288,6 +317,9 @@ async fn import_pro(
             return problem(ProblemCode::SongStoreFailed, "see the engine log");
         }
     };
+    if let Some(refusal) = refusal(&shared, &caller, [Item::Song(song.id.clone())]).await {
+        return refusal;
+    }
     let added = shared.songs.add(song);
     if let Ok(song) = &added {
         tracing::info!(by = caller.id, song = %song.id, "imported a song from ProPresenter");

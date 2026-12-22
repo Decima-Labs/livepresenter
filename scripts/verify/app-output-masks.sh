@@ -8,7 +8,7 @@
 # settings. A drawn shape of two corners, a box off the canvas and corners rounded past half the box are refused,
 # keeping what was set. None takes the audience's mask off. Pictures of the editor with each shape are kept.
 # Paths: ^crates/engine/src/render
-# Paths: ^crates/engine/src/server/settings_routes\.rs$
+# Owns: ^crates/engine/src/server/settings_routes\.rs$
 # Paths: ^crates/api/src/(screens|settings)\.rs$
 # Paths: ^crates/app/ui/
 loop=app-output-masks

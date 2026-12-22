@@ -12,9 +12,10 @@ use livepresenter_api::auth::Grant;
 use livepresenter_api::command::{Command, LiveCmd};
 use livepresenter_api::macros::MacroRef;
 use livepresenter_api::midi::{MidiHeard, MidiKind, MidiStatus, MidiTriggers, ProAction};
-use livepresenter_api::{ProblemCode, Scope, routes};
+use livepresenter_api::{ArmedScope, ProblemCode, Scope, routes};
 use tokio::sync::mpsc::UnboundedReceiver;
 
+use super::touches::{Touches, unless_armed};
 use super::{Access, Shared, guarded, object_body, problem};
 use crate::midi::Heard;
 use crate::tokens::{Caller, LOCAL_ID};
@@ -25,7 +26,7 @@ pub(super) fn routes() -> Router<Shared> {
     Router::new().route(
         routes::MIDI,
         guarded(Access::Scope(Scope::LibraryRead), get(status)).merge(guarded(
-            Access::Scope(Scope::LibraryWrite),
+            Access::Library(Touches::Body),
             axum::routing::put(set),
         )),
     )
@@ -72,12 +73,23 @@ async fn set(
             ),
         );
     }
-    let macros = |set: &MidiTriggers| set.triggers.iter().map(|on| on.r#macro.clone()).collect();
-    let standing = macros(&shared.midi.get());
-    if let Some(response) =
-        super::macro_routes::unpointable(&shared, &caller, &macros(&triggers), &standing)
+    let held = shared.midi.get();
+    let new = triggers
+        .triggers
+        .iter()
+        .filter(|on| !held.triggers.contains(on));
+    let macros = new.map(|on| on.r#macro.clone()).collect();
+    if let Some(refusal) =
+        super::macro_routes::unpointable(&shared, &caller, &macros, &BTreeSet::new())
     {
-        return response;
+        return refusal;
+    }
+    let map = triggers.propresenter_map;
+    if map.is_some() && map != held.propresenter_map {
+        let what = "ProPresenter's MIDI map lets any note run the screens";
+        if let Some(refusal) = unless_armed(&shared, &caller, ArmedScope::LiveControl, what) {
+            return refusal;
+        }
     }
     match shared.midi.set(triggers) {
         Ok(kept) => {

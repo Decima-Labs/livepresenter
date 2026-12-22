@@ -8,8 +8,9 @@
 # was set; keeps the slider in use, and the focus on it, once a nudge is saved, so its arrow keys never step the live
 # slide; and Reset puts the audience picture back whole
 # Paths: ^crates/engine/src/render
+# Owns: ^crates/engine/src/video\.rs$
 # Paths: ^crates/engine/src/(app|media|video|main)\.rs$
-# Paths: ^crates/engine/src/server/settings_routes\.rs$
+# Owns: ^crates/engine/src/server/settings_routes\.rs$
 # Paths: ^crates/api/src/(screens|settings)\.rs$
 # Paths: ^crates/app/ui/
 loop=app-output-fit

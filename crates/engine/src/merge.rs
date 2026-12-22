@@ -258,6 +258,11 @@ impl Songs {
         })
     }
 
+    /// The song the merge kept.
+    pub fn merged_into(&self, id: &MergeId) -> Option<SongId> {
+        Some(self.merges.find(id)?.keeper.id)
+    }
+
     pub fn merge_undo(
         &self,
         id: &MergeId,

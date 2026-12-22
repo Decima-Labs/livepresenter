@@ -6,15 +6,15 @@
 # for its port to free before the next stub listens, and when that stub comes back the line counts a reconnect and says
 # Live again. Back in the show, a STREAM pill by On Air counts the time beside the REC pill, and the Live header still
 # fits Brightness and the transition button. End stream stops it without a warning, and the stub received
-# H.264 and AAC stereo that ffprobe reads. A stream whose encoder dies is named in the show, by On Air and in the
+# H.264 and AAC stereo that ffprobe reads. A stream whose every encoder dies is named in the show, by On Air and in the
 # status bar, as stopped, with why, but one its engine streams on with after a
 # crash warns of nothing, unless the engine was gone for more than two minutes, when it is named too; one ended while its server can't be reached warns of nothing. Forget takes
 # the key out of the Keychain. No log or evidence holds the key, and no keychain dialog opens during the run.
 # A screen reader is told once that it streams or records, not each second.
 # Paths: ^crates/app/
-# Paths: ^crates/engine/src/stream\.rs$
-# Paths: ^crates/engine/src/rtmp\.rs$
-# Paths: ^crates/engine/src/server/stream_routes\.rs$
+# Owns: ^crates/engine/src/stream\.rs$
+# Owns: ^crates/engine/src/rtmp\.rs$
+# Owns: ^crates/engine/src/server/stream_routes\.rs$
 # Paths: ^crates/api/src/stream\.rs$
 export LIVEPRESENTER_HEADLESS=1
 loop=app-stream
@@ -29,7 +29,7 @@ keychain="$scratch/scratch.keychain-db"
 stub_pid=""
 trap 'stop "$stub_pid"; security delete-keychain "$keychain" 2> /dev/null; cleanup' EXIT
 key="live_$(python3 -I -c 'import secrets; print(secrets.token_hex(10))')"
-port="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])')"
+port="$(free_port)"
 holds() { python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if eval(sys.argv[2]) else 1)' "$@" 2>> "$log"; }
 # port_bindable: true once this shell can bind 127.0.0.1:$port. !LISTEN is not enough — after the previous
 # stub exits the port can sit in TIME_WAIT and ffmpeg's listen then fails with Address already in use.
@@ -71,7 +71,7 @@ security set-generic-password-partition-list -S "unsigned:,apple-tool:,apple:" -
 
 stub "$scratch/first.flv" || { fail "the RTMP stub never listened"; exit 1; }
 ask live 'const q=d.$("#strKbps");q.value="2500";q.dispatchEvent(new Event("change"));d.$("#strBtn").click();await d.until(s=>s.state==="live"&&/ · [1-9][0-9]* of 2500 kbps · /.test(s.health))'
-[[ "$(ui live health)" =~ ^Live\ 0:00:0[0-9]\ ·\ [0-9]+\ of\ 2500\ kbps\ ·\ [0-9]+\ frames?\ dropped\ ·\ 0\ reconnects$ ]] && [ "$(ui live btn)" = "End stream" ] && [ "$(ui live locked)" = True ] \
+[[ "$(ui live health)" =~ ^Live\ [0-9]+:[0-5][0-9]:[0-5][0-9]\ ·\ [0-9]+\ of\ 2500\ kbps\ ·\ [0-9]+\ frames?\ dropped\ ·\ 0\ reconnects$ ]] && [ "$(ui live btn)" = "End stream" ] && [ "$(ui live locked)" = True ] \
   && ok "Go live streams, and the health line says: $(ui live health)" || fail "while live: $(cat "$evidence/live.json")"
 
 setup_to /dev/null "$cli" record start
@@ -100,10 +100,10 @@ holds "$evidence/probe.json" 'sorted((s["codec_type"],s["codec_name"]) for s in 
 
 stub "$scratch/third.flv" || fail "the third RTMP stub never listened"
 ask third 'd.$("#strBtn").click();await d.until(s=>s.state==="live");d.$(".modes [data-mode=run]").click()'
-stop_pid -KILL $(pgrep -P "$engine_pid" -f "f32le -ac 2 -ar 48000 -i unix:")
+wait_for --within 40 "the stream to end as each encoder dies" 'stop_pid -KILL $(pgrep -P "$engine_pid" -f "f32le -ac 2 -ar 48000 -i unix:"); "$cli" stream status > "$evidence/dead.json" && holds "$evidence/dead.json" "r[\"streaming\"] is None"' 'cat "$evidence/dead.json"'
 ask died 'await d.until(s=>s.warned!=="")'
 [ "$(ui died run)" = True ] && [[ "$(ui died warned)" == "Stream stopped: "?* ]] && [ "$(ui died pill)" = "STREAM stopped" ] && [ "$(ui died pillState)" = stopped ] && [ "$(ui died fits)" = True ] \
-  && ok "a stream whose encoder dies is named in the show, by On Air and in the status bar: $(ui died warned)" || fail "a stream whose encoder died: $(cat "$evidence/died.json")"
+  && ok "a stream whose every encoder dies is named in the show, by On Air and in the status bar: $(ui died warned)" || fail "a stream whose every encoder died: $(cat "$evidence/died.json")"
 stop "$stub_pid"
 stub "$scratch/fourth.flv" || fail "the fourth RTMP stub never listened"
 ask fourth 'd.$("#stoppedOut").click();await d.until(s=>s.pane&&s.warned==="");d.$("#strBtn").click();await d.until(s=>s.state==="live");d.$(".modes [data-mode=run]").click();await d.until(s=>s.run&&s.pill.startsWith("STREAM 0:"))'

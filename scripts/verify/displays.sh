@@ -18,6 +18,9 @@
 # or moves one into the other's place, the words go to the one in the projector's place or to neither, never to its twin. Where the operator's own displays have the projector's
 # name, unplugging it never puts the words on the main one or on another seen beside it, even after a restart; one plugged
 # in since is taken for it, but the projector is kept as chosen and gets the audience screen again once it's back.
+# A pointer left for two seconds on a display the audience or stage screen fills is sent back to the main one, and one on
+# the operator's display or on a projector shown in a window is left alone. The made-up list says where the pointer is, so
+# the Mac's own is never read or moved: that macOS moves it isn't proved here.
 # A projector an older version kept under its model number is found again by it, whatever its size or place now
 # Owns: ^crates/engine/src/displays\.rs$
 # Owns: ^crates/engine/src/server/display_routes\.rs$
@@ -385,6 +388,31 @@ placed shared-apart "a['on'] == '2' and s['on'] == '15'" \
   || fail "the audience screen's own projector back beside the shared display: $(head -c 600 "$evidence/displays-shared-apart.json")"
 plug "$mac" "$(projector 7 3024)"
 placed ready "len(r['displays']) == 2" && choose 7 || fail "choosing the projector for the refusals: $(head -c 300 "$evidence/choose.err")"
+
+# A pointer that strays onto an output
+pointed() { printf '%s,"pointer":[%s,200]}' "${1%\}}" "$2"; }
+sent_back() { grep -cF 'the pointer left on an output is sent back' "$evidence/engine.log"; }
+now() { python3 -I -c 'import time; print(time.time())'; }
+plug "$(pointed "$mac" 100)" "$(projector 7 3024)"
+hold 4
+[ "$(sent_back)" = 0 ] && ok "a pointer left on the operator's display stays there" || fail "the operator's pointer was taken: $(grep 'the pointer' "$evidence/engine.log" | tail -n 1)"
+choose 7 --windowed || fail "a window on the projector: $(head -c 300 "$evidence/choose.err")"
+plug "$mac" "$(pointed "$(projector 7 3024)" 3100)"
+hold 4
+[ "$(sent_back)" = 0 ] && ok "so does one on a projector that only has a window on it" || fail "the pointer was taken off a window: $(grep 'the pointer' "$evidence/engine.log" | tail -n 1)"
+filled_at="$(now)"
+choose 7 || fail "filling the projector under the pointer: $(head -c 300 "$evidence/choose.err")"
+wait_for "the pointer to be sent back" "grep -qF 'the pointer left on an output is sent back from=\"7\" to=\"1\"' '$evidence/engine.log'" "tail -n 2 '$evidence/engine.log'" \
+  && ok "a pointer left on the projector the words fill is sent back to the main display" || fail "the pointer was left over the words"
+python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[2]) - float(sys.argv[1]) >= 2 else 1)' "$filled_at" "$(now)" \
+  && ok "once it has been still there for two seconds, so it can cross to a display beyond" || fail "the pointer was sent back at once"
+plug "$mac" "$(projector 7 3024)" "$(pointed "$(monitor 4)" -200)"
+stage 4 || fail "the stage screen under the pointer: $(head -c 300 "$evidence/stage.err")"
+wait_for "the pointer to leave the stage screen" "grep -qF 'the pointer left on an output is sent back from=\"4\" to=\"1\"' '$evidence/engine.log'" "tail -n 2 '$evidence/engine.log'" \
+  && ok "and so is one left on the stage screen's monitor" || fail "the pointer was left on the stage screen"
+stage --off || fail "taking the stage screen off the monitor: $(head -c 300 "$evidence/stage.err")"
+plug "$mac" "$(projector 7 3024)"
+placed pointer-gone "len(r['displays']) == 2 and a['on'] == '7'" || fail "back to one projector: $(head -c 300 "$evidence/displays-pointer-gone.json")"
 
 port="$(field "$home/engine.json" port)"
 token="$(cat "$home/api-token")"

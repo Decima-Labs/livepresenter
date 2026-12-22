@@ -10,7 +10,8 @@
 # read the shared one, then takes the shared one, keeps its own as a copy that reaches the others, and lists the change.
 # An edit made there while the first pass runs is kept as a copy too. When the shared songs' folders arrive only after
 # the joining engine shared its own songs under their ids, the shared ones win on both engines and the joiner's stay as
-# copies, whichever were edited first and whichever records arrive first
+# copies, whichever were edited first and whichever records arrive first. A record numbered so high that no edit could
+# be numbered above it is refused, for a song both hold and for one neither has had, and both go on sharing edits to it
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^scripts/verify/sync_seal\.py$
@@ -190,6 +191,31 @@ check "and has nothing left to do once they have" "0 0 0" "$(sync "$e")"
 want="Meanwhile copy; Newer; Ours copy; Shared early; Shared later again; Shared split again; Shared tie; c harbour copy; d harbour copy; e early again copy; e later copy; e split copy; e tie copy"
 for home in "$e" "$a"; do check "then engine ${home##*/} has the shared songs, and the joiner's as copies" "$want" "$(titles "$home")"; done
 check "and the joiner's sync status lists all four" 4 "$(on "$e" sync status | read_out 'len(v["conflicts"])')"
+
+setup rm "$song_dir/newer.lpsync"
+sync "$a" "$b" > /dev/null
+setup_to "$files/top.json" printf '{"kind":"song","id":"harbour","device":"00000000000000fe","lamport":281474976710655,"value":{"id":"harbour","title":"Top","sections":[{"id":"chorus","text":"Bring us in"}]}}'
+setup python3 -I "$root/scripts/verify/sync_seal.py" "$b" "$song_dir/top.lpsync" < "$files/top.json"
+harbour() { on "$1" song show harbour | read_out 'v["title"]'; }
+for home in "$b" "$a"; do check "engine ${home##*/} refuses a record numbered as high as one can be" "0 0 1 Newer" "$(sync "$home") $(harbour "$home")"; done
+setup mv "$song_dir/top.lpsync" "$files/"
+song "$a" harbour "After"
+sync "$a" "$b" > /dev/null
+check "and an edit after it still reaches engine B" "After" "$(harbour "$b")"
+
+# The same for a song neither has had, in the folder it goes in once one of them adds it.
+setup_into folder python3 -I -c 'import hashlib,hmac,json,sys; mac=lambda k,m: hmac.new(k,m,hashlib.sha256); names=mac(bytes.fromhex(json.load(open(sys.argv[1]))["key"]), b"livepresenter sync v1 name").digest(); print(mac(names, b"song\0kelp").hexdigest()[:32])' "$b/sync.json"
+setup mkdir "$items/$folder"
+setup_to "$files/kelp.json" sed 's/"harbour"/"kelp"/g' "$files/top.json"
+setup python3 -I "$root/scripts/verify/sync_seal.py" "$b" "$items/$folder/top.lpsync" < "$files/kelp.json"
+kelp() { on "$1" song list | read_out '" ".join(s["title"] for s in v["songs"] if s["id"]=="kelp") or "none"'; }
+for home in "$b" "$a"; do check "engine ${home##*/} refuses such a record for a song it has never had" "0 0 1 none" "$(sync "$home") $(kelp "$home")"; done
+song "$a" kelp "Kelp" add
+sync "$a" "$b" > /dev/null
+check "a song added under that id reaches engine B" "Kelp" "$(kelp "$b")"
+song "$a" kelp "Kelp again"
+sync "$a" "$b" > /dev/null
+check "and so does an edit to it" "Kelp again" "$(kelp "$b")"
 
 [ "$failures" -eq 0 ] || { note "sync-safety: $failures step(s) failed; evidence in ${evidence#"$root"/}"; exit 1; }
 note "sync-safety: passed; evidence in ${evidence#"$root"/}"

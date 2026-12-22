@@ -4,7 +4,7 @@
 # song, goes up at its first slide, never before the video has had time to play; set to play only,
 # it plays and holds at its end, as it does when music follows it, and with the logo up the next item
 # goes up under it; cleared part way, nothing follows it; and a picture asked to play is refused with why
-# Owns: ^crates/engine/src/server/run_on\.rs$
+# Owns: ^crates/engine/src/(video|server/run_on)\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/api/src/library\.rs$

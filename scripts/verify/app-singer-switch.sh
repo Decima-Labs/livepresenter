@@ -14,14 +14,14 @@
 # Owns: ^crates/engine/src/server/singer_switch\.rs$
 # Owns: ^crates/engine/src/sung\.rs$
 # Owns: ^crates/engine/src/speech\.rs$
-# Paths: ^crates/engine/src/singer\.rs$
-# Paths: ^crates/engine/src/server/singer_routes\.rs$
+# Owns: ^crates/engine/src/singer\.rs$
+# Owns: ^crates/engine/src/server/singer_routes\.rs$
 # Paths: ^crates/engine/src/songs\.rs$
 # Paths: ^crates/cli/
 # Paths: ^crates/app/
 # Paths: ^crates/api/src/singer\.rs$
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
-# Paths: ^scripts/speech-model\.sh$
+# Owns: ^scripts/speech-model\.sh$
 # Runs alone: it gives a sung line 30 s to be heard, and on a loaded Mac the speech model can miss it
 loop=app-singer-switch
 usage="usage: scripts/verify/app-singer-switch.sh [--bin <dir>]: plays two spoken hymns on a made-up Dante input and proves Switch puts the matching playlist song or group live from the words heard"

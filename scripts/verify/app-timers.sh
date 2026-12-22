@@ -108,14 +108,14 @@ rename() { printf '%sawait d.until(s=>s.timLab==="Edit timer");d.type("#timNewNa
 ask zero-kept 'for(const g of d.$$("dialog[open]"))g.close();d.$("#timersBtn").click();await d.until(s=>s.open&&s.rows.length===4);'"$(rename doors-open "Doors at nine")$(rename hush "Hush now")"
 [[ "$zero" == *'"at": 2'* ]] && [ "$(at_zero)" = "$zero" ] && [ -z "$(ui zero-kept error)" ] \
   && ok "renaming a timer keeps the item it puts up at zero and how its music fades" || fail "renaming timers: at zero was $zero, is $(at_zero), app $(ui zero-kept error)"
-ask put-back "$(press hush delete)"'await d.until(s=>s.rows.length===3);const said=d.$("#toastText").textContent;d.$("#toastUndo").click();await d.until(s=>s.rows.length===4);throw "said: "+said'
+ask --throws put-back "$(press hush delete)"'await d.until(s=>s.rows.length===3);const said=d.$("#toastText").textContent;d.$("#toastUndo").click();await d.until(s=>s.rows.length===4);throw "said: "+said'
 [ "$(ui put-back error)" = "said: Deleted Hush now" ] && [ "$(at_zero)" = "$zero" ] && ok "Undo puts back a timer just deleted" || fail "undoing a timer's delete: $(ui put-back error), engine $(timers)"
 
 setup_to /dev/null "$cli" playlist add sunday '{"kind":"timer","timer":"hush"}'
 setup_to "$scratch/hush.json" printf '%s' '[{"area":"live","type":"start_timer","timer":"hush"}]'
 "$cli" macro add quiet "Quiet start" < "$scratch/hush.json" > /dev/null 2>> "$log" || fail "the macro didn't go in"
 setup_to /dev/null "$cli" message add back "Back soon" "Back in {hush}"
-ask used 'loadLibrary();await d.until(()=>named("playlists","sunday")?.items.length===1);'"$(press hush delete)"'await d.until(()=>d.$("#sheetInUse").open);const where=d.$("#inUseWhere").textContent;d.$("#inUseGo").click();await d.until(s=>s.rows.length===3);throw "said: "+where'
+ask --throws used 'loadLibrary();await d.until(()=>named("playlists","sunday")?.items.length===1);'"$(press hush delete)"'await d.until(()=>d.$("#sheetInUse").open);const where=d.$("#inUseWhere").textContent;d.$("#inUseGo").click();await d.until(s=>s.rows.length===3);throw "said: "+where'
 [ "$(ui used error)" = "said: Hush now is used by the playlist Sunday, the macro Quiet start, and the message Back soon. Deleting it leaves a gap there." ] \
   && ok "deleting a timer names the playlist, macro and message that still use it" || fail "deleting a timer in use: $(ui used error)"
 

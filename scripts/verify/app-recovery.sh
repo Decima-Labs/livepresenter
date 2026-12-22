@@ -55,8 +55,8 @@ print(json.dumps({"slide": cue.get("index"), "song": (cue.get("cue") or {}).get(
 # so the next line runs within a tenth of a second of the body, as a kill mid-edit needs.
 send() {
   local tag="$1"
-  printf '(async()=>{const d=window.__drive;try{%s}catch(e){d.report({tag:"%s",error:String(e)});return}d.report(d.snap("%s"))})();\n' "$2" "$1" "$1" >&3
-  wait_for --within 60 "the app to answer $tag" 'grep -m1 "\"tag\":\"$tag\"" "$report" > "$evidence/$tag.json"'
+  printf '(async()=>{const d=window.__drive;try{%s}catch(e){d.report({tag:"%s",threw:true,error:String(e)});return}d.report(d.snap("%s"))})();\n' "$2" "$1" "$1" >&3
+  wait_for --within 60 "the app to answer $tag" 'grep -m1 "\"tag\":\"$tag\"" "$report" > "$evidence/$tag.json"' && ! grep -q '"threw":true' "$evidence/$tag.json" || fail "$tag: $(cat "$evidence/$tag.json")"
 }
 # The page watches on message-channel turns, which a hidden window doesn't slow as it does timers, and keeps when
 # each poll that found the screens answering with the third slide marked came in. An engine back within a poll may
@@ -159,10 +159,10 @@ ask hung 'await d.until(s=>s.link==="lost"&&s.restart)'
 ask restarted 'd.$("#restartEngine").click();await d.until(s=>s.link==="up"&&s.live===2&&!s.restart)'
 engine_pid="$(pid_now)"
 kill -0 "$hung" 2>/dev/null && { kill -KILL "$hung"; fail "the hung engine $hung was left running"; }
-hung=""
 [ "$engine_pid" != "$hung" ] && [ "$(ui restarted live)" = 2 ] && [ "$(screens_now)" = "$before" ] \
   && ok "Restart puts a new engine up (pid $engine_pid) with the same slide and overlays" \
   || fail "after Restart: pid $engine_pid (was $hung), app $(cat "$evidence/restarted.json"), screens $(screens_now)"
+hung=""
 
 stopped="$engine_pid"
 stop_pid "$stopped"

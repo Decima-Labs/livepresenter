@@ -1,15 +1,19 @@
 mod fade;
+mod faults;
 mod fit;
+mod levels;
 mod lower;
 mod mask;
 mod pattern;
 mod placed;
+mod trouble;
 
 use std::sync::atomic::{AtomicU32, Ordering};
 use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use glyphon::cosmic_text::skrifa::{self, MetadataProvider as _};
 use glyphon::{
     Attrs, Buffer, Cache, Color, Family, FontSystem, Metrics, Resolution, Shaping, SwashCache,
     TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight,
@@ -35,8 +39,10 @@ use livepresenter_api::theme::{
 use winit::window::Window;
 
 use fade::{FULL, Fade};
+pub use levels::Levels;
 pub use placed::Placed;
 use placed::TextBox;
+use trouble::Trouble;
 
 /// What a Mac's window surface offers first, so headless frames match windowed ones.
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
@@ -103,17 +109,26 @@ const FONTS: [&[u8]; 7] = [
     include_bytes!("../fonts/DMMono-Italic.ttf"),
 ];
 
-/// The heaviest weight `family` has bundled, so bold words stay in their family.
-fn bold(family: &str) -> Weight {
-    if family == MONOSPACE {
-        Weight::MEDIUM
-    } else {
-        Weight::BOLD
-    }
+/// The weight nearest bold that `family` has, as words in one it lacks show in another family.
+fn bold(fs: &FontSystem, family: &str) -> Weight {
+    let any_weight = |data: &[u8], index| {
+        let font = skrifa::FontRef::from_index(data, index).ok()?;
+        font.axes().get_by_tag(skrifa::Tag::new(b"wght"))
+    };
+    let faces = fs.db().faces();
+    faces
+        .filter(|face| face.families.iter().any(|(name, _)| name == family))
+        .map(|face| match fs.db().with_face_data(face.id, any_weight) {
+            Some(Some(axis)) if axis.max_value() >= f32::from(Weight::BOLD.0) => Weight::BOLD,
+            _ => face.weight,
+        })
+        .min_by_key(|weight| weight.0.abs_diff(Weight::BOLD.0))
+        .unwrap_or(Weight::BOLD)
 }
 
 pub struct Renderer {
     device: wgpu::Device,
+    trouble: Arc<Trouble>,
     queue: wgpu::Queue,
     format: wgpu::TextureFormat,
     instance: wgpu::Instance,
@@ -161,6 +176,8 @@ pub struct Renderer {
     name_band: Page,
     /// The audience and stream screens still moving to what went live last.
     fades: Vec<Fade>,
+    /// The size of the audience screen's DeckLink output, while it runs.
+    pub card: Option<(u32, u32)>,
     /// Each output whose picture is resized, moved or cut, or has a back wall.
     fits: Vec<fit::Fitting>,
     scaling: Scaling,
@@ -271,7 +288,20 @@ struct WindowTarget {
     config: wgpu::SurfaceConfiguration,
     /// When macOS last said the window can't be seen, as one hidden, covered or on a display that's off.
     unseen: Option<Instant>,
+    /// Set while the window has had no frame ready to draw into.
+    missed: Option<Missed>,
 }
+
+#[derive(Debug, Clone, Copy)]
+struct Missed {
+    wait: std::time::Duration,
+    again: Instant,
+}
+
+/// How long a window with no frame ready first waits to be tried again. The wait doubles up to the
+/// longest, as each try can hold the engine up for a second.
+const MISSED_FIRST: std::time::Duration = std::time::Duration::from_millis(50);
+const MISSED_MOST: std::time::Duration = std::time::Duration::from_millis(1600);
 
 /// How long a window macOS says can't be seen waits before a moving screen tries it again, so its
 /// redraws don't spin the event loop while it stays hidden.
@@ -335,6 +365,7 @@ impl Renderer {
     /// Draws into `window` when given; without one it renders only offscreen, for `frame`.
     pub async fn new(window: Option<Arc<Window>>) -> Result<Self> {
         let (instance, adapter, device, queue, format, window) = open_gpu(window).await?;
+        let trouble = Trouble::watch(&device);
         let mut font_system = bundled_fonts();
         let cache = Cache::new(&device);
         let viewport = Viewport::new(&device, &cache);
@@ -369,6 +400,7 @@ impl Renderer {
         );
         Ok(Self {
             device,
+            trouble,
             queue,
             format,
             instance,
@@ -405,6 +437,7 @@ impl Renderer {
             name,
             name_band,
             fades: Vec::new(),
+            card: None,
             fits: Vec::new(),
             scaling: Scaling::Fit,
             fitted: None,
@@ -510,9 +543,14 @@ impl Renderer {
 
     /// Puts a picture above the slides and the props up, fitted to the screen or set in a corner;
     /// one already up keeps its place in the order.
-    pub fn show_prop(&mut self, shown: &ShownProp, picture: &Picture) {
+    pub fn show_prop(&mut self, shown: &ShownProp, levels: &Levels) {
+        let Some(picture) = levels.0.first() else {
+            return;
+        };
         let at = prop_at(picture.width, picture.height, shown.place);
-        let page = self.pages.upload_at(&self.device, &self.queue, picture, at);
+        let page = self
+            .pages
+            .upload_levels(&self.device, &self.queue, &levels.0, at);
         let prop = (shown.media.clone(), page, shown.place);
         match self
             .props
@@ -689,7 +727,6 @@ impl Renderer {
         }
     }
 
-    /// Each moving screen that doesn't cut, drawn as it looks now for its transition to start from.
     /// Dissolves the audience and stream screens from what they show now into a looping video's
     /// first frame, which comes next.
     pub fn soften(&mut self, look: Look) {
@@ -735,6 +772,24 @@ impl Renderer {
         self.fades.extend(fades);
     }
 
+    /// The size the biggest output showing `screen` draws it at, and at least the canvas's, so words
+    /// leaving are as sharp as they stood.
+    fn largest(&self, screen: MovingScreen) -> (u32, u32) {
+        let (window, card) = match screen {
+            MovingScreen::Audience => (&self.window, self.card),
+            MovingScreen::Stream => (&self.stream_window, None),
+        };
+        let window = window.as_ref().map(|target| &target.config);
+        let window = window.map(|config| (config.width, config.height));
+        let outputs = window.into_iter().chain(card);
+        outputs
+            .map(|(width, height)| inside(canvas(), width, height))
+            .chain([canvas()])
+            .max_by_key(|(_, high)| *high)
+            .unwrap_or_else(canvas)
+    }
+
+    /// Each moving screen that doesn't cut, drawn as it looks now for its transition to start from.
     fn leaving(
         &mut self,
         look: Look,
@@ -751,7 +806,7 @@ impl Renderer {
             if transition.cuts() {
                 continue;
             }
-            let (width, height) = canvas();
+            let (width, height) = self.largest(screen);
             let texture = self.layer_texture(width, height, "last slide");
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             let without_message = Layers {
@@ -771,6 +826,31 @@ impl Renderer {
         fades
     }
 
+    /// Whether to draw the screens again, as after a frame the GPU refused or a window that had none
+    /// ready, and when to ask next.
+    ///
+    /// # Errors
+    /// The GPU went away or goes on refusing frames, so this renderer draws nothing more.
+    pub fn again(&mut self) -> Result<(bool, Option<Instant>)> {
+        faults::cause(&self.device);
+        if let Some(why) = self.trouble.broken() {
+            bail!(why);
+        }
+        let now = Instant::now();
+        let (mut due, mut next) = self.trouble.again(now);
+        for on in [OnWindow::Audience, OnWindow::Stream]
+            .into_iter()
+            .chain(StageScreen::ALL.into_iter().map(OnWindow::Stage))
+        {
+            if let Some(missed) = self.target_of(on).and_then(|target| target.missed) {
+                due |= now >= missed.again;
+                let at = missed.again.max(now + MISSED_FIRST);
+                next = Some(next.map_or(at, |next| next.min(at)));
+            }
+        }
+        Ok((due, next))
+    }
+
     /// Whether a screen was still moving to the next slide, so it wants drawing again soon. It
     /// answers yes once more after the last transition ends, for the frame that finishes it.
     pub fn moving(&mut self) -> bool {
@@ -778,6 +858,11 @@ impl Renderer {
         let now = Instant::now();
         self.fades.retain(|fade| fade.progress(now).is_some());
         was
+    }
+
+    /// Whether every screen has reached its next slide.
+    pub const fn still(&self) -> bool {
+        self.fades.is_empty()
     }
 
     fn layer_texture(&self, width: u32, height: u32, label: &str) -> wgpu::Texture {
@@ -914,12 +999,16 @@ impl Renderer {
     }
 
     /// Whether a moving screen should ask `on` for a frame: not while macOS says it can't be seen,
-    /// except every half second to find out whether it can again.
+    /// except every half second to find out whether it can again, nor while one with no frame
+    /// ready waits to be tried again.
     pub fn wants_frame(&mut self, on: OnWindow) -> bool {
         self.target_of(on).is_some_and(|target| {
             target
-                .unseen
-                .is_none_or(|since| since.elapsed() >= UNSEEN_RETRY)
+                .missed
+                .is_none_or(|missed| Instant::now() >= missed.again)
+                && target
+                    .unseen
+                    .is_none_or(|since| since.elapsed() >= UNSEEN_RETRY)
         })
     }
 
@@ -987,7 +1076,12 @@ impl Renderer {
         let Some(target) = self.target_of(on) else {
             return Ok(());
         };
-        let frame = match target.surface.get_current_texture() {
+        let ready = if faults::meets("missed") {
+            wgpu::CurrentSurfaceTexture::Timeout
+        } else {
+            target.surface.get_current_texture()
+        };
+        let frame = match ready {
             wgpu::CurrentSurfaceTexture::Success(frame)
             | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
                 if target.unseen.take().is_some() {
@@ -996,6 +1090,7 @@ impl Renderer {
                 frame
             }
             wgpu::CurrentSurfaceTexture::Occluded => {
+                target.missed = None;
                 if target.unseen.replace(Instant::now()).is_none() {
                     tracing::info!(window = ?on, "the window can't be seen, so it isn't drawn until it can");
                 }
@@ -1003,9 +1098,20 @@ impl Renderer {
             }
             other => {
                 target.surface.configure(&device, &target.config);
-                return Err(anyhow!("the window surface wasn't ready: {other:?}"));
+                if target.missed.is_none() {
+                    tracing::warn!(window = ?on, why = ?other, "the window had no frame ready, so it's tried again");
+                }
+                let wait = target
+                    .missed
+                    .map_or(MISSED_FIRST, |missed| (missed.wait * 2).min(MISSED_MOST));
+                let again = Instant::now() + wait;
+                target.missed = Some(Missed { wait, again });
+                return Ok(());
             }
         };
+        if target.missed.take().is_some() {
+            tracing::info!(window = ?on, "the window is ready again");
+        }
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -2227,6 +2333,7 @@ impl PageDrawing {
             label: Some("page sampler"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
         Self {
@@ -2252,22 +2359,31 @@ impl PageDrawing {
         picture: &Picture,
         place: [f32; 4],
     ) -> Page {
-        let size = wgpu::Extent3d {
-            width: picture.width,
-            height: picture.height,
-            depth_or_array_layers: 1,
-        };
+        self.upload_levels(device, queue, std::slice::from_ref(picture), place)
+    }
+
+    /// As [`Self::upload_at`], with each halving of the picture after it.
+    fn upload_levels(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        levels: &[Picture],
+        place: [f32; 4],
+    ) -> Page {
+        let size = levels.first().map_or_else(wgpu::Extent3d::default, size_of);
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("page"),
             size,
-            mip_level_count: 1,
+            mip_level_count: u32::try_from(levels.len()).unwrap_or(1),
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        write_picture(queue, &texture, picture);
+        for (level, picture) in (0..).zip(levels) {
+            write_level(queue, &texture, level, picture);
+        }
         self.page(device, queue, texture, place)
     }
 
@@ -2346,15 +2462,30 @@ fn uniform_bytes(place: [f32; 4], shade: [f32; 4], shown: [f32; 4]) -> [u8; 48] 
 }
 
 fn write_picture(queue: &wgpu::Queue, texture: &wgpu::Texture, picture: &Picture) {
+    write_level(queue, texture, 0, picture);
+}
+
+const fn size_of(picture: &Picture) -> wgpu::Extent3d {
+    wgpu::Extent3d {
+        width: picture.width,
+        height: picture.height,
+        depth_or_array_layers: 1,
+    }
+}
+
+fn write_level(queue: &wgpu::Queue, texture: &wgpu::Texture, level: u32, picture: &Picture) {
     queue.write_texture(
-        texture.as_image_copy(),
+        wgpu::TexelCopyTextureInfo {
+            mip_level: level,
+            ..texture.as_image_copy()
+        },
         &picture.rgba,
         wgpu::TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(picture.width * 4),
             rows_per_image: Some(picture.height),
         },
-        texture.size(),
+        size_of(picture),
     );
 }
 
@@ -2736,6 +2867,7 @@ fn target(
                     surface,
                     config,
                     unseen: None,
+                    missed: None,
                 }),
             )
         }

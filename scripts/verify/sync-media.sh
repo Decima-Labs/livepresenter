@@ -14,6 +14,7 @@
 # and volume alone. One that goes live while its replacement is being checked keeps its file until it's cleared.
 # While FFmpeg fails on a Mac, `sync status` and going live say why the video that arrived isn't up yet, its chunks are
 # kept, and it lands after a restart. A Mac without room for the video says how much it needs and takes nothing of it.
+# A change dated so late that none could follow it is refused, and a rename made after it reaches every engine.
 # Paths: ^crates/engine/
 # Paths: ^crates/api/
 # Paths: ^crates/cli/
@@ -262,6 +263,22 @@ setup_to "$files/opened" echo; wait "$pass"
 synced "$home_b" live clear
 [ "$(page "$home_b" tide)" = "$(page "$home_a" tide)" ] && ok "and the new one lands once it's off the screens" || fail "the new video never landed"
 on "$home_c" sync now
+# Engine A shares a rename dated as late as one can be, then goes back to before it.
+stop_pid "$pid_a"; pid_a=""
+setup cp "$home_a/media.json" "$files/media-a.json"
+setup python3 -I -c 'import json,sys; f=sys.argv[1]; m=json.load(open(f)); [x.update(name="Last boat", revised={"files": 2**64-1, "settings": 2**64-1}) for x in m["media"] if x["id"]=="boat"]; json.dump(m,open(f,"w"))' "$home_a/media.json"
+start_engine pid_a a "$home_a" || { fail "engine A never restarted"; exit 1; }
+[[ "$(shown "$home_a" boat)" == *'"Last boat"'* ]] || fail "engine A doesn't hold the rename dated late: $(shown "$home_a" boat)"
+on "$home_a" sync now
+stop_pid "$pid_a"; pid_a=""
+setup cp "$files/media-a.json" "$home_a/media.json"
+start_engine pid_a a "$home_a" || { fail "engine A never restarted"; exit 1; }
+on "$home_b" sync now
+[[ "$(shown "$home_b" boat)" == *'"name": "boat"'* ]] && ok "engine B refuses a rename dated as late as one can be" || fail "engine B took the rename dated late: $(shown "$home_b" boat)"
+on "$home_b" media rename boat "Booth boat"
+for home in "$home_b" "$home_a" "$home_c"; do on "$home" sync now; done
+[[ "$(shown "$home_b" boat)" == *'"Booth boat"'* ]] && same "$home_b" boat && same "$home_c" boat \
+  && ok "and a rename after it stays on engine B and reaches engines A and C" || fail "after renaming the boat: $(shown "$home_b" boat) $(shown "$home_a" boat) $(shown "$home_c" boat)"
 before="$(find "$library" -type f | sort)"
 for home in "$home_a" "$home_b" "$home_c"; do on "$home" sync now; done
 [ "$(page "$home_c" moon)" = "$(page "$home_c" boat)" ] && [ "$(page "$home_a" moon)" != "$(page "$home_a" boat)" ] \

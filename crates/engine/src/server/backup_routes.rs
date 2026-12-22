@@ -11,7 +11,8 @@ use livepresenter_api::sync::SyncStatus;
 use livepresenter_api::{ArmedScope, ProblemCode, Scope, routes};
 
 use super::settings_routes::{send_outputs, send_stream_theme};
-use super::{Access, Shared, guarded, object_body, problem, trusted};
+use super::touches::{Touches, unless_armed};
+use super::{Access, Shared, guarded, object_body, problem};
 use crate::backups::{Kept, RestoreError};
 use crate::home::unsaved;
 use crate::tokens::Caller;
@@ -25,11 +26,11 @@ pub(super) fn routes() -> Router<Shared> {
         .route(
             routes::BACKUPS,
             guarded(Access::Scope(Scope::LibraryRead), get(list))
-                .merge(guarded(Access::Scope(Scope::LibraryWrite), post(take))),
+                .merge(guarded(Access::Library(Touches::Nothing), post(take))),
         )
         .route(
             routes::BACKUP_RESTORE,
-            guarded(Access::Scope(Scope::LibraryWrite), post(restore)),
+            guarded(Access::Library(Touches::Body), post(restore)),
         )
 }
 
@@ -105,6 +106,13 @@ async fn restore(
         Ok(restore) => restore,
         Err(response) => return *response,
     };
+    // It replaces every theme, song and timer in use, and the outputs' settings.
+    for scope in [ArmedScope::LiveControl, ArmedScope::OutputsAdmin] {
+        let what = "a restore changes what the screens and outputs use";
+        if let Some(refusal) = unless_armed(&shared, &caller, scope, what) {
+            return refusal;
+        }
+    }
     if matches!(shared.sync.status(), SyncStatus::On { .. }) {
         return problem(
             ProblemCode::SyncOn,
@@ -118,12 +126,8 @@ async fn restore(
     match restored.await {
         Ok(restored) => {
             tracing::info!(by = caller.id, id = %backup, undo = %restored.undo, "restored a backup");
-            if trusted(&shared, &caller, ArmedScope::LiveControl) {
-                send_stream_theme(&shared);
-            }
-            if trusted(&shared, &caller, ArmedScope::OutputsAdmin) {
-                send_outputs(&shared).await;
-            }
+            send_stream_theme(&shared);
+            send_outputs(&shared).await;
             Json(restored).into_response()
         }
         Err(error @ RestoreError::NotFound(_)) => {

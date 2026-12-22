@@ -105,4 +105,8 @@ ask preset 'd.$("#sheetStageLayouts").close();const p=d.$("#stageLayoutPick");p.
   || fail "picking a preset: in use '$(in_use)', app $(cat "$evidence/preset.json"), engine $("$cli" stage-layout list 2>&1 | head -c 300)"
 "$cli" stage frame --out "$evidence/frame-preset.png" > /dev/null 2>> "$log" || fail "saving the stage frame with the Speaker notes preset"
 
+ask new 'd.$("#stageLayoutsBtn").click();await d.until(s=>s.open&&s.ids==="speaker-notes"&&s.draft.includes("speaker-notes"));d.$("#stlNew").click();await d.until(s=>!s.draft.includes("speaker-notes"));d.type("#stlName","Youth band");await d.until(s=>s.save==="on");d.$("#stlSave").click();await d.until(s=>s.ids.split(",").length===2)'
+[ "$("$cli" stage-layout list 2>> "$log" | python3 -I -c 'import json,sys; print(sorted(l["name"] for l in json.load(sys.stdin)["layouts"]))')" = "['Speaker notes', 'Youth band']" ] \
+  && ok "New layout starts another beside the one open, and saving it leaves that one be" || fail "New layout: app $(cat "$evidence/new.json"), engine $("$cli" stage-layout list 2>&1 | head -c 300)"
+
 finish

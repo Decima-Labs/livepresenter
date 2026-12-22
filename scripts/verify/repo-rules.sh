@@ -14,7 +14,7 @@
 # select starts a few dozen git commands at most, not one per file in the tree. It proves an
 # absolute core.hooksPath (as a worktree rewrite leaves it) is refused in setup.sh by the repo rules, that pre-pr refuses
 # until setup runs, that setup.sh puts the relative .githooks path back, and then the relative value is accepted. Last it starts
-# two `main-run.sh` runs at once and checks each builds into a target folder of its own, and that `merge.sh` refuses
+# two `main-run.sh` runs at once and checks each builds into a target folder of its own, that a nightly run hands the speed loops a release engine they agree to start, and that `merge.sh` refuses
 # an unformatted head and a head that lacks origin's main, merging nothing, and merges a clean head by its exact commit. Each check runs in a worktree of the scratch copy of its own, eight at a time
 # Paths: ^scripts/merge\.sh$
 # Paths: ^scripts/pre-pr\.sh$
@@ -220,8 +220,24 @@ main_runs() {
   git -C "$tree" config user.email "loop@example.invalid"
   git -C "$tree" remote set-url origin "$origin"
   printf '#!/bin/bash\n(cd target && pwd -P) >> "$MAIN_RUN_TARGETS"\nsleep 3\n' > "$tree/scripts/pre-pr.sh"
+  # The stand-in loop has no engine to time, but checks the folders it would start one with as every app loop does
+  cat > "$tree/scripts/check/run_loops.sh" <<'SH'
+#!/bin/bash
+loops="$*" loop=stand-in usage="" snap=""
+set --
+mkdir -p target/debug
+for binary in livepresenterd livepresenter livepresenter-app; do printf '#!/bin/bash\n' > "target/debug/$binary" && chmod +x "target/debug/$binary"; done
+source scripts/verify/app_drive.sh
+no_real_user "the engine" "${as_mac_user[@]}"
+echo "$loops on $LIVEPRESENTER_PERF_ENGINE" >> "$MAIN_RUN_TARGETS"
+SH
+  printf '#!/bin/bash\n' | tee "$tree/scripts/verify/nightly/"*.sh > /dev/null
+  mkdir "$tree/planted-bin" && printf '#!/bin/bash\n' > "$tree/planted-bin/cargo" && chmod +x "$tree/planted-bin/cargo"
   git -C "$tree" -c commit.gpgsign=false commit -q --no-verify -am "Stand in for pre-pr to record the target folder"
   git -C "$origin" fetch -q "$tree" "+HEAD:refs/heads/main"
+  # Two of the three folders were being taken by runs killed before they wrote their pid
+  mkdir -p "$tree/target/main-run/1.lock" "$tree/target/main-run/2.lock" && touch -t 202601010000 "$tree/target/main-run/1.lock" "$tree/target/main-run/2.lock" \
+    || { note "FAIL couldn't leave two locks with no pid"; return; }
   # Both runs fetch origin's main; with the clone already up to date neither moves the ref under the other's lock
   git -C "$tree" fetch -q origin "+refs/heads/main:refs/remotes/origin/main"
   (cd "$tree" && MAIN_RUN_TARGETS="$targets" scripts/main-run.sh) > "$evidence/main-run-a.log" 2>&1 &
@@ -229,9 +245,16 @@ main_runs() {
   (cd "$tree" && MAIN_RUN_TARGETS="$targets" scripts/main-run.sh) > "$evidence/main-run-b.log" 2>&1
   wait "$first_run"
   if [ "$(sort -u "$targets" 2>/dev/null | grep -c "^$(cd "$tree/target/main-run" && pwd -P)/[0-9]$")" = 2 ]; then
-    note "ok   two main-runs at once build into target folders of their own: $(tr '\n' ' ' < "$targets")"
+    note "ok   two main-runs at once build into target folders of their own, past two locks left with no pid: $(tr '\n' ' ' < "$targets")"
   else
     note "FAIL two main-runs at once shared a target folder: $(tr '\n' ' ' < "$targets" 2>/dev/null)"
+  fi
+  # The clone is the user's home here, as the real one is in it, so its target folders are the user's own
+  (cd "$tree" && HOME="$tree" PATH="$tree/planted-bin:$PATH" MAIN_RUN_TARGETS="$targets" scripts/main-run.sh --nightly) > "$evidence/main-run-nightly.log" 2>&1
+  if grep -q "^app-import-speed.sh app-library-perf.sh on .*/target/release/livepresenterd$" "$targets"; then
+    note "ok   the nightly run holds a release engine to the photo import and library budgets"
+  else
+    note "FAIL the nightly run never judged a release engine's speed: $(tail -3 "$evidence/main-run-nightly.log") $(cat "$tree"/evidence/main-run/*/run-1.log | tail -3)"
   fi
 }
 
@@ -324,7 +347,7 @@ picks_in() {
     note "FAIL $label runs: ${got:-no loop}; want: ${want:-no loop}"
   fi
 }
-layouts_only="app-controls.sh app-import.sh app-layouts.sh app-library.sh app-live.sh app-looks.sh app-macros.sh app-screens.sh app-setup.sh app-sync.sh app-video.sh app-window.sh bundle.sh layout-draw.sh layouts.sh mcp.sh "
+layouts_only="app-controls.sh app-import.sh app-layouts.sh app-library.sh app-live.sh app-looks.sh app-macros.sh app-screens.sh app-setup.sh app-sync.sh app-video.sh app-window.sh layout-draw.sh layouts.sh mcp.sh "
 picks "a layouts-only change" "$layouts_only" 'echo "// planted" >> crates/engine/src/layouts.rs; echo "// planted" >> crates/engine/src/server/layout_routes.rs'
 picks "a change to the CLI's layouts commands" "app-layouts.sh layout-draw.sh layouts.sh " 'echo "// planted" >> crates/cli/src/layouts.rs'
 picks "a docs-only change" "" 'echo planted >> README.md'
@@ -390,7 +413,7 @@ head='import pathlib; p = pathlib.Path("crates/app/ui/index.html"); t = p.read_t
 picks "a tag added to the page's head" "$(page_loops crates/app/ui/index.html)" 'python3 -I -c "$head"'
 key='import pathlib; p = pathlib.Path("crates/app/ui/app.js"); lines = p.read_text().splitlines(keepends=True); at = next(i for i, l in enumerate(lines) if "presentation clicker sends Page Down" in l); lines.insert(at, "  { group: \"Playlist\", keys: [\"Alt+p\"], label: \"Planted playlist key\", run: () => {} },\n"); p.write_text("".join(lines))'
 picks "a key added between comments" "$(script_loops crates/app/ui/app.js app-keys.sh)" 'python3 -I -c "$key"'
-picks "a value a loop reads by its id swapped for fixed text" "$(script_loops crates/app/ui/app.js app-decklink.sh app-setup.sh decklink.sh ndi.sh phone-stage.sh remote.sh)" 'sed -i.bak "s/ndi.runtime.version ?? \"Installed\"/\"Installed\"/" crates/app/ui/app.js && rm -f crates/app/ui/app.js.bak'
+picks "a value a loop reads by its id swapped for fixed text" "$(script_loops crates/app/ui/app.js app-decklink.sh app-setup.sh decklink.sh ndi.sh)" 'sed -i.bak "s/ndi.runtime.version ?? \"Installed\"/\"Installed\"/" crates/app/ui/app.js && rm -f crates/app/ui/app.js.bak'
 picks "a symlink among the layouts files" every 'rm crates/cli/src/layouts.rs && ln -s ../../engine/src/server.rs crates/cli/src/layouts.rs'
 picks "a name ending in a line break" every 'echo planted > "crates/cli/src/layouts.rs"$'"'"'\n'"'"
 
@@ -506,6 +529,7 @@ plant "XML parsed around the helper" "only through livepresenter_api::xml::parse
 plant "XML tree through an alias" "only through livepresenter_api::xml::parse" "crates/engine/src/pptx.rs" $'use roxmltree::Document as Tree;\nfn planted(t: &str) -> bool { Tree::parse(t).is_ok() }'
 plant "XML read with quick-xml" "stream XML only through" "crates/engine/src/pptx.rs" 'fn planted(t: &str) -> bool { quick_xml::Reader::from_str(t).read_event().is_ok() }'
 plant "settings written around saveSettings" "write settings with saveSettings" "crates/app/ui/cleargroups.js" 'invoke("settings_change", { change: {} });'
+plant "library write that doesn't say what it touches" "mount a library write with Access::Library" "crates/engine/src/server/look_routes.rs" $'const PLANTED: Access = Access::Scope(\n    Scope::LibraryWrite,\n);'
 plant "UI function declared twice" "share one global scope" "crates/app/ui/slidecanvas.js" 'function renderEditor() {}'
 plant "plan file" "plans, notes and drafts stay out" "notes.md" "# what I'll do next"
 plant "one release's download in the README" "link the Releases page" "README.md" "Download LivePresenter-0.1.0-beta.1"".dmg"
@@ -516,6 +540,7 @@ plant "large binary" "over 1 MiB" "crates/app/ui/planted.bin" "$(head -c 1100000
 plant "crate no loop names" "no loop's \`# Paths:\` header matches it" "crates/planted/src/lib.rs" '#![forbid(unsafe_code)]'
 plant "loop with no paths" "name the paths it drives" "scripts/verify/planted-loop.sh" $'#!/bin/bash\n# Proves: nothing\nexit 0'
 plant "loop owning a page file" "claims crates/app/ui/app.js, but index.html loads every file" "scripts/verify/planted-loop.sh" $'#!/bin/bash\n# Proves: nothing\n# Owns: ^crates/app/ui/app\\.js$\n# Paths: ^crates/cli/\nexit 0'
+plant "loop naming a file another loop owns" "names crates/engine/src/stream.rs, but another loop claims it" "scripts/verify/planted-loop.sh" $'#!/bin/bash\n# Proves: nothing\n# Paths: ^crates/engine/src/stream\\.rs$\nexit 0'
 plant "the shared map back" "each loop names its own paths" "scripts/verify/map.tsv" $'^crates/engine/\tlayouts.sh'
 plant "narrow route file given the whole router" "can't touch the whole router" "crates/engine/src/server/layout_routes.rs" 'pub(super) fn planted(router: Router<Shared>) -> Router<Shared> { router }'
 plant "narrow route file with a fallback" "can't touch the whole router" "crates/engine/src/server/layout_routes.rs" 'fn planted() -> Router<Shared> { Router::new().fallback(|| async {}) }'
@@ -538,6 +563,7 @@ plant "pre-pr state at a fixed path in /tmp" "names a fixed path in /tmp" "scrip
 plant "file beside the harness that isn't text" "no loop's \`# Paths:\` header matches it" "scripts/check/planted.bin" $'\xcb'
 plant "default port opened with no Serial line" "add \`# Serial: port 1026" "scripts/verify/text-slide.sh" '"$cli" network on > /dev/null'
 plant "socket bound to a fixed port with no Serial line" "add \`# Serial: port 4100" "scripts/verify/text-slide.sh" $'python3 -I -c \'import socket; s=socket.socket(); s.bind(("127.0.0.1", 4100)); s.listen()\' &'
+plant "port picked by a bind to port 0" "take one from \`free_port\`" "scripts/verify/text-slide.sh" $'port="$(python3 -I -c \'import socket; s=socket.socket(); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1])\')"'
 allowed "fixed port its header names" "scripts/verify/app-companion.sh" '"$cli" network on --port 1026 > /dev/null'
 
 subject() { spawn subject_in "$@"; }

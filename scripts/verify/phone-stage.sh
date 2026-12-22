@@ -21,6 +21,7 @@ while [ "$#" -gt 0 ]; do
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
 source "$root/scripts/verify/setup_step.sh"
+needs_playwright phone-stage
 bin="$(cd "$bin" && pwd)" || { echo "phone-stage: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -57,7 +58,6 @@ trap cleanup EXIT
 
 # Reads stdin's JSON and prints the expression $1 of it, called v.
 jq_() { python3 -I -c 'import json,sys; v=json.load(sys.stdin); print(eval(sys.argv[1]))' "$1"; }
-free_port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1])'; }
 quiet() { "$cli" "$@" > /dev/null 2>> "$log" < /dev/null; }
 lan() {
   local name="$1" method="$2" path="$3"
@@ -136,7 +136,6 @@ for device in phone ipad; do
   case $? in
     0) ok "in WebKit at $size size, each chord sits over its words, with the message and the timer (band-$device.png)"
        [ "$(jq_ 'v["rewrites"]' < "$evidence/band-$device.json")" = "[]" ] && ok "and a screen reader isn't told them again on every poll" || fail "rewritten while nothing changed: $(jq_ 'v["rewrites"]' < "$evidence/band-$device.json")" ;;
-    3) note "skip the page in WebKit: Playwright for Python with its WebKit isn't installed (pip install playwright && playwright install webkit)" ;;
     *) fail "the page at $size size: $(cat "$evidence/band-$device.json" 2>/dev/null)" ;;
   esac
 done
@@ -147,7 +146,6 @@ cleared="$(band_reads cleared 'v.get("message")')"
 page cleared phone 's.message === null && s.chords !== null'
 case $? in
   0) ok "and the page drops the message" ;;
-  3) ;;
   *) fail "the page after clearing: $(cat "$evidence/cleared.json" 2>/dev/null)" ;;
 esac
 

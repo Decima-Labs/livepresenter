@@ -6,7 +6,8 @@
 # keychain dialog opens during the run.
 # Streaming the stream screen with the room's sound, a local RTMP stub that takes only that key receives H.264 and
 # AAC stereo that ffprobe reads; the status says live with bitrate, dropped frames and reconnects; the stream reconnects
-# when the stub comes back; an engine killed as a crash would streams on once it is back, and warns of nothing; one gone
+# when the stub comes back, and when its encoder dies, and reaches a server at its second address; an engine killed as
+# a crash would streams on once it is back, and warns of nothing; one gone
 # for longer than two minutes, or back without FFmpeg, doesn't, and says the stream was cut off, the first still so after
 # another crash; one stopped on purpose, or killed once its stream was ended, doesn't, and warns of nothing; the
 # audience screen records meanwhile; an RTMPS server without TLS is named; bad starts, stops and bitrates are refused; a
@@ -84,7 +85,6 @@ trap cleanup EXIT
 # holds <json file> <python expression> [<arg>...]: whether the expression holds of the file's JSON as r, the args in sys.argv[3:]
 holds() { python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); sys.exit(0 if eval(sys.argv[2]) else 1)' "$@" 2>>"$log"; }
 make() { setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y "$@"; }
-free_port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("127.0.0.1", 0)); print(s.getsockname()[1])'; }
 # api <method> <path> [<body>]: asks the engine, printing the answer, and fails unless it is a 200
 api() {
   curl -sf --max-time 30 -X "$1" -H "Authorization: Bearer $(cat "$home/api-token")" -H "Content-Type: application/json" \
@@ -106,6 +106,7 @@ stub() {
   stub_pid=$!
   wait_for "the RTMP stub on port $1" "lsof -nP -a -p $stub_pid -iTCP:$1 -sTCP:LISTEN > /dev/null" "lsof -nP -iTCP:$1 -sTCP:LISTEN"
 }
+stream_encoders() { pgrep -P "$engine_pid" -f "flv -flvflags" 2> /dev/null; }
 # probe <name> <file>: ffprobe's reading of what a stub received
 probe() {
   setup_to "$evidence/probe-$1.json" "$ffprobe" -v error -count_frames -show_entries \
@@ -209,6 +210,34 @@ api DELETE /v1/stream > "$evidence/stop.json" 2>> "$log" && holds "$evidence/sto
 wait_for "the stub to finish" '! kill -0 "$stub_pid" 2> /dev/null' || stop_pid "$stub_pid"
 probe second-stub "$scratch/second.flv"
 received second-stub 30
+
+# localhost names ::1 before 127.0.0.1, and the stub listens only on the second.
+stub "$rtmp_port" "$scratch/second-address.flv"
+setup_to /dev/null "$cli" stream set "rtmp://localhost:$rtmp_port/live" < "$scratch/key"
+setup_to /dev/null api POST /v1/stream '{}'
+wait_for "a server's second address to take the stream" 'status second-address && holds "$evidence/status-second-address.json" "r[\"streaming\"][\"state\"]==\"live\""' 'cat "$evidence/status-second-address.json"' \
+  && ok "a server that answers only at its second address gets the stream" || fail "a server that answers only at its second address: $(cat "$evidence/status-second-address.json")"
+api DELETE /v1/stream > /dev/null 2>> "$log"
+stop_pid "$stub_pid"
+setup_to /dev/null "$cli" stream set "rtmp://127.0.0.1:$rtmp_port/live" < "$scratch/key"
+
+stub "$rtmp_port" "$scratch/before-death.flv"
+setup_to /dev/null api POST /v1/stream '{}'
+wait_for "the stream whose encoder will die to be live" 'status dying && holds "$evidence/status-dying.json" "r[\"streaming\"][\"state\"]==\"live\""' 'cat "$evidence/status-dying.json"'
+stop_pid -KILL $(stream_encoders)
+stop_pid "$stub_pid"
+stub "$rtmp_port" "$scratch/after-death.flv"
+wait_for --within 40 "the stream to go live again after its encoder died" 'status after-death && holds "$evidence/status-after-death.json" "r[\"streaming\"] and r[\"streaming\"][\"state\"]==\"live\" and r[\"streaming\"][\"reconnects\"]>=1 and r[\"streaming\"][\"kbps_sent\"]>0"' 'cat "$evidence/status-after-death.json"' \
+  && ok "a stream whose encoder dies goes live again on its own" || fail "after its encoder died the stream: $(cat "$evidence/status-after-death.json")"
+hold 3
+api DELETE /v1/stream > "$evidence/stop-after-death.json" 2>> "$log"
+hold 3
+[ -z "$(stream_encoders)" ] && status ended-after-death && holds "$evidence/status-ended-after-death.json" 'r["streaming"] is None and r["problem"] is None' \
+  && ok "ended on purpose after that, it stays ended and warns of nothing" || fail "ended after its encoder died: $(cat "$evidence/status-ended-after-death.json") encoders $(stream_encoders)"
+stop_pid "$stub_pid"
+probe after-death "$scratch/after-death.flv"
+received after-death 30
+
 # last_picture <name> <file>: the size of the file's picture, and its last frame's colours in the middle and at both sides
 last_picture() {
   make -i "$2" -map 0:v -vf scale=192:108 -f rawvideo -pix_fmt rgb24 "$scratch/$1.rgb"
@@ -326,7 +355,7 @@ stop_pid "$stub_pid"
 "$cli" stream forget > "$evidence/forget.json" 2>> "$log" && holds "$evidence/forget.json" 'r["key_kept"] is False and r["url"] is None' \
   && ok "stream forget forgets the server" || fail "stream forget: $(cat "$evidence/forget.json")"
 security find-generic-password -s "LivePresenter stream" -a "stream key" "$keychain" > /dev/null 2>&1 && fail "the key is still in the keychain" || ok "and takes the key out of the keychain"
-[ -z "$(pgrep -P "$engine_pid" -f "flv -flvflags" 2> /dev/null)" ] && ok "no stream encoder is left running" || fail "a stream encoder is still running"
+[ -z "$(stream_encoders)" ] && ok "no stream encoder is left running" || fail "a stream encoder is still running"
 
 if grep -rqF -- "$key" "$evidence" "$home"; then fail "the key reached the evidence, the engine's log or its home"; else ok "no log, evidence or file in the engine's home holds the key"; fi
 ok "no keychain dialog opened during the run"

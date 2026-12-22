@@ -67,7 +67,6 @@ trap cleanup EXIT
 } > "$evidence/revision.txt"
 
 jq_() { python3 -I -c 'import json,sys; v=json.load(sys.stdin); print(eval(sys.argv[1]))' "$1"; }
-free_port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1])'; }
 auth() { python3 -I -c 'import json,sys; print(json.dumps({"password": sys.argv[1], "protocol": "701", "action": "authenticate"}))' "$1"; }
 # Step $1: Companion's connection on port $2 sends the rest of the arguments, each one message.
 pro() {

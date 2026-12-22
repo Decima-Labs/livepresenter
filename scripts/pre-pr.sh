@@ -101,7 +101,7 @@ print("\n".join(sorted(hit)))' "$changed")
   step "build (${packages[*]})" cargo build --locked "${flags[@]}"
 fi
 
-if touches 'Cargo\.(toml|lock)$|^deny\.toml$'; then
+if touches 'Cargo\.(toml|lock)$|^deny\.toml$|^\.cargo/audit\.toml$'; then
   step "cargo deny" cargo deny --locked check
   step "cargo audit" cargo audit --deny warnings
 fi

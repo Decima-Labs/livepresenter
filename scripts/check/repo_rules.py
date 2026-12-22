@@ -498,6 +498,8 @@ DEFAULT_PORT = re.compile(r"pub const DEFAULT_PORT: u16 = (\d+);")
 # --port, and the app's network switch, open the engine's default port.
 FIXED_PORT = re.compile(r"""\.bind\(\(\s*["'][^"']*["']\s*,\s*([1-9]\d*)\s*\)\)|--port[= ]+"?([1-9]\d*)\b"""
                         r"""|network\.json\b[^\n]*\\?"port\\?"\s*:\s*([1-9]\d*)""")
+# A port asked of macOS, let go and named to a server that starts later.
+PICKED_PORT = re.compile(r"""\.bind\(\(\s*["'][^"']*["']\s*,\s*0\s*\)\)[^\n]*\bprint\([^\n]*getsockname""")
 DEFAULT_PORT_SWITCH = re.compile(r"#netOn\b[^\n]*\.click\(")
 
 
@@ -530,13 +532,16 @@ def loops_hold_fixed_ports_serially(files: list[pathlib.Path], problems: list[st
         for number, masked, command in shell_commands(text):
             code = "\n".join(line for line in command.splitlines() if not line.lstrip().startswith("#"))
             ports = {port for found in FIXED_PORT.findall(code) for port in found if port}
+            if PICKED_PORT.search(code):
+                problems.append(f"{name}:{number}: a port from a bind to port 0 can go to any connection on the Mac "
+                                f"before the server binds it; take one from `free_port` in {SETUP_HELPER}")
             if default and (DEFAULT_PORT_SWITCH.search(code) or opens_default_port(masked)):
                 ports.add(default.group(1))
             for port in sorted(ports - serial, key=int):
                 problems.append(f"{name}:{number}: it binds port {port}, which another loop beside it, or another "
                                 f"worktree's pre-pr, may hold; add `# Serial: port {port}, <why>` to its header so "
-                                "run_loops.sh runs it under a lock every run on this Mac shares, or bind port 0 and "
-                                "read the port it got")
+                                "run_loops.sh runs it under a lock every run on this Mac shares, or take one "
+                                f"from `free_port` in {SETUP_HELPER}")
 
 
 PROVES = re.compile(r"\A#![^\n]*\n# Proves: \S")
@@ -726,6 +731,19 @@ def one_settings_writer(files: list[pathlib.Path], problems: list[str]) -> None:
                 problems.append(f"{name}:{number}: write settings with saveSettings(change), so a library read that crossed "
                                 "the write is read again rather than putting back the settings from before it")
 
+
+LIBRARY_WRITE = re.compile(r"Access::Scope\(\s*Scope::LibraryWrite\b")
+
+
+def library_writes_say_what_they_touch(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        if rel(path).startswith("crates/engine/src/") and path.suffix == ".rs":
+            text = read(path)
+            for found in LIBRARY_WRITE.finditer(text):
+                problems.append(f"{rel(path)}:{text.count(chr(10), 0, found.start()) + 1}: mount a library write with Access::Library(Touches::...), "
+                                "which says what it changes, so an assistant nobody armed can't change what is in use")
+
+
 APP_ICON = "crates/app/icons/icon.png"
 
 
@@ -904,7 +922,7 @@ def main() -> int:
                   no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, loops_stop_on_setup, apps_get_a_scratch_home, loops_wait_for_conditions, loops_stop_with_stop_pid, loops_remove_their_temp_files,
                   loops_hold_fixed_ports_serially,
                   loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs, security_adds_name_their_keychain,
-                   page_clipboard_only, random_reads_end, counts_agree, one_undo_owner, one_settings_writer, readme_names_no_release, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens,
+                   page_clipboard_only, random_reads_end, counts_agree, one_undo_owner, one_settings_writer, readme_names_no_release, library_writes_say_what_they_touch, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens,
                   relative_hooks_path, harness_state_is_private):
         check(files, problems)
     for problem in problems:

@@ -10,6 +10,7 @@ use livepresenter_api::screens::{OutputName, Wall};
 use livepresenter_api::settings::{Settings, clear_groups_fault};
 use livepresenter_api::{ArmedScope, ProblemCode, Scope, routes};
 
+use super::touches::{InUse, Item, Touches};
 use super::{
     Access, Shared, guarded, json_refused, merged, object_body, problem, trusted, unarmed_agent,
 };
@@ -23,7 +24,7 @@ pub(super) fn routes() -> Router<Shared> {
     Router::new().route(
         routes::SETTINGS,
         guarded(Access::Scope(Scope::LibraryRead), get(show)).merge(guarded(
-            Access::Scope(Scope::LibraryWrite),
+            Access::Library(Touches::Body),
             axum::routing::put(set).patch(change),
         )),
     )
@@ -62,11 +63,19 @@ async fn keep(
     caller: &Caller,
     next: impl FnOnce(&Settings) -> Result<Settings, serde_json::Error>,
 ) -> Response {
+    let used = if trusted(shared, caller, ArmedScope::LiveControl) {
+        None
+    } else {
+        match InUse::now(shared).await {
+            Ok(used) => Some(used),
+            Err(response) => return response,
+        }
+    };
     let mut outputs_changed = false;
     let saved = shared.settings.change(|kept| {
         let settings = next(kept).map_err(|error| Box::new(json_refused(&error)))?;
-        if let Some(refusal) =
-            beyond(shared, caller, kept, &settings).or_else(|| fault(shared, kept, &settings))
+        if let Some(refusal) = beyond(shared, caller, used.as_ref(), (kept, &settings))
+            .or_else(|| fault(shared, kept, &settings))
         {
             return Err(Box::new(refusal));
         }
@@ -94,7 +103,15 @@ async fn keep(
 }
 
 /// Refuses an agent the settings that change the live screens, unless it may run them now.
-fn beyond(shared: &Shared, caller: &Caller, kept: &Settings, next: &Settings) -> Option<Response> {
+fn beyond(
+    shared: &Shared,
+    caller: &Caller,
+    used: Option<&InUse<'_>>,
+    (kept, next): (&Settings, &Settings),
+) -> Option<Response> {
+    let song_theme = (kept.song_theme != next.song_theme).then_some(Item::SongTheme);
+    let lower_third =
+        (kept.lower_third_theme != next.lower_third_theme).then_some(Item::LowerThirdTheme);
     [
         (kept.outputs != next.outputs, ArmedScope::OutputsAdmin),
         (
@@ -105,6 +122,10 @@ fn beyond(shared: &Shared, caller: &Caller, kept: &Settings, next: &Settings) ->
     .into_iter()
     .filter_map(|(changes, scope)| changes.then_some(scope))
     .find_map(|scope| unarmed_agent(shared, caller, scope))
+    .or_else(|| {
+        let mut themes = song_theme.iter().chain(&lower_third);
+        themes.find_map(|item| used?.refuses(caller, item))
+    })
 }
 
 /// Why the settings can't be kept, if they can't. A theme or picture deleted since it was chosen

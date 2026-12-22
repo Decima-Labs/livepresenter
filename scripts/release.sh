@@ -158,13 +158,16 @@ mkdir -p "$ship"
 
 step "building the engine, app and CLI for release"
 CARGO_TARGET_DIR="$root/target" cargo build --release --locked -p livepresenter-engine -p livepresenter-cli -p livepresenter-app --features livepresenter-app/custom-protocol
+# Another release build in this checkout can write over target/release from here on
+mkdir -p "$work/bin"
+for name in livepresenter-app livepresenterd livepresenter lp; do cp "$root/target/release/$name" "$work/bin/"; done
 
 read -r ffmpeg_version ffmpeg_sha256 cache < <(scripts/lgpl-ffmpeg.sh) || fail "the LGPL FFmpeg isn't ready; scripts/lgpl-ffmpeg.sh says why"
 [ -n "$cache" ] || fail "scripts/lgpl-ffmpeg.sh named no FFmpeg"
 source_tarball="$cache/ffmpeg-$ffmpeg_version.tar.xz"
 
 step "assembling LivePresenter.app"
-app="$(scripts/assemble-app.sh --bin "$root/target/release" --version "$version" --out "$work/assembly" --fresh)" || fail "couldn't assemble LivePresenter.app; scripts/assemble-app.sh says why"
+app="$(scripts/assemble-app.sh --bin "$work/bin" --version "$version" --out "$work/assembly" --fresh)" || fail "couldn't assemble LivePresenter.app; scripts/assemble-app.sh says why"
 minimum_macos="$(plutil -extract LSMinimumSystemVersion raw "$app/Contents/Info.plist")"
 
 step "signing with $identity"
@@ -237,6 +240,7 @@ Download \`LivePresenter-$version.dmg\`, open it and drag LivePresenter to Appli
 FFmpeg $ffmpeg_version is included under the LGPL; its source is attached as \`ffmpeg-$ffmpeg_version.tar.xz\`. Built from ${sha:0:9}.
 NOTES
 cp "$ship/"* "$out/"
+cp -R "$feed" "$out/feed"
 step "built, signed, notarized and stapled dist/$version: $(cd "$out" && ls | tr '\n' ' ')"
 
 if "$dry_run"; then
@@ -249,10 +253,10 @@ gh release create "v$version" -R "$repo" ${prerelease[@]+"${prerelease[@]}"} --t
   "$dmg" "$ship/LivePresenter-$version.app.tar.gz" "$ship/ffmpeg-$ffmpeg_version.tar.xz" "$ship/SHA256SUMS"
 step "published https://github.com/$repo/releases/tag/v$version"
 # The apps read the feed from one address, assets on the updates release, so it moves to each release in turn
-if ! gh release view updates -R "$repo" >/dev/null 2>&1; then
-  gh release create updates -R "$repo" --prerelease --latest=false --target "$sha" --title "Update feed" \
-    --notes "LivePresenter reads stable.json and beta.json here to offer updates in the app. Download a release from the Releases page instead."
-fi
-gh release upload updates -R "$repo" --clobber "$feed/"*.json
+{ gh release view updates -R "$repo" >/dev/null 2>&1 \
+  || gh release create updates -R "$repo" --prerelease --latest=false --target "$sha" --title "Update feed" \
+    --notes "LivePresenter reads stable.json and beta.json here to offer updates in the app. Download a release from the Releases page instead."; } \
+  && gh release upload updates -R "$repo" --clobber "$feed/"*.json \
+  || fail "v$version is published but no installed app is offered it; finish with: gh release upload updates -R $repo --clobber $out/feed/*.json"
 step "the update feed offers $version: $(cd "$feed" && ls | tr '\n' ' ')"
 released=true

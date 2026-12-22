@@ -10,6 +10,7 @@ use livepresenter_api::library::{LayoutId, Slide};
 use livepresenter_api::{Live, ProblemCode, Scope, SlideText, ThemeId, routes};
 
 use super::song_routes::refused;
+use super::touches::{Item, Stored, Touches, refusal};
 use super::{Access, Shared, ask, find_theme, guarded, object_body, place, problem};
 use crate::app::{Ticket, UserEvent};
 use crate::render::Scene;
@@ -25,12 +26,18 @@ type Id = Result<Path<String>, PathRejection>;
 
 pub(super) fn routes() -> Router<Shared> {
     let read = |route| guarded(Access::Scope(Scope::LibraryRead), route);
-    let write = |route| guarded(Access::Scope(Scope::LibraryWrite), route);
+    let write = |touches, route| guarded(Access::Library(touches), route);
     Router::new()
-        .route(routes::LAYOUTS, read(get(list)).merge(write(post(add))))
+        .route(
+            routes::LAYOUTS,
+            read(get(list)).merge(write(Touches::Body, post(add))),
+        )
         .route(
             routes::LAYOUT,
-            read(get(show)).merge(write(put(update).delete(remove))),
+            read(get(show)).merge(write(
+                Touches::Named(Stored::Layout),
+                put(update).delete(remove),
+            )),
         )
         .route(routes::LAYOUT_PREVIEW, read(post(preview)))
 }
@@ -171,7 +178,9 @@ async fn add(
     body: Body,
 ) -> Response {
     match placed(&shared, body) {
-        Ok(layout) => logged(&caller, "added", shared.layouts.add(layout)),
+        Ok(layout) => refusal(&shared, &caller, [Item::Layout(layout.id.clone())])
+            .await
+            .unwrap_or_else(|| logged(&caller, "added", shared.layouts.add(layout))),
         Err(response) => *response,
     }
 }

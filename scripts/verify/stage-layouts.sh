@@ -162,7 +162,7 @@ start_engine && ok "the engine restarts" || { fail "the engine never restarted; 
 expect kept 0 '"id":"band"' "the stage layout is still stored after a restart" stage-layout list
 "$cli" stage-layout use band > /dev/null 2>> "$log"
 expect deleted 0 '"id":"band"' "stage-layout delete takes the layout in use away" stage-layout delete band
-"$cli" live status > "$evidence/after-delete.json" 2>> "$log"
+setup_to "$evidence/after-delete.json" "$cli" live status
 expect after 0 "" "stage show after the delete" stage show
 grep -qF '"stage_layout"' "$evidence/after-delete.json" || grep -qF '"boxes"' "$evidence/after.out" \
   && fail "the deleted layout still in use: $(head -c 300 "$evidence/after-delete.json")" || ok "and the stage goes back to its own arrangement"

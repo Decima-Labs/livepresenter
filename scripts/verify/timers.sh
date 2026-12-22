@@ -227,7 +227,7 @@ for n in 1 2 3; do
   "$cli" timer start "churn-$n" > /dev/null 2>> "$log"
   "$cli" timer delete "churn-$n" > /dev/null 2>> "$log"
 done
-"$cli" live status > "$evidence/churn.out" 2>> "$log"
+setup_to "$evidence/churn.out" "$cli" live status
 grep -qF '"churn-' "$evidence/churn.out" && fail "deleted timers pile up on the stage: $(head -c 300 "$evidence/churn.out")" || ok "timers started and deleted over and over don't pile up"
 expect add-plus 1 "M:SS" "the CLI refuses a countdown with a plus sign in it" timer add x "X" --countdown 1:+5
 

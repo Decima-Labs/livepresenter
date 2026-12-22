@@ -460,7 +460,7 @@ ask stacked 'd.$("#bibleLayout [data-layout=\"stacked\"]").click();await d.until
 [[ "$(field "$evidence/after-stacked.json" live cue)" == *'"parallel": {"bible": "two", "layout": "stacked"}, '* ]] && [[ "$(field "$evidence/after-stacked.json" live slide text)" == "Made-up verse 16"*"Second verse 16"*"John 3:16 LOOP · TWO" ]] \
   && ok "Stacked puts the second translation under the first, on the cards and live" \
   || fail "Stacked: the engine shows $(field "$evidence/after-stacked.json" live cue): $(field "$evidence/after-stacked.json" live slide text), the app $(cat "$evidence/stacked.json")"
-ask second-off 'd.$("#bibleLayout [data-layout=\"side_by_side\"]").click();d.$("#bibleWith").value="";d.$("#bibleWith").dispatchEvent(new Event("change"));await d.until(s=>s.slides.length===6&&/^1(,1)*$/.test('"$columns"')&&d.$("#bibleLayout").hidden)'
+ask second-off 'd.$("#bibleLayout [data-layout=\"side_by_side\"]").click();d.$("#bibleWith").value="";d.$("#bibleWith").dispatchEvent(new Event("change"));await d.until(s=>s.slides.length===3&&/^1(,1)*$/.test('"$columns"')&&d.$("#bibleLayout").hidden)'
 ask switch "$(pick "Second Made-Up Translation")"'await d.until(s=>s.meta.startsWith("John 3:16-18 TWO")&&s.slides.length>0)'
 [ "$(ui switch ref)" = "John 3:16-18" ] && [[ "$(ui switch meta)" == "John 3:16-18 TWO · "* ]] \
   && ok "picking another translation keeps the typed passage and opens it in that translation" \
@@ -617,6 +617,9 @@ start_app fill -- -AppleLanguages "(en-US)" -AppleLocale en_US
 ask fill-offer "$(shelf playlists)await d.until(s=>s.groups.includes(\"Easter Plan2 to fill\"));$(pick "Sermon")"'await d.until(s=>s.fillBtn);d.$("#fillBtn").click();await d.until(s=>s.fills.length>0);d.report({tag:"dom-fill",html:document.documentElement.outerHTML,w:innerWidth,h:innerHeight})'
 [[ "$(ui fill-offer fills)" == '["Sermon.pptx · Media", '* ]] \
   && ok "Fill with… on the Sermon placeholder offers the library with Sermon.pptx first" || fail "the fill offer: $(cat "$evidence/fill-offer.json")"
+ask fill-find 'd.type("#fillFind","harb");await d.until(s=>s.fills.length===1)'
+[ "$(ui fill-find fills)" = '["Harbour Lights · Song"]' ] && ok "and typing in its Find leaves only what matches" || fail "finding in the fill offer: $(cat "$evidence/fill-find.json")"
+ask fill-all 'd.type("#fillFind","");await d.until(s=>s.fills.length>1)'
 ask filled 'd.$("#fillList button").click();await d.until(s=>s.cueEmpty===""&&s.toast.startsWith("Filled"));d.report({tag:"dom-filled",html:document.documentElement.outerHTML,w:innerWidth,h:innerHeight})'
 plan_items() { "$cli" playlist show plan < /dev/null 2>> "$log" | python3 -I -c 'import json,sys; print([(c["kind"], c.get("media") or c.get("title")) for c in json.load(sys.stdin)["items"]])'; }
 [ "$(plan_items)" = "[('placeholder', 'Unknown Hymn'), ('media', 'sermon')]" ] && [ "$(ui filled toast)" = "Filled Sermon with Sermon.pptx" ] \

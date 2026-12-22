@@ -13,7 +13,7 @@ use livepresenter_api::bundles::{
     media_part,
 };
 use livepresenter_api::library::{
-    Cue, MEDIA_PAGES_MAX, MacroId, MediaId, MediaKind, Playlist, PlaylistId, SongId,
+    Cue, MEDIA_PAGES_MAX, MediaId, MediaKind, Playlist, PlaylistId, SongId,
 };
 use livepresenter_api::theme::ThemeId;
 
@@ -464,15 +464,15 @@ fn read_manifest(file: &File, parts: &PartMap) -> Result<BundleManifest, ImportE
 /// Answers with what the playlist and its new songs use too, for the caller to fill in `lacks`.
 ///
 /// # Errors
-/// The bundle doesn't check out, the playlist's id is taken, `may_point` refuses the macros its
-/// playlist and new songs run, or the library couldn't keep it.
+/// The bundle doesn't check out, the playlist's id is taken, `may_add` refuses the playlist, what
+/// it and its new songs use, or what the library lacks of the rest, or the library couldn't keep it.
 pub fn import(
     path: &Path,
     songs: &Songs,
     themes: &Themes,
     layouts: &Layouts,
     media: &Media,
-    may_point: impl Fn(&BTreeSet<MacroId>) -> Result<(), Box<axum::response::Response>>,
+    may_add: impl Fn(&Playlist, &Uses, Uses) -> Result<(), Box<axum::response::Response>>,
 ) -> Result<(BundleImported, Uses), ImportError> {
     let file = File::open(path).map_err(|error| ImportError::Failed(error.into()))?;
     let parts = parts(&file)?;
@@ -483,7 +483,7 @@ pub fn import(
     manifest.playlist.items.iter().for_each(|cue| uses.cue(cue));
     let new_songs = plan.songs.iter().filter_map(|at| manifest.songs.get(*at));
     new_songs.for_each(|song| uses.song(song));
-    may_point(&uses.macros).map_err(ImportError::Refused)?;
+    may_add(&manifest.playlist, &uses, plan.lacked(&manifest)).map_err(ImportError::Refused)?;
     let mut added = BundleItems::default();
     match add(&manifest, &plan, &file, &parts, library, &mut added) {
         Ok(playlist) => {
@@ -528,6 +528,23 @@ struct Plan {
     themes: Vec<usize>,
     layouts: Vec<usize>,
     media: Vec<usize>,
+}
+
+impl Plan {
+    fn lacked(&self, manifest: &BundleManifest) -> Uses {
+        let songs = self.songs.iter().filter_map(|at| manifest.songs.get(*at));
+        let themes = self.themes.iter().filter_map(|at| manifest.themes.get(*at));
+        let layouts = self.layouts.iter();
+        let layouts = layouts.filter_map(|at| manifest.layouts.get(*at));
+        let media = self.media.iter().filter_map(|at| manifest.media.get(*at));
+        Uses {
+            songs: songs.map(|song| song.id.clone()).collect(),
+            themes: themes.map(|theme| theme.id.clone()).collect(),
+            layouts: layouts.map(|layout| layout.id.clone()).collect(),
+            media: media.map(|item| item.id.clone()).collect(),
+            ..Uses::default()
+        }
+    }
 }
 
 /// The ids in `all` that weren't `added`, which the library already held.

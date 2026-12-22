@@ -8,13 +8,16 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use axum::Json;
 use axum::Router;
-use axum::body::Body;
-use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
-use axum::extract::{DefaultBodyLimit, Extension, Path, Query, Request};
+use axum::body::{Body, Bytes};
+use axum::extract::rejection::{
+    JsonRejection, PathRejection, QueryRejection, RawPathParamsRejection,
+};
+use axum::extract::{DefaultBodyLimit, Extension, Path, Query, RawPathParams, Request};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post};
+use http_body_util::channel::Channel;
 use livepresenter_api::home::SINGER_FILE;
 use livepresenter_api::inputs::InputId;
 use livepresenter_api::layouts::{Content, Items, Opacity, ShapeKind};
@@ -47,7 +50,7 @@ use crate::macros::Macros;
 use crate::media::{self, Media};
 use crate::messages::Messages;
 use crate::ndi::Ndi;
-use crate::render::{Picture, Placed, Scene, fills_canvas};
+use crate::render::{Levels, Picture, Placed, Scene, fills_canvas};
 use crate::screen_looks::ScreenLooks;
 use crate::songs::Songs;
 use crate::sound_outputs::Outlet;
@@ -101,6 +104,9 @@ mod stage_routes;
 mod stream_routes;
 mod sync_routes;
 mod timer_routes;
+mod touches;
+
+use touches::{Item, Stored, Touches};
 
 const RENDER_TIMEOUT: Duration = Duration::from_secs(5);
 /// A sender that stalls is cut off, so it can't hold the import queue.
@@ -548,15 +554,13 @@ fn router(shared: Shared, door: Door) -> Router {
         )
         .route(
             routes::THEMES,
-            guarded(Access::Scope(Scope::LibraryRead), get(themes)).merge(guarded(
-                Access::Scope(Scope::LibraryWrite),
-                post(theme_import),
-            )),
+            guarded(Access::Scope(Scope::LibraryRead), get(themes))
+                .merge(guarded(Access::Library(Touches::Body), post(theme_import))),
         )
         .route(
             routes::THEME,
             guarded(Access::Scope(Scope::LibraryRead), get(theme)).merge(guarded(
-                Access::Scope(Scope::LibraryWrite),
+                Access::Library(Touches::Named(Stored::Theme)),
                 axum::routing::delete(theme_delete).put(theme_update),
             )),
         )
@@ -643,7 +647,7 @@ fn library_routes(router: Router<Shared>) -> Router<Shared> {
         .route(
             routes::MEDIA_ITEM,
             guarded(
-                Access::Scope(Scope::LibraryWrite),
+                Access::Library(Touches::Named(Stored::Media)),
                 post(media_import).delete(media_delete),
             ),
         )
@@ -864,10 +868,6 @@ async fn media_delete(
         Ok(id) => id,
         Err(response) => return *response,
     };
-    // An import under the same id would put another file in its place.
-    if let Some(refusal) = media_routes::unarmed_on_screen(&shared, &caller, [&id]).await {
-        return refusal;
-    }
     match shared.media.delete(&id, media_routes::named(&shared, &id)) {
         Ok(item) => {
             tracing::info!(by = caller.id, media = %id, "deleted media");
@@ -892,22 +892,32 @@ struct Arm {
     by: String,
 }
 
+/// How much of a body streamed in or out is held in memory at once.
+const CHUNKS_AHEAD: usize = 4;
+
 #[derive(Debug, Clone, Copy)]
 enum Access {
     AnyToken,
     Scope(Scope),
+    /// A write to the library, saying what it may change that is in use.
+    Library(Touches),
     Person(Scope),
 }
 
 fn guarded(access: Access, route: MethodRouter<Shared>) -> MethodRouter<Shared> {
     route.route_layer(axum::middleware::from_fn(
-        move |caller: Option<Extension<Caller>>, request: Request, next: Next| async move {
+        move |caller: Option<Extension<Caller>>,
+              shared: Option<Extension<Shared>>,
+              path: Result<RawPathParams, RawPathParamsRejection>,
+              request: Request,
+              next: Next| async move {
             let Some(Extension(caller)) = caller else {
                 return problem(ProblemCode::Unauthorized, ProblemCode::Unauthorized.title());
             };
             let (scope, people_only) = match access {
                 Access::AnyToken => return next.run(request).await,
                 Access::Scope(scope) => (scope, false),
+                Access::Library(_) => (Scope::LibraryWrite, false),
                 Access::Person(scope) => (scope, true),
             };
             if people_only && caller.grant.kind() != TokenKind::Human {
@@ -917,9 +927,57 @@ fn guarded(access: Access, route: MethodRouter<Shared>) -> MethodRouter<Shared> 
             if !caller.grant.allows(scope) {
                 return scope_missing(&caller, scope);
             }
+            if let Access::Library(Touches::Named(kind)) = access {
+                let id = path.ok().and_then(|path| {
+                    let (_, id) = path.iter().next()?;
+                    Some(id.to_owned())
+                });
+                let (Some(Extension(shared)), Some(id)) = (shared, id) else {
+                    return problem(ProblemCode::InvalidRequest, "the path names nothing");
+                };
+                let named = kind.item(id);
+                if let Some(refusal) = touches::refusal(&shared, &caller, named.clone()).await {
+                    return refusal;
+                }
+                let again = touches::refusal(&shared, &caller, named);
+                return checked_again(next, request, again).await;
+            }
             next.run(request).await
         },
     ))
+}
+
+/// Runs the handler, holding back the end of the body until `again` lets it go: a slow body can
+/// end long after the first check, with what it changes gone live meanwhile.
+async fn checked_again(
+    next: Next,
+    request: Request,
+    again: impl Future<Output = Option<Response>>,
+) -> Response {
+    use http_body_util::BodyExt as _;
+    let (head, mut body) = request.into_parts();
+    let (mut sender, arriving) = Channel::<Bytes, axum::Error>::new(CHUNKS_AHEAD);
+    let handled = next.run(Request::from_parts(head, Body::new(arriving)));
+    let carried = async move {
+        while let Some(frame) = body.frame().await {
+            match frame {
+                Ok(frame) => sender.send(frame).await.ok()?,
+                Err(error) => {
+                    sender.abort(error);
+                    return None;
+                }
+            }
+        }
+        again.await
+    };
+    tokio::pin!(handled);
+    tokio::select! {
+        response = &mut handled => response,
+        refusal = carried => match refusal {
+            Some(refusal) => refusal,
+            None => handled.await,
+        },
+    }
 }
 
 async fn fonts() -> Json<livepresenter_api::FontList> {
@@ -944,7 +1002,8 @@ async fn theme_import(
         Ok(theme) => theme,
         Err(response) => return *response,
     };
-    theme_saved(&shared, &caller, "imported", shared.themes.import(theme))
+    let used = touches::refusal(&shared, &caller, [Item::Theme(theme.id.clone())]).await;
+    used.unwrap_or_else(|| theme_saved(&shared, &caller, "imported", shared.themes.import(theme)))
 }
 
 async fn theme_update(
@@ -1585,6 +1644,7 @@ async fn guard(
         }
     }
     request.extensions_mut().insert(door);
+    request.extensions_mut().insert(shared);
     let response = next.run(request).await;
     drop(wait);
     response
@@ -1901,6 +1961,9 @@ fn trusted(shared: &Shared, caller: &Caller, scope: ArmedScope) -> bool {
     caller.grant.kind() != TokenKind::Agent || (caller.grant.allows(scope.into()) && armed(shared))
 }
 
+const ARM_FIRST: &str =
+    "a person must let AI run the screens first: livepresenter mcp arm --minutes <n>";
+
 /// Refuses an agent that doesn't hold `scope`, or that uses it while no person has armed AI. A
 /// route a lesser scope opens asks this before it changes what the screens show.
 fn unarmed_agent(shared: &Shared, caller: &Caller, scope: ArmedScope) -> Option<Response> {
@@ -1911,10 +1974,7 @@ fn unarmed_agent(shared: &Shared, caller: &Caller, scope: ArmedScope) -> Option<
         return Some(scope_missing(caller, scope.into()));
     }
     tracing::warn!(token = caller.id, "refused an assistant: AI isn't armed");
-    Some(problem(
-        ProblemCode::AiNotArmed,
-        "a person must let AI run the screens first: livepresenter mcp arm --minutes <n>",
-    ))
+    Some(problem(ProblemCode::AiNotArmed, ARM_FIRST))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -2901,18 +2961,18 @@ async fn show_prop(shared: &Shared, show: ShowProp) -> Response {
     }
     let library = Arc::clone(&shared.media);
     let media = show.media.clone();
-    let read = tokio::task::spawn_blocking(move || library.page(&media, 0))
+    let read = tokio::task::spawn_blocking(move || library.page(&media, 0).map(Levels::of))
         .await
         .map_err(|error| anyhow::anyhow!("reading a prop stopped: {error}"))
         .and_then(|read| read);
     match read {
-        Ok(picture) => {
+        Ok(levels) => {
             let shown = ShownProp {
                 media: show.media,
                 place: show.place,
                 transition: show.transition,
             };
-            screens(shared, ScreenOp::ShowProp(shown, picture)).await
+            screens(shared, ScreenOp::ShowProp(shown, levels)).await
         }
         Err(error) => {
             tracing::error!(error = format!("{error:#}"), "couldn't show a prop");

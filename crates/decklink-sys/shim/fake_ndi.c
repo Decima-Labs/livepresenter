@@ -4,6 +4,8 @@
 // every build and release script from naming it.
 //
 // LP_FAKE_NDI_INIT_FAIL=1   NDIlib_initialize says this CPU can't run NDI
+// LP_FAKE_NDI_START_SLOW_MS=n NDIlib_initialize takes n ms
+// LP_FAKE_NDI_FIND_SLOW_MS=n  listing the sources, and closing the finder, each take n ms
 // LP_FAKE_NDI_SLOW_MS=n     each frame takes n ms to send
 // LP_FAKE_NDI_CONNECTIONS=n each sender reports n receivers
 // LP_FAKE_NDI_VERSION=text  the version NDIlib_version gives
@@ -86,7 +88,13 @@ static long number(const char *name) {
     return text ? strtol(text, NULL, 10) : 0;
 }
 
+static void dawdle(const char *name) {
+    long slow = number(name);
+    if (slow > 0) usleep((useconds_t)slow * 1000);
+}
+
 bool NDIlib_initialize(void) {
+    dawdle("LP_FAKE_NDI_START_SLOW_MS");
     if (number("LP_FAKE_NDI_INIT_FAIL")) return false;
     started++;
     say("initialize");
@@ -138,8 +146,7 @@ void NDIlib_send_send_audio_v2(void *instance, const NDIlib_audio_frame_v2_t *fr
 void NDIlib_send_send_video_v2(void *instance, const NDIlib_video_frame_v2_t *frame) {
     fake_sender *sender = instance;
     if (!sender || !frame || !frame->p_data) return;
-    long slow = number("LP_FAKE_NDI_SLOW_MS");
-    if (slow > 0) usleep((useconds_t)slow * 1000);
+    dawdle("LP_FAKE_NDI_SLOW_MS");
     unsigned long opaque = 0, clear = 0, partial = 0, premultiplied = 0;
     for (int y = 0; y < frame->yres; y++) {
         const uint8_t *row = frame->p_data + (size_t)y * (size_t)frame->line_stride_in_bytes;
@@ -221,12 +228,14 @@ void *NDIlib_find_create_v2(const NDIlib_find_create_t *create) {
 void NDIlib_find_destroy(void *instance) {
     fake_finder *finder = instance;
     if (!finder) return;
+    dawdle("LP_FAKE_NDI_FIND_SLOW_MS");
     free(finder->list);
     free(finder);
 }
 
 const NDIlib_source_t *NDIlib_find_get_current_sources(void *instance, uint32_t *count) {
     fake_finder *finder = instance;
+    dawdle("LP_FAKE_NDI_FIND_SLOW_MS");
     *count = finder ? finder->count : 0;
     return finder ? finder->sources : NULL;
 }

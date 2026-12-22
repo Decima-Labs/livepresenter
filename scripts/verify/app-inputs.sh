@@ -124,6 +124,11 @@ ask default '{const p=d.$("#soundOutput");p.value="";p.dispatchEvent(new Event("
 [ "$(chosen)" = None ] && [ -z "$(ui default error)" ] \
   && ok "choosing the Mac's default clears the choice in the engine" || fail "going back to the default: engine $(chosen), app $(cat "$evidence/default.json")"
 
+ask music-pair "{const p=d.\$(\"#soundOutput\");p.value=\"$desk\";p.dispatchEvent(new Event(\"change\"));}"'await d.until(()=>!d.$("#soundPair").hidden);const q=d.$("#soundPair");q.value="5";q.dispatchEvent(new Event("change"));await d.until(()=>app.sound.chosen?.pair===5)'
+[ "$("$cli" audio outputs 2>> "$log" | python3 -I -c 'import json,sys; c=json.load(sys.stdin)["chosen"]; print(c and (c["device"], c["pair"]))')" = "('$desk', 5)" ] \
+  && ok "choosing the desk's channels 5 and 6 for the sound output reaches the engine" || fail "the sound output's channels: app $(cat "$evidence/music-pair.json"), engine $("$cli" audio outputs 2>&1 | head -c 400)"
+ask music-default '{const p=d.$("#soundOutput");p.value="";p.dispatchEvent(new Event("change"));}await d.until(s=>s.chosen===""&&s.state==="")'
+
 video_chosen() { "$cli" audio outputs 2>> "$log" | python3 -I -c 'import json,sys; c=json.load(sys.stdin)["video"]; print(c and c["device"])'; }
 ask video-desk "{const p=d.\$(\"#videoSoundOutput\");if(p.options[0].textContent!==\"Same as the sound output\")throw new Error(\"first choice: \"+p.options[0].textContent);p.value=\"$desk\";p.dispatchEvent(new Event(\"change\"));}"'await d.until(()=>d.$("#videoSoundOutput").value!=="");await d.hold(300)'
 [ "$(video_chosen)" = "$desk" ] && [ "$(chosen)" = None ] && [ -z "$(ui video-desk error)" ] \

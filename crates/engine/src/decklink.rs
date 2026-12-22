@@ -26,6 +26,9 @@ use crate::tokens::{digest_bytes, read_if_present};
 pub const SHIM_ENV: &str = "LIVEPRESENTER_DECKLINK_SHIM";
 const ANSWER_WITHIN: Duration = Duration::from_secs(5);
 const RETRY_EVERY: Duration = Duration::from_secs(2);
+/// A shim that didn't load is tried again this often, or after ten times as long as it took to fail,
+/// so one that hangs can't keep the thread from answering.
+const RELOAD_EVERY: Duration = Duration::from_secs(5);
 const MOST_READERS: usize = 64;
 /// A card's health is read at most this often, however many callers read the status, so readers
 /// can't keep the shim thread from sending frames. It is read this often even when nobody asks, since
@@ -50,7 +53,7 @@ const PREFERRED: [PixelFormat; 4] = [
     PixelFormat::Yuv8,
 ];
 
-/// The shim lives on its own thread, which loads it once and answers requests one at a time. A
+/// The shim lives on its own thread, which loads it and answers requests one at a time. A
 /// shim that hangs then holds only that thread: start, other requests and shutdown go on without
 /// it, and a request made meanwhile says the shim isn't answering.
 #[derive(Debug)]
@@ -184,6 +187,8 @@ impl From<DeckLinkOverlayChoice> for Wanted {
 #[derive(Debug)]
 pub struct Feed {
     sizes: PerRole<AtomicU64>,
+    /// How many nanoseconds each output shows a frame for.
+    frames: PerRole<AtomicU64>,
     latest: Mutex<PerRole<Option<Frame>>>,
     /// Sound for the audience screen's output, which carries it embedded; the Words Overlay is a
     /// key and carries none.
@@ -280,6 +285,7 @@ struct Reading {
 
 struct Worker {
     shim: Result<Shim, String>,
+    load_at: Instant,
     path: PathBuf,
     on_disk: Option<String>,
     slots: PerRole<Slot>,
@@ -319,6 +325,7 @@ impl DeckLink {
         });
         let feed = Arc::new(Feed {
             sizes: PerRole::default(),
+            frames: PerRole::default(),
             latest: Mutex::default(),
             sound: Mutex::default(),
             queue: Arc::clone(&queue),
@@ -332,6 +339,7 @@ impl DeckLink {
         };
         let worker = Worker {
             shim: Err(OFF.into()),
+            load_at: Instant::now(),
             path,
             on_disk: on_disk.as_deref().map(digest_bytes),
             slots: PerRole {
@@ -473,6 +481,17 @@ impl Feed {
         (packed != 0).then_some((width, height))
     }
 
+    /// How long the fastest running output shows each frame.
+    pub fn every(&self) -> Option<Duration> {
+        Role::ALL
+            .into_iter()
+            .filter(|role| self.size(*role).is_some())
+            .map(|role| self.frames.get(role).load(Ordering::Acquire))
+            .filter(|nanos| *nanos > 0)
+            .min()
+            .map(Duration::from_nanos)
+    }
+
     pub fn send(&self, role: Role, frame: Frame) {
         *self.lock().get_mut(role) = Some(frame);
         let _ = self.queue.wake.try_send(());
@@ -584,10 +603,7 @@ fn unavailable(why: String) -> DeckLinkReport {
 /// choice that isn't running is tried again on a timer, never by a read, so a read reports an
 /// outage rather than hiding it.
 fn serve(mut worker: Worker, queue: &Queue, woken: &Receiver<()>) {
-    worker.shim = load_shim();
-    for role in Role::ALL {
-        worker.bring_up(role);
-    }
+    worker.load();
     loop {
         let wait = worker.due_in();
         let woke = match wait {
@@ -597,6 +613,7 @@ fn serve(mut worker: Worker, queue: &Queue, woken: &Receiver<()>) {
         if woke == Err(RecvTimeoutError::Disconnected) {
             return;
         }
+        worker.load();
         for role in Role::ALL {
             if worker.due_in_for(role) != Some(Duration::ZERO) {
                 continue;
@@ -669,6 +686,22 @@ impl Worker {
             .min()
     }
 
+    /// Loads the shim unless it's loaded or failed too lately, then starts the kept choices.
+    fn load(&mut self) {
+        let Err(was) = &self.shim else {
+            return;
+        };
+        let began = Instant::now();
+        if began < self.load_at {
+            return;
+        }
+        self.shim = load_shim(was);
+        self.load_at = Instant::now() + RELOAD_EVERY.max(began.elapsed() * 10);
+        for role in Role::ALL {
+            self.bring_up(role);
+        }
+    }
+
     /// How long until the role's running output should have its health read, or its kept choice that
     /// isn't running should be tried again.
     fn due_in_for(&self, role: Role) -> Option<Duration> {
@@ -677,8 +710,10 @@ impl Worker {
             let last = slot.health.as_ref().map_or(running.since, |read| read.at);
             return Some(HEALTH_EVERY.saturating_sub(last.elapsed()));
         }
-        (slot.chosen.is_some() && self.shim.is_ok())
-            .then(|| slot.retry_at.saturating_duration_since(Instant::now()))
+        let retry_at = self.shim.as_ref().map_or(self.load_at, |_| slot.retry_at);
+        slot.chosen
+            .is_some()
+            .then(|| retry_at.saturating_duration_since(Instant::now()))
     }
 
     fn status(&self) -> DeckLinkStatus {
@@ -974,6 +1009,14 @@ impl Worker {
         });
         slot.problem = None;
         slot.health = None;
+        let nanos = offered
+            .mode
+            .frame_duration
+            .saturating_mul(1_000_000_000)
+            .checked_div(offered.mode.time_scale)
+            .and_then(|nanos| u64::try_from(nanos).ok());
+        let frames = self.feed.frames.get(role);
+        frames.store(nanos.unwrap_or_default(), Ordering::Release);
         self.feed.set_size(role, Some((width, height)));
         let _ = self.proxy.send_event(UserEvent::DeckLinkStarted);
         Ok(())
@@ -1187,12 +1230,15 @@ fn sixteen_by_nine(mode: &Mode) -> bool {
     u64::from(mode.width) * 9 == u64::from(mode.height) * 16
 }
 
-fn load_shim() -> Result<Shim, String> {
+/// The shim, or why it won't load, logged only when it isn't why it wouldn't last time.
+fn load_shim(was: &str) -> Result<Shim, String> {
     let named = std::env::var_os(SHIM_ENV).map(PathBuf::from);
     let named = if named.is_some() && livepresenter_decklink_sys::hardened_runtime() {
-        tracing::warn!(
-            "a hardened engine loads only the DeckLink shim beside it; ignoring {SHIM_ENV}"
-        );
+        if was == OFF {
+            tracing::warn!(
+                "a hardened engine loads only the DeckLink shim beside it; ignoring {SHIM_ENV}"
+            );
+        }
         None
     } else {
         named
@@ -1206,12 +1252,13 @@ fn load_shim() -> Result<Shim, String> {
             Ok(shim)
         }
         Err(error) => {
-            if matches!(error, LoadError::Missing(_)) {
+            let why = error.to_string();
+            if matches!(error, LoadError::Missing(_)) && why != was {
                 tracing::info!(%error, "DeckLink output is off");
-            } else {
+            } else if why != was {
                 tracing::warn!(%error, "DeckLink output is off");
             }
-            Err(error.to_string())
+            Err(why)
         }
     }
 }

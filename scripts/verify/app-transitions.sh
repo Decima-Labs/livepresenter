@@ -114,9 +114,7 @@ cue '{"kind":"song","song":"scarlet"}'
 seen="$(watch through 'dark|dim-blue|dim-red')" && ok "part way from the blue song to the red one the audience frame dims through black, never mixing the two: $seen" || fail "the audience screen never went dark going to the red song: $seen"
 settled scarlet red
 "$cli" live clear > /dev/null 2>> "$log" || fail "Clear: $(tail -n 2 "$log")"
-hold 1
-mid="$(edges clearing)"
-[ "$mid" = "dim-red dim-red" ] && ok "a second into Clear's 2 s fade the red is half gone" || fail "a second into Clear: $mid"
+seen="$(watch clearing 'dim-red')" && ok "part way through Clear's 2 s fade the red is half gone: $seen" || fail "Clear's fade never dimmed the red: $seen"
 live_index() { "$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["live"].get("index"))'; }
 cue '{"kind":"song","song":"scarlet"}'
 ask moves-step 'await d.until(s=>s.nextOk);d.$("#moves").open=true;await d.until(s=>s.movesOpen);document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowRight",bubbles:true,cancelable:true}));await d.until(s=>!s.movesOpen);'

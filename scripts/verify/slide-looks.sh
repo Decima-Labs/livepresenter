@@ -199,8 +199,8 @@ expect stray 1 "counted from 0, once" "a box for a slide the section lacks is re
 grep -q "Stray" "$evidence/stray.out" "$evidence/stray.err" && fail "the refusal quotes the file" || ok "the refusal quotes nothing from the file"
 theme_file wide '{"line_spacing": 500}' ''
 expect wide 1 "percent of the font size" "a line spacing of 500% is refused" theme import "$files/wide.json"
-"$cli" song list > "$evidence/songs.json" 2>> "$log"
-"$cli" theme list > "$evidence/themes.json" 2>> "$log"
+setup_to "$evidence/songs.json" "$cli" song list
+setup_to "$evidence/themes.json" "$cli" theme list
 ! grep -q '"stray"' "$evidence/songs.json" && ! grep -q '"wide"' "$evidence/themes.json" \
   && ok "nothing refused was stored" || fail "a refused song or theme was stored"
 

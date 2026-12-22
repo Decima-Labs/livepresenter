@@ -1,5 +1,5 @@
-//! What playlists, songs, themes, layouts and commands name, found in one place so a bundle and the
-//! shared folder carry the same, and a delete says the same places.
+//! What playlists, songs, themes, layouts and commands name, found in one place so a bundle, the
+//! shared folder, a delete and the guard on what is in use go by the same.
 
 use std::collections::BTreeSet;
 

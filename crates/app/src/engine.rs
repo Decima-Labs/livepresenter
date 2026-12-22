@@ -55,7 +55,7 @@ use livepresenter_api::sync::{
 };
 use livepresenter_api::theme::{THEME_FILE_MAX_BYTES, file_fault, starter_pack};
 use livepresenter_api::timers::{AtZero, Overrun, Timer, TimerKind, TimerList};
-use livepresenter_api::usage::{Day, UsageList, between, report};
+use livepresenter_api::usage::{Day, between, by_song, report};
 use livepresenter_api::{Command, Scope, State, Theme, ThemeFile, ThemeId, ThemeList, home};
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request};
@@ -491,6 +491,14 @@ pub fn record_stop(
 }
 
 #[tauri::command(async)]
+pub fn record_folder_set(
+    engine: tauri::State<'_, Engine>,
+    choice: livepresenter_api::record::RecordFolder,
+) -> Result<livepresenter_api::record::RecordStatus, Fault> {
+    Ok(engine.client()?.record_folder_set(&choice)?)
+}
+
+#[tauri::command(async)]
 pub fn stream(engine: tauri::State<'_, Engine>) -> Result<StreamStatus, Fault> {
     Ok(engine.client()?.stream()?)
 }
@@ -891,9 +899,13 @@ pub fn planning_center_links(
     Ok(engine.client()?.planning_center_links()?)
 }
 
+/// The songs shown live since the day `from`, and whether the log holds any use at all to report.
 #[tauri::command(async)]
-pub fn usage(engine: tauri::State<'_, Engine>) -> Result<UsageList, Fault> {
-    Ok(engine.client()?.usage()?)
+pub fn usage(engine: tauri::State<'_, Engine>, from: Day) -> Result<serde_json::Value, Fault> {
+    let mut uses = engine.client()?.usage()?.uses;
+    let logged = !uses.is_empty();
+    uses.retain(|used| between(used, Some(&from), None));
+    Ok(serde_json::json!({ "logged": logged, "songs": by_song(&uses) }))
 }
 
 /// CCLI's song usage report of the songs shown live from `from` to `to`, each a YYYY-MM-DD day and kept.
@@ -979,6 +991,7 @@ pub enum Link {
     Propresenter,
     CameraPrivacy,
     MicrophonePrivacy,
+    LocalNetworkPrivacy,
 }
 
 impl Link {
@@ -995,6 +1008,10 @@ impl Link {
             }
             Self::MicrophonePrivacy => {
                 "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Microphone"
+            }
+            // macOS has no link to the Local Network list itself, so this opens the page above it.
+            Self::LocalNetworkPrivacy => {
+                "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension"
             }
         }
     }
@@ -1053,13 +1070,23 @@ pub fn sync_places() -> Vec<SyncPlace> {
 /// since nothing a loop starts may put a window on screen.
 #[tauri::command]
 pub async fn pick_folder() -> Result<Option<String>, Fault> {
+    chosen_folder("Choose the folder to sync through").await
+}
+
+/// The same picker, for the folder recordings go in.
+#[tauri::command]
+pub async fn pick_record_folder() -> Result<Option<String>, Fault> {
+    chosen_folder("Choose the folder recordings go in").await
+}
+
+async fn chosen_folder(title: &str) -> Result<Option<String>, Fault> {
     if headless() {
         return Err(Fault::NoPicker {
             detail: "the folder picker doesn't open in a headless run",
         });
     }
     let Some(picked) = rfd::AsyncFileDialog::new()
-        .set_title("Choose the folder to sync through")
+        .set_title(title)
         .pick_folder()
         .await
     else {

@@ -5,7 +5,15 @@
 # output's back wall, with the frame and the kept settings as they were. A video looping live, behind a song's words or
 # as a back wall looks the same two loops after the assistant tries to turn it, swap its file or delete it. The same
 # assistant still changes the settings nobody sees live, and turns, swaps and deletes items that aren't up, which
-# doesn't push an edited stream theme to the stream; once armed it may do it all; and a person's token needs no arm. A setting a command doesn't mention stays: `settings set`, `media settings` and the assistant's
+# leaves the stream as it was; once armed it may do it all; and a person's token needs no arm. The
+# same holds for what else is in use: the stream's theme, the live song, a started timer, the walk-in music, a stage
+# screen's layout, a playlist going up by itself, an item that would start one doing so, a timer's at_zero, ProPresenter's
+# MIDI map and a restore. So does all that goes up with it: the macro an item runs and what its steps name, there or
+# still missing, all of a live playlist once any item in it goes on by itself, and what a timer an item starts puts up
+# in turn. A timer set to a header is followed to the item after it, and one whose playlist has moved to the item it
+# remembers. A bundle that would add something in use is refused with none of it added, and so is a change whose body ends
+# only after its playlist has gone up. Each refusal names what is in use and what a person can do, and the ones not in
+# use are still edited. A setting a command doesn't mention stays: `settings set`, `media settings` and the assistant's
 # settings_change and media_settings_change change only what they are given, inside one output too, `--clear` and null
 # clear one, and a change that isn't one, or that names a setting there isn't, even as null, is refused whole. A
 # setting naming a theme or picture deleted since doesn't stop the others being changed, and a number past its range
@@ -103,7 +111,7 @@ send() {
 kept() { "$cli" settings show 2>> "$log"; }
 # with <key> <json>: the kept settings with that one changed, as the operator app sends them whole.
 with() { kept | python3 -I -c 'import json,sys; s=json.load(sys.stdin); s[sys.argv[1]]=json.loads(sys.argv[2]); print(json.dumps(s))' "$@"; }
-shows() { "$cli" frame --screen "$1" --out "$scratch/frame.png" > /dev/null 2>> "$log" && shasum < "$scratch/frame.png" | cut -c1-12; }
+shows() { local from=(frame --screen "$1"); [ "$1" != stage ] || from=(stage frame); "$cli" "${from[@]}" --out "$scratch/frame.png" > /dev/null 2>> "$log" && shasum < "$scratch/frame.png" | cut -c1-12; }
 media() { "$cli" media list 2>> "$log" | python3 -I -c 'import json,sys; m=next(m for m in json.load(sys.stdin)["media"] if m["id"]==sys.argv[1]); print(m["scaling"], m["rotation"], m["flip"])' "$1"; }
 # refused <what> <screen> <want for the plain token> <method> <path> <body>: neither assistant changes it unarmed.
 refused() {
@@ -128,10 +136,12 @@ refused "another stream theme" stream "403 scope_missing" PUT /v1/settings "$res
 again
 before="$(shows stream)"
 theme "#ff0000"
-"$cli" --token "$plain" theme update "$scratch/theme.json" > /dev/null 2>> "$log" || fail "the assistant editing a theme: $(tail -1 "$log")"
+"$cli" theme update "$scratch/theme.json" > /dev/null 2>> "$log" || fail "a person editing a theme: $(tail -1 "$log")"
+edited="$(shows stream)"
+[ -n "$edited" ] && [ "$edited" != "$before" ] && ok "a person's edit to the stream's theme goes out at once" || fail "the edited stream theme: the stream was $before, now $edited"
 [ "$(send "$plain" PUT /v1/settings "$(with ccli_licence 1234567)")" = 200 ] && [ "$(kept | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("ccli_licence"))')" = 1234567 ] \
   && ok "the same assistant still changes a setting the screens don't show" || fail "the licence: $(cat "$evidence/sent.json")"
-[ "$(shows stream)" = "$before" ] && ok "and that doesn't push the stream theme it edited to the stream" || fail "the stream changed from $before to $(shows stream)"
+[ "$(shows stream)" = "$edited" ] && ok "and the stream stays as it was" || fail "the stream changed from $edited to $(shows stream)"
 
 turn='{"scaling":"fill","rotation":"half"}'
 "$cli" live cue '{"kind":"media","media":"board"}' > /dev/null 2>> "$log" || fail "cueing the picture"
@@ -191,10 +201,143 @@ again
 [ "$(send "$plain" POST /v1/library/media/clip/swap '{"with":"other"}') $(send "$plain" POST /v1/library/media/other/swap '{"with":"clip"}') $(send "$plain" DELETE /v1/library/media/idle '')" = "200 200 200" ] \
   && ok "it still swaps and deletes items that aren't up" || fail "items that aren't up: $(cat "$evidence/sent.json")"
 
+# held: the settings and everything stored that an assistant might change.
+held() { local part; for part in settings midi library/themes library/timers library/playlists library/stage-layouts library/looks library/messages library/macros library/songs/held library/songs/moving library/media; do curl -s --max-time 20 -H "Authorization: Bearer $local_token" "$base/v1/$part"; done; }
+# unarmed <screen> <why> <method> <path> <body>: neither assistant does it, each is told what is in use and what a person can do, and nothing changes.
+unarmed() {
+  local screen="$1" why="$2" before library got said install="livepresenter mcp install --allow-live, then " arm="livepresenter mcp arm --minutes <n>"
+  shift 2
+  before="$(shows "$screen")" library="$(held)"
+  got="$(send "$plain" "$@")" said="$(field "$evidence/sent.json" detail 2>> "$log")"
+  got+=", $(send "$booth" "$@")" said+=" | $(field "$evidence/sent.json" detail 2>> "$log")"
+  [ "$got" = "403 scope_missing, 403 ai_not_armed" ] && [ "$said" = "$why; changing that needs the live:control scope, which the token doesn't hold: a person can give one with $install$arm | $why; a person must let AI run the screens first: $arm" ] \
+    && [ -n "$before" ] && [ "$(shows "$screen")" = "$before" ] && [ "$(held)" = "$library" ] && ok "unarmed, $1 ${2#/v1/} is refused: $why" \
+    || fail "$1 ${2#/v1/} ($why): the assistants got $got, told: $said; the $screen screen was $before, now $(shows "$screen")"
+}
+# themed <id> <colour>, timed <id> <more>, staged <id> <part>: a theme, a timer and a stage layout as the routes take them.
+themed() { printf '{"id":"%s","name":"Words","background":"%s","text":{"color":"#ffffff","font":"sans","size":100,"align":"center","position":"middle","margin":140}}' "$@"; }
+timed() { printf '{"id":"%s","name":"Timer","kind":{"type":"countdown","seconds":900}%s}' "$@"; }
+staged() { printf '{"id":"%s","name":"Band","boxes":[{"part":"%s","frame":{"x":0,"y":0,"width":1920,"height":900}}]}' "$@"; }
+person_adds() { [ "$(send "$local_token" POST "/v1/library/$1" "$2")" = 200 ] || fail "a person adding to $1: $(cat "$evidence/sent.json")"; }
+board='"kind":"media","media":"board"' going='{"kind":"media","media":"spare","advance_s":900}' zero=',"at_zero":{"fade_music_ms":500}'
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=120" -ac 2 -c:a flac "$scratch/walk.flac"
+for id in walk bells; do setup_to /dev/null "$cli" media import "$scratch/walk.flac" --id "$id"; done
+person_adds themes "$(themed calm "#202020")"
+for id in service talk; do person_adds timers "$(timed "$id" "")"; done
+for id in band choir; do person_adds stage-layouts "$(staged "$id" current)"; done
+person_adds playlists "{\"id\":\"loop\",\"name\":\"Loop\",\"items\":[{$board,\"advance_s\":900},{$board,\"advance_s\":900}]}"
+for id in sunday later; do person_adds playlists "{\"id\":\"$id\",\"name\":\"$id\",\"items\":[{\"kind\":\"song\",\"song\":\"held\"},{$board}]}"; done
+"$cli" live show "Amazing grace" > /dev/null 2>> "$log"
+old="$("$cli" backup take | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["id"])')"
+
+unarmed stream "the theme stream-words is the stream's theme" PUT /v1/library/themes/stream-words "$(themed stream-words "#00ff00")"
+unarmed stream "the theme stream-words is the stream's theme" DELETE /v1/library/themes/stream-words ''
+"$cli" timer start service > /dev/null 2>> "$log" && "$cli" audio play walk > /dev/null 2>> "$log" && "$cli" stage-layout use band > /dev/null 2>> "$log" || fail "starting the timer and the music, and a stage layout"
+unarmed audience "the timer service is started" PUT /v1/library/timers/service "$(timed service "$zero")"
+unarmed audience "the timer service is started" DELETE /v1/library/timers/service ''
+unarmed audience "at_zero changes the screens or the music by itself" PUT /v1/library/timers/talk "$(timed talk "$zero")"
+unarmed audience "the media item walk is playing as walk-in music" POST /v1/library/media/walk/swap '{"with":"bells"}'
+unarmed audience "the media item walk is playing as walk-in music" DELETE /v1/library/media/walk ''
+unarmed stage "the stage layout band is on a stage screen" PUT /v1/library/stage-layouts/band "$(staged band clock)"
+unarmed stage "the stage layout band is on a stage screen" DELETE /v1/library/stage-layouts/band ''
+unarmed audience "ProPresenter's MIDI map lets any note run the screens" PUT /v1/midi '{"triggers":[],"propresenter_map":60}'
+"$cli" playlist go loop 0 > /dev/null 2>> "$log" || fail "starting the loop"
+unarmed audience "the playlist loop is going up by itself, item after item" PUT /v1/library/playlists/loop/items/1 "{\"cue\":$going}"
+"$cli" playlist go sunday 0 > /dev/null 2>> "$log" || fail "putting the playlist's song up"
+unarmed audience "the song held is live on the screens" PUT /v1/library/songs/held "$(sed 's/Hold/Changed/' "$scratch/song.json")"
+unarmed audience "the playlist sunday is live on the screens" PUT /v1/library/playlists/sunday/items/1 "{\"cue\":$going}"
+unarmed audience "a restore changes what the screens and outputs use" POST /v1/backups/restore "{\"backup\":\"$old\"}"
+
+# put_up <playlist>: its first item goes up.
+put_up() { "$cli" playlist go "$1" 0 > /dev/null 2>> "$log" || fail "putting up the playlist $1"; }
+# listed <id> <items>: a playlist of them.
+listed() { person_adds playlists "{\"id\":\"$1\",\"name\":\"$1\",\"items\":[$2]}"; }
+# looked <id> <whether the audience sees the slide>, worded <id> <words>: a look and a message as the routes take them.
+looked() { printf '{"id":"%s","name":"Look","audience":{"slide":%s,"media":true,"message":true,"props":true,"lower_third":true},"stream":{"slide":true,"media":true,"message":true,"props":true,"lower_third":true},"stage":"slides"}' "$@"; }
+worded() { printf '{"id":"%s","name":"Message","text":"%s"}' "$@"; }
+person_adds looks "$(looked dim true)"
+person_adds messages "$(worded hi Welcome)"
+person_adds macros '{"id":"greet","name":"Greet","commands":[{"area":"live","type":"use_look","look":"dim"},{"area":"live","type":"show_message","message":"hi"},{"area":"live","type":"use_look","look":"gone"},{"area":"live","type":"show_message","message":"gone"},{"area":"live","type":"set_stage_layout","layout":"gone"}]}'
+listed dressed "{$board,\"advance_s\":900},{$board,\"macro\":\"greet\"}"
+put_up dressed
+unarmed audience "the macro greet is run by an item in use" DELETE /v1/library/macros/greet ''
+step="in a macro an item in use runs"
+unarmed audience "the look dim is $step" PUT /v1/library/looks/dim "$(looked dim false)"
+unarmed audience "the message hi is $step" PUT /v1/library/messages/hi "$(worded hi Changed)"
+unarmed audience "the look gone is $step" POST /v1/library/looks "$(looked gone false)"
+unarmed audience "the message gone is $step" POST /v1/library/messages "$(worded gone Changed)"
+unarmed audience "the stage layout gone is $step" POST /v1/library/stage-layouts "$(staged gone clock)"
+
+listed twin "{$board},{$board,\"advance_s\":900}"
+put_up twin
+unarmed audience "the playlist twin is going up by itself, item after item" DELETE /v1/library/playlists/twin/items/0 ''
+
+# The first timer puts up an item that starts the second, which puts up the song; the last item starts the first again.
+person_adds timers "$(timed second ',"at_zero":{"next":true}')"
+listed chain '{"kind":"timer","timer":"second"},{"kind":"song","song":"moving"},{"kind":"timer","timer":"first"}'
+person_adds timers "$(timed first ',"at_zero":{"go":{"playlist":"chain","at":0}}')"
+put_up sunday
+"$cli" timer start first > /dev/null 2>> "$log" || fail "starting the first timer"
+unarmed audience "the song moving is what a started timer puts up at zero" PUT /v1/library/songs/moving "$(sed 's/Hold/Changed/' "$scratch/moving.json")"
+"$cli" timer reset first > /dev/null 2>> "$log" || fail "resetting the first timer"
+# counts <timer> <playlist> <place>: only it runs, a new timer that puts up that place at zero.
+counts() { local go=",\"at_zero\":{\"go\":{\"playlist\":\"$2\",\"at\":$3}}"; person_adds timers "$(timed "$1" "$go")"; "$cli" timer start "$1" > /dev/null 2>> "$log" || fail "starting the timer $1"; }
+listed parted "{$board},{\"kind\":\"header\",\"title\":\"Worship\"},{\"kind\":\"song\",\"song\":\"moving\"}"
+counts headed parted 1
+unarmed audience "the song moving is what a started timer puts up at zero" PUT /v1/library/songs/moving "$(sed 's/Hold/Changed/' "$scratch/moving.json")"
+"$cli" timer reset headed > /dev/null 2>> "$log" || fail "resetting the timer set to a header"
+listed shifted "{$board},{\"kind\":\"song\",\"song\":\"moving\"}"
+counts shifts shifted 1
+setup_to /dev/null "$cli" playlist add shifted "{$board}" --at 0
+unarmed audience "the song moving is what a started timer puts up at zero" DELETE /v1/library/songs/moving ''
+"$cli" timer reset shifts > /dev/null 2>> "$log" || fail "resetting the timer whose item moved"
+
+setup_to /dev/null "$cli" media import "$scratch/spare.png" --id ghost
+listed pack '{"kind":"media","media":"ghost"}'
+listed haunted "{$board,\"advance_s\":900},{\"kind\":\"media\",\"media\":\"ghost\"}"
+setup_to /dev/null "$cli" playlist export pack --out "$scratch/pack.lpbundle"
+setup_to /dev/null "$cli" playlist delete pack
+setup_to /dev/null "$cli" media delete ghost --anyway
+put_up haunted
+unarmed audience "the media item ghost is going up by itself, item after item" POST /v1/library/bundles "@$scratch/pack.lpbundle"
+
+put_up sunday
+library="$(held)"
+setup mkfifo "$scratch/slowly"
+curl -sv -o "$evidence/sent.json" -w '%{http_code}' --max-time 60 -T - -H "Authorization: Bearer $plain" -H 'Content-Type: application/json' -H 'Expect: 100-continue' "$base/v1/library/playlists/loop/items/1" < "$scratch/slowly" > "$scratch/slow-status" 2> "$scratch/slow.log" &
+slow_pid=$!
+exec 7> "$scratch/slowly"
+wait_for "the engine to ask for the slow body" 'grep -q "100 Continue" "$scratch/slow.log"' || fail "the engine never asked for the slow body"
+put_up loop
+printf '{"cue":{%s}}' "$board" >&7
+exec 7>&-
+wait "$slow_pid"
+got="$(cat "$scratch/slow-status") $(field "$evidence/sent.json" code 2>> "$log")"
+[ "$got" = "403 scope_missing" ] && [ "$(held)" = "$library" ] && ok "a change whose body ends only once its playlist is going up by itself is refused, and nothing changes" || fail "the change whose body ended late got $got"
+put_up sunday
+
+# edits <token> <theme> <timer> <stage layout> <playlist> <song file>: changes each, printing the refusals.
+edits() {
+  local token="$1" got
+  got="$(send "$token" PUT "/v1/library/themes/$2" "$(themed "$2" "#303030")") $(send "$token" PUT "/v1/library/timers/$3" "$(timed "$3" "")") $(send "$token" PUT "/v1/library/stage-layouts/$4" "$(staged "$4" clock)")"
+  got+=" $(send "$token" PUT "/v1/library/playlists/$5/items/1" "{\"cue\":$going}") $(send "$token" PUT "/v1/library/songs/$(field "$6" id)" "$(sed 's/Hold/Held on/' "$6")")"
+  [ "$got" = "200 200 200 200 200" ] || { echo "$got; $(cat "$evidence/sent.json")"; return 1; }
+}
+said="$(edits "$plain" calm talk choir later "$scratch/moving.json")" && ok "it still edits a theme, timer, stage layout, playlist and song that aren't in use" || fail "editing what isn't in use got $said"
+said="$(edits "$person" stream-words service band sunday "$scratch/song.json")" && ok "a person's token edits the ones in use with no arm" || fail "a person editing what is in use got $said"
+"$cli" mcp arm --minutes 5 > /dev/null 2>> "$log" || fail "arming AI for the library"
+said="$(edits "$booth" stream-words service band sunday "$scratch/song.json") $(send "$booth" DELETE /v1/library/timers/service '')" && [ "$said" = " 200" ] && ok "and so does the booth's assistant once a person arms AI" || fail "the armed assistant editing what is in use got $said"
+"$cli" mcp disarm > /dev/null 2>> "$log"
+"$cli" audio stop > /dev/null 2>> "$log"
+"$cli" stage-layout use > /dev/null 2>> "$log"
+setup_to /dev/null "$cli" song update "$scratch/song.json"
+setup_to /dev/null "$cli" song update "$scratch/moving.json"
+again
+
 "$cli" live cue '{"kind":"media","media":"clip"}' > /dev/null 2>> "$log" && "$cli" live play > /dev/null 2>> "$log" || fail "playing the video again"
 "$cli" mcp arm --minutes 5 > /dev/null 2>> "$log" || fail "arming AI"
 got="$(send "$booth" POST /v1/library/media/clip/swap '{"with":"other"}')"
-looped
+wait_for "the swapped video on the audience screen" '[ "$(corners)" = 111001 ]' corners
 now="$(corners)"
 [ "$got $now" = "200 111001" ] && ok "once a person arms AI, the booth's assistant swaps the live video" || fail "swapping the live video armed: got $got; the corners are $now, not 111001"
 "$cli" live cue '{"kind":"media","media":"board"}' > /dev/null 2>> "$log"

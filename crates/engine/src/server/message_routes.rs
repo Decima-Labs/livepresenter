@@ -15,6 +15,7 @@ use livepresenter_api::timers::{Timer, TimerReading};
 use livepresenter_api::{ProblemCode, Scope, SlideText, routes};
 
 use super::song_routes::refused;
+use super::touches::{Item, Stored, Touches, refusal};
 use super::{Access, Shared, ask, guarded, object_body, problem};
 use crate::app::UserEvent;
 use crate::shelf::StoreError;
@@ -24,13 +25,17 @@ type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
 type Id = Result<Path<String>, PathRejection>;
 
 pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
-    let write = |route| guarded(Access::Scope(Scope::LibraryWrite), route);
+    let write = |touches, route| guarded(Access::Library(touches), route);
     router
         .route(
             routes::MESSAGES,
-            guarded(Access::Scope(Scope::LibraryRead), get(list)).merge(write(post(add))),
+            guarded(Access::Scope(Scope::LibraryRead), get(list))
+                .merge(write(Touches::Body, post(add))),
         )
-        .route(routes::MESSAGE, write(put(update).delete(remove)))
+        .route(
+            routes::MESSAGE,
+            write(Touches::Named(Stored::Message), put(update).delete(remove)),
+        )
 }
 
 fn message_id(id: Id) -> Result<MessageId, Box<Response>> {
@@ -56,7 +61,9 @@ async fn add(
     body: Body,
 ) -> Response {
     match object_body::<Message>(body) {
-        Ok(message) => logged(&caller, "added", shared.messages.add(message)),
+        Ok(message) => refusal(&shared, &caller, [Item::Message(message.id.clone())])
+            .await
+            .unwrap_or_else(|| logged(&caller, "added", shared.messages.add(message))),
         Err(response) => *response,
     }
 }

@@ -12,6 +12,7 @@
 # song uses and a picture a layout places each ask first, naming the song or layout: Keep it keeps it, and Delete
 # anyway deletes it
 # Paths: ^crates/app/
+# Owns: ^crates/engine/src/server/media_routes\.rs$
 # Paths: ^crates/engine/src/(songs\.rs|media\.rs|uses\.rs|server/(media_routes|in_use)\.rs)$
 # Paths: ^crates/api/src/(library|playlists|client|openapi)\.rs$
 loop=app-library-delete

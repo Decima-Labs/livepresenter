@@ -714,13 +714,15 @@ fn read_manifest(
     fits(&read, id).then_some((read, mark))
 }
 
-/// The manifest lists the files an item of its kind has, under the id it was asked for.
+/// The manifest lists the files an item of its kind has, under the id it was asked for, and is
+/// dated so a later change can still pass it.
 fn fits(manifest: &Manifest, id: &MediaId) -> bool {
     let extra = u64::from(matches!(
         manifest.media.kind,
         livepresenter_api::library::MediaKind::Video | livepresenter_api::library::MediaKind::Audio
     ));
     manifest.media.id == *id
+        && manifest.revised.leaves_room()
         && manifest.files.len() as u64 == u64::from(manifest.media.pages) + extra
         && media::file_names(manifest.media.kind, manifest.media.pages)
             .iter()

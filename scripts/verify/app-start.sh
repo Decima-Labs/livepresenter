@@ -6,6 +6,8 @@
 # the engine starts again with the same words up and logs a failing save once. An engine still running from before
 # the app was replaced is left alone while words are up, with a note and a Restart button, and gives way to the new
 # one once the screens are clear and the outputs are off.
+# Owns: ^crates/app/src/bundled\.rs$
+# Owns: ^crates/app/src/updates\.rs$
 # Paths: ^crates/app/src/(bundled|updates|engine|main)\.rs$
 # Paths: ^crates/engine/src/(home|main)\.rs$
 # Paths: ^crates/engine/src/server/kept\.rs$

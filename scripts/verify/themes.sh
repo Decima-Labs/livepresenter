@@ -197,7 +197,7 @@ print(" ".join(map(str, fine)))
 PY
 )"
 [ "$mcp" = "True True True True True True" ] && ok "an assistant reads, adds, changes and deletes a theme through MCP, and can't change a starter theme" || fail "MCP theme editing: $mcp $(head -c 300 "$evidence/mcp-edit.out") $(head -c 300 "$evidence/mcp-edit.err")"
-"$cli" theme list > "$evidence/list-after-mcp.json" 2>> "$log"
+setup_to "$evidence/list-after-mcp.json" "$cli" theme list
 grep -qF youth-night "$evidence/list-after-mcp.json" && fail "the theme an assistant deleted is still listed" || ok "the theme an assistant deleted is gone from theme list"
 
 if [ "$failures" -eq 0 ]; then
