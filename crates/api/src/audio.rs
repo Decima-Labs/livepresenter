@@ -125,10 +125,13 @@ pub struct AudioStatus {
     /// Whether the music is held where it is.
     #[serde(default)]
     pub paused: bool,
-    /// Whether music or video sound is playing whose sound output is gone or takes no sound. The
-    /// recording, the stream, NDI and DeckLink still get it, and it plays on once the output is back.
+    /// Whether music is playing whose sound output is gone or takes no sound. The recording, the
+    /// stream, NDI and DeckLink still get it, and it plays on once the output is back.
     #[serde(default)]
     pub output_lost: bool,
+    /// Whether that is so of a video's sound, which can have an output of its own.
+    #[serde(default)]
+    pub video_output_lost: bool,
 }
 
 /// A sound output on this Mac that walk-in music can play through.
@@ -259,7 +262,7 @@ pub(crate) fn add_paths(
             },
             "put": {
                 "operationId": "audio_output_choose",
-                "summary": "Choose the sound output walk-in music and video sound play through from its next start; kept across restarts",
+                "summary": "Choose the sound output walk-in music and video sound play through, moving what is playing; kept across restarts",
                 "x-scope": "outputs:admin",
                 "x-cli": "audio output",
                 "requestBody": body(generator.subschema_for::<AudioOutputChoice>().to_value()),

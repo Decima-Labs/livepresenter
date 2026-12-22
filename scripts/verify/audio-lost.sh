@@ -1,6 +1,8 @@
 #!/bin/bash
 # Proves: Walk-in music goes on when its sound output stops taking sound, goes away or is changed. With an FFmpeg
 # whose sound output is a program that only keeps what it is sent, so nothing reaches the Mac's speakers: an output
+# that is slow to start is waited for, with status saying it takes no sound until then, and plays once it starts, even
+# sound that ended meanwhile, while one that never starts is given up and opened again; an output
 # that hangs is given up and opened again, and Status, Play and Stop answer at once while it hangs; an output that dies
 # with its device unplugged leaves the recording its sound without a gap, status says the output is lost, and the music
 # goes on through it once it's back; choosing another output moves music that is playing; a Stop with no fade ends the
@@ -60,13 +62,14 @@ trap cleanup EXIT
 shasum -a 256 "$engine" "$cli" "$ffmpeg" > "$evidence/revision.txt"
 
 # The engine runs this as its sound output: it opens none, and what would play goes to <played>/<pid>.f32, with a line
-# of <played>/list for each. While <scratch>/slow is there, a tone takes 2 seconds to open.
+# of <played>/list for each. It takes no sound for as many seconds as <scratch>/cold holds. While <scratch>/slow is
+# there, a tone takes 2 seconds to open.
 setup_to "$tools/ffmpeg" printf '%s\n' '#!/bin/bash' 'case " $* " in' \
   '  *" -list_devices "*) ;;' \
   "  *\"/tone\"*) [ ! -e '$scratch/slow' ] || /bin/sleep 2 ;;" \
   'esac' "exec '$ffmpeg' \"\$@\""
 setup_to "$tools/ffprobe" printf '%s\n' '#!/bin/bash' "exec '$ffmpeg_cache/bin/ffprobe' \"\$@\""
-setup_to "$speakers/speaker" printf '%s\n' '#!/bin/bash' "echo \"\$\$ \$*\" >> '$played/list'; exec /bin/cat > \"$played/\$\$.f32\""
+setup_to "$speakers/speaker" printf '%s\n' '#!/bin/bash' "cold=\$(/bin/cat '$scratch/cold')" "echo \"\$\$ \$*\" >> '$played/list'; /bin/sleep \$cold < /dev/null; exec /bin/cat > \"$played/\$\$.f32\""
 setup chmod +x "$tools/ffmpeg" "$tools/ffprobe" "$speakers/speaker"
 
 # devices <name>...: the Mac's sound outputs from now on
@@ -92,10 +95,12 @@ status_is() { api status GET /v1/audio && holds "$evidence/status.json" "$1"; }
 speakers() { grep -c . "$played/list" 2> /dev/null; }
 speaker() { tail -1 "$played/list" | cut -d' ' -f1; }
 bytes() { stat -f %z "$played/$1.f32"; }
+cold() { setup_to "$scratch/cold" echo "$1"; }
 # growing <pid>: whether that output takes sound now
 growing() { local before; before="$(bytes "$1")" && hold 0.5 && [ "$(bytes "$1")" -gt "$before" ]; }
 play='{"media":["tone"],"crossfade_ms":0,"repeat":true}'
 
+cold 0
 devices Speakers Desk Booth
 env LIVEPRESENTER_AUDIO_SINK="$speakers" HOME="$scratch/mac" TMPDIR="$sockets/" LIVEPRESENTER_AUDIO_DEVICES="$devices" LIVEPRESENTER_FFMPEG_DIR="$tools" \
   "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
@@ -103,17 +108,19 @@ engine_pid=$!
 export LIVEPRESENTER_HOME="$home"
 wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 port="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$home/engine.json")"
-for tone in tone:440 tone-2:660; do
-  setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=${tone#*:}:sample_rate=48000:duration=120,volume=4" -ac 2 -c:a flac "$scratch/${tone%:*}.flac"
-  setup_to /dev/null "$cli" media import "$scratch/${tone%:*}.flac" --id "${tone%:*}"
+for tone in tone:440:120 tone-2:660:120 sting:880:2; do
+  IFS=: read -r id pitch seconds <<< "$tone"
+  setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=$pitch:sample_rate=48000:duration=$seconds,volume=4" -ac 2 -c:a flac "$scratch/$id.flac"
+  setup_to /dev/null "$cli" media import "$scratch/$id.flac" --id "$id"
 done
 setup_to /dev/null "$cli" audio output Desk-id
 
 api play POST /v1/audio/play "$play" || { fail "playing the tone: $(cat "$evidence/play.json")"; exit 1; }
 wait_for "the desk to get the music" 'growing "$(speaker)"' 'cat "$played/list"' && ok "the music plays through $(tail -1 "$played/list" | grep -o 'audio_device_index [0-9]*')" || exit 1
+wait_for "the desk to have 3 s of it" '[ "$(bytes "$(speaker)")" -gt 1152000 ]' 'cat "$played/list"'
 kill -STOP "$(speaker)"
 wait_for --within 10 "the output to open again" '[ "$(speakers)" = 2 ] && growing "$(speaker)"' 'cat "$played/list"' \
-  && wait_for --within 5 "status to say so" 'status_is "r[\"playing\"][\"media\"]==\"tone\" and not r[\"output_lost\"]"' 'cat "$evidence/status.json"' \
+  && wait_for --within 10 "status to say so" 'status_is "r[\"playing\"][\"media\"]==\"tone\" and not r[\"output_lost\"]"' 'cat "$evidence/status.json"' \
   && ok "an output that hangs is given up and opened again, and the music goes on" \
   || fail "with the output hung: $(speakers) opened, status $(cat "$evidence/status.json")"
 kill -STOP "$(speaker)"
@@ -127,6 +134,28 @@ hung() {
 hung && ok "with the output hung, Status answers in $(cat "$evidence/hung-status.time") s, Play in $(cat "$evidence/hung-play.time") s and Stop in $(cat "$evidence/hung-stop.time") s" \
   || fail "with the output hung, answers took: $(tail -n 9 "$evidence"/hung-*.time | tr '\n' ' ')"
 end_speakers
+
+opened="$(speakers)"
+cold 5
+api play POST /v1/audio/play "$play"
+wait_for --within 5 "status to say the output takes no sound" 'status_is "r[\"output_lost\"] and not r[\"video_output_lost\"]"' 'cat "$evidence/status.json"' \
+  && wait_for --within 10 "the slow output to get the music" 'growing "$(speaker)" && status_is "not r[\"output_lost\"]"' 'cat "$played/list" "$evidence/status.json"' \
+  && [ "$(speakers)" = $((opened + 1)) ] && ok "an output that takes 5 s to start is waited for, status says it takes no sound until then, and the music plays" \
+  || fail "with an output that takes 5 s to start: $(($(speakers) - opened)) opened, status $(cat "$evidence/status.json")"
+api stop POST /v1/audio/stop '{"fade_ms":0}'
+cold 4
+api play POST /v1/audio/play '{"media":["sting"],"crossfade_ms":0,"repeat":false}'
+wait_for "the 2 s sound to end" 'status_is "r[\"playing\"] is None"' 'cat "$evidence/status.json"'
+late="$(speaker)"
+[ ! -e "$played/$late.f32" ] || fail "the output started before the 2 s sound ended, so the next step proves nothing"
+wait_for --within 10 "the sound to play" '[ "$(bytes "$late")" -gt 60000 ]' 'ls -l "$played"' && ok "a sound that ends before its output starts still plays" || fail "a sound that ended before its output started never played"
+opened="$(speakers)"
+cold 60
+api play POST /v1/audio/play "$play"
+wait_for "the output to open" '[ "$(speakers)" = $((opened + 1)) ]' 'cat "$played/list"'
+cold 0
+wait_for "another to open in its place" '[ "$(speakers)" = $((opened + 2)) ] && growing "$(speaker)"' 'cat "$played/list"' && ok "an output that never starts is given up and opened again" || fail "an output that never started: $(($(speakers) - opened)) opened"
+api stop POST /v1/audio/stop '{"fade_ms":0}'
 
 api play POST /v1/audio/play "$play" && api record POST /v1/record '{}' || fail "starting the recording: $(cat "$evidence/play.json" "$evidence/record.json")"
 wait_for "2 s of the recording" 'api recording GET /v1/record && holds "$evidence/recording.json" "r[\"recording\"][\"seconds\"]>=2"' 'cat "$evidence/recording.json"'

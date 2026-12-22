@@ -273,7 +273,7 @@
           },
           "output_lost": {
             "default": false,
-            "description": "Whether music or video sound is playing whose sound output is gone or takes no sound. The\nrecording, the stream, NDI and DeckLink still get it, and it plays on once the output is back.",
+            "description": "Whether music is playing whose sound output is gone or takes no sound. The recording, the\nstream, NDI and DeckLink still get it, and it plays on once the output is back.",
             "type": "boolean"
           },
           "paused": {
@@ -293,6 +293,11 @@
             "description": "The track playing, or null when nothing is."
           },
           "repeat": {
+            "type": "boolean"
+          },
+          "video_output_lost": {
+            "default": false,
+            "description": "Whether that is so of a video's sound, which can have an output of its own.",
             "type": "boolean"
           }
         },
@@ -10821,7 +10826,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Choose the sound output walk-in music and video sound play through from its next start; kept across restarts",
+        "summary": "Choose the sound output walk-in music and video sound play through, moving what is playing; kept across restarts",
         "x-cli": "audio output",
         "x-scope": "outputs:admin"
       }

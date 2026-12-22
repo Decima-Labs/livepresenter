@@ -138,7 +138,7 @@ holds "$evidence/track.json" "r['items'][1]['track']['media'] == 'high'" && hold
   && ok "a missing backing track and a playlist's own missing item are each relinked to sound" || fail "relinking to sound: $(head -c 500 "$evidence/track.json") $(head -c 300 "$evidence/item.json")"
 "$cli" media import "$files/pic.png" --id pic > /dev/null 2>> "$log" || fail "importing pic.png again"
 
-playing idle "r == {'playing': None, 'media': [], 'crossfade_ms': 0, 'repeat': False, 'fading_out': False, 'paused': False}" \
+playing idle "r == {'playing': None, 'media': [], 'crossfade_ms': 0, 'repeat': False, 'fading_out': False, 'paused': False, 'output_lost': False, 'video_output_lost': False}" \
   && ok "audio status says nothing plays before a play" || fail "status before a play: $(head -c 300 "$evidence/status-idle.json")"
 
 # Two tones in turn, played once.

@@ -1680,7 +1680,7 @@ async fn state(axum::extract::State(shared): axum::extract::State<Shared>) -> Re
     match ask(&shared.proxy, None, UserEvent::State).await {
         Ok(state) => {
             let audio = Some(audio_routes::now(&shared))
-                .filter(|status| status.playing.is_some() || status.output_lost);
+                .filter(|now| now.playing.is_some() || now.output_lost || now.video_output_lost);
             Json(State { audio, ..state }).into_response()
         }
         Err(response) => response,

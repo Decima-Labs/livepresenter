@@ -43,10 +43,13 @@ const QUEUE: usize = 25;
 /// How long the output may take nothing with its queue full before it's given up for lost, and how
 /// often a lost one is tried again.
 const RETRY: Duration = Duration::from_secs(1);
+/// How long an output may take to start, as a wireless one does, before it's given up.
+const OPENING: Duration = Duration::from_secs(15);
+/// Chunks an output takes before it has surely started: three seconds, as FFmpeg reads up to half
+/// that ahead of an output that plays nothing.
+const STARTED: usize = 300;
 /// How long a finished mix waits for the output to take what was queued.
 const TAKEN: Duration = Duration::from_millis(500);
-/// How long an output may play on after its sound ends, before its FFmpeg is ended.
-const PLAYED_OUT: Duration = Duration::from_secs(5);
 /// How long the meter holds a peak before a quieter one takes its place.
 const PEAK_HOLD: Duration = Duration::from_millis(100);
 /// How long after the last sound the meter reads silence.
@@ -86,8 +89,9 @@ pub struct Levels {
     peak: Mutex<Option<(Instant, f32)>>,
     /// Walk-in music is playing.
     music: AtomicBool,
-    /// How many mixes have lost their sound output.
-    lost: AtomicUsize,
+    /// How many mixes of music, and of video sound, have lost their sound output.
+    music_lost: AtomicUsize,
+    video_lost: AtomicUsize,
 }
 
 impl Levels {
@@ -115,9 +119,17 @@ impl Levels {
         }
     }
 
-    /// Whether sound is playing that the room can't hear, as its output is gone.
-    pub fn output_lost(&self) -> bool {
-        self.lost.load(Ordering::Acquire) > 0
+    /// Whether music, or video sound, is playing that the room can't hear, as its output is gone.
+    pub fn output_lost(&self, video: bool) -> bool {
+        self.losses(video).load(Ordering::Acquire) > 0
+    }
+
+    fn losses(&self, video: bool) -> &AtomicUsize {
+        if video {
+            &self.video_lost
+        } else {
+            &self.music_lost
+        }
     }
 
     /// The meter's reading, or None for silence.
@@ -212,6 +224,7 @@ impl Audio {
             fading_out: false,
             paused: false,
             output_lost: false,
+            video_output_lost: false,
         }));
         let paused = Arc::new(AtomicBool::new(false));
         let (stop, stops) = mpsc::channel();
@@ -437,7 +450,7 @@ impl Mixer {
         let mut fade: Option<(u64, u64)> = None;
         let mut mix = [0.0_f32; SAMPLES];
         let mut was_paused = false;
-        loop {
+        let ran_out = loop {
             match stops.try_recv() {
                 // One more chunk fades out what is playing, as a cut mid-wave clicks.
                 Ok(0) | Err(TryRecvError::Disconnected) => {
@@ -502,17 +515,17 @@ impl Mixer {
             written += CHUNK as u64;
             self.report();
             if ended || fade.is_some_and(|(_, left)| left == 0) {
-                break;
+                break fade.is_none();
             }
             let due = clock + Duration::from_millis(written * 1000 / u64::from(SOUND_RATE));
             if let Some(wait) = due.checked_duration_since(Instant::now() + AHEAD) {
                 std::thread::sleep(wait);
             }
-        }
+        };
         if music {
             self.levels.music.store(false, Ordering::Release);
         }
-        out.finish();
+        out.finish(ran_out);
     }
 
     /// Whether the current track is within `lead` frames of starting to dissolve into the next.
@@ -790,24 +803,47 @@ fn read_chunks(mut stdout: ChildStdout, chunks: &SyncSender<[f32; SAMPLES]>) {
 }
 
 /// The FFmpeg playing the sound, shared so the mixer can end one that stalls.
-type Speaker = Arc<Mutex<Option<Child>>>;
+#[derive(Default)]
+struct Speaker {
+    child: Mutex<Option<Child>>,
+    /// Chunks it has taken since it was opened.
+    taken: AtomicUsize,
+}
+
+impl Speaker {
+    fn started(&self) -> bool {
+        self.taken.load(Ordering::Acquire) >= STARTED
+    }
+
+    fn end(&self) {
+        if let Some(child) = lock(&self.child).as_mut() {
+            let _ = child.kill();
+        }
+    }
+}
 
 /// The sound output, written on a thread of its own, so one that stalls or goes holds up neither
 /// the mixer nor the sound going out with the picture.
 struct Output {
     chunks: SyncSender<[f32; SAMPLES]>,
-    speaker: Speaker,
+    speaker: Arc<Speaker>,
     /// Closes once the output has taken every chunk.
     taken: Receiver<()>,
     full: Option<Instant>,
+    levels: Arc<Levels>,
+    video: bool,
+    /// Held while an output is slow to start.
+    waiting: Option<Lost>,
 }
 
 impl Output {
     fn open(tools: &Tools, to: &Destination) -> Result<Self> {
-        let speaker = Speaker::default();
+        let speaker = Arc::new(Speaker::default());
+        let video = to.outlet.as_ref().is_some_and(|outlet| outlet.video);
         let mut writer = Writer {
             tools: tools.clone(),
             outlet: to.outlet.clone(),
+            video,
             chosen: None,
             speaker: Arc::clone(&speaker),
             sink: None,
@@ -816,7 +852,7 @@ impl Output {
             levels: Arc::clone(&to.levels),
         };
         if let Err(error) = writer.open() {
-            if !to.outlet.as_ref().is_some_and(|outlet| outlet.video) {
+            if !video {
                 return Err(error);
             }
             writer.lose(&error);
@@ -836,6 +872,9 @@ impl Output {
             speaker,
             taken,
             full: None,
+            levels: Arc::clone(&to.levels),
+            video,
+            waiting: None,
         })
     }
 
@@ -844,41 +883,75 @@ impl Output {
     fn send(&mut self, mix: &[f32; SAMPLES]) {
         if self.chunks.try_send(*mix).is_ok() {
             self.full = None;
-        } else if self.full.get_or_insert_with(Instant::now).elapsed() > RETRY {
+            self.waiting = None;
+            return;
+        }
+        let full = self.full.get_or_insert_with(Instant::now).elapsed();
+        if full > OPENING || full > RETRY && self.speaker.started() {
             self.full = None;
-            end_speaker(&self.speaker);
+            self.speaker.end();
+        } else if full > RETRY && self.waiting.is_none() {
+            self.waiting = Some(Lost::new(&self.levels, self.video));
         }
     }
 
-    fn finish(self) {
-        drop(self.chunks);
-        if self.taken.recv_timeout(TAKEN) == Err(mpsc::RecvTimeoutError::Timeout) {
-            end_speaker(&self.speaker);
+    /// Ends the sound: at once after a stop, but sound that `ran_out` before its output started
+    /// still plays when it does.
+    fn finish(self, ran_out: bool) {
+        let Self {
+            chunks,
+            speaker,
+            taken,
+            ..
+        } = self;
+        drop(chunks);
+        let late = ran_out && !speaker.started();
+        let end = move |within| {
+            if taken.recv_timeout(within) == Err(mpsc::RecvTimeoutError::Timeout) {
+                speaker.end();
+            }
+        };
+        if late {
+            let _ = std::thread::Builder::new()
+                .name("audio-late".into())
+                .spawn(move || end(OPENING));
+        } else {
+            end(TAKEN);
         }
-    }
-}
-
-fn end_speaker(speaker: &Speaker) {
-    if let Some(child) = lock(speaker).as_mut() {
-        let _ = child.kill();
     }
 }
 
 /// Counts a mix the room can't hear until it's dropped.
-struct Lost(Arc<Levels>);
+struct Lost {
+    levels: Arc<Levels>,
+    video: bool,
+}
+
+impl Lost {
+    fn new(levels: &Arc<Levels>, video: bool) -> Self {
+        levels.losses(video).fetch_add(1, Ordering::AcqRel);
+        Self {
+            levels: Arc::clone(levels),
+            video,
+        }
+    }
+}
 
 impl Drop for Lost {
     fn drop(&mut self) {
-        self.0.lost.fetch_sub(1, Ordering::AcqRel);
+        self.levels
+            .losses(self.video)
+            .fetch_sub(1, Ordering::AcqRel);
     }
 }
 
 struct Writer {
     tools: Tools,
     outlet: Option<Outlet>,
+    video: bool,
     /// The output chosen when it last opened one, to follow a new choice while it plays.
     chosen: Option<KeptOutput>,
-    speaker: Speaker,
+    speaker: Arc<Speaker>,
     sink: Option<Sink>,
     tried: Instant,
     lost: Option<Lost>,
@@ -910,7 +983,10 @@ impl Writer {
             if let Err(error) = sink.write(&chunk) {
                 self.close();
                 self.lose(&error);
-            } else if self.lost.is_some() && self.tried.elapsed() >= RETRY {
+                continue;
+            }
+            self.speaker.taken.fetch_add(1, Ordering::AcqRel);
+            if self.lost.is_some() && self.speaker.started() {
                 self.lost = None;
                 tracing::info!("the sound output is back");
             }
@@ -919,6 +995,7 @@ impl Writer {
 
     fn open(&mut self) -> Result<()> {
         self.tried = Instant::now();
+        self.speaker.taken.store(0, Ordering::Release);
         self.chosen = self.outlet.as_ref().and_then(Outlet::chosen);
         let (index, pair) = route(&self.tools, self.chosen.as_ref())?
             .map_or((None, 1), |route| (Some(route.index), route.pair));
@@ -938,7 +1015,7 @@ impl Writer {
                 let stand_in = folder.map(|folder| folder.join("speaker"));
                 let mut child = self.tools.speaker(stand_in.as_deref(), index, pair + 1)?;
                 let stdin = child.stdin.take();
-                *lock(&self.speaker) = Some(child);
+                *lock(&self.speaker.child) = Some(child);
                 Box::new(stdin.context("FFmpeg's sound output has no input")?)
             }
         };
@@ -952,21 +1029,19 @@ impl Writer {
 
     fn lose(&mut self, error: &anyhow::Error) {
         if self.lost.is_none() {
-            let video = self.outlet.as_ref().is_some_and(|outlet| outlet.video);
-            let what = if video { "the video" } else { "the music" };
+            let what = if self.video { "the video" } else { "the music" };
             tracing::warn!("{what} plays without its sound until its output is back: {error:#}");
-            self.levels.lost.fetch_add(1, Ordering::AcqRel);
-            self.lost = Some(Lost(Arc::clone(&self.levels)));
+            self.lost = Some(Lost::new(&self.levels, self.video));
         }
     }
 
-    /// Lets the output play what it holds and end, without waiting for it.
+    /// Lets the output play what it holds and end, even one still starting, without waiting for it.
     fn close(&mut self) {
         self.sink = None;
-        if let Some(mut child) = lock(&self.speaker).take() {
+        if let Some(mut child) = lock(&self.speaker.child).take() {
             let _ = std::thread::Builder::new()
                 .name("audio-end".into())
-                .spawn(move || crate::ffmpeg::wait(&mut child, PLAYED_OUT));
+                .spawn(move || crate::ffmpeg::wait(&mut child, OPENING));
         }
     }
 }

@@ -29,7 +29,7 @@ const SHELF_EMPTY = {
   media: ["No media yet", "Bring in pictures, videos or a PowerPoint with Import at the top."],
   audio: ["No audio yet", "Bring in walk-in music or sound effects with Import audio below."],
 };
-const NO_AUDIO = { playing: null, media: [], crossfade_ms: 0, repeat: false, fading_out: false, paused: false, output_lost: false };
+const NO_AUDIO = { playing: null, media: [], crossfade_ms: 0, repeat: false, fading_out: false, paused: false, output_lost: false, video_output_lost: false };
 const BOOKS = ("Gen:Genesis Exod:Exodus Lev:Leviticus Num:Numbers Deut:Deuteronomy Josh:Joshua Judg:Judges Ruth 1Sam:1_Samuel 2Sam:2_Samuel "
   + "1Kgs:1_Kings 2Kgs:2_Kings 1Chr:1_Chronicles 2Chr:2_Chronicles Ezra Neh:Nehemiah Esth:Esther Job Ps:Psalms Prov:Proverbs "
   + "Eccl:Ecclesiastes Song:Song_of_Songs Isa:Isaiah Jer:Jeremiah Lam:Lamentations Ezek:Ezekiel Dan:Daniel Hos:Hosea Joel Amos "
@@ -8651,9 +8651,11 @@ function took(state) {
   app.video = state?.video ?? null;
   app.level = state?.sound ?? null;
   app.lostInput = state?.lost_input;
-  const soundLost = !!app.audio?.output_lost;
+  const lostSound = () => `${!!app.audio?.output_lost} ${!!app.audio?.video_output_lost}`;
+  const soundLost = lostSound();
   if (state && app.audio !== undefined) app.audio = state.audio ?? NO_AUDIO;
-  if (!!app.audio?.output_lost !== soundLost) renderLost();
+  // The outputs are read again first, as one unplugged or chosen on another Mac changes which to name.
+  if (lostSound() !== soundLost) loadSound();
   app.videoAt = performance.now();
   app.screens = { ...PLAIN_SCREENS, ...state?.screens };
   // A clicker or remote sets a slide's macro off too, so every answer is looked at, but not one from before the app opened.
@@ -9619,7 +9621,10 @@ function lostOutputs() {
   const sound = [[app.sound?.chosen, "nothing plays"], [app.sound?.video, "video sound doesn't play"]]
     .filter(([chosen]) => chosen && !chosen.connected)
     .map(([chosen, what]) => ({ line: `${chosen.name} unplugged: ${what}`, pane: "sound" }));
-  if (app.audio?.output_lost && !sound.length) sound.push({ line: `${app.sound?.chosen?.name ?? "The sound output"} takes no sound: trying it again`, pane: "sound" });
+  for (const [silent, output] of [[app.audio?.output_lost, app.sound?.chosen], [app.audio?.video_output_lost, app.sound?.video ?? app.sound?.chosen]]) {
+    const line = `${output?.name ?? "The sound output"} takes no sound: trying it again`;
+    if (silent && output?.connected !== false && !sound.some((s) => s.line === line)) sound.push({ line, pane: "sound" });
+  }
   const sent = Object.keys(OUTPUT_SCREENS).flatMap((screen) => screenOutputs(screen) ?? [])
     .filter((o) => o.problem && !o.starting)
     .map((o) => ({ line: `${o.text} isn't sending: ${o.problem}`, pane: o.pane }));

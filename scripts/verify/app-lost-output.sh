@@ -6,8 +6,9 @@
 # mirror of the Mac's screen says that instead, and a stand-in camera that stops sending while live is named until it
 # sends again, or until Escape twice clears it for good. Unplugging the desk names it with
 # why nothing plays, both unplugged name the first and count the rest, and clicking the warning opens the Setup pane
-# that fixes it. A desk that is plugged in but takes no sound from a playing video is named until it does. A screen
-# reader hears each unplugging and the plugging back in, politely, and nothing at start.
+# that fixes it. A desk that is plugged in but takes no sound from a playing video is named until it does, and so is a
+# video's own output, rather than the music's. A screen reader hears each unplugging and the plugging back in, politely,
+# and nothing at start.
 # Paths: ^crates/app/ui/(app\.js|index\.html|app\.css)$
 loop=app-lost-output
 usage="usage: scripts/verify/app-lost-output.sh [--bin <dir>]: starts the engine with a made-up projector and sound desk and the operator app headless against it, then unplugs each mid-service and proves the status bar in Run names what was lost and why, and clears once it's back. Exit 0 passed, 1 a step failed, 2 a problem with the loop itself."
@@ -100,6 +101,15 @@ setup mv "$scratch/gone" "$scratch/sound"
 ask heard 'await d.until(s=>s.lost==="")'
 [ "$(ui silent lost)" = "Sound Desk takes no sound: trying it again" ] && [ -z "$(ui heard lost)" ] \
   && ok "a desk that takes no sound from a playing video is named, until it does: $(ui silent lost)" || fail "with the desk taking no sound: $(cat "$evidence/silent.json" "$evidence/heard.json")"
+
+setup mv "$scratch/sound" "$scratch/gone"
+setup_to /dev/null "$cli" audio video-output "AppleUSBAudioEngine:Apple Inc.:Studio Display:0001:10,11"
+ask own 'await d.until(s=>s.lost!=="")'
+setup mv "$scratch/gone" "$scratch/sound"
+ask own-heard 'await d.until(s=>s.lost==="")'
+[ "$(ui own lost)" = "Studio Display Speakers takes no sound: trying it again" ] && [ -z "$(ui own-heard lost)" ] \
+  && ok "a video's own output that takes no sound is named, not the music's: $(ui own lost)" || fail "with the video's own output taking no sound: $(cat "$evidence/own.json" "$evidence/own-heard.json")"
+setup_to /dev/null "$cli" audio video-output --same-as-music
 
 sound_devices no
 ask desk 'await d.until(s=>s.lost!=="")'

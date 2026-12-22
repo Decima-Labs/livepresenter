@@ -49,7 +49,8 @@ pub(super) fn routes() -> Router<Shared> {
 /// What the music is doing, and whether the room can hear it.
 pub(super) fn now(shared: &Shared) -> AudioStatus {
     AudioStatus {
-        output_lost: shared.media.levels().output_lost(),
+        output_lost: shared.media.levels().output_lost(false),
+        video_output_lost: shared.media.levels().output_lost(true),
         ..shared.audio.status()
     }
 }
