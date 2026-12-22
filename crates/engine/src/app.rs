@@ -118,6 +118,22 @@ pub enum UserEvent {
     Fail(anyhow::Error),
 }
 
+impl UserEvent {
+    /// Whether it can change what a stage screen's view holds, besides the clock.
+    const fn changes_stage(&self) -> bool {
+        matches!(
+            self,
+            Self::Show(..)
+                | Self::Screens(..)
+                | Self::Timer(..)
+                | Self::Landed(_)
+                | Self::Playback(..)
+                | Self::VideoEnded(_)
+                | Self::Recount(_)
+        )
+    }
+}
+
 /// Where the screens show a media item other than as the live page or video itself, with what was
 /// live when they were asked.
 #[derive(Debug)]
@@ -219,8 +235,14 @@ const fn stage_name(stage: StageScreen) -> &'static str {
     }
 }
 
-/// One flag per stage screen, set while it's in a window, so its view is sent to be drawn there.
-pub type Staging = Arc<PerStage<AtomicBool>>;
+/// What the task that sends the stage screens their views goes by.
+#[derive(Debug, Default)]
+pub struct Staging {
+    /// Set while a stage screen is in a window, so its view is sent to be drawn there.
+    pub up: PerStage<AtomicBool>,
+    /// Told when something a view is made of changes, so the views are sent at once.
+    pub changed: tokio::sync::Notify,
+}
 const OVERLAY: &str = "Words overlay";
 
 impl Names {
@@ -353,7 +375,7 @@ pub struct App {
     /// What each stage screen shows, as last sent, for its window.
     stage_view: PerStage<Option<StageView>>,
     /// Set while a stage screen is in a window, so its view is sent here.
-    staging: Staging,
+    staging: Arc<Staging>,
     next_look: Instant,
     /// Holds the Mac awake while a screen is up.
     awake: crate::awake::Awake,
@@ -450,7 +472,11 @@ impl App {
     #[must_use]
     /// Keeps where each screen goes in `displays`, and sets `staging` while a stage screen is
     /// in a window.
-    pub fn placing(mut self, displays: crate::settings::Store<Kept>, staging: Staging) -> Self {
+    pub fn placing(
+        mut self,
+        displays: crate::settings::Store<Kept>,
+        staging: Arc<Staging>,
+    ) -> Self {
         self.kept = displays.get();
         self.displays = Some(displays);
         self.staging = staging;
@@ -616,12 +642,12 @@ impl App {
     }
 
     /// Puts a stage screen's window where `plan` says, making it the first time it's shown.
-    /// An engine that opens no windows only notes the plan.
+    /// An engine that opens no windows still takes the views, so a loop can time them.
     fn put_stage(&mut self, event_loop: &ActiveEventLoop, stage: StageScreen, plan: &Plan) {
-        let Some(screen) = self.screen.as_mut().filter(|_| self.audience_window) else {
+        let Some(screen) = self.screen.as_mut() else {
             return;
         };
-        if screen.stages.of(stage).is_none() && *plan != Plan::Hidden {
+        if self.audience_window && screen.stages.of(stage).is_none() && *plan != Plan::Hidden {
             let attributes = Window::default_attributes()
                 .with_title(format!(
                     "{} · {}",
@@ -652,10 +678,11 @@ impl App {
             put(window, plan, &self.listed);
             window.request_redraw();
         }
-        self.staging.of(stage).store(
-            screen.stages.of(stage).is_some() && *plan != Plan::Hidden,
+        self.staging.up.of(stage).store(
+            (screen.stages.of(stage).is_some() || !self.audience_window) && *plan != Plan::Hidden,
             Ordering::Relaxed,
         );
+        self.staging.changed.notify_one();
     }
 
     /// Notes which displays are plugged in beside each screen's own, and keeps that for after a
@@ -1289,6 +1316,7 @@ impl App {
         if self.stage_view.of(stage).as_ref() == Some(&view) {
             return;
         }
+        tracing::debug!(screen = stage.as_str(), words = ?view.current, "stage view taken");
         *self.stage_view.of_mut(stage) = Some(view);
         if let Some(window) = self
             .screen
@@ -1671,6 +1699,15 @@ impl DrawnFrames {
 }
 
 impl App {
+    /// Notes how far the live video is, if `session` is the one up. Whether it is.
+    fn video_at(&mut self, session: u64, position_ms: u64) -> bool {
+        let up = self.on_screen(session);
+        if up && let Some(video) = &mut self.state.video {
+            video.position_ms = position_ms;
+        }
+        up
+    }
+
     fn video_ended(&mut self) {
         if let Some(video) = &mut self.state.video {
             video.playing = false;
@@ -1792,6 +1829,7 @@ impl ApplicationHandler<UserEvent> for App {
     }
 
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
+        let on_stage = event.changes_stage();
         match event {
             UserEvent::Show(live, scene, ticket, reply) => {
                 if ticket.take() {
@@ -1827,19 +1865,12 @@ impl ApplicationHandler<UserEvent> for App {
             }
             UserEvent::Playback(playing, rewind, reply) => self.playback(playing, rewind, reply),
             UserEvent::VideoFrame(session, picture, position_ms, _sent) => {
-                if self.on_screen(session) {
-                    if let Some(video) = &mut self.state.video {
-                        video.position_ms = position_ms;
-                    }
+                if self.video_at(session, position_ms) {
                     self.show_picture(picture);
                 }
             }
             UserEvent::VideoAt(session, position_ms) => {
-                if self.on_screen(session)
-                    && let Some(video) = &mut self.state.video
-                {
-                    video.position_ms = position_ms;
-                }
+                self.video_at(session, position_ms);
             }
             UserEvent::Rescale(media, scaling, page) => self.rescale(&media, scaling, page),
             UserEvent::Showing(media, reply) => {
@@ -1889,6 +1920,9 @@ impl ApplicationHandler<UserEvent> for App {
                 self.failure = Some(error);
                 event_loop.exit();
             }
+        }
+        if on_stage {
+            self.staging.changed.notify_one();
         }
     }
 }

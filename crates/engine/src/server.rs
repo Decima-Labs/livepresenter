@@ -170,13 +170,13 @@ pub struct Config {
 pub struct Server {
     shutdown: Option<oneshot::Sender<()>>,
     thread: Option<JoinHandle<()>>,
-    staging: crate::app::Staging,
+    staging: Arc<crate::app::Staging>,
     speech: Arc<crate::speech::Speech>,
 }
 
 impl Server {
     /// The flags the screens set while each stage screen is in a window.
-    pub fn staging(&self) -> crate::app::Staging {
+    pub fn staging(&self) -> Arc<crate::app::Staging> {
         Arc::clone(&self.staging)
     }
 
@@ -247,7 +247,7 @@ struct Shared {
     importing: Arc<tokio::sync::Semaphore>,
     uploads: Arc<tokio::sync::Semaphore>,
     /// Set while each stage screen is in a window, so its view is sent to be drawn there.
-    staging: crate::app::Staging,
+    staging: Arc<crate::app::Staging>,
     /// The shown message, while it has blanks that read a timer.
     ticking: Arc<Mutex<Option<message_routes::Ticking>>>,
     /// How many times a lower third has gone up or come down.
