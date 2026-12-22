@@ -2,7 +2,7 @@
 
 Free presentation software for churches, from Decima Labs. It puts song lyrics, Bible verses, announcements and words for the livestream on your screens, and it's open source.
 
-> **Beta.** LivePresenter is early, and this is its first test release. Try it at a rehearsal, keep your current software ready for the service, and [tell us](https://github.com/Decima-Labs/livepresenter/issues) what goes wrong.
+> **Beta.** LivePresenter is early. Try it at a rehearsal, keep your current software ready for the service, and [tell us](https://github.com/Decima-Labs/livepresenter/issues) what goes wrong.
 
 ## What you'll need
 
@@ -15,7 +15,7 @@ Everything else comes in the download: the app, the fonts, the starter themes an
 
 ## Install
 
-1. Download `LivePresenter-0.1.0-beta.1.dmg` from the [beta release](https://github.com/Decima-Labs/livepresenter/releases/tag/v0.1.0-beta.1). Later releases appear on the [Releases page](https://github.com/Decima-Labs/livepresenter/releases).
+1. Open the [Releases page](https://github.com/Decima-Labs/livepresenter/releases) and download the `.dmg` file from the newest release, at the top. After that, LivePresenter tells you when there's a newer one.
 2. Open the downloaded file and drag LivePresenter into Applications.
 3. Open LivePresenter from Applications. The first time, macOS asks whether you want to open an app downloaded from the internet: click **Open**.
 
@@ -34,7 +34,7 @@ Before you hand the Mac to a volunteer, **Setup › Volunteer lock** hides editi
 
 ## Drive it from an AI assistant
 
-Everything the operator's app can change is also an API call, a `livepresenter` command and an MCP tool, so an assistant such as Claude can run it. `livepresenter mcp install --name "Booth assistant"` mints the assistant a token of its own and prints the settings an MCP client takes; add `--allow-live` to let it change the screens and `--allow-outputs` for video outputs. Even then it changes what the congregation sees only while a person allows it with `livepresenter mcp arm`, or from the app. `livepresenter --help` lists every command, and each prints JSON.
+Everything the operator's app can change is also an API call, a `livepresenter` command and an MCP tool, so an assistant such as Claude can run it. `livepresenter mcp install --name "Booth assistant"` mints the assistant a token of its own and prints the settings an MCP client takes; add `--allow-live` to let it change the screens and `--allow-outputs` for video outputs. Even then it changes what the congregation sees only while a person at this Mac allows it with `livepresenter mcp arm`, for a time that ends by itself; `livepresenter mcp disarm` stops it at once. The app has no switch for this yet. `livepresenter --help` lists every command, and each prints JSON.
 
 ## Getting help
 
