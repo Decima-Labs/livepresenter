@@ -739,6 +739,29 @@ fn media_import(
     Ok(client.media_import(&id, &name, opened)?)
 }
 
+/// "Slides 2-4 and 6 lost parts…", for the slides of a .pptx deck that aren't as designed.
+fn loss(slides: &[u32]) -> String {
+    let runs: Vec<String> = slides
+        .chunk_by(|one, next| one + 1 == *next)
+        .filter_map(|run| match (run.first()?, run.last()?) {
+            (first, last) if first == last => Some(first.to_string()),
+            (first, last) => Some(format!("{first}-{last}")),
+        })
+        .collect();
+    let named = match runs.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => runs.concat(),
+    };
+    let (plural, whose) = if slides.len() == 1 {
+        ("", "its")
+    } else {
+        ("s", "their")
+    };
+    format!(
+        "Slide{plural} {named} lost parts of {whose} design, such as colors, text styles, tables or logos. For an exact copy, export a PDF from PowerPoint and import the PDF."
+    )
+}
+
 fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
     let mut file = std::fs::OpenOptions::new()
         .write(true)
@@ -959,7 +982,11 @@ fn media(action: MediaAction, client: &Client) -> Result<String> {
     Ok(match action {
         MediaAction::List => serde_json::to_string(&client.media()?)?,
         MediaAction::Import { file, id, name } => {
-            serde_json::to_string(&media_import(client, &file, id, name)?)?
+            let item = media_import(client, &file, id, name)?;
+            if !item.lossy_slides.is_empty() {
+                let _ = writeln!(std::io::stderr().lock(), "{}", loss(&item.lossy_slides));
+            }
+            serde_json::to_string(&item)?
         }
         MediaAction::Thumbnail { id, out } => {
             saved(&out, &client.media_thumbnail(&MediaId::try_from(id)?)?)?

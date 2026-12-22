@@ -883,6 +883,10 @@ pub struct MediaSummary {
     /// else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub soft_loop: Option<bool>,
+    /// The slides of a .pptx deck, counted from 1, that came in without parts of their design, such
+    /// as theme colours or tables. Only the import itself answers this; it isn't kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lossy_slides: Vec<u32>,
 }
 
 /// How a picture or video fills a screen of another shape.

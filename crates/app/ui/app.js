@@ -1257,9 +1257,10 @@ async function replaceMedia(id, file) {
   if (fileKind(file.name) !== item.kind) return toast(`${item.name} is ${KIND_WORDS[item.kind]}, so only ${KIND_WORDS[item.kind]} can replace it.`);
   const old = mediaIdFor(`old-${Date.now().toString(36)}-${id}`);
   app.leaving.add(old);
+  let brought;
   try {
     const upload = await sendPicked(file);
-    await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": old, "x-name": encodeURIComponent(item.name) } });
+    brought = await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": old, "x-name": encodeURIComponent(item.name) } });
   } catch (fault) {
     app.leaving.delete(old);
     return showError(`${faultText(fault)}. ${item.name} is as it was.`);
@@ -1270,7 +1271,7 @@ async function replaceMedia(id, file) {
     showError(`${faultText(fault)}. ${item.name} is as it was.`);
     return forgetMedia(old);
   }
-  showError(null);
+  showError(lossesSaid([brought]));
   const turned = asItCame(item) ? "" : turnText(item).toLowerCase();
   offerReplaceUndo(id, old, item.name, turned, turned ? `Replaced ${item.name} and put it as it came. Undo puts the old one back, ${turned}.` : `Replaced ${item.name}`);
   await shownAgain(id);
@@ -1757,17 +1758,36 @@ function dockEnd(event) {
   return last ? { over: last, mark: "drop-after", into } : { over: $("#plDockEmpty"), mark: "drop-on", into };
 }
 
+// Says which slides of a PowerPoint came in without parts of their design; null when none did.
+function lossSaid(item) {
+  const runs = [];
+  for (const slide of item.lossy_slides ?? []) {
+    if (runs.at(-1)?.[1] === slide - 1) runs.at(-1)[1] = slide;
+    else runs.push([slide, slide]);
+  }
+  if (!runs.length) return null;
+  const spans = runs.map(([first, last]) => (first === last ? `${first}` : `${first}-${last}`));
+  const last = spans.pop();
+  const one = item.lossy_slides.length === 1;
+  return `Slide${one ? "" : "s"} ${spans.length ? `${spans.join(", ")} and ` : ""}${last} lost parts of ${one ? "its" : "their"} design, such as colors, text styles, tables or logos. For an exact copy, choose File > Export > PDF in PowerPoint and import the PDF.`;
+}
+
+// The same for items brought in without a sheet to say it on, each by name.
+const lossesSaid = (items) => items.filter(lossSaid).map((item) => `${item.name}: ${lossSaid(item)}`).join(" ") || null;
+
 const DROPPED = ["image", "video", "audio", "pdf", "pptx"];
 
-// Files dragged in from the Finder are copied into the library first, then land where they were dropped.
+// Files dragged in from the Finder are copied into the library first, then land where they were dropped. `lost` says
+// what any PowerPoint among them lost, for a caller whose own saves clear the error line.
 async function importDropped(files) {
   const cues = [];
   const left = [];
+  const came = [];
   try {
     app.importLimits ??= await invoke("import_limits");
   } catch (fault) {
     toast(`Nothing was imported: ${faultText(fault)}`);
-    return cues;
+    return { cues, lost: null };
   }
   for (const file of files) {
     const kind = importKind(file.name);
@@ -1776,14 +1796,17 @@ async function importDropped(files) {
       continue;
     }
     try {
-      cues.push({ kind: "media", media: (await importDeck({ file, name: file.name })).id });
+      came.push(await importDeck({ file, name: file.name }));
+      cues.push({ kind: "media", media: came.at(-1).id });
     } catch {
       left.push(file.name);
     }
   }
+  const lost = lossesSaid(came);
+  if (lost) showError(lost);
   await loadLibrary();
   if (left.length) toast(`Left out ${left.join(", ")}: only pictures, video, sound, PDFs and PowerPoint under the size limit come in this way.`);
-  return cues;
+  return { cues, lost };
 }
 
 // A choice of several is spent once dropped, as the next drag is most often of one.
@@ -1793,7 +1816,7 @@ async function binDropped(into, given, files) {
     renderBin();
   }
   app.dropping = into;
-  const cues = files ? await importDropped(files) : given;
+  const { cues, lost } = files ? await importDropped(files) : { cues: given, lost: null };
   if (into.at < 0) return toast("The item under that drop left the playlist while the files came in, so they're in Media only.");
   if (!cues.length || locked() || app.link !== "up") return;
   const picture = cues.find((cue) => cue.kind === "media" && ["image", "video"].includes(named("media", cue.media)?.kind));
@@ -1822,7 +1845,7 @@ async function binDropped(into, given, files) {
     loadLibrary();
     return;
   }
-  showError(null);
+  showError(lost);
   if (stored) storePlaylist(stored, append ? undefined : inserted(at, rest.length));
   toast(`Added ${cues.length === 1 ? cueLabel(cues[0]) : `${cues.length} item${cues.length === 1 ? "" : "s"}`} to ${playlist.name}`);
 }
@@ -5850,7 +5873,7 @@ async function relinkPicked(cue, file) {
     $("#relinkBtn").disabled = false;
     return;
   }
-  showError(null);
+  showError(lossesSaid([item]));
   await loadLibrary();
   if (cueKey(app.pick.cue) === cueKey(cue)) loadSlides(cue);
   toast(`Relinked ${item.name}`);
@@ -5873,18 +5896,19 @@ async function relinkFolder(files) {
   $("#relinkAllBtn").disabled = true;
   let found = 0;
   const refused = [];
+  const came = [];
   for (const id of missing) {
     const file = byId.get(id);
     if (!file) continue;
     try {
       const upload = await sendPicked(file);
-      await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": id, "x-name": encodeURIComponent(labelFor(file.name.replace(/\.[^.]*$/, ""))) } });
+      came.push(await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": id, "x-name": encodeURIComponent(labelFor(file.name.replace(/\.[^.]*$/, ""))) } }));
       found += 1;
     } catch (fault) {
       refused.push(`${file.name}: ${faultText(fault)}`);
     }
   }
-  showError(refused.length ? refused.join(" ") : null);
+  showError([...refused, lossesSaid(came)].filter(Boolean).join(" ") || null);
   await loadLibrary();
   if (app.pick.cue) loadSlides(app.pick.cue);
   const left = missing.length - found;
@@ -6012,7 +6036,14 @@ async function importNow(store, sheet, err, shelf, cueFor) {
     if (store === importDeck) $("#find").value = "";
     await loadLibrary();
     pickCue(cueFor(stored));
-    if (store === importDeck) nameFresh(stored.id, "shelf", cueLabel(cueFor(stored)));
+    if (store !== importDeck) return;
+    const name = () => nameFresh(stored.id, "shelf", cueLabel(cueFor(stored)));
+    const lost = lossSaid(stored);
+    if (!lost) return name();
+    app.batch = { rows: [{ name: imp.name, said: `Added to Media. ${lost}`, ok: shelf }], running: false };
+    $("#sheetBatch").showModal();
+    renderBatch();
+    $("#sheetBatch").addEventListener("close", name, { once: true });
   } catch (fault) {
     sheetError($(err), fault);
   } finally {
@@ -6058,9 +6089,9 @@ async function importRow(row) {
   try {
     if (row.file.size > importLimit(row.kind)) throw { detail: `It's ${megabytes(row.file.size)}, and the most this kind of file can be is ${megabytes(importLimit(row.kind))}` };
     if (row.kind in MEDIA_SHEET) {
-      await importDeck(row);
+      const lost = lossSaid(await importDeck(row));
       const shelf = mediaShelfFor(row.kind);
-      Object.assign(row, { said: `Added to ${shelf === "audio" ? "Audio" : "Media"}`, ok: shelf });
+      Object.assign(row, { said: `Added to ${shelf === "audio" ? "Audio" : "Media"}${lost ? `. ${lost}` : ""}`, ok: shelf });
     } else if (row.kind === "bundle") {
       const upload = await sendPicked(row.file);
       Object.assign(row, { said: bundleSaid(await invoke("bundle_import", new Uint8Array(), { headers: { "x-upload": upload } })), ok: "playlists" });
@@ -11415,7 +11446,7 @@ document.addEventListener("drop", (event) => {
   const target = binTarget(event, cues);
   endBinDrag();
   if (target) return binDropped(target.into, cues, files);
-  if (files && event.target.closest?.("#mediaBin")) return importDropped(files).then((got) => {
+  if (files && event.target.closest?.("#mediaBin")) return importDropped(files).then(({ cues: got }) => {
     if (!got.length) return;
     if (got.length === 1) return nameFresh(got[0].media, "bin", cueLabel(got[0]));
     toast(`Brought ${got.length} file${got.length === 1 ? "" : "s"} into the library`);

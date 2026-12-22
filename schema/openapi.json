@@ -4477,6 +4477,15 @@
               "null"
             ]
           },
+          "lossy_slides": {
+            "description": "The slides of a .pptx deck, counted from 1, that came in without parts of their design, such\nas theme colours or tables. Only the import itself answers this; it isn't kept.",
+            "items": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
           "name": {
             "$ref": "#/components/schemas/Label"
           },
