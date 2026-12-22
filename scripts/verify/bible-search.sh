@@ -5,8 +5,10 @@
 # the passage cues those verses as slides. `bible show loop jn 3.16-18 --slide 1` puts the passage's second slide live
 # in the bible-verse theme, labelled `John 3:18 LOOP`; a missing passage exits 3 and leaves the screens as they were,
 # and an unknown book is refused. Spaced chapters and verses read as such in a list (`jn 3 16, 18`), as do a trailing
-# `NIV` or `(NIV)`, a verse part (`3:16a`), `I Cor`, `First Cor`, `Song of Sol` and Korean 장, 편, 절 and full-width
-# colons, while `John 3:1 4` is refused, never joined into 3:14. A missing passage or translation exits 3, naming the passage written out. An unknown
+# `NIV` or `(NIV)`, a verse part (`3:16a`), a verse written `V16`,
+# `VV16-18`, `vs. 16` or `VERSES 16-18`, `I Cor`, `First Cor`, `Song of Sol` and Korean 장, 편, 절 and full-width
+# colons, while `John 3:1 4` is refused, never joined into 3:14, and so is
+# `JOHN 3:16, V18`, whose verse is never dropped as a translation's name. A missing passage or translation exits 3, naming the passage written out. An unknown
 # book, a range backwards, chapter 0, verse 999999, no chapter or `3::16` are refused with a fixed
 # message quoting none of it. `bible search` finds verses with every word, in any case or order, each matching words
 # that start with it, in canon order, with `more` past the limit, and `lord's` matches `LORD’S`, `Lords` and `Lord's`
@@ -118,6 +120,11 @@ reads "John 3:16 NIV" "John 3:16"
 reads "John 3:16 [RV1909]" "John 3:16"
 reads "John 3:16a" "John 3:16"
 reads "John 3:16b-18a, 20" "John 3:16-18; 3:20"
+reads "JOHN 3 V16" "John 3:16"
+reads "JOHN 3 V16-18" "John 3:16-18"
+reads "JOHN 3 VV16-18" "John 3:16-18"
+reads "John 3 vs. 16 NIV" "John 3:16"
+reads "JOHN 3 VERSES 16-18" "John 3:16-18"
 reads "I Cor 13:4" "1 Corinthians 13:4"
 reads "II Tim 1:7" "2 Timothy 1:7"
 reads "First Cor 13" "1 Corinthians 13"
@@ -131,6 +138,9 @@ reads "시 23편" "Psalm 23"
 reads "요 3：16" "John 3:16"
 expect bad-gap 1 "a book, a chapter and maybe verses" "John 3:1 4 is refused, never read as John 3:14" bible lookup loop "John 3:1 4"
 expect bad-bracket 1 "no book of the 66-book canon" "John 3 (16) is refused, never read as the whole chapter" bible lookup loop "John 3 (16)"
+for lost in "JOHN 3 (V16)" "JOHN 3:16, V18" "JOHN 3:16; VV18-20" "JOHN 3:16 FF"; do
+  expect lost-verse 1 "no book of the 66-book canon" "$lost is refused, its verses never dropped as a translation's name" bible lookup loop "$lost"
+done
 expect lookup-psalm 0 "r['reference'] == 'Psalm 23' and r['passage'] == {'book': 'Ps', 'chapter': 23} and len(r['verses']) == 6" "Psalms 23 reads as the whole chapter, written Psalm 23" bible lookup loop Psalms 23
 expect lookup-chapter 0 "len(r['verses']) == 35 and 12 not in [v['verse'] for v in r['verses']]" "a whole chapter leaves out the verse the translation lacks" bible lookup loop John 3
 

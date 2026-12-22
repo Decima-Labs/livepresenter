@@ -46,7 +46,7 @@ pub fn parse(
     local: &[&[Box<str>]],
     verses_in: impl Fn(Book, u16) -> Option<u16>,
 ) -> Result<Passage, ReferenceError> {
-    let reference = plain(reference);
+    let reference = verses_marked(&plain(reference));
     let reference = untagged(&reference).trim_end_matches(['.', ';', ',', ' ']);
     let numbers_at = reference
         .char_indices()
@@ -113,8 +113,40 @@ fn plain(reference: &str) -> String {
     written
 }
 
+/// The reference with a verse written after its chapter as "V16", "vv. 16-18" or "verse 16" is
+/// written ":16".
+fn verses_marked(reference: &str) -> String {
+    let mut written = String::new();
+    let mut rest = reference;
+    while let Some(c) = rest.chars().next() {
+        if written.trim_end().ends_with(|p: char| p.is_ascii_digit())
+            && let Some(verse) = after_verse_mark(rest)
+        {
+            written.push(':');
+            rest = verse;
+        } else {
+            written.push(c);
+            rest = rest.strip_prefix(c).unwrap_or_default();
+        }
+    }
+    written
+}
+
+/// What follows the letters that say a verse comes next, from its number on.
+fn after_verse_mark(text: &str) -> Option<&str> {
+    let (mark, _) = text.split_once(|c: char| !c.is_ascii_alphabetic())?;
+    let after = text.strip_prefix(mark)?;
+    let after = after.strip_prefix('.').unwrap_or(after).trim_start();
+    (["v", "vv", "vs", "vss", "verse", "verses"]
+        .iter()
+        .any(|known| mark.eq_ignore_ascii_case(known))
+        && after.starts_with(|c: char| c.is_ascii_digit()))
+    .then_some(after)
+}
+
 /// The reference without the translation people write after its numbers, as in "John 3:16 NIV" or
-/// "John 3:16 (NIV)".
+/// "John 3:16 (NIV)". What names verses stays, so it's refused rather than lost: a "V18" that
+/// [`verses_marked`] couldn't place, and the "FF" that means the verses after.
 fn untagged(reference: &str) -> &str {
     let Some((before, last)) = reference.trim_end().rsplit_once(char::is_whitespace) else {
         return reference;
@@ -127,7 +159,9 @@ fn untagged(reference: &str) -> &str {
         && tag.starts_with(|c: char| c.is_ascii_uppercase())
         && tag
             .bytes()
-            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-');
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
+        && tag != "FF"
+        && after_verse_mark(tag).is_none();
     let before = before.trim_end_matches([' ', ',', ';', '.']);
     // "1 JOHN" has only its book's digit before the capitals.
     if tagged

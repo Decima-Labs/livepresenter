@@ -20,11 +20,12 @@ const CHAR_WIDTH: usize = 59;
 const WIDE_WIDTH: usize = 100;
 /// The label and the blank line above it.
 const LABEL_LINES: usize = 2;
-/// What can't start a line, besides marks that combine: closing marks, and Thai and Lao vowels
-/// written after their letter.
-const NEVER_FIRST: &str = "、。，．・：；？！）］｝」』】〉》〕”’…々ー,.;:?!)]}»ะาำๅะາຳ";
-/// What can't end one: opening marks, and Thai and Lao vowels written before their letter.
-const NEVER_LAST: &str = "（［｛「『【〈《〔“‘([{«เแโใไເແໂໃໄ";
+/// What can't start a line, besides marks that combine: closing marks, Thai and Lao vowels
+/// written after their letter, and the Tibetan mark that ends a syllable.
+const NEVER_FIRST: &str = "\u{f0b}、。，．・：；？！）］｝」』】〉》〕”’…々ー,.;:?!)]}»ะาำๅะາຳ";
+/// What can't end one: opening marks, Thai and Lao vowels written before their letter, and the
+/// Burmese and Khmer signs that stack the next letter under.
+const NEVER_LAST: &str = "\u{1039}\u{17d2}（［｛「『【〈《〔“‘([{«เแโใไເແໂໃໄ";
 
 /// How much of a passage one slide in a theme holds.
 #[derive(Debug, Clone, Copy)]
@@ -99,7 +100,8 @@ impl Fit {
 /// A verse's place: its chapter, then its number, then the last number joined with it.
 type At = (u16, u16, u16);
 
-/// A word, or a piece of one wider than a line, which `glued` pieces follow without a space.
+/// A word, or a piece of one in a script without spaces that's wider than a line, which `glued`
+/// pieces follow without a space.
 #[derive(Debug, Clone)]
 struct Word {
     text: String,
@@ -121,8 +123,26 @@ fn width(c: char) -> usize {
     }
 }
 
-/// Adds a word, cut where a line may break when it's wider than one, as a verse of a language that
-/// writes no spaces is.
+/// Whether a line may break beside this character with no space there: it's of a script written
+/// without them, or the Tibetan mark between syllables.
+fn unspaced(c: char) -> bool {
+    matches!(
+        c,
+        '\u{e00}'..='\u{eff}'
+            | '\u{f0b}'
+            | '\u{1000}'..='\u{109f}'
+            | '\u{1780}'..='\u{17ff}'
+            | '\u{2e80}'..='\u{312f}'
+            | '\u{31a0}'..='\u{a4cf}'
+            | '\u{f900}'..='\u{faff}'
+            | '\u{fe30}'..='\u{fe6f}'
+            | '\u{ff00}'..='\u{ff9f}'
+            | '\u{20000}'..='\u{3fffd}'
+    )
+}
+
+/// Adds a word. One wider than a line is cut where its script lets a line break without a space;
+/// a word of a script with spaces stays whole, since the renderer shrinks it to fit.
 fn push_word(words: &mut Vec<Word>, line: usize, word: &str) {
     if word.chars().map(width).sum::<usize>() <= line {
         words.push(Word {
@@ -134,7 +154,10 @@ fn push_word(words: &mut Vec<Word>, line: usize, word: &str) {
     let mut before: Option<char> = None;
     for c in word.chars() {
         let kept = before.is_some_and(|before| {
-            is_combining_mark(c) || NEVER_FIRST.contains(c) || NEVER_LAST.contains(before)
+            is_combining_mark(c)
+                || NEVER_FIRST.contains(c)
+                || NEVER_LAST.contains(before)
+                || !(unspaced(before) || unspaced(c))
         });
         match words.last_mut() {
             Some(piece) if kept => piece.text.push(c),
@@ -166,9 +189,11 @@ impl Page {
     /// The page with `word` added, if it still fits; an empty page takes any.
     fn with(&self, fit: Fit, word: &Word, verse: At) -> Option<Self> {
         let wide: usize = word.text.chars().map(width).sum();
+        // The renderer may still break one wider than a line at a dash.
+        let tall = wide.div_ceil(fit.line).max(1);
         let mut next = self.clone();
         if next.is_empty() {
-            next.lines = 1;
+            next.lines = tall;
             next.line = wide;
             next.first = verse;
             next.verses = 1;
@@ -180,7 +205,7 @@ impl Page {
             if next.line + space + wide <= fit.line {
                 next.line += space + wide;
             } else {
-                next.lines += 1;
+                next.lines += tall;
                 next.line = wide;
             }
             if !word.glued {

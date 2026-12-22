@@ -15,11 +15,12 @@
 # refuses 0, verses or chapters or books the translation lacks exit 3 with `passage_not_found`, the fullest slide's
 # frame stays inside the theme's margins, `theme: bible-large` sets the same words over more slides inside its own
 # margins, the `scripture-lower` look keeps them in the bottom third and `scripture-full` centres them, double-spaced
-# type and a small words box each split John 3 over more slides, unspaced Chinese and Thai verses longer than a slide
-# split across slides with every character in order, alone and beside or over a second translation, a missing
+# type and a small words box each split John 3 over more slides, unspaced Chinese, Thai and Khmer verses longer than a
+# slide split across slides with every character in order and no stacked Khmer letter left behind, alone and beside or over a second translation, a missing
 # theme exits 3 with `theme_not_found`, a `parallel` second translation sets its words beside the first's (`beside`,
 # each column labelled) or stacked under them (one label naming both), John 3 with KJV keeps both translations' words
-# whole and in order either way, the fullest side-by-side frame draws two columns inside the margins with a clear gap,
+# whole and in order either way, English, Spanish and Korean words wider than a column are never cut between slides,
+# the fullest side-by-side frame draws two columns inside the margins with a clear gap,
 # a missing second translation exits 3 with `bible_not_found` and a passage it lacks with `passage_not_found`, `bible
 # show --with kjv --stacked` puts both live and `--stacked` alone is refused, a garbage, misnamed, inflating or
 # control-character Bible file, or one with a bundled translation's id, stops the engine with a move-it-aside message
@@ -395,6 +396,31 @@ PY
   [ "$check" = same ] && ok "John 3 with KJV $name keeps both translations' words whole and in order, its labels naming the same verses on every slide" || fail "John 3 with KJV $name: $check $(head -c 300 "$evidence/$name-chapter.err")"
 done
 layout=''
+# Chapters with words wider than a column, such as unrighteousness, fructifiquemos and 두려워하였음이로라.
+for cut in "bsb kjv 1John 1" "kjv web Rom 1" "rv1909 kjv Rom 7" "kor1910 kjv Gen 26"; do
+  read -r one with book number <<< "$cut"
+  for id in "$one" "$with"; do
+    "$cli" bible lookup "$id" "$book $number" > "$evidence/whole-$id.json" 2>> "$log"
+  done
+  for look in bible-verse bible-large; do
+    name="whole-$one-$with-$look"
+    slides "$(with "$book" "$number" | sed "s/\"loop\"/\"$one\"/;s/}}\$/},\"theme\":\"$look\"}/")" "$name"
+    check="$(python3 -I - "$evidence/$name.json" "$evidence/whole-$one.json" "$evidence/whole-$with.json" 2>&1 <<'PY'
+import json, sys
+slides, *chapters = (json.load(open(p)) for p in sys.argv[1:])
+problems = []
+for key, chapter in zip(("text", "beside"), chapters):
+    got = " ".join(filter(None, (s[key].rpartition("\n\n")[0] for s in slides["slides"]))).split(" ")
+    want = [w for v in chapter["verses"] for w in [str(v["verse"])] + v["text"].split(" ")]
+    if got != want:
+        problems.append(f"{key}: {[w for w in got if w not in want][:4]}")
+print("same" if not problems else problems)
+PY
+)"
+    [ "$check" = same ] && ok "$book $number, $one beside $with in $look, cuts no word in two between slides" || fail "$book $number, $one beside $with in $look: $(printf '%s' "$check" | tail -c 300) $(head -c 200 "$evidence/$name.err")"
+  done
+done
+with=kjv
 fullest="$(python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1]))["slides"]; print(max(range(len(s)), key=lambda i: len(s[i]["text"]) + len(s[i]["beside"])))' "$evidence/beside-chapter.json")"
 "$cli" live cue "$(with John 3)" --slide "$fullest" > /dev/null 2>> "$log"
 "$cli" frame --out "$evidence/frame-beside.png" > /dev/null 2>> "$log"
@@ -451,13 +477,14 @@ PY
   [ "$check" = same ] && ok "John 3 in the $shape theme splits to the words its slides have room for, alone and beside KJV" || fail "John 3 in the $shape theme: $(printf '%s' "$check" | tail -c 300) $(head -c 200 "$evidence/$shape.err") $(head -c 200 "$evidence/$shape-beside.err")"
 done
 
-# A translation that writes no spaces, its Chinese verse 1 and Thai verse 2 each longer than a slide.
+# A translation that writes no spaces, its Chinese verse 1, Thai verse 2 and Khmer verse 3 each longer than a slide.
 setup python3 -I -c 'import sys
 han = "起初神創造天地，地是空虛混沌。" * 14
 thai = "ในปฐมกาลพระเจ้าทรงเนรมิตฟ้าและแผ่นดิน" * 14
-open(sys.argv[1], "w", encoding="utf-8").write(f"\\id JHN\n\\c 1\n\\v 1 {han}\n\\v 2 {thai}\n")' "$home/unspaced.usfm"
+khmer = "ខ្មែរ" * 80
+open(sys.argv[1], "w", encoding="utf-8").write(f"\\id JHN\n\\c 1\n\\v 1 {han}\n\\v 2 {thai}\n\\v 3 {khmer}\n")' "$home/unspaced.usfm"
 setup_to "$evidence/unspaced-import.json" "$cli" bible import --id unspaced --name Unspaced --license "Made up for this loop" "$home/unspaced.usfm"
-for verse in 1 2; do
+for verse in 1 2 3; do
   for shape in alone beside stacked; do
     case "$shape" in
       alone) second='' ;;
@@ -470,7 +497,7 @@ import json, sys
 usfm, out, verse = sys.argv[1:]
 want = open(usfm, encoding="utf-8").read().split("\\v ")[int(verse)][2:].strip()
 bodies = [s["text"].split("\n\n")[0] for s in json.load(open(out))["slides"]]
-print("same" if "".join(bodies) == want and len(bodies) > 1 and all(bodies) else f"slides of {[len(b) for b in bodies]} of {len(want)} characters")
+print("same" if "".join(bodies) == want and len(bodies) > 1 and all(bodies) and not any(b.endswith("\u17d2") for b in bodies) else f"slides of {[len(b) for b in bodies]} of {len(want)} characters")
 PY
 )"
     [ "$check" = same ] && ok "the unspaced verse $verse, $shape, splits across slides with every character in order" || fail "the unspaced verse $verse, $shape: $(printf '%s' "$check" | tail -c 200) $(head -c 200 "$evidence/unspaced-$verse-$shape.err")"
