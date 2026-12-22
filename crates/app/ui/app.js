@@ -6415,13 +6415,16 @@ function renderDupesUndo() {
 }
 
 // "Added playlist Sunday with 3 songs, 2 media items. Already here, so kept as they were: 1 song."
-function bundleSaid({ playlist, added, kept }) {
+function bundleSaid({ playlist, added, kept, lacks = [] }) {
   const count = (items) => [["song", items.songs], ["theme", items.themes], ["layout", items.layouts ?? []], ["media item", items.media]]
     .filter(([, ids]) => ids.length).map(([what, ids]) => `${ids.length} ${what}${ids.length === 1 ? "" : "s"}`).join(", ");
   const brought = count(added);
   const had = count(kept);
-  return `Added playlist ${playlist.name}${brought ? ` with ${brought}` : ""}.${had ? ` Already here, so kept as they were: ${had}.` : ""}`;
+  return `Added playlist ${playlist.name}${brought ? ` with ${brought}` : ""}.${had ? ` Already here, so kept as they were: ${had}.` : ""}${lacks.length ? ` This Mac lacks what it uses: ${leftOut(lacks)}. Set up each here before the service.` : ""}`;
 }
+
+// "timer Countdown, macro Camera 1, Bible Made", for what a bundle or the shared folder doesn't carry.
+const leftOut = (items) => items.map((item) => `${item.kind === "bible" ? "Bible" : item.kind} ${item.name}`).join(", ");
 
 // The heading, bar and buttons follow every count; the rows are drawn again only when `rows` says so.
 function renderBatch(rows = true) {
@@ -10126,6 +10129,10 @@ function renderMidiMacros() {
 function renderCloudStatus(status) {
   $("#cloudStatus").hidden = !status;
   $("#cloudSteps").hidden = status?.state === "on";
+  const apart = status?.left_out ?? [];
+  const lacks = apart.filter((item) => !item.here);
+  $("#cloudLeftOut").parentElement.hidden = !apart.length;
+  $("#cloudLeftOut").textContent = `Not synced, so set up each on every Mac: ${leftOut(apart)}.${lacks.length ? ` This Mac lacks ${leftOut(lacks)}.` : ""}`;
   if (!status) return;
   const at = (time) => new Date(time).toLocaleTimeString([], { hour: "numeric", minute: "2-digit" });
   if (status.state !== "on") {

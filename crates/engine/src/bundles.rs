@@ -48,6 +48,7 @@ pub enum GatherError {
 pub struct Parts {
     manifest: Vec<u8>,
     files: Vec<(String, PathBuf, u64)>,
+    pub uses: Uses,
 }
 
 /// Gathers the playlist, the songs and layouts it names, the imported themes they're set in and
@@ -117,7 +118,11 @@ pub fn gather(
         media: bundled,
     })
     .map_err(|error| GatherError::Failed(error.into()))?;
-    let parts = Parts { manifest, files };
+    let parts = Parts {
+        manifest,
+        files,
+        uses,
+    };
     let size = parts.size();
     if size > BUNDLE_MAX_BYTES || parts.files.len() >= ENTRIES_MAX {
         return Err(GatherError::TooLarge(size));
@@ -440,6 +445,7 @@ fn read_manifest(file: &File, parts: &PartMap) -> Result<BundleManifest, ImportE
 
 /// Imports the bundle at `path`: checks all of it first, then adds what the library lacks, and
 /// takes back what it added when anything fails partway. What the library already holds is kept.
+/// Answers with what the playlist and its new songs use too, for the caller to fill in `lacks`.
 ///
 /// # Errors
 /// The bundle doesn't check out, the playlist's id is taken, `may_point` refuses the macros its
@@ -451,7 +457,7 @@ pub fn import(
     layouts: &Layouts,
     media: &Media,
     may_point: impl Fn(&BTreeSet<MacroId>) -> Result<(), Box<axum::response::Response>>,
-) -> Result<BundleImported, ImportError> {
+) -> Result<(BundleImported, Uses), ImportError> {
     let file = File::open(path).map_err(|error| ImportError::Failed(error.into()))?;
     let parts = parts(&file)?;
     let manifest = read_manifest(&file, &parts)?;
@@ -471,11 +477,14 @@ pub fn import(
                 media: kept(&manifest.media, |m| &m.id, &added.media),
                 layouts: kept(&manifest.layouts, |l| &l.id, &added.layouts),
             };
-            Ok(BundleImported {
+            let lacks = Vec::new();
+            let imported = BundleImported {
                 playlist,
                 added,
                 kept,
-            })
+                lacks,
+            };
+            Ok((imported, uses))
         }
         Err(error) => {
             for id in &added.songs {

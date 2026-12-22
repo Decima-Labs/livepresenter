@@ -16,7 +16,9 @@
 # and media the library already holds keeps the library's copies byte for byte
 # and, for a playlist using all a cue, song, theme and layout can name, brings the backing track, the section's theme,
 # the slide's, theme's and layout's pictures, the layout, the video's trim, turn, mirroring and scaling and the speaker
-# notes; refuses settings the media can't have; and still imports a bundle an earlier version wrote without them.
+# notes; the export names the timer, macro and imported Bible that playlist uses, which no bundle carries, but not the
+# layout or a bundled Bible, and the import names those the second home lacks; refuses settings the
+# media can't have; and still imports a bundle an earlier version wrote without them.
 # Owns: ^crates/engine/src/(bundles\.rs|server/bundle_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -186,9 +188,15 @@ setup_to "$files/notices.json" printf '{"id":"notices","name":"Notices","items":
 expect night-theme 0 "" "a theme with a picture of its own is in the library" theme import "$files/night.json"
 expect watch 0 "" "a song with a section theme and a slide picture is in the library" song add "$files/watch.json"
 setup_to /dev/null "$cli" layout add < "$files/notices.json"
+setup_to "$files/made.usfm" printf '%s\n' '\id JHN' '\c 1' '\p' '\v 1 The boats came in at dusk and the nets were full.'
+expect made-bible 0 "" "a Bible of the church's own is in the library" bible import --id made --name "Made" --license "Made up for this loop" "$files/made.usfm"
+expect walk-in 0 "" "a timer is in the library" timer add walk-in "Walk-in" --countdown 5:00
+setup_to /dev/null "$cli" macro add doors "Doors open" <<< '[{"area":"live","type":"start_timer","timer":"walk-in"}]'
 expect create-vigil 0 "" "a third playlist is made" playlist create vigil "Vigil"
-for cue in '{"kind":"song","song":"night-watch","track":{"media":"carol","slides_ms":[1000]}}' '{"kind":"media","media":"waves"}' '{"kind":"media","media":"sermon"}' '{"kind":"layout","layout":"notices"}'; do expect add-vigil 0 "" "$cue goes in" playlist add vigil "$cue"; done
+for cue in '{"kind":"song","song":"night-watch","track":{"media":"carol","slides_ms":[1000]}}' '{"kind":"media","media":"waves"}' '{"kind":"media","media":"sermon"}' '{"kind":"layout","layout":"notices"}' '{"kind":"timer","timer":"walk-in","macro":"doors"}' '{"kind":"scripture","bible":"made","passage":{"book":"John","chapter":1,"verses":{"first":1,"last":1}},"parallel":{"bible":"kjv"}}'; do expect add-vigil 0 "" "$cue goes in" playlist add vigil "$cue"; done
 expect export-vigil 0 '"bytes"' "the third playlist exports" playlist export vigil --out "$files/vigil.lpbundle"
+[ "$(field "$evidence/export-vigil.out" left_out 2>/dev/null)" = '[{"kind": "timer", "name": "Walk-in", "here": true}, {"kind": "macro", "name": "Doors open", "here": true}, {"kind": "bible", "name": "Made", "here": true}]' ] \
+  && ok "and names the timer, macro and Bible it doesn't carry" || fail "what the export left out: $(head -c 400 "$evidence/export-vigil.out")"
 # as_shown: how each of the third playlist's media items is set, and the notes on the presentation's slides.
 as_shown() {
   "$cli" media list < /dev/null 2>> "$log" | python3 -I -c 'import json,sys; [print(json.dumps(m, sort_keys=True)) for m in json.load(sys.stdin)["media"] if m["id"] in ("waves", "sermon", "carol", "moon", "boat", "pier")]'
@@ -314,7 +322,10 @@ cmp -s "$evidence/song-here.json" "$evidence/song-after-changed.json" && [ "$(sh
   && ok "and keeps the library's song and video byte for byte, saying it kept them" \
   || fail "the changed bundle overwrote the library: $(cat "$evidence/changed-summary.txt") $(diff "$evidence/song-here.json" "$evidence/song-after-changed.json" | head -c 300)"
 
+expect walk-in-here 0 "" "the second home has a timer of the same id" timer add walk-in "Walk-in" --countdown 5:00
 expect import-vigil 0 '"vigil"' "the third playlist's bundle imports" playlist import "$files/vigil.lpbundle"
+[ "$(field "$evidence/import-vigil.out" lacks 2>/dev/null)" = '[{"kind": "macro", "name": "doors", "here": false}, {"kind": "bible", "name": "made", "here": false}]' ] \
+  && ok "and names the macro and Bible it uses that this library lacks, not the timer it holds" || fail "what the import says is lacking: $(head -c 400 "$evidence/import-vigil.out")"
 python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["added"])' "$evidence/import-vigil.out" > "$evidence/vigil-summary.txt" 2>&1
 [ "$(cat "$evidence/vigil-summary.txt")" = "{'songs': ['night-watch'], 'themes': ['night-theme'], 'media': ['boat', 'carol', 'moon', 'pier', 'sermon', 'waves'], 'layouts': ['notices']}" ] \
   && ok "it brings the backing track, the section's theme and its picture, the slide's picture, and the layout and its picture" \

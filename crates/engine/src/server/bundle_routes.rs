@@ -10,10 +10,12 @@ use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
-use axum::http::header;
+use axum::http::{HeaderName, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use http_body_util::channel::Channel;
+use livepresenter_api::bundles::{LEFT_OUT_HEADER, LeftOut, LeftOutKind};
+use livepresenter_api::library::Label;
 use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::playlist_routes::playlist_id;
@@ -22,6 +24,7 @@ use super::{
     receive,
 };
 use crate::bundles::{self, GatherError, ImportError};
+use crate::uses::Uses;
 
 const CHUNKS_AHEAD: usize = 4;
 
@@ -35,6 +38,38 @@ pub(super) fn routes() -> Router<Shared> {
             routes::BUNDLES,
             guarded(Access::Scope(Scope::LibraryWrite), post(import)),
         )
+}
+
+/// The timers, layouts, macros and imported Bibles in `uses`, which stay on the Mac that made them.
+pub(super) fn left_out(shared: &Shared, uses: &Uses) -> Vec<LeftOut> {
+    let item = |kind, id: String, name: Option<Label>| LeftOut {
+        kind,
+        here: name.is_some(),
+        name: name.map_or(id, String::from),
+    };
+    let timers = uses.timers.iter().map(|id| {
+        let found = shared.timers.find(id).map(|timer| timer.name);
+        item(LeftOutKind::Timer, id.to_string(), found)
+    });
+    let layouts = uses.layouts.iter().map(|id| {
+        let found = shared.layouts.find(id).map(|layout| layout.name);
+        item(LeftOutKind::Layout, id.to_string(), found)
+    });
+    let macros = uses.macros.iter().map(|id| {
+        let found = shared.macros.find(id).map(|stored| stored.name);
+        item(LeftOutKind::Macro, id.to_string(), found)
+    });
+    let held = shared.bibles.list().bibles;
+    let imported = uses
+        .bibles
+        .iter()
+        .filter(|id| !shared.bibles.is_bundled(id));
+    let bibles = imported.map(|id| {
+        let found = held.iter().find(|bible| bible.id == *id);
+        let found = found.map(|bible| bible.name.clone());
+        item(LeftOutKind::Bible, id.to_string(), found)
+    });
+    timers.chain(layouts).chain(macros).chain(bibles).collect()
 }
 
 async fn export(State(shared): State<Shared>, id: Result<Path<String>, PathRejection>) -> Response {
@@ -69,6 +104,7 @@ async fn export(State(shared): State<Shared>, id: Result<Path<String>, PathRejec
         }
     };
     let size = parts.size();
+    let left_out = serde_json::to_string(&left_out(&shared, &parts.uses)).unwrap_or_default();
     let (mut sender, body) = Channel::<Bytes, std::io::Error>::new(CHUNKS_AHEAD);
     let handle = tokio::runtime::Handle::current();
     tokio::task::spawn_blocking(move || {
@@ -89,6 +125,7 @@ async fn export(State(shared): State<Shared>, id: Result<Path<String>, PathRejec
         [
             (header::CONTENT_TYPE, "application/zip".to_owned()),
             (header::CONTENT_LENGTH, size.to_string()),
+            (HeaderName::from_static(LEFT_OUT_HEADER), left_out),
         ],
         Body::new(body),
     )
@@ -143,7 +180,9 @@ async fn import(
     })
     .await;
     match imported {
-        Ok(Ok(imported)) => {
+        Ok(Ok((mut imported, uses))) => {
+            imported.lacks = left_out(&shared, &uses);
+            imported.lacks.retain(|item| !item.here);
             tracing::info!(by = caller.id, playlist = %imported.playlist.id, "imported a bundle");
             Json(imported).into_response()
         }

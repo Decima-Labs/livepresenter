@@ -6,8 +6,8 @@
 # ProPresenter file, 7's .pro or 6's .pro6, imports the same way, the editor's own import takes both, and a batch of
 # them says what each left out; that a text file that isn't a song says why and can't be imported; that a PowerPoint
 # goes to Media under its own name; and that a playlist bundle from another Mac brings back its playlist and media,
-# keeps the song the library already holds, says so, and is refused a second time. Bring over from ProPresenter
-# takes a picked ProPresenter folder's songs and playlists in one go and says what each left out, and New playlist then
+# keeps the song the library already holds, says so, names a timer this Mac lacks, and is refused a
+# second time. Bring over from ProPresenter takes a picked ProPresenter folder's songs and playlists in one go and says what each left out, and New playlist then
 # starts in the folder those playlists came in
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
@@ -207,15 +207,16 @@ grep -m1 '"tag":"picture-sheet"' "$report" > "$evidence/picture-sheet.json"
 "$cli" playlist create evening "Evening" > /dev/null 2>> "$log" < /dev/null
 "$cli" playlist add evening '{"kind":"song","song":"quiet-sails"}' > /dev/null 2>> "$log" < /dev/null
 "$cli" playlist add evening '{"kind":"media","media":"welcome"}' > /dev/null 2>> "$log" < /dev/null
+"$cli" playlist add evening '{"kind":"timer","timer":"walk-in"}' > /dev/null 2>> "$log" < /dev/null
 "$cli" playlist export evening --out "$files/evening.lpbundle" > /dev/null 2>> "$log" < /dev/null
 "$cli" playlist delete evening > /dev/null 2>> "$log" < /dev/null
 "$cli" media delete welcome > /dev/null 2>> "$log" < /dev/null
 playlists() { "$cli" playlist list | python3 -I -c 'import json,sys; print(" ".join(sorted(p["id"] for p in json.load(sys.stdin)["playlists"])))'; }
 ask bundle 'd.$("#batchDone").click();const input=d.$("#importFile");let got=null;input.click=()=>{got=input.accept};d.$("#importBtn").click();await d.until(s=>s.chooser);d.$("#impKinds [data-import=bundle]").click();await d.until(()=>got);delete input.click;d.report({tag:"bundle-accept",accept:got});'"$(pick "$files/evening.lpbundle" "Evening.lpbundle")"'await d.until(s=>s.batch&&!s.batchDoneOff)'
 grep -m1 '"tag":"bundle-accept"' "$report" > "$evidence/bundle-accept.json"
-[ "$(ui bundle-accept accept)" = .lpbundle ] && [ "$(ui bundle batchRows)" = "Evening.lpbundle=done:Added playlist Evening with 1 media item. Already here, so kept as they were: 1 song." ] \
+[ "$(ui bundle-accept accept)" = .lpbundle ] && [ "$(ui bundle batchRows)" = "Evening.lpbundle=done:Added playlist Evening with 1 media item. Already here, so kept as they were: 1 song. This Mac lacks what it uses: timer walk-in. Set up each here before the service." ] \
   && [ "$(ui bundle batchH)" = "Imported 1 of 1 file" ] && [ "$(playlists)" = evening ] && [ "$(kind_of welcome)" = image ] \
-  && ok "Playlist bundle picks a .lpbundle, adds its playlist and picture, keeps the song already stored and says so" \
+  && ok "Playlist bundle picks a .lpbundle, adds its playlist and picture, keeps the song already stored, and says so and names the timer this Mac lacks" \
   || fail "the bundle import: $(cat "$evidence/bundle-accept.json") $(ui bundle batchRows); $(ui bundle batchH); playlists $(playlists); media $(media)"
 
 ask bundle-again 'd.$("#batchDone").click();'"$(pick "$files/evening.lpbundle" "Evening.lpbundle")"'await d.until(s=>s.batch&&!s.batchDoneOff)'

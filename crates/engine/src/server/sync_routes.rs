@@ -8,12 +8,12 @@ use axum::extract::{Extension, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use livepresenter_api::sync::{SyncCreate, SyncJoin};
+use livepresenter_api::sync::{SyncCreate, SyncJoin, SyncStatus};
 use livepresenter_api::{ProblemCode, Scope, routes};
 use serde::Serialize;
 
 use super::{Access, Shared, guarded, object_body, problem};
-use crate::sync::{Refusal, Sharing};
+use crate::sync::{Refusal, Sharing, used};
 use crate::tokens::Caller;
 
 type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
@@ -82,7 +82,11 @@ pub(super) async fn every_pass(shared: Shared) {
 }
 
 async fn status(State(shared): State<Shared>) -> Response {
-    Json(shared.sync.status()).into_response()
+    let mut status = shared.sync.status();
+    if let SyncStatus::On { left_out, .. } = &mut status {
+        *left_out = super::bundle_routes::left_out(&shared, &used(&shared.songs, &shared.themes));
+    }
+    Json(status).into_response()
 }
 
 async fn create(

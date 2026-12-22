@@ -24,6 +24,8 @@ use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
+pub(crate) use carry::used;
+
 use crate::home::{parse_own_file, replace_own_file};
 use crate::media::Media;
 use crate::songs::Songs;
@@ -201,7 +203,7 @@ impl Sharing {
             library: joined.library.clone(),
             device: joined.device.clone(),
             folder: joined.folder.display().to_string(),
-            last_pass: report.last.clone().filter(|_| ours),
+            last_pass: report.last.clone().filter(|_| ours).map(Box::new),
             conflicts: if ours {
                 report.conflicts.clone()
             } else {
@@ -213,6 +215,7 @@ impl Sharing {
             } else {
                 Vec::new()
             },
+            left_out: Vec::new(),
         }
     }
 
@@ -377,6 +380,7 @@ impl Joined {
             conflicts: Vec::new(),
             macs: None,
             media: Vec::new(),
+            left_out: Vec::new(),
         }
     }
 

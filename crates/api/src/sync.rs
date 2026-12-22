@@ -6,6 +6,7 @@ use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::bundles::LeftOut;
 use crate::routes;
 
 /// The folder made inside the chosen one to hold the library.
@@ -82,7 +83,7 @@ pub enum SyncStatus {
         /// The folder holding the library.
         folder: String,
         /// The last pass since the engine started, or None before its first.
-        last_pass: Option<SyncLastPass>,
+        last_pass: Option<Box<SyncLastPass>>,
         /// Items two engines changed at once, newest first, the last 20. Each kept one edit
         /// and dropped the other, on every engine alike.
         conflicts: Vec<SyncConflict>,
@@ -94,6 +95,10 @@ pub enum SyncStatus {
         /// once it has arrived, and the rest of the playlist goes live meanwhile.
         #[serde(default)]
         media: Vec<SyncMedia>,
+        /// The timers, layouts, macros and imported Bibles the shared songs and playlists use,
+        /// which don't sync; absent when they use none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        left_out: Vec<LeftOut>,
     },
 }
 
@@ -181,7 +186,7 @@ pub struct SyncCode {
 }
 
 /// What one sync pass did. Songs, playlists and imported themes sync, with the pictures and videos
-/// they use; the usage log, tokens, Bibles and other media stay on each Mac.
+/// they use; timers, layouts, macros, the usage log, tokens, Bibles and other media stay on each Mac.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SyncPass {

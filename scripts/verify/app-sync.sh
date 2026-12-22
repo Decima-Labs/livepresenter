@@ -9,7 +9,7 @@
 # on Escape, opens Setup at Cloud sync from Sync settings, lists the song changed on two Macs, and when a pass stops
 # warns that the show is safe and says why. On a Mac with iCloud Drive, Cloud sync offers Use iCloud Drive first, which
 # fills in that folder and starts the library in it, and its status line says when it last synced, how many Macs have
-# sent changes, and the edit two Macs made at once
+# sent changes, the edit two Macs made at once, and the timers and layouts a playlist uses that don't sync
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -20,7 +20,7 @@ export LIVEPRESENTER_HEADLESS=1
 export LIVEPRESENTER_SYNC_EVERY_S=3600
 loop=app-sync
 usage="usage: scripts/verify/app-sync.sh [--bin <dir>]: starts two engines on scratch homes sharing a library in a scratch folder and the operator app headless against the first, then proves the app's footer says everything runs on this Mac while sync is off, says when the library last synced, names a song the two engines changed at once and whose edit was kept, says why a pass stopped, keeps the pairing code when a refresh lands while a library is being made, starts afresh after leaving and joining again, updates at once after sync now in the app, and says sync is unknown once the engine is gone; and that the header's sync chip is hidden while sync is off, says Synced with a popover naming the last pass, closes on Escape, opens Setup's Cloud sync from Sync settings, lists the conflict, and warns when a pass stopped while saying the show is safe; and that Cloud sync offers Use iCloud Drive first, starts the library there, and its status line says when it last synced, how many Macs, and any conflict"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const x=(s)=>($(s)||{}).textContent||"";return {tag,sync:$("#syncText").textContent,state:$("#syncText").dataset.state||"",busy:!!app.sync?.busy,coded:!!app.sync?.code,chip:v("#syncChip")?x("#syncChipText"):"",chipState:($("#syncChip")||{dataset:{}}).dataset.state||"",pop:v("#syncPop"),popTitle:x("#popTitle"),popBody:x("#popBody"),popConflicts:[...document.querySelectorAll("#popConflicts li")].map(l=>l.textContent).join("|"),setup:v("#setup"),cloudPane:v("#pane-cloud"),places:[...document.querySelectorAll("#startPlaces button")].map(b=>b.textContent).join("|"),startFolder:$("#startFolder").value,when:x("#cloudWhen"),macs:x("#cloudMacs"),conflict:x("#cloudConflict"),through:x("#cloudFolder")}'
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const x=(s)=>($(s)||{}).textContent||"";return {tag,sync:$("#syncText").textContent,state:$("#syncText").dataset.state||"",busy:!!app.sync?.busy,coded:!!app.sync?.code,chip:v("#syncChip")?x("#syncChipText"):"",chipState:($("#syncChip")||{dataset:{}}).dataset.state||"",pop:v("#syncPop"),popTitle:x("#popTitle"),popBody:x("#popBody"),popConflicts:[...document.querySelectorAll("#popConflicts li")].map(l=>l.textContent).join("|"),setup:v("#setup"),cloudPane:v("#pane-cloud"),places:[...document.querySelectorAll("#startPlaces button")].map(b=>b.textContent).join("|"),startFolder:$("#startFolder").value,when:x("#cloudWhen"),macs:x("#cloudMacs"),conflict:x("#cloudConflict"),leftOut:$("#cloudLeftOut").parentElement.hidden?"":x("#cloudLeftOut"),through:x("#cloudFolder")}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 shared="$scratch/shared"
@@ -91,6 +91,9 @@ ask chipsettings 'd.$("#syncChip").click();await d.until(s=>s.pop);d.$("#popSett
 [[ "$(ui chipsettings when)" == "Last synced at "* ]] && [ "$(ui chipsettings macs)" = "Only this Mac so far" ] && [ "$(ui chipsettings conflict)" = "No conflicts" ] \
   && ok "before another Mac sends a change, Cloud sync says when it last synced, only this Mac so far, and no conflicts" || fail "the status line after a first pass: $(cat "$evidence/chipsettings.json")"
 
+a timer add walk-in "Walk-in" --countdown 5:00
+a playlist create sunday "Sunday"
+for cue in '{"kind":"timer","timer":"walk-in"}' '{"kind":"layout","layout":"notices"}'; do a playlist add sunday "$cue"; done
 song_as a "Harbour Lights (a)"
 song_as b "Harbour Lights (b)"
 a song update "$files/song-a.json"
@@ -109,6 +112,8 @@ ask paneconflict 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escap
 [[ "$(ui paneconflict when)" == "Last synced at "* ]] && [ "$(ui paneconflict macs)" = "2 Macs" ] \
   && [ "$(ui paneconflict conflict)" = "1 conflict · kept another Mac's edit of Harbour Lights (b), changed on two Macs at once" ] \
   && ok "after the other Mac's changes, Cloud sync says 2 Macs and names the conflict" || fail "the status line after the conflict: $(cat "$evidence/paneconflict.json")"
+[ -z "$(ui chipsettings leftOut)" ] && [ "$(ui paneconflict leftOut)" = "Not synced, so set up each on every Mac: timer Walk-in, layout notices. This Mac lacks layout notices." ] \
+  && ok "Cloud sync names the timer and layout a playlist uses that don't sync, and the one this Mac lacks" || fail "what Cloud sync says stays on each Mac: $(cat "$evidence/paneconflict.json")"
 
 setup mv "$shared" "$scratch/moved"
 a sync now
