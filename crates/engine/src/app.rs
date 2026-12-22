@@ -202,8 +202,11 @@ pub type Refused = (ProblemCode, String);
 const DISPLAY_LOOK: Duration = Duration::from_millis(500);
 
 /// How often a moving screen is drawn while it goes from one slide to the next, unless a DeckLink
-/// output runs faster. A window asks for its own frames at its display's pace.
+/// output or NDI runs faster. A window asks for its own frames at its display's pace.
 const TRANSITION_FRAME: Duration = Duration::from_millis(33);
+
+/// How often one is drawn while a screen goes out over NDI, which takes frames at any pace.
+const NDI_FRAME: Duration = Duration::from_micros(16_683);
 
 /// Two presses of Escape within this clear the screens, as in the operator app.
 const ESCAPE_TWICE: Duration = Duration::from_millis(1500);
@@ -1922,8 +1925,11 @@ impl ApplicationHandler<UserEvent> for App {
         };
         if screen.renderer.moving() {
             screen.redraw_windows();
-            let every = self.decklink.every().unwrap_or(TRANSITION_FRAME);
-            let every = every.min(TRANSITION_FRAME);
+            let ndi = (!self.ndi.wanted().is_empty()).then_some(NDI_FRAME);
+            let every = [self.decklink.every(), ndi]
+                .into_iter()
+                .flatten()
+                .fold(TRANSITION_FRAME, Duration::min);
             let now = Instant::now();
             if now >= self.next_frame || screen.renderer.still() {
                 self.next_frame = (self.next_frame + every).max(now);

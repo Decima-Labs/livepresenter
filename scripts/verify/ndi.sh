@@ -12,10 +12,11 @@
 # control-character, overlong, over 253 bytes, space-edged and blank names without quoting them, tokens without
 # `outputs:admin`, an unarmed assistant, a hand-edited `ndi.json`, a malformed one at start and a choice made without
 # the runtime, and checks a runtime that takes 3 s a frame holds up neither the screens nor shutdown, that a source it
-# hasn't started yet says so, and that 640 PUTs changing nothing don't delay the words. The fake runtime writes its
-# log readable only by its owner. A runtime installed while the engine runs is taken up without a restart, one slow to
-# start gets the slide that went live meanwhile, and one that is slow to list sources or to close its finder holds up
-# neither the screens nor shutdown.
+# hasn't started yet says so, and that 640 PUTs changing nothing don't delay the words. With no DeckLink output, a
+# dissolve goes out over NDI at more than 45 frames a second. The fake runtime writes its log readable only by its
+# owner. A runtime installed while the engine runs is taken up without a restart, one slow to start gets the slide that
+# went live meanwhile, and one that is slow to list sources or to close its finder holds up neither the screens nor
+# shutdown.
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/mcp/
@@ -75,7 +76,7 @@ field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := 
 shim_src="$root/crates/decklink-sys/shim"
 build() {
   local out="$1"; shift
-  cc -dynamiclib -Wall -Werror "$@" -o "$out" 2>> "$evidence/cc.log"
+  cc -O2 -dynamiclib -Wall -Werror "$@" -o "$out" 2>> "$evidence/cc.log"
 }
 build "$runtimes/libndi.dylib" "$shim_src/fake_ndi.c" || { fail "the fake NDI runtime doesn't compile: $(tail -c 300 "$evidence/cc.log")"; exit 1; }
 build "$runtimes/nosend.dylib" -DLP_FAKE_NDI_NO_SEND "$shim_src/fake_ndi.c" || fail "the incomplete fake doesn't compile"
@@ -290,6 +291,32 @@ PY
     && ok "stopping the engine takes every source off the network and shuts the runtime down" || fail "on stop the runtime logged $(tail -c 300 "$sent")"
 else
   fail "the engine didn't start to send over NDI; $(tail -c 300 "$evidence/engine-send.log")"
+fi
+
+moving="$evidence/runtime-moving.log"
+if start_engine moving LIVEPRESENTER_CUT=0 LP_FAKE_NDI_LOG="$moving" LIVEPRESENTER_NDI_LIBRARY="$runtimes/libndi.dylib"; then
+  show moving
+  ndi_set moving-set output ndi set --audience "Sanctuary"
+  setup_to /dev/null "$cli" live transition audience cut
+  setup_to /dev/null "$cli" live transition clear dissolve --ms 3000
+  setup_to /dev/null "$cli" live show "Lanterns on the water"
+  hold 1
+  setup_to /dev/null "$cli" live clear
+  hold 0.3
+  pace="$(python3 -I - "$moving" <<'PY'
+import sys, time
+def sent():
+    return open(sys.argv[1], encoding="utf-8").read().count("frame Sanctuary ")
+before, began = sent(), time.monotonic()
+time.sleep(2)
+print(round((sent() - before) / (time.monotonic() - began)))
+PY
+)"
+  [ "$pace" -gt 45 ] && ok "with only NDI going out a dissolve sends $pace frames a second" || fail "with only NDI going out a dissolve sends $pace frames a second, not more than 45"
+  ndi_set moving-back output ndi set --audience "Sanctuary" --overlay "Lower Third"
+  stop_engine
+else
+  fail "the engine didn't start to dissolve over NDI; $(tail -c 300 "$evidence/engine-moving.log")"
 fi
 
 slow="$evidence/runtime-slow.log"
