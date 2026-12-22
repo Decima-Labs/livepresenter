@@ -164,7 +164,7 @@ const ALIASES: [&[&str]; 66] = [
     &["psalms", "psa", "pss", "psm", "pslm"],
     &["pr", "prv"],
     &["ec", "eccles", "qoh", "qoheleth"],
-    &["songofsolomon", "sos", "so", "canticles", "sg"],
+    &["songofsolomon", "songofsol", "sos", "so", "canticles", "sg"],
     &["is"],
     &["je", "jr"],
     &["la"],
@@ -233,10 +233,53 @@ fn squash(text: &str) -> String {
 }
 
 /// Finds a book by any name people write it with: "1 Cor", "Jn", "Song of Solomon", "psalms",
-/// "1st John", "요", or one of the names `local` holds for each book in canon order, such as a
-/// translation's own "Juan". Of names that only start a book's, one that starts just one book
+/// "1st John", "I Jn", "요", or one of the names `local` holds for each book in canon order, such as
+/// a translation's own "Juan". Of names that only start a book's, one that starts just one book
 /// finds it.
 pub fn by_name(name: &str, local: &[&[Box<str>]]) -> Option<Book> {
+    let wanted = squash(name);
+    // Read before the English names, so "I Sa" is 1 Samuel and not Isaiah, but after the
+    // translation's own, such as an Italian "I Re".
+    CANON
+        .iter()
+        .zip(local)
+        .find(|(_, names)| names.iter().any(|local| squash(local) == wanted))
+        .map(|(info, _)| info.book)
+        .or_else(|| find(&counted(name)?, local))
+        .or_else(|| find(name, local))
+}
+
+/// The name with a first word that counts, such as the "I" of "I Cor" or "Second", as a digit.
+fn counted(name: &str) -> Option<String> {
+    let (count, rest) = name.trim().split_once([' ', '.'])?;
+    let digit = match count.to_lowercase().as_str() {
+        "i" | "first" => '1',
+        "ii" | "second" => '2',
+        "iii" | "third" => '3',
+        _ => return None,
+    };
+    Some(format!("{digit}{rest}"))
+}
+
+/// Whether the name is one people write the book by in English, letter for letter, as "Psalms" and
+/// "1 Samuel" are and the Spanish "Génesis" and "Rut" aren't.
+pub fn is_english(book: Book, written: &str) -> bool {
+    let written: String = written
+        .nfc()
+        .filter(|&c| !c.is_whitespace() && c != '.')
+        .flat_map(char::to_lowercase)
+        .collect();
+    let at = index(book);
+    squash(name(book)) == written
+        || OSIS_CODES
+            .get(at)
+            .is_some_and(|code| code.eq_ignore_ascii_case(&written))
+        || ALIASES
+            .get(at)
+            .is_some_and(|aliases| aliases.contains(&written.as_str()))
+}
+
+fn find(name: &str, local: &[&[Box<str>]]) -> Option<Book> {
     let local_names = |at: usize| local.get(at).copied().unwrap_or_default().iter();
     let mut wanted = squash(name);
     for (ordinal, digit) in [("1st", "1"), ("2nd", "2"), ("3rd", "3")] {

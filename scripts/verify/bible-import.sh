@@ -11,7 +11,8 @@
 # entity, 100,000 nested elements, a 20-digit verse, mismatched tags, a second root, words after the root, a Zefania
 # verse after its chapter or book closes, 66 books of empty chapters a restart would count past 40,000 verses, and 300
 # books outside the canon, and 400,000 verses of a skipped book stream past in seconds. OSIS poetry lines, `!a`/`!b`
-# parts and milestones left open read right, a fault after blank lines names its real line, a 30 MB verse is refused
+# parts and milestones left open read right, verses
+# 4 and 5 joined as one (`\v 4-5`, two osisIDs) open whole and labelled `1:4-5` by either number, a fault after blank lines names its real line, a 30 MB verse is refused
 # without the engine passing 250 MB, and the CLI joins only USFM files and sends a file of exactly 32 MiB. Over raw
 # HTTP, a missing licence, unknown field, capital or path-climbing id, or bidi name answers 422, a body over 32 MiB
 # answers 413, and a second import while one uploads slowly answers 503, `bible_busy`, at once. A `library:read` token
@@ -111,12 +112,16 @@ problems = []
 def slides(chapter, verse):
     cue = {"kind": "scripture", "bible": bible, "passage": {"book": book, "chapter": chapter, "verses": {"first": verse, "last": verse}}}
     return subprocess.run([cli, "library", "slides", json.dumps(cue)], capture_output=True, text=True)
+# Zefania has no way to write verses joined as one.
+joined = {(1, 4): "4-5", (1, 5): "4-5"} if name == "WANT" and bible != "zefania" else {}
+if joined:
+    want[1, 5] = want[1, 4]
 for (chapter, verse), text in want.items():
     run = slides(chapter, verse)
     got = run.stdout and json.loads(run.stdout)["slides"]
-    if got != [{"kind": "text", "theme": "bible-verse", "text": f"{text}\n\n{book} {chapter}:{verse} {bible.upper()}"}]:
+    if got != [{"kind": "text", "theme": "bible-verse", "text": f"{text}\n\n{book} {chapter}:{joined.get((chapter, verse), verse)} {bible.upper()}"}]:
         problems.append(f"{chapter}:{verse} {got or run.stderr[:200]}")
-missing = {"WANT": (1, 5), "EDGES_WANT": (1, 3), "PASS_WANT": (1, 5)}[name]
+missing = {"WANT": (1, 7) if joined else (1, 5), "EDGES_WANT": (1, 3), "PASS_WANT": (1, 5)}[name]
 if slides(*missing).returncode != 3:
     problems.append(f"{missing} should be missing")
 open(out, "w").write(json.dumps(problems))

@@ -4,7 +4,9 @@
 # 3` (verse 3 of a one-chapter book) and `2nd Cor 4`; a whole chapter leaves out a verse the translation lacks, and
 # the passage cues those verses as slides. `bible show loop jn 3.16-18 --slide 1` puts the passage's second slide live
 # in the bible-verse theme, labelled `John 3:18 LOOP`; a missing passage exits 3 and leaves the screens as they were,
-# and an unknown book is refused. A missing passage or translation exits 3, naming the passage written out. An unknown
+# and an unknown book is refused. Spaced chapters and verses read as such in a list (`jn 3 16, 18`), as do a trailing
+# `NIV` or `(NIV)`, a verse part (`3:16a`), `I Cor`, `First Cor`, `Song of Sol` and Korean 장, 편, 절 and full-width
+# colons, while `John 3:1 4` is refused, never joined into 3:14. A missing passage or translation exits 3, naming the passage written out. An unknown
 # book, a range backwards, chapter 0, verse 999999, no chapter or `3::16` are refused with a fixed
 # message quoting none of it. `bible search` finds verses with every word, in any case or order, each matching words
 # that start with it, in canon order, with `more` past the limit, and `lord's` matches `LORD’S`, `Lords` and `Lord's`
@@ -93,6 +95,42 @@ expect lookup-forms 0 "r['reference'] == 'John 3:16-18'" "an abbreviation, a ful
 expect lookup-spaced 0 "r['reference'] == 'John 3:16'" "a space between chapter and verse reads as the colon, as ProPresenter takes it: jn 3 16" bible lookup loop "jn 3 16"
 expect lookup-spaced-range 0 "r['reference'] == 'John 3:16-18'" "a spaced chapter and verse take a range: John 3 16-18" bible lookup loop "John 3 16-18"
 expect lookup-same-chapter 0 "r['reference'] == 'John 3:16-18'" "a range written chapter to chapter within one chapter reads the same" bible lookup loop "JOHN 3:16-3:18"
+# reads <reference> <written>: the reference reads as the passage written out so, whether the translation has it or not.
+reads() {
+  local code
+  forms=$((forms + 1))
+  "$cli" bible lookup loop "$1" > "$evidence/form-$forms.out" 2> "$evidence/form-$forms.err"
+  code=$?
+  if { [ "$code" = 0 ] && holds "$evidence/form-$forms.out" "r['reference'] == '$2'"; } \
+    || [[ "$code" = 3 && "$(cat "$evidence/form-$forms.err")" = *"(passage_not_found): loop has no $2" ]]; then
+    ok "$1 reads as $2"
+  else
+    fail "$1 should read as $2: exit $code $(head -c 200 "$evidence/form-$forms.out") $(head -c 200 "$evidence/form-$forms.err")"
+  fi
+}
+forms=0
+reads "jn 3 16, 18" "John 3:16; 3:18"
+reads "john 3 16,18-20" "John 3:16; 3:18-20"
+reads "jn 1 1; 3 16" "John 1:1; 3:16"
+reads "jn 3 16 - 3 18" "John 3:16-18"
+reads "John 3:16-17 (NIV)" "John 3:16-17"
+reads "John 3:16 NIV" "John 3:16"
+reads "John 3:16 [RV1909]" "John 3:16"
+reads "John 3:16a" "John 3:16"
+reads "John 3:16b-18a, 20" "John 3:16-18; 3:20"
+reads "I Cor 13:4" "1 Corinthians 13:4"
+reads "II Tim 1:7" "2 Timothy 1:7"
+reads "First Cor 13" "1 Corinthians 13"
+reads "I. Jn 4:8" "1 John 4:8"
+reads "1 JOHN 4" "1 John 4"
+reads "Song of Sol 2:1" "Song of Songs 2:1"
+reads "요 3장 16절" "John 3:16"
+reads "요 3장 16-18절" "John 3:16-18"
+reads "요 3장 16절~18절" "John 3:16-18"
+reads "시 23편" "Psalm 23"
+reads "요 3：16" "John 3:16"
+expect bad-gap 1 "a book, a chapter and maybe verses" "John 3:1 4 is refused, never read as John 3:14" bible lookup loop "John 3:1 4"
+expect bad-bracket 1 "no book of the 66-book canon" "John 3 (16) is refused, never read as the whole chapter" bible lookup loop "John 3 (16)"
 expect lookup-psalm 0 "r['reference'] == 'Psalm 23' and r['passage'] == {'book': 'Ps', 'chapter': 23} and len(r['verses']) == 6" "Psalms 23 reads as the whole chapter, written Psalm 23" bible lookup loop Psalms 23
 expect lookup-chapter 0 "len(r['verses']) == 35 and 12 not in [v['verse'] for v in r['verses']]" "a whole chapter leaves out the verse the translation lacks" bible lookup loop John 3
 
