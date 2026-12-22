@@ -83,7 +83,12 @@ class Proxy(http.server.BaseHTTPRequestHandler):
     do_DELETE = forward
 
 
-server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+class Server(http.server.ThreadingHTTPServer):
+    # The default queue of 5 cuts off callers that arrive together, which the engine's doesn't.
+    request_queue_size = 128
+
+
+server = Server(("127.0.0.1", 0), Proxy)
 os.makedirs(home, exist_ok=True)
 lock = open(os.path.join(home, "engine.lock"), "w")
 fcntl.flock(lock, fcntl.LOCK_EX)
