@@ -17,7 +17,8 @@
 # screens put on the one display both follow it to its new number. When macOS gives two alike each other's old numbers,
 # or moves one into the other's place, the words go to the one in the projector's place or to neither, never to its twin. Where the operator's own displays have the projector's
 # name, unplugging it never puts the words on the main one or on another seen beside it, even after a restart; one plugged
-# in since is taken for it, but the projector is kept as chosen and gets the audience screen again once it's back
+# in since is taken for it, but the projector is kept as chosen and gets the audience screen again once it's back.
+# A projector an older version kept under its model number is found again by it, whatever its size or place now
 # Owns: ^crates/engine/src/displays\.rs$
 # Owns: ^crates/engine/src/server/display_routes\.rs$
 # Paths: ^crates/engine/
@@ -200,6 +201,18 @@ start_engine
 listed old-own-twin "not a['shown'] and a['chosen']['connected'] is False" \
   && ok "started with the projector out and the operator's display never seen beside it, the words don't land on that display" \
   || fail "an older displays.json, the operator's display alike: $(head -c 600 "$evidence/displays-old-own-twin.json")"
+stop_engine
+# A displays.json from before displays had their names, with another display now in the projector's place
+plug "$mac" "$(projector 2 3024 | sed 's/EPSON PJ/OFFICE TV/; s/}/,"was":"Monitor #77"}/')"
+setup_to "$home/displays.json" printf '{"audience":{"to":"display","display":{"id":"2","name":"Monitor #1234","width":1920,"height":1080,"x":3024,"y":0},"full_screen":true}}\n'
+start_engine
+listed old-number-other "len(r['displays']) == 2 and not a['shown'] and a['chosen']['name'] == 'Monitor #1234'" \
+  && ok "another display in the place of a projector kept under its model number isn't taken for it" \
+  || fail "a model number, another display in its place: $(head -c 600 "$evidence/displays-old-number-other.json")"
+plug "$mac" "$(projector 5 1000 | sed 's/1920/1280/; s/1080/800/; s/}/,"was":"Monitor #1234"}/')"
+placed old-number "a['on'] == '5' and a['chosen']['name'] == 'EPSON PJ' and a['chosen']['connected']" \
+  && ok "and the projector is, though its size, place and number changed since" \
+  || fail "a model number, the projector at a new size: $(head -c 600 "$evidence/displays-old-number.json")"
 stop_engine
 
 plug "$mac" "$(projector 2 3024)"

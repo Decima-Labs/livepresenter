@@ -7398,9 +7398,9 @@ function renderClears() {
   const idle = app.link !== "up" || app.sending;
   const screensUp = !!describeLive(app.live) || !!app.message || !!app.prop || !!app.lowerThird;
   const up = {
-    clearAll: screensUp || (clearFadesMusic() && musicOn()),
+    clearAll: screensUp || !!app.lostInput || (clearFadesMusic() && musicOn()),
     clearWords: wordsLive() && !wordsCleared(),
-    clearMediaBtn: !!mediaLive() || !!app.background,
+    clearMediaBtn: !!mediaLive() || !!app.background || !!app.lostInput,
     clearPropBtn: !!app.prop,
     clearAudioBtn: musicOn(),
     clearMsgBtn: !!app.message,
@@ -8155,7 +8155,7 @@ function mediaLive() {
 }
 
 function clearMedia() {
-  if (mediaLive() || app.background) clearAll(["media"]);
+  if (mediaLive() || app.background || app.lostInput) clearAll(["media"]);
   else toast("No picture or video is up.");
 }
 
@@ -8480,7 +8480,7 @@ async function clearAll(layers = "all") {
   const said = fadesAll && screensUp ? "Cleared everything and faded the music. Z puts the screens back." : clearedText(layers);
   if (fadesAll) fadeSound();
   const fades = Array.isArray(layers) && layers.includes("audio") && musicOn();
-  if (!describeLive(app.live) && !app.message && !app.prop && !app.lowerThird && !fades) {
+  if (!screensUp && !app.lostInput && !fades) {
     toast(said || "Nothing is up to clear.");
     return;
   }
@@ -8497,6 +8497,7 @@ function clearedText(layers) {
   const words = wordsLive();
   const gone = [
     live?.type === "cue" && !words && has("media") && (live.slide?.kind === "video" ? "the video" : "the picture"),
+    app.lostInput && has("media") && `${cueLabel(app.lostInput.cue)}, which won't go back up`,
     words && has("slide") && "the slide",
     app.background && has("media") && !has("slide") && "the background",
     app.message && has("message") && "the message",

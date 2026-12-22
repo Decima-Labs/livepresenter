@@ -11,9 +11,7 @@ use livepresenter_api::displays::{
     Canvas, Display, DisplayChoice, DisplayScreen, Displays, Placement,
 };
 use livepresenter_api::layouts::{Content, Items};
-use livepresenter_api::library::{
-    Cue, MediaId, PlaylistPlace, Scaling, Slide, StageLayoutId, TimerId,
-};
+use livepresenter_api::library::{MediaId, PlaylistPlace, Scaling, Slide, StageLayoutId, TimerId};
 use livepresenter_api::lower_thirds::ShowLowerThird;
 use livepresenter_api::messages::ShownMessage;
 use livepresenter_api::props::{PROPS_MAX, ShownProp};
@@ -34,11 +32,10 @@ use winit::application::ApplicationHandler;
 use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
 use winit::keyboard::{Key, NamedKey};
-use winit::monitor::MonitorHandle;
 use winit::window::{Window, WindowId};
 
 use crate::decklink::{Feed, Frame, Role};
-use crate::displays::{Kept, Plan};
+use crate::displays::{Kept, Listed, Plan};
 use crate::ndi::Ndi;
 use crate::output_window;
 use crate::render::{
@@ -77,6 +74,8 @@ pub enum UserEvent {
     /// How far into the video a session is while its frame holds still, in milliseconds.
     VideoAt(u64, u64),
     VideoEnded(u64),
+    /// The live input never started. One that was going back up is still looked for.
+    InputFailed(Ticket, oneshot::Sender<State>),
     /// A frame of the video playing on an output's back wall, from its session.
     WallFrame(OutputName, u64, Picture, Sent),
     /// A step landed on a playlist's sound item and played it, with what is live left up.
@@ -137,6 +136,7 @@ impl UserEvent {
                 | Self::Landed(_)
                 | Self::Playback(..)
                 | Self::VideoEnded(_)
+                | Self::InputFailed(..)
                 | Self::Recount(_)
         )
     }
@@ -376,7 +376,9 @@ pub struct App {
     /// Where each screen goes, as last kept.
     kept: Kept,
     /// The displays as last looked at, each with its monitor when it's a real one.
-    listed: Vec<(Display, Option<MonitorHandle>)>,
+    listed: Vec<Listed>,
+    /// The input that stopped while live, while it is the live cue again and may not start.
+    returning: Option<ShowCue>,
     /// The display the audience screen fills while none is chosen for it, for as long as the
     /// engine runs.
     filled: Option<crate::displays::Filled>,
@@ -455,6 +457,7 @@ impl App {
             displays: None,
             kept: Kept::default(),
             listed: Vec::new(),
+            returning: None,
             filled: None,
             placed: None,
             stream_placed: None,
@@ -589,13 +592,9 @@ impl App {
             return;
         };
         let stages = screen.stages.iter().zip(self.stage_placed.iter());
-        for (window, plan) in [
-            (&screen.window, &self.placed),
-            (&screen.stream, &self.stream_placed),
-        ]
-        .into_iter()
-        .chain(stages)
-        {
+        let audience = (&screen.window, &self.placed);
+        let stream = (&screen.stream, &self.stream_placed);
+        for (window, plan) in [audience, stream].into_iter().chain(stages) {
             if let (Some(window), Some(plan)) = (window, plan) {
                 output_window::settle(window, plan, &self.listed);
             }
@@ -637,8 +636,8 @@ impl App {
             Plan::On { display, .. } => self
                 .listed
                 .iter()
-                .find(|(listed, _)| listed.id == *display)
-                .map(|(listed, _)| (listed.width, listed.height)),
+                .find(|listed| listed.display.id == *display)
+                .map(|listed| (listed.display.width, listed.display.height)),
         };
         if !crate::render::shape_canvas(display) {
             return;
@@ -735,7 +734,8 @@ impl App {
     /// Notes which displays are plugged in beside each screen's own, and keeps that for after a
     /// restart. What can't be written still holds for as long as the engine runs.
     fn note_displays(&mut self, before: &[Display], displays: &[Display]) {
-        let noted = self.kept.clone().named(displays).noted(before, displays);
+        let kept = self.kept.clone().named(&self.listed);
+        let noted = kept.noted(before, displays);
         if noted == self.kept {
             return;
         }
@@ -750,19 +750,21 @@ impl App {
     fn shown_displays(&self) -> Vec<Display> {
         self.listed
             .iter()
-            .map(|(display, _)| display.clone())
+            .map(|listed| listed.display.clone())
             .collect()
     }
 
     fn watches_displays(&self) -> bool {
-        self.audience_window
-            || DisplayScreen::ALL.into_iter().any(|screen| {
-                matches!(
-                    self.kept.of(screen),
-                    crate::displays::KeptPlacement::Display { .. }
-                        | crate::displays::KeptPlacement::Unchosen
-                )
-            })
+        if self.audience_window {
+            return true;
+        }
+        DisplayScreen::ALL.into_iter().any(|screen| {
+            matches!(
+                self.kept.of(screen),
+                crate::displays::KeptPlacement::Display { .. }
+                    | crate::displays::KeptPlacement::Unchosen
+            )
+        })
     }
 
     fn choose_display(
@@ -826,8 +828,9 @@ impl App {
             position_ms: scene.start_ms,
             ..Playback::default()
         });
+        let lost = self.state.lost_input.take();
+        self.returning = lost.filter(|lost| self.state.live.show_cue().as_ref() == Some(lost));
         self.state.landed = None;
-        self.state.lost_input = None;
         let leaving = self.drawn();
         let cleared = std::mem::take(&mut self.state.screens.look.words_cleared);
         if let Some(held) = &mut self.held {
@@ -1649,17 +1652,19 @@ impl Screen {
                     OutputName::Ndi,
                     named,
                 ),
-                (NdiFeed::Overlay, None) => drawn
-                    .overlay(
-                        &mut self.renderer,
-                        (width, height),
-                        look.stream,
-                        OutputName::Ndi,
-                        named,
-                    )
-                    .map(straighten),
+                (NdiFeed::Overlay, None) => drawn.overlay(
+                    &mut self.renderer,
+                    (width, height),
+                    look.stream,
+                    OutputName::Ndi,
+                    named,
+                ),
             };
-            match frame {
+            let straight = frame.map(|bgra| match feed {
+                NdiFeed::Overlay => straighten(bgra),
+                NdiFeed::Audience | NdiFeed::Stream => bgra,
+            });
+            match straight {
                 Ok(bgra) => ndi.send(
                     feed,
                     crate::ndi::Frame {
@@ -1822,22 +1827,30 @@ impl App {
     fn video_ended(&mut self) {
         if let Some(video) = &mut self.state.video {
             video.playing = false;
-        } else if let Live::Cue {
-            cue: cue @ Cue::Input { .. },
-            index,
-            from,
-            ..
-        } = &self.state.live
-        {
-            let lost = ShowCue {
-                cue: cue.clone(),
-                slide: *index,
-                from: from.as_deref().cloned(),
-            };
+        } else if matches!(
+            self.state.live,
+            Live::Cue {
+                slide: Slide::Input { .. },
+                ..
+            }
+        ) {
             tracing::warn!("the live input stopped sending, so it's taken off the screens");
-            self.apply(Live::Nothing, Scene::default());
-            self.state.lost_input = Some(lost);
+            self.input_gone(self.state.live.show_cue());
         }
+    }
+
+    fn input_failed(&mut self, ticket: &Ticket, reply: oneshot::Sender<State>) {
+        if ticket.take() {
+            let returning = self.returning.take();
+            self.input_gone(returning);
+            let _ = reply.send(self.snapshot());
+        }
+    }
+
+    /// Takes the live input off the screens, and puts `lost` back up once it sends again.
+    fn input_gone(&mut self, lost: Option<ShowCue>) {
+        self.apply(Live::Nothing, Scene::default());
+        self.state.lost_input = lost;
     }
 }
 
@@ -1966,6 +1979,7 @@ impl ApplicationHandler<UserEvent> for App {
                     tracing::warn!("skipped a command its caller had already given up on");
                 }
             }
+            UserEvent::InputFailed(ticket, reply) => self.input_failed(&ticket, reply),
             UserEvent::Message(shown, ticket, reply) => {
                 if ticket.take() {
                     self.set_message(shown, true);

@@ -20,7 +20,6 @@ use super::{
 use crate::app::{Ticket, UserEvent};
 use crate::ffmpeg::Tools;
 use crate::inputs;
-use crate::render::Scene;
 
 /// How often an input that stopped while live is looked for.
 const LOST_LOOK: Duration = Duration::from_secs(2);
@@ -126,10 +125,10 @@ pub(super) async fn start(shared: &Shared, input: Option<InputId>, turn: Turn) -
     reclaim(shared, &turn).await;
     if shared.player.sessions().load(Ordering::Acquire) == mine.load(Ordering::Acquire) {
         if let Ok(state) = ask(&shared.proxy, None, UserEvent::State).await {
-            remember_cleared(shared, &state.live);
+            remember_cleared(shared, &state.live, state.lost_input.as_ref());
         }
         let ticket = Ticket::default();
-        let event = |reply| UserEvent::Show(Live::Nothing, Scene::default(), ticket.clone(), reply);
+        let event = |reply| UserEvent::InputFailed(ticket.clone(), reply);
         let _ = ask(&shared.proxy, Some(&ticket), event).await;
     }
     Some(problem(ProblemCode::InputFailed, &detail))

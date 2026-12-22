@@ -2,26 +2,24 @@
 //! of it rather than macOS's own full screen, which animates into a Space of its own, can be left
 //! with a click on the display, and with separate Spaces off blacks out the operator's display.
 
-use livepresenter_api::displays::Display;
 use winit::dpi::{LogicalSize, PhysicalPosition};
 use winit::monitor::MonitorHandle;
 use winit::window::{Fullscreen, Window};
 
-use crate::displays::Plan;
+use crate::displays::{Listed, Plan};
 
 pub const SIZE: LogicalSize<f64> = LogicalSize::new(1280.0, 720.0);
 
-type Listed = [(Display, Option<MonitorHandle>)];
-
 /// Puts a window where `plan` says: hidden, in a window macOS places, or on a display. A display
 /// with no monitor to put it on, as in a made-up list, hides it.
-pub fn put(window: &Window, plan: &Plan, listed: &Listed) {
+pub fn put(window: &Window, plan: &Plan, listed: &[Listed]) {
     let (monitor, main, full_screen) = match (plan, on(plan, listed)) {
         (Plan::On { full_screen, .. }, Some((monitor, main))) => (monitor, main, *full_screen),
         (Plan::Window, _) => {
             window.set_fullscreen(None);
             if cover::undo(window)
-                && let Some((_, Some(main))) = listed.iter().find(|(display, _)| display.main)
+                && let Some(main) = listed.iter().find(|listed| listed.display.main)
+                && let Some(main) = &main.monitor
             {
                 place_on(window, main);
             }
@@ -52,7 +50,7 @@ pub fn put(window: &Window, plan: &Plan, listed: &Listed) {
 
 /// Puts back a window that isn't where `plan` last put it, as when macOS moves it to another
 /// display while they change, or it was still leaving full screen.
-pub fn settle(window: &Window, plan: &Plan, listed: &Listed) {
+pub fn settle(window: &Window, plan: &Plan, listed: &[Listed]) {
     match (plan, on(plan, listed)) {
         (Plan::Window, _) => {}
         (Plan::On { full_screen, .. }, Some((monitor, main))) => {
@@ -72,12 +70,12 @@ pub fn settle(window: &Window, plan: &Plan, listed: &Listed) {
     }
 }
 
-fn on<'a>(plan: &Plan, listed: &'a Listed) -> Option<(&'a MonitorHandle, bool)> {
+fn on<'a>(plan: &Plan, listed: &'a [Listed]) -> Option<(&'a MonitorHandle, bool)> {
     let Plan::On { display: id, .. } = plan else {
         return None;
     };
-    let (display, monitor) = listed.iter().find(|(display, _)| display.id == *id)?;
-    Some((monitor.as_ref()?, display.main))
+    let on = listed.iter().find(|listed| listed.display.id == *id)?;
+    Some((on.monitor.as_ref()?, on.display.main))
 }
 
 fn place_on(window: &Window, monitor: &MonitorHandle) {

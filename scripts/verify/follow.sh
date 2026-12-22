@@ -6,7 +6,7 @@
 # shows: a playlist's slide with its place, a background put behind the words and taken off, a message with its values,
 # a lower third, the look with its languages, words cleared off
 # a slide, the stage note, freeze and unfreeze, and a clear; a slide of a song only the main holds is named in
-# `waiting`; a camera that sends the backup nothing holds up neither the main's next slide there nor
+# `waiting`; a camera both lose stays off the backup too once the main is cleared; a camera that sends the backup nothing holds up neither the main's next slide there nor
 # `follow take-over`. While following, the backup's
 # own Next and Show are refused (exit 4) and change nothing. When the main stops answering, the backup says it is
 # quiet and still follows, never taking over on its own, and hears the main again when it comes back. A restart
@@ -238,6 +238,22 @@ took="$(perl -MTime::HiRes=time -e "printf '%.1f', time - $began")"
 on "$main" playlist go sunday 0 --slide 1 > /dev/null
 on "$backup" follow resume > /dev/null
 wait_for --within 90 "the backup to follow again" '[ -z "$(status waiting)" ] && [ "$(slide "$backup")" = harbour-lights/1 ]' 'status'
+
+setup mv "$scratch/backup-inputs/0.mp4" "$scratch/no-camera"
+setup cp "$scratch/main-inputs/0.mp4" "$scratch/backup-inputs/0.mp4"
+playing() { pgrep -f "file:$scratch/$1-inputs/0.mp4" 2> /dev/null; }
+lost() { live "$1" lost_input cue input; }
+main_camera
+wait_for "both to show the camera" '[ "$(live "$backup" live type)$(live "$main" live type)" = cuecue ]' 'status'
+for side in main backup; do
+  setup rm "$scratch/$side-inputs/0.mp4"
+  setup kill "$(playing "$side")"
+done
+wait_for "both to lose the camera" '[ "$(lost "$main") $(lost "$backup")" = "STUDIO-1 STUDIO-1" ]' 'live "$backup" live'
+on "$main" live clear > /dev/null
+wait_for "the backup to forget the camera" '[ -z "$(lost "$backup")" ]' 'lost "$backup"' && ok "a camera both lost is forgotten on the backup too once the main is cleared" || fail "the backup still waits for $(lost "$backup") after the main was cleared"
+on "$main" playlist go sunday 0 --slide 1 > /dev/null
+wait_for "the backup to show the main's slide after the camera" '[ "$(slide "$backup")" = harbour-lights/1 ]' 'live "$backup" live'
 
 expect "$backup" own-next 4 "(following)" "the backup's own Next is refused while it follows (exit 4)" live next
 expect "$backup" own-show 4 "(following)" "and so is its own Show" live show "From the backup"

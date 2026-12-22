@@ -197,7 +197,7 @@ async fn put_back(shared: &Shared, turn: Turn) -> Option<Camera> {
             tries = kept.tries,
             "the engine keeps stopping with what was on the screens; they stay clear, and Next goes on from there"
         );
-        remember_cleared(shared, &kept.screens.live);
+        remember_cleared(shared, &kept.screens.live, None);
         return None;
     }
     kept.tries += 1;

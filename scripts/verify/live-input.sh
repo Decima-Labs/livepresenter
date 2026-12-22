@@ -11,7 +11,7 @@
 # both, its picture held and its macro not run again either; one killed with a camera live that then sends nothing
 # answers at once with all else back and takes words, which wait for unfreeze if the screens were frozen; one whose
 # frozen camera then won't start stays frozen; a camera whose feed dies leaves the screens, named in the status, and goes back
-# up once it sends again unless something else was shown; a camera shown by a request that hung up is still given up on; a name that
+# up once it sends again, even if it fails once more first, unless something else was shown or Clear all pressed; a camera shown by a request that hung up is still given up on; a name that
 # carries another camera's id, or an id with a bracket, lists the right id; an id with a control character is refused.
 # NDI sources a fake NDI runtime (`crates/decklink-sys/shim/fake_ndi.c`) finds are listed as `ndi:` and their name,
 # hostile and overlong names left out and a camera claiming an `ndi:` id skipped; an NDI cue shows the source live and
@@ -121,10 +121,11 @@ ndi_sources="STUDIO (Program)=00ff00;STUDIO (Silent)=none;Evil"$'\x01'"Feed=ff00
 
 # The engine hears only the made-up pad, by its name, so a real device on this Mac sends it nothing.
 pad="Made-up Pad $$ $RANDOM"
-# Its FFmpeg goes through a wrapper that notes the pid that plays the first camera.
+# Its FFmpeg goes through a wrapper that notes the pid that plays the first camera, and once $scratch/loose is
+# there lets that camera start once and fail once.
 setup mkdir -p "$scratch/ffmpeg"
 setup ln -s "$ffmpeg_cache/bin/ffprobe" "$scratch/ffmpeg/ffprobe"
-setup_to "$scratch/ffmpeg/ffmpeg" printf '#!/bin/bash\ncase "$*" in *inputs/0.mp4*) echo $$ > %q ;; esac\nexec %q "$@"\n' "$scratch/camera.pid" "$ffmpeg"
+setup_to "$scratch/ffmpeg/ffmpeg" printf '#!/bin/bash\ncase "$*" in *inputs/0.mp4*) echo $$ > %q; cd %q; mv loose slipped 2> /dev/null || ! rm slipped 2> /dev/null || exit 1 ;; esac\nexec %q "$@"\n' "$scratch/camera.pid" "$scratch" "$ffmpeg"
 setup chmod +x "$scratch/ffmpeg/ffmpeg"
 start_engine() {
   LIVEPRESENTER_VIDEO_INPUTS="$inputs" LIVEPRESENTER_FFMPEG_DIR="$scratch/ffmpeg" LIVEPRESENTER_NDI_LIBRARY="$ndi_library" \
@@ -356,6 +357,20 @@ setup mv "$scratch/0.mp4" "$inputs/0.mp4"
 hold 5
 [ "$(screen 's["live"].get("text"), "lost_input" in s')" = "('Instead of the camera', False)" ] && [ -z "$(feeding 0)" ] \
   && ok "words shown since a camera was lost stay up once it sends again" || fail "words over a lost camera: $("$cli" live status 2>&1 | head -c 300)"
+loses over-cleared
+wait_for "the camera to be lost" '[ "$(screen "s.get(\"lost_input\") is None")" = False ]' '"$cli" live status'
+"$cli" live clear --all > /dev/null 2>> "$log"
+setup mv "$scratch/0.mp4" "$inputs/0.mp4"
+hold 5
+[ "$(screen 's["live"]["type"], "lost_input" in s')" = "('nothing', False)" ] && [ -z "$(feeding 0)" ] \
+  && ok "a lost camera stays off after Clear all, though it sends again" || fail "Clear all over a lost camera: $("$cli" live status 2>&1 | head -c 300)"
+loses loose
+wait_for "the camera to be lost" '[ "$(screen "s.get(\"lost_input\") is None")" = False ]' '"$cli" live status'
+setup touch "$scratch/loose"
+setup mv "$scratch/0.mp4" "$inputs/0.mp4"
+wait_for --within 15 "the loose camera to go back up" 'shot loose && looks loose 960 540 ff0000' '"$cli" live status' \
+  && grep -qF "the live input didn't come back" "$evidence/engine.log" \
+  && ok "a lost camera that fails as it goes back up is tried again until it stays" || fail "a loose camera: $("$cli" live status 2>&1 | head -c 300) $(tail -n 2 "$evidence/engine.log")"
 
 received() { grep -cxF "receive $1" "$ndi_log" 2>/dev/null; }
 let_go() { grep -cxF "unreceive $1" "$ndi_log" 2>/dev/null; }

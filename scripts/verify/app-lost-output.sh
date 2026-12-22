@@ -4,7 +4,7 @@
 # sound desk, the status bar in Run says nothing while both are plugged in. Unplugging the projector mid-service names it
 # in the status bar in Run, with why nothing shows, and plugging it back in clears it. One that macOS turned into a
 # mirror of the Mac's screen says that instead, and a stand-in camera that stops sending while live is named until it
-# sends again. Unplugging the desk names it with
+# sends again, or until Escape twice clears it for good. Unplugging the desk names it with
 # why nothing plays, both unplugged name the first and count the rest, and clicking the warning opens the Setup pane
 # that fixes it. A screen reader hears each unplugging and the plugging back in, politely, and nothing at start.
 # Paths: ^crates/app/ui/(app\.js|index\.html|app\.css)$
@@ -77,6 +77,16 @@ setup mv "$scratch/camera.mp4" "$scratch/inputs/0.mp4"
 ask camera-back 'await d.until(s=>s.lost==="")'
 [[ "$(ui camera-lost lost)" == *"stopped sending: it goes back up when it sends again" ]] && [ -z "$(ui camera-back lost)" ] && [ -z "$(ui camera-back error)" ] \
   && ok "a live camera that stops sending is named until it's back: $(ui camera-lost lost)" || fail "a camera that stopped sending: $(cat "$evidence/camera-lost.json") then $(cat "$evidence/camera-back.json")"
+
+setup mv "$scratch/inputs/0.mp4" "$scratch/camera.mp4"
+setup kill "$(cat "$scratch/camera.pid")"
+ask lost-again 'await d.until(s=>s.lost!=="")'
+escape='document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));'
+ask cleared "${escape}await d.hold(300);${escape}"'await d.until(s=>s.lost==="")'
+setup mv "$scratch/camera.mp4" "$scratch/inputs/0.mp4"
+ask stays-cleared 'await d.hold(5000)'
+[ -n "$(ui lost-again lost)" ] && [ -z "$(ui stays-cleared lost)" ] && "$cli" live status 2>> "$log" | grep -qF '"type":"nothing"' \
+  && ok "Escape twice clears a camera that stopped sending, and it stays off when it sends again" || fail "clearing a lost camera: $(cat "$evidence/cleared.json") then $("$cli" live status 2>&1 | head -c 300)"
 
 sound_devices no
 ask desk 'await d.until(s=>s.lost!=="")'

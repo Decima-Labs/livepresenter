@@ -262,7 +262,7 @@ async fn mirror(
     // What Next goes on from once this Mac takes over.
     if !same_live(&have.live, &want.live) {
         if want.live == Live::Nothing {
-            remember_cleared(shared, &have.live);
+            remember_cleared(shared, &have.live, have.lost_input.as_ref());
         } else if going_up(shared, &shown(&want.live)).await.is_err() {
             return;
         }
@@ -389,7 +389,8 @@ fn steps(have: &LiveState, want: &LiveState) -> Vec<(&'static str, LiveCmd)> {
             }),
         ));
     }
-    let relaid = !same_live(&have.live, &want.live);
+    let returns = have.lost_input.is_some() && want.lost_input.is_none();
+    let relaid = !same_live(&have.live, &want.live) || returns;
     if relaid {
         steps.push(("slide", shown(&want.live)));
     } else if let (Some(here), Some(there)) = (have.video, want.video) {

@@ -2141,7 +2141,7 @@ async fn resolved(shared: &Shared, command: Command) -> Result<Command, Response
         })) => return cleared(shared, &layers).await,
         Command::Live(LiveCmd::Clear(Clear { layers: None })) => {
             let state = ask(&shared.proxy, None, UserEvent::State).await?;
-            remember_cleared(shared, &state.live);
+            remember_cleared(shared, &state.live, state.lost_input.as_ref());
             return Ok(command);
         }
         Command::Live(LiveCmd::ShowCue(show)) => {
@@ -2219,10 +2219,11 @@ async fn cleared(shared: &Shared, layers: &ClearLayers) -> Result<Command, Respo
             return Err(gone);
         }
     }
-    let pictured = matches!(state.live, Live::Cue { .. }) && !words;
+    // A camera that stopped sending would go back up by itself, so it goes with the picture it was.
+    let pictured = (matches!(state.live, Live::Cue { .. }) && !words) || state.lost_input.is_some();
     Ok(Command::Live(
         if (words && layers.has(ClearLayer::Slide)) || (pictured && layers.has(ClearLayer::Media)) {
-            remember_cleared(shared, &state.live);
+            remember_cleared(shared, &state.live, state.lost_input.as_ref());
             LiveCmd::Clear(Clear::default())
         } else {
             LiveCmd::SetLook(SetLook::default())
@@ -2231,18 +2232,11 @@ async fn cleared(shared: &Shared, layers: &ClearLayers) -> Result<Command, Respo
 }
 
 /// Keeps the slide a clear takes off, for Next to go on from, through a second clear.
-fn remember_cleared(shared: &Shared, live: &Live) {
-    let was = match live {
-        Live::Nothing => return,
-        Live::Cue {
-            cue, index, from, ..
-        } => Some(ShowCue {
-            cue: cue.clone(),
-            slide: *index,
-            from: from.as_deref().cloned(),
-        }),
-        Live::Text { .. } => None,
-    };
+fn remember_cleared(shared: &Shared, live: &Live, lost: Option<&ShowCue>) {
+    let was = live.show_cue().or_else(|| lost.cloned());
+    if was.is_none() && matches!(live, Live::Nothing) {
+        return;
+    }
     *shared
         .cleared
         .lock()

@@ -424,18 +424,16 @@ impl Kept {
     }
 
     /// This with each display kept under the model number older versions called it by,
-    /// `Monitor #1234`, given its name once it's seen again.
+    /// `Monitor #1234`, given its name once it's seen again, wherever it is and whatever its size.
     #[must_use]
-    pub fn named(mut self, displays: &[Display]) -> Self {
+    pub fn named(mut self, listed: &[Listed]) -> Self {
         for screen in DisplayScreen::ALL {
             if let KeptPlacement::Display { display: kept, .. } = self.of_mut(screen)
-                && kept.name.starts_with("Monitor #")
-                && let Some(now) = displays.iter().find(|now| {
-                    (now.width, now.height) == (kept.width, kept.height)
-                        && (now.id == kept.id || kept.in_place(now))
-                })
+                && let Some(now) = listed
+                    .iter()
+                    .find(|now| now.was.as_ref() == Some(&kept.name))
             {
-                kept.name.clone_from(&now.name);
+                kept.name.clone_from(&now.display.name);
             }
         }
         self
@@ -506,16 +504,24 @@ pub enum Plan {
     On { display: String, full_screen: bool },
 }
 
-/// The Mac's displays, each with the monitor a window is put on, which a made-up list lacks.
+/// A display the Mac has now.
+#[derive(Debug, Clone)]
+pub struct Listed {
+    pub display: Display,
+    /// The monitor a window is put on, which a made-up list lacks.
+    pub monitor: Option<MonitorHandle>,
+    /// The model number older versions called it by, `Monitor #1234`, which a made-up list gives
+    /// as `was`.
+    pub was: Option<String>,
+}
+
+/// The Mac's displays.
 ///
 /// # Errors
 /// The made-up list named by `LIVEPRESENTER_DISPLAYS` couldn't be read.
-pub fn list(event_loop: &ActiveEventLoop) -> Result<Vec<(Display, Option<MonitorHandle>)>> {
+pub fn list(event_loop: &ActiveEventLoop) -> Result<Vec<Listed>> {
     if let Some(file) = std::env::var_os(DISPLAYS_ENV) {
-        return Ok(fake(&PathBuf::from(file))?
-            .into_iter()
-            .map(|display| (display, None))
-            .collect());
+        return fake(&PathBuf::from(file));
     }
     let main = event_loop.primary_monitor();
     #[cfg(target_os = "macos")]
@@ -541,7 +547,11 @@ pub fn list(event_loop: &ActiveEventLoop) -> Result<Vec<(Display, Option<Monitor
                 main: main.as_ref() == Some(&monitor),
                 mirrored: mirrored(&monitor),
             };
-            (display, Some(monitor))
+            Listed {
+                display,
+                was: monitor.name(),
+                monitor: Some(monitor),
+            }
         })
         .collect())
 }
@@ -603,7 +613,7 @@ fn id(_: &MonitorHandle, n: usize) -> String {
     (n + 1).to_string()
 }
 
-fn fake(file: &Path) -> Result<Vec<Display>> {
+fn fake(file: &Path) -> Result<Vec<Listed>> {
     if !file.is_absolute() {
         bail!("{DISPLAYS_ENV} is {}, not a full path", file.display());
     }
@@ -611,6 +621,15 @@ fn fake(file: &Path) -> Result<Vec<Display>> {
     if bytes.len() as u64 > FAKE_MAX_BYTES {
         bail!("{} is over 64 KiB", file.display());
     }
+    let read = |mut fields: serde_json::Map<String, serde_json::Value>| {
+        let was = fields.remove("was").map(serde_json::from_value);
+        Ok(Listed {
+            was: was.transpose()?,
+            display: serde_json::from_value(fields.into())?,
+            monitor: None,
+        })
+    };
     serde_json::from_slice(&bytes)
+        .and_then(|list: Vec<_>| list.into_iter().map(read).collect())
         .with_context(|| format!("{} isn't a display list", file.display()))
 }

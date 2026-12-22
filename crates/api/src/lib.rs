@@ -423,6 +423,22 @@ impl Live {
             Self::Cue { .. } | Self::Text { .. } | Self::Nothing => None,
         }
     }
+
+    /// The command that puts the live cue up as it is; none for words shown on their own.
+    #[must_use]
+    pub fn show_cue(&self) -> Option<ShowCue> {
+        let Self::Cue {
+            cue, index, from, ..
+        } = self
+        else {
+            return None;
+        };
+        Some(ShowCue {
+            cue: cue.clone(),
+            slide: *index,
+            from: from.as_deref().cloned(),
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
