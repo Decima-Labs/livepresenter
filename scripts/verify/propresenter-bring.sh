@@ -7,7 +7,8 @@
 # one whose file is still at its saved path, one whose file moved under the brought folder's Media, both cues of one
 # file sharing a single import, and one whose file is nowhere kept as a placeholder. Each file gets a row saying what happened and what it left out. A damaged song, an oversized one and a
 # damaged playlist file get a refusal that quotes nothing, while hidden files, links and FIFOs are passed over. A
-# second run leaves every song, playlist and media file as it is. A ProPresenter 6 `.pro6` that names no title is brought over
+# second run leaves every song, playlist and media file as it is. Songs, playlists and pictures that share a name, or
+# have one with no Latin letters, each come over apart, then and when more are added since. A ProPresenter 6 `.pro6` that names no title is brought over
 # under its file's name.
 # Paths: ^crates/cli/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
@@ -177,6 +178,36 @@ midweek = playlist("Midweek", 1, items=[item("Plain", presentation_local("Librar
 root = playlist("root", 4, children=[playlist("Sundays", 2, children=[easter]), midweek])
 put(os.path.join(lists, "Presentation"), ld(1, ld(1, "made-up app info")) + vi(2, 1) + ld(3, root))
 put(os.path.join(lists, "Stage"), ld(3, b"MARKER") + b"\xff" * 11 + b"\x01")
+
+# A second library, whose songs, playlists and pictures share names.
+d = os.path.join(sys.argv[1], "Clashes")
+
+def made(path, data):
+    os.makedirs(os.path.dirname(os.path.join(d, path)), exist_ok=True)
+    put(os.path.join(d, path), data)
+
+def worded(words, title=""):
+    return ld(3, title) + (ld(14, ld(3, title)) if title else b"") + group("G-1", "Verse 1", "C-1") + cue("C-1", words)
+
+made("Libraries/Default/Tide Song (Acoustic).pro", worded("Acoustic tide words", "Tide Song"))
+made("Libraries/Default/Tide Song.pro", worded("Full band tide words", "Tide Song"))
+for library in ("Evening", "Morning"):
+    made(f"Libraries/{library}/Quay.pro", worded(f"{library} quay words"))
+    made(f"Libraries/{library}/Shared.pro", worded("The same words in both"))
+for n, picture in enumerate(("A/Slide1", "B/Slide1", "C/Slide1", "A/환영", "A/광고")):
+    made(f"Media/{picture}.png", png(40 * n, 90, 200))
+there = "file:///Users/someone/Documents/ProPresenter/"
+song = lambda path: item(path, presentation_url(there + "Libraries/" + path.replace(" ", "%20") + ".pro"))
+picture = lambda path: item(path, media_cue("Q-" + path, there + "Media/" + path + ".png"))
+january = playlist("January", 2, children=[playlist("Sunday Morning", 1, items=[
+    song("Default/Tide Song"), song("Default/Tide Song (Acoustic)"), song("Morning/Quay"), song("Evening/Quay"), song("Morning/Shared")])])
+february = playlist("February", 2, children=[playlist("Sunday Morning", 1, items=[
+    picture("B/Slide1"), picture("A/Slide1"), picture("A/환영"), picture("A/광고")])])
+march = playlist("March", 2, children=[playlist("Sunday Morning", 1, items=[picture("C/Slide1"), picture("A/Slide1")])])
+korean = [playlist("주일 예배", 1, items=[song("Default/Tide Song")]), playlist("수요 예배", 1, items=[song("Morning/Quay")])]
+os.makedirs(os.path.join(d, "Playlists"))
+put(os.path.join(d, "Playlists", "Presentation"), ld(3, playlist("root", 4, children=[january, february, *korean])))
+put(os.path.join(sys.argv[1], "later"), ld(3, playlist("root", 4, children=[march, january, february, *korean])))
 PY
 
 LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
@@ -240,6 +271,47 @@ sys.exit(0 if rows.get("Libraries/Default/Lamplit Shore.pro") == "Lamplit Shore 
 "$cli" media list > "$evidence/media-again.out" 2>&1
 python3 -I -c 'import json,sys; sys.exit(0 if len(json.load(open(sys.argv[1]))["media"]) == 2 else 1)' "$evidence/media-again.out" \
   && ok "the second run brings no media file twice" || fail "Media after the second run: $(head -c 400 "$evidence/media-again.out")"
+
+# Every playlist of the clashing library, each song as its words and each picture as its name in Media.
+clashes() {
+  "$cli" propresenter bring "$files/Clashes" > "$evidence/$1.out" 2> "$evidence/$1.err"
+  "$cli" playlist list > "$evidence/$1-playlists.out" 2>&1
+  "$cli" media list > "$evidence/$1-media.out" 2>&1
+  for id in $("$cli" song list | python3 -I -c 'import json,sys; print(" ".join(s["id"] for s in json.load(sys.stdin)["songs"]))'); do "$cli" song show "$id"; done > "$evidence/$1-songs.out" 2>&1
+  python3 -I - "$evidence/$1" "$2" "$3" "$4" > "$evidence/$1-check.txt" <<'PY'
+import json, sys
+at, new, songs, pictures = sys.argv[1:]
+said = [r["said"] for r in json.load(open(at + ".out"))]
+playing = {s["id"]: s["sections"][0]["text"] for s in map(json.loads, open(at + "-songs.out"))}
+playing |= {m["id"]: m["name"] for m in json.load(open(at + "-media.out"))["media"]}
+lists = {}
+for p in json.load(open(at + "-playlists.out"))["playlists"]:
+    lists.setdefault((p.get("folder"), p["name"]), []).append([playing.get(i.get("song") or i.get("media")) for i in p["items"]])
+want = {
+    ("January", "Sunday Morning"): [["Full band tide words", "Acoustic tide words", "Morning quay words", "Evening quay words", "The same words in both"]],
+    ("February", "Sunday Morning"): [["Slide1 (B)", "Slide1 (A)", "환영", "광고"]],
+    (None, "주일 예배"): [["Full band tide words"]],
+    (None, "수요 예배"): [["Morning quay words"]],
+}
+if new == "March":
+    want["March", "Sunday Morning"] = [["Slide1 (C)", "Slide1 (A)"]]
+bad = [f"{k}: {lists.get(k)}" for k, v in want.items() if lists.get(k) != v]
+added = lambda what: sum(row.startswith("Added") and what in row for row in said)
+if (added("to Songs"), added("playlist")) != (int(songs), {"all": 4, "March": 1, "none": 0}[new]):
+    bad.append(f"rows {said}")
+if len(playing) != 3 + 2 + 5 + int(pictures):
+    bad.append(f"songs and media {sorted(playing)}")
+print("ok" if not bad else "; ".join(bad))
+PY
+  [ "$(cat "$evidence/$1-check.txt")" = ok ]
+}
+clashes clash all 5 4 \
+  && ok "songs with one title, songs, playlists and pictures of one name, and playlists and pictures named in Korean each come over apart, each playlist playing its own, while a song filed in two libraries comes once" || fail "names that clash: $(head -c 900 "$evidence/clash-check.txt" "$evidence/clash.err")"
+clashes clash-again none 0 4 \
+  && ok "bringing them again adds nothing" || fail "names that clash, again: $(head -c 900 "$evidence/clash-again-check.txt")"
+setup cp "$files/later" "$files/Clashes/Playlists/Presentation"
+clashes clash-later March 0 5 \
+  && ok "a playlist added since, ahead of those of its name and with a picture of a name already here, comes over with its own picture" || fail "a later playlist: $(head -c 900 "$evidence/clash-later-check.txt")"
 
 "$cli" propresenter bring "$files/absent" > "$evidence/absent.out" 2> "$evidence/absent.err"
 code=$?

@@ -304,6 +304,16 @@ impl Workspace {
             },
             Some(("presentation", presentation)) => ProItem::Presentation {
                 name,
+                library: at(presentation, "document_path")
+                    .and_then(|path| {
+                        urls(path)
+                            .first()?
+                            .text()
+                            .rsplit('/')
+                            .nth(1)
+                            .map(str::to_owned)
+                    })
+                    .unwrap_or_default(),
                 file: at(presentation, "document_path")
                     .and_then(|path| urls(path).first().map(|url| stem(url.text()).to_owned()))
                     .unwrap_or_default(),
