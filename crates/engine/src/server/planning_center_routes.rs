@@ -230,9 +230,9 @@ async fn pulled(
     name: Label,
     cues: Vec<Cue>,
 ) -> (Result<Playlist, StoreError>, Taken) {
-    use super::planning_center_sync::{bring, live_at, ours_in};
+    use super::planning_center_sync::{before, bring, live_at};
     if shared.songs.playlist(&id).is_none() {
-        let (items, taken) = bring(shared, &[], cues, &[], None);
+        let (items, taken) = bring(shared, &[], cues, Taken::default(), None);
         let made = shared.songs.playlist_create(Playlist {
             id,
             name,
@@ -244,8 +244,8 @@ async fn pulled(
     let live = live_at(shared, &id).await;
     let mut taken = Taken::default();
     let saved = shared.songs.playlist_change(&id, |playlist| {
-        let ours = ours_in(shared, &id, &playlist.items);
-        let (items, made) = bring(shared, &playlist.items, cues, &ours, live);
+        let was = before(shared, &id, &playlist.items);
+        let (items, made) = bring(shared, &playlist.items, cues, was, live);
         playlist.name = name;
         playlist.items = items;
         taken = made;

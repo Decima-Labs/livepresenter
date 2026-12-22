@@ -3,7 +3,10 @@
 # changes, checking the engine every 2 seconds, and checks that a pulled plan is linked to its playlist, that a change
 # to the plan reaches the playlist on the engine's own check with nothing asked, that `planning-center links` names
 # what was added, removed and changed and whether the order moved, that items still in the plan keep the theme the
-# operator set and take the plan's new arrangement, that an item the operator added stays after the item it followed,
+# operator set and take the plan's new arrangement, that an arrangement or header colour the operator set stays through
+# a change to another item, a pull and a plan that stops naming an arrangement, while one the plan itself changes still
+# arrives, for a live song once it's off the screens and after an update from a build that kept no arrangements, that an
+# item the operator added stays after the item it followed,
 # that the live item the plan dropped stays exactly where it was and is named as held, with the screens and the
 # playlist place still on it, that once it's off the screens the next check takes it out, that pulling the plan again
 # keeps the operator's item and a live item the plan dropped, that a plan Planning Center can't read leaves the playlist as it
@@ -120,7 +123,8 @@ PY
 
 # plan-<n>.json are the plan as it changes. One: a header, Harbour Lights (the library's Lanterns by CCLI number),
 # a welcome and Morning Sails. Two: Harbour Lights dropped, an offering added, Morning Sails in a new arrangement.
-# Three: the offering moved to the top.
+# Three: the offering moved to the top. Four on follow two, each with one more announcement: four adds only that, five
+# and six sing Morning Sails in Slow, seven in Long again, and eight names it no arrangement.
 setup python3 -I - "$scratch" <<'PY'
 import copy, json, sys
 def item(id, title, kind, song=None, arrangement=None):
@@ -143,7 +147,12 @@ sails = lambda a: item("4", "Morning Sails", "song", "s2", a)
 one = plan([header, lights, welcome, sails("a2")], arrangement("a2", "Short", ["Verse 1"]))
 two = plan([header, welcome, offering, sails("a3")], arrangement("a3", "Long", ["Verse 1", "Chorus", "Verse 1"]))
 three = plan([offering, header, welcome, sails("a3")], arrangement("a3", "Long", ["Verse 1", "Chorus", "Verse 1"]))
-for n, p in [(1, one), (2, two), (3, three)]:
+slow, long = arrangement("a5", "Slow", ["Chorus"]), arrangement("a3", "Long", ["Verse 1", "Chorus", "Verse 1"])
+def later(n, a, named):
+    notes = [item(f"n{i}", f"Announcement {i}", "item") for i in range(4, n + 1)]
+    return n, plan([header, welcome, offering, sails(a), *notes], named)
+for n, p in [(1, one), (2, two), (3, three), later(4, "a3", long), later(5, "a5", slow), later(6, "a5", slow),
+             later(7, "a3", long), later(8, None, long)]:
     json.dump(p, open(f"{sys.argv[1]}/plan-{n}.json", "w"))
 for id, title, ccli in [("lanterns", "Lanterns", 1234567), ("morning-sails", "Morning Sails", None), ("evening", "Evening Hymn", None)]:
     s = {"id": id, "title": title, "author": "A. Example", "copyright": "Public domain (made up for testing)",
@@ -159,10 +168,13 @@ python3 -I "$scratch/pco.py" "$scratch" "$app_id" "$secret" 2>> "$log" &
 server_pid=$!
 wait_for "the stand-in Planning Center to listen" '[ -s "$scratch/port" ]' 'ls "$scratch"'
 
-LIVEPRESENTER_PLANNING_CENTER_URL="http://127.0.0.1:$(cat "$scratch/port")" LIVEPRESENTER_KEYCHAIN="$keychain" \
-  LIVEPRESENTER_PLANNING_CENTER_EVERY_S=2 "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
-engine_pid=$!
-wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+start_engine() {
+  LIVEPRESENTER_PLANNING_CENTER_URL="http://127.0.0.1:$(cat "$scratch/port")" LIVEPRESENTER_KEYCHAIN="$keychain" \
+    LIVEPRESENTER_PLANNING_CENTER_EVERY_S=2 "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
+  engine_pid=$!
+  wait_engine "$engine_pid" "$home"
+}
+start_engine && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 
 "$cli" planning-center connect --app-id "$app_id" < "$scratch/secret" > /dev/null 2>> "$log" || fail "connecting"
 for song in lanterns morning-sails evening; do run song add "$scratch/$song.json" > /dev/null; done
@@ -220,6 +232,48 @@ run planning-center import --service-type 111 --plan 9001 > "$evidence/again-liv
   && ok "pulling a plan that dropped the live item keeps it where it is" || fail "pulled again while live: $(names); live $(live)"
 run live clear > /dev/null
 wait_for "the next check to take the held item out" '[ "$(names)" = "Worship | Welcome | evening | Offering | morning-sails" ]' 'names'
+
+# The arrangement Morning Sails is sung in, then the Worship header's colour.
+by_hand() { run playlist show planning-center-9001 | jq_ '"%s %s" % ([c.get("arrangement") for c in v["items"] if c.get("song") == "morning-sails"][0], [c.get("color") for c in v["items"] if c.get("title") == "Worship"][0])'; }
+sing_short() { run playlist arrangement planning-center-9001 4 Short > /dev/null; }
+plan_changes() {
+  setup cp "$scratch/plan-$1.json" "$scratch/items.json"
+  run planning-center sync > "$evidence/plan-$1.out"
+}
+sing_short
+run playlist remove planning-center-9001 0 > /dev/null
+run playlist add planning-center-9001 '{"kind":"header","title":"Worship","color":"#cc3333"}' > /dev/null
+run playlist move planning-center-9001 4 0 > /dev/null
+[ "$(by_hand)" = "Short #cc3333" ] && ok "the operator sings Morning Sails in Short and colours the Worship header" || fail "set by hand: $(by_hand); $(names)"
+plan_changes 4
+[ "$(by_hand)" = "Short #cc3333" ] && [ "$(names)" = "Worship | Welcome | evening | Offering | morning-sails | Announcement 4" ] \
+  && ok "an announcement added to the plan arrives and leaves both as the operator set them" || fail "after an unrelated change: $(by_hand); $(names)"
+run planning-center import --service-type 111 --plan 9001 > /dev/null
+[ "$(by_hand)" = "Short #cc3333" ] && ok "and so does pulling the plan again" || fail "after pulling again: $(by_hand)"
+run playlist go planning-center-9001 4 > /dev/null
+plan_changes 5
+[ "$(by_hand)" = "Short #cc3333" ] && [ "$(live)" = "morning-sails 4" ] && ok "a new arrangement in the plan leaves the song alone while it's live" || fail "after a change to the live song: $(by_hand); live $(live)"
+run live clear > /dev/null
+plan_changes 6
+[ "$(by_hand)" = "Slow #cc3333" ] && ok "and arrives with the plan's next change once it's off the screens" || fail "the plan's own new arrangement: $(by_hand)"
+
+stop_pid "$engine_pid"
+setup python3 -I - "$home/planning-center-links.json" <<'PY'
+import json, sys
+links = json.load(open(sys.argv[1]))
+for kept in links:
+    kept.pop("sung", None)
+with open(sys.argv[1], "w") as file:
+    json.dump(links, file)
+PY
+start_engine && ok "the engine starts on links an older build kept" || fail "the engine never started on older links; $(tail -c 300 "$evidence/engine.log")"
+run planning-center sync > /dev/null
+plan_changes 7
+[ "$(by_hand)" = "Long #cc3333" ] && ok "and still takes the plan's new arrangement" || fail "the plan's new arrangement after an update: $(by_hand)"
+sing_short
+plan_changes 8
+[ "$(by_hand)" = "Short #cc3333" ] && ok "a plan that stops naming an arrangement leaves the operator's" || fail "after the plan named no arrangement: $(by_hand)"
+plan_changes 2
 
 before="$(names)"
 setup_to "$scratch/mode" echo down
