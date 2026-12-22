@@ -653,8 +653,8 @@ print("same" if len(old) == 1 and len(new) == 1 and new[0]["id"] != "last-week" 
 start_app per-kept
 ask per-kept 'await d.until(s=>s.link==="up"&&s.per==="1")'
 ask per-fit 'd.$("#perSlide [data-per=\"\"]").click();await d.until(s=>s.per==="")'
-wait_for 'the engine to clear Per slide' '[ "$("$cli" settings show 2>> "$log")" = "{\"logo\":\"red\"}" ]'
-[ "$(cat "$evidence/settings-one.json")" = '{"verses_per_slide":1,"logo":"red"}' ] && [ "$(ui per-kept per)" = 1 ] && [ "$("$cli" settings show 2>> "$log")" = '{"logo":"red"}' ] \
+wait_for 'the engine to clear Per slide' '[ "$("$cli" settings show 2>> "$log")" = "{\"bible\":\"loop\",\"logo\":\"red\"}" ]'
+[ "$(cat "$evidence/settings-one.json")" = '{"verses_per_slide":1,"bible":"loop","logo":"red"}' ] && [ "$(ui per-kept per)" = 1 ] && [ "$("$cli" settings show 2>> "$log")" = '{"bible":"loop","logo":"red"}' ] \
   && ok "Per slide is kept in the engine's settings: 1 verse comes back pressed after a restart, and As many as fit clears it, leaving the logo" \
   || fail "Per slide setting: the engine kept $(cat "$evidence/settings-one.json"), after a restart the app pressed $(ui per-kept per), then $("$cli" settings show 2>&1)"
 

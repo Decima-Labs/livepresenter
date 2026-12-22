@@ -69,7 +69,7 @@ const app = {
   // The playlist slide a picture, video or live input went up over, which Next goes back to.
   setAside: null,
   background: null,
-  libraryLoading: false,
+  libraryLoading: null,
   libraryEdits: 0,
   // Settings writes saveSettings has sent and the engine hasn't answered yet.
   settingsWrites: 0,
@@ -540,8 +540,10 @@ function slideFace(s) {
 
 // What's wrong with a cue before it goes live, as { label, head, why, relink }, or null when nothing is.
 function cueWarning(cue) {
-  const media = [cue?.media, cue?.background, cue?.track?.media].find((id) => id && app.missingMedia?.has(id));
-  const what = media === cue?.media ? "file" : media === cue?.background ? "background" : "backing track";
+  const own = (item) => item.uses.some((use) => use.song === cue?.song && (use.kind === "slide" || (use.kind === "song" && !cue.background)));
+  const media = [cue?.media, cue?.background, cue?.track?.media].find((id) => id && app.missingMedia?.has(id))
+    ?? (cue?.kind === "song" ? [...(app.missingMedia?.values() ?? [])].find(own)?.media : undefined);
+  const what = media === cue?.media ? "file" : media === cue?.background ? "background" : media === cue?.track?.media ? "backing track" : "own background or a picture on one of its slides";
   const shared = media && sharedMedia().find((item) => item.id === media);
   if (shared?.problem) {
     return { label: "Missing", head: "Not on this Mac", why: `Its ${what} is in the shared library but isn't here: ${shared.problem}. Choose Relink… to pick a copy of it yourself, or Find missing files… to pick a folder that holds one.`, relink: media };
@@ -554,8 +556,12 @@ function cueWarning(cue) {
   }
   const gone = cue?.kind === "song" && app.library.songs?.list && !named("songs", cue.song) ? "song"
     : cue?.kind === "scripture" && app.library.bibles?.list && !named("bibles", cue.bible) ? "Bible"
+    : cue?.kind === "layout" && lay.stored?.list && !lay.stored.list.some((layout) => layout.id === cue.layout) ? "layout"
     : cue?.kind === "timer" && app.timerNames && !app.timerNames.has(cue.timer) ? "timer" : null;
   if (gone) return { label: "Missing", head: `The ${gone} is gone`, why: `This ${gone} isn't in the library any more, so Next passes over it. Remove the item, or put another in its place.`, relink: null };
+  if (cue?.kind === "input" && app.inputs && !app.inputs.some((input) => input.input === cue.input)) {
+    return { label: "Not connected", head: "Not connected", why: "This camera or capture card wasn't connected when the app last looked, so Next passes over it. Plug it in, then choose Playlists to look again.", relink: false };
+  }
   if (cue?.kind === "placeholder") {
     return { label: "Not in library", head: "Not in the library", why: "It keeps its place in the playlist, but nothing in the library goes with it yet. Choose Fill with… to put a song, presentation, video or music in its place.", relink: false };
   }
@@ -580,10 +586,12 @@ function playlistBadges(playlist) {
   const warnings = playlist.items.map(cueWarning).filter(Boolean);
   const missing = warnings.filter((w) => w.label === "Missing").length;
   const arriving = warnings.filter((w) => w.arriving).length;
-  const unfilled = warnings.length - missing - arriving;
+  const unplugged = warnings.filter((w) => w.label === "Not connected").length;
+  const unfilled = warnings.length - missing - arriving - unplugged;
   return [
     ...(missing ? [warnBadge({ label: `${missing} missing`, why: "Some of what it needs isn't in this Mac's library." })] : []),
     ...(arriving ? [warnBadge({ label: `${arriving} arriving`, why: "Some of its media is still on its way from the shared library; the rest goes live now." })] : []),
+    ...(unplugged ? [warnBadge({ label: `${unplugged} not connected`, why: "Some of its cameras or capture cards aren't connected." })] : []),
     ...(unfilled ? [warnBadge({ label: `${unfilled} to fill`, why: "Some of its items have nothing from the library yet. Open each and choose Fill with…" })] : []),
   ];
 }
@@ -730,7 +738,7 @@ function cueRow(cue, meta, from = null) {
   if (cue.kind === "media" && named("media", cue.media)?.kind === "audio") soundRow(button, cue.media, () => pickCue(cue, from, null, true));
   button.browse = () => (hintsInstead(cue, from) ? hintRow(from) : pickCue(cue, from));
   button.addEventListener("contextmenu", (event) => {
-    const lead = cueItems(cue, 0, from);
+    const lead = [...cueItems(cue, 0, from), ...(from && libraryReady() ? [{ label: "Remove from playlist", run: () => removeItem(from) }] : [])];
     if (cue.kind !== "song") {
       if (lead.length) openMenu(menuAt(event, button), lead);
       return event.preventDefault();
@@ -832,10 +840,9 @@ async function buildSample() {
     const song = await invoke("song_file_import", new TextEncoder().encode(SAMPLE_SONG), { headers: { "x-format": "songselect" } });
     const upload = await sendPicked(await sampleAnnouncement());
     const media = await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": mediaIdFor("welcome"), "x-name": "Welcome" } });
-    const bibles = shelfList("bibles");
-    const bible = bibles.find((b) => b.id === "kjv") ?? bibles[0];
+    const bible = defaultBible();
     const items = [{ kind: "song", song: song.id },
-      ...(bible ? [{ kind: "scripture", bible: bible.id, passage: { book: "John", chapter: 3, verses: { first: 16, last: 17 } } }] : []),
+      ...(bible ? [{ kind: "scripture", bible, passage: { book: "John", chapter: 3, verses: { first: 16, last: 17 } } }] : []),
       { kind: "media", media: media.id }];
     const playlist = await invoke("playlist_create", { name: "Sample service", items });
     storePlaylist(playlist);
@@ -962,6 +969,8 @@ function mediaShelf(items, find) {
 }
 
 function binNamer() {
+  queueMicrotask(() => app.namingBin && document.activeElement !== app.namingBin && app.namingBin.focus());
+  if (app.namingBin !== true) return app.namingBin;
   const input = el("input", { className: "input binname", type: "text", placeholder: "Folder name", maxLength: 80, "aria-label": "New folder's name" });
   const done = (keep) => {
     const name = input.value.trim();
@@ -974,8 +983,8 @@ function binNamer() {
     if (event.key === "Enter") { event.preventDefault(); done(true); }
     if (event.key === "Escape") { event.preventDefault(); done(false); }
   });
-  input.addEventListener("blur", () => { if (app.namingBin) done(true); });
-  queueMicrotask(() => input.focus());
+  input.addEventListener("blur", () => { if (app.namingBin && input.isConnected) done(true); });
+  app.namingBin = input;
   return input;
 }
 
@@ -1401,7 +1410,7 @@ async function turnOnce(id, how) {
   offerPlUndo(`${said} ⌘Z ${how === "flip" ? "flips" : "turns"} it back.`, back, asItCame(was) ? `Put ${item.name} back as it came.` : `Put ${item.name} back, ${turnText(was).toLowerCase()}.`);
 }
 
-const REPLACE_TAKES = { image: ".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff", video: ".mp4,.mov,.m4v", presentation: ".pptx,.pdf" };
+const REPLACE_TAKES = { image: ".png,.jpg,.jpeg,.heic,.heif,.webp,.bmp,.tif,.tiff", video: ".mp4,.mov,.m4v", presentation: ".pptx,.pdf" };
 const KIND_WORDS = { image: "a picture", video: "a video", presentation: "a presentation", audio: "a sound" };
 
 function fileKind(name) {
@@ -1458,7 +1467,7 @@ function offerReplaceUndo(id, old, name, turned, text) {
       await invoke("media_swap", { id, with: old });
       toast(turned ? `Put back ${name}, ${turned}` : `Put back ${name}`);
     } catch (fault) {
-      showError(faultText(fault));
+      return offerReplaceUndo(id, old, name, turned, `${name} wasn't put back: ${faultText(fault)} Undo tries again.`);
     }
     forgetMedia(old);
     await shownAgain(id);
@@ -2021,22 +2030,20 @@ async function importDropped(files) {
   }
   for (const file of files) {
     const kind = importKind(file.name);
-    if (!DROPPED.includes(kind) || file.size > importLimit(kind)) {
-      left.push(file.name);
-      continue;
-    }
     try {
+      if (!DROPPED.includes(kind)) throw { detail: "Only pictures, video, sound, PDFs and PowerPoint come in this way." };
+      if (file.size > importLimit(kind)) throw overLimit(file, kind);
       came.push(await importDeck({ file, name: file.name }));
       cues.push({ kind: "media", media: came.at(-1).id });
-    } catch {
-      left.push(file.name);
+    } catch (fault) {
+      left.push(`${file.name}: ${faultText(fault)}`);
     }
   }
   app.lossy = came.filter(lossSaid);
   const lost = lossesSaid(came);
   if (lost) showError(lost);
   await loadLibrary();
-  if (left.length) toast(`Left out ${left.join(", ")}: only pictures, video, sound, PDFs and PowerPoint under the size limit come in this way.`);
+  if (left.length) toast(`Left out ${left.join(" ")}`);
   return { cues, lost };
 }
 
@@ -3095,11 +3102,20 @@ function sheetMenu(button, cue, at, from) {
   });
 }
 
+// The translation picked last, on this Mac or in the engine's settings, else the King James as the best known.
+function defaultBible() {
+  const held = shelfList("bibles").map((bible) => bible.id);
+  return [app.lastBible, app.settings?.bible, "kjv"].find((id) => held.includes(id)) ?? held[0];
+}
+
 function pickBible(bible) {
   // Going from one translation to another keeps the typed passage and opens it in the new one.
   if (app.pick.kind !== "bible") $("#ref").value = "";
   app.pick = { kind: "bible", bible, cue: null };
-  app.lastBible = bible;
+  if (bible !== defaultBible()) {
+    app.lastBible = bible;
+    if (app.settings) saveSettings({ bible }).catch((fault) => console.warn("The translation wasn't kept", fault));
+  }
   fillSecond();
   app.refTicket += 1;
   app.refFault = null;
@@ -3119,14 +3135,14 @@ function findPassage(bible, reference) {
 }
 
 // Enter in the Bible shelf's search box: a translation's name opens that translation, and anything else is a
-// reference opened in the last translation used, or the first, so "John 3:16" then Enter shows its slides.
+// reference opened in the last translation picked, so "John 3:16" then Enter shows its slides.
 function openTyped() {
   const find = $("#find").value.trim();
   const bibles = shelfList("bibles");
   const named = bibles.find((bible) => folded(bible.name).includes(folded(find)) || folded(bible.id) === folded(find));
   if (named) return pickBible(named.id);
-  const bible = bibles.find((b) => b.id === app.lastBible) ?? bibles[0];
-  if (bible) findPassage(bible.id, find);
+  const bible = defaultBible();
+  if (bible) findPassage(bible, find);
 }
 
 function pickWords() {
@@ -3139,10 +3155,14 @@ function pickWords() {
 // Read apart from the library: listing the Mac's cameras asks FFmpeg, too slow to hold up every shelf.
 async function loadInputs() {
   const read = await invoke("inputs").catch((fault) => ({ fault }));
-  app.inputs = read.inputs ?? app.inputs ?? [];
+  app.inputs = read.inputs ?? app.inputs;
   app.inputsFault = read.fault;
   app.loaded += 1;
   renderShelf();
+}
+
+function usesInputs() {
+  return shelfList("playlists").some((playlist) => playlist.items.some((cue) => cue.kind === "input"));
 }
 
 // Every settings write goes through here. A library read under way while the engine keeps one may hold the
@@ -3160,9 +3180,11 @@ async function saveSettings(change) {
   }
 }
 
-async function loadLibrary() {
-  if (app.libraryLoading) return;
-  app.libraryLoading = true;
+function loadLibrary() {
+  return (app.libraryLoading ??= readLibrary());
+}
+
+async function readLibrary() {
   const edits = app.libraryEdits;
   const [answers, missing] = await Promise.all([
     Promise.all(SHELVES.map((shelf) => invoke(shelf).then((body) => ({ list: (shelf === "media" ? readableMedia : (list) => list)(body[shelf]?.filter((item) => !app.leaving.has(item.id))) }), (fault) => ({ fault })))),
@@ -3179,10 +3201,15 @@ async function loadLibrary() {
   // The library is read again every 15 polls; drawing every shelf afresh each time when nothing
   // changed grew the web view by about 300 MB an hour with 200 songs.
   const held = (list, gone, kept) => JSON.stringify([list, gone && [...gone], kept]);
-  const timersNow = JSON.stringify([...(app.timerNames ?? [])]);
+  const layouts = (await invoke("layouts").catch(() => null))?.layouts;
+  if (layouts && !sameJson(layouts, lay.stored?.list)) {
+    lay.stored = { list: layouts };
+    fillLayoutPick();
+  }
+  const timersNow = JSON.stringify([[...(app.timerNames ?? [])], lay.stored?.list?.map((layout) => layout.id)]);
   const same = held(answers, missing, [settings ?? app.settings, links]) === held(SHELVES.map((shelf) => app.library[shelf]), app.missingMedia, [app.settings, app.pcoLinks])
     && app.timersDrawn === timersNow;
-  app.libraryLoading = false;
+  app.libraryLoading = null;
   // A rename or delete that landed while the shelves were being read is newer than what they said,
   // so that answer is dropped and the shelves read again.
   if (app.libraryEdits !== edits) return loadLibrary();
@@ -3221,6 +3248,7 @@ async function loadLibrary() {
   renderBiblePane();
   freshSlides();
   if (settings) offerWelcome();
+  if (!app.inputs && usesInputs()) loadInputs();
 }
 
 // The first launch offers three ways in, then where each screen goes. It's a card, not a sheet,
@@ -3740,10 +3768,15 @@ async function trackTime() {
   return status?.playing?.media === app.record?.media ? status.playing.position_ms : null;
 }
 
+// Each time belongs to the slide it brought up, so going back takes off the times past that slide, and a switched-off
+// slide Next steps over goes by a moment before the one it lands on.
 function keepTime(was, live, at) {
-  const key = app.record?.key;
-  if (at === null || cueKey(was.cue) !== key || cueKey(live?.cue) !== key || live.index <= was.index) return;
-  app.record.times.push(at);
+  const record = app.record;
+  if (!record || cueKey(was.cue) !== record.key || cueKey(live?.cue) !== record.key) return;
+  const { times } = record;
+  const past = at !== null && live.index > was.index;
+  times.splice(past ? live.index - 1 : live.index);
+  if (past) while (times.length < live.index) times.push(Math.max(0, at - (live.index - 1 - times.length)));
   renderTrack();
 }
 
@@ -4155,14 +4188,13 @@ async function createPlaylist() {
   toast(cue ? `Made ${made.name} with ${cueLabel(cue)} in it` : `Made ${made.name}`);
 }
 
-// Remove acts on the playlist item that's open. Undo puts it back whole, open and live again if it still was.
-async function removeItem() {
-  const from = app.pick.from;
+// Undo puts the item back whole, open and live again if it still was.
+async function removeItem(from = app.pick.from) {
   const list = from && named("playlists", from.playlist);
   const cue = list?.items[from.at];
   if (!cue || app.link !== "up") return;
   const { playlist, at } = from;
-  const open = app.pick.cue;
+  const open = app.pick.from?.playlist === playlist && app.pick.from.at === at ? app.pick.cue : null;
   const live = app.liveFrom?.playlist === playlist && app.liveFrom.at === at ? app.liveFrom : null;
   if (!await takeOut(playlist, at)) return;
   const back = async () => {
@@ -4175,7 +4207,7 @@ async function removeItem() {
     }
     storePlaylist(stored, inserted(at));
     if (live && !app.liveFrom && cueKey(liveCue()?.cue) === live.key) keepLiveFrom(live);
-    if (app.pick.cue === open && !app.pick.from) pickCue(cue, { playlist, at });
+    if (open && app.pick.cue === open && !app.pick.from) pickCue(cue, { playlist, at });
     return true;
   };
   offerPlUndo(`Removed ${cueLabel(cue)} from ${list.name}. ⌘Z puts it back.`, back, `Put ${cueLabel(cue)} back in ${list.name}`);
@@ -5022,7 +5054,7 @@ async function openMacros() {
 const IMPORT_KINDS = {
   usr: "songselect", txt: "songselect", cho: "songselect", chordpro: "songselect", chopro: "songselect", crd: "songselect", xml: "songselect",
   pro: "propresenter", pro6: "propresenter", pptx: "pptx", pdf: "pdf",
-  png: "image", jpg: "image", jpeg: "image", webp: "image", bmp: "image", tif: "image", tiff: "image",
+  png: "image", jpg: "image", jpeg: "image", heic: "image", heif: "image", webp: "image", bmp: "image", tif: "image", tiff: "image",
   mp4: "video", mov: "video", m4v: "video", lpbundle: "bundle", key: "keynote",
   mp3: "audio", m4a: "audio", wav: "audio", aac: "audio", flac: "audio", ogg: "audio", aif: "audio", aiff: "audio",
 };
@@ -5076,6 +5108,10 @@ function importKind(name) {
 // Pictures and video share the media limit a PowerPoint has.
 function importLimit(kind) {
   return app.importLimits[kind] ?? app.importLimits.pptx;
+}
+
+function overLimit(file, kind) {
+  return { detail: `It's ${megabytes(file.size)}, and the most this kind of file can be is ${megabytes(importLimit(kind))}` };
 }
 
 // "verse-1" reads as "Verse 1".
@@ -6292,8 +6328,10 @@ async function importDeck(imp) {
   const name = labelFor(stem);
   for (let tries = 1; ; tries += 1) {
     try {
-      if (imp.folder) return await invoke("media_folder_import", { id: mediaIdFor(stem), name, folder: imp.folder });
-      return await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": mediaIdFor(stem), "x-name": encodeURIComponent(name) } });
+      const item = imp.folder ? await invoke("media_folder_import", { id: mediaIdFor(stem), name, folder: imp.folder })
+        : await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": mediaIdFor(stem), "x-name": encodeURIComponent(name) } });
+      app.libraryEdits += 1;
+      return item;
     } catch (fault) {
       if (fault?.code !== "media_exists" || tries >= 5) throw fault;
       await loadLibrary();
@@ -6433,7 +6471,7 @@ function renderImport() {
     $("#pptxH").textContent = head;
     $("#pptxWhy").textContent = why;
     const count = imp.pictures === undefined ? what : `${imp.pictures} picture${imp.pictures === 1 ? "" : "s"}`;
-    $("#pptxFileSize").textContent = `${count} · ${megabytes(imp.size)}`;
+    $("#pptxFileSize").textContent = `${count} · ${megabytes(imp.size)}${imp.left ? ` · ${imp.left} other file${imp.left === 1 ? "" : "s"} left out` : ""}`;
     $("#pptxImport").disabled = !ready || !imp.file;
     $("#pptxImport").textContent = imp.busy ? "Adding…" : `Add to ${mediaShelfFor(imp.kind) === "audio" ? "Audio" : "Media"}`;
   }
@@ -6479,7 +6517,7 @@ async function importFolder() {
   const picked = app.importing;
   try {
     const found = await invoke("picture_folder", { folder });
-    Object.assign(picked, { size: found.bytes, pictures: found.pictures, file: folder });
+    Object.assign(picked, { size: found.bytes, pictures: found.pictures, left: found.left_out, file: folder });
   } catch (error) {
     sheetError($("#pptxErr"), error);
   }
@@ -6548,9 +6586,9 @@ async function importBatch(files) {
 
 async function importRow(row) {
   row.said = "Importing…";
-  renderBatch();
+  redrawBatchRow(row);
   try {
-    if (row.file.size > importLimit(row.kind)) throw { detail: `It's ${megabytes(row.file.size)}, and the most this kind of file can be is ${megabytes(importLimit(row.kind))}` };
+    if (row.file.size > importLimit(row.kind)) throw overLimit(row.file, row.kind);
     if (row.kind in MEDIA_SHEET) {
       const lost = lossSaid(await importDeck(row));
       const shelf = mediaShelfFor(row.kind);
@@ -6571,7 +6609,18 @@ async function importRow(row) {
   } catch (fault) {
     Object.assign(row, { said: faultText(fault), ok: false });
   }
-  renderBatch();
+  redrawBatchRow(row);
+}
+
+function redrawBatchRow(row) {
+  $("#batchList").children[app.batch.rows.indexOf(row)]?.replaceWith(batchLine(row));
+  renderBatch(false);
+}
+
+function batchLine(row) {
+  const said = el("div", {}, el("span", { className: "grow" }, el("span", { className: "k" }, row.name), el("br"), el("span", { className: row.ok === false ? "v err" : "v" }, row.said)));
+  said.dataset.state = row.ok === null ? "waiting" : row.ok ? "done" : "failed";
+  return said;
 }
 
 // A whole ProPresenter folder comes over at once: its songs, then its playlists, each row saying
@@ -6955,8 +7004,7 @@ function renderBatch(rows = true) {
   if (!rows) return;
   const report = batch.bringing && !batch.running && batch.rows.length > 0;
   const line = (row) => {
-    const said = el("div", {}, el("span", { className: "grow" }, el("span", { className: "k" }, row.name), el("br"), el("span", { className: row.ok === false ? "v err" : "v" }, row.said)));
-    said.dataset.state = row.ok === null ? "waiting" : row.ok ? "done" : "failed";
+    const said = batchLine(row);
     const action = report && row.ok && row.left?.length ? broughtAction(row) : null;
     if (action) said.append(action);
     return said;
@@ -8003,18 +8051,18 @@ function playedMs(item) {
   return (item.end_ms ?? item.duration_ms) - (item.start_ms ?? 0);
 }
 
-// "1:05", "1:05.5" or "65" seconds, as milliseconds; "" is no trim, and anything else is NaN.
+// "1:15:00", "1:05", "1:05.5" or "65" seconds, as milliseconds; "" is no trim, and anything else is NaN.
 function clockMs(text) {
   const t = text.trim();
   if (!t) return null;
-  const m = /^(?:(\d+):)?(\d+(?:\.\d+)?)$/.exec(t);
-  return m ? Math.round(((Number(m[1] ?? 0) * 60) + Number(m[2])) * 1000) : NaN;
+  const m = /^(?:(?:(\d+):)?(\d+):)?(\d+(?:\.\d+)?)$/.exec(t);
+  return m ? Math.round((Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3])) * 1000) : NaN;
 }
 
 function trimText(ms) {
   if (ms == null) return "";
-  const tenths = Math.round(ms / 100) % 10;
-  return clockText(Math.floor(ms / 1000)) + (tenths ? `.${tenths}` : "");
+  const tenths = Math.round(ms / 100);
+  return clockText(Math.floor(tenths / 10)) + (tenths % 10 ? `.${tenths % 10}` : "");
 }
 
 // Scaling, start and end belong to the media item, as volume does, so every cue of it follows.
@@ -8161,7 +8209,10 @@ function thumbsInView(root) {
   return thumbsSeen.get(root);
 }
 function mediaThumb(id) {
-  if (!mediaThumbs.has(id)) mediaThumbs.set(id, pngUrl("media_thumbnail", { id }).catch(() => null));
+  if (!mediaThumbs.has(id)) mediaThumbs.set(id, pngUrl("media_thumbnail", { id }).catch((fault) => {
+    if (fault?.kind !== "refused") mediaThumbs.delete(id);
+    return null;
+  }));
   return mediaThumbs.get(id);
 }
 
@@ -8628,10 +8679,16 @@ function faultText(fault) {
 
 // Themes are their own request, so a token without library:read still runs the screens.
 async function loadThemes() {
-  if (app.themesLoading) return;
+  // Asked for again while a read is out, as after a save, that read may be older than the save.
+  if (app.themesLoading) {
+    app.themesAgain = true;
+    return;
+  }
   app.themesLoading = true;
+  app.themesAgain = false;
   try {
     const themes = (await invoke("themes")).themes;
+    if (app.themesAgain) return;
     const held = JSON.stringify(themes);
     if (!app.themesFault && held === app.themesHeld && held === JSON.stringify(app.themes)) return;
     app.themesHeld = held;
@@ -8643,6 +8700,7 @@ async function loadThemes() {
     app.themesFault = fault;
   } finally {
     app.themesLoading = false;
+    if (app.themesAgain) loadThemes();
   }
   renderThemes();
   renderThemePane();
@@ -11351,7 +11409,7 @@ for (const button of document.querySelectorAll("#shelves [data-shelf]")) {
     app.shelf = button.dataset.shelf;
     renderShelf();
     if (app.link === "up") loadLibrary();
-    if (app.link === "up" && app.shelf === "media") loadInputs();
+    if (app.link === "up" && (app.shelf === "media" || (app.shelf === "playlists" && usesInputs()))) loadInputs();
   });
 }
 $("#find").addEventListener("input", renderShelf);
@@ -11584,6 +11642,7 @@ const KEYS = [
   { group: "Playlist", keys: ["Alt+ArrowDown"], label: "Move the open playlist item down", run: () => stepItem(1), repeats: true, when: () => app.mode === "run" && !!app.pick.from },
   { group: "Playlist", keys: ["Shift+Enter"], label: "Add the picked song to the playlist beside the library, after its live item, to run next", run: () => addPicked(true), when: canAddPicked },
   { group: "Playlist", keys: ["Enter"], label: "Add the picked song to the playlist beside the library, after its open item", run: () => addPicked(false), when: canAddPicked },
+  { group: "Playlist", keys: ["Delete", "Backspace"], label: "Take the open item out of the playlist", run: () => removeItem(), when: () => app.mode === "run" && !!app.pick.from && !locked() },
   { group: "Playlist", keys: ["Mod+z"], label: "Undo the last playlist add, replace, move or removal, group transition, or turn of what's on screen", run: undoMove, when: () => app.mode === "run" && !!app.plUndo },
   { group: "Put back", keys: ["Shift+z"], label: "Show again what Put back took down", run: () => putBack(false), when: () => app.mode === "run" },
   { group: "Put back", keys: ["z", "Mod+z"], label: "Put back what was showing before, a slide or a look, up to five changes back", run: () => putBack(), when: () => app.mode === "run", button: "#putBackBtn" },
@@ -11678,7 +11737,7 @@ function stepRow(delta) {
 
 // As ProPresenter's Control-B: the Bible shelf, with the cursor in the reference box.
 function openBibleKey() {
-  const bible = app.pick.kind === "bible" ? app.pick.bible : app.lastBible ?? shelfList("bibles")[0]?.id;
+  const bible = app.pick.kind === "bible" ? app.pick.bible : defaultBible();
   setMode("run");
   app.shelf = "bibles";
   if (!bible) {
@@ -12030,8 +12089,8 @@ $("#headName").addEventListener("change", () => {
 });
 $("#headName").addEventListener("keydown", (event) => { if (event.key === "Enter") $("#headName").blur(); });
 $("#headColor").addEventListener("change", () => changeItem((cue) => ({ ...cue, color: $("#headColor").value })));
-$("#headRemove").addEventListener("click", removeItem);
-$("#plRemove").addEventListener("click", removeItem);
+$("#headRemove").addEventListener("click", () => removeItem());
+$("#plRemove").addEventListener("click", () => removeItem());
 $("#plTransition").addEventListener("change", setItemTransition);
 $("#edGroupMove").addEventListener("change", () => {
   const e = app.edit;
