@@ -1205,8 +1205,8 @@ impl axum::serve::Listener for Capped {
     }
 }
 
-/// A connection that ends once its peer has sent and taken nothing for [`IDLE_FOR`], unless it is
-/// waiting on an answer.
+/// A connection that ends once its peer has sent nothing for [`IDLE_FOR`], not counting the time it
+/// waits on an answer.
 pub(super) struct Quiet {
     stream: TcpStream,
     deadline: Pin<Box<Sleep>>,
@@ -1227,14 +1227,14 @@ impl AsyncRead for Quiet {
                 self.deadline.as_mut().reset(Instant::now() + IDLE_FOR);
                 Poll::Ready(Ok(()))
             }
-            Poll::Pending if self.deadline.as_mut().poll(cx).is_ready() => {
+            Poll::Pending => {
                 if held(&self.waiting).contains(&self.peer) {
                     self.deadline.as_mut().reset(Instant::now() + IDLE_FOR);
-                    return self.deadline.as_mut().poll(cx).map(Ok);
                 }
-                Poll::Ready(Err(std::io::Error::from(std::io::ErrorKind::TimedOut)))
+                let timed_out = || Err(std::io::Error::from(std::io::ErrorKind::TimedOut));
+                self.deadline.as_mut().poll(cx).map(|()| timed_out())
             }
-            read => read,
+            read @ Poll::Ready(_) => read,
         }
     }
 }
@@ -1245,11 +1245,7 @@ impl AsyncWrite for Quiet {
         cx: &mut Context<'_>,
         buf: &[u8],
     ) -> Poll<std::io::Result<usize>> {
-        let wrote = Pin::new(&mut self.stream).poll_write(cx, buf);
-        if wrote.is_ready() {
-            self.deadline.as_mut().reset(Instant::now() + IDLE_FOR);
-        }
-        wrote
+        Pin::new(&mut self.stream).poll_write(cx, buf)
     }
 
     fn poll_flush(mut self: Pin<&mut Self>, cx: &mut Context<'_>) -> Poll<std::io::Result<()>> {

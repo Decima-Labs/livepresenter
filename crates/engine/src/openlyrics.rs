@@ -3,12 +3,12 @@
 //! the song keeps its chords beside the words. A verse given again in a second language is the
 //! first one's translation.
 
-use livepresenter_api::SlideText;
 use livepresenter_api::library::SongId;
 use livepresenter_api::songs::Song;
 use livepresenter_api::songselect::{
     Draft, ImportError, OPENLYRICS_NODES_MAX, SONGSELECT_MAX_BYTES, without_chords,
 };
+use livepresenter_api::{SLIDE_TEXT_MAX_CHARS, SlideText, SlideTextError};
 use roxmltree::Node;
 
 /// The song an `OpenLyrics` file holds, under `id` or one made from its title.
@@ -112,12 +112,31 @@ pub fn parse(text: &str, id: Option<SongId>) -> Result<Song, ImportError> {
         return Err(ImportError::NotOpenLyrics);
     }
     let mut song = draft.into_song(id)?;
+    song.notes = left_out(&dropped, &verses);
+    Ok(song)
+}
+
+/// A note of the languages `dropped`, and of the verses whose second one breaks a text rule.
+fn left_out(dropped: &[String], verses: &[Verse]) -> Option<SlideText> {
+    let mut left = Vec::new();
     if !dropped.is_empty() {
         let dropped = dropped.join(", ");
-        let left = format!("Left out: the words in {dropped}. A song keeps one second language.");
-        song.notes = SlideText::try_from(left).ok();
+        left.push(format!(
+            "Left out: the words in {dropped}. A song keeps one second language."
+        ));
     }
-    Ok(song)
+    let unkept = verses.iter().filter(|verse| verse.translated().is_err());
+    let unkept: Vec<_> = unkept.map(|verse| heading(&verse.name)).collect();
+    if !unkept.is_empty() {
+        let unkept = unkept.join(", ");
+        left.push(format!(
+            "Left out: the second language of {unkept}. It holds a control or invisible character, or runs past {SLIDE_TEXT_MAX_CHARS} characters."
+        ));
+    }
+    if left.is_empty() {
+        return None;
+    }
+    SlideText::try_from(left.join("\n")).ok()
 }
 
 struct Verse {
@@ -137,12 +156,12 @@ impl Verse {
             let words = slides.join("\n\n");
             let lines = words.split('\n').map(str::to_owned).collect();
             draft.sections.push((heading(&self.name), lines));
-            draft.translations.push(self.translated());
+            draft.translations.push(self.translated().ok().flatten());
         }
     }
 
     /// The translation's words, a part to each slide of the verse and any left over on the last.
-    fn translated(&self) -> Option<String> {
+    fn translated(&self) -> Result<Option<SlideText>, SlideTextError> {
         let words = |lines: &Vec<String>| {
             let words: Vec<_> = lines.iter().map(|line| without_chords(line)).collect();
             words.join("\n")
@@ -162,7 +181,8 @@ impl Verse {
             }
         }
         let text = parts.join("\n\n");
-        (!text.trim().is_empty()).then_some(text)
+        let text = (!text.trim().is_empty()).then_some(text);
+        text.map(SlideText::try_from).transpose()
     }
 }
 

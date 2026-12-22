@@ -290,8 +290,8 @@ impl Songs {
     /// The song's slides in the order it is sung, or None when the library has no such song.
     /// The cue's theme goes before the song's own, then the church's, then the starter lyrics
     /// theme, passing over any `find` no longer has. The copyright line goes on the slides the
-    /// theme puts it on, the first or last being of those switched on, and names the church's
-    /// `licence` when it has one.
+    /// theme puts it on, the first or last being of those switched on if any are, and names the
+    /// church's `licence` when it has one.
     pub fn slides(
         &self,
         id: &SongId,
@@ -310,8 +310,9 @@ impl Songs {
         let line = copyright_line(&song, licence);
         let lit = shown(&song, arrangement).map(|(.., off, _, _, _)| !off);
         let lit: Vec<bool> = lit.collect();
-        let first = lit.iter().position(|lit| *lit);
+        let first = lit.iter().position(|lit| *lit).unwrap_or(0);
         let last = lit.iter().rposition(|lit| *lit);
+        let last = last.unwrap_or(lit.len().saturating_sub(1));
         Some(
             shown(&song, arrangement)
                 .enumerate()
@@ -335,8 +336,8 @@ impl Songs {
                             }),
                             copyright: match on {
                                 Some(CopyrightOn::Every) => line.clone(),
-                                Some(CopyrightOn::First) if Some(at) == first => line.clone(),
-                                Some(CopyrightOn::Last) if Some(at) == last => line.clone(),
+                                Some(CopyrightOn::First) if at == first => line.clone(),
+                                Some(CopyrightOn::Last) if at == last => line.clone(),
                                 _ => None,
                             },
                         }

@@ -2,7 +2,7 @@
 # Proves: `settings set --ccli-licence` keeps the church's CCLI licence number and refuses 0 and one past 99999999,
 # keeping what it had. A song in a theme whose copyright line is on the first slide opens with "Title · Author ·
 # © Holder · CCLI Song # · CCLI Licence #" on its first slide only; on the last, on the last only, passing
-# over slides that are switched off; on every, on all;
+# over slides that are switched off, unless every slide is; on every, on all;
 # and in a theme without one, on none. A song with no author, holder or CCLI number shows its title alone, and with no
 # licence kept the line leaves it out. The audience frame draws the line small along the bottom of the slide that has
 # it and nothing there on a slide without it, and so does a stream in a theme of its own that asks for no line.
@@ -93,8 +93,9 @@ song = {"id": id, "title": "Harbour Lights", "theme": theme,
         "sections": [{"id": "verse-1", "text": "Lanterns on the harbour wall\n\nTide is turning, hear the call"},
                      {"id": "chorus", "text": "Bring us in, bring us in"}],
         "arrangement": ["verse-1", "chorus"]}
-if id == "dark":
-    song["sections"][0]["off"] = song["sections"][1]["off"] = [0]
+if id in ("dark", "all-off"):
+    song["sections"][0]["off"] = [0] if id == "dark" else [0, 1]
+    song["sections"][1]["off"] = [0]
 if id != "bare":
     song.update({"ccli": 1234567, "author": "A. Example", "copyright": "Made Up Music"})
 json.dump(song, open(path, "w"))
@@ -158,6 +159,13 @@ song_file dark credit-last
 "$cli" song update "$files/song-dark-credit-last.json" > /dev/null 2>> "$log"
 got="$got $(lines dark dark-last)"
 [ "$got" = "[null, $line, null] [null, $line, null]" ] && ok "with the first and last slides switched off, the line goes on the first and last that show" || fail "switched off: $got"
+song_file all-off credit-first
+"$cli" song add "$files/song-all-off-credit-first.json" > /dev/null 2>> "$log"
+got="$(lines all-off all-off-first)"
+song_file all-off credit-last
+"$cli" song update "$files/song-all-off-credit-last.json" > /dev/null 2>> "$log"
+got="$got $(lines all-off all-off-last)"
+[ "$got" = "[$line, null, null] [null, null, $line]" ] && ok "with every slide switched off, it goes on the song's own first and last" || fail "all switched off: $got"
 song_file harbour credit-every
 "$cli" song update "$files/song-harbour-credit-every.json" > /dev/null 2>> "$log"
 got="$(lines harbour every)"

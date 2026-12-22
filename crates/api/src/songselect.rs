@@ -183,7 +183,7 @@ pub struct Draft {
     /// Each section's heading and lines, in the order they are sung.
     pub sections: Vec<(String, Vec<String>)>,
     /// Each of `sections` in a second language, a part to a slide; one past the end has none.
-    pub translations: Vec<Option<String>>,
+    pub translations: Vec<Option<SlideText>>,
     /// The slides switched off in each of `sections`, counted from 0; one past the end has none.
     pub off: Vec<Vec<u16>>,
     /// The lines hold `[chord]`s, which the words leave out and the section's chords keep.
@@ -240,8 +240,6 @@ impl Draft {
             let candidate = Section::plain(wanted.clone(), text.clone(), chords);
             let slides = candidate.slides().count();
             let translation = self.translations.get(place).cloned().flatten();
-            let translation = translation.map(SlideText::try_from).transpose();
-            let translation = translation.map_err(|_| ImportError::Words)?;
             let mut off = self.off.get(place).cloned().unwrap_or_default();
             off.retain(|slide| usize::from(*slide) < slides);
             let chords = candidate.chords_fit().then_some(candidate.chords).flatten();
