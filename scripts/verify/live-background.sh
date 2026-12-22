@@ -7,7 +7,7 @@
 # playlist takes a moving background of its own, which plays behind the verses on each of its slides.
 # Owns: ^scripts/verify/live-background\.sh$
 # Paths: ^crates/(api|engine|cli|mcp)/
-# Paths: ^scripts/lgpl-ffmpeg\.sh$
+# Paths: ^scripts/(lgpl-ffmpeg|bundled-bibles)\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/live-background.sh [--bin <dir>]: launches the built engine on a scratch home with a made-up song, two pictures and a moving video, puts the video behind the live words through the CLI and MCP, reads the audience frame, and checks it holds, clears, is refused and comes back after a kill as it should, and that a Bible passage takes one too"
@@ -28,13 +28,14 @@ cli="$bin/livepresenter"
 for binary in "$engine" "$cli"; do
   [ -x "$binary" ] || { echo "live-background: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 done
+bundled_dir="$("$root/scripts/bundled-bibles.sh" --bin "$bin")" || { echo "live-background: the bundled translations aren't ready; scripts/bundled-bibles.sh says why" >&2; exit 2; }
 
 evidence="$root/evidence/live-background/$(date +%Y%m%d-%H%M%S)-$$"
 setup mkdir -p "$evidence"
 setup_into home mktemp -d "${TMPDIR:-/tmp}/live-background-home.XXXXXX"
 setup_into files mktemp -d "${TMPDIR:-/tmp}/live-background-files.XXXXXX"
 unset LIVEPRESENTER_TOKEN
-export LIVEPRESENTER_HOME="$home" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin"
+export LIVEPRESENTER_HOME="$home" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" LIVEPRESENTER_BIBLES_DIR="$bundled_dir"
 log="$evidence/steps.log"
 failures=0
 engine_pid=""
@@ -153,7 +154,7 @@ assistant armed
 [ "$(now)" = "tide 0 motion" ] && ok "once let, it puts the video behind the words" || fail "an armed assistant: $(tail -1 "$evidence/armed.out" | head -c 300), $(now)"
 
 run playlist create sunday "Sunday"
-run playlist add sunday '{"kind":"scripture","bible":"web","passage":{"book":"Psalms","chapter":23,"verses":{"first":1,"last":6}},"verses_per_slide":2,"background":"motion"}'
+run playlist add sunday '{"kind":"scripture","bible":"web","passage":{"book":"Ps","chapter":23,"verses":{"first":1,"last":6}},"verses_per_slide":2,"background":"motion"}'
 run playlist go sunday 0
 [ "$(now)" = "web 0 -" ] && wait_for "the video to play behind the verses" plays behind && ok "a passage in a playlist goes live with its moving background playing behind the verses" || fail "the passage's background: $(now), $(behind)"
 run live next

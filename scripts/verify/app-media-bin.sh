@@ -102,7 +102,7 @@ ask into "$drive"'finder(d.$("#binTiles"),0.5,'"$(file "$files/dawn.png" "Cliffs
 "$cli" media list 2>> "$log" | grep -qF '"name":"Cliffs"' && [ "$(ui into marks)" = 0 ] \
   && ok "a picture dropped from the Finder on the bin is copied into the library and shows in the bin, under its own name, whether or not its name is offered for typing over first" || fail "the Finder drop on the bin: $(cat "$evidence/into.json")"
 
-setup_to /dev/null "$cli" playlist add sunday '{"kind":"scripture","bible":"web","passage":{"book":"Psalms","chapter":23,"verses":{"first":1,"last":6}}}'
+setup_to /dev/null "$cli" playlist add sunday '{"kind":"scripture","bible":"web","passage":{"book":"Ps","chapter":23,"verses":{"first":1,"last":6}}}'
 ask verses "$drive"'const at=()=>d.$$("#shelf .item[data-at]").at(-1);await d.until(s=>s.rows.at(-1).includes("Psalm"));d.report({tag:"verses-mark",mark:drag(tile("Dawn"),at(),0.5)});await d.until(s=>s.toast.includes("behind"))'
 "$cli" playlist show sunday 2>> "$log" | python3 -I -c 'import json,sys; i=json.load(sys.stdin)["items"][-1]; sys.exit((i["kind"], i.get("background")) != ("scripture", "dawn"))' && grep -qF '"tag":"verses-mark","mark":"drop-on"' "$report" \
   && ok "a picture dropped onto a Bible passage goes behind its verses" || fail "the passage's background: $("$cli" playlist show sunday | tail -c 300), $(grep -m1 verses-mark "$report")"
