@@ -2,7 +2,7 @@
 # Proves: Gives the engine made-up displays and reads `screens displays` and the audience frame: in a window the
 # canvas is 1920 by 1080; filling a 1024 by 768 projector makes it 1440 by 1080, the words already showing are laid
 # out again in the middle of the new shape and a box centred on that canvas lands centred in the frame; so are words
-# when the same projector changes resolution, and words frozen on one shape and let go on another; with the
+# when the same projector changes resolution, and words frozen on one shape or in two languages and let go on another or in one; with the
 # chosen projector unplugged the canvas keeps its shape; a 3840 by 1080 LED wall makes it 3840 wide with a box near
 # its right edge drawn there; chosen as a window it is 1920 again, the wall's box still showing falls past its edge
 # and a message shown on the wall is laid out again in the middle; a 4:3 picture showing in the window fills the
@@ -114,7 +114,7 @@ theme() {
 import json, sys
 path, id, middle = sys.argv[1], sys.argv[2], sys.argv[3]
 text = {"color": "#ffffff", "font": "sans", "size": 100, "align": "center", "position": "middle", "margin": 60}
-theme = {"id": id, "name": id, "background": "#000000", "text": text}
+theme = {"id": id, "name": id, "background": "#000000", "text": text, "translation": {"color": "#ffffff", "size": 100}}
 if middle:
     theme["items"] = [{"frame": {"x": int(middle) - 200, "y": 40, "width": 400, "height": 200}, "content": {"kind": "shape", "shape": "rectangle", "fill": "#ff0000", "opacity": 100}}]
 json.dump({"format": "livepresenter-theme/1", "theme": theme}, open(path, "w"))
@@ -158,6 +158,12 @@ shaped thawed 1920
 measure thawed
 frame_holds thawed "size == [1920, 1080] and white and abs((white[0] + white[2]) / 2 - 960) <= 6" \
   && ok "words frozen on one shape and let go on another are laid out for the new one" || fail "words let go on another shape: $(seen thawed)"
+setup_to "$scratch/duo.json" printf '{"id":"duo","title":"Duo","theme":"bare","sections":[{"id":"v","text":"HOPE","translation":"ESPERANZA"}],"arrangement":["v"]}'
+"$cli" song add "$scratch/duo.json" > /dev/null 2>> "$log" && "$cli" live cue '{"kind":"song","song":"duo"}' > /dev/null 2>> "$log" && measure two-languages
+"$cli" live freeze > /dev/null 2>> "$log"; "$cli" live look --audience-languages first > /dev/null 2>> "$log"; "$cli" live unfreeze > /dev/null 2>> "$log"
+measure one-language
+frame_holds two-languages "white[3] - white[1] > 100" && frame_holds one-language "white[3] - white[1] < 100" \
+  && ok "words frozen in two languages and let go in one show the one" || fail "one language chosen while frozen: $(seen two-languages) then $(seen one-language)"
 plug "$mac" "$(display 2 'EPSON 4:3' 1024 768)"
 wait_for "the projector at its old resolution" "'$cli' screens displays 2>/dev/null | grep -q 1024" && "$cli" screens display audience 2 > /dev/null 2>> "$log"
 shaped projector 1440 || fail "the 4:3 canvas again"

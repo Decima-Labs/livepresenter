@@ -406,8 +406,6 @@ struct Held {
     /// own once unfrozen.
     words_cleared: WordsCleared,
     frame: Option<Picture>,
-    /// The canvas when it froze: the words that froze are laid out again if it's another shape.
-    shape: (u32, u32),
     /// Pictures of items turned while frozen, behind the words or in the layout that froze, which
     /// the screens take when unfrozen.
     turned: Vec<Turned>,
@@ -1078,16 +1076,12 @@ impl App {
         let screens = &mut self.state.screens;
         match op {
             ScreenOp::Freeze => {
-                self.held.get_or_insert_with(|| Held {
-                    shape: crate::render::canvas(),
-                    ..Held::default()
-                });
+                self.held.get_or_insert_default();
             }
             ScreenOp::Unfreeze => {
                 if let Some(held) = self.held.take()
                     && let Some(screen) = &mut self.screen
                 {
-                    let shaped = held.shape != crate::render::canvas();
                     if let Some(scene) = held.shown {
                         let moving = (!self.cut)
                             .then(|| (held_look, moved_by(screens.transitions, &self.state.live)));
@@ -1108,7 +1102,7 @@ impl App {
                                 );
                             }
                         }
-                        if let Some(scene) = self.shown.as_ref().filter(|_| shaped) {
+                        if let Some(scene) = &self.shown {
                             screen.renderer.lay_out_words(&self.state.live, scene);
                         }
                     }
