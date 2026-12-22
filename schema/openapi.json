@@ -8746,7 +8746,7 @@
             "$ref": "#/components/schemas/Label"
           },
           "words": {
-            "description": "That slide's words.",
+            "description": "That slide's words, in the language that has the wanted ones.",
             "type": [
               "string",
               "null"

@@ -17,7 +17,7 @@ use livepresenter_api::playlists::{
 use livepresenter_api::screens::{NoteText, Transition};
 use livepresenter_api::settings::LicenceNumber;
 use livepresenter_api::song_find::{SongHit, SongHits};
-use livepresenter_api::songs::{SONGS_MAX, Section, SectionId, Song, transposed};
+use livepresenter_api::songs::{SONGS_MAX, SectionId, Song, transposed};
 use livepresenter_api::theme::{CopyrightOn, Theme};
 use livepresenter_api::usage::{Day, SongUse, USAGE_MAX, UsageList};
 use livepresenter_api::{SlideText, ThemeId, home};
@@ -290,7 +290,8 @@ impl Songs {
     /// The song's slides in the order it is sung, or None when the library has no such song.
     /// The cue's theme goes before the song's own, then the church's, then the starter lyrics
     /// theme, passing over any `find` no longer has. The copyright line goes on the slides the
-    /// theme puts it on, and names the church's `licence` when it has one.
+    /// theme puts it on, the first or last being of those switched on, and names the church's
+    /// `licence` when it has one.
     pub fn slides(
         &self,
         id: &SongId,
@@ -307,7 +308,10 @@ impl Songs {
             .unwrap_or(&self.lyrics);
         let background = background.or(song.background.as_ref()).cloned();
         let line = copyright_line(&song, licence);
-        let count = shown(&song, arrangement).count();
+        let lit = shown(&song, arrangement).map(|(.., off, _, _, _)| !off);
+        let lit: Vec<bool> = lit.collect();
+        let first = lit.iter().position(|lit| *lit);
+        let last = lit.iter().rposition(|lit| *lit);
         Some(
             shown(&song, arrangement)
                 .enumerate()
@@ -331,8 +335,8 @@ impl Songs {
                             }),
                             copyright: match on {
                                 Some(CopyrightOn::Every) => line.clone(),
-                                Some(CopyrightOn::First) if at == 0 => line.clone(),
-                                Some(CopyrightOn::Last) if at + 1 == count => line.clone(),
+                                Some(CopyrightOn::First) if Some(at) == first => line.clone(),
+                                Some(CopyrightOn::Last) if Some(at) == last => line.clone(),
                                 _ => None,
                             },
                         }
@@ -353,8 +357,8 @@ impl Songs {
         })
     }
 
-    /// The first `limit` songs whose title, author and CCLI number, or one of whose slides, have
-    /// every wanted word, and whether more do.
+    /// The first `limit` songs whose title, author and CCLI number, or one of whose slides in
+    /// either language, have every wanted word, and whether more do.
     pub fn find_words(&self, wanted: &Wanted, limit: usize) -> SongHits {
         let mut found: Vec<(bool, String, SongHit)> = self
             .library
@@ -369,10 +373,13 @@ impl Songs {
                 ));
                 let slide = song
                     .sung_in(None)
-                    .flat_map(Section::slides)
+                    .flat_map(|section| section.slides().zip(section.translated_slides()))
                     .zip(0u32..)
-                    .find(|(text, _)| wanted.in_text(text))
-                    .map(|(text, at)| (at, text.to_owned()));
+                    .find_map(|((text, translation), at)| {
+                        let mut said = std::iter::once(text).chain(translation);
+                        let text = said.find(|text| wanted.in_text(text))?;
+                        Some((at, text.to_owned()))
+                    });
                 (named || slide.is_some()).then(|| {
                     let (slide, words) = slide.unzip();
                     let hit = SongHit {

@@ -45,7 +45,7 @@ pub struct SongHit {
     /// when only the title, author or CCLI number has them.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub slide: Option<u32>,
-    /// That slide's words.
+    /// That slide's words, in the language that has the wanted ones.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words: Option<String>,
 }

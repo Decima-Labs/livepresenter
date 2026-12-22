@@ -1,7 +1,8 @@
 #!/bin/bash
 # Proves: A song whose sections carry a second-language translation keeps it through `song add` and `song show`, and
 # `library slides` gives each slide the translation's part of the same place, split at blank lines like the words,
-# so an empty part leaves its slide without one and a section with none gives none. A translation with a bidi
+# so an empty part leaves its slide without one and a section with none gives none. `song find` finds the song by its
+# translation's words, giving the slide and those words. A translation with a bidi
 # character is refused without quoting it. A theme with a translation style draws the slide's translation in its
 # colour under the words, centred as a pair, and a slide without one, or a theme without the style, draws none; a
 # translation too wide for the screen shrinks to fit on one line inside the margins. `live look` chooses each
@@ -138,6 +139,10 @@ song_file harbour $'Faroles en el muro\n\n\n\nEscucha el llamado'
 got="$(python3 -I -c 'import json,sys; print(json.dumps([s.get("translation") for s in json.load(open(sys.argv[1]))["slides"]], ensure_ascii=False))' "$evidence/slides.json" 2>> "$log")"
 [ "$got" = '["Faroles en el muro", null, "Escucha el llamado", null]' ] \
   && ok "each slide carries its part of the translation, the empty part and the chorus none" || fail "the slides' translations: $got"
+
+"$cli" song find escucha > "$evidence/find.json" 2>> "$log"
+python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1]))["hits"]; sys.exit([(h["song"], h.get("slide"), h.get("words")) for h in s] != [("harbour", 2, "Escucha el llamado")])' "$evidence/find.json" 2>> "$log" \
+  && ok "a word of the translation finds the song at that slide" || fail "finding the translation: $(head -c 300 "$evidence/find.json")"
 
 song_file hostile $'Faroles \xe2\x80\xaezzplanted'
 "$cli" song add "$files/song-hostile.json" > "$evidence/hostile.out" 2> "$evidence/hostile.err"
