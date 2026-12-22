@@ -2,8 +2,8 @@
 # Proves: A generated three-second video put up from a Christmas Eve playlist with play and then
 # next set plays without Play being pressed, and when it reaches its end the playlist's next item, a
 # song, goes up at its first slide, never before the video has had time to play; set to play only,
-# it plays and holds at its end; cleared part way, nothing follows it; and a picture asked to play
-# is refused with why
+# it plays and holds at its end, as it does when music follows it, and with the logo up the next item
+# goes up under it; cleared part way, nothing follows it; and a picture asked to play is refused with why
 # Owns: ^crates/engine/src/server/run_on\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -88,22 +88,34 @@ item() { printf '{"kind":"media","media":"clip"%s}' "$1"; }
 
 make -f lavfi -i "testsrc2=s=320x180:r=30:d=3" -c:v mpeg4 "$files/clip.mp4"
 make -f lavfi -i "color=c=blue:s=64x64:d=1" -frames:v 1 "$files/pic.png"
+make -f lavfi -i "sine=d=20" "$files/tune.flac"
 setup_to "$files/song.json" printf '%s' '{"id":"o-come","title":"Come All Ye","sections":[{"id":"verse-1","text":"First verse"},{"id":"verse-2","text":"Second verse"}]}'
 
 LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
 engine_pid=$!
 wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
-for media in clip.mp4 pic.png; do
+for media in clip.mp4 pic.png tune.flac; do
   "$cli" media import "$files/$media" --id "${media%.*}" > /dev/null 2>> "$log" || fail "importing $media: $(tail -n 2 "$log")"
 done
 "$cli" song add "$files/song.json" > /dev/null 2>> "$log" || fail "adding the song: $(tail -n 2 "$log")"
 song='{"kind":"song","song":"o-come"}'
-for playlist in eve:"$(item ',"play":true,"then_next":true')" hold:"$(item ',"play":true')"; do
+for playlist in eve:"$(item ',"play":true,"then_next":true')" hold:"$(item ',"play":true')" tune:"$(item ',"play":true,"then_next":true')"; do
+  [ "${playlist%%:*}" = tune ] && song='{"kind":"media","media":"tune"}'
   "$cli" playlist create "${playlist%%:*}" "${playlist%%:*}" > /dev/null 2>> "$log" \
     && "$cli" playlist add "${playlist%%:*}" "${playlist#*:}" > /dev/null 2>> "$log" \
     && "$cli" playlist add "${playlist%%:*}" "$song" > /dev/null 2>> "$log" || fail "making playlist ${playlist%%:*}: $(tail -n 2 "$log")"
 done
 
+expect onto-tune 0 "" "a video going on to music goes up" playlist go tune 0
+wait_for --within 30 "the music after the video" '"$cli" audio status 2>> "$log" | grep -q tune' '"$cli" audio status' && hold 1
+grep -qE "^media False [0-9]{4}" <<< "$(now)" && ok "music after a video plays with the video held at its end ($(now))" || fail "with music after it the video: $(now)"
+"$cli" audio stop --fade-ms 0 > /dev/null 2>> "$log"
+setup_to /dev/null "$cli" settings set --logo pic
+setup_to /dev/null "$cli" prop show pic
+expect under-logo 0 "" "a video going on goes up under the logo" playlist go eve 0
+wait_for --within 30 "the song under the logo" '[ "$(now | cut -d" " -f1)" = song ]' now
+"$cli" live status | grep -q '"props":\[{"media":"pic"' && ok "the song follows the video under the logo, which stays up" || fail "the logo after the video: $("$cli" live status)"
+setup_to /dev/null "$cli" prop clear
 expect picture 1 "only a video plays" "a picture set to play is refused" live cue '{"kind":"media","media":"pic","play":true}'
 
 went="$(ms)"
