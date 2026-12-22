@@ -2,8 +2,9 @@
 //! from Help › Check for Updates…, and offers it on the update chip. One press downloads it,
 //! checks its signature and Developer ID, waits until nothing is live and every output is off,
 //! stops the engine, swaps the app in place and opens the new one. Another press puts a waiting
-//! update off, keeping what was downloaded, and quitting offers to install it. The library,
-//! settings and keychain items live outside the app, so they stay as they are.
+//! update off, keeping what was downloaded. Quitting with nothing live offers to install it, even
+//! with a projector on, which goes dark with the app's quit either way. The library, settings and
+//! keychain items live outside the app, so they stay as they are.
 #![expect(
     clippy::needless_pass_by_value,
     reason = "tauri hands commands their arguments by value"
@@ -324,7 +325,7 @@ pub fn holds_quit(app: &AppHandle) -> bool {
             let app = app.clone();
             tauri::async_runtime::spawn(async move {
                 let window = app.get_webview_window("main");
-                if !quiet(app.state::<crate::engine::Engine>().home()).await
+                if !quiet(app.state::<crate::engine::Engine>().home(), true).await
                     || window.is_none_or(|window| window.eval("openUpdateQuit()").is_err())
                 {
                     app.exit(0);
@@ -431,7 +432,7 @@ async fn install_when_clear(app: &AppHandle, ready: &Ready) -> Result<bool, Stri
         .map_or(QUIET, Duration::from_secs);
     let mut quiet_since: Option<Instant> = None;
     while updates.waiting() {
-        if !quiet(home.clone()).await {
+        if !quiet(home.clone(), false).await {
             quiet_since = None;
         } else if quiet_since.get_or_insert_with(Instant::now).elapsed() >= quiet_for
             && install_now(app, ready, false).await?
@@ -443,7 +444,8 @@ async fn install_when_clear(app: &AppHandle, ready: &Ready) -> Result<bool, Stri
     Ok(false)
 }
 
-/// Swaps the app for the update, and whether it did: not while anything is live or an output is on.
+/// Swaps the app for the update, and whether it did: not while anything is live, nor, unless the
+/// operator is quitting, while an output is on.
 async fn install_now(app: &AppHandle, ready: &Ready, quitting: bool) -> Result<bool, String> {
     let updates = app.state::<Updates>();
     let home = app.state::<crate::engine::Engine>().home();
@@ -456,7 +458,7 @@ async fn install_now(app: &AppHandle, ready: &Ready, quitting: bool) -> Result<b
     refuse_unless_replaceable(&bundle)?;
     crate::bundled::hold_engine(true);
     // The last look, as close to stopping the engine as it can be
-    if !quiet(home.clone()).await {
+    if !quiet(home.clone(), quitting).await {
         crate::bundled::hold_engine(false);
         updates.set(was);
         return Ok(false);
@@ -472,10 +474,12 @@ async fn install_now(app: &AppHandle, ready: &Ready, quitting: bool) -> Result<b
     Ok(true)
 }
 
-async fn quiet(home: Option<PathBuf>) -> bool {
-    tauri::async_runtime::spawn_blocking(move || home.as_deref().is_none_or(clear))
-        .await
-        .unwrap_or(false)
+async fn quiet(home: Option<PathBuf>, quitting: bool) -> bool {
+    tauri::async_runtime::spawn_blocking(move || {
+        home.as_deref().is_none_or(|home| clear(home, quitting))
+    })
+    .await
+    .unwrap_or(false)
 }
 
 /// Stops before the engine does when the update can't go in: the app's folder is one this Mac
@@ -529,10 +533,9 @@ async fn pause(time: Duration) {
 
 /// Whether nothing is on any screen, playing or going out: no slide, video, message, prop, lower
 /// third, started timer, stage note, test pattern, frozen screen, walk-in music, sound, recording
-/// or stream, and no screen on a display, `DeckLink` output or NDI feed, as the room sees one of
-/// those drop out for the new engine. A `DeckLink` or NDI choice that is kept but isn't going out,
-/// as with its card unplugged, is nothing to drop. An engine that isn't running shows nothing.
-fn clear(home: &Path) -> bool {
+/// or stream. Unless the operator is quitting, every output is off too, as the room sees one drop
+/// out for the new engine. An engine that isn't running shows nothing.
+fn clear(home: &Path, quitting: bool) -> bool {
     let client = match Client::from_home(home, None) {
         Ok(client) => client,
         Err(
@@ -564,9 +567,15 @@ fn clear(home: &Path) -> bool {
         && client
             .stream()
             .is_ok_and(|stream| stream.streaming.is_none())
-        && client
-            .screen_displays()
-            .is_ok_and(|displays| displays.screens.iter().all(|screen| screen.on.is_none()))
+        && (quitting || outputs_off(&client))
+}
+
+/// Whether no screen is on a display, a `DeckLink` card or NDI. A choice that is kept but isn't
+/// going out, as with its card unplugged, is nothing to drop.
+fn outputs_off(client: &Client) -> bool {
+    client
+        .screen_displays()
+        .is_ok_and(|displays| displays.screens.iter().all(|screen| screen.on.is_none()))
         && client.decklink_status().is_ok_and(|cards| {
             !cards.audience.is_some_and(|output| output.running)
                 && !cards.overlay.is_some_and(|output| output.running)

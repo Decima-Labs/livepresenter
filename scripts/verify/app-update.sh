@@ -16,7 +16,8 @@
 # going out holds up neither the install nor the offer at quit;
 # and `update-sign.sh channels` never moves a feed back to an older version. One press puts a waiting update off, which
 # then doesn't install however long the screens are clear, and the next has it wait again without a second download.
-# Closing the window offers a downloaded update, refused while words are live, and installs it as the app quits.
+# Closing the window offers a downloaded update even with a projector on, refused while words are live, and installs it
+# as the app quits.
 # Owns: ^crates/app/src/updates\.rs$
 # Owns: ^scripts/update-sign\.sh$
 # Paths: ^crates/app/
@@ -407,9 +408,11 @@ offer beta.json next 0.9.0-beta.3
 setup_append "$log" "$cli" live show "Closing words"
 ask quit-ready "$check"'await d.until(s=>s.state==="available");d.$("#updateChip").click();await d.until(s=>s.state==="waiting");d.$("#updateChip").click();await d.until(s=>s.state==="put_off")'
 setup_append "$log" "$cli" live clear
+plug "$mac" "$projector"
+wait_for "the audience screen to fill the projector again" audience_on || exit 1
 printf ':close\n' >&3
 ask quit-asks 'await d.until(()=>d.$("#sheetUpdate").open)'
-[ "$(sending)" = "$dead" ] && [ "$(ui quit-asks state)" = put_off ] && ok "closing the window offers the update with those outputs still kept" \
+[ "$(sending)" = "$dead" ] && [ "$(ui quit-asks state)" = put_off ] && audience_on && ok "closing the window offers the update with a projector on and those outputs still kept" \
   || fail "closing with kept outputs that aren't going out ($(sending)): $(cat "$evidence/quit-asks.json")"
 setup_append "$log" "$cli" live show "One more song"
 ask quit-live 'd.$("#updateInstallQuit").click();await d.until(()=>!d.$("#updateErr").hidden)'
@@ -420,7 +423,7 @@ setup_append "$log" "$cli" live clear
 printf '%s window.__drive.$("#updateInstallQuit").click();\n' "$prelude" >&3
 wait_for --within 120 "the app to quit" '! kill -0 "$app_pid" 2>/dev/null'
 [ "$(plist "$installed" LivePresenterVersion)" = 0.9.0-beta.3 ] && codesign --verify --deep --strict "$installed" 2>>"$log" && [ -z "$(pgrep -f "^$installed_bin/")" ] \
-  && ok "with nothing live, Install and quit puts 0.9.0-beta.3 in and the app doesn't reopen" \
+  && ok "with nothing live and the projector on, Install and quit puts 0.9.0-beta.3 in and the app doesn't reopen" \
   || fail "after Install and quit: installed version $(plist "$installed" LivePresenterVersion), running $(pgrep -fl "^$installed_bin/")"
 start_app opened "${update_env[@]}" && ok "the app opens as the version it quit into" || fail "the app didn't open after Install and quit: $(tail -3 "$evidence/app.log")"
 finish
