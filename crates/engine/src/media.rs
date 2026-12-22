@@ -6,10 +6,11 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use livepresenter_api::SetLoop;
@@ -57,7 +58,13 @@ pub struct Media {
     /// Each item's volume as every mixer reads it.
     levels: Arc<Levels>,
     in_use: OnceLock<InUse>,
+    /// The last picture put behind words, so each slide of a song doesn't read it again.
+    behind: Mutex<Option<(Behind, Picture)>>,
 }
+
+/// What a picture behind words was read from: the item, its file's number and when that was
+/// written, and how it's trimmed and turned.
+type Behind = (MediaId, u64, SystemTime, Option<u64>, Rotation, bool);
 
 /// Each of an item's files' names and where it is.
 pub type Files = Vec<(String, PathBuf)>;
@@ -105,7 +112,7 @@ const UNDATED: u64 = 1;
 /// A revision made now, in milliseconds since 1970 above its salt, and always past the one it
 /// replaces, even on a Mac whose clock is behind.
 fn revision_after(last: Option<u64>) -> u64 {
-    let now = std::time::SystemTime::now()
+    let now = SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |now| u64::try_from(now.as_millis()).unwrap_or(u64::MAX));
     let at = now.max(last.map_or(0, |last| (last >> REVISION_SALT_BITS) + 1));
@@ -248,6 +255,9 @@ pub enum ImportError {
     Full,
     #[error("{0}")]
     Unreadable(String),
+    /// FFmpeg couldn't read it here, which says as much of this Mac as of the file.
+    #[error("{0}")]
+    Unchecked(String),
     #[error("{0}")]
     NoTools(String),
     #[error(transparent)]
@@ -376,6 +386,7 @@ impl Media {
             tools: OnceLock::new(),
             stopping: AtomicBool::new(false),
             in_use: OnceLock::new(),
+            behind: Mutex::new(None),
         })
     }
 
@@ -645,6 +656,39 @@ impl Media {
         decode_page(&bytes, width, height)
             .map(|picture| oriented(picture, rotation, flip))
             .with_context(|| format!("{} isn't a page the engine wrote", path.display()))
+    }
+
+    /// The item's first page to go behind words, read only when it isn't the last one read.
+    pub fn behind(&self, id: &MediaId) -> Result<Picture> {
+        let (start, rotation, flip) = {
+            let store = self.lock();
+            let item = store
+                .items
+                .get(id)
+                .with_context(|| format!("{id} isn't in the media library"))?;
+            (item.start_ms, item.rotation, item.flip)
+        };
+        let file = start.map_or_else(|| page_file(0), |_| SOURCE.to_owned());
+        let file = self.folder(id).join(file);
+        let facts = fs::symlink_metadata(&file)
+            .with_context(|| format!("{} is missing", file.display()))?;
+        let read = (
+            id.clone(),
+            facts.ino(),
+            facts.modified()?,
+            start,
+            rotation,
+            flip,
+        );
+        let mut behind = self.behind.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((held, picture)) = behind.as_ref()
+            && *held == read
+        {
+            return Ok(picture.clone());
+        }
+        let picture = self.page(id, 0)?;
+        *behind = Some((read, picture.clone()));
+        Ok(picture)
     }
 
     /// The item's first page, or a video's poster, shrunk to fit inside the thumbnail box, each
@@ -1151,6 +1195,8 @@ impl Media {
     ) -> Result<MediaSummary, ImportError> {
         let unreadable =
             |why: String| ImportError::Unreadable(format!("the media item {}: {why}", bundled.id));
+        let unchecked =
+            |why: String| ImportError::Unchecked(format!("the media item {}: {why}", bundled.id));
         if revised.files.is_none() || !self.holds(&bundled.id) {
             self.check_new(&bundled.id)?;
         }
@@ -1192,8 +1238,8 @@ impl Media {
             let played = self
                 .tools()?
                 .sound_only(&source)
-                .map_err(|error| unreadable(format!("{error:#}")))?
-                .ok_or_else(|| unreadable("its sound isn't something FFmpeg plays".into()))?;
+                .map_err(|error| unchecked(format!("{error:#}")))?
+                .ok_or_else(|| unchecked("its sound isn't something FFmpeg plays".into()))?;
             duration_ms = played
                 .length
                 .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
@@ -1202,7 +1248,7 @@ impl Media {
             let probe = self
                 .tools()?
                 .probe(&source)
-                .map_err(|error| unreadable(format!("{error:#}")))?;
+                .map_err(|error| unchecked(format!("{error:#}")))?;
             if probe.format.ends_with("_pipe") || !VIDEO_CODECS.contains(&probe.codec.as_str()) {
                 return Err(unreadable(format!("{} video isn't supported", probe.codec)));
             }
@@ -1794,7 +1840,7 @@ fn create_private_dir(dir: &Path) -> Result<()> {
 }
 
 /// Whether `error` came from a disk with no room left.
-fn disk_full(error: &anyhow::Error) -> bool {
+pub(crate) fn disk_full(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
         cause
             .downcast_ref::<std::io::Error>()

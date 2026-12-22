@@ -5,7 +5,10 @@
 # Select Item (note 18) pick a song without changing the screens, and Trigger Slide (note 19) puts up the slide its
 # velocity names, in the song's sung order, so a repeated chorus lands on the right pass. It checks the Band tracks
 # card in Setup › Remote & Companion says it is connected and names the last cue and its song section; that Next and
-# Previous Item step over a header, Next and Previous Slide, Clear Slide and Clear All run; that a slide past the end
+# Previous Item step over a header, start at the first slide that is on, play a sound and go from where the live item
+# now is after the playlist changes; that a picked item is found again once it is rearranged, themed, filled, merged or
+# moved beside its repeat, and picking leaves the live item's place alone; that Clear Audio runs and Clear to Logo puts
+# the logo up or says there is none; that Next and Previous Slide, Clear Slide and Clear All run; that a slide past the end
 # and an action LivePresenter lacks change nothing and say why; that a macro trigger on the same note runs first;
 # that the map moves with its start note and is refused past 99; that Turn off in the card stops it, putting back no
 # trigger taken out since the app last read them; and that the engine hears only the session it is told to, so a note
@@ -37,13 +40,18 @@ json.dump({"id": "harbour-lights", "title": "Harbour Lights", "sections": [
     {"id": "verse-1", "text": "Lanterns on the harbour wall\nCalling every boat home\n\nTide is turning, hear the call\nNo one sails alone"},
     {"id": "chorus", "text": "Bring us in, bring us in\nTo the light upon the shore"},
     {"id": "verse-2", "text": "Morning breaks on quiet sails\nRopes are coiled and stowed"},
-], "arrangement": ["verse-1", "chorus", "verse-2", "chorus"]}, open(f"{sys.argv[1]}/harbour.json", "w"))
+], "arrangement": ["verse-1", "chorus", "verse-2", "chorus"],
+    "arrangements": [{"name": "Short", "order": ["chorus"]}]}, open(f"{sys.argv[1]}/harbour.json", "w"))
 json.dump({"id": "open-fields", "title": "Open Fields", "sections": [
     {"id": "verse-1", "text": "Open fields beneath the sky"},
 ]}, open(f"{sys.argv[1]}/fields.json", "w"))
+json.dump({"id": "wide-fields", "title": "Open Fields", "sections": [
+    {"id": "verse-1", "text": "Open fields beneath the sky"},
+]}, open(f"{sys.argv[1]}/wide.json", "w"))
 PY
 
-start_engine "LIVEPRESENTER_MIDI_DEVICE=$band"
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
+start_engine "LIVEPRESENTER_MIDI_DEVICE=$band" "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin"
 setup_to /dev/null "$cli" song add "$files/harbour.json"
 setup_to /dev/null "$cli" song add "$files/fields.json"
 setup_to /dev/null "$cli" playlist create evening "Evening Service"
@@ -140,6 +148,77 @@ send "note 1 10 1"
 wanted "Next Item steps over the header to the song after" "harbour-lights 0 Lanterns on the harbour wall @sunday/2"
 send "note 1 19 2"
 wanted "Trigger Slide after Next Item counts in the live song" "harbour-lights 1 Tide is turning, hear the call @sunday/2"
+
+setup_to "$files/off.json" python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["sections"][0]["off"]=[0]; print(json.dumps(s))' "$files/harbour.json"
+setup_to /dev/null "$cli" song update "$files/off.json"
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "color=c=red:s=64x36" -f lavfi -i "sine=d=30" -map 0 -frames:v 1 "$files/crest.png" -map 1 "$files/walk-in.wav"
+for file in crest.png walk-in.wav; do setup_to /dev/null "$cli" media import "$files/$file" --id "${file%.*}"; done
+setup_to /dev/null "$cli" playlist go sunday 0
+send "note 1 10 2"
+wanted "Next Item starts at the first slide that is on" "harbour-lights 1 Tide is turning, hear the call @sunday/2"
+setup_to /dev/null "$cli" song update "$files/harbour.json"
+setup_to /dev/null "$cli" playlist go sunday 0
+send "note 1 17 2" "note 1 18 3"
+setup_to /dev/null "$cli" playlist add sunday '{"kind":"song","song":"open-fields","arrangement":null}'
+setup_to /dev/null "$cli" playlist move sunday 3 0
+send "note 1 19 1"
+wanted "Trigger Slide puts up the picked song after an item is added above it" "harbour-lights 0 Lanterns on the harbour wall @sunday/3"
+setup_to /dev/null "$cli" playlist move sunday 0 3
+send "note 1 11 2"
+wanted "Previous Item goes from where the live song now is" "open-fields 0 Open fields beneath the sky @sunday/0"
+setup_to /dev/null "$cli" playlist remove sunday 3
+
+# picked <playlist> <item> <command>...: picks the item from a clear screen, then changes the playlist, before any slide.
+picked() {
+  setup_to /dev/null "$cli" live clear
+  send "note 1 17 $1" "note 1 18 $2"
+  shift 2
+  setup_to /dev/null "$cli" "$@"
+  send "note 1 19 1"
+}
+harbour='{"kind":"song","song":"harbour-lights"}'
+fields='{"kind":"song","song":"open-fields"}'
+wide='{"kind":"song","song":"wide-fields"}'
+setup_to /dev/null "$cli" song add "$files/wide.json"
+setup_to /dev/null "$cli" playlist create vigil "Vigil"
+for item in "$harbour" "$fields" '{"kind":"placeholder","title":"Offering"}' "$harbour" "$wide"; do setup_to /dev/null "$cli" playlist add vigil "$item"; done
+picked 3 1 playlist arrangement vigil 0 Short
+wanted "Trigger Slide puts up a picked song given an arrangement since" "harbour-lights 0 Bring us in, bring us in @vigil/0"
+setup_to /dev/null "$cli" playlist arrangement vigil 0
+picked 3 1 playlist theme vigil bible
+wanted "Trigger Slide puts up a picked song whose playlist is given a theme since" "harbour-lights 0 Lanterns on the harbour wall @vigil/0"
+setup_to /dev/null "$cli" playlist theme vigil
+picked 3 3 playlist replace vigil 2 "$fields"
+wanted "Trigger Slide puts up what fills a picked placeholder" "open-fields 0 Open fields beneath the sky @vigil/2"
+setup_to /dev/null "$cli" playlist create watch "Watch"
+for item in "$harbour" "$fields" "$harbour" "$wide"; do setup_to /dev/null "$cli" playlist add watch "$item"; done
+picked 4 3 playlist add watch "$fields" --at 0
+wanted "Trigger Slide puts up the picked one of a song's two places after an item is added above it" "harbour-lights 0 Lanterns on the harbour wall @watch/3"
+send "note 1 10 4"
+wanted "and Next Item goes on from it" "wide-fields 0 Open fields beneath the sky @watch/4"
+setup_to /dev/null "$cli" playlist delete watch
+picked 3 5 song merge open-fields wide-fields
+wanted "Trigger Slide puts up the song a picked one is merged into" "open-fields 0 Open fields beneath the sky @vigil/4"
+setup_to /dev/null "$cli" playlist go vigil 0
+setup_to /dev/null "$cli" playlist add vigil "$fields" --at 0
+setup_to /dev/null "$cli" playlist add vigil "$harbour" --at 0
+send "note 1 17 3" "note 1 18 1" "note 1 10 5"
+wanted "picking a repeat put in where the live song was leaves the live one's place alone" "open-fields 0 Open fields beneath the sky @vigil/3"
+setup_to /dev/null "$cli" playlist delete vigil
+setup_to /dev/null "$cli" playlist add sunday '{"kind":"media","media":"walk-in"}'
+setup_to /dev/null "$cli" playlist go sunday 2
+send "note 1 10 3"
+playing() { "$cli" audio status 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print((json.load(sys.stdin).get("playing") or {}).get("media"))'; }
+wait_for "the sound to play" '[ "$(playing)" = walk-in ]' && ok "Next Item plays a sound item" || fail "Next Item at a sound: playing $(playing), cue $(cue)"
+send "note 1 4 1"
+wait_for "the sound to stop" '[ "$(playing)" = None ]' && [[ "$(cue)" != *problem* ]] && ok "Clear Audio stops it" || fail "Clear Audio: playing $(playing), cue $(cue)"
+send "note 1 5 1"
+[[ "$(cue)" == *"no logo is chosen"* ]] && ok "Clear to Logo with no logo says so" || fail "Clear to Logo with no logo: cue $(cue)"
+setup_to /dev/null "$cli" settings set --logo crest
+send "note 1 5 2"
+wait_for "the logo to go up" '"$cli" live status 2>> "$log" < /dev/null | grep -qF "\"media\":\"crest\""' && ok "Clear to Logo puts the logo up over the slide" || fail "Clear to Logo: cue $(cue)"
+setup_to /dev/null "$cli" prop clear
+setup_to /dev/null "$cli" playlist go sunday 2 --slide 1
 
 send "note 1 19 9"
 [ "$(live)" = "harbour-lights 1 Tide is turning, hear the call @sunday/2" ] && [[ "$(cue)" == *"the song has no slide 9; it has 5"* ]] \

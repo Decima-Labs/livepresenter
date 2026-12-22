@@ -1,40 +1,61 @@
-//! Where the playlist items that went up last stand now, followed through each change to their
-//! playlist, so Next goes on from the right one of two alike.
+//! Where the playlist items that went up last, and the one a MIDI note picked, stand now, followed
+//! through each change to their playlist, so Next goes on from the right one of two alike.
 
 use std::collections::VecDeque;
 use std::sync::{Mutex, PoisonError};
 
-use livepresenter_api::library::{Cue, Playlist, PlaylistPlace};
+use livepresenter_api::library::{Cue, Playlist, PlaylistId, PlaylistPlace};
 
 /// The live item, the sound beside it and the slide set aside, with a few to spare.
 const FOLLOWED: usize = 8;
 
-/// The latest to go up is first.
+/// The latest to go up or be picked is first.
 #[derive(Debug, Default)]
 pub struct Places(Mutex<VecDeque<Followed>>);
 
 #[derive(Debug)]
 pub struct Followed {
-    /// Where it stood as it went up, and the cue that did.
+    /// Where it stood as it went up or was picked, and the cue that was.
     pub from: PlaylistPlace,
     pub cue: Cue,
+    /// Picked, but not up yet: one at a time, kept until the next pick.
+    pub picked: bool,
     items: Vec<Cue>,
     /// Where it stands among `items`.
     pub at: Option<u32>,
 }
 
 impl Places {
-    /// Follows the item that went up from the place.
-    pub fn follow(&self, from: &PlaylistPlace, cue: &Cue, items: Vec<Cue>) {
+    /// Follows the item that went up from the place, or was picked there.
+    pub fn follow(&self, from: &PlaylistPlace, cue: &Cue, items: Vec<Cue>, picked: bool) {
         let mut places = self.0.lock().unwrap_or_else(PoisonError::into_inner);
-        places.retain(|place| place.from != *from || !place.cue.same_item(cue));
-        places.truncate(FOLLOWED - 1);
+        places.retain(|place| {
+            place.picked != picked || !(picked || (place.from == *from && place.cue.same_item(cue)))
+        });
+        if places.len() >= FOLLOWED
+            && let Some(oldest) = places.iter().rposition(|place| !place.picked)
+        {
+            places.remove(oldest);
+        }
         places.push_front(Followed {
             from: from.clone(),
             cue: cue.clone(),
+            picked,
             items,
             at: Some(from.at),
         });
+    }
+
+    /// Follows items put in the stead of those there, as songs merged into another are.
+    pub fn replaced(&self, playlist: &PlaylistId, by: &[(usize, Cue)]) {
+        let mut places = self.0.lock().unwrap_or_else(PoisonError::into_inner);
+        for place in places.iter_mut().filter(|p| p.from.playlist == *playlist) {
+            for (at, cue) in by {
+                if let Some(item) = place.items.get_mut(*at) {
+                    item.clone_from(cue);
+                }
+            }
+        }
     }
 
     /// Follows the playlist's items to how it stands now, and says where the latest that `is` the
@@ -59,8 +80,8 @@ impl Places {
 }
 
 /// Where the item at `at` of `was` stands in `now`: beside the same neighbours, else the same item
-/// elsewhere, else the one put in its stead. An edited item goes in before the old one comes out,
-/// so one taken out is looked for just before.
+/// elsewhere, else the one put in its stead, as whatever fills a placeholder is. An edited item goes
+/// in before the old one comes out, so one taken out is looked for just before.
 fn moved(was: &[Cue], now: &[Cue], at: usize) -> Option<usize> {
     let alike = |(was, now): &(&Cue, &Cue)| was == now;
     let head = was.iter().zip(now).take_while(alike).count();
@@ -82,10 +103,11 @@ fn moved(was: &[Cue], now: &[Cue], at: usize) -> Option<usize> {
         .filter(|cue| *cue == item)
         .count();
     let same = |at: &usize| new.get(*at).is_some_and(|cue| cue.same_subject(item));
+    let filled = matches!(item, Cue::Placeholder { .. }) && was.len() == now.len();
     (0..new.len())
         .filter(|at| new.get(*at) == Some(item))
         .nth(twins)
-        .or_else(|| Some(at - head).filter(same))
+        .or_else(|| Some(at - head).filter(|at| filled || same(at)))
         .or_else(|| (0..new.len()).find(same))
         .map(|at| head + at)
         .or_else(|| {

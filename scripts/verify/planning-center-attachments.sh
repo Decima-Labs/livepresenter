@@ -7,8 +7,10 @@
 # anything, a host on a link-local address is refused after it resolves, a file over the size cap or slower than the
 # time cap is refused, and a web page named as a picture is refused by its first bytes. A file on a regional S3 host,
 # bucket.s3.us-east-1.amazonaws.com, is brought in, while one on ec2.amazonaws.com is refused; with a stand-in every file
-# host name resolves to loopback. The signed address's secret
-# never reaches the engine's log
+# host name resolves to loopback. Two items of one title each get their own file. The signed address's secret
+# never reaches the engine's log. `planning-center links` names each file that didn't come in and why, until its
+# placeholder goes. With each item's files a second in listing and one item's never listed, `fill` answers inside the
+# CLI's 10 seconds with what it found and names that item
 # Owns: ^crates/engine/src/planning_center/files\.rs$
 # Owns: ^crates/engine/src/server/planning_center_files\.rs$
 # Paths: ^crates/engine/src/(planning_center\.rs|server/planning_center_fill\.rs)$
@@ -72,7 +74,7 @@ expect() {
     fail "$what: exit $code, want $want; $(head -c 300 "$evidence/$name.out") $(head -c 300 "$evidence/$name.err")"
   fi
 }
-kinds() { "$cli" playlist show planning-center-9200 < /dev/null 2>> "$log" | jq_ '[c["kind"] for c in v["items"]]'; }
+filled() { "$cli" playlist show planning-center-9200 < /dev/null 2>> "$log" | jq_ '" ".join(c.get("media", "-") for c in v["items"])'; }
 # Whether the engine logged that it didn't bring in the media $1, saying $2.
 refused() { grep -F "didn't bring in" "$evidence/engine.log" | grep -F "$1" | grep -qF -- "$2"; }
 
@@ -88,7 +90,7 @@ good = "Basic " + base64.b64encode(f"{app_id}:{secret}".encode()).decode()
 raw = b"".join(b"\x00" + b"\x20\x40\x80" * 64 for _ in range(36))
 chunk = lambda kind, data: struct.pack(">I", len(data)) + kind + data + struct.pack(">I", zlib.crc32(kind + data))
 PNG = b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", 64, 36, 8, 2, 0, 0, 0)) + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b"")
-TITLES = ["Welcome", "Elsewhere", "Metadata", "Huge", "Drip", "Fake", "Linked", "Regional", "Ec2"]
+TITLES = ["Welcome", "Elsewhere", "Metadata", "Huge", "Drip", "Fake", "Linked", "Regional", "Ec2", "Welcome"]
 
 def listen(handler):
     server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), handler)
@@ -166,6 +168,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         parts = path.split("/")
         if path.startswith("/services/v2/service_types/111/plans/9200/items/") and parts[-1] == "attachments":
             n = int(parts[-2])
+            if os.path.exists(f"{scratch}/dawdle"):
+                time.sleep(30 if n == 4 else 1.1)
             title = TITLES[n - 1]
             attributes = {"filename": f"{title.lower()}.png", "file_size": 2000, "content_type": "image/png", "downloadable": True,
                           "linked_url": "https://example.com/elsewhere.png" if title == "Linked" else None}
@@ -210,15 +214,22 @@ stdin="$scratch/secret" expect connect 0 '"organization":"Grace Church"' "a good
 expect import 0 '"id":"planning-center-9200"' "the plan is pulled into a playlist of placeholders" planning-center import --service-type 111 --plan 9200
 
 fills='"; ".join(p["title"] + "=" + p.get("by", "-") + ":" + p.get("with", "-") for p in v["placeholders"])'
-offered="Welcome=attachment:welcome.png; Elsewhere=attachment:elsewhere.png; Metadata=attachment:metadata.png; Huge=attachment:huge.png; Drip=attachment:drip.png; Fake=attachment:fake.png; Linked=-:-; Regional=attachment:regional.png; Ec2=attachment:ec2.png"
+offered="Welcome=attachment:welcome.png; Elsewhere=attachment:elsewhere.png; Metadata=attachment:metadata.png; Huge=attachment:huge.png; Drip=attachment:drip.png; Fake=attachment:fake.png; Linked=-:-; Regional=attachment:regional.png; Ec2=attachment:ec2.png; Welcome=attachment:welcome.png"
 expect offer 0 '"placeholders"' "fill without --apply answers" planning-center fill planning-center-9200
 [ "$(jq_ "$fills" < "$evidence/offer.out")" = "$offered" ] \
   && ok "it offers each placeholder its plan item's attached file, but not a linked one" \
   || fail "what fills each: $(jq_ "$fills" < "$evidence/offer.out" 2>&1)"
 
+setup touch "$scratch/dawdle"
+expect dawdle 0 '"placeholders"' "with each item's files slow to list and one's never listed, fill still answers in time" planning-center fill planning-center-9200
+[ "$(jq_ "$fills" < "$evidence/dawdle.out" 2>> "$log")" = "${offered/Huge=attachment:huge.png/Huge=-:-}" ] \
+  && [ "$(jq_ '"Huge" in v.get("problem", "")' < "$evidence/dawdle.out" 2>> "$log")" = True ] \
+  && ok "offering what it could list and naming the item it couldn't" || fail "a slow listing: $(tail -c 300 "$evidence/dawdle.out")"
+setup rm "$scratch/dawdle"
+
 expect apply 0 '"placeholders"' "fill --apply answers" planning-center fill planning-center-9200 --apply
-wait_for "the welcome and regional pictures to fill their placeholders" '[ "$(kinds)" = "['"'"'media'"'"', '"'"'placeholder'"'"', '"'"'placeholder'"'"', '"'"'placeholder'"'"', '"'"'placeholder'"'"', '"'"'placeholder'"'"', '"'"'placeholder'"'"', '"'"'media'"'"', '"'"'placeholder'"'"']" ]' 'kinds' \
-  && ok "the picture behind a redirect on the file host fills Welcome, and one on a regional S3 host fills Regional" || fail "after --apply: $(kinds)"
+wait_for "both welcome pictures and the regional one to fill their placeholders" '[ "$(filled)" = "pco-501 - - - - - - pco-508 - pco-510" ]' 'filled' \
+  && ok "the picture behind a redirect on the file host fills Welcome, the second Welcome gets its own, and one on a regional S3 host fills Regional" || fail "after --apply: $(filled)"
 wait_for "the engine to refuse the six unsafe files" '[ "$(grep -cF "didn'"'"'t bring in" "$evidence/engine.log")" -ge 6 ]' 'grep -F "bring in" "$evidence/engine.log"'
 refused pco-502 "isn't on Planning Center's file hosts (localhost)" \
   && ok "a redirect off the file hosts is refused" || fail "the redirect elsewhere: $(grep -F pco-502 "$evidence/engine.log")"
@@ -229,7 +240,14 @@ refused pco-505 "took too long" && ok "a file slower than the time cap is refuse
 refused pco-506 "isn't a picture" && ok "a web page named as a picture is refused by its first bytes" || fail "the fake picture: $(grep -F pco-506 "$evidence/engine.log")"
 refused pco-509 "isn't on Planning Center's file hosts (ec2.amazonaws.com)" \
   && ok "an Amazon host that isn't S3 is refused" || fail "the EC2 host: $(grep -F pco-509 "$evidence/engine.log")"
-[ "$("$cli" media list < /dev/null 2>> "$log" | jq_ 'sorted(m["id"] for m in v["media"])')" = "['pco-501', 'pco-508']" ] \
+said() { "$cli" planning-center links < /dev/null 2>> "$log" | jq_ '"; ".join(sorted(f["title"] + ": " + f["problem"] for f in v["links"][0].get("files", [])))'; }
+wait_for "links to name the six files that didn't come in" '[ "$(said | grep -o "; " | wc -l | tr -d " ")" = 5 ]' 'said'
+said > "$evidence/said.txt"
+[[ "$(cat "$evidence/said.txt")" == "Drip: "*"took too long"*"; Ec2: "*"file hosts"*"; Elsewhere: "*"file hosts"*"; Fake: "*"isn't a picture"*"; Huge: "*"larger than"*"; Metadata: "*"private address"* ]] \
+  && ! grep -qF "$signature" "$evidence/said.txt" && ok "links names each with its reason, and no signed address" || fail "files in links: $(cat "$evidence/said.txt")"
+"$cli" playlist remove planning-center-9200 8 > /dev/null 2>> "$log" < /dev/null
+said | grep -q "Ec2: " && fail "links still names a file whose placeholder is gone" || ok "and drops one whose placeholder is gone"
+[ "$("$cli" media list < /dev/null 2>> "$log" | jq_ 'sorted(m["id"] for m in v["media"])')" = "['pco-501', 'pco-508', 'pco-510']" ] \
   && ok "only the welcome and regional pictures are in the library" || fail "the library: $("$cli" media list < /dev/null 2>&1 | head -c 300)"
 ! grep -qF "$signature" "$evidence/engine.log" && ok "the signed address's secret isn't in the engine log" || fail "the engine logged the signed address"
 

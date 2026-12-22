@@ -7,7 +7,8 @@
 # file attached to the sermon in Planning Center. In Run, a long title still to fill keeps to one line with its Not in library badge clear of
 # it. Ticking the lyrics offer counts that song in, and Fill fills every match in one step,
 # closes the sheet, counts the attached file as filled while it is still coming from Planning Center, and keeps
-# Fill from the library… for the sermon, whose file never arrives. Then, in Run
+# Fill from the library… for the sermon, whose file never arrives, which its row then says with the reason. While
+# Planning Center can't say what's attached to the sermon, the sheet names it. Then, in Run
 # with a song of the playlist live, clicking the placeholder still to fill opens it with what it needs, so it can be
 # filled mid-service, while the song stays on the screens; reaching it with the arrow keys instead says so in a small
 # hint in its row and keeps the song open beside the live column; with nothing live the arrow keys open it as before.
@@ -16,7 +17,7 @@
 # Paths: ^crates/engine/src/server/planning_center_fill\.rs$
 loop=app-planning-center-fill
 usage="usage: scripts/verify/app-planning-center-fill.sh [--bin <dir>]: starts the engine against a stand-in Planning Center and the operator app headless, pulls a plan, and fills its placeholders from one summary sheet"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const box=(e)=>e?.getBoundingClientRect();return {tag,sheetTop:$("#sheetFillAll")?.open?Math.round(box($("#sheetFillAll")).top):null,welcome:(()=>{const r=$$("#shelf .item").find(i=>i.querySelector(".t")?.textContent.startsWith("Welcome"));const t=r?.querySelector(".t"),b=box(r?.querySelector(".warn-badge"));if(!t||!b||!box(t).height)return "";const tb=box(t);return Math.round(tb.height/parseFloat(getComputedStyle(t).lineHeight))+" line, badge "+(b.top>=tb.bottom-0.5||b.left>=tb.right-0.5?"clear of":"over")+" the title"})(),link:$("#link").dataset.state||"",pane:v("#pane-pco"),plans:$$("#pcoPlans > div").length,sheet:!!$("#sheetFillAll")?.open,said:$("#fillAllSaid")?.textContent||"",rows:$$("#fillAllList > div").map(r=>r.dataset.state+"|"+r.querySelector(".k").textContent+"|"+r.querySelector(".v").textContent),lyrics:v("#fillAllLyricsRow"),offer:$("#fillAllLyricsSaid")?.textContent||"",go:$("#fillAllGo")?.textContent||"",goOff:!!$("#fillAllGo")?.disabled,err:v("#fillAllErr")?$("#fillAllErr").textContent:"",toast:$("#toast").classList.contains("on")?$("#toastText").textContent:"",again:v("#pcoFill"),done:v("#pcoDone")?$("#pcoDone").textContent:"",mode:app.mode,kind:app.pick?.cue?.kind||"",at:app.pick?.from?.at??-1,live:app.live?.cue?.song||"",hint:$("#shelf .item[data-at=\"8\"] .row-hint")?.textContent||"",empty:v("#cueEmpty")?$("#cueEmptyHead").textContent:"",slides:$$("#cueSlides .card").length}'
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const box=(e)=>e?.getBoundingClientRect();return {tag,sheetTop:$("#sheetFillAll")?.open?Math.round(box($("#sheetFillAll")).top):null,welcome:(()=>{const r=$$("#shelf .item").find(i=>i.querySelector(".t")?.textContent.startsWith("Welcome"));const t=r?.querySelector(".t"),b=box(r?.querySelector(".warn-badge"));if(!t||!b||!box(t).height)return "";const tb=box(t);return Math.round(tb.height/parseFloat(getComputedStyle(t).lineHeight))+" line, badge "+(b.top>=tb.bottom-0.5||b.left>=tb.right-0.5?"clear of":"over")+" the title"})(),link:$("#link").dataset.state||"",pane:v("#pane-pco"),plans:$$("#pcoPlans > div").length,sheet:!!$("#sheetFillAll")?.open,said:$("#fillAllSaid")?.textContent||"",rows:$$("#fillAllList > div").map(r=>r.dataset.state+"|"+r.querySelector(".k").textContent+"|"+r.querySelector(".v").textContent),lyrics:v("#fillAllLyricsRow"),offer:$("#fillAllLyricsSaid")?.textContent||"",go:$("#fillAllGo")?.textContent||"",goOff:!!$("#fillAllGo")?.disabled,err:v("#fillAllErr")?$("#fillAllErr").textContent:"",toast:$("#toast").classList.contains("on")?$("#toastText").textContent:"",again:v("#pcoFill"),done:v("#pcoDone")?$("#pcoDone").textContent:"",mode:app.mode,kind:app.pick?.cue?.kind||"",at:app.pick?.from?.at??-1,live:app.live?.cue?.song||"",hint:$("#shelf .item[data-at=\"8\"] .row-hint")?.textContent||"",why:$("#shelf .item[data-at=\"8\"] .file-why")?.textContent||"",empty:v("#cueEmpty")?$("#cueEmptyHead").textContent:"",slides:$$("#cueSlides .card").length}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
 
@@ -86,6 +87,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
     def do_GET(self):
         path = self.path.split("?")[0]
         status, body = (200, ROUTES[path]) if path in ROUTES else (404, {"errors": [{"status": "404"}]})
+        if path.endswith("/attachments") and os.path.exists(f"{scratch}/unlisted"):
+            status = 500
         if self.headers.get("Authorization") != good:
             status, body = 401, {"errors": [{"status": "401", "title": "Unauthorized"}]}
         data = json.dumps(body).encode()
@@ -145,7 +148,12 @@ ask pulled 'await d.until(s=>s.link==="up");d.$(".modes [data-mode=setup]").clic
 ask badged 'd.$("#sheetFillAll").close();d.$(".modes [data-mode=run]").click();d.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.welcome!=="");'"${dom}badged${dom_end}"
 [ "$(ui badged welcome)" = "1 line, badge clear of the title" ] \
   && ok "a long title waiting to be filled keeps to one line, the Not in library badge clear of it" || fail "the Welcome row: $(ui badged welcome)"
-ask refill 'd.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=pco]").click();await d.until(s=>s.pane);d.$("#pcoFill").click();await d.until(s=>s.sheet&&s.said.includes("matched"));'
+setup touch "$scratch/unlisted"
+ask unlisted 'd.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=pco]").click();await d.until(s=>s.pane);d.$("#pcoFill").click();await d.until(s=>s.sheet&&s.said.includes("matched"));'
+[ "$(ui unlisted said)" = "5 matched, 2 need you" ] && [[ "$(ui unlisted err)" == *"attached to Sermon"* ]] \
+  && ok "when Planning Center can't say what's attached to the sermon, the sheet offers the rest and names it" || fail "with the sermon's files unlisted: $(cat "$evidence/unlisted.json")"
+setup rm "$scratch/unlisted"
+ask refill 'd.$("#sheetFillAll").close();d.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=pco]").click();await d.until(s=>s.pane);d.$("#pcoFill").click();await d.until(s=>s.sheet&&s.said.includes("matched"));'
 
 ask lyrics 'd.$("#fillAllLyrics").click();await d.until(s=>s.go==="Fill 7");'"${dom}fill-lyrics${dom_end}"
 [ "$(ui lyrics said)" = "7 matched, 0 need you" ] \
@@ -156,6 +164,10 @@ ask filled 'd.$("#fillAllGo").click();await d.until(s=>!s.sheet&&s.toast!=="");'
   && ok "Fill fills every match in one step, the lyrics song too" || fail "after Fill: $(kinds)"
 [ "$(ui filled toast)" = "Filled 7 of 7 (1 file is still coming from Planning Center)." ] && [ "$(ui filled again)" = True ] \
   && ok "it closes the sheet, counts the sermon's file as filled while it comes, and keeps Fill from the library… for it" || fail "after Fill: $(cat "$evidence/filled.json")"
+
+ask undelivered 'd.$(".modes [data-mode=run]").click();d.$("#shelves [data-shelf=playlists]").click();const end=Date.now()+75000;for(;;){try{await d.until(s=>s.why!=="");break}catch(e){if(Date.now()>end)throw e}};'"${dom}file-why${dom_end}"
+[[ "$(ui undelivered why)" == "The file attached in Planning Center didn't come in: "* ]] \
+  && ok "the sermon's row says its file didn't come in, and why" || fail "the sermon's file: $(cat "$evidence/undelivered.json")"
 
 row='d.$("#shelf .item[data-playlist=\"planning-center-9100\"][data-at=\"AT\"]").click()'
 down='document.dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowDown",bubbles:true,cancelable:true}))'

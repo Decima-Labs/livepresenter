@@ -74,6 +74,15 @@ impl Home {
     }
 }
 
+/// What to tell whoever made a change that `error` kept from being saved.
+pub(crate) fn unsaved(error: &anyhow::Error) -> &'static str {
+    if crate::media::disk_full(error) {
+        "this Mac's disk is full; free some space and try again"
+    } else {
+        "see the engine log"
+    }
+}
+
 pub fn write_private(path: &Path, bytes: &[u8]) -> Result<()> {
     let staging = stage_private(path, bytes)?;
     fs::rename(&staging, path).with_context(|| format!("moving {} into place", path.display()))

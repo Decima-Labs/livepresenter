@@ -98,6 +98,9 @@ pub struct BoxStyle {
     pub bold: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub italic: Option<bool>,
+    /// Drawn in capitals however the words are typed.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub all_caps: Option<bool>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub line_spacing: Option<LineSpacing>,
     /// The box's own shadow, outline and glow, in place of the theme's.

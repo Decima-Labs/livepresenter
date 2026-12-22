@@ -4,7 +4,7 @@
 
 use std::sync::{Mutex, PoisonError};
 
-use livepresenter_api::library::PlaylistId;
+use livepresenter_api::library::{Cue, PlaylistId, PlaylistPlace};
 use livepresenter_api::midi::{MidiHeard, MidiKind};
 use tokio::sync::mpsc::UnboundedSender;
 
@@ -20,6 +20,16 @@ pub struct Heard {
     pub velocity: u8,
 }
 
+/// What ProPresenter's Select Playlist and Select Item last picked: an item with its cue, so it is
+/// found again once the playlist is changed.
+#[derive(Debug, Clone, Default)]
+pub enum Picked {
+    #[default]
+    Nothing,
+    Playlist(PlaylistId),
+    Item(PlaylistPlace, Cue),
+}
+
 /// The MIDI devices this Mac has now, the last message heard, and the playlist and item
 /// ProPresenter's MIDI Map last picked.
 #[derive(Debug, Default)]
@@ -27,7 +37,7 @@ pub struct Seen {
     devices: Mutex<Vec<String>>,
     heard: Mutex<Option<MidiHeard>>,
     cue: Mutex<Option<MidiHeard>>,
-    picked: Mutex<(Option<PlaylistId>, Option<u32>)>,
+    picked: Mutex<Picked>,
 }
 
 impl Seen {
@@ -61,15 +71,15 @@ impl Seen {
     }
 
     /// The playlist and the item in it the MIDI Map's Select Playlist and Select Item picked.
-    pub fn picked(&self) -> (Option<PlaylistId>, Option<u32>) {
+    pub fn picked(&self) -> Picked {
         self.picked
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     }
 
-    pub fn pick(&self, playlist: Option<PlaylistId>, item: Option<u32>) {
-        *self.picked.lock().unwrap_or_else(PoisonError::into_inner) = (playlist, item);
+    pub fn pick(&self, picked: Picked) {
+        *self.picked.lock().unwrap_or_else(PoisonError::into_inner) = picked;
     }
 
     #[cfg_attr(not(target_os = "macos"), allow(dead_code))]

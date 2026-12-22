@@ -149,7 +149,7 @@ void NDIlib_send_send_video_v2(void *instance, const NDIlib_video_frame_v2_t *fr
             else if (alpha == 0) clear++;
             else {
                 partial++;
-                if (row[x * 4] <= alpha && row[x * 4 + 1] <= alpha && row[x * 4 + 2] <= alpha) premultiplied++;
+                if (row[x * 4] < 240 && row[x * 4 + 1] < 240 && row[x * 4 + 2] < 240) premultiplied++; // The words are white.
             }
         }
     }

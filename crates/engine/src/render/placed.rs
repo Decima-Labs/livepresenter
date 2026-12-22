@@ -181,7 +181,7 @@ impl TextBox {
             Style::Normal
         };
         let capitals;
-        let text = if theme.all_caps {
+        let text = if over.all_caps.unwrap_or(theme.all_caps) {
             capitals = text.to_uppercase();
             capitals.as_str()
         } else {

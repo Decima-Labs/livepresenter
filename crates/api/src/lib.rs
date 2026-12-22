@@ -423,6 +423,22 @@ impl Live {
             Self::Cue { .. } | Self::Text { .. } | Self::Nothing => None,
         }
     }
+
+    /// The command that puts the live cue up as it is; none for words shown on their own.
+    #[must_use]
+    pub fn show_cue(&self) -> Option<ShowCue> {
+        let Self::Cue {
+            cue, index, from, ..
+        } = self
+        else {
+            return None;
+        };
+        Some(ShowCue {
+            cue: cue.clone(),
+            slide: *index,
+            from: from.as_deref().cloned(),
+        })
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -466,6 +482,10 @@ pub struct State {
     /// it still up, so the following step goes on from it; absent once something else goes live.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub landed: Option<library::PlaylistPlace>,
+    /// The camera or NDI source that stopped sending while it was live, as it went up. It goes back
+    /// up once it sends again, unless something else goes live or the screens are cleared first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost_input: Option<ShowCue>,
 }
 
 impl State {

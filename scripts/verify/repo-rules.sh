@@ -467,7 +467,7 @@ plant "unit test" "no unit tests" "crates/api/src/lib.rs" $'#[test]\nfn planted(
 plant "agent instructions file" "no agent instruction files" "CLAUDE.md" "planted"
 plant "secret" "gitleaks found a secret" "crates/cli/src/planted.txt" "github_token = \"$token\""
 plant "secret in the lockfile" "gitleaks found a secret" "Cargo.lock" "# github_token = \"$token\""
-plant "secret hiding behind the updater key" "gitleaks found a secret" "crates/cli/src/planted.txt" "api_key = \"dW50cnVzdGVkIGNvbW1lbnQ6IExpdmVQcmVzZW50ZXIgdXBkYXRlcw$(head -c 4096 /dev/urandom | LC_ALL=C tr -dc 'A-Za-z0-9' | head -c 100)\""
+plant "secret hiding behind the updater key" "gitleaks found a secret" "crates/cli/src/planted.txt" "api_key = \"dW50cnVzdGVkIGNvbW1lbnQ6IExpdmVQcmVzZW50ZXIgdXBkYXRlcw$(head -c 4096 /dev/urandom | LC_ALL=C tr -dc 'QXZJKV0-9' | head -c 100)\""
 
 plant "windowed loop" "LIVEPRESENTER_HEADLESS=1" "scripts/verify/planted.sh" $'#!/bin/bash\nengine=target/debug/livepresenterd\n"$engine" --home "$home" &'
 plant "loop with no build named" "say which packages it runs" "scripts/verify/planted.sh" $'#!/bin/bash\nexport LIVEPRESENTER_HEADLESS=1\nbin=target/debug\n"$bin/livepresenterd" --home "$home" &'

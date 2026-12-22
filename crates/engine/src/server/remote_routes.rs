@@ -36,8 +36,8 @@ use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio::time::{Instant, Sleep};
 
 use super::{
-    Access, Reached, Shared, Step, Stepless, ask, cue_slides, end_on, guarded, holding, landed_on,
-    look_routes, object_body, perform, placed, problem, stage_routes, stepped,
+    Access, Shared, Step, ask, cue_slides, end_on, guarded, holding, landed_on, look_routes,
+    next_within, object_body, perform, placed, problem, sound, stage_routes,
 };
 use crate::app::UserEvent;
 use crate::remote::Login;
@@ -323,13 +323,13 @@ fn lan_router(shared: Shared) -> Router {
         .route(
             "/next",
             post(|State(shared): State<Shared>, ConnectInfo(peer): Phone| {
-                step(shared, peer, Step::Next)
+                step(shared, peer, LiveCmd::Next(livepresenter_api::Next {}))
             }),
         )
         .route(
             "/back",
             post(|State(shared): State<Shared>, ConnectInfo(peer): Phone| {
-                step(shared, peer, Step::Back)
+                step(shared, peer, LiveCmd::Back(livepresenter_api::Back {}))
             }),
         )
         .route("/clear", post(clear))
@@ -666,23 +666,12 @@ async fn showing(shared: &Shared) -> Result<Showing, Response> {
                 slide,
                 from,
             } => {
-                let slides = if let Ok(slides) = cue_slides(shared, &cue) {
-                    Some(slides)
-                } else {
-                    tracing::warn!("couldn't list the live cue's slides for a phone remote");
-                    None
-                };
-                let count = slides.as_ref().map(Vec::len);
+                let count = cue_slides(shared, &cue).ok().map(|slides| slides.len());
                 let within =
                     count.is_some_and(|count| usize::try_from(index).is_ok_and(|at| at < count));
-                let next = slides
-                    .as_ref()
-                    .filter(|_| within)
-                    .and_then(|slides| slides.get(usize::try_from(index).ok()?.checked_add(1)?))
-                    .map(words);
                 Showing {
                     live: Some(words(&slide)),
-                    next,
+                    next: next_within(shared, &cue, index).as_ref().map(words),
                     slide: within.then_some(index),
                     slides: count.map(|count| u32::try_from(count).unwrap_or(u32::MAX)),
                     from: from.and_then(|from| live_place(shared, &from, &cue)),
@@ -712,26 +701,13 @@ fn words(slide: &Slide) -> String {
     }
 }
 
-async fn step(shared: Shared, peer: SocketAddr, step: Step) -> Response {
+async fn step(shared: Shared, peer: SocketAddr, step: LiveCmd) -> Response {
     let turn = Arc::clone(&shared.live).lock_owned().await;
-    let show = match stepped(&shared, step).await {
-        Ok(Reached::Slide(show)) => show,
-        Ok(Reached::Sound(place, media)) => {
-            tracing::info!(peer = %peer.ip(), media = %media, "the phone remote played a playlist's sound");
-            let played = landed_on(&shared, place, media).await;
-            drop(turn);
-            return answered(&shared, played).await;
-        }
-        Err(Stepless::Unanswered(response)) => return response,
-        Err(stepless) => return refused(StatusCode::CONFLICT, stepless.why()),
-    };
-    tracing::info!(peer = %peer.ip(), slide = show.slide, "the phone remote stepped the live cue");
-    let shown = perform(
-        &shared,
-        Command::Live(LiveCmd::ShowCue(show)),
-        holding(turn),
-    )
-    .await;
+    tracing::info!(peer = %peer.ip(), ?step, "the phone remote stepped the live cue");
+    let mut shown = perform(&shared, Command::Live(step), holding(turn)).await;
+    if shown.status() == StatusCode::NOT_FOUND {
+        *shown.status_mut() = StatusCode::CONFLICT;
+    }
     answered(&shared, shown).await
 }
 
@@ -792,6 +768,9 @@ struct PlaylistItems {
 #[derive(Debug, Serialize)]
 struct PlaylistItem {
     title: String,
+    /// `header` or `placeholder`, which a tap can't put up.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inert: Option<&'static str>,
     item: Tapped,
 }
 
@@ -915,6 +894,11 @@ async fn playlist(
         .zip(tappable(&found.items))
         .map(|(cue, item)| PlaylistItem {
             title: titled(&shared, cue),
+            inert: match cue {
+                Cue::Header { .. } => Some("header"),
+                Cue::Placeholder { .. } => Some("placeholder"),
+                _ => None,
+            },
             item,
         })
         .collect();
@@ -980,6 +964,11 @@ async fn go(
     };
     let turn = Arc::clone(&shared.live).lock_owned().await;
     tracing::info!(peer = %peer.ip(), %playlist, at, "the phone remote put up a playlist item");
+    if let Some(media) = sound(&shared, &cue) {
+        let played = landed_on(&shared, PlaylistPlace { playlist, at }, media).await;
+        drop(turn);
+        return answered(&shared, played).await;
+    }
     let show = ShowCue {
         slide: end_on(&shared, &cue, Step::Next).unwrap_or(0),
         cue,

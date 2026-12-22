@@ -13,6 +13,7 @@ use std::io::{Read as _, Seek as _, SeekFrom, Write as _};
 use std::os::fd::OwnedFd;
 use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::Path;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use hmac::Mac;
@@ -26,8 +27,9 @@ use sha2::{Digest as _, Sha256};
 
 use super::pass::{Keys, SEAL_OVERHEAD, open_dir, subfolder};
 use super::{Refusal, hex, keyed, settle, write_new, write_over};
-use crate::home::{create_private_dir, write_private};
-use crate::media::{self, Files, Media, Revised};
+use crate::home::{create_private_dir, unsaved, write_private};
+use crate::media::{self, Files, Media, Revised, disk_full};
+use crate::record::disk_free;
 use crate::songs::Songs;
 use crate::themes::Themes;
 use crate::uses::Uses;
@@ -48,9 +50,21 @@ const FILE_MAX_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 const CHUNKS_PER_PASS: usize = 64;
 /// Chunks one pass opens to check though stat finds them as they were when they last opened.
 const SPOT_CHECKS_PER_PASS: usize = 1;
+/// How long an item this Mac couldn't take in waits before it is tried again.
+const RETRY_AFTER: Duration = Duration::from_mins(10);
+const UNUSABLE: &str = "this LivePresenter can't use it; updating LivePresenter may help";
+const UNCHECKED: &str = "this Mac couldn't check it; LivePresenter tries again within ten minutes";
 const MEDIA_LABEL: &[u8] = b"livepresenter sync v1 media";
 const BLOB_LABEL: &[u8] = b"livepresenter sync v1 blob";
 const REFUSED_LABEL: &[u8] = b"livepresenter sync v1 refused media";
+
+/// The items this Mac couldn't take in, by their manifests' marks: when, and why.
+pub(super) type Failed = BTreeMap<String, (Instant, String)>;
+
+/// A file put together from its chunks that isn't the one its manifest names.
+#[derive(Debug, thiserror::Error)]
+#[error("{0} doesn't match the hash it was sent with")]
+struct Damaged(String);
 
 #[derive(Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -69,6 +83,9 @@ struct Carried {
     sha256: String,
 }
 
+/// The manifests whose items were refused for good, and those that failed for now.
+type KeptOut<'a> = (&'a mut BTreeSet<String>, &'a mut Failed);
+
 /// Writes the media this engine holds that the folder lacks or has older, then takes what it lacks
 /// or has older from the folder, and returns what is still arriving.
 pub(super) fn run(
@@ -76,7 +93,7 @@ pub(super) fn run(
     library: &OwnedFd,
     home_file: &Path,
     (songs, themes, media): (&Songs, &Themes, &Media),
-    (refused, audited, seen): (&mut BTreeSet<String>, &mut u64, &mut BTreeMap<String, Seen>),
+    (mut kept_out, audited, seen): (KeptOut<'_>, &mut u64, &mut BTreeMap<String, Seen>),
 ) -> Result<Vec<SyncMedia>, Refusal> {
     let blobs = subfolder(library, BLOBS)?;
     let manifests = subfolder(library, MANIFESTS)?;
@@ -138,7 +155,7 @@ pub(super) fn run(
             (&blobs, &manifests),
             media,
             &staging,
-            (&id, refused),
+            (&id, &mut kept_out),
             &mut budget,
         ) {
             Ok(None) => {}
@@ -153,6 +170,7 @@ pub(super) fn run(
                     name: None,
                     bytes: None,
                     have: 0,
+                    problem: disk_full(&error).then(|| unsaved(&error).to_owned()),
                 });
             }
         }
@@ -488,7 +506,7 @@ fn pull(
     (blobs, manifests): (&OwnedFd, &OwnedFd),
     media: &Media,
     staging: &Path,
-    (id, refused): (&MediaId, &mut BTreeSet<String>),
+    (id, (refused, failed)): (&MediaId, &mut KeptOut<'_>),
     budget: &mut usize,
 ) -> Result<Option<SyncMedia>> {
     let held = media.bundled(id).map(|(_, revised, _)| revised);
@@ -500,6 +518,7 @@ fn pull(
         name: None,
         bytes: None,
         have: 0,
+        problem: None,
     };
     let (first, changed) = manifest_names(keys, id);
     let Some((
@@ -527,14 +546,73 @@ fn pull(
         return Ok(Some(SyncMedia {
             name: Some(bundled.name.as_str().to_owned()),
             bytes: Some(files.iter().map(|file| file.bytes).sum()),
+            problem: Some(UNUSABLE.to_owned()),
             ..waiting
         }));
     }
     let staged = staging.join(hidden(keys, MEDIA_LABEL, &id.to_string()));
     create_private_dir(&staged)?;
-    let (mut have, mut bytes) = (0, 0);
+    let bytes: u64 = files.iter().map(|file| file.bytes).sum();
+    let kept: u64 = fs::read_dir(&staged)?
+        .filter_map(|chunk| Some(chunk.ok()?.metadata().ok()?.len()))
+        .sum();
+    let have = kept.min(bytes);
+    let waiting = SyncMedia {
+        name: Some(bundled.name.as_str().to_owned()),
+        bytes: Some(bytes),
+        ..waiting
+    };
+    let stuck = |have: u64, problem: String| {
+        Ok(Some(SyncMedia {
+            have,
+            problem: Some(problem),
+            ..waiting.clone()
+        }))
+    };
+    if let Some((at, why)) = failed.get(&mark)
+        && at.elapsed() < RETRY_AFTER
+    {
+        return stuck(have, why.clone());
+    }
+    // Its chunks and the file made from them are both here for a moment.
+    let need = bytes - have + bytes;
+    if disk_free(&staged).is_some_and(|free| free < need) {
+        let need = need.div_ceil(1_000_000);
+        let why = format!("this Mac's disk is full; it needs {need} MB free to take this in");
+        return stuck(have, why);
+    }
+    let have = fetch(keys, blobs, &staged, &files, budget)?;
+    if have < bytes || held.is_some() && media.in_use(id) {
+        return Ok(Some(SyncMedia { have, ..waiting }));
+    }
+    match take_in(media, bundled, revised, &staged, &files)? {
+        Taken::In => {
+            failed.remove(&mark);
+            Ok(None)
+        }
+        Taken::Busy => Ok(Some(SyncMedia { have, ..waiting })),
+        // An item the media library won't keep is never fetched again from the same manifest.
+        Taken::Never => {
+            refused.insert(mark);
+            stuck(0, UNUSABLE.to_owned())
+        }
+        Taken::Later(why) => {
+            failed.insert(mark, (Instant::now(), why.clone()));
+            stuck(have, why)
+        }
+    }
+}
+
+/// Fetches the chunks not here yet, as many as `budget` allows, and gives how many bytes are here.
+fn fetch(
+    keys: &Keys,
+    blobs: &OwnedFd,
+    staged: &Path,
+    files: &[Carried],
+    budget: &mut usize,
+) -> Result<u64> {
+    let mut have = 0;
     for (at, file) in files.iter().enumerate() {
-        bytes += file.bytes;
         let blob_name = hidden(keys, BLOB_LABEL, &file.sha256);
         let blob = open_dir(blobs, &blob_name).ok();
         for index in 0..chunks(file.bytes) {
@@ -559,35 +637,59 @@ fn pull(
             have += want;
         }
     }
-    let waiting = SyncMedia {
-        name: Some(bundled.name.as_str().to_owned()),
-        bytes: Some(bytes),
-        have,
-        ..waiting
-    };
-    if have < bytes || held.is_some() && media.in_use(id) {
-        return Ok(Some(waiting));
-    }
-    let mut damaged = false;
+    Ok(have)
+}
+
+enum Taken {
+    In,
+    /// The item here went live, or was changed, while its new file was checked.
+    Busy,
+    Never,
+    Later(String),
+}
+
+/// Puts an item whose chunks are all here into the media library. A file that isn't the one its
+/// manifest names is an error, and its chunks are fetched again.
+fn take_in(
+    media: &Media,
+    bundled: BundledMedia,
+    revised: Revised,
+    staged: &Path,
+    files: &[Carried],
+) -> Result<Taken> {
+    let id = bundled.id.clone();
+    let held = media.bundled(&id).is_some();
+    let mut broken = None;
     let adopted = media.adopt(bundled, revised, |dir| {
-        assemble(&staged, &files, dir).inspect_err(|_| damaged = true)
+        assemble(staged, files, dir)
+            .inspect_err(|error| broken = Some((error.is::<Damaged>(), unsaved(error))))
     });
-    // A chunk that doesn't add up is fetched again; an item the media library won't keep is
-    // never fetched again from the same manifest; one kept is no longer needed.
-    let refusal = matches!(adopted, Err(media::ImportError::Unreadable(_))) && !damaged;
-    if refusal {
-        refused.insert(mark);
-    }
-    if damaged || refusal || adopted.is_ok() {
-        let _ = fs::remove_dir_all(&staged);
-    }
-    // It went live, or was changed here, while its new file was checked.
-    if held.is_some() && matches!(adopted, Err(media::ImportError::Exists(_))) {
-        return Ok(Some(waiting));
-    }
-    adopted?;
-    tracing::info!(media = %id, "a picture or video arrived from the shared library");
-    Ok(None)
+    let error = match adopted {
+        Ok(_) => {
+            let _ = fs::remove_dir_all(staged);
+            tracing::info!(media = %id, "a picture or video arrived from the shared library");
+            return Ok(Taken::In);
+        }
+        Err(media::ImportError::Exists(_)) if held => return Ok(Taken::Busy),
+        Err(error) => error,
+    };
+    let why = match (broken, &error) {
+        (Some((true, _)), _) => {
+            let _ = fs::remove_dir_all(staged);
+            return Err(error.into());
+        }
+        (Some((false, why)), _) => why.to_owned(),
+        (None, media::ImportError::Unreadable(_)) => {
+            let _ = fs::remove_dir_all(staged);
+            tracing::warn!(media = %id, error = format!("{error:#}"), "couldn't use a shared picture or video");
+            return Ok(Taken::Never);
+        }
+        (None, media::ImportError::Unchecked(_)) => UNCHECKED.to_owned(),
+        (None, media::ImportError::Save(error)) => unsaved(error).to_owned(),
+        (None, _) => error.to_string(),
+    };
+    tracing::warn!(media = %id, error = format!("{error:#}"), "couldn't take a shared picture or video; trying again in ten minutes");
+    Ok(Taken::Later(why))
 }
 
 /// Where an item's manifest is until it changes, and after.
@@ -679,7 +781,7 @@ fn assemble(staged: &Path, files: &[Carried], dir: &Path) -> Result<()> {
         }
         out.sync_all()?;
         if hex(&hash.finalize()) != file.sha256 {
-            bail!("{} doesn't match the hash it was sent with", file.name);
+            return Err(Damaged(file.name.clone()).into());
         }
     }
     Ok(())

@@ -451,6 +451,13 @@
       "BackupRestored": {
         "additionalProperties": false,
         "properties": {
+          "left": {
+            "description": "What an older LivePresenter didn't put in this backup, such as \"stage layouts\", left as it\nwas; left out when everything was restored.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "restored": {
             "$ref": "#/components/schemas/BackupId"
           },
@@ -755,6 +762,13 @@
               {
                 "type": "null"
               }
+            ]
+          },
+          "all_caps": {
+            "description": "Drawn in capitals however the words are typed.",
+            "type": [
+              "boolean",
+              "null"
             ]
           },
           "bold": {
@@ -3096,6 +3110,11 @@
             "description": "Whether it is the Mac's main display, with the menu bar: the operator's own screen.",
             "type": "boolean"
           },
+          "mirrored": {
+            "default": false,
+            "description": "Whether macOS shows the same picture on it and another display, which isn't listed.",
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           },
@@ -3430,7 +3449,7 @@
                 "type": "string"
               },
               "waiting": {
-                "description": "What the backup can't show yet, such as a video its library doesn't hold.",
+                "description": "What the backup can't show yet, such as a video its library doesn't hold, or what only\nthe newer LivePresenter on the main has.",
                 "type": [
                   "string",
                   "null"
@@ -4712,6 +4731,10 @@
             },
             "type": "array"
           },
+          "edited": {
+            "description": "Set when the kept song was edited after the merge, so it stays as edited, with what came\nfrom the merged songs still in it.",
+            "type": "boolean"
+          },
           "moved": {
             "description": "How many playlist items cue their old song again; an item changed since the merge stays.",
             "format": "uint32",
@@ -4720,7 +4743,7 @@
           },
           "song": {
             "$ref": "#/components/schemas/Song",
-            "description": "The kept song as it was before the merge."
+            "description": "The kept song as it now is: as before the merge, unless it was edited since."
           }
         },
         "required": [
@@ -5801,6 +5824,13 @@
             ],
             "description": "The live item, when the plan dropped it: it stays in the playlist, as it was, until it's off\nthe screens."
           },
+          "kept": {
+            "description": "Songs whose new order in the plan was left off, because the library's arrangement of that\nname was edited here.",
+            "items": {
+              "$ref": "#/components/schemas/Label"
+            },
+            "type": "array"
+          },
           "moved": {
             "description": "True when items still in the plan moved.",
             "type": "boolean"
@@ -5838,6 +5868,29 @@
         "required": [
           "app_id",
           "secret"
+        ],
+        "type": "object"
+      },
+      "PlanningCenterFileProblem": {
+        "additionalProperties": false,
+        "description": "A placeholder still waiting for the file attached to its plan item, and why it didn't come in.",
+        "properties": {
+          "item": {
+            "description": "The plan item's id in Planning Center.",
+            "type": "string"
+          },
+          "problem": {
+            "type": "string"
+          },
+          "title": {
+            "$ref": "#/components/schemas/Label",
+            "description": "The placeholder's title."
+          }
+        },
+        "required": [
+          "item",
+          "title",
+          "problem"
         ],
         "type": "object"
       },
@@ -5911,6 +5964,13 @@
           },
           "playlist": {
             "$ref": "#/components/schemas/Playlist"
+          },
+          "problem": {
+            "description": "What Planning Center couldn't say this time, when that may have left a placeholder with\nnothing to fill it.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -6018,7 +6078,7 @@
       },
       "PlanningCenterLink": {
         "additionalProperties": false,
-        "description": "A playlist pulled from a plan, which the engine keeps in step with the plan: it reads the plan\nagain every 30 seconds while Planning Center is connected.",
+        "description": "A playlist pulled from a plan, which the engine keeps in step with the plan: it reads the plan\nagain every 30 seconds while Planning Center is connected, until a day after the plan ends.",
         "properties": {
           "change": {
             "anyOf": [
@@ -6032,8 +6092,15 @@
             "description": "The last change the plan brought to the playlist, if it has changed since it was pulled."
           },
           "checked": {
-            "description": "When the engine last read the plan, as an RFC 3339 time.",
+            "description": "When the engine began its last read of the plan, as an RFC 3339 time.",
             "type": "string"
+          },
+          "files": {
+            "description": "The placeholders whose attached file was asked for and didn't come in.",
+            "items": {
+              "$ref": "#/components/schemas/PlanningCenterFileProblem"
+            },
+            "type": "array"
           },
           "plan": {
             "type": "string"
@@ -6162,6 +6229,13 @@
       "PlanningCenterPlans": {
         "additionalProperties": false,
         "properties": {
+          "missing": {
+            "description": "The service types whose plans Planning Center didn't give this time, by name.",
+            "items": {
+              "$ref": "#/components/schemas/Label"
+            },
+            "type": "array"
+          },
           "plans": {
             "description": "Soonest first: the next few plans of each service type.",
             "items": {
@@ -8708,7 +8782,7 @@
             "description": "The song kept."
           },
           "merge": {
-            "description": "1 to 20 other songs folded into it and taken out of the library. Their sections whose\nwords the kept song lacks are added to it, a translation the kept song lacks is copied\nonto its section, and each order they're sung in that the kept song lacks becomes one of\nits named arrangements. Every playlist item that cued them cues the kept song instead, in\nthe same order of sections.",
+            "description": "1 to 20 other songs folded into it and taken out of the library. A CCLI number, author,\ncopyright, notes, theme or background the kept song lacks comes from the first that has\none. Their sections whose words the kept song lacks are added to it, chords and a\ntranslation it lacks are copied onto the section they fit, or added with a section of\ntheir own when they fit none, and each order they're sung in that the kept song lacks becomes one of\nits named arrangements. Every playlist item that cued them cues the kept song instead, in\nthe same order of sections.",
             "items": {
               "$ref": "#/components/schemas/SongId"
             },
@@ -9305,6 +9379,17 @@
           "live": {
             "$ref": "#/components/schemas/Live"
           },
+          "lost_input": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShowCue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The camera or NDI source that stopped sending while it was live, as it went up. It goes back\nup once it sends again, unless something else goes live or the screens are cleared first."
+          },
           "lower_third": {
             "anyOf": [
               {
@@ -9716,11 +9801,42 @@
               "string",
               "null"
             ]
+          },
+          "problem": {
+            "description": "Why this Mac can't take it in now, such as a full disk; left out while it is only arriving.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
           "id",
           "have"
+        ],
+        "type": "object"
+      },
+      "SyncNewer": {
+        "additionalProperties": false,
+        "description": "An item waiting for this Mac to be updated.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SyncKind"
+          },
+          "title": {
+            "description": "Its title or name when this Mac last synced it, or the new one when it never had it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "id"
         ],
         "type": "object"
       },
@@ -9824,6 +9940,13 @@
                 "description": "The pictures and videos the shared songs and playlists use that haven't all reached\nthis Mac yet, with how much of each has; empty once every one is here. Each goes live\nonce it has arrived, and the rest of the playlist goes live meanwhile.",
                 "items": {
                   "$ref": "#/components/schemas/SyncMedia"
+                },
+                "type": "array"
+              },
+              "newer": {
+                "description": "Items changed on a newer LivePresenter in a way this one can't read. This Mac keeps its\nown copy of each, and shares no change to it, until it is updated; left out when there\nare none.",
+                "items": {
+                  "$ref": "#/components/schemas/SyncNewer"
                 },
                 "type": "array"
               },
@@ -16517,7 +16640,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Read every linked plan now rather than at the next 30-second check; a changed plan changes its playlist, keeping the live item in it as it is",
+        "summary": "Read every linked plan now, ended ones too, rather than at the next 30-second check; a changed plan changes its playlist, keeping the live item in it as it is",
         "x-cli": "planning-center sync",
         "x-scope": "library:write"
       }

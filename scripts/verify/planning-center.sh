@@ -6,7 +6,8 @@
 # with the church's name, its secret going into the Keychain and into no file, log or answer, that every request sends
 # the token, a User-Agent and the API version, that `plans` lists the next plans, that `import` makes a playlist
 # matching songs by CCLI number and then by title, each sung in the plan's arrangement, which the song gains with its
-# sections matched by name unless it keeps one of that name already, each named header as a playlist header and a
+# sections matched by name; one it keeps by that name takes the plan's new order until the operator edits it, when a
+# check names the song as kept, and an order made for the plan alone gets a name of its own, one for each item, so a song sung twice keeps both; each named header as a playlist header and a
 # nameless one left out, and the rest as placeholders in plan order, that cueing a placeholder is refused (`placeholder_cue`), that importing again replaces
 # that playlist, that a plan id that isn't digits exits 3, that `disconnect` takes the token out of the Keychain and
 # keeps the playlist, and that the engine won't start pointed at a Planning Center that isn't loopback. Against a
@@ -15,7 +16,9 @@
 # a bad id or time is left out rather than failing the list, that a plan longer than a playlist is refused rather than
 # cut short, that a title of only symbols matches no song, that the token is kept under this home's own Keychain
 # account, that a token gone from the Keychain reads as off, and that a connect or disconnect in a home that can't be
-# written changes nothing
+# written changes nothing. With 31 service types, each half a second in answering, `plans` still lists the last one's and
+# names the one that failed in `missing`, over fewer connections than requests; and after a 429 with a Retry-After no
+# request goes out until that long has passed
 # Owns: ^crates/engine/src/(planning_center\.rs|server/planning_center_routes\.rs)$
 # Owns: ^crates/cli/src/planning_center\.rs$
 # Paths: ^crates/engine/
@@ -108,7 +111,11 @@ good = "Basic " + base64.b64encode(f"{app_id}:{secret}".encode()).decode()
 def res(kind, id, **attributes):
     return {"type": kind, "id": id, "attributes": attributes}
 
+TYPES = [("111", "Sunday Morning"), ("222", "Broken")] + [(str(n), f"Group {n}") for n in range(301, 329)] + [("330", "Evening")]
+
 class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
     def log_message(self, *args):
         pass
 
@@ -130,6 +137,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "token": self.headers.get("Authorization") == good,
                 "agent": self.headers.get("User-Agent", ""),
                 "version": self.headers.get("X-PCO-API-Version", ""),
+                "port": self.client_address[1],
             }) + "\n")
         if self.headers.get("Authorization") != good:
             return self.answer(401, {"errors": [{"status": "401", "title": "Unauthorized"}]})
@@ -142,7 +150,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             return self.wfile.write(data)
+        if mode == "busy":
+            self.send_response(429)
+            self.send_header("Retry-After", "8")
+            self.send_header("Content-Length", "0")
+            return self.end_headers()
         path = url.path
+        if mode == "many" and path == "/services/v2/service_types":
+            many = TYPES[:int(urllib.parse.parse_qs(url.query)["per_page"][0])]
+            return self.answer(200, {"data": [res("ServiceType", id, name=name) for id, name in many]})
+        if mode == "many" and path.endswith("/plans"):
+            time.sleep(0.5)
+            if "/222/" in path:
+                return self.answer(500, {"errors": [{"status": "500"}]})
+            if "/111/" not in path:
+                evening = [res("Plan", "9030", title=None, dates="April 6, 2026", sort_date="2026-04-06T18:00:00Z")]
+                return self.answer(200, {"data": evening if "/330/" in path else []})
         if mode == "long" and path.endswith("/items"):
             offset = int(urllib.parse.parse_qs(url.query).get("offset", ["0"])[0])
             return self.answer(200, {"data": [
@@ -206,6 +229,14 @@ json.dump(plan, open(f"{sys.argv[1]}/items.json", "w"))
 plan["data"] = [i for i in plan["data"] if i["id"] != "3"]
 plan["included"][3] = arrangement("a1", "SUNDAY", ["Chorus"])
 json.dump(plan, open(f"{sys.argv[1]}/items-again.json", "w"))
+plan["included"][3] = arrangement("a1", "Sunday", ["Chorus", "Chorus"])
+next(i for i in plan["data"] if i["id"] == "4")["attributes"]["custom_arrangement_sequence"] = ["Verse"]
+plan["data"] += [item(str(n), n, "Morning Sails!", "song", "s2", a) for n, a in [(8, "a2"), (9, "a4"), (10, "a2")]]
+plan["data"][-3]["attributes"]["custom_arrangement_sequence"] = ["Verse", "Verse"]
+plan["included"].append(arrangement("a4", "Default", ["Verse"]))
+json.dump(plan, open(f"{sys.argv[1]}/items-custom.json", "w"))
+plan["data"] = [i for i in plan["data"] if i["id"] != "5"]
+json.dump(plan, open(f"{sys.argv[1]}/items-twice.json", "w"))
 for id, title, ccli in [("lanterns", "Lanterns", 1234567), ("morning-sails", "Morning Sails", None), ("star", "\u2721", None)]:
     s = {"id": id, "title": title, "author": "A. Example", "copyright": "Public domain (made up for testing)",
          "sections": [{"id": "verse-1", "text": "Made-up words for testing"}], "arrangement": ["verse-1"]}
@@ -292,9 +323,21 @@ expect again 0 '"replaced":true' "importing the plan again replaces its playlist
 [ "$("$cli" playlist list < /dev/null | jq_ '[(p["id"], len(p["items"])) for p in v["playlists"] if p["id"].startswith("planning-center")]')" = "[('planning-center-9001', 6)]" ] \
   && ok "one playlist for the plan, now without the welcome" \
   || fail "playlists after a second import: $("$cli" playlist list 2>&1 | head -c 300)"
-[ "$(arrangements)" = "['Sunday', 'Default']|Sunday=verse-1,chorus,verse-2,chorus|Default=verse-1,verse-1" ] \
-  && ok "pulled again with a changed SUNDAY, the item sings the song's own Sunday, kept as it was" \
+[ "$(arrangements)" = "['Sunday', 'Default']|Sunday=chorus|Default=verse-1,verse-1" ] \
+  && ok "pulled again with a changed SUNDAY, the song's own Sunday, which nobody edited, takes the new order" \
   || fail "arrangements after a second import: $(arrangements)"
+"$cli" song show lanterns < /dev/null 2>> "$log" | jq_ 'json.dumps({**v, "arrangements": [{"name": "Sunday", "order": ["verse-2"]}]})' > "$scratch/edited.json"
+"$cli" song update "$scratch/edited.json" > /dev/null 2>> "$log" < /dev/null || fail "editing Sunday"
+setup cp "$scratch/items-custom.json" "$scratch/items.json"
+expect custom 0 '"kept":["Harbour Lights"]' "a check says the plan's new order left the operator's own alone" planning-center sync
+own="Default · April 5, 2026 · item"
+want="['Sunday', '$own 4', '$own 8', 'Default', 'Default']|Sunday=verse-2|Default=verse-1,verse-1 $own 4=verse-1 $own 8=verse-1,verse-1"
+[ "$(arrangements)" = "$want" ] \
+  && ok "the Sunday the operator edited stays, two orders made for this plan alone each get a name of their own, and a second Default leaves the one another item sings" \
+  || fail "arrangements after the operator's edit and custom orders: $(arrangements)"
+setup cp "$scratch/items-twice.json" "$scratch/items.json"
+expect twice 0 '"removed":["Unknown Hymn"]' "a check takes another item out of the plan" planning-center sync
+[ "$(arrangements)" = "$want" ] && ok "and each Morning Sails keeps its own order" || fail "arrangements after an unrelated change: $(arrangements)"
 expect not-digits 3 "isn't a Planning Center id" "a plan id that isn't digits exits 3" planning-center import --service-type 111 --plan ../9001
 expect no-plan 3 "" "a plan Planning Center hasn't got exits 3" planning-center import --service-type 111 --plan 404
 
@@ -326,6 +369,23 @@ wait "$connect_pid"
 [ "$code" = 1 ] && grep -qF "took too long" "$evidence/slow.err" && ok "a slow Planning Center is given up on inside the CLI's 10 seconds" || fail "the slow call: exit $code, $(head -c 300 "$evidence/slow.err")"
 setup_to "$scratch/mode" true
 expect still-on 0 '"organization":"Grace Church"' "a connect Planning Center never answered leaves the connection as it was" planning-center status
+
+setup_to "$scratch/mode" echo many
+asked="$(wc -l < "$scratch/requests.log")"
+expect many 0 '"plan":"9030"' "with 31 service types slow to answer, plans lists the last one's" planning-center plans
+[ "$(jq_ '(sorted(p["plan"] for p in v["plans"]), v.get("missing"))' < "$evidence/many.out" 2>> "$log")" = "(['9001', '9002', '9030'], ['Broken'])" ] \
+  && ok "with every other's, and names the one that failed" || fail "plans of many: $(head -c 300 "$evidence/many.out")"
+sockets="$(tail -n "+$((asked + 1))" "$scratch/requests.log" | python3 -I -c 'import json,sys; r=[json.loads(l)["port"] for l in sys.stdin]; print(len(r), len(set(r)))')"
+[ "${sockets#* }" -le 8 ] && [ "${sockets% *}" = 32 ] && ok "asking for each once over a few connections kept open" || fail "requests and connections: $sockets"
+
+setup_to "$scratch/mode" echo busy
+expect busy 1 "try again in 8 seconds" "a 429 says how long to wait" planning-center plans
+setup_to "$scratch/mode" true
+asked="$(wc -l < "$scratch/requests.log")"
+expect busy-held 1 "asked the engine to slow down" "asked again sooner, the engine still says so" planning-center plans
+[ "$(wc -l < "$scratch/requests.log")" = "$asked" ] && ok "and sends Planning Center nothing" || fail "the engine asked again before the wait was over"
+wait_for "the wait Planning Center asked for to pass" '"$cli" planning-center plans > /dev/null 2>&1 < /dev/null' '"$cli" planning-center plans 2>&1 < /dev/null' \
+  && ok "until the wait is over" || fail "plans never came back after the wait"
 
 chmod 500 "$home"
 stdin="$scratch/secret" expect unwritable 1 "" "a connect in a home that can't be written fails" planning-center connect --app-id "$app_id"

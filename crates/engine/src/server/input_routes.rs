@@ -3,6 +3,7 @@
 
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError};
+use std::time::Duration;
 
 use axum::extract::State;
 use axum::response::{IntoResponse, Response};
@@ -10,13 +11,18 @@ use axum::routing::get;
 use axum::{Json, Router};
 use livepresenter_api::inputs::{InputId, VideoInputs};
 use livepresenter_api::library::{Cue, Slide};
-use livepresenter_api::{Live, ProblemCode, Scope, routes};
+use livepresenter_api::{Live, LiveCmd, ProblemCode, Scope, routes};
 
-use super::{Access, Shared, Turn, ask, guarded, problem, reclaim, remember_cleared};
+use super::{
+    Access, Shared, Turn, ask, cue_macros, follow_routes, following, guarded, holding, problem,
+    reclaim, remember_cleared,
+};
 use crate::app::{Ticket, UserEvent};
 use crate::ffmpeg::Tools;
 use crate::inputs;
-use crate::render::Scene;
+
+/// How often an input that stopped while live is looked for.
+const LOST_LOOK: Duration = Duration::from_secs(2);
 
 pub(super) fn routes() -> Router<Shared> {
     Router::new().route(
@@ -119,13 +125,48 @@ pub(super) async fn start(shared: &Shared, input: Option<InputId>, turn: Turn) -
     reclaim(shared, &turn).await;
     if shared.player.sessions().load(Ordering::Acquire) == mine.load(Ordering::Acquire) {
         if let Ok(state) = ask(&shared.proxy, None, UserEvent::State).await {
-            remember_cleared(shared, &state.live);
+            remember_cleared(shared, &state.live, state.lost_input.as_ref());
         }
         let ticket = Ticket::default();
-        let event = |reply| UserEvent::Show(Live::Nothing, Scene::default(), ticket.clone(), reply);
+        let event = |reply| UserEvent::InputFailed(ticket.clone(), reply);
         let _ = ask(&shared.proxy, Some(&ticket), event).await;
     }
     Some(problem(ProblemCode::InputFailed, &detail))
+}
+
+/// Puts an input that stopped while live back up once it sends again. It is started once unseen
+/// first, so one still gone leaves the screens as they are.
+pub(super) async fn every_loss(shared: Shared) {
+    loop {
+        tokio::time::sleep(LOST_LOOK).await;
+        let lost = async || {
+            let state = ask(&shared.proxy, None, UserEvent::State).await.ok()?;
+            state.lost_input.filter(|_| following(&shared).is_none())
+        };
+        let Some(show) = lost().await else { continue };
+        let (Cue::Input { input, .. }, Ok(tools)) = (&show.cue, tools(&shared)) else {
+            continue;
+        };
+        let (input, ndi, sessions) = (
+            input.clone(),
+            Arc::clone(&shared.ndi),
+            shared.player.sessions(),
+        );
+        let at = sessions.load(Ordering::Acquire);
+        let wanted: inputs::Wanted = Arc::new(move || sessions.load(Ordering::Acquire) == at);
+        let sends = move || inputs::start(&tools, &ndi, &input, &wanted).is_ok();
+        if !tokio::task::spawn_blocking(sends).await.unwrap_or(false) {
+            continue;
+        }
+        let turn = holding(Arc::clone(&shared.live).lock_owned().await);
+        if lost().await.as_ref() == Some(&show) {
+            let start = follow_routes::start_camera(&shared, LiveCmd::ShowCue(show), turn);
+            match cue_macros::stepping(start).await {
+                None => tracing::info!("the live input sends again, so it's back on the screens"),
+                Some(why) => tracing::warn!(why, "the live input didn't come back"),
+            }
+        }
+    }
 }
 
 fn tools(shared: &Shared) -> Result<Tools, Box<Response>> {

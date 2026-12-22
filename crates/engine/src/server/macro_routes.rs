@@ -18,7 +18,7 @@ use tokio::sync::OwnedMutexGuard;
 
 use super::song_routes::refused;
 use super::{
-    Access, Shared, Turn, cue_macros, forbidden, guarded, holding, object_body, perform, problem,
+    Access, Shared, Turn, cue_macros, forbidden, guarded, holding, object_body, performed, problem,
     reclaim,
 };
 use crate::shelf::StoreError;
@@ -105,7 +105,7 @@ pub(super) fn steps<'a>(
         for (index, command) in steps.iter().enumerate() {
             let operation = command.kind().operation().id;
             tracing::info!(r#macro = %stored.id, step = index + 1, command = operation, token = by, "macro step");
-            let response = perform(shared, command.clone(), Arc::clone(&turn)).await;
+            let response = performed(shared, command.clone(), Arc::clone(&turn)).await;
             if !response.status().is_success() {
                 return step_refused(response, index + 1, steps.len(), operation).await;
             }

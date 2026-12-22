@@ -1,29 +1,34 @@
 //! Planning Center Services LIVE, driven from the booth: once it's turned on in Setup, taking an
 //! item of a pulled plan's playlist live moves Services LIVE to that item of the plan.
 
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use livepresenter_api::Live;
-use livepresenter_api::library::{Cue, PlaylistId};
+use livepresenter_api::library::PlaylistId;
 
 use super::planning_center_routes::off_thread;
-use super::planning_center_sync::key;
 use super::{Shared, UserEvent, ask, placed};
+use crate::planning_center::{Origin, Refusal};
 
 /// How often what is live is looked at, so Services LIVE follows within this much.
 const LOOK: Duration = Duration::from_millis(200);
+/// How long a move Planning Center failed waits before it's tried again.
+const AGAIN: Duration = Duration::from_secs(5);
 
 /// Moves Services LIVE each time another item of a pulled plan's playlist goes live. Items that go
-/// live while it moves are caught up with once it's done, so it only ever chases the latest.
+/// live while it moves are caught up with once it's done, so it only ever chases the latest. A move
+/// Planning Center failed is tried again while its item stays live.
 pub(super) async fn every_item(shared: Shared) {
     let mut was: Option<(PlaylistId, usize)> = None;
+    let mut again: Option<Instant> = None;
     loop {
         tokio::time::sleep(LOOK).await;
         let now = live_place(&shared).await;
-        if now == was {
+        if now == was && again.is_none_or(|due| Instant::now() < due) {
             continue;
         }
         was.clone_from(&now);
+        again = None;
         let Some((playlist, at)) = now else {
             continue;
         };
@@ -45,6 +50,9 @@ pub(super) async fn every_item(shared: Shared) {
                 shared.planning_center.note_live(None);
             }
             Err(refusal) => {
+                if matches!(refusal, Refusal::Unreachable(_)) {
+                    again = Some(Instant::now() + AGAIN);
+                }
                 tracing::warn!(playlist = %playlist, item, %refusal, "Services LIVE didn't move");
                 shared.planning_center.note_live(Some(refusal.to_string()));
             }
@@ -75,36 +83,14 @@ fn plan_item(
     playlist: &PlaylistId,
     at: usize,
 ) -> Option<(String, String, usize, usize)> {
-    let linked = shared
-        .planning_center
-        .linked()
-        .into_iter()
-        .find(|kept| kept.link.playlist == *playlist)?;
-    let items = shared.songs.playlist(playlist)?.items;
-    if matches!(items.get(at)?, Cue::Header { .. }) {
+    let linked = shared.planning_center.link_of(playlist)?;
+    let rows = linked.rows_of(&shared.songs.playlist(playlist)?.items);
+    let Origin::Plan(item) = rows.get(at)?.from else {
+        return None;
+    };
+    if linked.seen.get(item)?.kind == "header" {
         return None;
     }
-    // The plan's items stand in the playlist in the plan's order, among any the operator added.
-    let mut next = 0;
-    let mut nth = None;
-    for (place, cue) in items.iter().enumerate() {
-        let ours = key(cue).is_some_and(|key| linked.ours.get(next) == Some(&key));
-        if place == at {
-            nth = ours.then_some(next);
-            break;
-        }
-        if ours {
-            next += 1;
-        }
-    }
-    // A header with no name made no playlist item.
-    let item = linked
-        .seen
-        .iter()
-        .enumerate()
-        .filter(|(_, seen)| seen.kind != "header" || !seen.title.is_empty())
-        .nth(nth?)
-        .map(|(place, _)| place)?;
     Some((
         linked.link.service_type,
         linked.link.plan,

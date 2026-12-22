@@ -23,6 +23,7 @@ mod messages;
 mod midi;
 mod ndi;
 mod openlyrics;
+mod output_window;
 mod pdf;
 mod photo;
 mod pictures;
@@ -217,6 +218,7 @@ fn run() -> Result<()> {
         settings::Store::open(home.dir().join(DISPLAYS_FILE))?,
         server.staging(),
     )
+    .pressing(server.presses())
     .metering(levels)
     .walling(walls)
     .recording(taps.clone());

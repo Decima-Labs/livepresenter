@@ -4,7 +4,10 @@
 # orders as named arrangements, renamed on a clash. Every playlist item that cued a copy cues the kept song in the
 # same order of sections, the copies leave the library, and `song duplicates` no longer lists them. A merge naming
 # the kept song or a missing song is refused. After a restart, undo puts back the kept song, the copies and each
-# playlist item exactly; undoing twice is refused, and so is undoing while a copy's id is taken again
+# playlist item exactly; undoing twice is refused, and so is undoing while a copy's id is taken again. The kept song
+# takes the CCLI number, credits, notes and look it lacks from a copy, and chords and a translation that fit its own
+# lines and slides; those that don't come in as sections of their own. Undoing after the kept song was edited brings the
+# copies back and leaves the edited song as it is, saying so
 # Paths: ^crates/engine/src/merge\.rs$
 # Paths: ^crates/engine/src/songs\.rs$
 # Paths: ^crates/engine/src/server/song_routes\.rs$
@@ -138,6 +141,27 @@ expect merge-again 0 "" "the copy is merged again" song merge harbour-lights har
 again="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["undo"])' "$evidence/merge-again.out" 2>> "$log")"
 expect re-add 0 "" "a new song takes the merged copy's id" song add "$files/harbour-lights-2.json"
 expect undo-taken 4 "(song_exists)" "undo is refused while a copy's id is taken, saying so" song merge-undo "$again"
+
+setup_to "$files/tide.json" printf '%s' '{"id":"tide","title":"Tide","sections":[{"id":"verse","text":"Hold the rope, hold the line\nTide is turning"},{"id":"chorus","text":"Carry me home"},{"id":"bridge","text":"Over the bar\n\nInto the bay"}]}'
+setup_to "$files/tide-2.json" printf '%s' '{"id":"tide-2","title":"Tide (2)","ccli":1234567,"author":"Ada Marsh","copyright":"2020 Marsh Songs","notes":"Soft start","theme":"lyrics","sections":[{"id":"verse","text":"Hold the rope\nHold the line\nTide is turning","chords":"[G]Hold the rope\nHold the [C]line\nTide is turning"},{"id":"chorus","text":"Carry me home","chords":"[D]Carry me [G]home"},{"id":"bridge","text":"Over the bar\nInto the bay","translation":"Sobre la barra\nHacia la bahia"}]}'
+for name in tide tide-2; do expect "add-$name" 0 "" "made-up song $name is in the library" song add "$files/$name.json"; done
+expect merge-tide 0 "" "a copy whose chords break their lines in other places merges" song merge tide tide-2
+check "the kept song takes the CCLI number, credits, notes and look it lacked" '
+s = load(1).get("song", {})
+sys.exit(0 if [s.get(k) for k in ("ccli", "author", "copyright", "notes", "theme")] == [1234567, "Ada Marsh", "2020 Marsh Songs", "Soft start", "lyrics"] else 1)' "$evidence/merge-tide.out"
+check "chords that fit its lines land on its section, and the rest come in as sections of their own" '
+got = [(x["id"], x.get("chords"), x.get("translation")) for x in load(1)["song"]["sections"]]
+want = [("verse", None, None), ("chorus", "[D]Carry me [G]home", None), ("bridge", None, None),
+        ("verse-2", "[G]Hold the rope\nHold the [C]line\nTide is turning", None), ("bridge-2", None, "Sobre la barra\nHacia la bahia")]
+sys.exit(0 if got == want else 1)' "$evidence/merge-tide.out"
+tide="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["undo"])' "$evidence/merge-tide.out" 2>> "$log")"
+"$cli" song show tide 2>> "$log" | python3 -I -c 'import json,sys; s=json.load(sys.stdin); s["sections"][1]["text"]="Carry us home"; s["sections"][1].pop("chords", 0); print(json.dumps(s))' > "$files/edited.json"
+expect edit-tide 0 "" "the kept song is edited after the merge" song update "$files/edited.json"
+"$cli" song show tide > "$evidence/edited-tide.json" 2>> "$log"
+expect undo-edited 0 '"edited":true' "undoing the merge then says the kept song was edited since" song merge-undo "$tide"
+"$cli" song show tide > "$evidence/undone-tide.json" 2>> "$log"
+cmp -s "$evidence/edited-tide.json" "$evidence/undone-tide.json" && ok "and leaves it as edited" || fail "the edited song after undo: $(head -c 300 "$evidence/undone-tide.json")"
+expect back-tide 0 '"ccli":1234567' "with the copy back in the library" song show tide-2
 
 if [ "$failures" -eq 0 ]; then
   note "song-merge: passed; evidence in ${evidence#"$root"/}"

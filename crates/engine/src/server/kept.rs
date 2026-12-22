@@ -2,11 +2,13 @@
 //! without meaning to, as in a crash, puts it all back as it starts again: the live slide and the
 //! playlist place it came from, the message, prop, lower third, stage note and stage layout, each
 //! screen's look, a freeze and the timers, a running one where it would be by now. An engine
-//! stopped on purpose forgets it ([`crate::home::Home::stopped`]), so it starts clear.
+//! stopped on purpose forgets it ([`crate::home::Home::stopped`]), so it starts clear, as does one
+//! that keeps crashing soon after it put them back or that was away too long.
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::time::Duration;
+use std::sync::atomic::{AtomicU32, Ordering};
+use std::time::{Duration, Instant};
 
 use livepresenter_api::command::{Command, LiveCmd};
 use livepresenter_api::screens::{Freeze, Unfreeze};
@@ -17,11 +19,21 @@ use tokio::sync::{Mutex, Notify, OwnedMutexGuard};
 
 use super::{
     Shared, Turn, UserEvent, ask, cue_macros, follow_routes, holding, perform_now, reclaim,
+    remember_cleared,
 };
 
 /// How often the screens are read, for what changes without a live command, such as a timer
 /// reaching zero; a live command's change is kept before it answers.
 const EVERY: Duration = Duration::from_millis(250);
+
+/// How often what stays up is kept again, so its age says when the screens last showed it.
+const AGAIN_MS: i64 = 60_000;
+
+/// How long an engine must last after putting the screens back for them not to be what crashed it.
+const STEADY: Duration = Duration::from_secs(30);
+
+/// How many times in a row the screens go back without the engine lasting before it starts clear.
+const TRIES: u32 = 3;
 
 #[derive(Debug)]
 pub(super) struct Keeper {
@@ -29,7 +41,17 @@ pub(super) struct Keeper {
     changed: Notify,
     /// The screens as last kept, compared as [`unmoving`] gives them; held while keeping, so two
     /// keeps never write out of order.
-    last: Mutex<Option<LiveState>>,
+    last: Mutex<Option<Last>>,
+    started: Instant,
+    /// How many times in a row the screens were put back, this start's too.
+    tries: AtomicU32,
+}
+
+#[derive(Debug)]
+struct Last {
+    at_ms: i64,
+    tries: u32,
+    seen: LiveState,
 }
 
 impl Keeper {
@@ -38,7 +60,21 @@ impl Keeper {
             file,
             changed: Notify::new(),
             last: Mutex::new(None),
+            started: Instant::now(),
+            tries: AtomicU32::new(0),
         }
+    }
+
+    fn tries(&self) -> u32 {
+        if self.started.elapsed() < STEADY {
+            self.tries.load(Ordering::Relaxed)
+        } else {
+            0
+        }
+    }
+
+    fn write(&self, kept: &Kept) -> anyhow::Result<()> {
+        crate::home::write_private(&self.file, &serde_json::to_vec(kept)?)
     }
 
     /// Says the screens may have changed, so they are kept now rather than at the next read.
@@ -53,6 +89,9 @@ struct Kept {
     /// When the screens were read, in ms since the Unix epoch.
     at_ms: i64,
     screens: LiveState,
+    /// How many times in a row they were put back by an engine that then didn't last.
+    #[serde(default)]
+    tries: u32,
 }
 
 fn now_ms() -> i64 {
@@ -103,21 +142,23 @@ pub(super) async fn keep(shared: &Shared) {
     };
     let screens = steady(state);
     let seen = unmoving(&screens);
-    if last.as_ref() == Some(&seen) {
+    let (at_ms, tries) = (now_ms(), shared.kept.tries());
+    if last.as_ref().is_some_and(|last| {
+        last.seen == seen && last.tries == tries && (0..AGAIN_MS).contains(&(at_ms - last.at_ms))
+    }) {
         return;
     }
     let kept = if screens == LiveState::default() {
         crate::home::remove_if_present(&shared.kept.file)
     } else {
-        serde_json::to_vec(&Kept {
-            at_ms: now_ms(),
+        shared.kept.write(&Kept {
+            at_ms,
             screens,
+            tries,
         })
-        .map_err(anyhow::Error::from)
-        .and_then(|bytes| crate::home::write_private(&shared.kept.file, &bytes))
     };
     match kept {
-        Ok(()) => *last = Some(seen),
+        Ok(()) => *last = Some(Last { at_ms, tries, seen }),
         Err(error) => tracing::warn!(
             error = format!("{error:#}"),
             "couldn't keep what is on the screens"
@@ -137,13 +178,38 @@ async fn put_back(shared: &Shared, turn: Turn) -> Option<Camera> {
             return None;
         }
     };
-    let Ok(Kept { at_ms, mut screens }) = serde_json::from_slice::<Kept>(&kept) else {
+    let Ok(mut kept) = serde_json::from_slice::<Kept>(&kept) else {
         tracing::warn!(
             "what was on the screens before the engine stopped can't be read; they stay clear"
         );
         return None;
     };
-    let since = now_ms().saturating_sub(at_ms).max(0) / 1000;
+    let away = now_ms().saturating_sub(kept.at_ms).max(0);
+    if away / 1000 > crate::record::OVER_SECS {
+        tracing::warn!(
+            away_ms = away,
+            "what was on the screens before the engine stopped is too old; they stay clear"
+        );
+        return None;
+    }
+    if kept.tries >= TRIES {
+        tracing::warn!(
+            tries = kept.tries,
+            "the engine keeps stopping with what was on the screens; they stay clear, and Next goes on from there"
+        );
+        remember_cleared(shared, &kept.screens.live, None);
+        return None;
+    }
+    kept.tries += 1;
+    shared.kept.tries.store(kept.tries, Ordering::Relaxed);
+    if let Err(error) = shared.kept.write(&kept) {
+        tracing::warn!(
+            error = format!("{error:#}"),
+            "couldn't count putting the screens back"
+        );
+    }
+    let mut screens = kept.screens;
+    let since = away / 1000;
     for reading in screens.timers.iter_mut().filter(|reading| reading.running) {
         let up = matches!(
             shared.timers.find(&reading.timer).map(|timer| timer.kind),
@@ -164,14 +230,9 @@ async fn put_back(shared: &Shared, turn: Turn) -> Option<Camera> {
     };
     let (mut missing, camera) =
         cue_macros::stepping(follow_routes::show_as(shared, &have, &screens, &turn)).await;
-    let more = screens
-        .lower_third
-        .clone()
-        .map(LiveCmd::ShowLowerThird)
-        .into_iter()
-        .chain((frozen && !screens.screens.frozen).then_some(LiveCmd::Freeze(Freeze {})));
-    for command in more {
-        let response = perform_now(shared, Command::Live(command), Arc::clone(&turn)).await;
+    if frozen && !screens.screens.frozen {
+        let freeze = Command::Live(LiveCmd::Freeze(Freeze {}));
+        let response = perform_now(shared, freeze, Arc::clone(&turn)).await;
         if !response.status().is_success() && missing.is_none() {
             missing = Some(format!("{}", response.status()));
         }

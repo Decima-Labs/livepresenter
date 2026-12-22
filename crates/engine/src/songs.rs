@@ -2,6 +2,7 @@
 
 use std::fmt;
 use std::path::Path;
+use std::sync::{Arc, OnceLock};
 
 use anyhow::Result;
 use livepresenter_api::layouts::Items;
@@ -22,6 +23,7 @@ use livepresenter_api::usage::{Day, SongUse, USAGE_MAX, UsageList};
 use livepresenter_api::{SlideText, ThemeId, home};
 
 use crate::places::{Followed, Places};
+use crate::planning_center::PlanningCenter;
 use crate::shelf::{Shelf, Shelved, StoreError};
 use crate::words::Wanted;
 
@@ -113,9 +115,11 @@ pub struct Songs {
     lyrics: ThemeId,
     library: Shelf<Song>,
     playlists: Shelf<Playlist>,
-    places: Places,
+    pub(crate) places: Places,
     usage: Shelf<SongUse>,
     pub(crate) merges: Shelf<crate::merge::MergeRecord>,
+    /// Told of each change to a playlist, so one linked to a plan stays in step with it.
+    pub(crate) planning_center: OnceLock<Arc<PlanningCenter>>,
 }
 
 impl Shelved for Song {
@@ -181,6 +185,7 @@ impl Songs {
             places: Places::default(),
             usage: Shelf::open(home.join(home::USAGE_FILE))?,
             merges: Shelf::open(home.join(home::SONG_MERGES_FILE))?,
+            planning_center: OnceLock::new(),
         })
     }
 
@@ -448,14 +453,32 @@ impl Songs {
     ) -> Result<Playlist, StoreError> {
         let playlist = self.playlists.change(id, change)?;
         self.places.find(&playlist, |_| false);
+        if let Some(planning_center) = self.planning_center.get() {
+            planning_center.follow(id, || self.playlist(id));
+        }
         Ok(playlist)
     }
 
     /// Follows the item that went up from the place through what changes in its playlist.
     pub fn went_up(&self, from: &PlaylistPlace, cue: &Cue) {
         if let Some(playlist) = self.playlist(&from.playlist) {
-            self.places.follow(from, cue, playlist.items);
+            self.places.follow(from, cue, playlist.items, false);
         }
+    }
+
+    /// Follows the item picked at the place, apart from those that went up.
+    pub fn picked(&self, at: &PlaylistPlace, cue: &Cue) {
+        if let Some(playlist) = self.playlist(&at.playlist) {
+            self.places.follow(at, cue, playlist.items, true);
+        }
+    }
+
+    /// Where the item last picked stands now, as one there if it isn't followed any more.
+    pub fn picked_now(&self, at: PlaylistPlace, cue: &Cue) -> Option<PlaylistPlace> {
+        let playlist = self.playlist(&at.playlist)?;
+        self.places
+            .find(&playlist, |place| place.picked)
+            .or_else(|| self.place_of(at, cue))
     }
 
     /// Where the item that went up from the place as such a cue stands now.
@@ -466,7 +489,7 @@ impl Songs {
     ) -> Option<PlaylistPlace> {
         let playlist = self.playlist(&from.playlist)?;
         self.places.find(&playlist, |place| {
-            place.from == *from && went_up(&place.cue)
+            !place.picked && place.from == *from && went_up(&place.cue)
         })
     }
 

@@ -14,6 +14,7 @@ use super::{
     Access, Shared, guarded, json_refused, merged, object_body, problem, trusted, unarmed_agent,
 };
 use crate::app::UserEvent;
+use crate::home::unsaved;
 use crate::tokens::Caller;
 
 type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
@@ -86,7 +87,7 @@ async fn keep(
         }
         Ok(Err(error)) => {
             tracing::error!(error = format!("{error:#}"), "couldn't save the settings");
-            problem(ProblemCode::SettingsStoreFailed, "see the engine log")
+            problem(ProblemCode::SettingsStoreFailed, unsaved(&error))
         }
         Err(refusal) => *refusal,
     }

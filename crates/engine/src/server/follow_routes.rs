@@ -16,6 +16,7 @@ use livepresenter_api::command::{
 };
 use livepresenter_api::follow::{FollowSet, FollowStatus};
 use livepresenter_api::library::{Slide, TimerId};
+use livepresenter_api::lower_thirds::{ClearLowerThird, ShowLowerThird};
 use livepresenter_api::messages::{ClearMessage, ShowMessage};
 use livepresenter_api::props::{ClearProp, ShowProp, ShownProp};
 use livepresenter_api::screens::{
@@ -27,7 +28,8 @@ use livepresenter_api::timers::TimerReading;
 use livepresenter_api::{Live, ProblemCode, Scope, State as LiveState, routes};
 
 use super::{
-    Access, Door, Shared, Turn, UserEvent, ask, guarded, holding, object_body, perform_now, problem,
+    Access, Door, Shared, Turn, UserEvent, ask, going_up, guarded, holding, object_body,
+    perform_now, problem, remember_cleared,
 };
 use crate::app::{Ticket, TimerOp};
 use crate::follow::{Mode, Refusal};
@@ -198,9 +200,9 @@ pub(super) async fn every_beat(shared: Shared) {
         }
         let follow = Arc::clone(&shared.follow);
         match tokio::task::spawn_blocking(move || follow.fetch()).await {
-            Ok(Ok(want)) => {
+            Ok(Ok((want, new))) => {
                 shared.follow.answered();
-                mirror(&shared, &want, &mut camera).await;
+                mirror(&shared, (&want, new), &mut camera).await;
             }
             Ok(Err(why)) => {
                 if shared.follow.unanswered(why.clone()) {
@@ -245,7 +247,11 @@ pub(super) async fn start_camera(shared: &Shared, show: LiveCmd, turn: Turn) -> 
     Some(format!("slide: {}", detail(response).await))
 }
 
-async fn mirror(shared: &Shared, want: &LiveState, camera: &mut Option<Camera>) {
+async fn mirror(
+    shared: &Shared,
+    (want, new): (&LiveState, Option<String>),
+    camera: &mut Option<Camera>,
+) {
     let turn = holding(Arc::clone(&shared.live).lock_owned().await);
     if shared.follow.mode() != Mode::Following {
         return;
@@ -253,6 +259,14 @@ async fn mirror(shared: &Shared, want: &LiveState, camera: &mut Option<Camera>) 
     let Ok(have) = ask(&shared.proxy, None, UserEvent::State).await else {
         return;
     };
+    // What Next goes on from once this Mac takes over.
+    if !same_live(&have.live, &want.live) {
+        if want.live == Live::Nothing {
+            remember_cleared(shared, &have.live, have.lost_input.as_ref());
+        } else if going_up(shared, &shown(&want.live)).await.is_err() {
+            return;
+        }
+    }
     let (missing, show) = show_as(shared, &have, want, &turn).await;
     camera.take_if(|camera| !same_live(&camera.live, &want.live));
     if let Some(show) = show
@@ -278,6 +292,7 @@ async fn mirror(shared: &Shared, want: &LiveState, camera: &mut Option<Camera>) 
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
     });
+    let missing = missing.or(new);
     shared.kept.changed();
     if shared.follow.waiting(missing.clone()) {
         if let Some(what) = missing {
@@ -374,7 +389,8 @@ fn steps(have: &LiveState, want: &LiveState) -> Vec<(&'static str, LiveCmd)> {
             }),
         ));
     }
-    let relaid = !same_live(&have.live, &want.live);
+    let returns = have.lost_input.is_some() && want.lost_input.is_none();
+    let relaid = !same_live(&have.live, &want.live) || returns;
     if relaid {
         steps.push(("slide", shown(&want.live)));
     } else if let (Some(here), Some(there)) = (have.video, want.video) {
@@ -418,6 +434,7 @@ fn steps(have: &LiveState, want: &LiveState) -> Vec<(&'static str, LiveCmd)> {
         ));
     }
     steps.extend(prop_steps(&have.props, &want.props).map(|step| ("prop", step)));
+    steps.extend(lower_third_step(have, want).map(|step| ("lower third", step)));
     if here.note != there.note {
         steps.push((
             "stage note",
@@ -456,6 +473,17 @@ fn background_step(
         "background",
         LiveCmd::SetBackground(SetBackground { media }),
     ))
+}
+
+fn lower_third_step(have: &LiveState, want: &LiveState) -> Option<LiveCmd> {
+    let words = |up: &ShowLowerThird| (up.name.clone(), up.second.clone(), up.on);
+    let changed = have.lower_third.as_ref().map(words) != want.lower_third.as_ref().map(words);
+    let clear = LiveCmd::ClearLowerThird(ClearLowerThird {});
+    changed.then(|| {
+        want.lower_third
+            .clone()
+            .map_or(clear, LiveCmd::ShowLowerThird)
+    })
 }
 
 /// Each prop the follower has that the main doesn't, taken down, then each the main has that the

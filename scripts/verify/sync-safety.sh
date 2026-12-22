@@ -2,7 +2,8 @@
 # Proves: Engines on scratch homes sharing one library in a scratch folder never lose or overwrite a church's songs.
 # An engine started with its songs, playlists and themes files moved aside takes them back from the folder, and the
 # other engine loses nothing. A record that can't be read, or has only half arrived, is taken once it is whole. An
-# engine too old to read a newer edit says so on every pass, keeps its own edit and writes nothing over the newer one;
+# engine too old to read a newer edit says so on every pass, names the song in `sync status`, keeps its own edit and
+# writes nothing over the newer one;
 # once updated it takes the newer edit and keeps its own as a copy. After leaving, restoring an old backup and joining
 # again, the shared edit wins on both engines, and a song the others deleted comes back rather than going from the
 # restored engine too. An engine joining with a different song under a shared song's id writes nothing while it can't
@@ -129,6 +130,8 @@ check "an engine too old for a newer edit refuses it and sends nothing" "0 0 1" 
 check "and says so again on the next pass" "0 0 1" "$(sync "$b")"
 check "having written no record" "" "$(written)"
 check "and kept its own edit" "Ours" "$(titles "$b")"
+behind() { on "$b" sync status | read_out '"; ".join("%s %s %s" % (n["kind"], n["id"], n["title"]) for n in v.get("newer", []))'; }
+check "and sync status names the song a newer LivePresenter changed" "song harbour Four" "$(behind)"
 stop_pid "$pid_b"
 newer ""
 # What an update leaves: a state another build wrote.
@@ -136,6 +139,7 @@ setup python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["build"]
 start b
 sync "$b" "$a" > /dev/null
 for home in "$b" "$a"; do check "once B is updated, engine ${home##*/} has the newer edit and B's own as a copy" "Newer; Ours copy" "$(titles "$home")"; done
+check "and sync status names nothing any more" "" "$(behind)"
 
 joiner c harbour
 setup_to "$files/before" records

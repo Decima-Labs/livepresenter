@@ -72,6 +72,9 @@ pub struct PlanningCenterPlan {
 pub struct PlanningCenterPlans {
     /// Soonest first: the next few plans of each service type.
     pub plans: Vec<PlanningCenterPlan>,
+    /// The service types whose plans Planning Center didn't give this time, by name.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub missing: Vec<Label>,
 }
 
 /// Which plan to pull into a playlist.
@@ -171,17 +174,21 @@ pub struct PlanningCenterFilling {
 pub struct PlanningCenterFilled {
     pub playlist: Playlist,
     pub placeholders: Vec<PlanningCenterFilling>,
+    /// What Planning Center couldn't say this time, when that may have left a placeholder with
+    /// nothing to fill it.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
 }
 
 /// A playlist pulled from a plan, which the engine keeps in step with the plan: it reads the plan
-/// again every 30 seconds while Planning Center is connected.
+/// again every 30 seconds while Planning Center is connected, until a day after the plan ends.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PlanningCenterLink {
     pub playlist: PlaylistId,
     pub service_type: String,
     pub plan: String,
-    /// When the engine last read the plan, as an RFC 3339 time.
+    /// When the engine began its last read of the plan, as an RFC 3339 time.
     pub checked: String,
     /// The last change the plan brought to the playlist, if it has changed since it was pulled.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -189,6 +196,20 @@ pub struct PlanningCenterLink {
     /// Why the last read of the plan failed, when it did; the playlist stays as it was.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub problem: Option<String>,
+    /// The placeholders whose attached file was asked for and didn't come in.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub files: Vec<PlanningCenterFileProblem>,
+}
+
+/// A placeholder still waiting for the file attached to its plan item, and why it didn't come in.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlanningCenterFileProblem {
+    /// The plan item's id in Planning Center.
+    pub item: String,
+    /// The placeholder's title.
+    pub title: Label,
+    pub problem: String,
 }
 
 /// What changed in a plan, as the playlist took it.
@@ -209,6 +230,10 @@ pub struct PlanningCenterChange {
     /// the screens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held: Option<Label>,
+    /// Songs whose new order in the plan was left off, because the library's arrangement of that
+    /// name was edited here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<Label>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -316,7 +341,7 @@ pub(crate) fn add_paths(
         routes::PLANNING_CENTER_SYNC.into(),
         json!({ "post": {
             "operationId": "planning_center_sync",
-            "summary": "Read every linked plan now rather than at the next 30-second check; a changed plan changes its playlist, keeping the live item in it as it is",
+            "summary": "Read every linked plan now, ended ones too, rather than at the next 30-second check; a changed plan changes its playlist, keeping the live item in it as it is",
             "x-scope": "library:write",
             "x-cli": "planning-center sync",
             "responses": ok("The linked playlists", links),

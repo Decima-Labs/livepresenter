@@ -96,9 +96,9 @@ async fn set(
     }
 }
 
-/// A MIDI device may do what a remote that runs the screens may, and no more, so a macro that
+/// A MIDI device, or a key pressed in an output's window, may do what a remote that runs the screens may, and no more, so a macro that
 /// changes the outputs doesn't run from a pad.
-fn pad() -> Caller {
+pub(super) fn pad() -> Caller {
     Caller {
         id: LOCAL_ID.to_owned(),
         grant: Grant::Device {

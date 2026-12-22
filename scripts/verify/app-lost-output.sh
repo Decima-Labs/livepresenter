@@ -2,7 +2,9 @@
 # Proves: Launches the engine on a scratch home with a made-up list of displays and sound devices, and the operator app
 # headless against it, through `app_drive.sh`. With the audience screen chosen on a projector and walk-in music on a
 # sound desk, the status bar in Run says nothing while both are plugged in. Unplugging the projector mid-service names it
-# in the status bar in Run, with why nothing shows, and plugging it back in clears it. Unplugging the desk names it with
+# in the status bar in Run, with why nothing shows, and plugging it back in clears it. One that macOS turned into a
+# mirror of the Mac's screen says that instead, and a stand-in camera that stops sending while live is named until it
+# sends again, or until Escape twice clears it for good. Unplugging the desk names it with
 # why nothing plays, both unplugged name the first and count the rest, and clicking the warning opens the Setup pane
 # that fixes it. A screen reader hears each unplugging and the plugging back in, politely, and nothing at start.
 # Paths: ^crates/app/ui/(app\.js|index\.html|app\.css)$
@@ -35,7 +37,15 @@ sound_devices() {
 }
 plug "$mac" "$projector"
 sound_devices yes
-start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin" "LIVEPRESENTER_DISPLAYS=$scratch/displays.json" "LIVEPRESENTER_AUDIO_DEVICES=$devices" "LIVEPRESENTER_AUDIO_SINK=$scratch/sink.f32"
+setup mkdir -p "$scratch/inputs"
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "color=c=red:s=640x360:r=30:d=2" -c:v mpeg4 -pix_fmt yuv420p "$scratch/inputs/0.mp4"
+# FFmpeg through a wrapper that notes its pid when it plays the camera.
+setup mkdir -p "$scratch/ffmpeg"
+setup ln -s "$ffmpeg_cache/bin/ffprobe" "$scratch/ffmpeg/ffprobe"
+setup_to "$scratch/ffmpeg/ffmpeg" printf '#!/bin/bash\ncase "$*" in *inputs/0.mp4*) echo $$ > %q ;; esac\nexec %q "$@"\n' "$scratch/camera.pid" "$ffmpeg_cache/bin/ffmpeg"
+setup chmod +x "$scratch/ffmpeg/ffmpeg"
+setup_to "$scratch/inputs/ffmpeg.txt" printf '%s\n' "[AVFoundation indev @ 0x1] AVFoundation video devices:" "[AVFoundation indev @ 0x1] [0] Studio Camera  [uid:CAM-1]"
+start_engine "LIVEPRESENTER_FFMPEG_DIR=$scratch/ffmpeg" "LIVEPRESENTER_DISPLAYS=$scratch/displays.json" "LIVEPRESENTER_VIDEO_INPUTS=$scratch/inputs" "LIVEPRESENTER_AUDIO_DEVICES=$devices" "LIVEPRESENTER_AUDIO_SINK=$scratch/sink.f32"
 "$cli" screens display audience 2 > /dev/null 2>> "$log" || fail "choosing the projector for the audience screen"
 "$cli" audio output "$desk" > /dev/null 2>> "$log" || fail "choosing the sound desk"
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
@@ -51,6 +61,32 @@ ask projector 'await d.until(s=>s.lost!=="")'
 plug "$mac" "$projector"
 ask back 'await d.until(s=>s.lost==="")'
 [ -z "$(ui back lost)" ] && [ -z "$(ui back error)" ] && [ "$(ui back said)" = "Every output is plugged in again" ] && ok "plugged back in, the warning clears and a screen reader hears so" || fail "with the projector back: $(cat "$evidence/back.json")"
+
+plug "${mac%?},\"mirrored\":true}"
+ask mirrored 'await d.until(s=>s.lost!=="")'
+[ "$(ui mirrored lost)" = "EPSON PJ can't be used while macOS mirrors this Mac's screen: the audience screen shows nowhere" ] \
+  && ok "a projector macOS mirrors the Mac's screen on says so: $(ui mirrored lost)" || fail "with the Mac's screen mirrored: $(cat "$evidence/mirrored.json")"
+plug "$mac" "$projector"
+
+setup_to /dev/null "$cli" live cue '{"kind":"input","input":"CAM-1"}'
+ask camera 'await d.until(s=>s.lost==="")'
+setup mv "$scratch/inputs/0.mp4" "$scratch/camera.mp4"
+setup kill "$(cat "$scratch/camera.pid")"
+ask camera-lost 'await d.until(s=>s.lost!=="")'
+setup mv "$scratch/camera.mp4" "$scratch/inputs/0.mp4"
+ask camera-back 'await d.until(s=>s.lost==="")'
+[[ "$(ui camera-lost lost)" == *"stopped sending: it goes back up when it sends again" ]] && [ -z "$(ui camera-back lost)" ] && [ -z "$(ui camera-back error)" ] \
+  && ok "a live camera that stops sending is named until it's back: $(ui camera-lost lost)" || fail "a camera that stopped sending: $(cat "$evidence/camera-lost.json") then $(cat "$evidence/camera-back.json")"
+
+setup mv "$scratch/inputs/0.mp4" "$scratch/camera.mp4"
+setup kill "$(cat "$scratch/camera.pid")"
+ask lost-again 'await d.until(s=>s.lost!=="")'
+escape='document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));'
+ask cleared "${escape}await d.hold(300);${escape}"'await d.until(s=>s.lost==="")'
+setup mv "$scratch/camera.mp4" "$scratch/inputs/0.mp4"
+ask stays-cleared 'await d.hold(5000)'
+[ -n "$(ui lost-again lost)" ] && [ -z "$(ui stays-cleared lost)" ] && "$cli" live status 2>> "$log" | grep -qF '"type":"nothing"' \
+  && ok "Escape twice clears a camera that stopped sending, and it stays off when it sends again" || fail "clearing a lost camera: $(cat "$evidence/cleared.json") then $("$cli" live status 2>&1 | head -c 300)"
 
 sound_devices no
 ask desk 'await d.until(s=>s.lost!=="")'

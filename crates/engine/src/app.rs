@@ -23,19 +23,24 @@ use livepresenter_api::screens::{
 use livepresenter_api::stage::{PerStage, StageScreen, StageView};
 use livepresenter_api::theme::Theme;
 use livepresenter_api::timers::Timer;
-use livepresenter_api::{Live, Playback, State};
+use livepresenter_api::{
+    AllLayers, Back, Clear, ClearLayers, Live, LiveCmd, Next, Playback, ShowCue, State,
+};
+use tokio::sync::mpsc::UnboundedSender;
 use tokio::sync::oneshot;
 use winit::application::ApplicationHandler;
-use winit::dpi::LogicalSize;
-use winit::event::WindowEvent;
+use winit::event::{ElementState, KeyEvent, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow};
-use winit::monitor::MonitorHandle;
-use winit::window::{Fullscreen, Window, WindowId};
+use winit::keyboard::{Key, NamedKey};
+use winit::window::{Window, WindowId};
 
 use crate::decklink::{Feed, Frame, Role};
-use crate::displays::{Kept, Plan};
+use crate::displays::{Kept, Listed, Plan};
 use crate::ndi::Ndi;
-use crate::render::{Capture, Draw, OnWindow, Picture, Placed, Renderer, Scene, pattern_bgra};
+use crate::output_window;
+use crate::render::{
+    Capture, Draw, OnWindow, Picture, Placed, Renderer, Scene, pattern_bgra, straighten,
+};
 use crate::timers::{Clocks, Outcome};
 use crate::video::{Looping, Sent};
 use livepresenter_api::record::RecordFeed;
@@ -69,6 +74,8 @@ pub enum UserEvent {
     /// How far into the video a session is while its frame holds still, in milliseconds.
     VideoAt(u64, u64),
     VideoEnded(u64),
+    /// The live input never started. One that was going back up is still looked for.
+    InputFailed(Ticket, oneshot::Sender<State>),
     /// A frame of the video playing on an output's back wall, from its session.
     WallFrame(OutputName, u64, Picture, Sent),
     /// A step landed on a playlist's sound item and played it, with what is live left up.
@@ -129,6 +136,7 @@ impl UserEvent {
                 | Self::Landed(_)
                 | Self::Playback(..)
                 | Self::VideoEnded(_)
+                | Self::InputFailed(..)
                 | Self::Recount(_)
         )
     }
@@ -190,6 +198,9 @@ const DISPLAY_LOOK: Duration = Duration::from_millis(500);
 
 /// How often a moving screen is drawn while it goes from one slide to the next.
 const TRANSITION_FRAME: Duration = Duration::from_millis(33);
+
+/// Two presses of Escape within this clear the screens, as in the operator app.
+const ESCAPE_TWICE: Duration = Duration::from_millis(1500);
 /// The verify loops make the screen this many milliseconds slow to take each video frame, up to a
 /// second, to see a video skip frames rather than pile them up while the screen is busy.
 const SLOW_SCREEN_ENV: &str = "LIVEPRESENTER_SLOW_SCREEN_MS";
@@ -365,7 +376,9 @@ pub struct App {
     /// Where each screen goes, as last kept.
     kept: Kept,
     /// The displays as last looked at, each with its monitor when it's a real one.
-    listed: Vec<(Display, Option<MonitorHandle>)>,
+    listed: Vec<Listed>,
+    /// The input that stopped while live, while it is the live cue again and may not start.
+    returning: Option<ShowCue>,
     /// The display the audience screen fills while none is chosen for it, for as long as the
     /// engine runs.
     filled: Option<crate::displays::Filled>,
@@ -380,6 +393,10 @@ pub struct App {
     /// Set while a stage screen is in a window, so its view is sent here.
     staging: Arc<Staging>,
     next_look: Instant,
+    /// Where a key pressed in an output's window goes.
+    presses: Option<UnboundedSender<LiveCmd>>,
+    /// When Escape was last pressed in one, as only two in a row clear the screens.
+    escaped: Option<Instant>,
     /// Holds the Mac awake while a screen is up.
     awake: crate::awake::Awake,
 }
@@ -440,6 +457,7 @@ impl App {
             displays: None,
             kept: Kept::default(),
             listed: Vec::new(),
+            returning: None,
             filled: None,
             placed: None,
             stream_placed: None,
@@ -447,6 +465,8 @@ impl App {
             stage_view: PerStage::default(),
             staging: Arc::default(),
             next_look: Instant::now(),
+            presses: None,
+            escaped: None,
             awake: crate::awake::Awake::default(),
         }
     }
@@ -462,6 +482,13 @@ impl App {
     #[must_use]
     pub fn recording(mut self, taps: crate::stream::Taps) -> Self {
         self.taps = Some(taps);
+        self
+    }
+
+    /// Sends what a key pressed in an output's window asks for to `presses`.
+    #[must_use]
+    pub fn pressing(mut self, presses: UnboundedSender<LiveCmd>) -> Self {
+        self.presses = Some(presses);
         self
     }
 
@@ -494,7 +521,7 @@ impl App {
         let window = if self.audience_window {
             let attributes = Window::default_attributes()
                 .with_title(format!("{} · Audience", livepresenter_api::PRODUCT_NAME))
-                .with_inner_size(LogicalSize::new(1280.0, 720.0))
+                .with_inner_size(output_window::SIZE)
                 .with_visible(false);
             Some(Arc::new(event_loop.create_window(attributes)?))
         } else {
@@ -529,16 +556,17 @@ impl App {
         let plan = kept.plan(DisplayScreen::Audience, &displays);
         if self.placed.as_ref() != Some(&plan) {
             tracing::info!(screen = "audience", plan = ?plan, "screen placed");
-            self.shape_canvas(&plan);
             let window = self
                 .screen
                 .as_ref()
                 .and_then(|screen| screen.window.as_ref());
             if let Some(window) = window {
-                put(window, &plan, &self.listed);
+                output_window::put(window, &plan, &self.listed);
             }
-            self.placed = Some(plan);
+            self.placed = Some(plan.clone());
         }
+        // A display keeps its number when its resolution changes.
+        self.shape_canvas(&plan);
         let plan = kept.plan(DisplayScreen::Stream, &displays);
         if self.stream_placed.as_ref() != Some(&plan) {
             tracing::info!(screen = "stream", plan = ?plan, "screen placed");
@@ -554,6 +582,21 @@ impl App {
                 tracing::info!(screen = stage.as_str(), plan = ?plan, "screen placed");
                 self.put_stage(event_loop, stage, &plan);
                 *self.stage_placed.of_mut(stage) = Some(plan);
+            }
+        }
+    }
+
+    /// Puts back each window that isn't where its plan says any more.
+    fn settle(&self) {
+        let Some(screen) = &self.screen else {
+            return;
+        };
+        let stages = screen.stages.iter().zip(self.stage_placed.iter());
+        let audience = (&screen.window, &self.placed);
+        let stream = (&screen.stream, &self.stream_placed);
+        for (window, plan) in [audience, stream].into_iter().chain(stages) {
+            if let (Some(window), Some(plan)) = (window, plan) {
+                output_window::settle(window, plan, &self.listed);
             }
         }
     }
@@ -593,8 +636,8 @@ impl App {
             Plan::On { display, .. } => self
                 .listed
                 .iter()
-                .find(|(listed, _)| listed.id == *display)
-                .map(|(listed, _)| (listed.width, listed.height)),
+                .find(|listed| listed.display.id == *display)
+                .map(|listed| (listed.display.width, listed.display.height)),
         };
         if !crate::render::shape_canvas(display) {
             return;
@@ -623,7 +666,7 @@ impl App {
         if screen.stream.is_none() && *plan != Plan::Hidden {
             let attributes = Window::default_attributes()
                 .with_title(format!("{} · {STREAM}", livepresenter_api::PRODUCT_NAME))
-                .with_inner_size(LogicalSize::new(1280.0, 720.0))
+                .with_inner_size(output_window::SIZE)
                 .with_visible(false);
             let opened = event_loop
                 .create_window(attributes)
@@ -639,7 +682,7 @@ impl App {
             }
         }
         if let Some(window) = &screen.stream {
-            put(window, plan, &self.listed);
+            output_window::put(window, plan, &self.listed);
             window.request_redraw();
         }
     }
@@ -657,7 +700,7 @@ impl App {
                     livepresenter_api::PRODUCT_NAME,
                     stage_name(stage)
                 ))
-                .with_inner_size(LogicalSize::new(1280.0, 720.0))
+                .with_inner_size(output_window::SIZE)
                 .with_visible(false);
             let opened = event_loop
                 .create_window(attributes)
@@ -678,7 +721,7 @@ impl App {
             }
         }
         if let Some(window) = screen.stages.of(stage) {
-            put(window, plan, &self.listed);
+            output_window::put(window, plan, &self.listed);
             window.request_redraw();
         }
         self.staging.up.of(stage).store(
@@ -691,7 +734,8 @@ impl App {
     /// Notes which displays are plugged in beside each screen's own, and keeps that for after a
     /// restart. What can't be written still holds for as long as the engine runs.
     fn note_displays(&mut self, before: &[Display], displays: &[Display]) {
-        let noted = self.kept.clone().noted(before, displays);
+        let kept = self.kept.clone().named(&self.listed);
+        let noted = kept.noted(before, displays);
         if noted == self.kept {
             return;
         }
@@ -706,11 +750,14 @@ impl App {
     fn shown_displays(&self) -> Vec<Display> {
         self.listed
             .iter()
-            .map(|(display, _)| display.clone())
+            .map(|listed| listed.display.clone())
             .collect()
     }
 
     fn watches_displays(&self) -> bool {
+        if self.audience_window {
+            return true;
+        }
         DisplayScreen::ALL.into_iter().any(|screen| {
             matches!(
                 self.kept.of(screen),
@@ -781,6 +828,8 @@ impl App {
             position_ms: scene.start_ms,
             ..Playback::default()
         });
+        let lost = self.state.lost_input.take();
+        self.returning = lost.filter(|lost| self.state.live.show_cue().as_ref() == Some(lost));
         self.state.landed = None;
         let leaving = self.drawn();
         let cleared = std::mem::take(&mut self.state.screens.look.words_cleared);
@@ -1055,6 +1104,9 @@ impl App {
                                     turned.placed,
                                 );
                             }
+                        }
+                        if let Some(scene) = &self.shown {
+                            screen.renderer.lay_out_words(&self.state.live, scene);
                         }
                     }
                     if let Some(frame) = held.frame {
@@ -1353,6 +1405,37 @@ impl App {
         }
     }
 
+    /// Steps or clears the screens for a key pressed in an output's window, as the operator app
+    /// does, so a click on an output doesn't take the keys and the clicker away.
+    fn press(&mut self, key: &KeyEvent) {
+        let Key::Named(named) = &key.logical_key else {
+            return;
+        };
+        if key.state != ElementState::Pressed || key.repeat {
+            return;
+        }
+        let escaped = self.escaped.take();
+        let all = LiveCmd::Clear(Clear {
+            layers: Some(ClearLayers::All(AllLayers::All)),
+        });
+        let command = match named {
+            NamedKey::ArrowRight | NamedKey::PageDown | NamedKey::Space => {
+                LiveCmd::Next(Next::default())
+            }
+            NamedKey::ArrowLeft | NamedKey::PageUp => LiveCmd::Back(Back::default()),
+            NamedKey::F1 => all,
+            NamedKey::Escape if escaped.is_some_and(|at| at.elapsed() < ESCAPE_TWICE) => all,
+            NamedKey::Escape => {
+                self.escaped = Some(Instant::now());
+                return;
+            }
+            _ => return,
+        };
+        if let Some(presses) = &self.presses {
+            let _ = presses.send(command);
+        }
+    }
+
     /// Takes one screen off the displays, as closing its window does.
     fn turn_off(&mut self, event_loop: &ActiveEventLoop, screen: DisplayScreen) {
         let off = DisplayChoice {
@@ -1577,7 +1660,11 @@ impl Screen {
                     named,
                 ),
             };
-            match frame {
+            let straight = frame.map(|bgra| match feed {
+                NdiFeed::Overlay => straighten(bgra),
+                NdiFeed::Audience | NdiFeed::Stream => bgra,
+            });
+            match straight {
                 Ok(bgra) => ndi.send(
                     feed,
                     crate::ndi::Frame {
@@ -1748,8 +1835,22 @@ impl App {
             }
         ) {
             tracing::warn!("the live input stopped sending, so it's taken off the screens");
-            self.apply(Live::Nothing, Scene::default());
+            self.input_gone(self.state.live.show_cue());
         }
+    }
+
+    fn input_failed(&mut self, ticket: &Ticket, reply: oneshot::Sender<State>) {
+        if ticket.take() {
+            let returning = self.returning.take();
+            self.input_gone(returning);
+            let _ = reply.send(self.snapshot());
+        }
+    }
+
+    /// Takes the live input off the screens, and puts `lost` back up once it sends again.
+    fn input_gone(&mut self, lost: Option<ShowCue>) {
+        self.apply(Live::Nothing, Scene::default());
+        self.state.lost_input = lost;
     }
 }
 
@@ -1758,6 +1859,7 @@ impl ApplicationHandler<UserEvent> for App {
         let watching = self.screen.is_some() && self.watches_displays();
         if watching && Instant::now() >= self.next_look {
             self.place(event_loop);
+            self.settle();
         }
         self.stay_awake();
         let look = watching.then_some(self.next_look);
@@ -1809,6 +1911,15 @@ impl ApplicationHandler<UserEvent> for App {
         let Some(screen) = &mut self.screen else {
             return;
         };
+        if let WindowEvent::KeyboardInput {
+            event,
+            is_synthetic: false,
+            ..
+        } = &event
+        {
+            self.press(event);
+            return;
+        }
         if matches!(event, WindowEvent::Occluded(false)) {
             screen.redraw_window(id);
             return;
@@ -1868,6 +1979,7 @@ impl ApplicationHandler<UserEvent> for App {
                     tracing::warn!("skipped a command its caller had already given up on");
                 }
             }
+            UserEvent::InputFailed(ticket, reply) => self.input_failed(&ticket, reply),
             UserEvent::Message(shown, ticket, reply) => {
                 if ticket.take() {
                     self.set_message(shown, true);
@@ -1953,42 +2065,6 @@ impl ApplicationHandler<UserEvent> for App {
         if on_stage {
             self.staging.changed.notify_one();
         }
-    }
-}
-
-/// Puts a window where `plan` says: hidden, in a window macOS places, or on a display. A display
-/// with no monitor to put it on, as in a made-up list, hides it.
-fn put(window: &Window, plan: &Plan, listed: &[(Display, Option<MonitorHandle>)]) {
-    let monitor = |id: &str| {
-        listed
-            .iter()
-            .find(|(display, _)| display.id == id)
-            .and_then(|(_, monitor)| monitor.clone())
-    };
-    let on = match plan {
-        Plan::Window => {
-            window.set_fullscreen(None);
-            window.set_visible(true);
-            return;
-        }
-        Plan::On {
-            display,
-            full_screen,
-        } => monitor(display).map(|monitor| (monitor, *full_screen)),
-        Plan::Hidden => None,
-    };
-    let Some((monitor, full_screen)) = on else {
-        window.set_fullscreen(None);
-        window.set_visible(false);
-        return;
-    };
-    window.set_visible(true);
-    if full_screen {
-        window.set_fullscreen(Some(Fullscreen::Borderless(Some(monitor))));
-    } else {
-        window.set_fullscreen(None);
-        let at = monitor.position();
-        window.set_outer_position(winit::dpi::PhysicalPosition::new(at.x + 40, at.y + 40));
     }
 }
 

@@ -10,7 +10,7 @@ use livepresenter_api::screens::Languages;
 use livepresenter_api::stage::{PerStage, StagePreview, StageQuery, StageScreen, StageView};
 use livepresenter_api::{Live, Playback, ProblemCode, Scope, SlideText, routes};
 
-use super::{Access, Shared, ask, cue_slides, guarded, object_body, problem};
+use super::{Access, Shared, ask, guarded, object_body, problem};
 
 /// How often the stage screen's view is looked at again while it's in a window, for its clock, timer
 /// and video time left; a change to what is live has it looked at again at once.
@@ -130,16 +130,8 @@ pub(super) async fn view(
                 cue, index, slide, ..
             },
         ) => {
-            let next = if let Ok(slides) = cue_slides(shared, cue) {
-                let at = usize::try_from(*index)
-                    .ok()
-                    .and_then(|at| at.checked_add(1));
-                at.and_then(|at| slides.get(at))
-                    .and_then(|slide| words(slide, languages))
-            } else {
-                tracing::warn!("couldn't list the live cue's slides for the stage screen");
-                None
-            };
+            let next =
+                super::next_within(shared, cue, *index).and_then(|slide| words(&slide, languages));
             let chords = match slide {
                 Slide::Text {
                     translation: Some(_),

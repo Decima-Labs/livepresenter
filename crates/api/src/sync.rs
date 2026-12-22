@@ -99,7 +99,22 @@ pub enum SyncStatus {
         /// which don't sync; absent when they use none.
         #[serde(default, skip_serializing_if = "Vec::is_empty")]
         left_out: Vec<LeftOut>,
+        /// Items changed on a newer LivePresenter in a way this one can't read. This Mac keeps its
+        /// own copy of each, and shares no change to it, until it is updated; left out when there
+        /// are none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        newer: Vec<SyncNewer>,
     },
+}
+
+/// An item waiting for this Mac to be updated.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SyncNewer {
+    pub kind: SyncKind,
+    pub id: String,
+    /// Its title or name when this Mac last synced it, or the new one when it never had it.
+    pub title: Option<String>,
 }
 
 /// A picture or video still arriving from the shared folder.
@@ -113,6 +128,9 @@ pub struct SyncMedia {
     pub bytes: Option<u64>,
     /// How much of it is on this Mac, kept across restarts.
     pub have: u64,
+    /// Why this Mac can't take it in now, such as a full disk; left out while it is only arriving.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

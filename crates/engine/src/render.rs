@@ -5,8 +5,8 @@ mod mask;
 mod pattern;
 mod placed;
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
@@ -240,7 +240,7 @@ pub struct Scene {
 }
 
 /// A still picture to show full screen, as RGBA with 8 bits a channel.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Picture {
     pub width: u32,
     pub height: u32,
@@ -906,8 +906,9 @@ impl Renderer {
     pub fn resize(&mut self, on: OnWindow, width: u32, height: u32) {
         let device = self.device.clone();
         if let Some(target) = self.target_of(on) {
-            target.config.width = width.max(1);
-            target.config.height = height.max(1);
+            let most = device.limits().max_texture_dimension_2d;
+            target.config.width = width.clamp(1, most);
+            target.config.height = height.clamp(1, most);
             target.surface.configure(&device, &target.config);
         }
     }
@@ -2451,15 +2452,53 @@ fn draw_from(pass: &mut wgpu::RenderPass<'_>, from: &Page, uncovered: f32, size:
     pass.set_scissor_rect(0, 0, width, height);
 }
 
+/// How much light an sRGB `value` gives.
+fn linear(value: f64) -> f64 {
+    if value <= 0.040_45 {
+        value / 12.92
+    } else {
+        ((value + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// `bgra`'s colour with the alpha multiplied into it, in linear light, taken out: a receiver of
+/// NDI multiplies it in itself.
+pub fn straighten(mut bgra: Vec<u8>) -> Vec<u8> {
+    static STRAIGHT: OnceLock<Vec<Vec<u8>>> = OnceLock::new();
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let straight = |value: u8, alpha: u8| {
+        let light = (linear(f64::from(value) / 255.0) * 255.0 / f64::from(alpha.max(1))).min(1.0);
+        let shown = if light <= 0.003_130_8 {
+            light * 12.92
+        } else {
+            1.055 * light.powf(1.0 / 2.4) - 0.055
+        };
+        (shown * 255.0).round() as u8
+    };
+    let table = STRAIGHT.get_or_init(|| {
+        (0..=u8::MAX)
+            .map(|alpha| (0..=u8::MAX).map(|value| straight(value, alpha)).collect())
+            .collect()
+    });
+    for pixel in bgra.as_chunks_mut::<4>().0 {
+        if let [blue, green, red, alpha @ 1..=254] = pixel
+            && let Some(row) = table.get(usize::from(*alpha))
+        {
+            for colour in [blue, green, red] {
+                *colour = row.get(usize::from(*colour)).copied().unwrap_or(*colour);
+            }
+        }
+    }
+    bgra
+}
+
 fn clear_color(Rgb(channels): Rgb, format: wgpu::TextureFormat) -> wgpu::Color {
     let decode = |channel: u8| {
         let value = f64::from(channel) / 255.0;
-        if !format.is_srgb() {
-            value
-        } else if value <= 0.040_45 {
-            value / 12.92
+        if format.is_srgb() {
+            linear(value)
         } else {
-            ((value + 0.055) / 1.055).powf(2.4)
+            value
         }
     };
     let [red, green, blue] = channels;
@@ -2626,7 +2665,13 @@ async fn open_gpu(
         .context("no GPU adapter can draw the audience screen")?;
     tracing::info!(adapter = ?adapter.get_info(), "GPU adapter chosen");
     let (device, queue) = adapter
-        .request_device(&wgpu::DeviceDescriptor::default())
+        .request_device(&wgpu::DeviceDescriptor {
+            required_limits: wgpu::Limits {
+                max_texture_dimension_2d: adapter.limits().max_texture_dimension_2d,
+                ..wgpu::Limits::default()
+            },
+            ..Default::default()
+        })
         .await
         .context("opening the GPU device")?;
     let (format, window) = target(surface, &adapter, &device)?;
@@ -2649,12 +2694,13 @@ fn target(
                 .find(wgpu::TextureFormat::is_srgb)
                 .or_else(|| capabilities.formats.first().copied())
                 .ok_or_else(|| anyhow!("the window surface offers no texture format"))?;
+            let most = device.limits().max_texture_dimension_2d;
             let config = wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 format,
                 color_space: wgpu::SurfaceColorSpace::Auto,
-                width: size.width.max(1),
-                height: size.height.max(1),
+                width: size.width.clamp(1, most),
+                height: size.height.clamp(1, most),
                 present_mode: wgpu::PresentMode::AutoVsync,
                 desired_maximum_frame_latency: 2,
                 alpha_mode: wgpu::CompositeAlphaMode::Auto,

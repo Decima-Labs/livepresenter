@@ -10,12 +10,13 @@
 # slide live comes back to it without running its macro again, one killed with a camera live and frozen comes back to
 # both, its picture held and its macro not run again either; one killed with a camera live that then sends nothing
 # answers at once with all else back and takes words, which wait for unfreeze if the screens were frozen; one whose
-# frozen camera then won't start stays frozen; a camera whose feed dies leaves the screens; a name that
+# frozen camera then won't start stays frozen; a camera whose feed dies leaves the screens, named in the status, and goes back
+# up once it sends again, even if it fails once more first, unless something else was shown or Clear all pressed; a camera shown by a request that hung up is still given up on; a name that
 # carries another camera's id, or an id with a bracket, lists the right id; an id with a control character is refused.
 # NDI sources a fake NDI runtime (`crates/decklink-sys/shim/fake_ndi.c`) finds are listed as `ndi:` and their name,
 # hostile and overlong names left out and a camera claiming an `ndi:` id skipped; an NDI cue shows the source live and
 # words end it, letting the source go; a source that never sends is refused with `input_failed` and let go, one that
-# is lost leaves the screens, and one not on the network is refused with `input_not_connected`.
+# is lost leaves the screens and goes back up once it's found, and one not on the network is refused with `input_not_connected`.
 # Stand-in feeds and a fake NDI runtime play in place of real cameras and sources, so no camera is opened
 # Owns: ^crates/engine/src/(inputs\.rs|server/input_routes\.rs)$
 # Owns: ^crates/cli/src/inputs\.rs$
@@ -120,8 +121,14 @@ ndi_sources="STUDIO (Program)=00ff00;STUDIO (Silent)=none;Evil"$'\x01'"Feed=ff00
 
 # The engine hears only the made-up pad, by its name, so a real device on this Mac sends it nothing.
 pad="Made-up Pad $$ $RANDOM"
+# Its FFmpeg goes through a wrapper that notes the pid that plays the first camera, and once $scratch/loose is
+# there lets that camera start once and fail once.
+setup mkdir -p "$scratch/ffmpeg"
+setup ln -s "$ffmpeg_cache/bin/ffprobe" "$scratch/ffmpeg/ffprobe"
+setup_to "$scratch/ffmpeg/ffmpeg" printf '#!/bin/bash\ncase "$*" in *inputs/0.mp4*) echo $$ > %q; cd %q; mv loose slipped 2> /dev/null || ! rm slipped 2> /dev/null || exit 1 ;; esac\nexec %q "$@"\n' "$scratch/camera.pid" "$scratch" "$ffmpeg"
+setup chmod +x "$scratch/ffmpeg/ffmpeg"
 start_engine() {
-  LIVEPRESENTER_VIDEO_INPUTS="$inputs" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" LIVEPRESENTER_NDI_LIBRARY="$ndi_library" \
+  LIVEPRESENTER_VIDEO_INPUTS="$inputs" LIVEPRESENTER_FFMPEG_DIR="$scratch/ffmpeg" LIVEPRESENTER_NDI_LIBRARY="$ndi_library" \
     LP_FAKE_NDI_SOURCES="$ndi_sources" LP_FAKE_NDI_LOG="$ndi_log" LP_FAKE_NDI_LOST="$ndi_lost" LIVEPRESENTER_MIDI_DEVICE="$pad" \
     "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
   engine_pid=$!
@@ -176,6 +183,13 @@ status stuck
 perl -e "exit($took < 2 ? 0 : 1)" && perl -e "exit($gave_up < 3 ? 0 : 1)" && grep -qF "(input_failed)" "$evidence/cue-stuck.err" \
   && [ -z "$(feeding 4)" ] && grep -qF "Over the stuck camera" "$evidence/status-stuck.json" \
   && ok "words go out at once while a camera is starting, and its start gives up" || fail "stuck camera: words took ${took}s, the cue ended after ${gave_up}s, $(head -c 300 "$evidence/cue-stuck.err"), feed $(feeding 4), status $(head -c 300 "$evidence/status-stuck.json")"
+
+curl -s -o /dev/null --max-time 1 -H "Authorization: Bearer $(cat "$home/api-token")" -H 'Content-Type: application/json' \
+  -d '{"cue":{"kind":"input","input":"STUCK-4"}}' "http://127.0.0.1:$(field "$home/engine.json" port)/v1/live/show-cue"
+status hung-up
+wait_for "the stuck camera to be given up on" 'status given-up && [ "$(field "$evidence/status-given-up.json" live type)" = nothing ] && [ -z "$(feeding 4)" ]' '"$cli" live status; feeding 4'
+[ "$(field "$evidence/status-hung-up.json" live slide kind)" = input ] && [ "$(field "$evidence/status-given-up.json" live type)" = nothing ] \
+  && ok "a camera that never sends is given up on though what asked for it hung up" || fail "a stuck camera whose request hung up: $(head -c 300 "$evidence/status-hung-up.json") then $(head -c 300 "$evidence/status-given-up.json")"
 
 # A macro that shows a camera must let the turn go while that camera starts, as a plain cue does.
 printf '%s' '[{"area":"live","type":"show_cue","cue":{"kind":"input","input":"STUCK-4"}}]' \
@@ -305,6 +319,9 @@ shot dark-let-go
 setup rm "${inputs:?}/0.mp4"
 make -f lavfi -i "color=c=red:s=640x360:r=30:d=2" -c:v mpeg4 -pix_fmt yuv420p "$inputs/0.mp4"
 
+# Three crashes this close together leave the next start clear, so this one follows a stop on purpose, which counts afresh.
+stop_pid "$engine_pid"
+start_engine || fail "the engine never started after a stop: $(tail -c 300 "$evidence/engine.log")"
 show failing 0x1100000a1234
 "$cli" live freeze > /dev/null 2>> "$log"
 "$cli" stage note "Before the camera broke" > /dev/null 2>> "$log"
@@ -317,12 +334,43 @@ wait_for "the camera to fail" 'tail -n "+$((lines + 1))" "$evidence/engine.log" 
 "$cli" live unfreeze > /dev/null 2>> "$log"
 setup mv "$scratch/0.mp4" "$inputs/0.mp4"
 
-show dying 0x1100000a1234
-wait_for "the camera's FFmpeg" '[ -n "$(feeding 0)" ]' 'feeding 0'
-kill $(feeding 0) 2>/dev/null
+# loses <name>: shows the camera, then unplugs it
+loses() {
+  show "$1" 0x1100000a1234
+  wait_for "the camera's FFmpeg" '[ -n "$(feeding 0)" ]' 'feeding 0'
+  breaks
+  setup kill "$(cat "$scratch/camera.pid")"
+}
+loses dying
 wait_for "the dead camera to leave the screens" 'status dying && [ "$(field "$evidence/status-dying.json" live type 2>/dev/null)" = nothing ]' 'head -c 300 "$evidence/status-dying.json"'
 [ "$(field "$evidence/status-dying.json" live type 2>/dev/null)" = nothing ] \
   && ok "a camera whose feed dies is taken off the screens" || fail "dead feed: status $(head -c 300 "$evidence/status-dying.json")"
+named="$(screen 's.get("lost_input", {}).get("cue", {}).get("input")')"
+setup mv "$scratch/0.mp4" "$inputs/0.mp4"
+wait_for --within 10 "the camera to go back up" 'shot returned && looks returned 960 540 ff0000' '"$cli" live status' \
+  && [ "$named" = 0x1100000a1234 ] && [ "$(screen '"lost_input" in s')" = False ] \
+  && ok "a camera that stops sending is named, and goes back up once it sends again" || fail "a camera plugged back in: named '$named', then $("$cli" live status 2>&1 | head -c 300)"
+loses over-lost
+wait_for "the camera to be lost" '[ "$(screen "s[\"live\"][\"type\"]")" = nothing ]' '"$cli" live status'
+"$cli" live show "Instead of the camera" > /dev/null 2>> "$log"
+setup mv "$scratch/0.mp4" "$inputs/0.mp4"
+hold 5
+[ "$(screen 's["live"].get("text"), "lost_input" in s')" = "('Instead of the camera', False)" ] && [ -z "$(feeding 0)" ] \
+  && ok "words shown since a camera was lost stay up once it sends again" || fail "words over a lost camera: $("$cli" live status 2>&1 | head -c 300)"
+loses over-cleared
+wait_for "the camera to be lost" '[ "$(screen "s.get(\"lost_input\") is None")" = False ]' '"$cli" live status'
+"$cli" live clear --all > /dev/null 2>> "$log"
+setup mv "$scratch/0.mp4" "$inputs/0.mp4"
+hold 5
+[ "$(screen 's["live"]["type"], "lost_input" in s')" = "('nothing', False)" ] && [ -z "$(feeding 0)" ] \
+  && ok "a lost camera stays off after Clear all, though it sends again" || fail "Clear all over a lost camera: $("$cli" live status 2>&1 | head -c 300)"
+loses loose
+wait_for "the camera to be lost" '[ "$(screen "s.get(\"lost_input\") is None")" = False ]' '"$cli" live status'
+setup touch "$scratch/loose"
+setup mv "$scratch/0.mp4" "$inputs/0.mp4"
+wait_for --within 15 "the loose camera to go back up" 'shot loose && looks loose 960 540 ff0000' '"$cli" live status' \
+  && grep -qF "the live input didn't come back" "$evidence/engine.log" \
+  && ok "a lost camera that fails as it goes back up is tried again until it stays" || fail "a loose camera: $("$cli" live status 2>&1 | head -c 300) $(tail -n 2 "$evidence/engine.log")"
 
 received() { grep -cxF "receive $1" "$ndi_log" 2>/dev/null; }
 let_go() { grep -cxF "unreceive $1" "$ndi_log" 2>/dev/null; }
@@ -349,10 +397,12 @@ show lost "ndi:STUDIO (Program)"
 wait_for "the NDI source's picture" 'shot lost && looks lost 960 540 00ff00' 'at "$evidence/frame-lost.png" 960 540'
 setup touch "$ndi_lost"
 wait_for "the lost NDI source to leave the screens" 'status lost && [ "$(field "$evidence/status-lost.json" live type 2>/dev/null)" = nothing ]' 'head -c 300 "$evidence/status-lost.json"'
-wait_for "the lost NDI source to be let go" '[ "$(let_go "STUDIO (Program)")" = 2 ]' 'cat "$ndi_log"'
+wait_for "the lost NDI source to be let go" '[ "$(let_go "STUDIO (Program)")" -ge 2 ]' 'cat "$ndi_log"'
 rm -f "$ndi_lost"
-[ "$(field "$evidence/status-lost.json" live type 2>/dev/null)" = nothing ] && [ "$(let_go "STUDIO (Program)")" = 2 ] \
+[ "$(field "$evidence/status-lost.json" live type 2>/dev/null)" = nothing ] && [ "$(let_go "STUDIO (Program)")" -ge 2 ] \
   && ok "an NDI source that is lost is taken off the screens and let go" || fail "lost NDI source: status $(head -c 300 "$evidence/status-lost.json") let go $(let_go "STUDIO (Program)")"
+wait_for --within 10 "the NDI source to go back up" 'shot found && looks found 960 540 00ff00' '"$cli" live status' \
+  && ok "an NDI source found again goes back up" || fail "a lost NDI source found again: $("$cli" live status 2>&1 | head -c 300)"
 
 "$cli" live show "Before the missing source" > /dev/null 2>> "$log"
 show gone "ndi:STUDIO (Gone)"

@@ -43,6 +43,10 @@ const DISK_EVERY: Duration = Duration::from_secs(2);
 const DISK_FULL: &str = "the disk is almost full";
 pub(crate) const CUT_OFF: &str = "LivePresenter stopped unexpectedly";
 
+/// How long after a crash what was on the screens and the recording still go on; after longer, what
+/// they were for is over.
+pub(crate) const OVER_SECS: i64 = 60 * 60;
+
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
     #[error("a recording is already going")]
@@ -269,6 +273,16 @@ impl Recorder {
             return false;
         };
         self.inner.lock().last_file = Some(going.file.clone());
+        let written = std::fs::metadata(&going.file).and_then(|file| file.modified());
+        if written.is_ok_and(|at| {
+            at.elapsed()
+                .is_ok_and(|since| since.as_secs() > OVER_SECS.unsigned_abs())
+        }) {
+            tracing::warn!(file = %going.file.display(), "the recording that was going ended too long ago to record on");
+            self.inner.forget();
+            self.cut_off(CUT_OFF.to_owned());
+            return false;
+        }
         let Some(tools) = tools else {
             tracing::warn!(file = %going.file.display(), "the engine stopped mid-recording and has no FFmpeg to record on with");
             self.inner.forget();
@@ -667,7 +681,7 @@ fn disk_full(path: &Path) -> bool {
 }
 
 /// Free space on the disk `folder` is on, or on its nearest folder that exists.
-fn disk_free(folder: &Path) -> Option<u64> {
+pub(crate) fn disk_free(folder: &Path) -> Option<u64> {
     let existing = folder.ancestors().find(|dir| dir.is_dir())?;
     let stats = rustix::fs::statvfs(existing).ok()?;
     stats.f_bavail.checked_mul(stats.f_frsize)

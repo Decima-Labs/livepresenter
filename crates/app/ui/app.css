@@ -406,6 +406,7 @@ input.switch:is(:focus-visible, :where(.keyed) :is(:focus, [data-ring])) { outli
 .arriving ul { margin: 0; padding: 0; list-style: none; display: flex; flex-direction: column; gap: var(--s-4); }
 .arriving li { display: grid; grid-template-columns: minmax(0, 1fr) 160px auto; align-items: center; gap: var(--s-5); font-size: var(--t-sm); }
 .arriving li .t { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-2); }
+.arriving li .why { grid-column: 1 / -1; color: var(--text-3); }
 .arriving li .rail { height: 6px; border-radius: var(--r); background: var(--line-2); overflow: hidden; }
 .arriving li .fill { height: 100%; background: var(--next); }
 .arriving li .small { color: var(--text-3); font-variant-numeric: tabular-nums; text-align: right; white-space: nowrap; }
@@ -480,7 +481,7 @@ button.seg:hover { background: var(--hover); }
 .headrow #headName { flex: 1; min-width: 0; }
 .headrow input[type=color] { width: 40px; height: 32px; padding: var(--s-2); border-radius: var(--r); }
 .item .m { font-size: var(--t-sm); color: var(--text-3); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.item .row-hint { margin-top: var(--s-2); font-size: var(--t-sm); line-height: 1.3; color: var(--warn); }
+.item :is(.row-hint, .file-why) { margin-top: var(--s-2); font-size: var(--t-sm); line-height: 1.3; color: var(--warn); }
 .item:has(.warn-badge):not(:has(.m:not(:empty))) .t { padding-right: var(--s-32); }
 .item:has(.warn-badge) .m:not(:empty) { padding-right: var(--s-32); }
 .warn-badge { display: inline-block; margin-left: var(--s-4); padding: 1px var(--s-3); border-radius: var(--r-pill); background: var(--warn-soft); color: var(--warn); font: var(--w-semi) var(--t-2xs) var(--font); letter-spacing: .02em; text-transform: none; vertical-align: 1px; }

@@ -7,7 +7,9 @@
 # before any WebSocket opens; then Next and Back step the live song, a playlist item's slide goes up by
 # `playlist:item`, one out of range changes nothing, the looks list names the four looks and which is up, a look
 # button sets both screens, a church's own look is listed and its button sets the screens, clock buttons start, stop and reset the first timer, the stage message is shown and hidden,
-# Clear Text, Clear Messages and Clear All take off what they name; an oversized message closes the connection and
+# Clear Text, Clear Messages and Clear All take off what they name, Clear Audio runs, Clear to Logo puts the logo up or
+# says why not, the stored macros are listed and their buttons run them, and a message this engine has nothing for is
+# logged once; an oversized message closes the connection and
 # the engine runs on; a person's key is refused, a key that can't watch isn't told the look, and a key taken back
 # or a network closed while a connection sits open ends it, and a connection opened before the close can't sign in
 # after it; a keepalive ping before the sign-in is answered; a connection from the network that says nothing for 25 s
@@ -209,14 +211,25 @@ pro clear-all "$port" "$(auth "$deck")" '{"action":"clearAll"}'
 [ "$(up)" = "nothing -" ] && ok "Clear All takes the words and the message off" || fail "clear all: $(up)"
 
 "$cli" live cue '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log" < /dev/null
+setup_to /dev/null "$cli" macro add welcome "Welcome" <<< '[{"area":"live","type":"show_text","text":"Welcome to worship"}]'
+ran() { grep -cF "$1" "$evidence/engine.log"; }
+clears="$(ran '"live_clear"')"
+pro clears "$port" "$(auth "$deck")" '{"action":"clearAudio"}' '{"action":"clearToLogo"}' '{"action":"presentationTriggerZebra"}' '{"action":"presentationTriggerZebra"}'
+[ "$(ran '"live_clear"')" = "$((clears + 1))" ] && [ "$(up)" = "cue -" ] && grep -qF "no logo is chosen" "$evidence/engine.log" \
+  && ok "Clear Audio runs, and Clear to Logo without a logo says why in the log; neither takes the words off" || fail "Clear Audio and Clear to Logo: $(tail -n 4 "$evidence/engine.log")"
+[ "$(ran presentationTriggerZebra)" = 1 ] && ok "a message this engine has nothing for is logged once" || fail "an unknown message was logged $(ran presentationTriggerZebra) times"
+pro macros "$port" "$(auth "$deck")" '{"action":"macrosRequest"}' '{"action":"macrosTrigger","macroID":"welcome"}'
+said macros '"macroID":"welcome","macroName":"Welcome"' && [ "$(status | jq_ 'v["live"].get("text")')" = "Welcome to worship" ] \
+  && ok "the stored macros are listed, and a macro's button runs it" || fail "macros: $(head -c 300 "$evidence/macros.out"); $(status | head -c 200)"
+"$cli" live cue '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log" < /dev/null
 big="$(python3 -I -c 'import json; print(json.dumps({"action":"stageDisplaySendMessage","stageDisplayMessage":"x"*40000}))')"
 pro oversized "$port" "$(auth "$deck")" "$big" "$next"
 said oversized closed && [ "$(stage_note)" = None ] && [ "$(live_where)" = "harbour-lights 0 None" ] && kill -0 "$engine_pid" \
   && ok "a 40 KB message closes the connection, runs nothing after it, and the engine runs on" || fail "oversized: $(head -c 300 "$evidence/oversized.out"); live $(live_where)"
 
 expect_refused person "$person" "a remote's key" "a person's key, though it runs the screens, isn't a remote's and can't sign in"
-pro blind "$port" "$(auth "$blind")" '{"action":"looksRequest"}'
-said blind '"authenticated":1' && ! said blind lookID && ok "a key that runs the screens but can't watch them isn't told the look" || fail "looks for a key that can't watch: $(head -c 300 "$evidence/blind.out")"
+pro blind "$port" "$(auth "$blind")" '{"action":"looksRequest"}' '{"action":"macrosRequest"}'
+said blind '"authenticated":1' && ! said blind lookID && ! said blind macroID && ok "a key that runs the screens but can't watch them isn't told the look or the macros" || fail "looks for a key that can't watch: $(head -c 300 "$evidence/blind.out")"
 
 lan_ip="$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null)"
 python3 -I "$root/scripts/verify/propresenter_client.py" "$port" --host "${lan_ip:-127.0.0.1}" --stay "$(auth "$spare")" > "$evidence/kept-open.out" 2>&1 &

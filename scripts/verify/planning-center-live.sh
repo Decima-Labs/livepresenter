@@ -4,7 +4,8 @@
 # nothing. Turned on with the switch in Setup › Planning Center, taking Lanterns live takes control of Services LIVE,
 # which nobody had, and steps it to Lanterns; taking Morning Sails live steps it on past Welcome; a song the operator
 # added to the playlist moves nothing; Morning Sails, pushed down a row by it, still steps Services LIVE to its own
-# item; and back to Lanterns steps it back. When someone else has control, Services LIVE stays where they have it,
+# item; and back to Lanterns steps it back. Welcome, filled with a song, and Morning Sails once the filled Welcome is taken
+# out and Morning Sails is removed and put back, each step it to their own item, and a move Planning Center fails is tried again while its item stays live. When someone else has control, Services LIVE stays where they have it,
 # control is never taken from them, and Setup says why it didn't move. Turned off with the CLI, the status says so.
 # Pictures of the Setup pane off, on, and refused are kept.
 # Paths: ^crates/engine/src/planning_center(\.rs|/)
@@ -86,8 +87,11 @@ class Handler(http.server.BaseHTTPRequestHandler):
             included = [{"type": "Song", "id": s, "attributes": {"title": t, "ccli_number": c}} for s, t, c in songs.values()]
             return self.answer(200, {"data": items, "included": included})
         if path == "/services/v2/service_types/111/plans/9001":
-            return self.answer(200, {"data": {"type": "Plan", "id": "9001", "attributes": {"title": "Easter", "dates": "April 5, 2026", "sort_date": "2026-04-05T10:00:00Z"}}})
+            return self.answer(200, {"data": {"type": "Plan", "id": "9001", "attributes": {"title": "Easter", "dates": "April 5, 2026", "sort_date": "2099-04-05T10:00:00Z"}}})
         if path == "/services/v2/service_types/111/plans/9001/live":
+            if os.path.exists(f"{scratch}/flaky"):
+                os.remove(f"{scratch}/flaky")
+                return self.answer(500, {"errors": [{"status": "500"}]})
             return self.answer(200, standing())
         return self.answer(404, {"errors": [{"status": "404"}]})
 
@@ -181,6 +185,21 @@ wait_for "Services LIVE to step back to Harbour Lights" '[ "$(current)" = 2 ]' '
 go 4 morning-sails
 wait_for "Services LIVE to reach Morning Sails again" '[ "$(current)" = 4 ]' 'calls' \
   && ok "Morning Sails, a row lower now, still steps Services LIVE to its own item" || fail "Morning Sails at row 5: current $(current), calls $(calls)"
+
+"$cli" playlist replace planning-center-9001 2 '{"kind":"song","song":"extra"}' > /dev/null 2>> "$log" < /dev/null || fail "filling Welcome"
+go 2 extra
+wait_for "Services LIVE to step back to Welcome" '[ "$(current)" = 3 ]' 'calls' \
+  && ok "Welcome, filled with a song, steps Services LIVE to Welcome" || fail "the filled Welcome: current $(current), calls $(calls)"
+setup touch "$scratch/flaky"
+go 1 lanterns
+wait_for "the failed move to be tried again" '[ "$(current)" = 2 ] && [ "$(status)" = "True " ]' 'status; calls' \
+  && [ ! -e "$scratch/flaky" ] && ok "a move Planning Center failed is tried again while Lanterns stays live" || fail "after a failed move: current $(current), $(status)"
+"$cli" playlist remove planning-center-9001 2 > /dev/null 2>> "$log" < /dev/null || fail "taking Welcome out"
+sails="$("$cli" playlist show planning-center-9001 < /dev/null 2>> "$log" | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["items"][3]))')"
+"$cli" playlist remove planning-center-9001 3 > /dev/null 2>> "$log" < /dev/null && "$cli" playlist add planning-center-9001 "$sails" --at 3 > /dev/null 2>> "$log" < /dev/null || fail "removing Morning Sails and putting it back"
+go 3 morning-sails
+wait_for "Services LIVE to reach Morning Sails with Welcome gone" '[ "$(current)" = 4 ]' 'calls' \
+  && ok "Morning Sails still steps it to its own item once Welcome is taken out and Morning Sails is removed and put back" || fail "Morning Sails with Welcome gone: current $(current), calls $(calls)"
 
 setup touch "$scratch/taken"
 before="$(calls)"

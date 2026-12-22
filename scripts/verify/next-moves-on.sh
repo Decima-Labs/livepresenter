@@ -9,7 +9,9 @@
 # taken out or moved around the live one, or a restored backup, neither skips nor repeats one, and a sound Next has
 # played isn't played again after an item goes in above it. Next and Back pass over a camera that isn't connected, or are refused with why when nothing
 # lies past it; a camera that won't start and a sound whose output is unplugged are each refused once, and the next
-# press goes on past them
+# press goes on past them. Next goes on from a live countdown, slide or song deleted while it is up, through a live song
+# merged into another from the same slide, also once the merge is undone or a picture is up over it, and from where the
+# screens were after they are cleared twice
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 set -uo pipefail
@@ -251,6 +253,55 @@ go sound 0; press next
 refused "isn't connected" "one 0 0" "a sound whose output is unplugged is refused with why"
 press next
 lands "last 2 0" "Next goes on past the sound that couldn't play"
+
+setup_to /dev/null "$cli" timer add doors "Doors" --countdown 600
+setup_to "$files/layout.json" printf '%s' '{"id":"welcome","name":"Welcome","items":[{"frame":{"x":40,"y":40,"width":1000,"height":160},"content":{"kind":"text","text":"Welcome","style":{"color":"#ffd60a","size":72,"align":"left"}}}]}'
+setup_to /dev/null "$cli" layout add < "$files/layout.json"
+song dropped 2; song copied 3
+for name in dropped copied; do setup_to /dev/null "$cli" song add "$files/$name.json"; done
+playlist deleted "$one" '{"kind":"timer","timer":"doors"}' '{"kind":"layout","layout":"welcome"}' '{"kind":"song","song":"dropped"}' '{"kind":"song","song":"copied"}' "$last"
+go deleted 1
+setup_to /dev/null "$cli" timer delete doors
+press next
+lands "layout 2 0" "Next goes on from a live countdown whose timer is deleted"
+setup_to /dev/null "$cli" layout delete welcome
+press back
+lands "one 0 0" "Back goes on from a live slide whose layout is deleted, past the countdown that is gone"
+go deleted 3
+setup_to /dev/null "$cli" song delete dropped
+press next
+lands "copied 4 0" "Next goes on from a live song that is deleted"
+press next
+setup_to /dev/null "$cli" playlist add deleted "$one" --at 0
+setup_to /dev/null "$cli" song merge one copied
+press next
+lands "one 5 2" "Next goes on through a live song merged into another, from the same slide"
+press next
+lands "last 6 0" "and into the item after it"
+
+song kept 4; song doubled 4
+for name in kept doubled; do setup_to /dev/null "$cli" song add "$files/$name.json"; done
+setup "$ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "color=c=red:s=64x36" -frames:v 1 "$files/crest.png"
+setup_to /dev/null "$cli" media import "$files/crest.png" --id crest
+playlist undone "$one" '{"kind":"song","song":"doubled"}' "$last"
+go undone 1
+setup_to "$files/merged.json" "$cli" song merge kept doubled
+press next
+setup_to /dev/null "$cli" song merge-undo "$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["undo"])' "$files/merged.json")"
+press next; press next
+lands "kept 1 3" "Next goes on through a live song whose merge is undone, in the song that is up"
+press next
+lands "last 2 0" "and into the item after it once the merge is undone"
+go undone 1; press next
+by_hand '{"kind":"media","media":"crest"}'
+setup_to /dev/null "$cli" song merge kept doubled
+press next
+lands "kept 1 1" "Next goes back from a picture to the slide it went up over, in the song that one was merged into"
+
+go order 0
+"$cli" live clear > "$said" 2>&1; "$cli" live clear >> "$said" 2>&1
+press next
+lands "closing 0 1" "Next goes on from where the screens were after they are cleared twice"
 
 if [ "$failures" -eq 0 ]; then
   note "next-moves-on: passed; evidence in ${evidence#"$root/"}"

@@ -3,9 +3,9 @@
 //! remote messages. The password is a device key that runs the screens, made in Setup › Remote &
 //! Companion, so a key taken back there stops working here. Each message becomes the command the
 //! API runs for it, under that key; a message this engine has no command for is left unanswered,
-//! as ProPresenter leaves one it doesn't know.
+//! as ProPresenter leaves one it doesn't know, and logged once.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::net::{IpAddr, SocketAddr};
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::{Mutex, PoisonError};
@@ -21,15 +21,20 @@ use axum::http::request::Parts;
 use axum::response::Response;
 use axum::routing::get;
 use livepresenter_api::auth::TokenKind;
+use livepresenter_api::macros::Macro;
 use livepresenter_api::{Command, ProblemCode, Scope};
 use serde_json::{Value, json};
 
-use super::{Door, Shared, UserEvent, ask, look_routes, network_routes, problem, refusal_logged};
+use super::{
+    Door, Shared, UserEvent, ask, look_routes, network_routes, pro_midi, problem, refusal_logged,
+};
 use crate::tokens::{Caller, LOCAL_ID};
 
 pub(super) const PATH: &str = "/remote";
 /// ProPresenter's remote messages are a few hundred bytes; a stage message is the longest.
 const MESSAGE_MAX_BYTES: usize = 16 * 1024;
+/// How many kinds of message this engine has nothing for a connection logs, once each.
+const UNKNOWN_MAX: usize = 32;
 const SIGN_IN_WITHIN: Duration = Duration::from_secs(10);
 /// How often an open connection checks that its key and its door still stand, so taking either
 /// back ends it even while Companion sends nothing.
@@ -145,6 +150,7 @@ async fn bridge(shared: Shared, door: Door, mut socket: WebSocket, signing_in: S
         "Companion's ProPresenter connection signed in"
     );
     let mut pinged = Instant::now();
+    let mut unknown = BTreeSet::new();
     loop {
         if pinged.elapsed() >= PING_EVERY {
             if socket.send(Message::Ping(Bytes::new())).await.is_err() {
@@ -173,9 +179,13 @@ async fn bridge(shared: Shared, door: Door, mut socket: WebSocket, signing_in: S
             .and_then(Value::as_str)
             .unwrap_or_default();
         let outcome = match action {
-            "looksRequest" if !caller.grant.allows(Scope::LiveView) => {
-                Err("the key can't watch the screens, so it isn't told the look".into())
+            "looksRequest" | "macrosRequest" if !caller.grant.allows(Scope::LiveView) => {
+                Err("the key can't watch the screens, so it isn't told the looks or macros".into())
             }
+            "macrosRequest" => socket
+                .send(Message::Text(macros(shared).to_string().into()))
+                .await
+                .map_err(|error| error.to_string()),
             "looksRequest" => match looks(shared).await {
                 Some(answer) => socket
                     .send(Message::Text(answer.to_string().into()))
@@ -186,6 +196,9 @@ async fn bridge(shared: Shared, door: Door, mut socket: WebSocket, signing_in: S
             _ => match command(shared, action, &request) {
                 Some(Ok(command)) => run(shared, &caller, command).await,
                 Some(Err(why)) => Err(why),
+                None if unknown.len() < UNKNOWN_MAX && unknown.insert(shown(action).to_owned()) => {
+                    Err("LivePresenter has nothing for it to do".into())
+                }
                 None => Ok(()),
             },
         };
@@ -293,6 +306,14 @@ fn command(shared: &Shared, action: &str, request: &Value) -> Option<Result<Comm
         "clearVideo" => clear(json!(["media"])),
         "clearProps" => clear(json!(["props"])),
         "clearMessages" => clear(json!(["message"])),
+        "clearAudio" => clear(json!(["audio"])),
+        "clearToLogo" => {
+            pro_midi::logo(shared).and_then(|logo| live("show_prop", json!({ "media": logo })))
+        }
+        "macrosTrigger" => {
+            let id = request.get("macroID").and_then(Value::as_str);
+            live("run_macro", json!({ "macro": id.unwrap_or_default() }))
+        }
         "presentationTriggerIndex" => {
             playlist_item(shared, request).and_then(|cue| live("show_cue", cue))
         }
@@ -360,6 +381,13 @@ fn index(request: &Value, field: &str) -> Option<usize> {
         Value::String(text) => text.trim().parse().ok(),
         number => usize::try_from(number.as_u64()?).ok(),
     }
+}
+
+/// The macros Companion offers on a button.
+fn macros(shared: &Shared) -> Value {
+    let named = |one: Macro| json!({ "macroID": one.id, "macroName": one.name });
+    let macros: Vec<Value> = shared.macros.all().into_iter().map(named).collect();
+    json!({ "action": "macrosRequest", "macros": macros })
 }
 
 /// The looks Companion offers on a button, and which one the screens show now.

@@ -518,7 +518,11 @@ function slideFace(s) {
 
 // What's wrong with a cue before it goes live, as { label, head, why, relink }, or null when nothing is.
 function cueWarning(cue) {
-  if (cue?.kind === "media" && app.missingMedia?.has(cue.media) && arrivingIds().includes(cue.media)) {
+  const shared = cue?.kind === "media" && app.missingMedia?.has(cue.media) ? sharedMedia().find((item) => item.id === cue.media) : null;
+  if (shared?.problem) {
+    return { label: "Missing", head: "Not on this Mac", why: `It's in the shared library but isn't here: ${shared.problem}. Choose Relink… to pick a copy of it yourself, or Find missing files… to pick a folder that holds one.`, relink: true };
+  }
+  if (shared) {
     return { label: "Arriving", head: "Still arriving", why: "Its file is on its way from the shared library and goes live once it's all here; the rest of the playlist goes live now.", relink: false, arriving: true };
   }
   if (cue?.kind === "media" && app.missingMedia?.has(cue.media)) {
@@ -530,9 +534,9 @@ function cueWarning(cue) {
   return null;
 }
 
-// The media the shared library is still bringing to this Mac, by id.
-function arrivingIds() {
-  return app.sync?.status?.state === "on" ? (app.sync.status.media ?? []).map((item) => item.id) : [];
+// The media the shared library is still bringing to this Mac, and what it can't bring, which has a problem.
+function sharedMedia() {
+  return app.sync?.status?.state === "on" ? app.sync.status.media ?? [] : [];
 }
 
 function warnBadge(warning) {
@@ -550,7 +554,7 @@ function playlistBadges(playlist) {
   const arriving = warnings.filter((w) => w.arriving).length;
   const unfilled = warnings.length - missing - arriving;
   return [
-    ...(missing ? [warnBadge({ label: `${missing} missing`, why: "Some of its media isn't in the library any more." })] : []),
+    ...(missing ? [warnBadge({ label: `${missing} missing`, why: "Some of its media isn't in this Mac's library." })] : []),
     ...(arriving ? [warnBadge({ label: `${arriving} arriving`, why: "Some of its media is still on its way from the shared library; the rest goes live now." })] : []),
     ...(unfilled ? [warnBadge({ label: `${unfilled} to fill`, why: "Some of its items have nothing from the library yet. Open each and choose Fill with…" })] : []),
   ];
@@ -1969,6 +1973,7 @@ function pcoLine(playlist) {
     change.removed.length && `removed ${change.removed.join(", ")}`,
     change.changed.length && `changed ${change.changed.join(", ")}`,
     change.moved && "reordered",
+    change.kept?.length && `kept your own order of ${change.kept.join(", ")}`,
   ].filter(Boolean) : [];
   let text = change ? `Planning Center updated it at ${at(change.at)}${parts.length ? `: ${parts.join("; ")}` : ""}` : "Kept in step with Planning Center";
   if (change?.held) text += `. ${change.held} stays until it's off the screens`;
@@ -2062,6 +2067,8 @@ function itemRow(playlist, cue, at) {
   if (app.rowHint?.playlist === playlist.id && app.rowHint.at === at) {
     item.append(el("span", { className: "row-hint", role: "status" }, "Nothing to show yet, so Next skips it. Fill it when nothing's live."));
   }
+  const missed = cue.kind === "placeholder" && app.pcoLinks?.find((link) => link.playlist === playlist.id)?.files.find((file) => file.title === cue.title);
+  if (missed) item.append(el("span", { className: "file-why" }, `The file attached in Planning Center didn't come in: ${missed.problem}`));
   item.addEventListener("dragstart", (event) => {
     if (locked() || app.link !== "up") return event.preventDefault();
     app.draggingItem = { playlist: playlist.id, at };
@@ -2831,7 +2838,7 @@ function renderSheet() {
     const header = cue.kind === "header";
     const head = el("button", { className: `sheethead${header ? " plhead" : ""}`, type: "button", title: "Open this item on its own" },
       el("span", { className: "t" }, cueLabel(cue)),
-      el("span", { className: "m" }, header ? "" : fault ? faultText(fault) : `${list.length} slide${list.length === 1 ? "" : "s"}`));
+      el("span", { className: "m" }, header ? "" : fault ? (cue.kind === "media" && cueWarning(cue)?.head) || faultText(fault) : `${list.length} slide${list.length === 1 ? "" : "s"}`));
     if (header && cue.color) head.style.setProperty("--hc", cue.color);
     head.dataset.at = String(at);
     head.addEventListener("click", () => pickCue(cue, { playlist: playlist.id, at }));
@@ -2937,9 +2944,9 @@ async function loadLibrary() {
   ]);
   const settings = await invoke("settings").catch(() => null);
   const timers = await invoke("timers").catch(() => null);
-  // Only what the line under a playlist shows is compared, so a check that found nothing new
+  // Only what a playlist shows of its plan is compared, so a check that found nothing new
   // doesn't draw every shelf again.
-  const links = await invoke("planning_center_links").then((body) => body.links.map(({ playlist, change, problem }) => ({ playlist, change, problem })), () => app.pcoLinks);
+  const links = await invoke("planning_center_links").then((body) => body.links.map(({ playlist, change, problem, files }) => ({ playlist, change, problem, files: files ?? [] })), () => app.pcoLinks);
   if (timers) app.timerNames = new Map(timers.timers.map((timer) => [timer.id, timer.name]));
   const macros = await invoke("macros").catch(() => null);
   if (macros) app.macroNames = new Map(macros.macros.map((made) => [made.id, made.name]));
@@ -3043,6 +3050,10 @@ function placeOf(screen) {
   return !chosen ? null : chosen.to === "display" ? `display:${chosen.display}` : chosen.to;
 }
 
+// macOS lists one display for all that show the same picture, so a projector mirroring this Mac isn't in the list.
+const MIRRORING = "macOS is mirroring this Mac's screen on another display. Turn mirroring off in System Settings › Displays.";
+const mirroring = () => Boolean(app.displays?.displays?.some((d) => d.mirrored));
+
 // The displays a screen can go on: those connected, and the one it waits for while that's unplugged.
 const displayOptions = (chosen) => [
   ...(app.displays?.displays ?? []).map((d) => el("option", { value: `display:${d.id}` }, d.main ? `${d.name} (this Mac's screen)` : d.name)),
@@ -3098,6 +3109,7 @@ function renderWelcome() {
   if (!screens) return;
   const others = (app.displays?.displays ?? []).filter((d) => !d.main);
   $("#welcomeScreensWhy").textContent = !welcome.picks ? "Looking for screens…"
+    : !others.length && mirroring() ? `${MIRRORING} Then open this again from Help.`
     : !others.length ? "Only this Mac's screen is connected. Plug in the projector, then open this again from Help."
       : `Found ${others.map((d) => d.name).join(" and ")}. Change any before you use them.`;
   const rows = welcome.picks ? [["audience", "Audience screen"], ["stage", "Stage screen"]].filter(([screen]) => placeOf(screen) !== null) : [];
@@ -5926,7 +5938,7 @@ async function relinkPicked(cue, file) {
 // holds them all.
 async function relinkFolder(files) {
   const takes = /\.(png|jpe?g|webp|bmp|tiff?|mp4|mov|m4v|pptx|pdf)$/i;
-  const arriving = new Set(arrivingIds());
+  const arriving = new Set(sharedMedia().filter((item) => !item.problem).map((item) => item.id));
   const missing = [...(app.missingMedia ?? [])].filter((id) => !arriving.has(id));
   if (!files.length || !missing.length) return;
   const byId = new Map();
@@ -6474,7 +6486,7 @@ async function undoMerge() {
     const back = await invoke("song_merge_undo", { undo: { undo } });
     app.mergeUndos.pop();
     await openDuplicates();
-    $("#dupesSaid").textContent = `Took the merge back: ${back.song.title} is as it was, with its copies and playlist items.`;
+    $("#dupesSaid").textContent = `Took the merge back: ${back.song.title} ${back.edited ? "was edited since, so it stays as it is now; its copies and playlist items are back" : "is as it was, with its copies and playlist items"}.`;
   } catch (fault) {
     $("#dupesSaid").textContent = `The merge wasn't taken back: ${faultText(fault)}`;
   }
@@ -7386,9 +7398,9 @@ function renderClears() {
   const idle = app.link !== "up" || app.sending;
   const screensUp = !!describeLive(app.live) || !!app.message || !!app.prop || !!app.lowerThird;
   const up = {
-    clearAll: screensUp || (clearFadesMusic() && musicOn()),
+    clearAll: screensUp || !!app.lostInput || (clearFadesMusic() && musicOn()),
     clearWords: wordsLive() && !wordsCleared(),
-    clearMediaBtn: !!mediaLive() || !!app.background,
+    clearMediaBtn: !!mediaLive() || !!app.background || !!app.lostInput,
     clearPropBtn: !!app.prop,
     clearAudioBtn: musicOn(),
     clearMsgBtn: !!app.message,
@@ -8143,7 +8155,7 @@ function mediaLive() {
 }
 
 function clearMedia() {
-  if (mediaLive() || app.background) clearAll(["media"]);
+  if (mediaLive() || app.background || app.lostInput) clearAll(["media"]);
   else toast("No picture or video is up.");
 }
 
@@ -8252,6 +8264,7 @@ function took(state) {
   app.timers = state?.timers ?? [];
   app.video = state?.video ?? null;
   app.level = state?.sound ?? null;
+  app.lostInput = state?.lost_input;
   if (state && app.audio !== undefined) app.audio = state.audio ?? NO_AUDIO;
   app.videoAt = performance.now();
   app.screens = { ...PLAIN_SCREENS, ...state?.screens };
@@ -8315,6 +8328,7 @@ function renderSyncFoot() {
   else if (sync.state === "on" && !sync.last_pass) text = "Library syncs through a shared folder; first pass soon";
   else if (sync.state === "on" && sync.last_pass.problem) text = `Library sync stopped at ${at(sync.last_pass.at)}: ${sync.last_pass.problem}`;
   else if (sync.state === "on") text = `Library synced at ${at(sync.last_pass.at)}`;
+  if (sync?.state === "on" && sync.last_pass && !sync.last_pass.problem && newerText(sync)) text += ` · ${newerText(sync)}`;
   const conflict = sync?.state === "on" ? sync.conflicts[0] : undefined;
   if (conflict && Date.now() - Date.parse(conflict.at) < 86400000) {
     const whose = conflict.kept === sync.device ? "this Mac's" : "another Mac's";
@@ -8326,6 +8340,11 @@ function renderSyncFoot() {
   renderSyncChip(sync, at);
 }
 
+function newerText({ newer = [] }) {
+  const what = `${newer[0]?.title ?? `a ${newer[0]?.kind}`}${newer.length > 1 ? ` and ${newer.length - 1} more` : ""}`;
+  return newer.length ? `Update LivePresenter on this Mac to get ${what}, changed on a newer one` : "";
+}
+
 // The header chip shows only while this Mac shares a library; sync off is the normal case and says
 // nothing there. Whatever it says, the show runs from this Mac, so a stopped pass is a warning only.
 function renderSyncChip(sync, at) {
@@ -8333,15 +8352,16 @@ function renderSyncChip(sync, at) {
   $("#syncChip").hidden = sync !== null && !on;
   if ($("#syncChip").hidden && !$("#syncPop").hidden) closeSyncPop();
   const pass = on ? sync.last_pass : null;
-  const state = sync === null ? "unknown" : !pass ? "soon" : pass.problem ? "stopped" : "synced";
-  const dot = { unknown: "dot off", soon: "dot off", stopped: "dot warn", synced: "dot" }[state];
+  const state = sync === null ? "unknown" : !pass ? "soon" : pass.problem ? "stopped" : newerText(sync) ? "behind" : "synced";
+  const dot = { unknown: "dot off", soon: "dot off", stopped: "dot warn", behind: "dot warn", synced: "dot" }[state];
   $("#syncDot").className = $("#popDot").className = dot;
   $("#syncChip").dataset.state = state;
-  put($("#syncChipText"), { unknown: "Sync unknown", soon: "Syncing soon", stopped: "Sync stopped · show is safe", synced: "Synced" }[state]);
+  put($("#syncChipText"), { unknown: "Sync unknown", soon: "Syncing soon", stopped: "Sync stopped · show is safe", behind: "Update to sync", synced: "Synced" }[state]);
   put($("#popTitle"), {
     unknown: "Can't read sync",
     soon: "First pass soon",
     stopped: pass && `Sync stopped at ${at(pass.at)}`,
+    behind: pass && `Synced at ${at(pass.at)}`,
     synced: pass && `Synced at ${at(pass.at)}`,
   }[state]);
   const did = pass?.done ? ` Last pass sent ${pass.done.pushed} and took in ${pass.done.applied}.` : "";
@@ -8349,6 +8369,7 @@ function renderSyncChip(sync, at) {
     unknown: faultText(app.sync?.fault) || "LivePresenter didn't say.",
     soon: "This Mac shares its library through a folder and keeps it in step on its own.",
     stopped: `${pass?.problem ?? ""} Nothing on screen depends on it; the next pass tries again.`,
+    behind: `${on ? newerText(sync) : ""}. This Mac keeps its own copy until then.`,
     synced: `Songs, services and themes match the other Macs.${did}`,
   }[state]);
   const recent = on ? sync.conflicts.filter((conflict) => Date.now() - Date.parse(conflict.at) < 86400000) : [];
@@ -8356,7 +8377,7 @@ function renderSyncChip(sync, at) {
   $("#popConflicts").replaceChildren(...recent.slice(0, 3).map((conflict) =>
     el("li", {}, `${conflict.title ?? `A ${conflict.kind}`} was changed on two Macs at once; ${conflict.kept === sync.device ? "this Mac's" : "another Mac's"} edit was kept`)),
   ...arriving.slice(0, 3).map((item) =>
-    el("li", {}, item.have === item.bytes ? `The new version of ${item.name ?? item.id} is here; it takes the old one's place once that's off the screens` : `${item.name ?? item.id} is still arriving${item.bytes ? `, ${Math.floor((item.have * 100) / item.bytes)}% here` : ""}; it goes live once it's here`)));
+    el("li", {}, item.problem ? `${item.name ?? item.id} isn't here: ${item.problem}` : item.have === item.bytes ? `The new version of ${item.name ?? item.id} is here; it takes the old one's place once that's off the screens` : `${item.name ?? item.id} is still arriving${item.bytes ? `, ${Math.floor((item.have * 100) / item.bytes)}% here` : ""}; it goes live once it's here`)));
 }
 
 // Options holds the picked item's settings that aren't run every service; it shows when any of them apply.
@@ -8459,7 +8480,7 @@ async function clearAll(layers = "all") {
   const said = fadesAll && screensUp ? "Cleared everything and faded the music. Z puts the screens back." : clearedText(layers);
   if (fadesAll) fadeSound();
   const fades = Array.isArray(layers) && layers.includes("audio") && musicOn();
-  if (!describeLive(app.live) && !app.message && !app.prop && !app.lowerThird && !fades) {
+  if (!screensUp && !app.lostInput && !fades) {
     toast(said || "Nothing is up to clear.");
     return;
   }
@@ -8476,6 +8497,7 @@ function clearedText(layers) {
   const words = wordsLive();
   const gone = [
     live?.type === "cue" && !words && has("media") && (live.slide?.kind === "video" ? "the video" : "the picture"),
+    app.lostInput && has("media") && `${cueLabel(app.lostInput.cue)}, which won't go back up`,
     words && has("slide") && "the slide",
     app.background && has("media") && !has("slide") && "the background",
     app.message && has("message") && "the message",
@@ -8894,7 +8916,7 @@ function renderNdi(fill) {
   if (!ndi) return;
   if (ndi.fault) {
     $("#ndiRuntime").textContent = faultText(ndi.fault);
-    $("#ndiGet").hidden = true;
+    $("#ndiGet").hidden = $("#ndiUnseen").hidden = true;
     return;
   }
   const problem = ndi.runtime.problem?.includes("isn't installed") ? null : ndi.runtime.problem;
@@ -8907,6 +8929,7 @@ function renderNdi(fill) {
     if (fill) row.querySelector("input").value = sender?.name ?? "";
     row.querySelector("[data-state]").textContent = !sender ? "" : sender.problem ?? (sender.receivers === 1 ? "1 receiver" : `${sender.receivers} receivers`);
   }
+  $("#ndiUnseen").hidden = !ndi.senders.some((s) => !s.problem && !s.receivers);
 }
 
 async function ndiSave(event) {
@@ -8969,7 +8992,8 @@ function displayPicker(screen, up) {
     : { to: value });
   select.addEventListener("change", () => place(select.value, true));
   full.addEventListener("click", () => place(select.value, !(chosen.to === "display" && chosen.full_screen)));
-  const why = chosen.to === "display" && !chosen.connected ? "Not connected. Nothing shows until it's plugged back in or you choose another display."
+  const why = chosen.to === "display" && !chosen.connected && mirroring() ? `Nothing shows. ${MIRRORING}`
+    : chosen.to === "display" && !chosen.connected ? "Not connected. Nothing shows until it's plugged back in or you choose another display."
     : displays.windows || chosen.to === "off" ? "" : "Screens don't open windows on this Mac, so this is where it would go.";
   return el("div", { className: "shows-on" },
     el("div", { className: "pattern" }, el("span", { className: "k small" }, "Shows on"), select, full),
@@ -9163,18 +9187,20 @@ function lostOutputs() {
   if (app.link !== "up") return [];
   const screens = (app.displays?.screens ?? [])
     .filter((s) => s.chosen.to === "display" && !s.chosen.connected)
-    .map((s) => ({ name: s.chosen.name, what: `the ${SCREEN_NAMES[s.screen] ?? s.screen} screen shows nowhere`, pane: "screens" }));
+    .map((s) => ({ name: s.chosen.name, gone: mirroring() ? "can't be used while macOS mirrors this Mac's screen" : "unplugged", what: `the ${SCREEN_NAMES[s.screen] ?? s.screen} screen shows nowhere`, pane: "screens" }));
   const sound = [[app.sound?.chosen, "nothing plays"], [app.sound?.video, "video sound doesn't play"]]
     .filter(([chosen]) => chosen && !chosen.connected)
-    .map(([chosen, what]) => ({ name: chosen.name, what, pane: "sound" }));
-  return [...screens, ...sound];
+    .map(([chosen, what]) => ({ name: chosen.name, gone: "unplugged", what, pane: "sound" }));
+  const input = app.lostInput;
+  const inputs = input ? [{ name: cueLabel(input.cue), gone: "stopped sending", what: "it goes back up when it sends again", pane: "screens" }] : [];
+  return [...inputs, ...screens, ...sound];
 }
 
 function renderLost() {
   const lost = lostOutputs();
   const button = $("#lostOut");
   button.hidden = !lost.length;
-  const lines = lost.map((l) => `${l.name} unplugged: ${l.what}`);
+  const lines = lost.map((l) => `${l.name} ${l.gone}: ${l.what}`);
   if (app.link === "up") announce("lost", lines.length ? lines.join(". ") : "Every output is plugged in again");
   if (!lost.length) return;
   put(button.querySelector("[data-text]"), lines.length === 1 ? lines[0] : `${lines[0]} (and ${lines.length - 1} more)`);
@@ -9384,7 +9410,7 @@ async function backupRestore(id, undoing) {
   try {
     const restored = await invoke("backup_restore", { restore: { backup: id } });
     const from = app.backups.list?.find((backup) => backup.id === id);
-    app.backups.done = undoing ? null : { undo: restored.undo, text: `Restored the backup from ${from ? backupTime(from) : id}.` };
+    app.backups.done = undoing ? null : { undo: restored.undo, text: `Restored the backup from ${from ? backupTime(from) : id}.${restored.left?.length ? ` It's from an older LivePresenter that didn't back up ${restored.left.join(" and ")}, so those stay as they were.` : ""}` };
     app.backups.asking = null;
     if (undoing) toast("Undid the restore");
   } catch (fault) {
@@ -9425,7 +9451,10 @@ async function loadPco() {
     const status = await invoke("planning_center");
     app.pco = { ...app.pco, status, fault: null, plans: status.state === "on" ? app.pco?.plans : null };
     renderPco();
-    if (status.state === "on") app.pco.plans = (await invoke("planning_center_plans")).plans;
+    if (status.state === "on") {
+      const { plans, missing } = await invoke("planning_center_plans");
+      Object.assign(app.pco, { plans, missing: missing ?? [] });
+    }
   } catch (fault) {
     app.pco = { ...app.pco, fault };
   }
@@ -9520,7 +9549,7 @@ function renderFillAll() {
   put($("#fillAllLyricsSaid"), `Make ${fromLyrics === 1 ? "the song" : "each song"} the library hasn't got from the plan's lyrics`);
   $("#fillAllGo").textContent = found ? `Fill ${found}` : "Fill";
   $("#fillAllGo").disabled = fill.busy || !found || app.link !== "up";
-  sheetError($("#fillAllErr"), fill.fault);
+  sheetError($("#fillAllErr"), fill.fault ?? fill.answer?.problem);
 }
 
 async function fillAllGo() {
@@ -9540,7 +9569,8 @@ async function fillAllGo() {
     $("#sheetFillAll").close();
     toast(`Filled ${done} of ${filled.placeholders.length}`
       + (coming ? ` (${coming} file${coming === 1 ? " is" : "s are"} still coming from Planning Center)` : "")
-      + (left ? `. ${left} still to fill from the playlist.` : "."));
+      + (left ? `. ${left} still to fill from the playlist.` : ".")
+      + (filled.problem ? ` ${filled.problem}` : ""));
     renderPco();
   } catch (fault) {
     fill.fault = fault;
@@ -9587,7 +9617,7 @@ function renderPco() {
   const status = pco?.status;
   const on = status?.state === "on";
   emptyInto("pco", pco?.fault ? ["Can't reach Planning Center", faultText(pco.fault)] : !status ? ["Reading Planning Center", ""]
-    : on && pco.plans?.length === 0 ? ["No plans coming up", "Planning Center has no future plans in any service type."] : null);
+    : on && pco.plans?.length === 0 && !pco.missing?.length ? ["No plans coming up", "Planning Center has no future plans in any service type."] : null);
   $("#pcoOn").hidden = !on;
   $("#pcoOrg").textContent = on ? status.organization : "";
   $("#pcoLive").checked = on && status.advance_live;
@@ -9612,6 +9642,9 @@ function renderPco() {
   $("#pcoFill").hidden = !named("playlists", pco?.pulled)?.items.some((cue) => cue.kind === "placeholder");
   $("#pcoDone").textContent = pco?.done ?? "";
   const plans = on ? pco.plans : null;
+  const missing = plans && pco.missing?.length ? pco.missing : null;
+  $("#pcoMissing").hidden = !missing;
+  $("#pcoMissing").textContent = missing ? `Planning Center didn't list the plans of ${missing.join(", ")}. Open this page again to ask once more.` : "";
   $("#pcoPlans").hidden = !plans?.length;
   $("#pcoPlans").replaceChildren(...(plans ?? []).map((plan) => {
     const row = el("div", {}, el("span", { className: "k grow" }, plan.name), el("span", { className: "v" }, plan.service_type_name),
@@ -9719,11 +9752,17 @@ async function loadSync() {
   if (app.sync?.busy || app.syncAsked !== asked) return;
   const sync = { ...app.sync, ...read };
   if (JSON.stringify(sync) === JSON.stringify(app.sync)) return;
-  const arrived = JSON.stringify(arrivingIds());
+  const waits = () => JSON.stringify(sharedMedia().map((item) => [item.id, item.problem]));
+  const before = waits();
   app.sync = sync;
   renderSync();
+  if (waits() === before) return;
+  // The library can be as it was while what an item waits for has changed, so its marks are drawn here.
+  app.loaded += 1;
+  renderShelf();
+  renderPick();
   // A file that has all arrived is in the library now, so the library is read again for it.
-  if (JSON.stringify(arrivingIds()) !== arrived) loadLibrary();
+  loadLibrary();
 }
 
 // One sync request at a time; a fault shows under the pane and leaves what's shown as it was.
@@ -9810,8 +9849,20 @@ function syncShowCode() {
   syncDo(async () => ({ code: (await invoke("sync_code")).code }));
 }
 
-function syncNow() {
-  syncDo(async () => ({ pass: await invoke("sync_now"), status: await invoke("sync_status") }));
+// A slow folder can hold a pass for minutes, so it takes only its own button and the pane stays live.
+async function syncNow() {
+  if (app.sync?.passing) return;
+  app.sync = { ...app.sync, passing: true, error: null };
+  renderSync();
+  let done;
+  try {
+    done = { pass: await invoke("sync_now") };
+  } catch (fault) {
+    done = { error: fault };
+  }
+  app.sync = { ...app.sync, ...done, passing: false };
+  renderSync();
+  if (done.pass) loadSync();
 }
 
 function syncLeave() {
@@ -10225,9 +10276,9 @@ function renderCloudStatus(status) {
     return;
   }
   const pass = status.last_pass;
-  $("#cloudDot").className = !pass ? "dot off" : pass.problem ? "dot warn" : "dot";
+  $("#cloudDot").className = !pass ? "dot off" : pass.problem || newerText(status) ? "dot warn" : "dot";
   $("#cloudWhen").textContent = !pass ? "On · first sync soon"
-    : pass.problem ? `Stopped at ${at(pass.at)} · ${pass.problem}` : `Last synced at ${at(pass.at)}`;
+    : pass.problem ? `Stopped at ${at(pass.at)} · ${pass.problem}` : [`Last synced at ${at(pass.at)}`, newerText(status)].filter(Boolean).join(" · ");
   $("#cloudMacs").textContent = status.macs == null ? "" : status.macs === 1 ? "Only this Mac so far" : `${status.macs} Macs`;
   $("#cloudMacs").title = "Counts each Mac that has sent a change";
   const conflict = status.conflicts[0];
@@ -10246,12 +10297,18 @@ function renderArriving(media) {
   $("#cloudMediaRow").hidden = !media.length;
   if ($("#cloudMedia").dataset.drawn === drawn) return;
   $("#cloudMedia").dataset.drawn = drawn;
-  const what = media.length === 1 ? "picture or video" : "pictures and videos";
-  $("#cloudMediaHead").textContent = `${media.length} ${what} still arriving · each goes live once it's here, and the rest of the playlist goes live now`;
+  const count = (n) => `${n} ${n === 1 ? "picture or video" : "pictures and videos"}`;
+  const stuck = media.filter((item) => item.problem).length;
+  const coming = media.length - stuck;
+  $("#cloudMediaHead").textContent = `${[
+    coming && `${count(coming)} still arriving · each goes live once it's here`,
+    stuck && `${count(stuck)} couldn't be brought in, for the reason shown`,
+  ].filter(Boolean).join(" · ")}, and the rest of the playlist goes live now`;
   $("#cloudMedia").replaceChildren(...media.map((item) => {
     const share = item.bytes ? Math.floor((item.have * 100) / item.bytes) : 0;
-    return el("li", {},
-      el("span", { className: "t", title: item.name ?? item.id }, item.name ?? item.id),
+    const name = el("span", { className: "t", title: item.name ?? item.id }, item.name ?? item.id);
+    if (item.problem) return el("li", {}, name, el("span", { className: "why" }, item.problem));
+    return el("li", {}, name,
       el("div", { className: "rail", role: "progressbar", "aria-label": `${item.name ?? item.id} arriving`, "aria-valuemin": "0", "aria-valuemax": "100", "aria-valuenow": String(share) }, el("div", { className: "fill", style: { width: `${share}%` } })),
       el("span", { className: "small" }, item.bytes == null ? "Not sent yet" : `${share}% · ${megabytes(item.have)} of ${megabytes(item.bytes)}`));
   }));
@@ -10270,6 +10327,7 @@ function renderSync() {
     : `Sent ${sync.pass.pushed}, took in ${sync.pass.applied}` + (sync.pass.refused ? `, skipped ${sync.pass.refused} it couldn't use` : "") + ".";
   $("#startForm").hidden = $("#joinForm").hidden = !status || on;
   for (const button of ["#syncStart", "#syncJoin", "#syncShowCode", "#syncNow", "#syncLeave", "#leaveYes"]) $(button).disabled = !!sync?.busy;
+  if (sync?.passing) $("#syncNow").disabled = true;
   sheetError($("#cloudErr"), sync?.error ?? null);
   renderSyncFoot();
   renderCloudStatus(status);
