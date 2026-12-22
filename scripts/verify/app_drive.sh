@@ -93,7 +93,7 @@ start_engine() {
 report="$evidence/report.jsonl"
 : > "$report"
 
-prelude='window.__drive={report:(o)=>window.__TAURI_INTERNALS__.invoke("drive_report",{line:JSON.stringify(o)}),$:(s)=>document.querySelector(s),$$:(s)=>[...document.querySelectorAll(s)],snap(tag){const $=this.$,$$=this.$$;'"$snap"'},async until(pred){const end=Date.now()+30000;let seen;for(;;){try{seen=this.snap("");if(pred(seen))return true}catch(e){seen=String(e)}if(Date.now()>=end)break;await this.hold(100)}throw new Error("waited 30s for "+pred+"; last saw "+JSON.stringify(seen))},hold(ms){return new Promise(r=>setTimeout(r,ms))},beside(ms){const m={at:null};setTimeout(()=>m.at=performance.now(),ms);return m},type(s,text){const e=this.$(s);e.value=text;e.dispatchEvent(new Event("input",{bubbles:true}))}};'
+prelude='window.__drive={report:(o)=>window.__TAURI_INTERNALS__.invoke("drive_report",{line:JSON.stringify(o)}),$:(s)=>document.querySelector(s),$$:(s)=>[...document.querySelectorAll(s)],snap(tag){const $=this.$,$$=this.$$;'"$snap"'},async until(pred){const end=Date.now()+60000;let seen;for(;;){try{seen=this.snap("");if(pred(seen))return true}catch(e){seen=String(e)}if(Date.now()>=end)break;await this.hold(100)}throw new Error("waited 60s for "+pred+"; last saw "+JSON.stringify(seen))},hold(ms){return new Promise(r=>setTimeout(r,ms))},beside(ms){const m={at:null};setTimeout(()=>m.at=performance.now(),ms);return m},type(s,text){const e=this.$(s);e.value=text;e.dispatchEvent(new Event("input",{bubbles:true}))}};'
 # A file input's click opens the Mac's own file panel on the real desktop. The prelude stops it and
 # the step fails, so a step stubs click on the input it means to use. Any window that still appears
 # stops the loop at once.
@@ -107,7 +107,8 @@ prelude+='{const took=(how)=>{window.__drive.report({tag:"clipboard-reached",how
 # ask <tag> <js body>: runs the body in the app, then reports a snapshot of the UI tagged <tag>.
 # It waits as long as the app is up and the body may still be waiting, since a busy Mac stretches
 # every wait in the body; a body's own waits bound how long a broken step takes.
-# In the body, `await d.until(s => ...)` waits up to 30 s for the snapshot to pass the test, and
+# In the body, `await d.until(s => ...)` waits up to 60 s for the snapshot to pass the test, twice what
+# the app takes to notice a change made outside it, and
 # fails the step with what it last saw if it never does; `await d.hold(ms)` lets time pass on
 # purpose, to see that something does not happen; `d.beside(ms)` starts a timer beside one of the
 # app's own and gives an object whose `at` is set when it fires, so a step can time what follows a
@@ -168,7 +169,7 @@ start_app() {
   app_pid=$!
   exec 3<>"$fifo"
   # Ready once the page has loaded and app.js has run, so a UI that died loading isn't driven.
-  printf '%s (async()=>{const end=Date.now()+30000;while(document.readyState!=="complete"&&Date.now()<end)await window.__drive.hold(50);window.__drive.report({tag:"ready-%s",booted:typeof app==="object"})})();\n' "$prelude" "$name" >&3
+  printf '%s (async()=>{const end=Date.now()+60000;while(document.readyState!=="complete"&&Date.now()<end)await window.__drive.hold(50);window.__drive.report({tag:"ready-%s",booted:typeof app==="object"})})();\n' "$prelude" "$name" >&3
   wait_for --within 60 "the app to start" '! kill -0 "$app_pid" 2>/dev/null || grep -q "\"tag\":\"ready-$name\"" "$report"'
   grep -q "\"tag\":\"ready-$name\"" "$report" || return 1
   page_errors && return 1
