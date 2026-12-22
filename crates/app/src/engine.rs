@@ -354,7 +354,13 @@ pub fn remote_add(
 #[tauri::command(async)]
 pub fn remote_revoke(engine: tauri::State<'_, Engine>, id: String) -> Result<TokenList, Fault> {
     let client = engine.client()?;
-    if !remote_keys(&client)?.iter().any(|info| info.id == id) {
+    // A key whose removal the engine couldn't save is off its list, and is taken back by asking again.
+    if client
+        .tokens()?
+        .tokens
+        .iter()
+        .any(|info| info.id == id && info.grant.kind() != TokenKind::Device)
+    {
         return Err(Fault::NotARemote {
             detail: "that key isn't a remote's, so this pane can't take it back",
         });

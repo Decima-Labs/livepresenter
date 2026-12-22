@@ -1,7 +1,8 @@
 #!/bin/bash
 # Proves: Mints human, device and agent tokens through the CLI. It checks each scope is enforced, that only a person
 # can arm AI, that an agent needs the arm to run the screens, and that the arm expires and ends on disarm. It also
-# checks that tokens are stored hashed, survive a restart, and stop working the moment they are revoked
+# checks that tokens are stored hashed, survive a restart, and stop working the moment they are revoked, and that a revoke
+# that couldn't be saved can be asked again and then lasts across a restart
 # Owns: ^crates/engine/src/server/identify_routes\.rs$
 # Owns: ^crates/engine/src/(audio\.rs|server/audio_routes\.rs)$
 # Paths: ^crates/engine/
@@ -201,7 +202,11 @@ lp revoke-unsaved tokens revoke "$lost_id"
 [ $? = 1 ] && grep -q "(token_store_failed)" "$evidence/revoke-unsaved.err" && ok "a revoke that can't be saved says so" || fail "unsaved revoke: $(head -c 300 "$evidence/revoke-unsaved.err")"
 status="$(raw "$lost_token" GET /v1/live)"
 [ "$status" = 401 ] && ok "the token dies at once even though the file couldn't be saved" || fail "an unsaved revoke left the token alive (HTTP $status)"
+expect_exit 1 revoke-unsaved-again "asking again while it still can't be saved is refused again" tokens revoke "$lost_id"
 rmdir "$home/tokens.partial"
+expect_exit 0 revoke-saved "asking again once it can be saved revokes it" tokens revoke "$lost_id"
+grep -qF "$lost_id" "$home/tokens.json" && fail "the lost phone is still in tokens.json" || ok "the token file no longer holds it"
+expect_exit 3 revoke-gone "a third time there is nothing left to revoke" tokens revoke "$lost_id"
 
 expect_exit 1 revoke-local "the local token can't be revoked" tokens revoke local
 expect_exit 3 revoke-unknown "revoking an unknown id is not found" tokens revoke tok_nope
