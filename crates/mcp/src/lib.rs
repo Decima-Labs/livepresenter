@@ -15,6 +15,8 @@ mod songs;
 use std::fmt;
 use std::io::{self, BufRead, Read, Write};
 use std::path::Path;
+use std::sync::{Mutex, PoisonError};
+use std::thread::{self, ScopedJoinHandle};
 
 use paths::Roots;
 
@@ -28,6 +30,8 @@ use serde::de::{self, DeserializeSeed, MapAccess, SeqAccess, Visitor};
 use serde_json::{Map, Value, json};
 
 pub const MAX_MESSAGE_BYTES: u64 = 1 << 20;
+/// Slow calls waited on at once, so an assistant that keeps asking can't pile up threads.
+const SLOW_AT_ONCE: usize = 8;
 const PROTOCOL_VERSIONS: [&str; 4] = ["2025-11-25", "2025-06-18", "2025-03-26", "2024-11-05"];
 const INSTRUCTIONS: &str = "LivePresenter puts words on a church's screens during a live service. \
 Read what is live before changing it, change the screens only when you are asked to, and expect a \
@@ -191,7 +195,7 @@ impl Tool {
             }),
             Self::SyncNow => json!({
                 "name": self.name(),
-                "description": "Sync the library with the church's shared folder now rather than at the next pass: send this Mac's changes and take the others'",
+                "description": "Sync the library with the church's shared folder now rather than at the next pass: send this Mac's changes and take the others'. A slow folder can take minutes; every other tool still answers meanwhile",
                 "inputSchema": { "type": "object", "properties": {}, "additionalProperties": false },
                 "annotations": { "readOnlyHint": false, "destructiveHint": false, "idempotentHint": true, "openWorldHint": false },
             }),
@@ -274,17 +278,29 @@ fn schema_generator() -> SchemaGenerator {
 /// Answers each message on `input` until it ends. A bad message gets a JSON-RPC error and the
 /// server reads on; only an I/O error stops it early. Each tool call asks `connect` for a fresh
 /// client, so a restarted engine is found where it now listens and a dead one's port is never
-/// trusted.
+/// trusted. Calls are answered in turn, but a slow one is waited on beside the rest, so a clear
+/// sent after it takes effect at once.
 ///
 /// # Errors
 /// Reading `input` or writing `output` failed.
 pub fn serve(
     home: &Path,
-    connect: impl Fn() -> Result<Client, ClientError>,
-    mut input: impl BufRead,
-    mut output: impl Write,
+    connect: impl Fn() -> Result<Client, ClientError> + Sync,
+    input: impl BufRead,
+    output: impl Write + Send,
 ) -> io::Result<()> {
-    let roots = Roots::open(home);
+    let (roots, output) = (Roots::open(home), Mutex::new(output));
+    thread::scope(|scope| answer_all(scope, &connect, &roots, input, &output))
+}
+
+fn answer_all<'scope>(
+    scope: &'scope thread::Scope<'scope, '_>,
+    connect: &'scope (impl Fn() -> Result<Client, ClientError> + Sync),
+    roots: &'scope Roots,
+    mut input: impl BufRead,
+    output: &'scope Mutex<impl Write + Send>,
+) -> io::Result<()> {
+    let mut waiting: Vec<ScopedJoinHandle<'_, io::Result<()>>> = Vec::new();
     loop {
         let mut line = Vec::new();
         let read = input
@@ -310,15 +326,38 @@ pub fn serve(
                 INVALID_REQUEST,
                 "a message is at most 1 MiB",
             ))
+        } else if let Some(id) = slow_call(&line) {
+            waiting.retain(|one| !one.is_finished());
+            if waiting.len() < SLOW_AT_ONCE {
+                let work = move || say(output, answer(connect, roots, &line));
+                waiting.push(thread::Builder::new().spawn_scoped(scope, work)?);
+                continue;
+            }
+            let full = "too many slow calls are waiting; read sync_status or record_status";
+            Some(success(&id, refused(full)))
         } else {
-            answer(&connect, &roots, &line)
+            answer(connect, roots, &line)
         };
-        if let Some(reply) = reply {
-            serde_json::to_writer(&mut output, &reply)?;
-            output.write_all(b"\n")?;
-            output.flush()?;
-        }
+        say(output, reply)?;
     }
+}
+
+/// The id of a call the client waits on for longer than its usual 10 seconds.
+fn slow_call(line: &[u8]) -> Option<Value> {
+    let message = parse_strict(line).ok()?;
+    let name = message.pointer("/params/name")?.as_str()?;
+    let slow = message.get("method")? == "tools/call" && matches!(name, "sync_now" | "record_stop");
+    message.get("id").filter(|_| slow).cloned()
+}
+
+fn say(output: &Mutex<impl Write>, reply: Option<Value>) -> io::Result<()> {
+    if let Some(reply) = reply {
+        let mut output = output.lock().unwrap_or_else(PoisonError::into_inner);
+        serde_json::to_writer(&mut *output, &reply)?;
+        output.write_all(b"\n")?;
+        output.flush()?;
+    }
+    Ok(())
 }
 
 fn skip_line(input: &mut impl BufRead) -> io::Result<()> {

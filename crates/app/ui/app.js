@@ -9839,8 +9839,20 @@ function syncShowCode() {
   syncDo(async () => ({ code: (await invoke("sync_code")).code }));
 }
 
-function syncNow() {
-  syncDo(async () => ({ pass: await invoke("sync_now"), status: await invoke("sync_status") }));
+// A slow folder can hold a pass for minutes, so it takes only its own button and the pane stays live.
+async function syncNow() {
+  if (app.sync?.passing) return;
+  app.sync = { ...app.sync, passing: true, error: null };
+  renderSync();
+  let done;
+  try {
+    done = { pass: await invoke("sync_now") };
+  } catch (fault) {
+    done = { error: fault };
+  }
+  app.sync = { ...app.sync, ...done, passing: false };
+  renderSync();
+  if (done.pass) loadSync();
 }
 
 function syncLeave() {
@@ -10305,6 +10317,7 @@ function renderSync() {
     : `Sent ${sync.pass.pushed}, took in ${sync.pass.applied}` + (sync.pass.refused ? `, skipped ${sync.pass.refused} it couldn't use` : "") + ".";
   $("#startForm").hidden = $("#joinForm").hidden = !status || on;
   for (const button of ["#syncStart", "#syncJoin", "#syncShowCode", "#syncNow", "#syncLeave", "#leaveYes"]) $(button).disabled = !!sync?.busy;
+  if (sync?.passing) $("#syncNow").disabled = true;
   sheetError($("#cloudErr"), sync?.error ?? null);
   renderSyncFoot();
   renderCloudStatus(status);

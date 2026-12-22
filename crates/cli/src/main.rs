@@ -591,7 +591,7 @@ fn mcp_serve(home: Option<PathBuf>, token: Option<&str>) -> Result<()> {
         &home,
         || Client::from_home(&home, token),
         std::io::stdin().lock(),
-        std::io::stdout().lock(),
+        std::io::stdout(),
     )
     .context("talking to the assistant")
 }

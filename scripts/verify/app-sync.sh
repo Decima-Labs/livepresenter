@@ -3,7 +3,7 @@
 # against the first. Its footer says everything runs on this Mac while sync is off, says when the library last synced
 # once it shares one, names a song both engines changed at once and says the other Mac's edit was kept, says why a
 # pass stopped once the folder is gone, waits for a first pass with nothing from before after leaving and joining
-# again, updates at once after Sync now in the app, and says sync is unknown once the engine is gone. A status refresh
+# again, updates at once after Sync now in the app, shows the pairing code while a slow pass still runs, and says sync is unknown once the engine is gone. A status refresh
 # landing while the app makes a library leaves the pane free and the pairing code shown. The header's sync chip is
 # hidden while sync is off; once synced it says Synced, and its popover says when and what the last pass did, closes
 # on Escape, opens Setup at Cloud sync from Sync settings, lists the song changed on two Macs, and when a pass stops
@@ -33,7 +33,8 @@ icloud="$scratch/mac-home/Library/Mobile Documents/com~apple~CloudDocs"
 setup mkdir -p "$shared" "$home_b" "$files" "$icloud"
 icloud="$(cd "$icloud" && pwd -P)"
 pid_b=""
-trap 'stop "$pid_b"; cleanup' EXIT
+pid_slow=""
+trap 'stop "$pid_b"; stop "$pid_slow"; cleanup' EXIT
 a() { "$cli" "$@" < /dev/null > /dev/null 2>> "$log"; }
 b() { LIVEPRESENTER_HOME="$home_b" "$cli" "$@" < /dev/null > /dev/null 2>> "$log"; }
 song_as() { setup python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["title"]=sys.argv[2]; json.dump(v, open(sys.argv[3],"w"))' "$files/song.json" "$2" "$files/song-$1.json"; }
@@ -131,6 +132,18 @@ get="Update LivePresenter on this Mac to get Harbour Lights (b), changed on a ne
   && ok "after a newer LivePresenter changes the song, the footer and Cloud sync say to update this Mac to get it" || fail "after a newer edit the footer says '$shown', Cloud sync '$(ui panenewer when)'"
 [ "$(ui chipnewer chip)" = "Update to sync" ] && [[ "$(ui chipnewer popBody)" == "$get."* ]] \
   && ok "and the chip warns of it, its popover saying the same" || fail "the chip after a newer edit: $(cat "$evidence/chipnewer.json")"
+
+slow="$scratch/slow-home"
+python3 -I "$root/scripts/verify/slow_engine.py" "$home" "$slow" 60 2>> "$log" &
+pid_slow=$!
+wait_for "the slow proxy to start" '[ -s "$slow/engine.json" ]'
+setup_to "$slow/slow" printf 'POST /v1/sync/now\n'
+start_app slowpass HOME="$scratch/mac-home" LIVEPRESENTER_HOME="$slow" || fail "the app never started against the slow proxy"
+ask slowpass 'showPane("cloud"); await d.until(s=>s.macs!==""); d.$("#syncNow").click(); d.$("#syncShowCode").click(); await d.until(s=>s.coded)'
+[ "$(ui slowpass coded)" = True ] && [ -f "$slow/reading" ] && ok "while a slow Sync now still runs, Cloud sync shows the pairing code" || fail "during a slow pass: $(cat "$evidence/slowpass.json")"
+stop "$pid_slow"; pid_slow=""
+ask slowover 'await d.until(s=>!d.$("#syncNow").disabled)'
+[ -n "$(ui slowover sync)" ] && ok "and once that pass fails, Sync now can be pressed again" || fail "after a pass failed: $(cat "$evidence/slowover.json")"
 
 setup mv "$shared" "$scratch/moved"
 a sync now
