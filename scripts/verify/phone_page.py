@@ -46,9 +46,18 @@ FACTS = """() => {
     looks: $("looks").children.length,
     heads: [...$("items").querySelectorAll("li")].filter((li) => !li.querySelector("button")).map((li) => li.textContent),
     off: [...$("items").querySelectorAll("button:disabled")].map((b) => b.textContent),
+    liveInk: $("items").querySelector(".live") && getComputedStyle($("items").querySelector(".live")).color,
     items: [...$("items").querySelectorAll("button")].map((b) => (b.classList.contains("live") ? "*" : "") + b.textContent),
   };
 }"""
+
+# What a screen reader would be told again over a few polls.
+REWRITES = """() => new Promise((done) => {
+  const seen = [];
+  const watch = new MutationObserver((all) => seen.push(...all.map(({ target }) => target.id)));
+  for (const live of document.querySelectorAll("[aria-live], [role=status]")) watch.observe(live, { childList: true, characterData: true, subtree: true });
+  setTimeout(() => done(seen), 4000);
+})"""
 
 with sync_playwright() as pw:
     browser = pw.webkit.launch(headless=True)
@@ -92,7 +101,7 @@ with sync_playwright() as pw:
                 page.get_by_role("button", name=title, exact=True).click()
                 shows(then)
         finally:
-            facts = page.evaluate(FACTS)
+            facts = page.evaluate(FACTS) | {"rewrites": page.evaluate(REWRITES)}
             page.screenshot(path=png, full_page=True)
             json.dump(facts, open(facts_out, "w"), ensure_ascii=False)
     finally:

@@ -171,6 +171,8 @@ page_errors() {
   fail "the app's page threw: $(head -3 <<< "$thrown" | tr '\n' ' ')"
 }
 
+# quiet_for <ms>: JS that fails when a live region is rewritten in that time, since a screen reader says each one aloud.
+quiet_for() { printf 'const said=[],o=new MutationObserver(r=>said.push(...r.map(m=>(m.target.id||m.target.parentElement?.id)+"="+m.target.textContent)));for(const e of d.$$("[role=status],[aria-live]").filter(e=>e.getAttribute("aria-live")!=="off"))o.observe(e,{childList:true,characterData:true,subtree:true});await d.hold(%s);o.disconnect();if(said.length)throw new Error("said aloud: "+said.slice(0,4));' "$1"; }
 
 # finish: checks no window reached the screen and the app is alive without errors, then exits.
 finish() {

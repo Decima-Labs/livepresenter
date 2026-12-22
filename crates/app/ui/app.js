@@ -216,11 +216,18 @@ function put(node, text) {
 // is said only when it changes, never its first reading unless `fresh` (a timer that appears has just started), and
 // nothing before the first poll is drawn, so opening the app is quiet.
 const heard = new Map();
+let saying = [];
 function announce(kind, text, fresh = false) {
   if (!text) return;
   const was = heard.get(kind);
   heard.set(kind, text);
-  if (app.hearing && was !== text && (was !== undefined || fresh)) put($("#said"), text);
+  if (!app.hearing || was === text || (was === undefined && !fresh)) return;
+  // One redraw can change several things, and a second write would cut off the first.
+  if (saying.push(text) > 1) return;
+  queueMicrotask(() => {
+    put($("#said"), saying.join(". "));
+    saying = [];
+  });
 }
 
 function fill(node, key, parts) {
@@ -598,7 +605,10 @@ function row(key, title, meta, { current, live, onPick, warning = null }) {
 function markRow(button) {
   const [current, live] = button.marks();
   if (button.getAttribute("aria-current") !== String(current)) button.setAttribute("aria-current", String(current));
-  if (button.classList.contains("is-live") !== live) button.classList.toggle("is-live", live);
+  if (button.classList.contains("is-live") === live) return;
+  button.classList.toggle("is-live", live);
+  if (live) button.append(el("span", { className: "sr", "data-says": "live" }, ", live"));
+  else button.querySelector("[data-says=live]")?.remove();
 }
 
 function markShelf() {
@@ -2660,8 +2670,15 @@ function onAirChips() {
   return chips;
 }
 
+// The timers and the live slide, which the logo is, are said where they are drawn.
+const SAID_LAYERS = { message: "Message", lower: "Lower third", props: "Props", sound: "Sound" };
+
 function renderOnAir() {
   const chips = onAirChips();
+  for (const [kind, name] of Object.entries(app.live === null ? {} : SAID_LAYERS)) {
+    const up = chips.find((chip) => chip.kind === kind);
+    announce(`layer ${kind}`, up ? `${up.k}: ${up.n}` : `${name} off`);
+  }
   const strip = $("#onAirStrip");
   fill(strip, JSON.stringify([chips.map((chip) => [chip.kind, chip.k]), !!describeLive(app.live)]), () => (chips.length
     ? chips.map((chip) => {
@@ -2732,7 +2749,10 @@ function markPick() {
     const item = sheet ? app.sheet?.[at] : { cue: app.pick.cue, off: app.slides?.off };
     const here = !!live && !!item?.cue && slidesKey(live.cue) === slidesKey(item.cue)
       && (!sheet || !app.liveFrom || (app.liveFrom.playlist === app.pick.playlist && app.liveFrom.at === at));
-    card.classList.toggle("is-live", here && i === live.index);
+    const up = here && i === live.index;
+    card.classList.toggle("is-live", up);
+    if (up) card.setAttribute("aria-current", "true");
+    else card.removeAttribute("aria-current");
     card.classList.toggle("is-next", aimed >= 0 ? i === aimed : here && i !== live.index && i === nextOn(item.off ?? [], live.index));
     card.disabled = locked;
   }
@@ -7833,6 +7853,7 @@ function renderPlayer() {
   scrub.setAttribute("aria-disabled", String(!up || !live || !length));
   scrub.setAttribute("aria-valuemax", String(length ?? 0));
   scrub.setAttribute("aria-valuenow", String(Math.round(at)));
+  scrub.setAttribute("aria-valuetext", length ? `${clockText(Math.floor(at / 1000))} of ${clockText(Math.floor(length / 1000))}` : "No video");
   const share = length ? `${(at / length) * 100}%` : "0%";
   $("#scrubFill").style.width = share;
   $("#scrubKnob").style.left = share;
@@ -9590,6 +9611,7 @@ function renderHeard() {
   const said = words ? (words.text.length > 120 ? `…${words.text.slice(-120)}` : words.text)
     : heard.problem ?? speechText(heard.speech) ?? "Listening…";
   put($("#heardWords"), said);
+  announce("heard", heard.problem ?? "Listening to the lead vocal");
   $("#heardWords").classList.toggle("quiet", !words);
   put($("#heardSure"), words ? `${words.sure}%` : "");
   const on = !!(heard.switch ?? app.singer?.switch);

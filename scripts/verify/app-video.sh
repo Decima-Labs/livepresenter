@@ -10,7 +10,8 @@
 # off screen, and that Undo puts the video back where it was, playing or held as it was; and that one click on the
 # video's slide in a playlist's running order puts it up playing, and that a video set to Next goes on to the
 # playlist's next item when it ends; and that the player's Play button puts a playlist's video up at its place there,
-# so it goes on to the item after it rather than back to the one before
+# so it goes on to the item after it rather than back to the one before. A screen reader
+# hears the scrubber as a time, and which card and shelf row are live
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -87,6 +88,9 @@ ask back "$sec"'d.$("#rewindBtn").click();await d.until(s=>sec(s.tc)<=was-8)'
 back="$(position)"
 [ -z "$(ui back error)" ] && jumped "$from" "$since" "$back" 10000 && [ "$(status 's["video"]["playing"]')" = true ] \
   && ok "Back 10 seconds goes back ten seconds, to $back ms" || fail "back 10 seconds: from $from to $back, app $(cat "$evidence/back.json")"
+
+ask spoken 'const now=d.$("#scrub").getAttribute("aria-valuetext")??"none";if(!/^0:[0-5][0-9] of 1:00$/.test(now))throw new Error("the scrubber says "+now);const card=d.$("#cueSlides .card.is-live").getAttribute("aria-current");if(card!=="true")throw new Error("the live card is current: "+card);const rows=d.$$("#shelf .item, #binTiles .item").filter(b=>b.textContent.endsWith(", live")!==b.classList.contains("is-live"));if(rows.length||!d.$("#shelf .item.is-live, #binTiles .item.is-live"))throw new Error("rows: "+rows.map(b=>b.textContent))'
+[ -z "$(ui spoken error)" ] && ok "a screen reader hears the scrubber as a time and which card and row are live" || fail "read aloud: $(cat "$evidence/spoken.json")"
 
 since="$(now_ms)"; from="$(position)"
 ask keyed "$sec"'d.$("#scrub").dispatchEvent(new KeyboardEvent("keydown",{key:"ArrowLeft",bubbles:true}));await d.until(s=>sec(s.tc)<=was-3)'

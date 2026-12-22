@@ -40,6 +40,12 @@ function stoppedItself(stop, going, status) {
   return stop.line !== "";
 }
 
+// Says a recording or stream starting and ending; one that stopped by itself has already been said, with why.
+function sayRun(kind, text, stopped) {
+  if (stopped) heard.set(kind, text);
+  else announce(kind, text);
+}
+
 $("#stoppedOut").addEventListener("click", () => {
   if (locked()) return;
   for (const stop of Object.values(stops)) stop.seen = stop.key;
@@ -70,6 +76,7 @@ function renderRecord() {
     put($("#recDisk"), faultText(rec.fault));
     return;
   }
+  sayRun("record", going ? "Recording started" : "Recording stopped", stopped);
   put($("#recFolder"), rec.folder);
   // Free space moves with everything else on the Mac, so it's written only while the pane shows it;
   // opening the pane reads it afresh.

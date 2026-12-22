@@ -6,8 +6,9 @@
 # names it as the last recording and hides the pill, and the movie holds HEVC video and AAC sound. A recording started
 # from the CLI shows in the app too. A recording whose encoder dies is named in the status bar and by On Air as
 # stopped, with why, in the show and in Setup, said to a screen reader without moving the focus; it stays until
-# clicked, which opens Setup › Record, or until the next recording starts, and an ordinary Stop warns of nothing. The
-# Record and Stream sections each say their only sound is LivePresenter's own, with no microphone or sound desk.
+# clicked, which opens Setup › Record, or until the next recording starts, and an ordinary Stop warns of nothing.
+# Starting and stopping are said to a screen reader too. The Record and Stream sections each say their only sound is
+# LivePresenter's own, with no microphone or sound desk.
 # Paths: ^crates/engine/
 # Paths: ^crates/api/
 # Paths: ^crates/cli/
@@ -41,6 +42,7 @@ holds "$evidence/status-going.json" 'r["recording"]["format"]=="hevc" and r["rec
   && ok "Record starts an HEVC recording: the button says Stop, the time reads $(ui going time), the size $(ui going size), the pill $(ui going pill), with feed and quality locked" \
   || fail "while recording: $(cat "$evidence/going.json") $(cat "$evidence/status-going.json")"
 
+[ "$(ui going said)" = "Recording started" ] && ok "a screen reader is told the recording started" || fail "said as it started: $(ui going said)"
 ask show 'd.$(".modes [data-mode=run]").click();await d.until(s=>s.run&&s.pill>="REC 0:00:03")'
 [ "$(ui show pane)" = False ] && ok "back in the show the REC pill keeps counting: $(ui show pill)" || fail "the pill in the show: $(cat "$evidence/show.json")"
 
@@ -53,6 +55,7 @@ holds "$evidence/probe.json" '[(s["codec_type"],s["codec_name"]) for s in r["str
   && ok "the movie holds HEVC video and AAC sound" || fail "the movie: $(cat "$evidence/probe.json")"
 
 setup_to /dev/null "$cli" record start
+[ "$(ui stopped said)" = "Recording stopped" ] && ok "and that it stopped" || fail "said as it stopped: $(ui stopped said)"
 ask cli 'await d.until(s=>s.btn==="Stop"&&s.pill.startsWith("REC "))'
 [ "$(ui cli locked)" = True ] && ok "a recording started from the CLI shows in the app: $(ui cli pill)" || fail "a CLI recording in the app: $(cat "$evidence/cli.json")"
 setup_to /dev/null "$cli" record stop

@@ -11,6 +11,7 @@ let looks = null;
 let look = null;
 let props = null;
 let up = [];
+let sheet = null;
 
 // The booth's answer, or null when none comes.
 async function call(path, body) {
@@ -40,31 +41,39 @@ function signedOut() {
   $("pin").focus();
 }
 
+// A screen reader reads out whatever is written to the live parts of the page, so a poll writes only what changed.
+function put(id, text) {
+  if ($(id).textContent !== text) $(id).textContent = text;
+}
+
 function show(now) {
   $("signin").hidden = true;
   $("remote").hidden = false;
   const control = now.role === "control";
   document.body.classList.toggle("stage", !control);
   $("operate").hidden = !control;
-  $("clock").textContent = now.clock ?? "";
-  $("live").textContent = now.live ?? "Nothing is live";
+  put("clock", now.clock ?? "");
+  put("live", now.live ?? "Nothing is live");
   $("live").hidden = !!now.chords;
   $("chords").hidden = !now.chords;
-  $("chords").replaceChildren(...(now.chords ? chordSheet(now.chords) : []));
-  $("message").textContent = now.message ?? "";
+  if (sheet !== (now.chords ?? "")) {
+    sheet = now.chords ?? "";
+    $("chords").replaceChildren(...(sheet ? chordSheet(sheet) : []));
+  }
+  put("message", now.message ?? "");
   $("message").hidden = !now.message;
-  $("timer").textContent = now.timer ? `${now.timer.name} ${now.timer.text}` : "";
+  put("timer", now.timer ? `${now.timer.name} ${now.timer.text}` : "");
   $("timer").hidden = !now.timer;
   $("timer").classList.toggle("over", (now.timer?.seconds ?? 0) < 0);
-  $("videoLeft").textContent = now.video_left ? `Video ${now.video_left}` : "";
+  put("videoLeft", now.video_left ? `Video ${now.video_left}` : "");
   $("videoLeft").hidden = !now.video_left;
-  $("upNext").textContent = now.up_next ?? "";
+  put("upNext", now.up_next ?? "");
   $("upNextBox").hidden = !now.up_next;
-  $("next").textContent = now.next ?? "—";
-  $("notes").textContent = now.notes ?? "";
+  put("next", now.next ?? "—");
+  put("notes", now.notes ?? "");
   $("notesBox").hidden = !now.notes;
   const known = now.slide != null && now.slides != null && now.slide < now.slides;
-  $("where").textContent = known ? `${now.slide + 1} of ${now.slides}` : "";
+  put("where", known ? `${now.slide + 1} of ${now.slides}` : "");
   from = now.from ?? null;
   look = now.look ?? null;
   if (control && (looks === null || (look && !looks.some((one) => one.id === look)))) loadLooks();

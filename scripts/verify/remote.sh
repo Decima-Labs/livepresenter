@@ -8,7 +8,7 @@
 # foreign Origin (403), a body that isn't JSON (415) and an oversized body (413) are refused; with a song live, /next
 # and /back step its slides as `live status` reads them, step past either end is refused (409) and /clear clears the
 # screens; a phone lists the playlists and a playlist's items, and tapping one puts it live from its first slide, with /state
-# naming where it came from, its notes and the clock; an unknown playlist or item is refused (404); an item tapped on a
+# naming where it came from, its notes and the clock, and the page showing it in white on blue; an unknown playlist or item is refused (404); an item tapped on a
 # list read before the playlist was reordered is still the one that goes up, /state then says the list changed and where
 # the live item now is, one taken out is refused (404), and in WebKit the page marks and reloads its list; a song in a
 # playlist three times, once in another arrangement, goes up from the copy tapped after an item is added above it, /state
@@ -362,7 +362,8 @@ python3 -I "$root/scripts/verify/phone_page.py" "http://127.0.0.1:$port/" "$scra
   "Harbour Lights" 's.items.join() === "sermon,*Harbour Lights,Offering"' "$cli" playlist move sunday 2 0 2>> "$log"
 case $? in
   0) [ "$(live_item)" = harbour-lights ] && ok "in WebKit, a song tapped just after the playlist moved goes up, and the page shows the new order with it marked (page-list.png)" \
-       || fail "the page put up $(live_item)" ;;
+       || fail "the page put up $(live_item)"
+     [ "$(jq_ 'v["liveInk"]' < "$evidence/page-list.json")" = "rgb(255, 255, 255)" ] && ok "the live item is white on its blue, which can be read" || fail "the live item's words are $(jq_ 'v["liveInk"]' < "$evidence/page-list.json")" ;;
   3) note "skip the page in WebKit: Playwright for Python with its WebKit isn't installed (pip install playwright && playwright install webkit)" ;;
   *) fail "the page after the playlist moved: live $(live_item); $(cat "$evidence/page-list.json" 2>/dev/null)" ;;
 esac

@@ -4,7 +4,8 @@
 # Live monitor with its Stage and Stream pictures, the Next monitor with Next and Back, the On air strip and every
 # clear button, with the Screens drawer shut. The strip has one chip per layer up, named as on the wall; the sound
 # chip's × fades the music out in the engine, the message chip's × takes the message down, and the strip reads
-# "Only the slide is up" once the layers have gone.
+# "Only the slide is up" once the layers have gone. A × is 24 pixels to press, and a screen reader is told a layer went
+# up or off but not each second of a timer.
 # Paths: ^crates/app/ui/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 loop=app-live-fold
@@ -42,12 +43,14 @@ for want in "message=Message: Parent of Ava" "lower=Lower third: Pastor Jim, Lea
 done
 ok "the On air strip has a chip each for the message, lower third, prop, timer and sound"
 
+ask quiet "$(quiet_for 3500)"'const x=d.$("#onAirStrip [data-chip=message] .x").getBoundingClientRect();if(x.width<24||x.height<24)throw new Error("a chip × is "+x.width+" by "+x.height);'
+[ -z "$(ui quiet error)" ] && ok "a running timer says nothing over and over to a screen reader, and a chip's × is 24 pixels to press" || fail "the strip read aloud: $(cat "$evidence/quiet.json")"
 ask sound-x 'd.$("#onAirStrip [data-chip=sound] .x").click();await d.until(s=>!s.chips.some(c=>c.startsWith("sound=")))'
 wait_for --within 10 "the music to fade out" '"$cli" audio status 2>> "$log" | grep -q "\"playing\":null"'
 "$cli" audio status 2>> "$log" | grep -q '"playing":null' && ok "the sound chip's × fades the music out in the engine" || fail "after the sound ×: engine $("$cli" audio status), app $(cat "$evidence/sound-x.json")"
 
-ask msg-x 'd.$("#onAirStrip [data-chip=message] .x").click();await d.until(s=>!s.chips.some(c=>c.startsWith("message=")))'
-! status | grep -qF '"message":{' && ok "the message chip's × takes the message down" || fail "after the message ×: engine $(status), app $(cat "$evidence/msg-x.json")"
+ask msg-x 'd.$("#onAirStrip [data-chip=message] .x").click();await d.until(s=>!s.chips.some(c=>c.startsWith("message=")));await d.until(()=>d.$("#said").textContent==="Message off")'
+! status | grep -qF '"message":{' && [ -z "$(ui msg-x error)" ] && ok "the message chip's × takes the message down, and a screen reader is told" || fail "after the message ×: engine $(status), app $(cat "$evidence/msg-x.json")"
 
 ask resized 'const box=document.createElement("div");document.body.append(box);let n=0;const o=new ResizeObserver(()=>{if(n<5)box.style.width=++n*10+"px"});o.observe(box);await d.until(()=>n===5);await d.hold(200);o.disconnect();box.remove()'
 [ "$(ui resized error)" = "" ] && grep -qF '"error":"ResizeObserver loop completed with undelivered notifications.' "$report" \
