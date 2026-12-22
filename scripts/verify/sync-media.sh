@@ -9,6 +9,9 @@
 # With the picture replaced on one engine and renamed on the other, the old one stays while it's live, then both hold
 # the new file and name, and never go back; settings changed on either reach the other. Backing tracks, theme and
 # slide pictures and speaker notes arrive too, a third engine that joins later gets it all, and equal ones write nothing.
+# A picture deleted and imported again under its id replaces the shared one; one a joining engine held already under a
+# shared id stays apart. A video replaced before changes were dated arrives whole, and leaves the other engine's name
+# and volume alone. One that goes live while its replacement is being checked keeps its file until it's cleared.
 # Paths: ^crates/engine/
 # Paths: ^crates/api/
 # Paths: ^crates/cli/
@@ -209,12 +212,54 @@ on "$home_a" sync now
 [ "$(page "$home_a" harbour-copy)" = "$new_page" ] && [[ "$(shown "$home_a" walk-in)" == *'"volume": 65'* ]] && same "$home_b" walk-in \
   && ok "engine B never sends the old picture back, and a volume set there reaches engine A" || fail "engine A after engine B's change: $(shown "$home_a" walk-in)"
 start_engine pid_c c "$home_c" && ok "engine C ready" || { fail "engine C never started"; exit 1; }
+on "$home_c" media import "$files/boat.png" --id moon
 LIVEPRESENTER_HOME="$home_c" "$cli" sync join --folder "$shared" < "$files/code" > /dev/null 2>> "$log"
 on "$home_c" sync now
 same "$home_c" harbour-copy && same "$home_c" walk-in && [ "$(notes "$home_c")" = "$(cat "$evidence/notes.txt")" ] \
   && ok "a Mac that joins later gets the new picture, the settings and the notes" || fail "engine C holds $(held "$home_c"): $(shown "$home_c" walk-in) $(shown "$home_c" harbour-copy)"
+
+on "$home_a" media delete harbour-copy
+on "$home_a" media import "$files/boat.png" --id harbour-copy
+for home in "$home_a" "$home_a" "$home_b"; do on "$home" sync now; done
+[ "$(page "$home_a" harbour-copy)" = "$(page "$home_a" boat)" ] && same "$home_b" harbour-copy \
+  && ok "a picture deleted and imported again under its id stays, and replaces the old one on engine B" || fail "after importing harbour-copy again, engine A: $(shown "$home_a" harbour-copy), engine B: $(shown "$home_b" harbour-copy)"
+
+for video in tide:0x114477 ebb:0x774411 swell:0x447711; do make -f lavfi -i "color=c=${video#*:}:s=320x180:r=10:d=8" -c:v mpeg4 "$files/${video%%:*}.mp4"; on "$home_a" media import "$files/${video%%:*}.mp4" --id "${video%%:*}"; done
+synced "$home_a" playlist add vigil '{"kind":"media","media":"tide"}'
+on "$home_b" sync now
+on "$home_a" media swap tide ebb
+on "$home_a" media settings tide --scaling fill --start-ms 1000
+on "$home_b" media volume tide 30; on "$home_b" media rename tide "Booth tide"
+stop_pid "$pid_a"; stop_pid "$pid_b"; pid_a="" pid_b=""
+# As a version that didn't date changes leaves them.
+for home in "$home_a" "$home_b"; do setup python3 -I -c 'import json,sys; f=sys.argv[1]; m=json.load(open(f)); [x.pop("revised",0) for x in m["media"] if x["id"]=="tide"]; json.dump(m,open(f,"w"))' "$home/media.json"; done
+# Engine B's ffprobe waits at the gate while there is one.
+setup mkdir "$files/gated"; setup ln -s "$ffmpeg" "$files/gated/ffmpeg"
+setup_to "$files/gated/ffprobe" printf '#!/bin/bash\n[ ! -p "%s" ] || { : > "%s"; read -r _ < "%s"; }\nexec "%s" "$@"\n' "$files/gate" "$files/probing" "$files/gate" "$ffmpeg_cache/bin/ffprobe"
+setup chmod +x "$files/gated/ffprobe"
+start_engine pid_a a "$home_a" && LIVEPRESENTER_FFMPEG_DIR="$files/gated" start_engine pid_b b "$home_b" || { fail "the engines never restarted"; exit 1; }
+for home in "$home_a" "$home_b" "$home_b" "$home_c"; do on "$home" sync now; done
+[ "$(page "$home_b" tide)" = "$(page "$home_a" tide)" ] && same "$home_c" tide \
+  && ok "a video replaced before changes were dated reaches engines B and C" || fail "engine B has another tide than engine A, or engine C does: $(shown "$home_c" tide)"
+[[ "$(shown "$home_b" tide)" == *'"Booth tide"'*'"scaling": "fill"'*'"start_ms": 1000'*'"volume": 30'* ]] \
+  && ok "with its scaling and trim, and engine B's own name and volume" || fail "engine B's tide: $(shown "$home_b" tide)"
+old_page="$(page "$home_b" tide)"
+synced "$home_a" media swap tide swell
+setup mkfifo "$files/gate"
+on "$home_b" sync now & pass=$!
+wait_for "engine B to check the new video" '[ -e "$files/probing" ]' || fail "engine B never checked the new video"
+setup mv "$files/gate" "$files/opened"
+on "$home_b" playlist go vigil 2 || fail "the old video didn't go live"
+setup_to "$files/opened" echo; wait "$pass"
+[ "$(page "$home_b" tide)" = "$old_page" ] && [[ "$(arriving "$home_b")" == tide* ]] \
+  && ok "a video that goes live while its replacement is being checked keeps its file" || fail "the file changed under the live video, or isn't listed: $(arriving "$home_b")"
+synced "$home_b" live clear
+[ "$(page "$home_b" tide)" = "$(page "$home_a" tide)" ] && ok "and the new one lands once it's off the screens" || fail "the new video never landed"
+on "$home_c" sync now
 before="$(find "$library" -type f | sort)"
 for home in "$home_a" "$home_b" "$home_c"; do on "$home" sync now; done
+[ "$(page "$home_c" moon)" = "$(page "$home_c" boat)" ] && [ "$(page "$home_a" moon)" != "$(page "$home_a" boat)" ] \
+  && ok "a picture engine C already held under a shared id stays its own, and engine A's stays engine A's" || fail "the pictures both called moon replaced each other"
 [ "$(find "$library" -type f | sort)" = "$before" ] && ok "with all three alike, their passes write nothing" || fail "a pass wrote to the folder with nothing changed"
 
 if grep -rqF "$(cat "$files/code")" "$evidence" "$library" 2>/dev/null; then fail "the code appears in the evidence or the folder"; else ok "no evidence or file in the folder holds the code"; fi

@@ -27,7 +27,7 @@ use sha2::{Digest as _, Sha256};
 use super::pass::{Keys, SEAL_OVERHEAD, open_dir, subfolder};
 use super::{Refusal, hex, keyed, settle, write_new, write_over};
 use crate::home::{create_private_dir, write_private};
-use crate::media::{self, Media, Revised};
+use crate::media::{self, Files, Media, Revised};
 use crate::songs::Songs;
 use crate::themes::Themes;
 use crate::uses::Uses;
@@ -329,6 +329,47 @@ fn found(
     }
 }
 
+/// When an item held here was last changed, as the folder is to have it, with the manifest `listed`
+/// there if that needs no change. None while the folder's change is later, or its file is another
+/// that only shares the id, which each Mac then keeps.
+fn compared(
+    media: &Media,
+    id: &MediaId,
+    (was, held): (Revised, &Files),
+    listed: Option<Manifest>,
+) -> Result<Option<(Revised, Option<Manifest>)>> {
+    let mut now = Revised { own: false, ..was };
+    let listed = match listed {
+        Some(listed) if listed.revised != was => listed,
+        sealed => return Ok(Some((now, sealed))),
+    };
+    let theirs = listed.revised;
+    let behind = |ours: Revised| theirs.files > ours.files || theirs.settings > ours.settings;
+    if !was.own && behind(was) {
+        return Ok(None);
+    }
+    let same = held.len() == listed.files.len()
+        && held.iter().zip(&listed.files).all(|((_, path), theirs)| {
+            fs::metadata(path).is_ok_and(|held| held.len() == theirs.bytes)
+                && fs::File::open(path)
+                    .and_then(|mut file| digest(&mut file))
+                    .is_ok_and(|(_, sha256)| sha256 == theirs.sha256)
+        });
+    if same {
+        now.files = was.files.max(theirs.files);
+    } else if was.files.is_none() && !was.own {
+        now.files = Some(media::undated_file());
+    } else if was.files <= theirs.files {
+        tracing::debug!(media = %id, "the shared library has another file under this id");
+        return Ok(None);
+    }
+    if behind(now) || now == theirs {
+        media.settle(id, was, now)?;
+        return Ok(None);
+    }
+    Ok(Some((now, None)))
+}
+
 /// Whether it wrote anything. Writes what the folder lacks of an item this engine holds, and
 /// again what someone without the key broke there: a chunk missing, the wrong size, a link or
 /// one that doesn't open, and a manifest that doesn't open. An item the folder has a later change to
@@ -340,27 +381,20 @@ fn push(
     id: &MediaId,
     (budget, check): (&mut usize, &mut Check<'_>),
 ) -> Result<bool> {
-    let Some((bundled, revised, files)) = media.bundled(id) else {
+    let Some((bundled, was, files)) = media.bundled(id) else {
         return Ok(false);
     };
     let (first, changed) = manifest_names(keys, id);
     let read = |name| read_manifest(keys, manifests, name, id).map(|(read, _)| read);
-    let last = read(&changed);
-    let theirs = last.as_ref().map(|last| last.revised);
-    if theirs.is_some_and(|it| it.files > revised.files || it.settings > revised.settings) {
+    let listed = read(&changed).or_else(|| read(&first));
+    let Some((revised, sealed)) = compared(media, id, (was, &files), listed)? else {
         return Ok(false);
-    }
-    let unchanged = theirs.is_none() && revised.is_never();
-    let manifest = if unchanged { &first } else { &changed };
-    let listed = last
-        .or_else(|| read(&first))
-        .filter(|read| read.revised.files == revised.files);
-    let sealed = listed.is_some() && (unchanged || theirs == Some(revised));
+    };
     let mut wrote = false;
     let mut carried = Vec::new();
     for (name, path) in files {
         let mut file = None;
-        let known = listed
+        let known = sealed
             .as_ref()
             .and_then(|read| read.files.iter().find(|carried| carried.name == name));
         let (bytes, sha256) = if let Some(carried) = known {
@@ -428,36 +462,24 @@ fn push(
             sha256,
         });
     }
-    if sealed {
+    if sealed.is_some() {
         return Ok(wrote);
     }
-    if media.bundled(id).map(|(_, now, _)| now.files) != Some(revised.files) {
-        bail!("its file was replaced while it was read");
-    }
-    let whole = Manifest {
+    media.settle(id, was, revised)?;
+    let manifest = if revised.is_never() { &first } else { &changed };
+    let plain = serde_json::to_vec(&Manifest {
         media: bundled,
         files: carried,
         revised,
-    };
-    write_manifest(keys, manifests, manifest, &whole, theirs.is_some())?;
+    })?;
+    let sealed = keys.seal_at(&plain, manifest)?;
+    if exists(manifests, manifest) {
+        tracing::info!(media = %id, "an item changed, or its manifest in the shared folder was damaged; writing it again");
+        write_over(manifests, manifest, &sealed)?;
+    } else {
+        write_once(manifests, manifest, &sealed)?;
+    }
     Ok(true)
-}
-
-fn write_manifest(
-    keys: &Keys,
-    manifests: &OwnedFd,
-    name: &str,
-    whole: &Manifest,
-    replaces: bool,
-) -> Result<()> {
-    let sealed = keys.seal_at(&serde_json::to_vec(whole)?, name)?;
-    if !exists(manifests, name) {
-        return write_once(manifests, name, &sealed);
-    }
-    if !replaces {
-        tracing::warn!(media = %whole.media.id, "the shared folder's manifest for an item was damaged; writing it again");
-    }
-    write_over(manifests, name, &sealed)
 }
 
 /// None once the item is held here with the folder's latest file, else how far along that is.
@@ -470,6 +492,9 @@ fn pull(
     budget: &mut usize,
 ) -> Result<Option<SyncMedia>> {
     let held = media.bundled(id).map(|(_, revised, _)| revised);
+    if held.is_some_and(|held| held.own) {
+        return Ok(None);
+    }
     let waiting = SyncMedia {
         id: id.to_string(),
         name: None,
@@ -534,13 +559,14 @@ fn pull(
             have += want;
         }
     }
+    let waiting = SyncMedia {
+        name: Some(bundled.name.as_str().to_owned()),
+        bytes: Some(bytes),
+        have,
+        ..waiting
+    };
     if have < bytes || held.is_some() && media.in_use(id) {
-        return Ok(Some(SyncMedia {
-            name: Some(bundled.name.as_str().to_owned()),
-            bytes: Some(bytes),
-            have,
-            ..waiting
-        }));
+        return Ok(Some(waiting));
     }
     let mut damaged = false;
     let adopted = media.adopt(bundled, revised, |dir| {
@@ -554,6 +580,10 @@ fn pull(
     }
     if damaged || refusal || adopted.is_ok() {
         let _ = fs::remove_dir_all(&staged);
+    }
+    // It went live, or was changed here, while its new file was checked.
+    if held.is_some() && matches!(adopted, Err(media::ImportError::Exists(_))) {
+        return Ok(Some(waiting));
     }
     adopted?;
     tracing::info!(media = %id, "a picture or video arrived from the shared library");

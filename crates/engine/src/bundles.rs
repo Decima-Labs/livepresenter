@@ -698,7 +698,7 @@ fn add(
     };
     for item in plan.media.iter().filter_map(|&at| manifest.media.get(at)) {
         let mut damaged = None;
-        let adopted = media.adopt(item.clone(), Revised::default(), |dir| {
+        let adopted = media.adopt(item.clone(), Revised::OWN, |dir| {
             fill_media(file, parts, &item.id, dir).inspect_err(|error| {
                 damaged = Some(format!("{error:#}"));
             })

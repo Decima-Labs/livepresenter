@@ -79,9 +79,19 @@ impl std::fmt::Debug for InUse {
 pub struct Revised {
     pub files: Option<u64>,
     pub settings: Option<u64>,
+    /// Imported here, or held when this Mac joined the shared library, and not yet compared with
+    /// what the library has under its id.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
 }
 
 impl Revised {
+    pub const OWN: Self = Self {
+        files: None,
+        settings: None,
+        own: true,
+    };
+
     pub fn is_never(&self) -> bool {
         *self == Self::default()
     }
@@ -89,6 +99,8 @@ impl Revised {
 
 /// Low bits of a revision that are random, so two made at once still have an order.
 const REVISION_SALT_BITS: u32 = 20;
+/// The revision of settings from before changes were dated.
+const UNDATED: u64 = 1;
 
 /// A revision made now, in milliseconds since 1970 above its salt, and always past the one it
 /// replaces, even on a Mac whose clock is behind.
@@ -97,8 +109,12 @@ fn revision_after(last: Option<u64>) -> u64 {
         .duration_since(std::time::UNIX_EPOCH)
         .map_or(0, |now| u64::try_from(now.as_millis()).unwrap_or(u64::MAX));
     let at = now.max(last.map_or(0, |last| (last >> REVISION_SALT_BITS) + 1));
-    let salt = getrandom::u64().unwrap_or_default() >> (u64::BITS - REVISION_SALT_BITS);
-    (at << REVISION_SALT_BITS) | salt
+    (at << REVISION_SALT_BITS) | undated_file()
+}
+
+/// The revision of a file replaced before changes were dated.
+pub fn undated_file() -> u64 {
+    getrandom::u64().unwrap_or_default() >> (u64::BITS - REVISION_SALT_BITS)
 }
 
 #[derive(Debug, Clone)]
@@ -107,6 +123,8 @@ struct Store {
     /// Items whose folder was missing at start. The library leaves them out, but the media file
     /// goes on naming them, so they are back at the first start that finds the folder again.
     away: BTreeMap<MediaId, Item>,
+    /// Shared items deleted here, so a file imported under one's id takes its place on every Mac.
+    deleted: BTreeMap<MediaId, Revised>,
     on_disk: Option<String>,
 }
 
@@ -170,7 +188,7 @@ impl Item {
             || self.end_ms.is_some()
             || !(self.notes.is_empty() && self.titles.is_empty());
         Revised {
-            settings: self.revised.settings.or(undated.then_some(1)),
+            settings: self.revised.settings.or(undated.then_some(UNDATED)),
             ..self.revised
         }
     }
@@ -218,6 +236,8 @@ impl Stamp {
 #[serde(deny_unknown_fields)]
 struct IndexFile {
     media: Vec<Item>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    deleted: BTreeMap<MediaId, Revised>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -319,9 +339,9 @@ impl Media {
         };
         create_private_dir(&dir)?;
         let on_disk = read_if_present(&index).with_context(move_aside)?;
-        let mut items = match &on_disk {
+        let (mut items, deleted) = match &on_disk {
             Some(bytes) => load(bytes).with_context(move_aside)?,
-            None => BTreeMap::new(),
+            None => (BTreeMap::new(), BTreeMap::new()),
         };
         let away: BTreeMap<_, _> = items
             .extract_if(.., |id, _| !dir.join(id.to_string()).is_dir())
@@ -350,6 +370,7 @@ impl Media {
             store: Mutex::new(Store {
                 items,
                 away,
+                deleted,
                 on_disk: on_disk.as_deref().map(digest_bytes),
             }),
             tools: OnceLock::new(),
@@ -881,7 +902,7 @@ impl Media {
                     notes: BTreeMap::new(),
                     titles: BTreeMap::new(),
                     shelf_folder: None,
-                    revised: Revised::default(),
+                    revised: Revised::OWN,
                     scaling: Scaling::Fit,
                     rotation: Rotation::None,
                     flip: false,
@@ -937,7 +958,7 @@ impl Media {
                 notes: BTreeMap::new(),
                 titles: BTreeMap::new(),
                 shelf_folder: None,
-                revised: Revised::default(),
+                revised: Revised::OWN,
                 scaling: Scaling::Fit,
                 rotation: Rotation::None,
                 flip: false,
@@ -993,7 +1014,7 @@ impl Media {
                 notes: BTreeMap::new(),
                 titles: BTreeMap::new(),
                 shelf_folder: None,
-                revised: Revised::default(),
+                revised: Revised::OWN,
                 scaling: Scaling::Fit,
                 rotation: Rotation::None,
                 flip: false,
@@ -1096,7 +1117,7 @@ impl Media {
                 notes,
                 titles,
                 shelf_folder: None,
-                revised: Revised::default(),
+                revised: Revised::OWN,
                 scaling: Scaling::Fit,
                 rotation: Rotation::None,
                 flip: false,
@@ -1120,8 +1141,7 @@ impl Media {
     ) -> Result<MediaSummary, ImportError> {
         let unreadable =
             |why: String| ImportError::Unreadable(format!("the media item {}: {why}", bundled.id));
-        let held = self.lock().items.get(&bundled.id).map(|held| held.kind);
-        if revised.files.is_none() || held != Some(bundled.kind) {
+        if revised.files.is_none() || !self.holds(&bundled.id) {
             self.check_new(&bundled.id)?;
         }
         let sound = bundled.kind == MediaKind::Audio;
@@ -1221,16 +1241,20 @@ impl Media {
         let mut store = self.lock();
         let mut next = store.clone();
         let item = next.items.get_mut(&from.id).context("it was deleted")?;
-        if item.kind != from.kind || item.revised().settings >= revised.settings {
+        let held = item.revised();
+        if item.kind != from.kind || held.own || held.settings >= revised.settings {
             return Ok(());
         }
         if item.notes.is_empty() && item.revised.files == revised.files {
             item.notes = from.notes;
             item.titles = from.titles;
         }
-        item.name = from.name;
-        item.volume = from.volume;
-        item.looping = from.looping;
+        // The other Mac's from before changes were dated were never meant for this one.
+        if revised.settings > Some(UNDATED) {
+            item.name = from.name;
+            item.volume = from.volume;
+            item.looping = from.looping;
+        }
         item.scaling = from.scaling;
         item.rotation = from.rotation;
         item.flip = from.flip;
@@ -1238,9 +1262,34 @@ impl Media {
         item.end_ms = from.end_ms;
         item.revised.settings = revised.settings;
         item.drop_bad_trim();
+        let volume = item.volume;
         self.save(&mut next)?;
         *store = next;
-        self.levels.set(&from.id, from.volume);
+        self.levels.set(&from.id, volume);
+        Ok(())
+    }
+
+    /// Dates an item as the shared library will have it, unless it changed since it was `was`.
+    pub fn settle(&self, id: &MediaId, was: Revised, now: Revised) -> Result<()> {
+        let mut store = self.lock();
+        let mut next = store.clone();
+        let item = next.items.get_mut(id).filter(|it| it.revised() == was);
+        item.context("it changed while it was read")?.revised = now;
+        self.save(&mut next)?;
+        *store = next;
+        Ok(())
+    }
+
+    /// Has the next pass compare everything held here with the library this Mac just joined.
+    pub fn joined(&self) -> Result<()> {
+        let mut store = self.lock();
+        let mut next = store.clone();
+        next.deleted.clear();
+        for item in next.items.values_mut().chain(next.away.values_mut()) {
+            item.revised = Revised::OWN;
+        }
+        self.save(&mut next)?;
+        *store = next;
         Ok(())
     }
 
@@ -1255,15 +1304,18 @@ impl Media {
     }
 
     fn keep(&self, staging: &Staging, mut item: Item) -> Result<MediaSummary, ImportError> {
+        // Asked again now the file has been checked, which takes a while, and before the lock,
+        // which the screens may need to answer.
+        let busy = self.in_use(&item.id);
         let mut store = self.lock();
         let held = store.items.get(&item.id).cloned();
         let replaces = held.is_some();
         if let Some(held) = held {
-            if item.revised.files <= held.revised.files || item.kind != held.kind {
+            if busy || held.revised.own || item.revised.files <= held.revised.files {
                 return Err(ImportError::Exists(item.id.to_string()));
             }
             let settings = held.revised().settings;
-            if item.revised.settings > settings {
+            if item.kind != held.kind || item.revised.settings > settings.max(Some(UNDATED)) {
                 item.shelf_folder = held.shelf_folder;
             } else {
                 item.revised.settings = settings;
@@ -1298,6 +1350,12 @@ impl Media {
         };
         place().map_err(ImportError::Save)?;
         let mut next = store.clone();
+        if let Some(last) = next.deleted.remove(&item.id)
+            && item.revised.own
+        {
+            item.revised.files = Some(revision_after(last.files));
+            item.revised.settings = Some(revision_after(last.settings));
+        }
         let kept = summary(&item);
         let item_volume = item.volume;
         next.away.remove(&item.id);
@@ -1352,7 +1410,10 @@ impl Media {
         std::mem::swap(&mut here.rotation, &mut there.rotation);
         std::mem::swap(&mut here.flip, &mut there.flip);
         for item in [&mut here, &mut there] {
-            item.revised.files = Some(revision_after(item.revised.files));
+            // One not yet compared can only be new to the library, not a later file of its own.
+            if !item.revised.own {
+                item.revised.files = Some(revision_after(item.revised.files));
+            }
             item.set();
         }
         let kept = summary(&here);
@@ -1385,6 +1446,9 @@ impl Media {
         let Some(deleted) = next.items.remove(id) else {
             return Err(DeleteError::Unknown(id.to_string()));
         };
+        if !deleted.revised.own || deleted.revised.files.is_some() {
+            next.deleted.insert(id.clone(), deleted.revised);
+        }
         let saved = match self.save(&mut next) {
             Err(error) if disk_full(&error) => {
                 empty_dir(&self.folder(id));
@@ -1424,6 +1488,7 @@ impl Media {
                 .chain(store.away.values())
                 .cloned()
                 .collect(),
+            deleted: store.deleted.clone(),
         })?;
         store.on_disk = Some(replace_own_file(
             &self.index,
@@ -1472,7 +1537,7 @@ fn kind_name(kind: MediaKind) -> &'static str {
     }
 }
 
-fn load(bytes: &[u8]) -> Result<BTreeMap<MediaId, Item>> {
+fn load(bytes: &[u8]) -> Result<(BTreeMap<MediaId, Item>, BTreeMap<MediaId, Revised>)> {
     let file: IndexFile = parse_own_file(bytes)?;
     if file.media.len() > MEDIA_ITEMS_MAX {
         bail!(
@@ -1504,7 +1569,7 @@ fn load(bytes: &[u8]) -> Result<BTreeMap<MediaId, Item>> {
             bail!("the id {id} appears twice");
         }
     }
-    Ok(items)
+    Ok((items, file.deleted))
 }
 
 /// The probe kept beside `source`, or a new one, kept for next time, when that is missing, damaged
