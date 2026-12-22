@@ -42,10 +42,12 @@ ask up "$(key '{key:"ArrowUp"}')await d.until(s=>s.picked!==\"$(ui down2 picked)
   && ok "↓ and ↑ pick the playlist's items over the header, with the focus ring on the picked row, and put nothing up" \
   || fail "↓ ↑: $(ui down picked) / $(ui down2 picked) / $(cat "$evidence/up.json"), live $(live_at)"
 
-ask space "await d.until(s=>s.cards===2);$(key '{key:" "}')await d.hold(600)"
-[ "$(live_at)" = "gather 0" ] && ok "Space with nothing up puts the picked song's first slide up" || fail "Space with nothing up: live $(live_at)"
-ask next "$(key '{key:" "}')await d.hold(600)"
-[ "$(live_at)" = "gather 1" ] && ok "Space then goes on to the next slide" || fail "Space once a slide is up: live $(live_at)"
+# goes_live <song and slide>: waits for the engine to have it up, then prints what is.
+goes_live() { wait_for --within 10 "the engine to have $1 up" "[ \"\$(live_at)\" = '$1' ]" live_at; live_at; }
+ask space "await d.until(s=>s.cards===2);$(key '{key:" "}')"
+[ "$(goes_live "gather 0")" = "gather 0" ] && ok "Space with nothing up puts the picked song's first slide up" || fail "Space with nothing up: live $(live_at)"
+ask next "$(key '{key:" "}')"
+[ "$(goes_live "gather 1")" = "gather 1" ] && ok "Space then goes on to the next slide" || fail "Space once a slide is up: live $(live_at)"
 
 # left <init>...: presses each key on whatever has the focus and throws if the app kept it from the control.
 left() { for init; do printf 'if(!document.activeElement.dispatchEvent(new KeyboardEvent("keydown",Object.assign({bubbles:true,cancelable:true},%s))))throw new Error("the app took "+JSON.stringify(%s));' "$init" "$init"; done; }

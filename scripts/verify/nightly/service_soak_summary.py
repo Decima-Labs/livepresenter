@@ -53,12 +53,15 @@ def cpu(samples: list[dict], keys: list[str]) -> dict:
             "max_cores": round(max(cores), 2) if cores else None}
 
 
-# What a service on a laptop can afford: memory that grows less than 100 MB an hour once warm, no Next lost, a recording
-# that never stops, and an engine or app back on the same slide within 5 seconds of a crash.
+# What a service on a laptop can afford: memory that grows less than 100 MB an hour once warm, no Next lost, an audience
+# picture that follows each Next within a second in every quarter of the run, a recording that never stops, and an engine
+# or app back on the same slide within 5 seconds of a crash.
 GROWTH_MB_H = 100
 ENGINE_PEAK_MB = 1024
 BACK_MS = 5000
 PHONE_MISSES = 3
+SCREEN_MS = 1000
+UNCHANGED_SHARE = 0.05
 
 
 def faults(out: dict) -> list[str]:
@@ -74,6 +77,14 @@ def faults(out: dict) -> list[str]:
     nxt = out["next"]
     if nxt["errors"] or nxt["chunk_errors"]:
         found.append(f"Next failed {nxt['errors']} times: {nxt['first_errors'] or nxt['chunk_errors']}")
+    if not nxt["steps"]:
+        found.append("no Next was pressed")
+    frozen = sum(kind["screen_unchanged"] for kind in nxt["by_kind"].values())
+    if frozen > nxt["steps"] * UNCHANGED_SHARE:
+        found.append(f"the audience picture never changed after {frozen} of {nxt['steps']} Nexts (budget {UNCHANGED_SHARE:.0%})")
+    slowest = max((ms for ms in nxt.get("screen_p95_by_quarter_ms", []) if ms is not None), default=0)
+    if slowest > SCREEN_MS:
+        found.append(f"the audience picture took {slowest} ms to follow Next in one quarter of the run (budget {SCREEN_MS})")
     if out["recording"]["samples_not_recording"]:
         found.append(f"the recording was off for {out['recording']['samples_not_recording']} samples")
     if out["phone"]["not_ok"] > PHONE_MISSES:
@@ -111,8 +122,14 @@ def main() -> None:
                   (("engine", ["engine_cpu"]), ("app", ["app_cpu"]), ("web_view", ["web_cpu"]),
                    ("together", ["engine_cpu", "app_cpu", "web_cpu"]))}
     held = [s["held"] for s in samples if isinstance(s.get("held"), float) and s["held"] >= 0]
+    rec = ev / "recovery.jsonl"
+    out["recovery"] = [json.loads(line) for line in rec.read_text().splitlines()] if rec.exists() else []
+    # The recording is off while the app starts a killed engine again, which the budget for coming back judges. A
+    # sample keeps whole seconds, so one a second either side of that gap may be inside it.
+    gaps = [(e["killed_s"] - 1, e["killed_s"] + min(e["same_slide_ms"], BACK_MS) / 1000 + 1) for e in out["recovery"] if "killed_s" in e]
     out["recording"] = {"frames_held_last": held[-1] if held else None, "frames_held_max": max(held) if held else None,
-                        "samples_not_recording": sum(1 for s in samples if s.get("held") == -1.0)}
+                        "samples_not_recording": sum(1 for s in samples if s.get("held") == -1.0
+                                                     and not any(a <= s["s"] <= b for a, b in gaps))}
     fds = [(s["s"], s["engine_fds"]) for s in samples if isinstance(s.get("engine_fds"), float)]
     threads = [(s["s"], s["engine_threads"]) for s in samples if isinstance(s.get("engine_threads"), float)]
     out["engine_files"] = {"first": fds[0][1] if fds else None, "last": fds[-1][1] if fds else None,
@@ -150,8 +167,6 @@ def main() -> None:
     out["phone"] = {"polls": len(phone), "not_ok": sum(1 for p in phone if len(p) < 4 or p[2] not in ("200", "204")),
                     "codes": sorted({p[2] for p in phone if len(p) >= 3}), "p50_ms": pct(times, 50),
                     "p95_ms": pct(times, 95), "max_ms": max(times) if times else None}
-    rec = ev / "recovery.jsonl"
-    out["recovery"] = [json.loads(line) for line in rec.read_text().splitlines()] if rec.exists() else []
     out["faults"] = faults(out)
     print(json.dumps(out, indent=2))
 

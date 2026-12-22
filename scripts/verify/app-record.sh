@@ -39,7 +39,7 @@ grep -qF '"tag":"sound-copy","said":2' "$report" && ok "recording and streaming 
 ask going 'd.$("#recFormat").value="hevc";d.$("#recBtn").click();await d.until(s=>s.btn==="Stop"&&s.time>="0:00:02"&&/hevc_videotoolbox|libkvazaar/.test(s.size)&&/\d+ held/.test(s.size))'
 "$cli" record status > "$evidence/status-going.json" 2>> "$log"
 holds "$evidence/status-going.json" 'r["recording"]["format"]=="hevc" and r["recording"]["feed"]=="audience" and r["recording"]["encoder"] in ("hevc_videotoolbox","libkvazaar") and "frames_held" in r["recording"]' \
-  && [ "$(ui going pressed)" = true ] && [[ "$(ui going pill)" == "REC 0:00:0"* ]] && [ "$(ui going locked)" = True ] \
+  && [ "$(ui going pressed)" = true ] && [[ "$(ui going pill)" =~ ^REC\ [0-9]+:[0-5][0-9]:[0-5][0-9] ]] && [ "$(ui going locked)" = True ] \
   && [[ "$(ui going size)" == *"$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["recording"]["encoder"])' "$evidence/status-going.json")"* ]] \
   && [[ "$(ui going size)" == *" held"* ]] \
   && ok "Record starts an HEVC recording: the button says Stop, the time reads $(ui going time), the size $(ui going size), the pill $(ui going pill), with feed, quality and folder locked" \

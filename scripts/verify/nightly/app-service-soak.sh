@@ -149,7 +149,7 @@ phone() {
 # Each 10 seconds: resident KB and CPU seconds of the engine, the app and its web view, the recording's held frames
 # and bytes, and every minute the engine's open files and threads.
 sampler() {
-  local t0=$SECONDS n=0
+  local n=0 at
   echo "s engine_pid engine_kb engine_cpu app_kb app_cpu web_kb web_cpu held rec_bytes engine_fds engine_threads" > "$evidence/samples.txt"
   while :; do
     local e a w ekb=0 ecpu=0 akb=0 acpu=0 wkb=0 wcpu=0 rec held=-1 bytes=-1 fds=- threads=- p line
@@ -158,16 +158,18 @@ sampler() {
     [ -n "$e" ] && { ekb="$(ps -o rss= -p "$e" 2>/dev/null | tr -d ' ')"; ecpu="$(cpu_s "$e")"; }
     [ -n "$a" ] && { akb="$(ps -o rss= -p "$a" 2>/dev/null | tr -d ' ')"; acpu="$(cpu_s "$a")"; }
     for p in $w; do line="$(ps -o rss= -p "$p" 2>/dev/null | tr -d ' ')"; wkb=$((wkb + ${line:-0})); wcpu="$(python3 -I -c 'import sys; print(round(float(sys.argv[1]) + float(sys.argv[2] or 0), 2))' "$wcpu" "$(cpu_s "$p")")"; done
+    at=$((SECONDS - sampled_from))
     rec="$("$cli" record status 2>/dev/null)"
     [ -n "$rec" ] && read -r held bytes < <(printf '%s' "$rec" | python3 -I -c 'import json,sys; r=json.load(sys.stdin).get("recording") or {}; print(r.get("frames_held", -1), r.get("bytes", -1))')
     if [ $((n % 6)) = 0 ] && [ -n "$e" ]; then fds="$(lsof -p "$e" 2>/dev/null | wc -l | tr -d ' ')"; threads="$(ps -M -p "$e" 2>/dev/null | tail -n +2 | wc -l | tr -d ' ')"; fi
-    echo "$((SECONDS - t0)) ${e:--} ${ekb:-0} $ecpu ${akb:-0} ${acpu:-0} $wkb $wcpu $held $bytes $fds $threads" >> "$evidence/samples.txt"
+    echo "$at ${e:--} ${ekb:-0} $ecpu ${akb:-0} ${acpu:-0} $wkb $wcpu $held $bytes $fds $threads" >> "$evidence/samples.txt"
     n=$((n + 1))
     sleep 10
   done
 }
 phone &
 phone_pid=$!
+sampled_from=$SECONDS
 sampler &
 sampler_pid=$!
 trap 'kill "$phone_pid" "$sampler_pid" 2>/dev/null; pkill -KILL -f "^$real_helpers/livepresenterd " 2>/dev/null; cleanup' EXIT
@@ -180,10 +182,10 @@ chunk='const T=window.__TAURI_INTERNALS__;const pl=app.library.playlists.list.fi
 # kill_engine: kills the engine mid-service and times the app starting it again, the same slide up and the app
 # connected with it marked.
 kill_engine() {
-  local was gone t0 t_up t_same t_app
+  local was gone t0 t_up t_same t_app killed_s
   was="$("$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; l=json.load(sys.stdin).get("live",{}); print(json.dumps([l.get("index"), l.get("from")]))')"
   gone="$(pid_now)"
-  t0="$(now_ms)"
+  t0="$(now_ms)" killed_s=$((SECONDS - sampled_from))
   kill -KILL "$gone"
   wait_for --within 30 "the app to start the engine again" '[ -n "$(pid_now)" ] && [ "$(pid_now)" != "$gone" ] && engine_up "$(pid_now)" "$home"' 'cat "$home/engine.json"'
   t_up="$(now_ms)"
@@ -199,7 +201,7 @@ kill_engine() {
     note "the recording the engine was making when killed: $(stat -f %z "$movie") bytes; ffprobe: $(tr -d '\n ' < "$evidence/movie-after-engine-kill.json" | head -c 300)"
   fi
   note "engine kill: up again in $((t_up - t0)) ms, same slide in $((t_same - t0)) ms, app connected in $((t_app - t0)) ms; was $was; recording after: $(head -c 200 "$evidence/record-after-engine-kill.json")"
-  printf '{"event":"engine-kill","up_ms":%s,"same_slide_ms":%s,"app_ms":%s,"recording_after":%s}\n' "$((t_up - t0))" "$((t_same - t0))" "$((t_app - t0))" \
+  printf '{"event":"engine-kill","killed_s":%s,"up_ms":%s,"same_slide_ms":%s,"app_ms":%s,"recording_after":%s}\n' "$killed_s" "$((t_up - t0))" "$((t_same - t0))" "$((t_app - t0))" \
     "$(python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1])).get("recording") is not None))' "$evidence/record-after-engine-kill.json" 2>/dev/null || echo null)" >> "$evidence/recovery.jsonl"
 }
 # kill_app: kills the app mid-service, opens it again and times it showing the screens connected with the live item

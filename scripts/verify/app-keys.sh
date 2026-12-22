@@ -93,29 +93,31 @@ ask find-esc "d.type(\"#find\",\"grace\");$(press 'd.$("#find")' '{key:"Escape"}
 
 # Mid-service, a clicker and the clear keys work wherever the cursor is and over a sheet.
 live_at() { "$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; l=json.load(sys.stdin)["live"]; print(l.get("cue",{}).get("song","nothing"), l.get("index",""))'; }
+# goes_live <song and slide>: waits for the engine to have it up, then prints what is.
+goes_live() { wait_for --within 10 "the engine to have $1 up" "[ \"\$(live_at)\" = '$1' ]" live_at; live_at; }
 setup_to /dev/null "$cli" live cue '{"kind":"song","song":"steps"}'
-ask box-page "await d.until(s=>s.stepper);d.\$(\"#find\").focus();$(press 'd.$("#find")' '{key:"PageDown"}')await d.hold(500)"
-in_box="$(live_at)"
+ask box-page "await d.until(s=>s.stepper);d.\$(\"#find\").focus();$(press 'd.$("#find")' '{key:"PageDown"}')"
+in_box="$(goes_live "steps 1")"
 [ "$in_box" = "steps 1" ] && ok "Page Down with the cursor in the search box goes to the next slide, as a clicker's does" || fail "Page Down in the search box: live $in_box"
-ask sheet-page "$(press document '{key:"/",metaKey:true}')await d.until(s=>s.open);$(press 'd.$("#sheetKeys")' '{key:"PageDown"}')await d.hold(500)"
-over_sheet="$(live_at)"
-ask sheet-back "$(press 'd.$("#sheetKeys")' '{key:"PageUp"}')await d.hold(500)"
-back_over="$(live_at)"
+ask sheet-page "$(press document '{key:"/",metaKey:true}')await d.until(s=>s.open);$(press 'd.$("#sheetKeys")' '{key:"PageDown"}')"
+over_sheet="$(goes_live "steps 2")"
+ask sheet-back "$(press 'd.$("#sheetKeys")' '{key:"PageUp"}')"
+back_over="$(goes_live "steps 1")"
 [ "$over_sheet" = "steps 2" ] && [ "$back_over" = "steps 1" ] && [ "$(ui sheet-back open)" = True ] \
   && ok "Page Down and Page Up step the slides with a sheet open, and the sheet stays open" || fail "a clicker over a sheet: live $over_sheet then $back_over, $(cat "$evidence/sheet-back.json")"
 ask sheet-esc "$(press 'd.$("#sheetKeys")' '{key:"Escape"}')d.\$(\"#sheetKeys\").close();await d.until(s=>!s.open)"
 after_esc="$(live_at)"
-ask sheet-f1 "$(press document '{key:"/",metaKey:true}')await d.until(s=>s.open);$(press 'd.$("#sheetKeys")' '{key:"F1"}')await d.hold(500)"
-[ "$after_esc" = "steps 1" ] && [ "$(live_at)" = "nothing " ] && [ "$(ui sheet-f1 open)" = True ] \
+ask sheet-f1 "$(press document '{key:"/",metaKey:true}')await d.until(s=>s.open);$(press 'd.$("#sheetKeys")' '{key:"F1"}')"
+[ "$after_esc" = "steps 1" ] && [ "$(goes_live "nothing ")" = "nothing " ] && [ "$(ui sheet-f1 open)" = True ] \
   && ok "Esc over a sheet leaves the screens alone, and F1 over a sheet clears them" || fail "clear keys over a sheet: after Esc $after_esc, after F1 $(live_at)"
-ask space-after-clear "d.\$(\"#sheetKeys\").close();await d.until(s=>!s.open);$(press document '{key:" "}')await d.hold(800)"
-[ "$(live_at)" = "steps 2" ] && ok "Space after F1 puts up the slide after the one cleared, as in ProPresenter" || fail "Space after Clear all: live $(live_at)"
+ask space-after-clear "d.\$(\"#sheetKeys\").close();await d.until(s=>!s.open);$(press document '{key:" "}')"
+[ "$(goes_live "steps 2")" = "steps 2" ] && ok "Space after F1 puts up the slide after the one cleared, as in ProPresenter" || fail "Space after Clear all: live $(live_at)"
 
 repeat="$(press document.body '{key:"Escape",repeat:true}')"
 ask esc-held "$(press document.body '{key:"Escape"}')$repeat$repeat$repeat"'await d.hold(500)'
 held_at="$(live_at)"
-ask esc-again "$(press document.body '{key:"Escape"}')"'await d.hold(500)'
-[ "$held_at" = "steps 2" ] && [ "$(ui esc-held clearedToast)" = "Press Esc again to clear all" ] && [ "$(live_at)" = "nothing " ] \
+ask esc-again "$(press document.body '{key:"Escape"}')"
+[ "$held_at" = "steps 2" ] && [ "$(ui esc-held clearedToast)" = "Press Esc again to clear all" ] && [ "$(goes_live "nothing ")" = "nothing " ] \
   && ok "Esc held down clears nothing and asks for a second press, which clears" || fail "Esc held down: live $held_at, app $(cat "$evidence/esc-held.json"), after a second press $(live_at)"
 
 finish

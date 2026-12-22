@@ -266,12 +266,22 @@ threads = [threading.Thread(target=put) for _ in range(16)]
 [t.join() for t in threads]
 print("done")
 PY
-  before="$(frames_sent "Main Hall" "$sent")"
-  start=$(python3 -I -c 'import time; print(time.monotonic())')
-  "$cli" live show "After the burst" > /dev/null 2>> "$log"
-  until [ "$(frames_sent "Main Hall" "$sent")" -gt "$before" ] || python3 -I -c "import sys,time; sys.exit(0 if time.monotonic() - $start > 5 else 1)"; do hold 0.05; done
-  took=$(python3 -I -c "import time; print(round(time.monotonic() - $start, 2))")
-  [ "$(cat "$evidence/burst.out")" = done ] && python3 -I -c "import sys; sys.exit(0 if $took < 0.6 else 1)" \
+  # One process sends the words, watches for their frame and keeps the time, so what a busy Mac takes to start others isn't counted.
+  took=$(python3 -I - "$port" "$token" "$sent" 2>> "$log" <<'PY'
+import json, sys, time, urllib.request
+port, token, sent = sys.argv[1:]
+def frames():
+    with open(sent, errors="replace") as lines:
+        return sum(line.startswith("frame Main Hall ") for line in lines)
+request = urllib.request.Request(f"http://127.0.0.1:{port}/v1/live/show-text", json.dumps({"text": "After the burst"}).encode(), headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+before, start = frames(), time.monotonic()
+urllib.request.urlopen(request, timeout=10).read()
+while frames() == before and time.monotonic() - start < 5:
+    time.sleep(0.01)
+print(round(time.monotonic() - start, 2))
+PY
+)
+  [ "$(cat "$evidence/burst.out")" = done ] && [ -n "$took" ] && python3 -I -c "import sys; sys.exit(0 if $took < 0.6 else 1)" \
     && ok "after 640 PUTs that change nothing, new words still reach NDI in ${took}s" || fail "after a burst of unchanged PUTs the words took ${took}s: $(head -c 300 "$evidence/burst.out")"
   "$cli" tokens new "Booth monitor" --kind device --scope live:view > "$evidence/mint-send-viewer.out" 2>&1
   tok="$(field "$evidence/mint-send-viewer.out" token 2>/dev/null)" refused send-viewer 5 scope_missing "a live:view token changing NDI" --audience "Elsewhere"
