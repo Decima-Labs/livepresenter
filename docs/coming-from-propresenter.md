@@ -78,6 +78,7 @@ Press **?** in the app to see these keys at any time. This list is the same one 
 | Move the open playlist item down | ⌥↓ |
 | Add the picked song to the playlist beside the library, after its live item, to run next | ⇧↩ |
 | Add the picked song to the playlist beside the library, after its open item | ↩ |
+| Take the open item out of the playlist | ⌦ or ⌫ |
 | Undo the last playlist add, replace, move or removal, group transition, or turn of what's on screen | ⌘Z |
 | **Put back** | |
 | Show again what Put back took down | ⇧Z |

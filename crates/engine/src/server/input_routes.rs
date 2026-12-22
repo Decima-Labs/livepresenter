@@ -5,30 +5,54 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
-use axum::extract::State;
+use axum::extract::{Extension, State};
 use axum::response::{IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
 use axum::{Json, Router};
-use livepresenter_api::inputs::{InputId, VideoInputs};
+use livepresenter_api::inputs::{CameraAccess, InputId, VideoInputs};
 use livepresenter_api::library::{Cue, Slide};
-use livepresenter_api::{Live, LiveCmd, ProblemCode, Scope, routes};
+use livepresenter_api::{ArmedScope, Live, LiveCmd, ProblemCode, Scope, routes};
+use livepresenter_decklink_sys::access::Device;
 
 use super::{
     Access, Shared, Turn, ask, cue_macros, follow_routes, following, guarded, holding, problem,
-    reclaim, remember_cleared,
+    reclaim, remember_cleared, unarmed_agent,
 };
+use crate::access;
 use crate::app::{Ticket, UserEvent};
 use crate::ffmpeg::Tools;
 use crate::inputs;
+use crate::tokens::Caller;
 
 /// How often an input that stopped while live is looked for.
 const LOST_LOOK: Duration = Duration::from_secs(2);
 
 pub(super) fn routes() -> Router<Shared> {
-    Router::new().route(
-        routes::INPUTS,
-        guarded(Access::Scope(Scope::LiveView), get(list)),
-    )
+    Router::new()
+        .route(
+            routes::INPUTS,
+            guarded(Access::Scope(Scope::LiveView), get(list)),
+        )
+        .route(
+            routes::INPUT_ACCESS,
+            guarded(Access::Scope(Scope::LiveView), get(allowed))
+                .merge(guarded(Access::Scope(Scope::OutputsAdmin), post(allow))),
+        )
+}
+
+async fn allowed() -> Response {
+    match tokio::task::spawn_blocking(|| access::status(Device::Camera)).await {
+        Ok(access) => Json(CameraAccess { access }).into_response(),
+        Err(_) => problem(ProblemCode::InputListFailed, "macOS's answer wasn't read"),
+    }
+}
+
+async fn allow(State(shared): State<Shared>, Extension(caller): Extension<Caller>) -> Response {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::OutputsAdmin) {
+        return refusal;
+    }
+    access::ask(Device::Camera);
+    allowed().await
 }
 
 async fn list(State(shared): State<Shared>) -> Response {
@@ -45,37 +69,52 @@ async fn list(State(shared): State<Shared>) -> Response {
 }
 
 /// The input the live cue shows, refused before anything on the screens changes when it isn't
-/// connected.
+/// connected or macOS doesn't allow the camera.
 pub(super) async fn check(shared: &Shared, live: &Live) -> Result<Option<InputId>, Box<Response>> {
-    let Live::Cue {
-        slide: Slide::Input { input },
-        ..
-    } = live
-    else {
+    let Some(input) = shown(live) else {
         return Ok(None);
     };
-    connected(shared, input).await?;
+    usable(shared, input).await?;
     Ok(Some(input.clone()))
 }
 
-/// Whether a step can put the cue up now: a live input that isn't connected is passed over.
+/// The input what is live shows, if it shows one.
+pub(super) fn shown(live: &Live) -> Option<&InputId> {
+    match live {
+        Live::Cue {
+            slide: Slide::Input { input },
+            ..
+        } => Some(input),
+        Live::Cue { .. } | Live::Text { .. } | Live::Nothing => None,
+    }
+}
+
+/// Whether a step can put the cue up now: a live input that isn't connected, or that
+/// macOS doesn't allow, is passed over.
 pub(super) async fn ready(shared: &Shared, cue: &Cue) -> bool {
     let Cue::Input { input, .. } = cue else {
         return true;
     };
-    let ready = connected(shared, input).await.is_ok();
+    let ready = usable(shared, input).await.is_ok();
     if !ready {
-        tracing::warn!(%input, "a step passed over a live input that isn't connected");
+        tracing::warn!(%input, "a step passed over a live input that isn't connected or allowed");
     }
     ready
 }
 
-async fn connected(shared: &Shared, input: &InputId) -> Result<(), Box<Response>> {
+async fn usable(shared: &Shared, input: &InputId) -> Result<(), Box<Response>> {
     let tools = tools(shared)?;
     let id = input.clone();
     let ndi = Arc::clone(&shared.ndi);
     match tokio::task::spawn_blocking(move || inputs::connected(&tools, &ndi, &id)).await {
-        Ok(Ok(true)) => Ok(()),
+        Ok(Ok(true)) if inputs::is_ndi(input) => Ok(()),
+        Ok(Ok(true)) => match tokio::task::spawn_blocking(|| access::check(Device::Camera)).await {
+            Ok(Err(refused)) => Err(Box::new(problem(
+                ProblemCode::CameraNotAllowed,
+                &refused.to_string(),
+            ))),
+            _ => Ok(()),
+        },
         Ok(Ok(false)) => Err(Box::new(problem(
             ProblemCode::InputNotConnected,
             &format!("{input} isn't connected; see livepresenter input list"),

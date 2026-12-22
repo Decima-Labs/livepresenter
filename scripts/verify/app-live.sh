@@ -79,8 +79,8 @@ ask armed 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape"
 # step presses Esc once more first when the arming has lapsed, and both presses land in one go.
 ask cleared 'const esc=()=>document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));if(Date.now()-escArmed>=1000)esc();if(escArmed!==0)esc();await d.until(s=>s.onair==="CLEAR")'
 "$cli" live status > "$evidence/after-clear.json" 2>> "$log"
-[ "$(field "$evidence/after-clear.json" live type)" = nothing ] && [ "$(ui cleared onair)" = CLEAR ] && [ "$(ui cleared clearDisabled)" = True ] && [ "$(ui cleared said)" = "Screens clear" ] \
-  && ok "a second Esc soon after sent live clear: the engine shows nothing and the app says CLEAR" \
+[ "$(field "$evidence/after-clear.json" live type)" = nothing ] && [ "$(ui cleared onair)" = CLEAR ] && [ "$(ui cleared clearDisabled)" = True ] && [ "$(ui cleared said)" = "Screens clear. Message off" ] \
+  && ok "a second Esc soon after sent live clear: the engine shows nothing, the app says CLEAR and a screen reader hears that the slide and the message went" \
   || fail "after Esc the engine shows $(field "$evidence/after-clear.json" live) and the app $(cat "$evidence/cleared.json")"
 [ "$(ui cleared toast)" = "Cleared the slide and the message. The stage note and the running timer stay on the stage screen +undo" ] \
   && ok "clearing names what went and what stays on the stage screen, with an Undo" || fail "the toast after clearing: $(cat "$evidence/cleared.json")"

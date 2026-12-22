@@ -109,10 +109,14 @@ async fn start(
     if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::LiveControl) {
         return refusal;
     }
-    let request: StreamStart = match object_body(body) {
-        Ok(request) => request,
-        Err(response) => return *response,
-    };
+    match object_body(body) {
+        Ok(request) => begin(&shared, request, &caller.id).await,
+        Err(response) => *response,
+    }
+}
+
+/// Starts the stream, for `by`.
+pub(super) async fn begin(shared: &Shared, request: StreamStart, by: &str) -> Response {
     let Ok(tools) = shared.media.tools() else {
         return problem(
             ProblemCode::MediaToolsMissing,
@@ -120,12 +124,12 @@ async fn start(
         );
     };
     let size = crate::render::canvas();
-    let response = run(&shared, move |streamer| {
+    let response = run(shared, move |streamer| {
         streamer.start(&tools, request, size)
     })
     .await;
     if response.status().is_success() {
-        tracing::info!(by = caller.id, "stream started");
+        tracing::info!(by, "stream started");
         let _ = shared.proxy.send_event(UserEvent::Record);
     }
     response
@@ -135,8 +139,13 @@ async fn stop(State(shared): State<Shared>, Extension(caller): Extension<Caller>
     if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::LiveControl) {
         return refusal;
     }
-    tracing::info!(by = caller.id, "stopping the stream");
-    let response = run(&shared, Streamer::stop).await;
+    end(&shared, &caller.id).await
+}
+
+/// Ends the stream, for `by`.
+pub(super) async fn end(shared: &Shared, by: &str) -> Response {
+    tracing::info!(by, "stopping the stream");
+    let response = run(shared, Streamer::stop).await;
     let _ = shared.proxy.send_event(UserEvent::Record);
     response
 }

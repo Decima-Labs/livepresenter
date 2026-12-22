@@ -16,8 +16,9 @@ use livepresenter_api::songs::{Song, SongReplace};
 use livepresenter_api::songselect::{self, SongImport};
 use livepresenter_api::{LIBRARY_BODY_MAX_BYTES, ProblemCode, Scope, routes};
 
+use super::in_use::Anyway;
 use super::macro_routes::unpointable;
-use super::{Access, Shared, guarded, object_body, problem};
+use super::{Access, Shared, guarded, media_routes, object_body, problem};
 use crate::merge::MergeFault;
 use crate::shelf::StoreError;
 use crate::tokens::Caller;
@@ -89,7 +90,7 @@ async fn merge(
         Ok(asked) => asked,
         Err(response) => return *response,
     };
-    match shared.songs.merge(&asked) {
+    match shared.songs.merge(&asked, &shared.macros, &shared.timers) {
         Ok(merged) => {
             tracing::info!(by = caller.id, song = %merged.song.id, undo = %merged.undo, "merged songs");
             Json(merged).into_response()
@@ -107,7 +108,10 @@ async fn merge_undo(
         Ok(asked) => asked,
         Err(response) => return *response,
     };
-    match shared.songs.merge_undo(&asked.undo) {
+    match shared
+        .songs
+        .merge_undo(&asked.undo, &shared.macros, &shared.timers)
+    {
         Ok(undone) => {
             tracing::info!(by = caller.id, song = %undone.song.id, undo = %asked.undo, "undid a song merge");
             Json(undone).into_response()
@@ -154,6 +158,17 @@ fn song_id(id: Result<Path<String>, PathRejection>) -> Result<SongId, Box<Respon
         .map_err(|error| Box::new(problem(ProblemCode::InvalidRequest, &error.to_string())))
 }
 
+/// The refusal for a slide box holding a video, which would show its first frame and never play.
+fn boxed_video(shared: &Shared, song: &Song, stored: Option<&Song>) -> Option<Response> {
+    let media = media_routes::boxed_video(shared, song, stored)?;
+    Some(problem(
+        ProblemCode::InvalidRequest,
+        &format!(
+            "{media} is a video; a slide's box places images and presentation pages, and a video goes behind the words as a background or a first box filling the screen; to put back a song that already held it there, pass anyway"
+        ),
+    ))
+}
+
 async fn show(State(shared): State<Shared>, id: Result<Path<String>, PathRejection>) -> Response {
     let id = match song_id(id) {
         Ok(id) => id,
@@ -178,6 +193,7 @@ fn macros(song: &Song) -> BTreeSet<MacroId> {
 async fn add(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
+    Anyway(anyway): Anyway,
     body: Body,
 ) -> Response {
     let song: Song = match object_body(body) {
@@ -186,6 +202,9 @@ async fn add(
     };
     if let Some(response) = unpointable(&shared, &caller, &macros(&song), &BTreeSet::new()) {
         return response;
+    }
+    if !anyway && let Some(refusal) = boxed_video(&shared, &song, None) {
+        return refusal;
     }
     let added = shared.songs.add(song);
     if let Ok(song) = &added {
@@ -287,10 +306,10 @@ async fn update(
         Ok(id) => id,
         Err(response) => return *response,
     };
-    let Ok(Query(SongReplace { was })) = query else {
+    let Ok(Query(SongReplace { was, anyway })) = query else {
         return problem(
             ProblemCode::InvalidRequest,
-            "the query takes only was, the digest of the song as it was read",
+            "the query takes only was, the digest of the song as it was read, and anyway, true or false",
         );
     };
     let song: Song = match object_body(body) {
@@ -307,6 +326,9 @@ async fn update(
     let standing = standing.unwrap_or_default();
     if let Some(response) = unpointable(&shared, &caller, &macros(&song), &standing) {
         return response;
+    }
+    if !anyway && let Some(refusal) = boxed_video(&shared, &song, shared.songs.find(&id).as_ref()) {
+        return refusal;
     }
     let updated = shared.songs.update(song, was.as_deref());
     if let Err(StoreError::Exists(changed)) = &updated {

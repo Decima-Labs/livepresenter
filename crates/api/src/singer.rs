@@ -57,6 +57,9 @@ pub struct SingerStatus {
     pub peak_db: Option<i8>,
     /// Why the chosen input can't be heard, while it can't.
     pub problem: Option<String>,
+    /// True while macOS blocks the microphone, which System Settings › Privacy & Security allows.
+    #[serde(default)]
+    pub blocked: bool,
     pub speech: SpeechState,
     /// The words last heard, while they're fresh.
     pub words: Option<HeardWords>,

@@ -40,6 +40,8 @@ pub fn digest_of<T: Serialize>(item: &T) -> Result<String, serde_json::Error> {
 #[serde(deny_unknown_fields)]
 pub struct SongReplace {
     pub was: Option<String>,
+    #[serde(default)]
+    pub anyway: bool,
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
@@ -431,6 +433,9 @@ fn chord_words(line: &str) -> Option<String> {
 /// sharp and a flat a flat; a chord that doesn't start with a note, such as N.C., is left as it is.
 #[must_use]
 pub fn transposed(line: &str, steps: i8) -> String {
+    if steps == 0 {
+        return line.to_owned();
+    }
     let mut out = String::with_capacity(line.len() + 8);
     let mut rest = line;
     while let Some(open) = rest.find('[') {
@@ -443,13 +448,7 @@ pub fn transposed(line: &str, steps: i8) -> String {
         match chord.split_once('/') {
             Some((head, bass)) => {
                 let head = moved(head, steps, None);
-                let key = if head.starts_with('F') && !head.starts_with("F#")
-                    || head.get(1..2) == Some("b")
-                {
-                    &FLATS
-                } else {
-                    &SHARPS
-                };
+                let key = bass_names(&head, &moved(bass, steps, None));
                 out.push_str(&head);
                 out.push('/');
                 out.push_str(&moved(bass, steps, Some(key)));
@@ -470,6 +469,31 @@ const FLATS: [&str; 12] = [
     "C", "Db", "D", "Eb", "E", "F", "Gb", "G", "Ab", "A", "Bb", "B",
 ];
 
+/// The names a slash chord's bass is spelled from: its root's sharps or flats, or for a root with
+/// neither, flats when the bass is a minor second, third, sixth or seventh above it, as the Bb of
+/// C/Bb and the Eb of Cm/Eb are.
+fn bass_names(root: &str, bass: &str) -> &'static [&'static str; 12] {
+    let up = pitch(root).zip(pitch(bass));
+    let up = up.map(|(root, bass)| (bass - root).rem_euclid(12));
+    match root.get(1..2) {
+        Some("#") => &SHARPS,
+        Some("b") => &FLATS,
+        _ if root.starts_with('F') || matches!(up, Some(1 | 3 | 8 | 10)) => &FLATS,
+        _ => &SHARPS,
+    }
+}
+
+/// The semitones from C up to the note a chord starts with.
+fn pitch(chord: &str) -> Option<i16> {
+    let note = chord.get(..1).filter(|note| *note != " ")?;
+    let base = i16::try_from("C D EF G A B".find(note)?).ok()?;
+    Some(match chord.get(1..2) {
+        Some("#") => base + 1,
+        Some("b") => base - 1,
+        _ => base,
+    })
+}
+
 /// One note name and what follows it, with the note moved and spelled in `key` when given, as a
 /// slash chord's bass is spelled in its root's key.
 fn moved(chord: &str, steps: i8, key: Option<&[&str; 12]>) -> String {
@@ -480,28 +504,21 @@ fn moved(chord: &str, steps: i8, key: Option<&[&str; 12]>) -> String {
     const MINOR: [&str; 12] = [
         "C", "C#", "D", "Eb", "E", "F", "F#", "G", "G#", "A", "Bb", "B",
     ];
-    let base: i16 = match chord.chars().next() {
-        Some('C') => 0,
-        Some('D') => 2,
-        Some('E') => 4,
-        Some('F') => 5,
-        Some('G') => 7,
-        Some('A') => 9,
-        Some('B') => 11,
-        _ => return chord.to_owned(),
+    let Some(pitch) = pitch(chord) else {
+        return chord.to_owned();
     };
     let after = chord.get(1..).unwrap_or_default();
-    let (shift, names, tail) = if let Some(tail) = after.strip_prefix('#') {
-        (1, &SHARPS, tail)
+    let (names, tail) = if let Some(tail) = after.strip_prefix('#') {
+        (&SHARPS, tail)
     } else if let Some(tail) = after.strip_prefix('b') {
-        (-1, &FLATS, tail)
+        (&FLATS, tail)
     } else if after.starts_with('m') && !after.starts_with("maj") {
-        (0, &MINOR, after)
+        (&MINOR, after)
     } else {
-        (0, &MAJOR, after)
+        (&MAJOR, after)
     };
     let names = key.unwrap_or(names);
-    let note = usize::try_from((base + shift + i16::from(steps)).rem_euclid(12)).unwrap_or(0);
+    let note = usize::try_from((pitch + i16::from(steps)).rem_euclid(12)).unwrap_or(0);
     format!("{}{tail}", names.get(note).copied().unwrap_or_default())
 }
 

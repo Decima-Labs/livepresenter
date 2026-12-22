@@ -16,7 +16,7 @@ use glyphon::{
 };
 use livepresenter_api::Live;
 use livepresenter_api::SlideText;
-use livepresenter_api::layouts::{BoxStyle, Content};
+use livepresenter_api::layouts::{BoxStyle, Content, Frame};
 use livepresenter_api::library::{MediaId, Scaling, Slide};
 use livepresenter_api::props::{Corner, PropPlace, ShownProp};
 use livepresenter_api::screens::{
@@ -1096,11 +1096,14 @@ impl Renderer {
         Ok(())
     }
 
+    /// Draws `what` near `width` pixels wide, or at its whole size with None. A dissolve or a fitted
+    /// output keeps its whole size, since it draws through textures the live screen holds at that size.
     pub fn capture(
         &mut self,
         what: Draw<'_>,
         output: Option<OutputName>,
         name: Option<&str>,
+        width: Option<u32>,
     ) -> Result<Capture> {
         let size = match what {
             Draw::Stage(_) => stage_frame(),
@@ -1110,6 +1113,9 @@ impl Renderer {
             Draw::Feed(_, Some(screen)) => self.moves(screen),
             Draw::Feed(_, None) | Draw::Stage(_) | Draw::Keyed(_) => false,
         };
+        let whole = moving || self.fits.iter().any(|fit| Some(fit.output) == output);
+        let width = width.filter(|_| !whole);
+        let size = width.map_or(size, |width| narrowed(size, width));
         let (pixels, bgra) = self.render_offscreen(size, what, output, name)?;
         Ok(Capture {
             pixels,
@@ -2518,6 +2524,15 @@ pub fn canvas() -> (u32, u32) {
     (CANVAS_WIDE.load(Ordering::Relaxed), CANVAS_HEIGHT)
 }
 
+/// At least `width` wide in the shape of `wide` by `high`: never larger than that, nor so small
+/// that whole pixels lose the shape.
+fn narrowed((wide, high): (u32, u32), width: u32) -> (u32, u32) {
+    let height = (width.min(wide) * high)
+        .div_ceil(wide)
+        .clamp(high / 4, high);
+    ((height * wide).div_ceil(high), height)
+}
+
 /// The largest size of the canvas's shape that fits in `width` by `height`. The canvas's width is
 /// rounded to whole pixels, so a target within two of them has the canvas's own shape.
 fn inside((wide, high): (u32, u32), width: u32, height: u32) -> (u32, u32) {
@@ -2556,6 +2571,14 @@ fn stage_frame() -> (u32, u32) {
 
 fn canvas_width() -> f32 {
     f32_from(canvas().0)
+}
+
+/// Whether the box covers the whole screen.
+pub fn fills_canvas(frame: Frame) -> bool {
+    let (width, height) = canvas();
+    (frame.x, frame.y) == (0, 0)
+        && u32::from(frame.width) >= width
+        && u32::from(frame.height) >= height
 }
 
 fn canvas_height() -> f32 {

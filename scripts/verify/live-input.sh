@@ -5,7 +5,8 @@
 # end it; an input that isn't connected is refused with `input_not_connected` and the screens left as they were; one
 # that is listed but won't start is reported with `input_failed` and taken off the screens; words go out at once while a
 # camera that never sends is starting, and end its start, as stopping the engine does; a macro that shows a camera also
-# lets the turn go while that camera starts, so words go out at once over it, and once it ends; so do words from a MIDI pad, a
+# lets the turn go while that camera starts, so words go out at once over it, and once it ends; a
+# camera whose own macro puts words up in its place isn't started; so do words from a MIDI pad, a
 # lighting desk's OSC and Companion's ProPresenter connection after one that shows a camera; an engine killed with a
 # slide live comes back to it without running its macro again, one killed with a camera live and frozen comes back to
 # both, its picture held and its macro not run again either; one killed with a camera live that then sends nothing
@@ -17,9 +18,12 @@
 # hostile and overlong names left out and a camera claiming an `ndi:` id skipped; an NDI cue shows the source live and
 # words end it, letting the source go; a source that never sends is refused with `input_failed` and let go, one that
 # is lost leaves the screens and goes back up once it's found, and one not on the network is refused with `input_not_connected`.
+# A camera macOS blocks is refused with `camera_not_allowed` and where to allow it, the screens left as they were; one macOS hasn't asked
+# about has it asked then, or by `input ask`; one that won't start is told with FFmpeg's own reason.
 # Stand-in feeds and a fake NDI runtime play in place of real cameras and sources, so no camera is opened
 # Owns: ^crates/engine/src/(inputs\.rs|server/input_routes\.rs)$
 # Owns: ^crates/cli/src/inputs\.rs$
+# Owns: ^crates/(engine|decklink-sys)/src/access\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/decklink-sys/
@@ -164,10 +168,27 @@ status unplugged
 grep -qF "(input_not_connected)" "$evidence/cue-unplugged.err" && [ "$(field "$evidence/status-unplugged.json" live type 2>/dev/null)" = text ] \
   && ok "an input that isn't connected is refused and the screens keep what they showed" || fail "unplugged input: $(head -c 300 "$evidence/cue-unplugged.err") status $(head -c 300 "$evidence/status-unplugged.json")"
 
+access() { "$cli" input access 2>> "$log" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["access"])' 2>> "$log"; }
+setup_to "$inputs/access" echo blocked
+show blocked 0x1100000a1234
+status blocked
+grep -qF "(camera_not_allowed)" "$evidence/cue-blocked.err" && grep -qF "Privacy & Security › Camera" "$evidence/cue-blocked.err" \
+  && [ "$(field "$evidence/status-blocked.json" live type 2>/dev/null)" = text ] && [ "$(access)" = blocked ] && [ ! -e "$inputs/asked" ] \
+  && ok "a camera macOS blocks is refused with where to allow it and the screens keep what they showed" || fail "blocked camera: access $(access), $(head -c 400 "$evidence/cue-blocked.err") status $(head -c 300 "$evidence/status-blocked.json")"
+setup_to "$inputs/access" echo undecided
+show undecided 0x1100000a1234
+grep -qF "(camera_not_allowed)" "$evidence/cue-undecided.err" && grep -qF "click Allow" "$evidence/cue-undecided.err" && [ "$(cat "$inputs/asked" 2>/dev/null)" = camera ] \
+  && ok "a camera macOS hasn't been asked about has it ask, and says to click Allow" || fail "undecided camera: asked $(cat "$inputs/asked" 2>&1), $(head -c 400 "$evidence/cue-undecided.err")"
+rm -f "${inputs:?}/asked"
+"$cli" input ask > "$evidence/ask.json" 2>> "$log" && [ "$(cat "$inputs/asked" 2>/dev/null)" = camera ] && [ "$(access)" = undecided ] \
+  && ok "input ask has macOS ask before a service" || fail "input ask: asked $(cat "$inputs/asked" 2>&1), $(tail -n 2 "$log")"
+rm -f "${inputs:?}/access" "${inputs:?}/asked"
+"$cli" live show "After the camera" > /dev/null 2>> "$log"
+
 show broken BROKEN-7
 status broken
-grep -qF "(input_failed)" "$evidence/cue-broken.err" && [ -z "$(feeding 2)" ] && [ "$(field "$evidence/status-broken.json" live type 2>/dev/null)" = nothing ] \
-  && ok "an input that won't start is reported and taken off the screens" || fail "broken input: $(head -c 300 "$evidence/cue-broken.err") status $(head -c 300 "$evidence/status-broken.json")"
+grep -qF "(input_failed)" "$evidence/cue-broken.err" && grep -qF "No such file or directory" "$evidence/cue-broken.err" && [ -z "$(feeding 2)" ] && [ "$(field "$evidence/status-broken.json" live type 2>/dev/null)" = nothing ] \
+  && ok "an input that won't start is reported with FFmpeg's own reason and taken off the screens" || fail "broken input: $(head -c 300 "$evidence/cue-broken.err") status $(head -c 300 "$evidence/status-broken.json")"
 
 # A camera that never sends would hold every other command until it gave up.
 "$cli" live show "Before the stuck camera" > /dev/null 2>> "$log"
@@ -224,6 +245,11 @@ over() {
   "$cli" live clear > /dev/null 2>> "$log"
 }
 printf '%s' '[{"area":"live","type":"show_text","text":"Words from the pad"}]' | setup_to /dev/null "$cli" macro add words "Words"
+"$cli" live cue '{"kind":"input","input":"0x1100000a1234","macro":"words"}' > /dev/null 2>> "$log"
+status own-words
+grep -qF "Words from the pad" "$evidence/status-own-words.json" && [ -z "$(feeding 0)" ] \
+  && ok "a camera whose own macro puts words up in its place isn't started" || fail "words from a camera's own macro: feed $(feeding 0), status $(head -c 300 "$evidence/status-own-words.json")"
+"$cli" live clear > /dev/null 2>> "$log"
 printf '%s' '{"triggers":[{"on":{"kind":"note","number":1},"macro":"cam"},{"on":{"kind":"note","number":2},"macro":"words"}]}' \
   | setup_to /dev/null "$cli" midi set
 setup mkfifo "$scratch/pad"

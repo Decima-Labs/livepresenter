@@ -77,6 +77,10 @@ scratch_keychain "$keychain"
 setup_to "$scratch/secret" printf '%s\n' "$secret"
 setup mkdir -p "$home/bibles"
 setup python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
+for id in asv kjv; do
+  setup_to "$scratch/$id.py" sed "s/\"id\": \"loop\"/\"id\": \"$id\"/" "$root/scripts/verify/make_bible.py"
+  setup python3 -I "$scratch/$id.py" "$home/bibles/$id.lpb"
+done
 
 # The stand-in Planning Center's plan: a header, music, a countdown, three songs (one with lyrics), a reading, the
 # welcome, a video and the sermon. It answers only the token above.
@@ -169,13 +173,16 @@ done
 setup_to /dev/null "$cli" timer add countdown "Countdown" --countdown 5:00
 
 fills='"; ".join(p["title"] + "=" + p.get("by", "-") + ":" + p.get("with", "-") for p in v["placeholders"])'
-offered="Walk-in music=name:Walk-in Mix.png; Countdown=name:Countdown; Harbour Song=ccli:Harbour (Live); Morning Light=title:Morning light!; Steady Ground=lyrics:Steady Ground; Scripture: John 3:16-17=passage:John 3:16-17; Welcome & announcements=name:Announcements.png; Mission moment video=name:Mission Moment.png; Sermon=-:-"
+offered="Walk-in music=name:Walk-in Mix.png; Countdown=name:Countdown; Harbour Song=ccli:Harbour (Live); Morning Light=title:Morning light!; Steady Ground=lyrics:Steady Ground; Scripture: John 3:16-17=passage:John 3:16-17 KJV; Welcome & announcements=name:Announcements.png; Mission moment video=name:Mission Moment.png; Sermon=-:-"
 expect offer 0 '"placeholders"' "fill without --apply answers" planning-center fill planning-center-9100
 [ "$(jq_ "$fills" < "$evidence/offer.out")" = "$offered" ] \
   && ok "it says what fills each: songs by CCLI number then title, lyrics offered, the passage, the closest name, nothing for a tie" \
   || fail "what fills each: $(jq_ "$fills" < "$evidence/offer.out" 2>&1)"
 [ "$(kinds)" = "['header', 'placeholder', 'placeholder', 'placeholder', 'placeholder', 'placeholder', 'placeholder', 'placeholder', 'placeholder', 'placeholder']" ] \
   && ok "and changes nothing" || fail "asking changed the playlist: $(kinds)"
+
+expect translation 0 '"bible":"loop"' "settings set --bible keeps the translation picked" settings set --bible loop
+expect picked 0 'John 3:16-17 LOOP' "and the passage is then offered in it, not the King James" planning-center fill planning-center-9100
 
 expect apply 0 '"placeholders"' "fill --apply answers" planning-center fill planning-center-9100 --apply
 [ "$(kinds)" = "['header', 'media', 'timer', 'song', 'song', 'placeholder', 'scripture', 'media', 'media', 'placeholder']" ] \

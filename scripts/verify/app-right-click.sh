@@ -93,7 +93,7 @@ ask bin-delete "$(right "$(printf "$bin" spare)")$(choose 'Delete')"'await d.unt
 
 ask relink-menu 'd.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.rows.length===7);'"$(right 'd.$$("#shelf .item")[6]')"
 ask relink 'd.$("#relinkFile").click=()=>{};'"$(choose 'Relink…')$(picked '#relinkFile' '#00ff00' gone)"'await d.until(s=>s.toast.startsWith("Relinked"))'
-[ "$(menu_of relink-menu)" = '["Relink…"]' ] && [[ "$(media)" == *"gone=gone"* ]] \
+[ "$(menu_of relink-menu)" = '["Relink…", "Remove from playlist"]' ] && [[ "$(media)" == *"gone=gone"* ]] \
   && ok "a missing file's playlist row offers Relink…, which brings a picked file back under its id" || fail "Relink… from the row: engine $(media), app $(cat "$evidence/relink.json")"
 
 ask sheet-song "$(row 0)"'d.$("#sheetBtn").click();await d.until(s=>s.sheet===7);'"$(right 'd.$$("#cueSlides .card[data-at=\"0\"]")[2]')$(choose 'Edit words…')"'await d.until(s=>s.quick!=="")'

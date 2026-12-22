@@ -4,6 +4,7 @@
 # slide's words with their chords, the stage message, the timer with its name and time, and the playlist's item up
 # next. In headless WebKit, at a phone's size and an iPad's, the page shows each chord over the words it falls on, the
 # message and the timer, and keeps a PNG of each. Clearing the message takes it off /state and off the page.
+# While nothing changes the page rewrites nothing a screen reader would say again.
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^scripts/verify/phone_page\.py$
@@ -133,7 +134,8 @@ for device in phone ipad; do
   size="a phone's"; [ "$device" = phone ] || size="an iPad's"
   page "band-$device" "$device" "$shows"
   case $? in
-    0) ok "in WebKit at $size size, each chord sits over its words, with the message and the timer (band-$device.png)" ;;
+    0) ok "in WebKit at $size size, each chord sits over its words, with the message and the timer (band-$device.png)"
+       [ "$(jq_ 'v["rewrites"]' < "$evidence/band-$device.json")" = "[]" ] && ok "and a screen reader isn't told them again on every poll" || fail "rewritten while nothing changed: $(jq_ 'v["rewrites"]' < "$evidence/band-$device.json")" ;;
     3) note "skip the page in WebKit: Playwright for Python with its WebKit isn't installed (pip install playwright && playwright install webkit)" ;;
     *) fail "the page at $size size: $(cat "$evidence/band-$device.json" 2>/dev/null)" ;;
   esac

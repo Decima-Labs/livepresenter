@@ -5,6 +5,7 @@ use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::command::{Operation, Scope};
 use crate::routes;
 
 /// The screen a recording takes its picture from.
@@ -40,6 +41,26 @@ pub struct RecordStart {
     #[serde(default)]
     pub format: Option<RecordFormat>,
 }
+
+/// Stops the recording, as a macro's step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StopRecording {}
+
+pub(crate) const START_RECORDING: Operation = Operation {
+    id: "live_start_recording",
+    path: "/v1/live/start-recording",
+    scope: Scope::LiveControl,
+    cli: "record start",
+    summary: "Start recording a screen with the sound, as a macro's step; one already going is left as it is",
+};
+pub(crate) const STOP_RECORDING: Operation = Operation {
+    id: "live_stop_recording",
+    path: "/v1/live/stop-recording",
+    scope: Scope::LiveControl,
+    cli: "record stop",
+    summary: "Stop the recording and finish its movie, as a macro's step; with none going there is nothing to do",
+};
 
 /// The recording going on now.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]

@@ -5,6 +5,7 @@ use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::command::{Operation, Scope};
 use crate::record::RecordFeed;
 use crate::routes;
 
@@ -43,6 +44,26 @@ pub struct StreamStart {
     #[serde(default)]
     pub kbps: Option<u32>,
 }
+
+/// Ends the stream, as a macro's step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StopStream {}
+
+pub(crate) const START_STREAM: Operation = Operation {
+    id: "live_start_stream",
+    path: "/v1/live/start-stream",
+    scope: Scope::LiveControl,
+    cli: "stream start",
+    summary: "Start streaming to the server kept, as a macro's step; a stream already going is left as it is",
+};
+pub(crate) const STOP_STREAM: Operation = Operation {
+    id: "live_stop_stream",
+    path: "/v1/live/stop-stream",
+    scope: Scope::LiveControl,
+    cli: "stream stop",
+    summary: "End the stream, as a macro's step; with none going there is nothing to do",
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]

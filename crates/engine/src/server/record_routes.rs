@@ -51,10 +51,14 @@ async fn start(
     if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::LiveControl) {
         return refusal;
     }
-    let request: RecordStart = match object_body(body) {
-        Ok(request) => request,
-        Err(response) => return *response,
-    };
+    match object_body(body) {
+        Ok(request) => begin(&shared, request, &caller.id).await,
+        Err(response) => *response,
+    }
+}
+
+/// Starts a recording, for `by`.
+pub(super) async fn begin(shared: &Shared, request: RecordStart, by: &str) -> Response {
     let Ok(tools) = shared.media.tools() else {
         return problem(
             ProblemCode::MediaToolsMissing,
@@ -65,7 +69,7 @@ async fn start(
     let size = crate::render::canvas();
     match tokio::task::spawn_blocking(move || recorder.start(&tools, request, size)).await {
         Ok(Ok(status)) => {
-            tracing::info!(by = caller.id, "recording started");
+            tracing::info!(by, "recording started");
             let _ = shared.proxy.send_event(UserEvent::Record);
             Json(status).into_response()
         }
@@ -78,10 +82,15 @@ async fn stop(State(shared): State<Shared>, Extension(caller): Extension<Caller>
     if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::LiveControl) {
         return refusal;
     }
+    end(&shared, &caller.id).await
+}
+
+/// Stops the recording, for `by`, and answers once its movie is finished.
+pub(super) async fn end(shared: &Shared, by: &str) -> Response {
     let recorder = shared.bus.taps().record.clone();
     match tokio::task::spawn_blocking(move || recorder.stop()).await {
         Ok(Ok(status)) => {
-            tracing::info!(by = caller.id, "recording stopped");
+            tracing::info!(by, "recording stopped");
             let _ = shared.proxy.send_event(UserEvent::Record);
             Json(status).into_response()
         }

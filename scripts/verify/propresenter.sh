@@ -19,7 +19,8 @@
 # while one selector still imports, and a query field holding escape codes isn't quoted back. Last, a `library:read`
 # token can't import. A ProPresenter 6 `.pro6`, written as XML, imports with its CCLI fields, groups, chosen
 # and named arrangements, plain-text and RTF slides and notes and the same left-out report, and one with an external entity,
-# text that isn't base64, 1001 slides or no title is refused without quoting it. Slides switched off stay
+# text that isn't base64, 1001 slides or no title is refused without quoting it, and one of 60000 attributes on an
+# element, whose comment holds an apostrophe, is refused within 2 s. Slides switched off stay
 # off, hidden text boxes stay out and are counted, and words kept as bytes of a Korean, Chinese, Japanese, Arabic or
 # Russian font are read in it. A deck of 120 styled slides can be edited, deleted and put back, and one whose song
 # would be too large for that is refused.
@@ -296,6 +297,7 @@ put("tidewater.pro6", pro6(
     '<NSString>G-1</NSString><NSString>G-2</NSString><NSString>G-1</NSString><NSString>G-2</NSString></array></RVSongArrangement>'))
 put("entity.pro6", b'<?xml version="1.0"?>\n<!DOCTYPE x [<!ENTITY e SYSTEM "file:///etc/hosts">]>\n'
     b'<RVPresentationDocument CCLISongTitle="&e; MARKER"><array rvXMLIvarName="groups"/></RVPresentationDocument>')
+put("pro6-attributes.pro6", b"<RVPresentationDocument><!-- the band's --><x " + b" ".join(b'a%d="MARKER"' % n for n in range(60_000)) + b"/></RVPresentationDocument>")
 put("bad-base64.pro6", pro6('CCLISongTitle="Bad Base"', grouping("G-1", "Verse 1", slide("S-1", '<RVTextElement UUID="E"><NSString rvXMLIvarName="PlainText">MARKER!!</NSString></RVTextElement>'))))
 put("pro6-many.pro6", pro6('CCLISongTitle="Many MARKER"', grouping("G-1", "Verse 1", *[slide(f"S-{n}", box("x")) for n in range(1001)])))
 put("pro6-untitled.pro6", pro6('CCLISongTitle=""', grouping("G-1", "Verse 1", slide("S-1", box("A line MARKER")))))
@@ -526,6 +528,10 @@ for case in "entity:ProPresenter 6 file:a .pro6 with a DOCTYPE naming an externa
   expect "refuse-$name" 1 "$want" "$what is refused" song import-pro "$files/$name.pro6"
   marker_free "refuse-$name" "refusing $what"
 done
+started="$(python3 -I -c 'import time; print(time.time())')"
+expect refuse-pro6-attributes 1 "ProPresenter 6 file" "a .pro6 element of 60000 attributes is refused" song import-pro "$files/pro6-attributes.pro6"
+took="$(python3 -I -c 'import sys,time; print(round(time.time() - float(sys.argv[1]), 1))' "$started")"
+python3 -I -c 'import sys; sys.exit(float(sys.argv[1]) > 2)' "$took" && ok "it is refused before its attributes are compared, in ${took} s" || fail "refusing it took $took s"
 
 "$cli" tokens new "Lyrics laptop" --kind device --scope library:read > "$evidence/mint-reader.out" 2>&1
 reader="$(field "$evidence/mint-reader.out" token 2>/dev/null)"

@@ -7,20 +7,34 @@ use livepresenter_api::SlideText;
 use livepresenter_api::library::{BibleId, ParallelLayout, Passage, Slide};
 
 use super::Chapters;
-use livepresenter_api::theme::{CANVAS_HEIGHT, LINE_SPACING, Position, Theme};
+use super::format::{self, printed};
+use livepresenter_api::layouts::{Content, Items};
+use livepresenter_api::theme::{CANVAS_HEIGHT, LineSpacing, Position, Theme};
+use unicode_normalization::char::is_combining_mark;
 
 pub const THEME: &str = "bible-verse";
-/// An average English character's width as a share of the font size, set wide enough that a
+/// An average English character's width in hundredths of the font size, set wide enough that a
 /// line of wide letters still fits: 72-pixel Source Serif across 1520 pixels holds 36.
-const CHAR_WIDTH: f32 = 0.59;
+const CHAR_WIDTH: usize = 59;
+/// A Chinese, Japanese or Korean character fills a square of the font's size.
+const WIDE_WIDTH: usize = 100;
 /// The label and the blank line above it.
 const LABEL_LINES: usize = 2;
+/// What can't start a line, besides marks that combine: closing marks, Thai and Lao vowels
+/// written after their letter, and the Tibetan mark that ends a syllable.
+const NEVER_FIRST: &str = "\u{f0b}、。，．・：；？！）］｝」』】〉》〕”’…々ー,.;:?!)]}»ะาำๅะາຳ";
+/// What can't end one: opening marks, Thai and Lao vowels written before their letter, and the
+/// Burmese and Khmer signs that stack the next letter under.
+const NEVER_LAST: &str = "\u{1039}\u{17d2}（［｛「『【〈《〔“‘([{«เแโใไເແໂໃໄ";
 
 /// How much of a passage one slide in a theme holds.
 #[derive(Debug, Clone, Copy)]
 struct Fit {
-    line_chars: usize,
+    /// A line's width in hundredths of the font size.
+    line: usize,
     lines: usize,
+    /// The theme sets the words in a box of its own, which columns share.
+    boxed: bool,
 }
 
 impl Fit {
@@ -30,31 +44,49 @@ impl Fit {
         clippy::cast_precision_loss
     )]
     fn of(theme: &Theme) -> Self {
-        let size = f32::from(theme.text.size.get());
-        let margin = 2.0 * f32::from(theme.text.margin.get());
-        let width = crate::render::canvas().0 as f32 - margin;
-        // Words set at the bottom keep to the lower third, so a passage splits rather than climbing the screen.
-        let height = match theme.text.position {
-            Position::Bottom => CANVAS_HEIGHT as f32 / 3.0 - f32::from(theme.text.margin.get()),
-            Position::Top | Position::Middle => CANVAS_HEIGHT as f32 - margin,
+        let items = theme.items.as_ref().map_or(&[][..], Items::items);
+        let boxed = items.iter().find_map(|item| match item.content {
+            Content::Words { style } => Some((item.frame, style)),
+            _ => None,
+        });
+        let mut size = theme.text.size;
+        let mut spacing = theme.text.spacing();
+        let (width, height) = if let Some((frame, style)) = boxed {
+            size = style.size.unwrap_or(size);
+            spacing = style.line_spacing.map_or(spacing, LineSpacing::factor);
+            (f32::from(frame.width), f32::from(frame.height))
+        } else {
+            let margin = f32::from(theme.text.margin.get());
+            // Words set at the bottom keep to the lower third, so a passage splits rather than climbing the screen.
+            let height = match theme.text.position {
+                Position::Bottom => CANVAS_HEIGHT as f32 / 3.0 - margin,
+                Position::Top | Position::Middle => CANVAS_HEIGHT as f32 - 2.0 * margin,
+            };
+            (crate::render::canvas().0 as f32 - 2.0 * margin, height)
         };
+        let size = f32::from(size.get());
         Self {
-            line_chars: ((width / (size * CHAR_WIDTH)) as usize).max(1),
-            lines: ((height / (size * LINE_SPACING)) as usize)
+            line: ((width / size * 100.0) as usize).max(1),
+            lines: ((height / (size * spacing)) as usize)
                 .saturating_sub(LABEL_LINES)
                 .max(1),
+            boxed: boxed.is_some(),
         }
     }
 
     /// What each translation's share of a slide holds: half its width with a margin between the
-    /// columns, or half its lines less the blank line between the two.
+    /// columns, or half its lines less the blank line between the two. In a box the second column
+    /// goes under the first, each with its label.
     fn shared(self, theme: &Theme, layout: ParallelLayout) -> Self {
         let margin = usize::from(theme.text.margin.get());
-        let gap =
-            margin * self.line_chars / (crate::render::canvas().0 as usize - 2 * margin).max(1);
+        let gap = margin * self.line / (crate::render::canvas().0 as usize - 2 * margin).max(1);
         match layout {
+            ParallelLayout::SideBySide if self.boxed => Self {
+                lines: (self.lines.saturating_sub(1 + LABEL_LINES) / 2).max(1),
+                ..self
+            },
             ParallelLayout::SideBySide => Self {
-                line_chars: (self.line_chars.saturating_sub(gap) / 2).max(1),
+                line: (self.line.saturating_sub(gap) / 2).max(1),
                 ..self
             },
             ParallelLayout::Stacked => Self {
@@ -65,14 +97,85 @@ impl Fit {
     }
 }
 
-/// A verse's place: its chapter, then its number.
-type At = (u16, u16);
+/// A verse's place: its chapter, then its number, then the last number joined with it.
+type At = (u16, u16, u16);
+
+/// A word, or a piece of one in a script without spaces that's wider than a line, which `glued`
+/// pieces follow without a space.
+#[derive(Debug, Clone)]
+struct Word {
+    text: String,
+    glued: bool,
+}
+
+fn width(c: char) -> usize {
+    match c {
+        c if is_combining_mark(c) => 0,
+        '\u{1100}'..='\u{115f}'
+        | '\u{2e80}'..='\u{a4cf}'
+        | '\u{ac00}'..='\u{d7a3}'
+        | '\u{f900}'..='\u{faff}'
+        | '\u{fe30}'..='\u{fe6f}'
+        | '\u{ff00}'..='\u{ff60}'
+        | '\u{ffe0}'..='\u{ffe6}'
+        | '\u{20000}'..='\u{3fffd}' => WIDE_WIDTH,
+        _ => CHAR_WIDTH,
+    }
+}
+
+/// Whether a line may break beside this character with no space there: it's of a script written
+/// without them, or the Tibetan mark between syllables.
+fn unspaced(c: char) -> bool {
+    matches!(
+        c,
+        '\u{e00}'..='\u{eff}'
+            | '\u{f0b}'
+            | '\u{1000}'..='\u{109f}'
+            | '\u{1780}'..='\u{17ff}'
+            | '\u{2e80}'..='\u{312f}'
+            | '\u{31a0}'..='\u{a4cf}'
+            | '\u{f900}'..='\u{faff}'
+            | '\u{fe30}'..='\u{fe6f}'
+            | '\u{ff00}'..='\u{ff9f}'
+            | '\u{20000}'..='\u{3fffd}'
+    )
+}
+
+/// Adds a word. One wider than a line is cut where its script lets a line break without a space;
+/// a word of a script with spaces stays whole, since the renderer shrinks it to fit.
+fn push_word(words: &mut Vec<Word>, line: usize, word: &str) {
+    if word.chars().map(width).sum::<usize>() <= line {
+        words.push(Word {
+            text: word.to_owned(),
+            glued: false,
+        });
+        return;
+    }
+    let mut before: Option<char> = None;
+    for c in word.chars() {
+        let kept = before.is_some_and(|before| {
+            is_combining_mark(c)
+                || NEVER_FIRST.contains(c)
+                || NEVER_LAST.contains(before)
+                || !(unspaced(before) || unspaced(c))
+        });
+        match words.last_mut() {
+            Some(piece) if kept => piece.text.push(c),
+            _ => words.push(Word {
+                text: c.to_string(),
+                glued: before.is_some(),
+            }),
+        }
+        before = Some(c);
+    }
+}
 
 #[derive(Debug, Clone, Default)]
 struct Page {
     words: String,
     lines: usize,
-    line_chars: usize,
+    /// How much of the last line is taken.
+    line: usize,
     first: At,
     last: At,
     verses: u8,
@@ -83,34 +186,38 @@ impl Page {
         self.words.is_empty()
     }
 
-    /// The page with `word` added, if it still fits.
-    fn with(&self, fit: Fit, word: &str, verse: At) -> Option<Self> {
-        let chars = word.chars().count();
+    /// The page with `word` added, if it still fits; an empty page takes any.
+    fn with(&self, fit: Fit, word: &Word, verse: At) -> Option<Self> {
+        let wide: usize = word.text.chars().map(width).sum();
+        // The renderer may still break one wider than a line at a dash.
+        let tall = wide.div_ceil(fit.line).max(1);
         let mut next = self.clone();
         if next.is_empty() {
-            next.lines = 1 + (chars.saturating_sub(1)) / fit.line_chars;
-            next.line_chars = chars;
+            next.lines = tall;
+            next.line = wide;
             next.first = verse;
             next.verses = 1;
-            next.words.push_str(word);
         } else {
             if verse != next.last {
                 next.verses = next.verses.saturating_add(1);
             }
-            if next.line_chars + 1 + chars <= fit.line_chars {
-                next.line_chars += 1 + chars;
+            let space = if word.glued { 0 } else { CHAR_WIDTH };
+            if next.line + space + wide <= fit.line {
+                next.line += space + wide;
             } else {
-                next.lines += 1 + (chars.saturating_sub(1)) / fit.line_chars;
-                next.line_chars = chars;
+                next.lines += tall;
+                next.line = wide;
             }
-            next.words.push(' ');
-            next.words.push_str(word);
+            if !word.glued {
+                next.words.push(' ');
+            }
         }
+        next.words.push_str(&word.text);
         next.last = verse;
-        (next.lines <= fit.lines).then_some(next)
+        (self.is_empty() || next.lines <= fit.lines).then_some(next)
     }
 
-    fn with_all(&self, fit: Fit, words: &[&str], verse: At) -> Option<Self> {
+    fn with_all(&self, fit: Fit, words: &[Word], verse: At) -> Option<Self> {
         words
             .iter()
             .try_fold(self.clone(), |page, word| page.with(fit, word, verse))
@@ -145,8 +252,8 @@ fn named<'a>(passage: &Passage, chapter: Chapters<'a>) -> Option<Vec<Named<'a>>>
         }
         before = Some((at, usize::from(last) >= verses.len()));
         named.extend((first..=last).filter_map(|n| {
-            let text = verses.get(usize::from(n) - 1)?;
-            (!text.is_empty()).then_some((run, (at, n), &**text))
+            let text = format::words(verses, n)?;
+            Some((run, (at, n, printed(verses, n).1), text))
         }));
     }
     Some(named)
@@ -160,21 +267,30 @@ fn shares_a_slide(runs: impl Iterator<Item = usize> + Clone) -> bool {
 
 /// A verse's words, led by its number when the slide numbers its verses: its chapter too when
 /// it's the first of a chapter after another on the slide, such as "4:1".
-fn words(numbered: bool, (chapter, n): At, turned: bool, text: &str) -> Vec<String> {
+fn words(fit: Fit, numbered: bool, at: At, turned: bool, text: &str) -> Vec<Word> {
+    let mut words = Vec::new();
     if text.is_empty() {
-        return Vec::new();
+        return words;
     }
-    numbered
-        .then(|| {
-            if turned {
-                format!("{chapter}:{n}")
-            } else {
-                n.to_string()
-            }
-        })
-        .into_iter()
-        .chain(text.split(' ').map(str::to_owned))
-        .collect()
+    if numbered {
+        let (chapter, first, last) = at;
+        let mut number = if turned {
+            format!("{chapter}:{first}")
+        } else {
+            first.to_string()
+        };
+        if last > first {
+            number = format!("{number}-{last}");
+        }
+        words.push(Word {
+            text: number,
+            glued: false,
+        });
+    }
+    for word in text.split(' ') {
+        push_word(&mut words, fit.line, word);
+    }
+    words
 }
 
 /// Two translations of a passage on each slide, kept verse for verse together: a verse too long
@@ -197,38 +313,41 @@ pub fn parallel(
         .chain(&two)
         .map(|(run, at, _)| (*run, *at))
         .collect();
+    // Where only one translation joins a verse with the next, the slide's label takes both in.
     verses.sort_unstable();
-    verses.dedup();
+    verses.reverse();
+    verses.dedup_by_key(|(run, (chapter, n, _))| (*run, *chapter, *n));
+    verses.reverse();
     if verses.is_empty() {
         return None;
     }
-    let text_of = |list: &[Named<'_>], n| {
-        list.iter()
-            .find_map(|(_, at, text)| (*at == n).then_some(*text))
-            .unwrap_or_default()
-            .to_owned()
-    };
     let numbered =
         shares_a_slide(verses.iter().map(|(run, _)| *run)) && per_slide.is_none_or(|n| n.get() > 1);
     let mut pages: Vec<[Page; 2]> = Vec::new();
     let mut page = [Page::default(), Page::default()];
-    let add = |page: &[Page; 2], parts: &[Vec<String>; 2], n| -> Option<[Page; 2]> {
-        let with = |page: &Page, part: &[String]| {
+    let words_of = |list: &[Named<'_>], (chapter, n, _): At, turned| {
+        list.iter()
+            .find(|(_, at, _)| (at.0, at.1) == (chapter, n))
+            .map_or_else(Vec::new, |(_, at, text)| {
+                words(fit, numbered, *at, turned, text)
+            })
+    };
+    let add = |page: &[Page; 2], parts: &[Vec<Word>; 2], n| -> Option<[Page; 2]> {
+        let with = |page: &Page, part: &[Word]| {
             if part.is_empty() {
                 let mut kept = page.clone();
                 kept.first = if kept.is_empty() { n } else { kept.first };
                 kept.last = n;
                 return Some(kept);
             }
-            let refs: Vec<&str> = part.iter().map(String::as_str).collect();
-            page.with_all(fit, &refs, n)
+            page.with_all(fit, part, n)
         };
         Some([with(&page[0], &parts[0])?, with(&page[1], &parts[1])?])
     };
     let mut before: Option<(usize, At)> = None;
     for (run, n) in verses {
         let fresh = before.is_some_and(|(was, _)| was != run);
-        let turned = before.is_some_and(|(was, (chapter, _))| was == run && chapter != n.0);
+        let turned = before.is_some_and(|(was, (chapter, _, _))| was == run && chapter != n.0);
         before = Some((run, n));
         let started = !page[0].is_empty() || !page[1].is_empty();
         if started
@@ -237,10 +356,7 @@ pub fn parallel(
         {
             pages.push(std::mem::take(&mut page));
         }
-        let whole = [
-            words(numbered, n, turned, &text_of(&one, n)),
-            words(numbered, n, turned, &text_of(&two, n)),
-        ];
+        let whole = [words_of(&one, n, turned), words_of(&two, n, turned)];
         if let Some(next) = add(&page, &whole, n) {
             page = next;
             continue;
@@ -250,7 +366,7 @@ pub fn parallel(
         }
         let most = whole[0].len().max(whole[1].len());
         let cut = (1..=most).find_map(|count| {
-            let parts: Vec<[Vec<String>; 2]> = (0..count)
+            let parts: Vec<[Vec<Word>; 2]> = (0..count)
                 .map(|at| whole.clone().map(|list| even(&list, at, count)))
                 .collect();
             parts
@@ -330,7 +446,7 @@ fn verses_slide(text: String, theme: &Theme, beside: Option<SlideText>) -> Optio
 }
 
 /// The `at`th of `count` nearly even runs of `words`.
-fn even(words: &[String], at: usize, count: usize) -> Vec<String> {
+fn even(words: &[Word], at: usize, count: usize) -> Vec<Word> {
     let start = words.len() * at / count;
     let end = words.len() * (at + 1) / count;
     words.get(start..end).unwrap_or_default().to_vec()
@@ -358,13 +474,12 @@ pub fn slides(
     let mut before: Option<(usize, At)> = None;
     for (run, n, text) in verses {
         let fresh = before.is_some_and(|(was, _)| was != run);
-        let turned = before.is_some_and(|(was, (chapter, _))| was == run && chapter != n.0);
+        let turned = before.is_some_and(|(was, (chapter, _, _))| was == run && chapter != n.0);
         before = Some((run, n));
         if !page.is_empty() && (fresh || per_slide.is_some_and(|max| page.verses >= max.get())) {
             pages.push(std::mem::take(&mut page));
         }
-        let owned = words(numbered, n, turned, text);
-        let words: Vec<&str> = owned.iter().map(String::as_str).collect();
+        let words = words(fit, numbered, n, turned, text);
         if let Some(next) = page.with_all(fit, &words, n) {
             page = next;
             continue;
@@ -372,7 +487,7 @@ pub fn slides(
         if !page.is_empty() {
             pages.push(std::mem::take(&mut page));
         }
-        for word in words {
+        for word in &words {
             if let Some(next) = page.with(fit, word, n) {
                 page = next;
             } else {
@@ -397,7 +512,7 @@ pub fn slides(
 
 /// Names the verses a slide shows, such as "John 3:16-17 KJV" or "John 3:36-4:2 KJV", by the
 /// translation's own name for the book, so a Korean one reads "요한복음 3:16-17 KOR".
-fn label(book: &str, bible: &BibleId, (chapter, first): At, (to, last): At) -> String {
+fn label(book: &str, bible: &BibleId, (chapter, first, _): At, (to, _, last): At) -> String {
     let verses = if (chapter, first) == (to, last) {
         format!("{chapter}:{first}")
     } else if chapter == to {

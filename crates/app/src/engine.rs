@@ -240,6 +240,10 @@ impl Engine {
         };
         Ok(Client::from_home(home, token)?.anyway(true))
     }
+
+    fn pid(&self) -> Option<u32> {
+        crate::bundled::engine_pid(self.home.as_deref()?)
+    }
 }
 
 /// Where a remote such as Companion points, and the keys remotes hold now.
@@ -354,7 +358,13 @@ pub fn remote_add(
 #[tauri::command(async)]
 pub fn remote_revoke(engine: tauri::State<'_, Engine>, id: String) -> Result<TokenList, Fault> {
     let client = engine.client()?;
-    if !remote_keys(&client)?.iter().any(|info| info.id == id) {
+    // A key whose removal the engine couldn't save is off its list, and is taken back by asking again.
+    if client
+        .tokens()?
+        .tokens
+        .iter()
+        .any(|info| info.id == id && info.grant.kind() != TokenKind::Device)
+    {
         return Err(Fault::NotARemote {
             detail: "that key isn't a remote's, so this pane can't take it back",
         });
@@ -533,6 +543,20 @@ pub fn inputs(
 }
 
 #[tauri::command(async)]
+pub fn camera_access(
+    engine: tauri::State<'_, Engine>,
+) -> Result<livepresenter_api::inputs::CameraAccess, Fault> {
+    Ok(engine.client()?.input_access()?)
+}
+
+#[tauri::command(async)]
+pub fn camera_ask(
+    engine: tauri::State<'_, Engine>,
+) -> Result<livepresenter_api::inputs::CameraAccess, Fault> {
+    Ok(engine.client()?.input_ask()?)
+}
+
+#[tauri::command(async)]
 pub fn audio_outputs(
     engine: tauri::State<'_, Engine>,
 ) -> Result<livepresenter_api::audio::AudioOutputs, Fault> {
@@ -564,6 +588,7 @@ pub fn screen_display_choose(
 
 #[derive(serde::Serialize)]
 pub struct Outputs {
+    engine: Option<u32>,
     decklink: livepresenter_api::DeckLinkStatus,
     ndi: livepresenter_api::NdiStatus,
 }
@@ -571,8 +596,10 @@ pub struct Outputs {
 // Only the status reads: listing the cards asks the driver, too slow to repeat every few seconds.
 #[tauri::command(async)]
 pub fn outputs(engine: tauri::State<'_, Engine>) -> Result<Outputs, Fault> {
+    let pid = engine.pid();
     let client = engine.client()?;
     Ok(Outputs {
+        engine: pid,
         decklink: client.decklink_status()?,
         ndi: client.ndi()?,
     })
@@ -580,14 +607,18 @@ pub fn outputs(engine: tauri::State<'_, Engine>) -> Result<Outputs, Fault> {
 
 #[derive(serde::Serialize)]
 pub struct DeckLink {
+    /// The engine that listed the cards, read before asking so a restart in between shows as a change.
+    engine: Option<u32>,
     report: livepresenter_api::DeckLinkReport,
     status: livepresenter_api::DeckLinkStatus,
 }
 
 #[tauri::command(async)]
 pub fn decklink(engine: tauri::State<'_, Engine>) -> Result<DeckLink, Fault> {
+    let pid = engine.pid();
     let client = engine.client()?;
     Ok(DeckLink {
+        engine: pid,
         report: client.decklink()?,
         status: client.decklink_status()?,
     })
@@ -937,7 +968,7 @@ pub async fn save_report(report: Report, name: String, text: String) -> Result<b
     Ok(true)
 }
 
-/// A web page the app links to. The page names one of these, never a URL, so a page script can't
+/// A web page or System Settings pane the app links to. The page names one of these, never a URL, so a page script can't
 /// send the browser anywhere else.
 #[derive(Debug, Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -946,6 +977,8 @@ pub enum Link {
     Ndi,
     NdiRuntime,
     Propresenter,
+    CameraPrivacy,
+    MicrophonePrivacy,
 }
 
 impl Link {
@@ -956,6 +989,12 @@ impl Link {
             Self::NdiRuntime => "https://ndi.link/NDIRedistV6Apple",
             Self::Propresenter => {
                 "https://github.com/Decima-Labs/livepresenter/blob/main/docs/coming-from-propresenter.md"
+            }
+            Self::CameraPrivacy => {
+                "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Camera"
+            }
+            Self::MicrophonePrivacy => {
+                "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Microphone"
             }
         }
     }
@@ -1495,11 +1534,12 @@ pub fn slides(engine: tauri::State<'_, Engine>, cue: Cue) -> Result<SlideList, F
 pub fn frame(
     engine: tauri::State<'_, Engine>,
     settled: Option<bool>,
+    width: Option<u32>,
 ) -> Result<tauri::ipc::Response, Fault> {
     Ok(tauri::ipc::Response::new(
         engine
             .client()?
-            .audience_frame(settled.unwrap_or_default())?,
+            .audience_frame(settled.unwrap_or_default(), width)?,
     ))
 }
 
@@ -1547,9 +1587,12 @@ pub fn stage_preview(
 pub fn stream_frame(
     engine: tauri::State<'_, Engine>,
     settled: Option<bool>,
+    width: Option<u32>,
 ) -> Result<tauri::ipc::Response, Fault> {
     Ok(tauri::ipc::Response::new(
-        engine.client()?.stream_frame(settled.unwrap_or_default())?,
+        engine
+            .client()?
+            .stream_frame(settled.unwrap_or_default(), width)?,
     ))
 }
 
@@ -1752,13 +1795,16 @@ pub fn engine_restart(engine: tauri::State<'_, Engine>) -> Result<(), String> {
     ))
 }
 
+/// Stores a song over the one with its id; `back` says it is an Undo, whose boxes the song held before.
 #[tauri::command(async)]
 pub fn song_replace(
     engine: tauri::State<'_, Engine>,
     song: Song,
     opened: Option<Song>,
+    back: Option<bool>,
 ) -> Result<Song, Fault> {
-    Ok(engine.client()?.song_update(&song, opened.as_ref())?)
+    let client = engine.client()?.anyway(back.unwrap_or_default());
+    Ok(client.song_update(&song, opened.as_ref())?)
 }
 
 /// Takes the next piece of the picked file the x-upload header names; the piece at offset 0
@@ -1948,7 +1994,7 @@ pub fn propresenter_bring(
     )
 }
 
-/// How many of its songs the bring under way has brought, of all it found.
+/// How many of its songs and playlists the bring under way has brought, of all it found.
 #[tauri::command]
 pub fn propresenter_bring_progress(
     bringing: tauri::State<'_, Bringing>,
@@ -1956,7 +2002,8 @@ pub fn propresenter_bring_progress(
     bringing.current().songs()
 }
 
-/// Stops the bring under way once the song it's on has landed, keeping what landed.
+/// Stops the bring under way once the song, playlist or media file it's on has landed, keeping
+/// what landed.
 #[tauri::command]
 pub fn propresenter_bring_cancel(bringing: tauri::State<'_, Bringing>) {
     bringing.current().stop();
@@ -1966,20 +2013,23 @@ pub fn propresenter_bring_cancel(bringing: tauri::State<'_, Bringing>) {
 #[derive(Debug, Serialize)]
 pub struct PictureFolder {
     pictures: usize,
+    left_out: usize,
     bytes: u64,
 }
 
 /// How many pictures the folder holds and their size, or why it can't come in.
 #[tauri::command(async)]
 pub fn picture_folder(folder: PathBuf) -> Result<PictureFolder, Fault> {
-    let pictures = livepresenter_api::picture_folder::pictures(&folder).map_err(unreadable)?;
-    let bytes = pictures
+    let found = livepresenter_api::picture_folder::pictures(&folder).map_err(unreadable)?;
+    let bytes = found
+        .pictures
         .iter()
         .filter_map(|picture| std::fs::metadata(picture).ok())
         .map(|meta| meta.len())
         .sum();
     Ok(PictureFolder {
-        pictures: pictures.len(),
+        pictures: found.pictures.len(),
+        left_out: found.left_out,
         bytes,
     })
 }
@@ -1992,10 +2042,10 @@ pub fn media_folder_import(
     name: Label,
     folder: PathBuf,
 ) -> Result<MediaSummary, Fault> {
-    let pictures = livepresenter_api::picture_folder::pictures(&folder).map_err(unreadable)?;
+    let found = livepresenter_api::picture_folder::pictures(&folder).map_err(unreadable)?;
     Ok(engine
         .client()?
-        .media_import_pictures(&id, &name, pictures)?)
+        .media_import_pictures(&id, &name, found.pictures)?)
 }
 
 /// Imports the playlist bundle the web view sent in pieces, with its songs, themes and media.

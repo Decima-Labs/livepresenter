@@ -226,36 +226,43 @@ impl Bibles {
         theme: &livepresenter_api::theme::Theme,
         parallel: Option<&Parallel>,
     ) -> Result<Vec<Slide>, Missing> {
-        let opened = |id: &BibleId| {
+        let book = passage.book;
+        let mut passage = passage.clone();
+        let opened = |id: &BibleId, passage: &Passage| {
             let entry = self.lock().get(id).cloned();
             let text = entry
                 .and_then(|entry| entry.text())
                 .ok_or_else(|| Missing::Bible(id.clone()))?;
             passage
                 .parts()
-                .all(|part| text.chapter(passage.book, part.chapter.get()).is_some())
+                .all(|part| text.chapter(book, part.chapter.get()).is_some())
                 .then_some(text)
                 .ok_or_else(|| Missing::Passage(id.clone()))
         };
-        let first_text = opened(id)?;
-        let first_book = first_text.book_name(passage.book);
-        let first = |at| first_text.chapter(passage.book, at);
+        let first_text = opened(id, &passage)?;
+        passage = first_text.widened(&passage);
+        let first_book = first_text.book_name(book);
+        let first = |at| first_text.chapter(book, at);
         let Some(parallel) = parallel else {
-            return slides::slides(id, first_book, passage, per_slide, theme, &first)
+            return slides::slides(id, first_book, &passage, per_slide, theme, &first)
                 .ok_or_else(|| Missing::Passage(id.clone()));
         };
-        let second_text = opened(&parallel.bible)?;
-        let second = |at| second_text.chapter(passage.book, at);
+        let second_text = opened(&parallel.bible, &passage)?;
+        // Widening for one translation can land inside a verse the other joins.
+        loop {
+            let wider = first_text.widened(&second_text.widened(&passage));
+            if wider == passage {
+                break;
+            }
+            passage = wider;
+        }
+        let second = |at| second_text.chapter(book, at);
         slides::parallel(
             [
                 (id, first_book, &first),
-                (
-                    &parallel.bible,
-                    second_text.book_name(passage.book),
-                    &second,
-                ),
+                (&parallel.bible, second_text.book_name(book), &second),
             ],
-            passage,
+            &passage,
             per_slide,
             theme,
             parallel.layout,
@@ -298,6 +305,7 @@ impl Bibles {
             }
             fault => fault.into(),
         })?;
+        let passage = text.widened(&passage);
         let shown = reference::write(&passage, text.book_name(passage.book));
         let missing = || FindError::Passage(id.clone(), shown.clone());
         let mut verses = Vec::new();
@@ -313,13 +321,11 @@ impl Bibles {
                 return Err(missing());
             }
             verses.extend((first..=last).filter_map(|n| {
-                let words = chapter.get(usize::from(n).checked_sub(1)?)?;
                 Some(BibleVerse {
                     chapter: part.chapter,
                     verse: Number::try_from(n).ok()?,
-                    text: words.to_string(),
+                    text: format::words(chapter, n)?.to_owned(),
                 })
-                .filter(|verse| !verse.text.is_empty())
             }));
         }
         if verses.is_empty() {
@@ -344,7 +350,7 @@ impl Bibles {
             .into_iter()
             .filter_map(|hit| {
                 let verse = Number::try_from(hit.verse).ok()?;
-                let passage = Passage {
+                let passage = text.widened(&Passage {
                     book: hit.book,
                     chapter: Number::try_from(hit.chapter).ok()?,
                     verses: Some(Verses {
@@ -352,7 +358,7 @@ impl Bibles {
                         last: verse,
                     }),
                     more: Vec::new(),
-                };
+                });
                 Some(BibleHit {
                     reference: reference::write(&passage, text.book_name(hit.book)),
                     passage,

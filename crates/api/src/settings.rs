@@ -15,6 +15,10 @@ pub struct Settings {
     /// fit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verses_per_slide: Option<NonZeroU8>,
+    /// The translation Scripture opens in, the last one picked; without it, or once it is gone,
+    /// `kjv`, then the library's first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bible: Option<crate::library::BibleId>,
     /// The church's CCLI copyright licence number, shown on song slides whose theme carries the
     /// copyright line.
     #[serde(default, skip_serializing_if = "Option::is_none")]

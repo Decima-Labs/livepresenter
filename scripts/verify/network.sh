@@ -6,7 +6,8 @@
 # screens; even a person's admin token can't open or close the network from the network (403); a restart keeps it
 # open; a port another program holds is refused (`network_port_taken`); and `network off` closes the port and stays
 # off after a restart, while this Mac's own apps reach the API throughout. Against an attacker: one computer holding
-# connections open with half-sent requests leaves room for Companion; 300 refused requests with long paths add little
+# connections open with half-sent requests leaves room for Companion; a PowerPoint sent from another computer that takes
+# over 20 seconds to draw still gets its answer, while a request whose body stops arriving is closed; 300 refused requests with long paths add little
 # to the engine's log; a request begun before `network off` is refused when it finishes; an `off` that can't be saved
 # says the API opens again at restart; and a kept port another program holds at start, or a kept port 0, leaves the
 # API off, and off after the next restart too. A lighting desk's OSC on the same port, over UDP, runs a command with
@@ -197,6 +198,19 @@ wait_for "port $port to listen again" listening || fail "nothing listens on $por
 got="$(far after-restart GET /v1/live -H "$(bearer "$companion")")"
 [ "$got" = 200 ] && ok "and Companion's token still works" || fail "Companion after a restart: $got"
 
+setup python3 -I "$root/scripts/verify/make_pptx.py" many-slides "$scratch/slow.pptx" 400
+curl -s -m 280 -o "$evidence/slow.body" -w '%{http_code} after %{time_total}s' -H "$(bearer "$device")" --data-binary "@$scratch/slow.pptx" \
+  "http://127.0.0.1:$port/v1/library/media/slow?name=Slow" > "$evidence/slow.txt" &
+slow_pid=$!
+python3 -I - "$port" "$device" > "$evidence/stalled.txt" 2>&1 <<'PY' &
+import socket, sys
+port, token = sys.argv[1:]
+stalled = socket.create_connection(("127.0.0.1", int(port)), timeout=60)
+stalled.sendall(f"POST /v1/live/show-text HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nAuthorization: Bearer {token}\r\nContent-Type: application/json\r\nContent-Length: 100\r\n\r\n{{".encode())
+print("closed", stalled.recv(4096))
+PY
+stalled_pid=$!
+
 if [ -n "$lan_ip" ]; then
   python3 -I - "$port" "$lan_ip" "$companion" > "$evidence/hog.txt" 2>&1 <<'PY'
 import socket, sys, urllib.request
@@ -230,6 +244,11 @@ PY
 grew=$(( $(stat -f %z "$evidence/engine.log") - before ))
 [ "$(cat "$evidence/long-paths.txt")" = sent ] && [ "$grew" -lt 20000 ] && ok "300 refused requests with 60 KB paths add $grew bytes to the engine's log" \
   || fail "300 refused long paths: the log grew $grew bytes; $(tail -c 300 "$evidence/long-paths.txt")"
+
+wait "$slow_pid" "$stalled_pid"
+slow="$(cat "$evidence/slow.txt")"
+[[ "$slow" =~ ^200\ after\ (2[1-9]|[3-9][0-9]|[12][0-9][0-9])\. ]] && ok "a deck from another computer that takes over 20 seconds to draw gets its answer: $slow" || fail "a deck slow to draw, from another computer: $slow $(head -c 300 "$evidence/slow.body" 2>/dev/null)"
+grep -q '^closed' "$evidence/stalled.txt" && ok "and a request with a token whose body stops arriving is still closed" || fail "a stalled body: $(tail -n 1 "$evidence/stalled.txt")"
 
 taken="$(free_port)"
 python3 -I -c 'import socket,sys,signal; s=socket.socket(); s.bind(("0.0.0.0", int(sys.argv[1]))); s.listen(); open(sys.argv[2], "w").close(); signal.pause()' "$taken" "$scratch/held" &

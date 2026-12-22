@@ -3,12 +3,14 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use livepresenter_api::duplicates::{MERGE_MAX, MergeUndone, SongMerge, SongMerged};
-use livepresenter_api::library::{Cue, Label, MergeId, PlaylistId, SongId};
+use livepresenter_api::library::{Cue, Label, MacroId, MergeId, PlaylistId, SongId, TimerId};
 use livepresenter_api::songs::{NamedArrangement, Section, SectionId, Song};
 use serde::{Deserialize, Serialize};
 
+use crate::macros::Macros;
 use crate::shelf::{Shelved, StoreError};
 use crate::songs::Songs;
+use crate::timers::Timers;
 
 /// Merges kept to undo; the oldest goes when another is made.
 const MERGES_KEPT: usize = 100;
@@ -21,6 +23,8 @@ pub struct MergeRecord {
     keeper: Song,
     merged: Vec<Song>,
     moved: Vec<Moved>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    cued: Vec<Cued>,
 }
 
 /// A playlist item as it was before the merge pointed it at the kept song.
@@ -30,6 +34,82 @@ struct Moved {
     playlist: PlaylistId,
     at: usize,
     cue: Cue,
+}
+
+/// What a macro's step or a countdown cued before the merge pointed it at the kept song.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Cued {
+    by: CuedBy,
+    cue: Cue,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CuedBy {
+    Step { r#macro: MacroId, at: usize },
+    Zero(TimerId),
+}
+
+impl CuedBy {
+    /// Cues `to` in place of a cue `was` picks; false when it's gone or cues something else by now.
+    fn swap(
+        &self,
+        macros: &Macros,
+        timers: &Timers,
+        was: impl Fn(&Cue) -> bool,
+        to: &Cue,
+    ) -> Result<bool, StoreError> {
+        let mut swapped = false;
+        let mut swap = |cue: &mut Cue| {
+            if was(cue) {
+                cue.clone_from(to);
+                swapped = true;
+            }
+        };
+        match self {
+            Self::Step { r#macro, at } if macros.find(r#macro).is_some() => {
+                macros.change(r#macro, |held| {
+                    if let Some((_, cue)) = held.commands.cues_mut().find(|(step, _)| step == at) {
+                        swap(cue);
+                    }
+                    Ok(())
+                })?;
+            }
+            Self::Zero(timer) if timers.find(timer).is_some() => {
+                timers.change(timer, |held| {
+                    if let Some(cue) = held.at_zero.as_mut().and_then(|zero| zero.item.as_mut()) {
+                        swap(cue);
+                    }
+                    Ok(())
+                })?;
+            }
+            Self::Step { .. } | Self::Zero(_) => {}
+        }
+        Ok(swapped)
+    }
+}
+
+/// Every cue a macro's step puts up or a countdown puts up at zero.
+fn all_cued(macros: &Macros, timers: &Timers) -> Vec<Cued> {
+    let mut cued = Vec::new();
+    for mut held in macros.all() {
+        let id = held.id.clone();
+        cued.extend(held.commands.cues_mut().map(|(at, cue)| Cued {
+            by: CuedBy::Step {
+                r#macro: id.clone(),
+                at,
+            },
+            cue: cue.clone(),
+        }));
+    }
+    cued.extend(timers.all().into_iter().filter_map(|timer| {
+        Some(Cued {
+            cue: timer.at_zero?.item?,
+            by: CuedBy::Zero(timer.id),
+        })
+    }));
+    cued
 }
 
 impl Shelved for MergeRecord {
@@ -73,8 +153,27 @@ impl Landing {
     }
 }
 
+/// The cue pointed at the kept song, when it cues a merged one.
+fn landed(cue: &Cue, keep: &SongId, landings: &HashMap<SongId, Landing>) -> Option<Cue> {
+    let mut now = cue.clone();
+    let Cue::Song {
+        song, arrangement, ..
+    } = &mut now
+    else {
+        return None;
+    };
+    *arrangement = landings.get(song)?.of(arrangement.as_ref());
+    song.clone_from(keep);
+    Some(now)
+}
+
 impl Songs {
-    pub fn merge(&self, asked: &SongMerge) -> Result<SongMerged, MergeFault> {
+    pub fn merge(
+        &self,
+        asked: &SongMerge,
+        macros: &Macros,
+        timers: &Timers,
+    ) -> Result<SongMerged, MergeFault> {
         let unique: HashSet<&SongId> = asked.merge.iter().collect();
         if !(1..=MERGE_MAX).contains(&asked.merge.len())
             || unique.len() != asked.merge.len()
@@ -99,27 +198,9 @@ impl Songs {
         let mut changes: BTreeMap<PlaylistId, Vec<(usize, Cue)>> = BTreeMap::new();
         for playlist in self.playlists().playlists {
             for (at, cue) in playlist.items.iter().enumerate() {
-                let Cue::Song {
-                    song: id,
-                    arrangement,
-                    ..
-                } = cue
-                else {
+                let Some(now) = landed(cue, &asked.keep, &landings) else {
                     continue;
                 };
-                let Some(landing) = landings.get(id) else {
-                    continue;
-                };
-                let mut now = cue.clone();
-                if let Cue::Song {
-                    song: id,
-                    arrangement: picked,
-                    ..
-                } = &mut now
-                {
-                    id.clone_from(&asked.keep);
-                    *picked = landing.of(arrangement.as_ref());
-                }
                 moved.push(Moved {
                     playlist: playlist.id.clone(),
                     at,
@@ -132,11 +213,15 @@ impl Songs {
             }
         }
 
+        let mut cued = all_cued(macros, timers);
+        cued.retain(|held| landed(&held.cue, &asked.keep, &landings).is_some());
+
         let record = MergeRecord {
             id: self.next_merge()?,
             keeper,
             merged,
             moved,
+            cued: cued.clone(),
         };
         let undo = record.id.clone();
         let count = u32::try_from(record.moved.len()).unwrap_or(u32::MAX);
@@ -153,17 +238,32 @@ impl Songs {
                 Ok(())
             })?;
         }
+        let mut macro_steps = 0u32;
+        for held in &cued {
+            if let Some(now) = landed(&held.cue, &asked.keep, &landings)
+                && held.by.swap(macros, timers, |cue| *cue == held.cue, &now)?
+                && matches!(held.by, CuedBy::Step { .. })
+            {
+                macro_steps += 1;
+            }
+        }
         for id in &asked.merge {
             self.delete(id)?;
         }
         Ok(SongMerged {
             song,
             moved: count,
+            macro_steps,
             undo,
         })
     }
 
-    pub fn merge_undo(&self, id: &MergeId) -> Result<MergeUndone, MergeFault> {
+    pub fn merge_undo(
+        &self,
+        id: &MergeId,
+        macros: &Macros,
+        timers: &Timers,
+    ) -> Result<MergeUndone, MergeFault> {
         let all = self.merges.all();
         let record = all.iter().find(|record| &record.id == id).ok_or_else(|| {
             MergeFault::Asked(
@@ -202,12 +302,12 @@ impl Songs {
         for moved in &record.moved {
             by_playlist.entry(&moved.playlist).or_default().push(moved);
         }
+        let kept = |cue: &Cue| matches!(cue, Cue::Song { song, .. } if song == keep);
         let mut count = 0u32;
         for (playlist, items) in by_playlist {
             let Some(now) = self.playlist(playlist) else {
                 continue;
             };
-            let kept = |item: &Cue| matches!(item, Cue::Song { song, .. } if song == keep);
             let back: Vec<(usize, Cue)> = items
                 .iter()
                 .filter(|moved| now.items.get(moved.at).is_some_and(kept))
@@ -224,12 +324,21 @@ impl Songs {
                 Ok(())
             })?;
         }
+        let mut macro_steps = 0u32;
+        for held in &record.cued {
+            if held.by.swap(macros, timers, kept, &held.cue)?
+                && matches!(held.by, CuedBy::Step { .. })
+            {
+                macro_steps += 1;
+            }
+        }
         self.merges.delete(id)?;
         Ok(MergeUndone {
             song,
             back: record.merged.iter().map(|song| song.id.clone()).collect(),
             moved: count,
             edited,
+            macro_steps,
         })
     }
 

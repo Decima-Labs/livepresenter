@@ -104,7 +104,7 @@ function boxNode(e, item, at, here, theme, cqw) {
     box.append(picture);
     pickable(e, box, at, named("media", content.media)?.name ?? "Picture");
   }
-  if (e.box === at) box.append(...handles());
+  if (e.box === at && !(at === 0 && playsBehind([item]))) box.append(...handles());
   return box;
 }
 
@@ -205,12 +205,14 @@ function slideAdd(e, theme, kind, media) {
   });
 }
 
-// Later boxes draw over earlier ones, so the front is the end of the list.
+// Later boxes draw over earlier ones, so the front is the end of the list. A video playing behind the
+// slide stays at the very back, since it would stop anywhere else.
 function slideRestack(e, theme, front) {
   changeBoxes(e, theme, (items) => {
     const [item] = items.splice(e.box, 1);
-    if (front) items.push(item); else items.unshift(item);
-    e.box = front ? items.length - 1 : 0;
+    const to = front ? items.length : Number(playsBehind(items));
+    items.splice(to, 0, item);
+    e.box = to;
   });
 }
 
@@ -257,9 +259,11 @@ function formatBar(e, theme, items) {
     button("+ Shape", () => slideAdd(e, theme, "shape"), { disabled: full, "data-fmt": "shape" })];
   const content = items[e.box]?.content;
   if (!content) return parts;
+  const plays = playsBehind(items);
+  const behind = plays && e.box === 0;
   parts.push(el("span", { className: "sep" }),
-    button("Front", () => slideRestack(e, theme, true), { disabled: e.box === items.length - 1, "data-fmt": "front", title: "Bring to front" }),
-    button("Back", () => slideRestack(e, theme, false), { disabled: e.box === 0, "data-fmt": "back", title: "Send to back" }),
+    button("Front", () => slideRestack(e, theme, true), { disabled: behind || e.box === items.length - 1, "data-fmt": "front", title: behind ? "A video plays only behind the whole slide" : "Bring to front" }),
+    button("Back", () => slideRestack(e, theme, false), { disabled: e.box <= Number(plays), "data-fmt": "back", title: "Send to back" }),
     button("Delete", () => slideRemove(e, theme), { disabled: content.kind === "words", "data-fmt": "delete", title: content.kind === "words" ? "The slide's words stay; size or move them instead" : "Delete this box" }));
   const colour = (value) => {
     const node = el("input", { className: "input", type: "color", value, "data-fmt": "color", title: "Colour" });
@@ -367,6 +371,7 @@ function undoEdit(back) {
   if (!from.length) return;
   to.push(editSnapshot(e));
   Object.assign(e, JSON.parse(from.pop()), { box: null, typing: null, sel: null, anchor: null });
+  e.back = true;
   renderEditor();
   saveEdit();
 }

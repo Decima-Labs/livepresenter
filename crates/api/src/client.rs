@@ -44,12 +44,9 @@ fn stage_path(route: &str, asked: &StageQuery) -> String {
         format!("{route}?{}", query.join("&"))
     }
 }
-fn frame_path(route: &str, settled: bool) -> String {
-    if settled {
-        format!("{route}?settled=true")
-    } else {
-        route.to_owned()
-    }
+fn frame_path(route: &str, settled: bool, width: Option<u32>) -> String {
+    let width = width.map_or_else(String::new, |width| format!("&width={width}"));
+    format!("{route}?settled={settled}{width}")
 }
 
 /// Long enough to send a large file and for the engine to check and convert it.
@@ -165,7 +162,8 @@ pub struct Client {
 }
 
 impl Client {
-    /// Deletes stored items even while something names them, which the engine otherwise refuses.
+    /// Deletes stored items even while something names them, and stores songs with a video held still
+    /// in a slide's box, both of which the engine otherwise refuses.
     #[must_use]
     pub fn anyway(self, anyway: bool) -> Self {
         Self { anyway, ..self }
@@ -260,13 +258,13 @@ impl Client {
 
     /// The audience screen as it looks now or, with `settled`, only once it has finished moving
     /// to the slide that's live; while it still moves the engine answers `still_moving`.
-    pub fn audience_frame(&self, settled: bool) -> Result<Vec<u8>, ClientError> {
-        self.png(&frame_path(routes::AUDIENCE_FRAME, settled))
+    pub fn audience_frame(&self, settled: bool, wide: Option<u32>) -> Result<Vec<u8>, ClientError> {
+        self.png(&frame_path(routes::AUDIENCE_FRAME, settled, wide))
     }
 
     /// The stream screen, as `audience_frame` reads the audience screen.
-    pub fn stream_frame(&self, settled: bool) -> Result<Vec<u8>, ClientError> {
-        self.png(&frame_path(routes::STREAM_FRAME, settled))
+    pub fn stream_frame(&self, settled: bool, wide: Option<u32>) -> Result<Vec<u8>, ClientError> {
+        self.png(&frame_path(routes::STREAM_FRAME, settled, wide))
     }
 
     /// The audience screen once it has finished moving to the live slide, and whether it did before
@@ -326,6 +324,15 @@ impl Client {
 
     pub fn inputs(&self) -> Result<crate::inputs::VideoInputs, ClientError> {
         self.get_json(routes::INPUTS)
+    }
+
+    pub fn input_access(&self) -> Result<crate::inputs::CameraAccess, ClientError> {
+        self.get_json(routes::INPUT_ACCESS)
+    }
+
+    /// Has macOS ask for the camera, and answers before anyone at the Mac has.
+    pub fn input_ask(&self) -> Result<crate::inputs::CameraAccess, ClientError> {
+        self.post_json(routes::INPUT_ACCESS, &serde_json::json!({}))
     }
 
     pub fn screen_displays(&self) -> Result<crate::displays::Displays, ClientError> {
@@ -403,7 +410,7 @@ impl Client {
     fn settled(&self, route: &str) -> Result<(Vec<u8>, bool), ClientError> {
         const EVERY_MS: u16 = 200;
         for _ in 0..=crate::screens::TRANSITION_MAX_MS / EVERY_MS {
-            match self.png(&frame_path(route, true)) {
+            match self.png(&frame_path(route, true, None)) {
                 Err(ClientError::Refused {
                     code: Some(ProblemCode::StillMoving),
                     ..
@@ -858,7 +865,7 @@ impl Client {
     }
 
     pub fn song_add(&self, song: &Song) -> Result<Song, ClientError> {
-        self.post_json(routes::SONGS, song)
+        self.post_json(&format!("{}{}", routes::SONGS, self.asked()), song)
     }
 
     pub fn song_import(&self, import: &SongImport) -> Result<Song, ClientError> {
@@ -893,6 +900,9 @@ impl Client {
             self.base,
             routes::SONG.replace("{id}", &song.id.to_string())
         )));
+        if self.anyway {
+            request = request.query("anyway", "true");
+        }
         if let Some(was) = was {
             request = request.query("was", digest_of(was).map_err(ureq::Error::Json)?);
         }
@@ -1538,8 +1548,13 @@ impl Client {
         .read_json()?)
     }
 
+    /// The query that carries `anyway`.
+    fn asked(&self) -> &'static str {
+        if self.anyway { "?anyway=true" } else { "" }
+    }
+
     fn delete_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
-        let anyway = if self.anyway { "?anyway=true" } else { "" };
+        let anyway = self.asked();
         Ok(accept(
             self.authorized(self.agent.delete(format!("{}{path}{anyway}", self.base)))
                 .call()?,

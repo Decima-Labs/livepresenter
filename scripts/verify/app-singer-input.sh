@@ -7,7 +7,8 @@
 # without `outputs:admin` and an unarmed assistant are refused leaving singer.json as it was, that the choice survives
 # a restart, that Setup › Sound's Lead vocal picker lists the inputs, chooses one and its channel and shows the tone on
 # its meter, that an unplugged input shows as not connected by name, that None stops listening, and that an input
-# plugged in afterwards joins the picker
+# plugged in afterwards joins the picker, and that with the microphone blocked by macOS the picker says where to allow
+# it, with a button to it, and hears again once it's allowed
 # Owns: ^crates/engine/src/singer\.rs$
 # Owns: ^crates/engine/src/server/singer_routes\.rs$
 # Owns: ^crates/api/src/singer\.rs$
@@ -118,6 +119,18 @@ status picked "r['chosen'] == {'device': '$dante', 'name': 'Dante Virtual Soundc
 ask channel 'const c=d.$("#singerChannel");c.value="3";c.dispatchEvent(new Event("change"));await d.until(s=>s.channel==="3"&&/^-(1[5-9]|2[01]) dB$/.test(s.db))'
 status channel "r['chosen']['channel'] == 3" && [ -n "$(ui channel db)" ] && [ "$(ui channel db)" != Silent ] \
   && ok "choosing channel 3 in the app shows the tone on the Lead vocal meter at $(ui channel db)" || fail "choosing channel 3 in the app: $(cat "$evidence/channel.json")"
+
+setup_to "$inputs/access" echo blocked
+"$cli" singer choose "$dante" --channel 1 > /dev/null 2>> "$log"
+"$cli" singer choose "$dante" --channel 3 > /dev/null 2>> "$log"
+ask blocked 'await d.until(s=>s.state.includes("Privacy & Security › Microphone")&&!d.$("#singerAllow").hidden&&s.db==="Silent");d.$("#singerAllow").click();await d.until(()=>d.$("#toastText").textContent.includes("headless"))'
+hold 3
+status blocked "r['blocked'] is True and r['peak_db'] is None" && [ -z "$(ui blocked error)" ] && [ "$(grep -c "macOS is blocking the microphone" "$evidence/engine.log")" -le 2 ] \
+  && ok "with the microphone blocked the picker says where to allow it and offers to open it, and the log isn't filled with it" \
+  || fail "with the microphone blocked: $(cat "$evidence/blocked.json") engine $(head -c 300 "$evidence/status-blocked.json") logged $(grep -c "macOS is blocking the microphone" "$evidence/engine.log")"
+rm -f "${inputs:?}/access"
+wait_for "the tone once the microphone is allowed" loud level && status unblocked "r['blocked'] is False" \
+  && ok "allowed again, the tone is heard without choosing it again" || fail "allowed again: level $(level), $(head -c 300 "$evidence/status-unblocked.json")"
 
 inputs no
 ask unplugged 'await d.until(s=>s.state.startsWith("Not connected")&&s.inputs.includes("Dante Virtual Soundcard (not connected)")&&s.db==="Silent")'

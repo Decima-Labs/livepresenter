@@ -318,9 +318,11 @@ def main():
         parts["ppt/slides/_rels/slide2.xml.rels"] = rels(("rPic", "image", "../../../../../../etc/passwd", ""))
         write(parts, out)
     elif kind == "external":
-        parts["ppt/slides/_rels/slide2.xml.rels"] = rels(
-            ("rPic", "image", "file:///etc/passwd", ' TargetMode="External"')
+        parts["ppt/slides/_rels/slide5.xml.rels"] = rels(
+            ("rImg", "image", f"file://{sys.argv[3]}", ' TargetMode="External"')
         )
+        with open(sys.argv[3], "wb") as linked:
+            linked.write(parts["ppt/media/image1.png"])
         write(parts, out)
     elif kind == "oversized":
         parts["ppt/slides/slide1.xml"] = parts["ppt/slides/slide1.xml"] + "<!--" + " " * (9 << 20) + "-->"

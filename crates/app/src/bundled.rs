@@ -180,11 +180,16 @@ fn runs_replaced(dir: &Path, home: &Path) -> bool {
     runs == program && first.is_some_and(|inode| inode != now.ino().to_string())
 }
 
-/// The pid the engine file on `home` names and the program that pid runs.
-fn running(home: &Path) -> Option<(String, PathBuf)> {
+/// The pid the engine file on `home` names, new each time an engine starts.
+pub fn engine_pid(home: &Path) -> Option<u32> {
     let text = std::fs::read(home.join(livepresenter_api::home::ENGINE_FILE)).ok()?;
     let engine: livepresenter_api::EngineFile = serde_json::from_slice(&text).ok()?;
-    let pid = engine.pid.to_string();
+    Some(engine.pid)
+}
+
+/// The pid the engine file on `home` names and the program that pid runs.
+fn running(home: &Path) -> Option<(String, PathBuf)> {
+    let pid = engine_pid(home)?.to_string();
     let listed = Command::new("/bin/ps")
         .args(["-o", "comm=", "-p", &pid])
         .output()

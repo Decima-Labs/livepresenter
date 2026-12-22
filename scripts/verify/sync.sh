@@ -4,7 +4,7 @@
 # neither the key nor the code is in the folder, a log or the evidence. The key file is 0600. A wrong or short code, a
 # folder with no library, a library folder that is a link, and a second library over the first are refused with
 # nothing written, and a create whose key can't be saved takes back the folder it made without writing through a
-# linked key file; a library iCloud hasn't downloaded yet says to wait, and a conflicted copy of `library.json` beside
+# linked key file; a library iCloud hasn't downloaded yet says to wait, one a newer version made says to update, and a conflicted copy of `library.json` beside
 # it is ignored. A device's admin token and an assistant's token can't create or join (exit 5), though the assistant
 # reads the status. The second engine joins with the code in lower case; there `sync code` shows the same code to a
 # person's admin token and to no device, assistant or live:view token (exit 5). It holds the same key under its own
@@ -127,6 +127,15 @@ stdin="$files/code-lower" expect "$home_b" join-linked 1 "(sync_folder_refused)"
 setup mkdir -p "$files/cloud/LivePresenter Library"
 : > "$files/cloud/LivePresenter Library/.library.json.icloud"
 stdin="$files/code-lower" expect "$home_b" join-placeholder 1 "hasn't downloaded" "a library iCloud hasn't downloaded yet says to wait" sync join --folder "$files/cloud"
+setup mkdir -p "$files/newer/LivePresenter Library" "$files/newer-field/LivePresenter Library"
+setup python3 -I -c 'import json, sys
+header, later, extra = sys.argv[1:]
+made = json.load(open(header)) | {"region": "north"}
+json.dump(made, open(extra, "w"))
+json.dump(made | {"format": made["format"] + 1}, open(later, "w"))' "$header" "$files/newer/LivePresenter Library/library.json" "$files/newer-field/LivePresenter Library/library.json"
+for newer in newer newer-field; do
+  stdin="$files/code-lower" expect "$home_b" "join-$newer" 1 "newer LivePresenter" "a library a newer version made ($newer) says to update this one" sync join --folder "$files/$newer"
+done
 ls -A "$shared/LivePresenter Library" > "$evidence/library-files.txt"
 [ "$(cat "$evidence/library-files.txt")" = library.json ] && ok "create left only library.json in the folder, no unfinished file" || fail "the library folder holds $(tr '\n' ' ' < "$evidence/library-files.txt")"
 setup_to "$shared/LivePresenter Library/library (Booth's conflicted copy).json" printf 'not json'

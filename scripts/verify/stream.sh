@@ -10,6 +10,7 @@
 # for longer than two minutes, or back without FFmpeg, doesn't, and says the stream was cut off, the first still so after
 # another crash; one stopped on purpose, or killed once its stream was ended, doesn't, and warns of nothing; the
 # audience screen records meanwhile; an RTMPS server without TLS is named; bad starts, stops and bitrates are refused; a
+# macro's steps start the stream and end it; a
 # server answering with an object nested 250,000 deep is named and the engine stays up; when the screens change shape
 # mid-stream, as a 4:3 projector is plugged in, the stream goes on showing what they show, between black bars, while a
 # recording started then takes the new shape; no command line but the stub's holds the key.
@@ -278,6 +279,14 @@ stop_pid -KILL "$engine_pid"
 stop_pid "$stub_pid"
 start_engine
 stays_off ended-after "an engine killed once its stream was ended"
+macro() { printf '%s' "$2" | "$cli" macro add "$1" "$1" > /dev/null 2>> "$log" && "$cli" macro run "$1" > "$evidence/macro-$1.json" 2>&1; }
+stub "$rtmp_port" "$scratch/macro.flv"
+macro on-air '[{"area":"live","type":"start_stream","kbps":2500},{"area":"live","type":"start_stream"}]' && live_for macro 2 \
+  && ok "a macro starts the stream, and leaves one going as it is" || fail "a macro that starts the stream: $(cat "$evidence/macro-on-air.json")"
+macro off-air '[{"area":"live","type":"stop_stream"},{"area":"live","type":"stop_stream"}]' \
+  && status macro-off && holds "$evidence/status-macro-off.json" 'r["streaming"] is None and r["problem"] is None' \
+  && ok "a macro ends it, and is content with nothing streaming" || fail "a macro that ends the stream: $(cat "$evidence/macro-off-air.json")"
+stop_pid "$stub_pid"
 
 tls_port="$(free_port)"
 "$cli" stream set "rtmps://127.0.0.1:$tls_port/live" < "$scratch/key" > /dev/null 2>> "$log"

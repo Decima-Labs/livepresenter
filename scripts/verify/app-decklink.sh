@@ -4,8 +4,8 @@
 # the cards, offers every output for the audience screen and only the outputs that key for the words overlay, that
 # Save sends both with the connector, format and keying picked and each says it is sending, that the footer and the
 # Screens cards name the output each screen goes out on, that Not sent stops only that screen, that the engine's
-# refusal shows and the other screen carries on, that a stop made elsewhere shows, and that without Desktop Video the
-# pane says so.
+# refusal shows and the other screen carries on, that a stop made elsewhere shows, that an engine restarted unseen
+# has its cards listed once, and that without Desktop Video the pane says so.
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/app/
@@ -63,6 +63,18 @@ ask one "$(pick audience output $first)$(pick audience mode Hp50)"'d.$("#dlForm"
 [ "$(sent audience)" = "$first/sdi/Hp50/bgra_8bit" ] && [ "$(sent overlay)" = "$second/sdi/Hp59/external" ] \
   && ok "changing only the audience's format and Save leaves the words overlay sending" || fail "changing the audience alone: engine audience $(sent audience) overlay $(sent overlay), app $(cat "$evidence/one.json")"
 ask format "$(pick audience mode Hp59)"'d.$("#dlForm").requestSubmit();await d.until(s=>s.audience.includes("/Hp59/|Sending"))'
+
+kill -STOP "$app_pid"
+stop "$engine_pid"
+start_engine LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE="$cards;UltraStudio HD Mini|7|1|2" LIVEPRESENTER_DECKLINK_FAKE_FRAMES="$frames"
+wait_for "the new engine to send again" '[ -e "$frames/$first.frame" ] && [ -e "$frames/$second.frame" ]'
+kill -CONT "$app_pid"
+ask unseen 'await d.until(s=>s.card.includes("UltraStudio"))'
+[[ "$(ui unseen card)" == *"UltraStudio HD Mini"* ]] && [[ "$(ui unseen audience)" == "$first/sdi/Hp59/|Sending"* ]] \
+  && ok "after a restart the app never saw, already sending again, the pane names the cards the new engine has" || fail "after an unseen restart: $(cat "$evidence/unseen.json")"
+listed="$(cat "$frames/cards.calls")"
+ask relisted 'await d.hold(5000)'
+[ "$(cat "$frames/cards.calls")" -le $((listed + 1)) ] && ok "and leaves them alone from then on" || fail "after the restart the pane listed the cards $(($(cat "$frames/cards.calls") - listed)) times in 5 s of sending"
 
 ask stop "$(pick overlay output '')"'d.$("#dlForm").requestSubmit();await d.until(s=>s.overlay==="///|")'
 [ "$(sent overlay)" = None ] && [ "$(sent audience)" = "$first/sdi/Hp59/bgra_8bit" ] && [ ! -e "$frames/$second.frame" ] \

@@ -37,6 +37,7 @@ function renderStream() {
     put($("#strHealth"), faultText(str.fault));
     return;
   }
+  sayRun("stream", on ? `Stream ${on.state}` : "Stream ended", stopped);
   const going = str.streaming;
   const url = $("#strUrl");
   if (document.activeElement !== url && !url.dataset.dirty) url.value = str.url || "";
@@ -49,6 +50,7 @@ function renderStream() {
   btn.disabled = !going && !(str.url && str.key_kept);
   const health = $("#strHealth");
   health.dataset.state = going ? going.state : "";
+  health.setAttribute("aria-live", going ? "off" : "polite");
   put(health, going ? streamHealth(going) + (going.state === "live" || !str.problem ? "" : ` · ${str.problem}`)
     : str.problem ? `Stopped: ${str.problem}` : str.url && str.key_kept ? "Ready to go live" : "Save a server and stream key to go live");
 }

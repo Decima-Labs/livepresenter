@@ -112,7 +112,7 @@
             <div class="seg-ctl" role="group" aria-label="When it ends"><button type="button" data-loop="1" aria-pressed="false">Loop</button><button type="button" data-loop="0" aria-pressed="true">Stop at end</button><button type="button" data-loop="next" aria-pressed="false" title="Plays as it goes up, and when it ends the playlist's next item goes up, kept with this playlist item">Next</button></div>
           </div>
         </div>
-        <div class="empty-state" id="cueEmpty" hidden><b id="cueEmptyHead"></b><span id="cueEmptyWhy"></span><button class="btn sm primary" type="button" id="relinkBtn" hidden>Relink…</button><button class="btn sm" type="button" id="relinkAllBtn" hidden>Find missing files…</button><button class="btn sm primary" type="button" id="fillBtn" hidden>Fill with…</button><div id="fillPick" hidden><input class="input" id="fillFind" type="search" placeholder="Find in the library" aria-label="Find a song, presentation or picture to fill it with" autocomplete="off" spellcheck="false"><div id="fillList" role="list"></div></div><input type="file" id="relinkFile" hidden><input type="file" id="relinkFolder" webkitdirectory multiple hidden><input type="file" id="replaceFile" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.mp4,.mov,.m4v,.pptx,.pdf" hidden></div>
+        <div class="empty-state" id="cueEmpty" hidden><b id="cueEmptyHead"></b><span id="cueEmptyWhy"></span><button class="btn sm primary" type="button" id="relinkBtn" hidden>Relink…</button><button class="btn sm" type="button" id="relinkAllBtn" hidden>Find missing files…</button><button class="btn sm primary" type="button" id="fillBtn" hidden>Fill with…</button><div id="fillPick" hidden><input class="input" id="fillFind" type="search" placeholder="Find in the library" aria-label="Find a song, presentation or picture to fill it with" autocomplete="off" spellcheck="false"><div id="fillList" role="list"></div></div><input type="file" id="relinkFile" hidden><input type="file" id="relinkFolder" webkitdirectory multiple hidden><input type="file" id="replaceFile" accept=".png,.jpg,.jpeg,.heic,.heif,.webp,.bmp,.tif,.tiff,.mp4,.mov,.m4v,.pptx,.pdf" hidden></div>
         <div class="player" id="soundCue" hidden>
           <div class="ploptions"><button class="btn primary" type="button" id="soundPlay">Play</button><button class="btn" type="button" id="soundAll" hidden title="Plays every sound in this playlist from this one, each dissolving into the next, round and round"></button><button class="btn" type="button" id="soundFade">Fade out</button><span class="grow small" id="soundNow"></span></div>
         </div>
@@ -181,9 +181,9 @@
       <div class="livehead">
         <h2>Live</h2>
         <span class="onair off" id="onair">UNKNOWN</span>
-        <button class="logotog" type="button" id="logoBtn" aria-label="Logo" aria-pressed="false" disabled><span class="pic" id="logoPic" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><path d="M12 3.5 19 7v5.5c0 4-3 7-7 8.5-4-1.5-7-4.5-7-8.5V7z"/></svg></span><span class="wide">Logo <kbd>F12</kbd></span></button><input type="file" id="logoFile" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" hidden>
-        <span class="recpill" id="recPill" role="status" hidden><span class="recdot" aria-hidden="true"></span><span id="recPillTime"></span></span>
-        <span class="recpill" id="strPill" role="status" hidden><span class="recdot" aria-hidden="true"></span><span id="strPillTime"></span></span>
+        <button class="logotog" type="button" id="logoBtn" aria-label="Logo" aria-pressed="false" disabled><span class="pic" id="logoPic" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><path d="M12 3.5 19 7v5.5c0 4-3 7-7 8.5-4-1.5-7-4.5-7-8.5V7z"/></svg></span><span class="wide">Logo <kbd>F12</kbd></span></button><input type="file" id="logoFile" accept=".png,.jpg,.jpeg,.heic,.heif,.webp,.bmp,.tif,.tiff" hidden>
+        <span class="recpill" id="recPill" hidden><span class="recdot" aria-hidden="true"></span><span id="recPillTime"></span></span>
+        <span class="recpill" id="strPill" hidden><span class="recdot" aria-hidden="true"></span><span id="strPillTime"></span></span>
         <span class="onchip statechip" id="lookChip" hidden><span class="k" id="lookChipText"></span><button class="x" type="button" id="lookChipX" title="Back to Everything" aria-label="Back to Everything">×</button></span>
         <span class="onchip statechip" id="frozenChip" hidden><span class="k">Frozen</span><button class="x" type="button" id="frozenChipX" title="Unfreeze (U)" aria-label="Unfreeze">×</button></span>
         <button class="btn sm runfrom" type="button" id="runFromBtn" hidden><span id="runFromText"></span></button>
@@ -206,8 +206,8 @@
         </div>
       </div>
       <div class="nowplaying" id="nowPlaying" aria-label="Playing now"></div>
-      <div class="heard" id="heard" role="status" aria-label="What the lead vocal is singing" hidden><span class="k">Heard</span><span class="n" id="heardWords"></span><span class="sure" id="heardSure" title="How sure the speech model is of these words"></span><button class="check" type="button" id="singerSwitch" aria-pressed="false" title="When on, a clearer match in this playlist's songs goes live from the words heard, or another group of the live song when the singer skips" hidden>Switch</button></div>
-      <div class="onairstrip" id="onAirStrip" role="status" aria-label="On air besides the slide"></div>
+      <div class="heard" id="heard" role="group" aria-label="What the lead vocal is singing" hidden><span class="k">Heard</span><span class="n" id="heardWords"></span><span class="sure" id="heardSure" title="How sure the speech model is of these words"></span><button class="check" type="button" id="singerSwitch" aria-pressed="false" title="When on, a clearer match in this playlist's songs goes live from the words heard, or another group of the live song when the singer skips" hidden>Switch</button></div>
+      <div class="onairstrip" id="onAirStrip" role="group" aria-label="On air besides the slide"></div>
       <section class="clears" id="clears" aria-label="Clear" data-whole>
         <button class="clearall" type="button" id="clearAll" disabled title="Every screen to its blank look (F1, or Esc twice); Z puts it back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m9.5 9.5 5 5M14.5 9.5l-5 5"/></svg><span class="two"><span>Clear all</span><small id="clearAllMusic" hidden>and fades music</small></span><kbd>F1</kbd></button>
         <button class="layer" type="button" id="clearWords" disabled title="Take the words off and keep the background (F2); Z brings them back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h10M7 14h7"/></svg><span>Clear words</span><kbd>F2</kbd></button>
@@ -432,7 +432,7 @@
         </div>
         <span class="err" id="soundErr" role="alert" hidden></span>
         <div class="kvlist boxed" id="singerForm" hidden>
-          <div><span class="k grow">Lead vocal</span><span class="v small" id="singerState"></span><select class="input" id="singerInput" aria-label="The sound input the lead vocal arrives on"></select><select class="input" id="singerChannel" aria-label="The lead vocal's channel" hidden></select></div>
+          <div><span class="k grow">Lead vocal</span><span class="v small" id="singerState"></span><button class="btn sm" type="button" id="singerAllow" data-link="microphone-privacy" hidden>Open System Settings</button><select class="input" id="singerInput" aria-label="The sound input the lead vocal arrives on"></select><select class="input" id="singerChannel" aria-label="The lead vocal's channel" hidden></select></div>
           <div><span class="v grow">Choose the Dante Virtual Soundcard or Dante Via channel the lead singer's mic arrives on, so LivePresenter can follow the words sung. It listens on this Mac only. The first time you choose one it downloads a 574 MB speech model, so do that before Sunday, on good internet. In Run, Switch puts another playlist song or group up when the heard words clearly match it better than what's live.</span></div>
           <div class="meter" id="singerMeter" hidden><span class="k grow">Level</span><div class="rail" role="meter" id="singerBar" aria-label="Lead vocal level" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-60"><div class="fill" id="singerFill"></div></div><span class="small db" id="singerDb">Silent</span></div>
         </div>
@@ -642,7 +642,7 @@
       <div class="row" id="msgFields"></div>
       <p class="small" id="msgCounts" hidden></p>
       <p class="small" id="msgIdLine" hidden></p>
-      <div id="msgPrevWrap"><div class="lab">On the audience screen</div><div id="msgPrev"></div></div>
+      <div id="msgPrevWrap"><div class="lab">On the audience screen</div><div id="msgPrev"></div><div class="field"><label for="msgHide">Hide after, in seconds</label><input class="input" id="msgHide" type="number" min="1" max="300" placeholder="Stays"></div></div>
       <div class="empty-state" id="msgEmpty" hidden><b id="msgEmptyHead"></b><span id="msgEmptyWhy"></span><button class="btn sm" type="button" id="msgStarter" hidden>Add the Nursery message</button></div>
       <div id="msgNew" hidden>
         <div class="lab" id="msgNewLab">New message</div>

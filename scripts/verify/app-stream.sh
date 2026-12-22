@@ -10,6 +10,7 @@
 # status bar, as stopped, with why, but one its engine streams on with after a
 # crash warns of nothing, unless the engine was gone for more than two minutes, when it is named too; one ended while its server can't be reached warns of nothing. Forget takes
 # the key out of the Keychain. No log or evidence holds the key, and no keychain dialog opens during the run.
+# A screen reader is told once that it streams or records, not each second.
 # Paths: ^crates/app/
 # Paths: ^crates/engine/src/stream\.rs$
 # Paths: ^crates/engine/src/rtmp\.rs$
@@ -77,6 +78,8 @@ setup_to /dev/null "$cli" record start
 ask show 'd.$(".modes [data-mode=run]").click();await d.until(s=>s.run&&s.rec&&s.pill>="STREAM 0:00:0")'
 [[ "$(ui show pill)" == "STREAM 0:"* ]] && [ "$(ui show fits)" = True ] \
   && ok "back in the show a pill says $(ui show pill) beside REC, and the Live header still fits" || fail "the show while streaming and recording: $(cat "$evidence/show.json")"
+ask quiet 'if(d.$("#said").textContent!=="Recording started")throw new Error("said "+d.$("#said").textContent);'"$(quiet_for 3500)"
+[ -z "$(ui quiet error)" ] && ok "a screen reader is told the recording started, and not each second of either pill" || fail "the pills read aloud: $(cat "$evidence/quiet.json")"
 setup_to /dev/null "$cli" record stop
 ask setup 'd.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=record]").click();await d.until(s=>s.pane&&!s.rec)'
 

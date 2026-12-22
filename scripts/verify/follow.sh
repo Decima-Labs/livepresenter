@@ -7,7 +7,7 @@
 # a lower third, the look with its languages, words cleared off
 # a slide, the stage note, freeze and unfreeze, and a clear; a slide of a song only the main holds is named in
 # `waiting`; a camera both lose stays off the backup too once the main is cleared; a camera that sends the backup nothing holds up neither the main's next slide there nor
-# `follow take-over`. While following, the backup's
+# `follow take-over`. A message set to hide itself does so on a backup that took over. While following, the backup's
 # own Next and Show are refused (exit 4) and change nothing. When the main stops answering, the backup says it is
 # quiet and still follows, never taking over on its own, and hears the main again when it comes back. A restart
 # follows again. A device's token can't set, stop or take over (exit 5); a person's `follow take-over` keeps the main's slide, takes
@@ -254,6 +254,13 @@ on "$main" live clear > /dev/null
 wait_for "the backup to forget the camera" '[ -z "$(lost "$backup")" ]' 'lost "$backup"' && ok "a camera both lost is forgotten on the backup too once the main is cleared" || fail "the backup still waits for $(lost "$backup") after the main was cleared"
 on "$main" playlist go sunday 0 --slide 1 > /dev/null
 wait_for "the backup to show the main's slide after the camera" '[ "$(slide "$backup")" = harbour-lights/1 ]' 'live "$backup" live'
+on "$main" message show child-page --value "Child=Sam B" --hide-after 8 > /dev/null
+wait_for "the backup to show the main's timed message" '[ -n "$(live "$backup" message)" ]' 'live "$backup" message'
+on "$backup" follow take-over > /dev/null
+[ -n "$(live "$backup" message)" ] || fail "the timed message came down before the backup took over"
+wait_for "the timed message to hide itself on the backup" '[ -z "$(live "$backup" message)" ]' 'live "$backup" message' \
+  && ok "a message set to hide itself does so on a backup that took over" || fail "the timed message stayed on the backup: $(live "$backup" message)"
+on "$backup" follow resume > /dev/null
 
 expect "$backup" own-next 4 "(following)" "the backup's own Next is refused while it follows (exit 4)" live next
 expect "$backup" own-show 4 "(following)" "and so is its own Show" live show "From the backup"

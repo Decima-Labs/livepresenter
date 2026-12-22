@@ -6,7 +6,9 @@
 # sound at 48 kHz that holds the 660 Hz tone; with LIVEPRESENTER_NO_VIDEOTOOLBOX set, as when VideoToolbox won't encode,
 # status names libopenh264 for H.264 and libkvazaar for HEVC and ffprobe still reads each codec; HEVC and ProRes
 # recordings come out as HEVC and ProRes and name their encoders; a stop with nothing recording, an unknown format and
-# an unknown field are refused as problem JSON. An encoder that stops reading for 12 seconds, as on a Mac too busy to
+# an unknown field are refused as problem JSON. A macro's steps start a recording and stop it, and one already going or
+# already stopped doesn't hold up the steps after it. A playlist video set to play, whose macro stops a recording that is
+# slow to finish, plays at once, and one the operator goes on to meanwhile isn't started by it. An encoder that stops reading for 12 seconds, as on a Mac too busy to
 # run it, picks up again and finishes a movie as long as the recording. An engine killed mid-recording, as in a crash,
 # records on in a new file as it starts again and names the one the crash ended, which still plays; one stopped on
 # purpose records nothing as it starts again, and one that can't record on, with no FFmpeg or no word it can read of what
@@ -169,6 +171,54 @@ print(json.dumps({"samples":len(a),"peak":round(max(map(abs,a),default=0),3),"hz
   holds "$evidence/sound.json" 'r["samples"]>=60000 and r["hz660"]>0.1 and r["hz660"]>10*r["hz440"]' \
     && ok "the sound is the walk-in music's 660 Hz tone: $(cat "$evidence/sound.json")" || fail "the recorded sound: $(cat "$evidence/sound.json")"
 fi
+
+# A volunteer's macros start and stop the recording as their steps; one already done holds up none of the steps after it.
+macro() { printf '%s' "$3" | "$cli" macro add "$1" "$2" > /dev/null 2>> "$log" && "$cli" macro run "$1" > "$evidence/macro-$1.json" 2> "$evidence/macro-$1.err"; }
+macro roll "Start of service" '[{"area":"live","type":"start_recording","format":"hevc"},{"area":"live","type":"start_recording"},{"area":"live","type":"show_text","text":"Rolling"}]' \
+  && wait_for --within 60 "2 s of the macro's recording" "status macro-going && holds '$evidence/status-macro-going.json' 'r[\"recording\"][\"seconds\"]>=2'" "cat '$evidence/status-macro-going.json'"
+holds "$evidence/status-macro-going.json" 'r["recording"]["format"]=="hevc"' && "$cli" live status 2>> "$log" | grep Rolling > /dev/null \
+  && ok "a macro starts an HEVC recording, leaves one going as it is and runs on" || fail "a macro that starts a recording: $(cat "$evidence/macro-roll.json" "$evidence/macro-roll.err")"
+macro cut "End of service" '[{"area":"live","type":"stop_recording"},{"area":"live","type":"stop_recording"},{"area":"live","type":"show_text","text":"See you Sunday"}]'
+status macro-stopped
+file="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["last_file"] or "")' "$evidence/status-macro-stopped.json")"
+[ -s "$file" ] && probe macro "$file"
+holds "$evidence/status-macro-stopped.json" 'r["recording"] is None and r["problem"] is None' && "$cli" live status 2>> "$log" | grep "See you Sunday" > /dev/null \
+  && holds "$evidence/probe-macro.json" '[s["codec_name"] for s in r["streams"]]==["hevc","aac"]' \
+  && ok "a macro stops it, and runs on with nothing recording; the movie plays" || fail "a macro that stops a recording: $(cat "$evidence/macro-cut.json" "$evidence/macro-cut.err" "$evidence/status-macro-stopped.json")"
+
+# A closing video whose macro stops the recording, with an FFmpeg that ends only once told to, as one slow to finish a movie.
+stop_pid "$engine_pid"
+setup mkdir "$scratch/slow"
+setup mkfifo "$scratch/slow/finish"
+setup ln -s "$ffprobe" "$scratch/slow/ffprobe"
+setup_to "$scratch/slow/ffmpeg" printf '#!/bin/bash\n"%s" "$@"\ncode=$?\ncase " $* " in *" unix:"*) read -r _ < "%s" ;; esac\nexit $code\n' "$ffmpeg" "$scratch/slow/finish"
+setup chmod +x "$scratch/slow/ffmpeg"
+exec 5<> "$scratch/slow/finish"
+tools="$scratch/slow" start_engine engine-slow
+for video in closing after; do
+  make -f lavfi -i "testsrc2=s=320x180:r=30:d=60" -c:v mpeg4 -pix_fmt yuv420p "$files/$video.mp4"
+  setup_to /dev/null "$cli" media import "$files/$video.mp4" --id "$video"
+done
+printf '%s' '[{"area":"live","type":"stop_recording"}]' | setup_to /dev/null "$cli" macro add wrap "Wrap up"
+setup_to /dev/null "$cli" playlist create end "End"
+setup_to /dev/null "$cli" playlist add end '{"kind":"media","media":"closing","play":true,"macro":"wrap"}'
+setup_to /dev/null "$cli" playlist add end '{"kind":"media","media":"after"}'
+# up <name> <media> <True or False>: whether that video is live, and playing or not
+up() { "$cli" live status > "$evidence/live-$1.json" 2>> "$log" && holds "$evidence/live-$1.json" 'r["live"]["cue"]["media"]==sys.argv[3] and str(r["video"]["playing"])==sys.argv[4]' "$2" "$3"; }
+setup_to /dev/null record_api POST '{}'
+wait_for --within 60 "2 s of the recording to wrap up" "status before-wrap && holds '$evidence/status-before-wrap.json' 'r[\"recording\"][\"seconds\"]>=2'" "cat '$evidence/status-before-wrap.json'"
+"$cli" playlist go end 0 > "$evidence/go-closing.json" 2>&1 &
+go_pid=$!
+# The cue itself is given up on after 10 s, and must still be waiting when the operator goes on.
+wait_for --within 7 "the closing video to play" "up closing closing True" "cat '$evidence/live-closing.json'" && [ ! -s "$evidence/go-closing.json" ] \
+  && ok "a video whose macro stops the recording plays while the movie is still being finished" || fail "the closing video while its recording finishes: $(cat "$evidence/live-closing.json" "$evidence/go-closing.json")"
+"$cli" playlist go end 1 > /dev/null 2>> "$log" || fail "going on from the closing video: $(tail -n 2 "$log")"
+echo finished >&5
+wait "$go_pid" || fail "the closing video's cue: $(cat "$evidence/go-closing.json")"
+exec 5>&-
+hold 1
+up moved-on after False && ok "a video gone on to meanwhile, not set to play, stays on its first frame once the movie is finished" \
+  || fail "the next video once the recording finished: $(cat "$evidence/live-moved-on.json")"
 
 # VideoToolbox won't encode: the engine falls back to software H.264 (libopenh264) and HEVC
 # (libkvazaar). Planted by LIVEPRESENTER_NO_VIDEOTOOLBOX so the loop doesn't need a broken encoder.

@@ -11,6 +11,7 @@ use std::time::Duration;
 
 use libloading::Library;
 
+pub mod access;
 mod host;
 pub mod ndi;
 pub mod photo;

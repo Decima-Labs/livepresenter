@@ -16,13 +16,14 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post};
 use livepresenter_api::home::SINGER_FILE;
-use livepresenter_api::layouts::Items;
+use livepresenter_api::inputs::InputId;
+use livepresenter_api::layouts::{Content, Items, Opacity, ShapeKind};
 use livepresenter_api::library::{
-    Cue, MEDIA_FILE_MAX_BYTES, MediaId, MediaImport, MediaKind, PlaylistPlace, Scaling, Slide,
-    SlideList,
+    Cue, MEDIA_FILE_MAX_BYTES, MacroId, MediaId, MediaImport, MediaKind, PlaylistPlace, Scaling,
+    Slide, SlideList,
 };
-use livepresenter_api::lower_thirds::ShowLowerThird;
-use livepresenter_api::messages::{ShowMessage, ShownMessage};
+use livepresenter_api::lower_thirds::{HideAfter, ShowLowerThird};
+use livepresenter_api::messages::{ClearMessage, ShowMessage, ShownMessage};
 use livepresenter_api::props::{ClearProp, PROPS_MAX, ShowProp, ShownProp};
 use livepresenter_api::screens::{FrameQuery, SetLook};
 use livepresenter_api::sync::SyncMedia;
@@ -46,7 +47,7 @@ use crate::macros::Macros;
 use crate::media::{self, Media};
 use crate::messages::Messages;
 use crate::ndi::Ndi;
-use crate::render::{Picture, Placed, Scene};
+use crate::render::{Picture, Placed, Scene, fills_canvas};
 use crate::screen_looks::ScreenLooks;
 use crate::songs::Songs;
 use crate::sound_outputs::Outlet;
@@ -262,6 +263,8 @@ struct Shared {
     ticking: Arc<Mutex<Option<message_routes::Ticking>>>,
     /// How many times a lower third has gone up or come down.
     lower_thirds: Arc<AtomicU64>,
+    /// Counts each message put up or taken down.
+    message_changes: Arc<AtomicU64>,
     /// What is on the screens, kept for a crashed engine to put back.
     kept: Arc<kept::Keeper>,
 }
@@ -334,6 +337,7 @@ pub fn spawn(
         staging: Arc::default(),
         ticking: Arc::default(),
         lower_thirds: Arc::default(),
+        message_changes: Arc::default(),
         kept: Arc::new(kept::Keeper::new(beside(
             livepresenter_api::home::LIVE_FILE,
         ))),
@@ -940,7 +944,7 @@ async fn theme_import(
         Ok(theme) => theme,
         Err(response) => return *response,
     };
-    theme_saved(&caller, "imported", shared.themes.import(theme))
+    theme_saved(&shared, &caller, "imported", shared.themes.import(theme))
 }
 
 async fn theme_update(
@@ -966,13 +970,29 @@ async fn theme_update(
             "the id in the body must be the one in the path",
         );
     }
-    theme_saved(&caller, "updated", shared.themes.update(theme))
+    theme_saved(&shared, &caller, "updated", shared.themes.update(theme))
 }
 
-fn theme_saved(caller: &Caller, what: &str, outcome: Result<Theme, ImportError>) -> Response {
+/// Draws the stream with its theme as it is now kept, when that is the one just changed and the
+/// caller may change what is live.
+fn restyle_stream(shared: &Shared, caller: &Caller, theme: &ThemeId) {
+    if shared.settings.get().stream_theme.as_ref() == Some(theme)
+        && trusted(shared, caller, ArmedScope::LiveControl)
+    {
+        settings_routes::send_stream_theme(shared);
+    }
+}
+
+fn theme_saved(
+    shared: &Shared,
+    caller: &Caller,
+    what: &str,
+    outcome: Result<Theme, ImportError>,
+) -> Response {
     match outcome {
         Ok(theme) => {
             tracing::info!(by = caller.id, theme = theme.id.as_str(), "{what} a theme");
+            restyle_stream(shared, caller, &theme.id);
             Json(theme).into_response()
         }
         Err(error @ ImportError::Unknown(_)) => {
@@ -1011,6 +1031,7 @@ async fn theme_delete(
     match shared.themes.delete(&id) {
         Ok(theme) => {
             tracing::info!(by = caller.id, theme = id.as_str(), "deleted a theme");
+            restyle_stream(&shared, &caller, &id);
             Json(theme).into_response()
         }
         Err(error @ DeleteError::Starter(_)) => {
@@ -1173,6 +1194,40 @@ fn check_named(shared: &Shared, cue: &Cue) -> Result<(), Box<Response>> {
     Ok(())
 }
 
+/// A video filling the screen behind a slide's other boxes becomes the slide's background, since a
+/// background plays and a box shows only a video's first frame.
+fn play_behind(shared: &Shared, slide: &mut Slide) {
+    let Slide::Text {
+        background,
+        items: Some(items),
+        ..
+    } = slide
+    else {
+        return;
+    };
+    let mut boxes = items.items().to_vec();
+    let Some(first) = boxes.first_mut() else {
+        return;
+    };
+    let (Content::Media { media, .. }, Ok(clear)) = (&first.content, Opacity::try_from(0)) else {
+        return;
+    };
+    if !fills_canvas(first.frame) || !shared.media.is_video(media) {
+        return;
+    }
+    let video = media.clone();
+    // A slide's boxes are never none, so one that held only the video keeps a clear box.
+    first.content = Content::Shape {
+        shape: ShapeKind::Rectangle,
+        fill: livepresenter_api::theme::Rgb([0; 3]),
+        opacity: clear,
+    };
+    if let Ok(boxes) = Items::try_from(boxes) {
+        *background = Some(video);
+        *items = boxes;
+    }
+}
+
 fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
     let (code, detail) = match cue {
         Cue::Song {
@@ -1188,7 +1243,12 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
             |theme| shared.themes.find(theme),
             shared.settings.get().ccli_licence,
         ) {
-            Some(slides) => return Ok(slides),
+            Some(mut slides) => {
+                for slide in &mut slides {
+                    play_behind(shared, slide);
+                }
+                return Ok(slides);
+            }
             None => (
                 ProblemCode::SongNotFound,
                 format!("no song is called {song}; see livepresenter song list"),
@@ -1471,13 +1531,14 @@ async fn guard(
     mut request: Request,
     next: Next,
 ) -> Response {
+    let mut wait = None;
     let headers = request.headers();
     let path = request.uri().path().to_owned();
     let peer = request
         .extensions()
         .get::<axum::extract::ConnectInfo<SocketAddr>>()
-        .map(|info| info.0.ip());
-    let refused = match refusal(&shared, door, peer, headers) {
+        .map(|info| info.0);
+    let refused = match refusal(&shared, door, peer.map(|peer| peer.ip()), headers) {
         None => network_routes::closed(&shared, door).await,
         some => some,
     };
@@ -1517,9 +1578,16 @@ async fn guard(
             return problem(ProblemCode::Unauthorized, ProblemCode::Unauthorized.title());
         };
         request.extensions_mut().insert(caller);
+        let waiting = request.extensions_mut().remove::<remote_routes::Waiting>();
+        if let (Some(waiting), Some(peer)) = (waiting, peer) {
+            let (awaited, begun) = remote_routes::awaited(waiting, peer, request);
+            (request, wait) = (awaited, Some(begun));
+        }
     }
     request.extensions_mut().insert(door);
-    next.run(request).await
+    let response = next.run(request).await;
+    drop(wait);
+    response
 }
 
 /// A computer on the network with no token can send refusals as fast as it likes, so the log
@@ -2350,8 +2418,35 @@ async fn going_up(shared: &Shared, given: &LiveCmd) -> Result<(), Response> {
     Ok(())
 }
 
+/// Starts or stops the recording or the stream and answers with the live state. One already so is
+/// left as it is, so a macro runs on. FFmpeg can take many seconds to finish a movie, so the live
+/// turn goes free meanwhile and the operator's Next never waits on it.
+async fn capture(shared: &Shared, command: LiveCmd, turn: &Turn) -> Response {
+    *turn.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    let taps = shared.bus.taps();
+    let recording = taps.record.going().0.is_some();
+    let streaming = taps.stream.tap().going().0.is_some();
+    let by = "live command";
+    let done = match command {
+        LiveCmd::StartRecording(start) if !recording => {
+            record_routes::begin(shared, start, by).await
+        }
+        LiveCmd::StopRecording(_) if recording => record_routes::end(shared, by).await,
+        LiveCmd::StartStream(start) if !streaming => stream_routes::begin(shared, start, by).await,
+        LiveCmd::StopStream(_) if streaming => stream_routes::end(shared, by).await,
+        _ => StatusCode::OK.into_response(),
+    };
+    if !done.status().is_success() {
+        return done;
+    }
+    match ask(&shared.proxy, None, UserEvent::State).await {
+        Ok(state) => Json::<State>(state).into_response(),
+        Err(response) => response,
+    }
+}
+
 /// Carries out a command that leaves the live slide as it is.
-async fn perform_beside(shared: &Shared, command: LiveCmd) -> Response {
+async fn perform_beside(shared: &Shared, command: LiveCmd, turn: &Turn) -> Response {
     match command {
         LiveCmd::Play(_) => play_now(shared).await,
         LiveCmd::SetBackground(set) => set_background(shared, set.media).await,
@@ -2403,6 +2498,10 @@ async fn perform_beside(shared: &Shared, command: LiveCmd) -> Response {
             ProblemCode::InvalidRequest,
             "that command changes the live slide",
         ),
+        LiveCmd::StartRecording(_)
+        | LiveCmd::StopRecording(_)
+        | LiveCmd::StartStream(_)
+        | LiveCmd::StopStream(_) => capture(shared, command, turn).await,
     }
 }
 
@@ -2496,13 +2595,43 @@ async fn set_background(shared: &Shared, background: Option<MediaId>) -> Respons
     changed
 }
 
+/// Plays the video just put up if it is set to play, runs what is live's macros and starts its live
+/// input. A macro can wait many seconds, on a recording to finish, with the turn free for the
+/// operator to go on, so the video plays first and an input no longer live isn't started.
+async fn set_off(
+    shared: &Shared,
+    mut state: State,
+    autoplay: bool,
+    due: Vec<MacroId>,
+    input: Option<InputId>,
+    turn: Turn,
+) -> Response {
+    let video = if autoplay {
+        Some(play_now(shared).await)
+    } else {
+        None
+    };
+    // A slide's macros share this turn so a camera they show can let it go while starting.
+    let after = cue_macros::fire(shared, due, Arc::clone(&turn)).await;
+    if let Some(video) = video.filter(|video| after.is_none() || !video.status().is_success()) {
+        return video;
+    }
+    if let Some(now) = after {
+        state = now;
+    }
+    let input = input.filter(|input| input_routes::shown(&state.live) == Some(input));
+    input_routes::start(shared, input, turn)
+        .await
+        .unwrap_or_else(|| Json::<State>(state).into_response())
+}
+
 async fn perform_now(shared: &Shared, command: Command, turn: Turn) -> Response {
     let shared = shared.clone();
     let shown = match command {
         Command::Live(LiveCmd::ShowText(show)) => show_text(&shared, show),
         Command::Live(LiveCmd::ShowCue(show)) => show_cue(&shared, show),
         Command::Live(LiveCmd::Clear(_)) => Ok((Live::Nothing, None, None)),
-        Command::Live(other) => return perform_beside(&shared, other).await,
+        Command::Live(other) => return perform_beside(&shared, other, &turn).await,
     };
     let (live, look, layout) = match shown {
         Ok(shown) => shown,
@@ -2561,7 +2690,7 @@ async fn perform_now(shared: &Shared, command: Command, turn: Turn) -> Response 
     };
     let event = |reply| UserEvent::Show(live, scene, ticket.clone(), reply);
     match ask(&shared.proxy, Some(&ticket), event).await {
-        Ok(mut state) => {
+        Ok(state) => {
             // While following, the main logs the song; logging it here too would count it twice.
             if let Some(song) =
                 song.filter(|_| shared.follow.mode() != crate::follow::Mode::Following)
@@ -2583,16 +2712,7 @@ async fn perform_now(shared: &Shared, command: Command, turn: Turn) -> Response 
             if let Some(media) = backdrop.filter(|_| !carried) {
                 play_backdrop(&shared, media).await;
             }
-            // A slide's macros share this turn so a camera they show can let it go while starting.
-            if let Some(now) = cue_macros::fire(&shared, due, Arc::clone(&turn)).await {
-                state = now;
-            }
-            if autoplay {
-                return play_now(&shared).await;
-            }
-            input_routes::start(&shared, input, turn)
-                .await
-                .unwrap_or_else(|| Json::<State>(state).into_response())
+            Box::pin(set_off(&shared, state, autoplay, due, input, turn)).await
         }
         Err(response) => response,
     }
@@ -2620,12 +2740,7 @@ fn loop_videos(shared: &Shared, set: &SetLoop) {
 /// The background behind the live words, when it's a video.
 fn moving(shared: &Shared, background: Option<&MediaId>) -> Option<MediaId> {
     background
-        .filter(|media| {
-            matches!(
-                shared.media.slides(media).as_deref(),
-                Some([Slide::Video { .. }])
-            )
-        })
+        .filter(|media| shared.media.is_video(media))
         .cloned()
 }
 
@@ -2689,13 +2804,20 @@ async fn show_message(shared: &Shared, show: ShowMessage) -> Response {
                 message: ticking.message.clone(),
                 text,
                 values: ticking.values.clone(),
+                hide_after_s: show.hide_after_s,
             };
             *shared
                 .ticking
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner) =
                 Some(ticking).filter(|ticking| !ticking.timers.is_empty());
-            message(shared, Some(shown)).await
+            let response = message(shared, Some(shown)).await;
+            if let Some(after) = show.hide_after_s
+                && response.status().is_success()
+            {
+                hide_message(shared, after);
+            }
+            response
         }
         Some(Err(error)) => problem(ProblemCode::InvalidRequest, &error.to_string()),
         None => problem(
@@ -2703,6 +2825,21 @@ async fn show_message(shared: &Shared, show: ShowMessage) -> Response {
             "a timer the message reads didn't start",
         ),
     }
+}
+
+/// Takes the message now up down after the seconds asked, unless another has gone up or it was
+/// cleared first.
+fn hide_message(shared: &Shared, after: HideAfter) {
+    let up = shared.message_changes.load(Ordering::SeqCst);
+    let shared = shared.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(u64::from(after.seconds()))).await;
+        let turn = Arc::clone(&shared.live).lock_owned().await;
+        if shared.message_changes.load(Ordering::SeqCst) == up {
+            let clear = Command::Live(LiveCmd::ClearMessage(ClearMessage {}));
+            let _ = carry_out(&shared, clear, holding(turn)).await;
+        }
+    });
 }
 
 /// Takes one prop down, refusing one that isn't up, or all of them.
@@ -2846,7 +2983,9 @@ async fn lower_third(shared: &Shared, shown: Option<Box<(ShowLowerThird, Theme)>
 async fn message(shared: &Shared, shown: Option<ShownMessage>) -> Response {
     let ticket = Ticket::default();
     let event = |reply| UserEvent::Message(shown, ticket.clone(), reply);
-    match ask(&shared.proxy, Some(&ticket), event).await {
+    let state = ask(&shared.proxy, Some(&ticket), event).await;
+    shared.message_changes.fetch_add(1, Ordering::SeqCst);
+    match state {
         Ok(state) => Json::<State>(state).into_response(),
         Err(response) => response,
     }
@@ -3287,13 +3426,13 @@ async fn stream_frame(
 /// A screen's frame or, asked `?settled=true`, `still_moving` while it goes from one slide to the
 /// next, so a monitor that asks again never keeps a picture holding both.
 async fn settled_frame(shared: &Shared, shot: Shot, asked: FrameAsked) -> Response {
-    let Ok(Query(FrameQuery { settled })) = asked else {
+    let Ok(Query(FrameQuery { settled, width })) = asked else {
         return problem(
             ProblemCode::InvalidRequest,
-            "ask ?settled=true for a screen that has finished moving, or nothing for it as it is",
+            "ask ?settled=true for a screen that has finished moving, ?width= for a smaller picture, or nothing for it as it is",
         );
     };
-    match ask(&shared.proxy, None, |reply| UserEvent::Frame(shot, reply)).await {
+    match ask(&shared.proxy, None, |r| UserEvent::Frame(shot, width, r)).await {
         Ok(Ok(capture)) if settled && capture.moving() => problem(
             ProblemCode::StillMoving,
             "the screen is still moving to the next slide; ask again",
@@ -3308,7 +3447,7 @@ async fn settled_frame(shared: &Shared, shot: Shot, asked: FrameAsked) -> Respon
 }
 
 async fn frame(shared: &Shared, shot: Shot) -> Response {
-    match ask(&shared.proxy, None, |reply| UserEvent::Frame(shot, reply)).await {
+    match ask(&shared.proxy, None, |r| UserEvent::Frame(shot, None, r)).await {
         Ok(Ok(capture)) => png_response(capture, "frame capture failed").await,
         Ok(Err(message)) => {
             tracing::error!(error = message, "frame capture failed");

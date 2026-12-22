@@ -8,9 +8,10 @@ use axum::routing::{get, post};
 use axum::{Json, Router};
 use livepresenter_api::backups::{BackupReason, BackupRestore};
 use livepresenter_api::sync::SyncStatus;
-use livepresenter_api::{ProblemCode, Scope, routes};
+use livepresenter_api::{ArmedScope, ProblemCode, Scope, routes};
 
-use super::{Access, Shared, guarded, object_body, problem};
+use super::settings_routes::{send_outputs, send_stream_theme};
+use super::{Access, Shared, guarded, object_body, problem, trusted};
 use crate::backups::{Kept, RestoreError};
 use crate::home::unsaved;
 use crate::tokens::Caller;
@@ -111,12 +112,18 @@ async fn restore(
         );
     }
     let asked = backup.clone();
-    let restored = off_the_loop(shared, move |shared| {
+    let restored = off_the_loop(shared.clone(), move |shared| {
         shared.backups.restore(&kept(shared), &asked)
     });
     match restored.await {
         Ok(restored) => {
             tracing::info!(by = caller.id, id = %backup, undo = %restored.undo, "restored a backup");
+            if trusted(&shared, &caller, ArmedScope::LiveControl) {
+                send_stream_theme(&shared);
+            }
+            if trusted(&shared, &caller, ArmedScope::OutputsAdmin) {
+                send_outputs(&shared).await;
+            }
             Json(restored).into_response()
         }
         Err(error @ RestoreError::NotFound(_)) => {

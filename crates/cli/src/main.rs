@@ -64,7 +64,8 @@ struct Cli {
         hide_env_values = true
     )]
     token: Option<String>,
-    /// Delete a stored item even while something, such as a playlist, uses it
+    /// Delete a stored item even while something, such as a playlist, uses it, or put back a song that
+    /// holds a video in a small slide box
     #[arg(long, global = true)]
     anyway: bool,
     #[command(subcommand)]
@@ -308,6 +309,9 @@ enum SettingsAction {
         /// At most this many verses on a Bible slide; cleared, as many as fit
         #[arg(long)]
         verses_per_slide: Option<std::num::NonZeroU8>,
+        /// The translation Scripture opens in, such as kjv
+        #[arg(long)]
+        bible: Option<String>,
         /// The church's CCLI copyright licence number, shown in a song's copyright line
         #[arg(long)]
         ccli_licence: Option<livepresenter_api::settings::LicenceNumber>,
@@ -338,6 +342,7 @@ enum SettingsAction {
 #[derive(Debug, Clone, Copy, ValueEnum)]
 enum Clearable {
     VersesPerSlide,
+    Bible,
     CcliLicence,
     StreamTheme,
     SongTheme,
@@ -775,8 +780,20 @@ fn media_import(
     };
     let (id, name) = (MediaId::try_from(id)?, Label::try_from(name)?);
     if file.is_dir() {
-        let pictures = livepresenter_api::picture_folder::pictures(file)?;
-        return Ok(client.media_import_pictures(&id, &name, pictures)?);
+        let found = livepresenter_api::picture_folder::pictures(file)?;
+        let item = client.media_import_pictures(&id, &name, found.pictures)?;
+        if found.left_out > 0 {
+            writeln!(
+                std::io::stderr().lock(),
+                "{} in {}; only pictures come in",
+                match found.left_out {
+                    1 => "left out 1 file".to_owned(),
+                    many => format!("left out {many} files"),
+                },
+                file.display()
+            )?;
+        }
+        return Ok(item);
     }
     let opened =
         std::fs::File::open(file).with_context(|| format!("opening {}", file.display()))?;
@@ -969,6 +986,7 @@ fn settings(action: &SettingsAction, client: &Client) -> Result<String> {
         SettingsAction::Show => serde_json::to_string(&client.settings()?)?,
         SettingsAction::Set {
             verses_per_slide,
+            bible,
             ccli_licence,
             stream_theme,
             song_theme,
@@ -983,6 +1001,7 @@ fn settings(action: &SettingsAction, client: &Client) -> Result<String> {
                 .transpose()?;
             let given = json!({
                 "verses_per_slide": verses_per_slide,
+                "bible": bible,
                 "ccli_licence": ccli_licence,
                 "stream_theme": stream_theme,
                 "song_theme": song_theme,

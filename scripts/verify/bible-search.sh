@@ -4,12 +4,16 @@
 # 3` (verse 3 of a one-chapter book) and `2nd Cor 4`; a whole chapter leaves out a verse the translation lacks, and
 # the passage cues those verses as slides. `bible show loop jn 3.16-18 --slide 1` puts the passage's second slide live
 # in the bible-verse theme, labelled `John 3:18 LOOP`; a missing passage exits 3 and leaves the screens as they were,
-# and an unknown book is refused. A missing passage or translation exits 3, naming the passage written out. An unknown
+# and an unknown book is refused. Spaced chapters and verses read as such in a list (`jn 3 16, 18`), as do a trailing
+# `NIV` or `(NIV)`, a verse part (`3:16a`), a verse written `V16`,
+# `VV16-18`, `vs. 16` or `VERSES 16-18`, `I Cor`, `First Cor`, `Song of Sol` and Korean 장, 편, 절 and full-width
+# colons, while `John 3:1 4` is refused, never joined into 3:14, and so is
+# `JOHN 3:16, V18`, whose verse is never dropped as a translation's name. A missing passage or translation exits 3, naming the passage written out. An unknown
 # book, a range backwards, chapter 0, verse 999999, no chapter or `3::16` are refused with a fixed
 # message quoting none of it. `bible search` finds verses with every word, in any case or order, each matching words
 # that start with it, in canon order, with `more` past the limit, and `lord's` matches `LORD’S`, `Lords` and `Lord's`
 # while `ords` matches none of them, `amo dios` and `AMÓ ASÍ` match `Así amó Dios`, `ezechías` matches `Ezechîas`
-# written with a combining accent, and Korean words match by their start; punctuation alone, nine words, limit 0 or
+# written with a combining accent, Korean words match by their start and Chinese ones, written with no spaces, anywhere; punctuation alone, nine words, limit 0 or
 # 201, unknown or repeated keys, a bidi control, words over 200 characters, or a path-climbing id answer 422; a token
 # without `library:read` answers 403. Over MCP,
 # `bibles`, `bible_lookup` and `bible_search` are read-only tools with inline schemas that answer the same and refuse
@@ -70,7 +74,7 @@ setup python3 -I "$root/scripts/verify/make_bible.py" "$home/bibles/loop.lpb"
 "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
 wait_engine "$engine_pid" "$home" && ok "engine ready with a made-up translation (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
-setup_to "$home/marks.usfm" printf '\\id GEN\n\\c 1\n\\v 1 It is the LORD\xe2\x80\x99S day.\n\\v 2 Lords of all lands.\n\\v 3 Nothing to find here.\n\\v 4 Así amó Dios al mundo.\n\\v 5 Ezechi\xcc\x82as oyó.\n\\v 6 하나님이 세상을 사랑하사.\n\\v 7 The Lord\x27s own word.\n'
+setup_to "$home/marks.usfm" printf '\\id GEN\n\\c 1\n\\v 1 It is the LORD\xe2\x80\x99S day.\n\\v 2 Lords of all lands.\n\\v 3 Nothing to find here.\n\\v 4 Así amó Dios al mundo.\n\\v 5 Ezechi\xcc\x82as oyó.\n\\v 6 하나님이 세상을 사랑하사.\n\\v 7 The Lord\x27s own word.\n\\v 8 神爱世人。\n'
 "$cli" bible import --id marks --name "Loop marks" --license "Made up for this loop" "$home/marks.usfm" > /dev/null 2>> "$log"
 
 expect() {
@@ -93,6 +97,50 @@ expect lookup-forms 0 "r['reference'] == 'John 3:16-18'" "an abbreviation, a ful
 expect lookup-spaced 0 "r['reference'] == 'John 3:16'" "a space between chapter and verse reads as the colon, as ProPresenter takes it: jn 3 16" bible lookup loop "jn 3 16"
 expect lookup-spaced-range 0 "r['reference'] == 'John 3:16-18'" "a spaced chapter and verse take a range: John 3 16-18" bible lookup loop "John 3 16-18"
 expect lookup-same-chapter 0 "r['reference'] == 'John 3:16-18'" "a range written chapter to chapter within one chapter reads the same" bible lookup loop "JOHN 3:16-3:18"
+# reads <reference> <written>: the reference reads as the passage written out so, whether the translation has it or not.
+reads() {
+  local code
+  forms=$((forms + 1))
+  "$cli" bible lookup loop "$1" > "$evidence/form-$forms.out" 2> "$evidence/form-$forms.err"
+  code=$?
+  if { [ "$code" = 0 ] && holds "$evidence/form-$forms.out" "r['reference'] == '$2'"; } \
+    || [[ "$code" = 3 && "$(cat "$evidence/form-$forms.err")" = *"(passage_not_found): loop has no $2" ]]; then
+    ok "$1 reads as $2"
+  else
+    fail "$1 should read as $2: exit $code $(head -c 200 "$evidence/form-$forms.out") $(head -c 200 "$evidence/form-$forms.err")"
+  fi
+}
+forms=0
+reads "jn 3 16, 18" "John 3:16; 3:18"
+reads "john 3 16,18-20" "John 3:16; 3:18-20"
+reads "jn 1 1; 3 16" "John 1:1; 3:16"
+reads "jn 3 16 - 3 18" "John 3:16-18"
+reads "John 3:16-17 (NIV)" "John 3:16-17"
+reads "John 3:16 NIV" "John 3:16"
+reads "John 3:16 [RV1909]" "John 3:16"
+reads "John 3:16a" "John 3:16"
+reads "John 3:16b-18a, 20" "John 3:16-18; 3:20"
+reads "JOHN 3 V16" "John 3:16"
+reads "JOHN 3 V16-18" "John 3:16-18"
+reads "JOHN 3 VV16-18" "John 3:16-18"
+reads "John 3 vs. 16 NIV" "John 3:16"
+reads "JOHN 3 VERSES 16-18" "John 3:16-18"
+reads "I Cor 13:4" "1 Corinthians 13:4"
+reads "II Tim 1:7" "2 Timothy 1:7"
+reads "First Cor 13" "1 Corinthians 13"
+reads "I. Jn 4:8" "1 John 4:8"
+reads "1 JOHN 4" "1 John 4"
+reads "Song of Sol 2:1" "Song of Songs 2:1"
+reads "요 3장 16절" "John 3:16"
+reads "요 3장 16-18절" "John 3:16-18"
+reads "요 3장 16절~18절" "John 3:16-18"
+reads "시 23편" "Psalm 23"
+reads "요 3：16" "John 3:16"
+expect bad-gap 1 "a book, a chapter and maybe verses" "John 3:1 4 is refused, never read as John 3:14" bible lookup loop "John 3:1 4"
+expect bad-bracket 1 "no book of the 66-book canon" "John 3 (16) is refused, never read as the whole chapter" bible lookup loop "John 3 (16)"
+for lost in "JOHN 3 (V16)" "JOHN 3:16, V18" "JOHN 3:16; VV18-20" "JOHN 3:16 FF"; do
+  expect lost-verse 1 "no book of the 66-book canon" "$lost is refused, its verses never dropped as a translation's name" bible lookup loop "$lost"
+done
 expect lookup-psalm 0 "r['reference'] == 'Psalm 23' and r['passage'] == {'book': 'Ps', 'chapter': 23} and len(r['verses']) == 6" "Psalms 23 reads as the whole chapter, written Psalm 23" bible lookup loop Psalms 23
 expect lookup-chapter 0 "len(r['verses']) == 35 and 12 not in [v['verse'] for v in r['verses']]" "a whole chapter leaves out the verse the translation lacks" bible lookup loop John 3
 
@@ -138,6 +186,7 @@ expect search-accents 0 "[h['reference'] for h in r['hits']] == ['Genesis 1:4']"
 expect search-accented 0 "[h['reference'] for h in r['hits']] == ['Genesis 1:4']" "AMÓ ASÍ finds it too, in capitals with accents" bible search marks "AMÓ ASÍ"
 expect search-combining 0 "[h['reference'] for h in r['hits']] == ['Genesis 1:5']" "ezechías finds Ezechîas written with a combining accent" bible search marks ezechías
 expect search-hangul 0 "[h['reference'] for h in r['hits']] == ['Genesis 1:6']" "하나님 and a start of 사랑하사 find a Korean verse" bible search marks 하나님 사랑
+expect search-han 0 "[h['reference'] for h in r['hits']] == ['Genesis 1:8']" "世人 finds 神爱世人, a Chinese verse with no spaces between its words" bible search marks 世人
 expect search-no-words 1 "there are no words to look for" "words of punctuation alone are refused" bible search loop "..."
 expect search-many 1 "at most 8 words" "nine words are refused" bible search loop a b c d e f g h i
 expect search-limit 1 "1 to 200" "limit 0 is refused" bible search loop psalm --limit 0

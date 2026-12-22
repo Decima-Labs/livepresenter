@@ -42,6 +42,10 @@ const WORDS_FOR: Duration = Duration::from_secs(6);
 const HAND_WINS: Duration = Duration::from_secs(8);
 /// How long the engine waits before fetching or loading the model again after it failed.
 const RETRY: Duration = Duration::from_secs(30);
+/// How many reads in a row may fail before the model is let go of and loaded again.
+const MISREADS_MAX: u8 = 3;
+/// How long the download may send nothing before it counts as broken.
+const STALLED_FOR: Duration = Duration::from_secs(30);
 const WORDS_MAX_CHARS: usize = 300;
 
 /// Hears the chosen channel's sound from the ear and keeps the words the model last heard in it.
@@ -198,10 +202,18 @@ impl Speech {
     }
 
     /// Lets go of the model and waits for the thread to end, so the GPU it ran on is freed
-    /// before the process exits rather than torn down under it.
+    /// before the process exits rather than torn down under it. A thread still fetching the model
+    /// holds no GPU and may be waiting on the network, so it isn't waited for.
     pub fn stop(&self) {
-        self.lock().stopping = true;
+        let mut inner = self.lock();
+        inner.stopping = true;
+        let fetching = matches!(inner.model, SpeechState::Fetching { .. });
+        drop(inner);
         self.changed.notify_all();
+        if fetching {
+            tracing::info!("speech stopped while fetching the model");
+            return;
+        }
         let thread = self
             .thread
             .lock()
@@ -217,6 +229,7 @@ impl Speech {
     fn run(&self, dir: &Path, gpu: bool) {
         whisper_rs::install_logging_hooks();
         let mut model: Option<(WhisperContext, WhisperState)> = None;
+        let mut misreads = 0;
         loop {
             let mut inner = self.lock();
             while !inner.listening && !inner.stopping {
@@ -237,20 +250,7 @@ impl Speech {
                         model = Some(loaded);
                         self.lock().model = SpeechState::Ready;
                     }
-                    Err(error) => {
-                        let why = format!("{error:#}");
-                        tracing::warn!(why, "the speech model isn't ready");
-                        let mut inner = self.lock();
-                        inner.model = SpeechState::Failed { why };
-                        inner.retry = false;
-                        let (mut inner, _) = self
-                            .changed
-                            .wait_timeout_while(inner, RETRY, |inner| {
-                                !inner.retry && !inner.stopping
-                            })
-                            .unwrap_or_else(PoisonError::into_inner);
-                        inner.retry = false;
-                    }
+                    Err(error) => self.failed(&error),
                 }
                 continue;
             };
@@ -272,7 +272,9 @@ impl Speech {
             if peak_db(&window) < SUNG_DB {
                 continue;
             }
-            match words(context, state, &window) {
+            let read = words(context, state, &window);
+            misreads = if read.is_ok() { 0 } else { misreads + 1 };
+            match read {
                 Ok(Some(words)) => {
                     let mut inner = self.lock();
                     if inner.choice == choice {
@@ -285,14 +287,40 @@ impl Speech {
                     }
                 }
                 Ok(None) => {}
-                Err(error) => tracing::warn!("the speech model couldn't read: {error:#}"),
+                Err(error) if misreads < MISREADS_MAX => {
+                    tracing::warn!("the speech model couldn't read: {error:#}");
+                }
+                Err(error) => {
+                    model = None;
+                    misreads = 0;
+                    self.failed(&error);
+                }
             }
         }
     }
 
+    /// Says why the model can't be used, then waits until it is worth loading again.
+    fn failed(&self, error: &anyhow::Error) {
+        let why = format!("{error:#}");
+        tracing::warn!(why, "the speech model isn't ready");
+        let mut inner = self.lock();
+        inner.model = SpeechState::Failed { why };
+        inner.retry = false;
+        let (mut inner, _) = self
+            .changed
+            .wait_timeout_while(inner, RETRY, |inner| !inner.retry && !inner.stopping)
+            .unwrap_or_else(PoisonError::into_inner);
+        inner.retry = false;
+    }
+
     fn load(&self, dir: &Path, gpu: bool) -> Result<(WhisperContext, WhisperState)> {
         let path = self.fetch(dir)?;
-        self.lock().model = SpeechState::Loading;
+        let mut inner = self.lock();
+        if inner.stopping {
+            bail!("the engine is stopping");
+        }
+        inner.model = SpeechState::Loading;
+        drop(inner);
         let path = path
             .to_str()
             .context("the engine's folder isn't a path the speech model can load from")?;
@@ -324,8 +352,13 @@ impl Speech {
             Ok(url) if is_loopback(&url) => url,
             Ok(url) => bail!("{MODEL_URL_ENV} takes only http://127.0.0.1:<port>/…, not {url}"),
         };
-        self.lock().model = SpeechState::Fetching { percent: 0 };
-        tracing::info!("fetching the speech model, once");
+        self.fetching(0);
+        let part = dir.join(format!("{MODEL_FILE}.part"));
+        let (mut hash, mut got) = match hashed(&part) {
+            Ok((hash, got)) if got < MODEL_BYTES => (hash, got),
+            _ => (Sha256::new(), 0),
+        };
+        tracing::info!(from = got, "fetching the speech model, once");
         let agent: ureq::Agent = ureq::Agent::config_builder()
             .tls_config(
                 ureq::tls::TlsConfig::builder()
@@ -338,6 +371,7 @@ impl Speech {
             .max_redirects(4)
             .timeout_connect(Some(Duration::from_secs(15)))
             .timeout_recv_response(Some(Duration::from_secs(30)))
+            .timeout_per_read(Some(STALLED_FOR))
             .user_agent(format!(
                 "LivePresenter/{} (Decima Labs)",
                 env!("CARGO_PKG_VERSION")
@@ -346,38 +380,51 @@ impl Speech {
             .into();
         let response = agent
             .get(&url)
+            .header("Range", format!("bytes={got}-"))
             .call()
             .context("the speech model couldn't be fetched")?;
+        let carries_on = got > 0
+            && response
+                .headers()
+                .get("content-range")
+                .and_then(|range| range.to_str().ok())
+                .is_some_and(|range| range.starts_with(&format!("bytes {got}-")));
+        if !carries_on {
+            (hash, got) = (Sha256::new(), 0);
+        }
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(carries_on)
+            .write(true)
+            .truncate(!carries_on)
+            .open(&part)
+            .context("making the speech model's file")?;
         let mut body = response
             .into_body()
             .into_with_config()
-            .limit(MODEL_BYTES + 1)
+            .limit(MODEL_BYTES - got + 1)
             .reader();
-        let part = dir.join(format!("{MODEL_FILE}.part"));
-        let kept = (|| {
-            let mut file =
-                std::fs::File::create(&part).context("making the speech model's file")?;
-            let mut hash = Sha256::new();
-            let mut got: u64 = 0;
-            let mut buffer = vec![0u8; 1 << 20];
-            loop {
-                let read = body
-                    .read(&mut buffer)
-                    .context("the speech model stopped coming down")?;
-                if read == 0 {
-                    break;
-                }
-                if self.lock().stopping {
-                    bail!("the engine is stopping");
-                }
-                let bytes = buffer.get(..read).unwrap_or_default();
-                hash.update(bytes);
-                file.write_all(bytes).context("writing the speech model")?;
-                got += read as u64;
-                self.lock().model = SpeechState::Fetching {
-                    percent: u8::try_from((got * 100 / MODEL_BYTES).min(99)).unwrap_or(99),
-                };
+        let mut buffer = vec![0u8; 1 << 20];
+        let kept = loop {
+            // What came down before the connection broke, or the engine stopped, is carried on from.
+            let read = body
+                .read(&mut buffer)
+                .context("the speech model stopped coming down")?;
+            if self.lock().stopping {
+                bail!("the engine is stopping");
             }
+            let bytes = buffer.get(..read).unwrap_or_default();
+            hash.update(bytes);
+            got += read as u64;
+            self.fetching(got);
+            if let Err(error) = file.write_all(bytes) {
+                break Err(error).context("writing the speech model");
+            }
+            if read == 0 {
+                break Ok(());
+            }
+        }
+        .and_then(|()| {
             if got != MODEL_BYTES || crate::tokens::hex(&hash.finalize()) != MODEL_SHA256 {
                 bail!(
                     "the speech model that came down didn't match its pinned SHA-256, so it wasn't kept"
@@ -385,11 +432,17 @@ impl Speech {
             }
             file.sync_all().context("writing the speech model")?;
             std::fs::rename(&part, &path).context("keeping the speech model")
-        })();
+        });
         if kept.is_err() {
             let _ = std::fs::remove_file(&part);
         }
         kept.map(|()| path)
+    }
+
+    fn fetching(&self, got: u64) {
+        self.lock().model = SpeechState::Fetching {
+            percent: u8::try_from((got * 100 / MODEL_BYTES).min(99)).unwrap_or(99),
+        };
     }
 
     fn lock(&self) -> MutexGuard<'_, Inner> {
@@ -398,6 +451,12 @@ impl Speech {
 }
 
 fn matches_pin(path: &Path) -> Result<bool> {
+    let (hash, read) = hashed(path)?;
+    Ok(read == MODEL_BYTES && crate::tokens::hex(&hash.finalize()) == MODEL_SHA256)
+}
+
+/// The SHA-256 of what is in the file so far, and its length.
+fn hashed(path: &Path) -> Result<(Sha256, u64)> {
     let mut file =
         std::fs::File::open(path).with_context(|| format!("reading {}", path.display()))?;
     let mut hash = Sha256::new();
@@ -413,7 +472,7 @@ fn matches_pin(path: &Path) -> Result<bool> {
         hash.update(buffer.get(..got).unwrap_or_default());
         read += got as u64;
     }
-    Ok(read == MODEL_BYTES && crate::tokens::hex(&hash.finalize()) == MODEL_SHA256)
+    Ok((hash, read))
 }
 
 fn is_loopback(url: &str) -> bool {

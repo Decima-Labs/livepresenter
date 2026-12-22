@@ -7,7 +7,7 @@
 # for every Verse 1 slide sets the section's, Just this slide gives one slide its own, which its card in Run marks, a
 # row's right-click opens the list itself, and the group button's list sets the section again. A song sung
 # V1 C V2 C B C C marks each group's transition on its first chip only, so the arrangement stays on one line, and a
-# one-slide group with its own says which. Locked, the chip's right-click says why.
+# one-slide group with its own says which. Locked, the chip's right-click says why. The play mark on a chip is 24 pixels to press.
 # Paths: ^crates/app/ui/(app\.(js|css)|index\.html)$
 # Paths: ^scripts/verify/app-group-transition\.sh$
 loop=app-group-transition
@@ -70,6 +70,9 @@ ask undo "$cmdz"'await d.until(s=>s.toast.startsWith("Put Verse 1"))'
 wait_for "verse 1 to come back" '[ "$(moves verse-1)" = "- | - wipe:500 -" ]' "moves verse-1" \
   && [ "$(ui undo toast)" = "Put Verse 1 back to the screen's transition and one slide's own." ] \
   && ok "Command-Z puts back the group's transitions as they were, the slide's own wipe too, and says so" || fail "undoing the group's transition: verse $(moves verse-1), app $(cat "$evidence/undo.json")"
+
+ask play "$(chip 'Chorus')"'.click();await d.until(()=>d.$$("#cueArr .go").some(b=>!b.hidden));const go=d.$$("#cueArr .go").find(b=>!b.hidden).getBoundingClientRect();if(go.width<24||go.height<24)throw new Error("play is "+go.width+" by "+go.height)'
+[ -z "$(ui play error)" ] && ok "the play mark on the chip jumped to is 24 pixels to press" || fail "the play mark: $(cat "$evidence/play.json")"
 
 ask chip-set "$(right "$(chip 'Verse 1')")$(choose 'Dissolve 2 s')"'await d.until(s=>s.chips.includes("Verse 1 · Dissolve 2 s"));'"$(right "$(chip 'Chorus')")$(choose 'Push 1 s')"'await d.until(s=>s.chips.includes("Chorus · Push 1 s"))'
 ask reopened "$(right "$(chip 'Verse 1')")"

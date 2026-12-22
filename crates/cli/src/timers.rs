@@ -100,6 +100,7 @@ fn timer(args: TimerArgs) -> Result<Timer> {
     let fade_music_ms = args.fade_music.map(FadeMs::try_from).transpose()?;
     let at_zero = (go.is_some() || fade_music_ms.is_some() || args.then_next).then_some(AtZero {
         go,
+        item: None,
         fade_music_ms,
         next: args.then_next,
     });

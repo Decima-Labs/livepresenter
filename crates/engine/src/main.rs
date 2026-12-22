@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod access;
 mod app;
 mod audio;
 mod awake;
@@ -96,6 +97,9 @@ fn main() -> Result<ExitCode> {
     }
     if photo::requested() {
         return Ok(photo::serve());
+    }
+    if let Some((device, ask)) = access::requested() {
+        return Ok(access::serve(device, ask));
     }
     run().map(|()| ExitCode::SUCCESS)
 }

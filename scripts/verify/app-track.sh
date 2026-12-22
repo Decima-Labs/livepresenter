@@ -3,7 +3,7 @@
 # file in place of the speakers, and the operator app headless against it, through `app_drive.sh`. It checks that
 # Record times waits for a backing track; that picking the sound as the playlist song's backing track keeps it on the
 # item in the engine; that Record times plays the track with the song up, each Next keeps how far into the track it
-# was pressed, and Save times writes those times onto the item, keeping
+# was pressed and Back takes the last one off, and Save times writes those times onto the item, keeping
 # them to save again when the playlist changed elsewhere since it was read; and that the song then put up from the playlist has
 # its slides follow the saved times, as a Christmas Eve carol is run to the band's recording, while Record times waits
 # Paths: ^crates/app/
@@ -53,6 +53,8 @@ started="$(at)"
   && ok "Record times plays the track with the song's first slide up ($started)" || fail "recording: engine $started, app $(cat "$evidence/recording.json")"
 
 ask nexted 'await d.hold(1500);d.$("#nextBtn").click();await d.until(s=>s.record==="Save 1 time");await d.hold(1500);d.$("#nextBtn").click();await d.until(s=>s.record==="Save 2 times")'
+ask backed 'd.$("#backBtn").click();await d.until(s=>s.record==="Save 1 time");await d.hold(500);d.$("#nextBtn").click();await d.until(s=>s.record!=="Save 1 time")'
+[ "$(ui backed record)" = "Save 2 times" ] && ok "Back takes off the time of the slide it leaves, and Next keeps a new one" || fail "Back while recording: $(cat "$evidence/backed.json")"
 ask refused 'await invoke("playlist_add",{id:"eve",cue:{kind:"header",title:"Welcome"},at:0});d.$("#plRecord").click();await d.until(s=>s.err&&s.rows[0]==="Welcome")'
 [ "$(ui refused record)" = "Save 2 times" ] && [ "$(track)" = '{"media":"carol","slides_ms":[]}' ] \
   && ok "Save times after the playlist changed elsewhere is refused with the times kept to save again" || fail "a refused Save times: engine $(track), app $(cat "$evidence/refused.json")"

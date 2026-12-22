@@ -85,7 +85,7 @@ pub fn document() -> Value {
             "summary": "Capture the audience screen as it looks now",
             "x-scope": "live:view",
             "x-cli": "frame",
-            "parameters": [crate::screens::settled()],
+            "parameters": crate::screens::frame_queries(),
             "responses": ok("The frame", "image/png", json!({ "type": "string", "contentMediaType": "image/png" })),
         }}),
     );
@@ -637,8 +637,13 @@ fn add_songs(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, pr
         })
     };
     let body = json!({ "required": true, "content": { "application/json": { "schema": song } } });
-    let song_id = json!({ "name": "id", "in": "path", "required": true, "schema": generator.subschema_for::<SongId>().to_value() });
-    let id = json!([song_id]);
+    let named = json!({ "name": "id", "in": "path", "required": true, "schema": generator.subschema_for::<SongId>().to_value() });
+    let id = json!([named]);
+    let anyway = json!({
+        "name": "anyway", "in": "query", "required": false,
+        "description": "Store it even with a video in a slide's box that doesn't fill the screen behind the words, where it never plays, as when putting back a song that held one",
+        "schema": { "type": "boolean" },
+    });
     if let Some(Value::Object(songs)) = paths.get_mut(routes::SONGS) {
         songs.insert(
             "post".into(),
@@ -647,6 +652,7 @@ fn add_songs(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, pr
                 "summary": "Add a song to the library; one with the id of a song already there is refused",
                 "x-scope": "library:write",
                 "x-cli": "song add",
+                "parameters": [anyway],
                 "requestBody": body,
                 "responses": ok("The song as stored"),
             }),
@@ -668,7 +674,7 @@ fn add_songs(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, pr
                 "summary": "Replace a song; the id in the body must be the one in the path",
                 "x-scope": "library:write",
                 "x-cli": "song update",
-                "parameters": [song_id, { "name": "was", "in": "query", "description": "The SHA-256, as lowercase hex, of the song as it was read, written as JSON with sorted keys and no spaces; the change is refused with song_changed when the library holds another", "schema": { "type": "string" } }],
+                "parameters": [named, anyway, { "name": "was", "in": "query", "description": "The SHA-256, as lowercase hex, of the song as it was read, written as JSON with sorted keys and no spaces; the change is refused with song_changed when the library holds another", "schema": { "type": "string" } }],
                 "requestBody": body,
                 "responses": ok("The song as stored"),
             },

@@ -69,7 +69,7 @@ const app = {
   // The playlist slide a picture, video or live input went up over, which Next goes back to.
   setAside: null,
   background: null,
-  libraryLoading: false,
+  libraryLoading: null,
   libraryEdits: 0,
   // Settings writes saveSettings has sent and the engine hasn't answered yet.
   settingsWrites: 0,
@@ -214,13 +214,20 @@ function put(node, text) {
 
 // One polite voice for what changes without the operator: the live slide, an unplugged output, a timer. Each kind
 // is said only when it changes, never its first reading unless `fresh` (a timer that appears has just started), and
-// nothing before the first poll is drawn, so opening the app is quiet.
+// nothing before the first poll is drawn, so opening the app is quiet. `as` stands for text that moves by itself.
 const heard = new Map();
-function announce(kind, text, fresh = false) {
+let saying = [];
+function announce(kind, text, fresh = false, as = text) {
   if (!text) return;
   const was = heard.get(kind);
-  heard.set(kind, text);
-  if (app.hearing && was !== text && (was !== undefined || fresh)) put($("#said"), text);
+  heard.set(kind, as);
+  if (!app.hearing || was === as || (was === undefined && !fresh)) return;
+  // One redraw can change several things, and a second write would cut off the first.
+  if (saying.push(text) > 1) return;
+  queueMicrotask(() => {
+    put($("#said"), saying.join(". "));
+    saying = [];
+  });
 }
 
 function fill(node, key, parts) {
@@ -533,8 +540,10 @@ function slideFace(s) {
 
 // What's wrong with a cue before it goes live, as { label, head, why, relink }, or null when nothing is.
 function cueWarning(cue) {
-  const media = [cue?.media, cue?.background, cue?.track?.media].find((id) => id && app.missingMedia?.has(id));
-  const what = media === cue?.media ? "file" : media === cue?.background ? "background" : "backing track";
+  const own = (item) => item.uses.some((use) => use.song === cue?.song && (use.kind === "slide" || (use.kind === "song" && !cue.background)));
+  const media = [cue?.media, cue?.background, cue?.track?.media].find((id) => id && app.missingMedia?.has(id))
+    ?? (cue?.kind === "song" ? [...(app.missingMedia?.values() ?? [])].find(own)?.media : undefined);
+  const what = media === cue?.media ? "file" : media === cue?.background ? "background" : media === cue?.track?.media ? "backing track" : "own background or a picture on one of its slides";
   const shared = media && sharedMedia().find((item) => item.id === media);
   if (shared?.problem) {
     return { label: "Missing", head: "Not on this Mac", why: `Its ${what} is in the shared library but isn't here: ${shared.problem}. Choose Relink… to pick a copy of it yourself, or Find missing files… to pick a folder that holds one.`, relink: media };
@@ -547,8 +556,12 @@ function cueWarning(cue) {
   }
   const gone = cue?.kind === "song" && app.library.songs?.list && !named("songs", cue.song) ? "song"
     : cue?.kind === "scripture" && app.library.bibles?.list && !named("bibles", cue.bible) ? "Bible"
+    : cue?.kind === "layout" && lay.stored?.list && !lay.stored.list.some((layout) => layout.id === cue.layout) ? "layout"
     : cue?.kind === "timer" && app.timerNames && !app.timerNames.has(cue.timer) ? "timer" : null;
   if (gone) return { label: "Missing", head: `The ${gone} is gone`, why: `This ${gone} isn't in the library any more, so Next passes over it. Remove the item, or put another in its place.`, relink: null };
+  if (cue?.kind === "input" && app.inputs && !app.inputs.some((input) => input.input === cue.input)) {
+    return { label: "Not connected", head: "Not connected", why: "This camera or capture card wasn't connected when the app last looked, so Next passes over it. Plug it in, then choose Playlists to look again.", relink: false };
+  }
   if (cue?.kind === "placeholder") {
     return { label: "Not in library", head: "Not in the library", why: "It keeps its place in the playlist, but nothing in the library goes with it yet. Choose Fill with… to put a song, presentation, video or music in its place.", relink: false };
   }
@@ -573,10 +586,12 @@ function playlistBadges(playlist) {
   const warnings = playlist.items.map(cueWarning).filter(Boolean);
   const missing = warnings.filter((w) => w.label === "Missing").length;
   const arriving = warnings.filter((w) => w.arriving).length;
-  const unfilled = warnings.length - missing - arriving;
+  const unplugged = warnings.filter((w) => w.label === "Not connected").length;
+  const unfilled = warnings.length - missing - arriving - unplugged;
   return [
     ...(missing ? [warnBadge({ label: `${missing} missing`, why: "Some of what it needs isn't in this Mac's library." })] : []),
     ...(arriving ? [warnBadge({ label: `${arriving} arriving`, why: "Some of its media is still on its way from the shared library; the rest goes live now." })] : []),
+    ...(unplugged ? [warnBadge({ label: `${unplugged} not connected`, why: "Some of its cameras or capture cards aren't connected." })] : []),
     ...(unfilled ? [warnBadge({ label: `${unfilled} to fill`, why: "Some of its items have nothing from the library yet. Open each and choose Fill with…" })] : []),
   ];
 }
@@ -598,7 +613,10 @@ function row(key, title, meta, { current, live, onPick, warning = null }) {
 function markRow(button) {
   const [current, live] = button.marks();
   if (button.getAttribute("aria-current") !== String(current)) button.setAttribute("aria-current", String(current));
-  if (button.classList.contains("is-live") !== live) button.classList.toggle("is-live", live);
+  if (button.classList.contains("is-live") === live) return;
+  button.classList.toggle("is-live", live);
+  if (live) button.append(el("span", { className: "sr", "data-says": "live" }, ", live"));
+  else button.querySelector("[data-says=live]")?.remove();
 }
 
 function markShelf() {
@@ -720,7 +738,7 @@ function cueRow(cue, meta, from = null) {
   if (cue.kind === "media" && named("media", cue.media)?.kind === "audio") soundRow(button, cue.media, () => pickCue(cue, from, null, true));
   button.browse = () => (hintsInstead(cue, from) ? hintRow(from) : pickCue(cue, from));
   button.addEventListener("contextmenu", (event) => {
-    const lead = cueItems(cue, 0, from);
+    const lead = [...cueItems(cue, 0, from), ...(from && libraryReady() ? [{ label: "Remove from playlist", run: () => removeItem(from) }] : [])];
     if (cue.kind !== "song") {
       if (lead.length) openMenu(menuAt(event, button), lead);
       return event.preventDefault();
@@ -822,10 +840,9 @@ async function buildSample() {
     const song = await invoke("song_file_import", new TextEncoder().encode(SAMPLE_SONG), { headers: { "x-format": "songselect" } });
     const upload = await sendPicked(await sampleAnnouncement());
     const media = await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": mediaIdFor("welcome"), "x-name": "Welcome" } });
-    const bibles = shelfList("bibles");
-    const bible = bibles.find((b) => b.id === "kjv") ?? bibles[0];
+    const bible = defaultBible();
     const items = [{ kind: "song", song: song.id },
-      ...(bible ? [{ kind: "scripture", bible: bible.id, passage: { book: "John", chapter: 3, verses: { first: 16, last: 17 } } }] : []),
+      ...(bible ? [{ kind: "scripture", bible, passage: { book: "John", chapter: 3, verses: { first: 16, last: 17 } } }] : []),
       { kind: "media", media: media.id }];
     const playlist = await invoke("playlist_create", { name: "Sample service", items });
     storePlaylist(playlist);
@@ -952,6 +969,8 @@ function mediaShelf(items, find) {
 }
 
 function binNamer() {
+  queueMicrotask(() => app.namingBin && document.activeElement !== app.namingBin && app.namingBin.focus());
+  if (app.namingBin !== true) return app.namingBin;
   const input = el("input", { className: "input binname", type: "text", placeholder: "Folder name", maxLength: 80, "aria-label": "New folder's name" });
   const done = (keep) => {
     const name = input.value.trim();
@@ -964,8 +983,8 @@ function binNamer() {
     if (event.key === "Enter") { event.preventDefault(); done(true); }
     if (event.key === "Escape") { event.preventDefault(); done(false); }
   });
-  input.addEventListener("blur", () => { if (app.namingBin) done(true); });
-  queueMicrotask(() => input.focus());
+  input.addEventListener("blur", () => { if (app.namingBin && input.isConnected) done(true); });
+  app.namingBin = input;
   return input;
 }
 
@@ -1391,7 +1410,7 @@ async function turnOnce(id, how) {
   offerPlUndo(`${said} ⌘Z ${how === "flip" ? "flips" : "turns"} it back.`, back, asItCame(was) ? `Put ${item.name} back as it came.` : `Put ${item.name} back, ${turnText(was).toLowerCase()}.`);
 }
 
-const REPLACE_TAKES = { image: ".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff", video: ".mp4,.mov,.m4v", presentation: ".pptx,.pdf" };
+const REPLACE_TAKES = { image: ".png,.jpg,.jpeg,.heic,.heif,.webp,.bmp,.tif,.tiff", video: ".mp4,.mov,.m4v", presentation: ".pptx,.pdf" };
 const KIND_WORDS = { image: "a picture", video: "a video", presentation: "a presentation", audio: "a sound" };
 
 function fileKind(name) {
@@ -1448,7 +1467,7 @@ function offerReplaceUndo(id, old, name, turned, text) {
       await invoke("media_swap", { id, with: old });
       toast(turned ? `Put back ${name}, ${turned}` : `Put back ${name}`);
     } catch (fault) {
-      showError(faultText(fault));
+      return offerReplaceUndo(id, old, name, turned, `${name} wasn't put back: ${faultText(fault)} Undo tries again.`);
     }
     forgetMedia(old);
     await shownAgain(id);
@@ -1493,12 +1512,16 @@ function pickRelink(cue) {
 
 // The ids of a shelf's items the engine's live state says the audience screens show now: the
 // cue's song or media item (the logo is one), the slide's theme, its page or video, the picture
-// behind its words, the pictures in its layout's boxes, and every prop that's up.
+// behind its words, the pictures in its layout's boxes, every prop that's up, the timer item, the layout
+// and the message.
 function onScreen(shelf) {
   const live = app.live;
   const slide = live?.type === "cue" ? live.slide : null;
   if (shelf === "themes") return [live?.type === "text" ? live.theme : slide?.theme];
   if (shelf === "songs") return [live?.cue?.kind === "song" ? live.cue.song : null];
+  if (shelf === "timers") return [live?.cue?.kind === "timer" ? live.cue.timer : null];
+  if (shelf === "messages") return [app.message?.message];
+  if (shelf === "layouts") return [live?.layout, live?.cue?.layout, slide?.layout];
   if (shelf === "media") {
     const layout = slide?.kind === "layout" ? slide.layout : live?.layout;
     const boxes = [...(slide?.items ?? []), ...(lay.stored?.list?.find((l) => l.id === layout)?.items ?? [])];
@@ -1507,12 +1530,13 @@ function onScreen(shelf) {
   return [];
 }
 
-// Why an item can't be deleted now, as the toast says it: it's on a screen, playing, or in a
+// Why an item can't be deleted now, as the toast says it: it's on a screen, playing, counting, or in a
 // playlist. Null when nothing holds it.
 function heldBy(shelf, id, name) {
   const kind = { songs: "song", media: "media" }[shelf];
   if (onScreen(shelf).includes(id)) return `${name} is on screen now, so it can't be deleted.`;
   if (shelf === "media" && app.audio?.playing?.media === id) return `${name} is playing now, so it can't be deleted.`;
+  if (shelf === "timers" && app.timers.some((timer) => timer.timer === id && timer.running)) return `${name} is running now, so it can't be deleted. Reset it first.`;
   if (shelf === "playlists" && app.liveFrom?.playlist === id) return `What's on screen came from ${name}, so it can't be deleted.`;
   const holder = kind && shelfList("playlists").find((playlist) => playlist.items.some((cue) => (cue.kind === kind && cue[kind] === id) || (shelf === "media" && cue.track?.media === id)));
   return holder ? `${name} is in ${holder.name}, so it can't be deleted. Take it out of ${holder.name} first.` : null;
@@ -2011,22 +2035,20 @@ async function importDropped(files) {
   }
   for (const file of files) {
     const kind = importKind(file.name);
-    if (!DROPPED.includes(kind) || file.size > importLimit(kind)) {
-      left.push(file.name);
-      continue;
-    }
     try {
+      if (!DROPPED.includes(kind)) throw { detail: "Only pictures, video, sound, PDFs and PowerPoint come in this way." };
+      if (file.size > importLimit(kind)) throw overLimit(file, kind);
       came.push(await importDeck({ file, name: file.name }));
       cues.push({ kind: "media", media: came.at(-1).id });
-    } catch {
-      left.push(file.name);
+    } catch (fault) {
+      left.push(`${file.name}: ${faultText(fault)}`);
     }
   }
   app.lossy = came.filter(lossSaid);
   const lost = lossesSaid(came);
   if (lost) showError(lost);
   await loadLibrary();
-  if (left.length) toast(`Left out ${left.join(", ")}: only pictures, video, sound, PDFs and PowerPoint under the size limit come in this way.`);
+  if (left.length) toast(`Left out ${left.join(" ")}`);
   return { cues, lost };
 }
 
@@ -2069,6 +2091,7 @@ async function binDropped(into, given, files) {
   }
   showError(lost);
   if (stored) storePlaylist(stored, append ? undefined : inserted(at, rest.length));
+  askForCamera(...cues);
   toast(`Added ${cues.length === 1 ? cueLabel(cues[0]) : `${cues.length} item${cues.length === 1 ? "" : "s"}`} to ${playlist.name}`);
 }
 
@@ -2078,6 +2101,12 @@ function backdrop(items) {
   const { width, height } = canvasShape();
   const whole = first?.frame && first.frame.x === 0 && first.frame.y === 0 && first.frame.width === width && first.frame.height === height;
   return whole && first.content?.kind === "media" ? first.content.media : null;
+}
+
+// Whether a slide's first box is a video filling the screen behind the rest, the one place a video plays.
+function playsBehind(items) {
+  const media = backdrop(items);
+  return media !== null && named("media", media)?.kind === "video";
 }
 
 // A picture or video dropped on a song's slide fills the screen behind that slide's words, as its own look.
@@ -2659,8 +2688,16 @@ function onAirChips() {
   return chips;
 }
 
+// The timers and the live slide, which the logo is, are said where they are drawn.
+const SAID_LAYERS = { message: "Message", lower: "Lower third", props: "Props", sound: "Sound" };
+
 function renderOnAir() {
   const chips = onAirChips();
+  for (const [kind, name] of Object.entries(app.live === null ? {} : SAID_LAYERS)) {
+    const up = chips.find((chip) => chip.kind === kind);
+    const text = up ? `${up.k}: ${up.n}` : `${name} off`;
+    announce(`layer ${kind}`, text, false, up && kind === "message" ? shownAs(app.message) : text);
+  }
   const strip = $("#onAirStrip");
   fill(strip, JSON.stringify([chips.map((chip) => [chip.kind, chip.k]), !!describeLive(app.live)]), () => (chips.length
     ? chips.map((chip) => {
@@ -2731,7 +2768,10 @@ function markPick() {
     const item = sheet ? app.sheet?.[at] : { cue: app.pick.cue, off: app.slides?.off };
     const here = !!live && !!item?.cue && slidesKey(live.cue) === slidesKey(item.cue)
       && (!sheet || !app.liveFrom || (app.liveFrom.playlist === app.pick.playlist && app.liveFrom.at === at));
-    card.classList.toggle("is-live", here && i === live.index);
+    const up = here && i === live.index;
+    card.classList.toggle("is-live", up);
+    if (up) card.setAttribute("aria-current", "true");
+    else card.removeAttribute("aria-current");
     card.classList.toggle("is-next", aimed >= 0 ? i === aimed : here && i !== live.index && i === nextOn(item.off ?? [], live.index));
     card.disabled = locked;
   }
@@ -3073,11 +3113,20 @@ function sheetMenu(button, cue, at, from) {
   });
 }
 
+// The translation picked last, on this Mac or in the engine's settings, else the King James as the best known.
+function defaultBible() {
+  const held = shelfList("bibles").map((bible) => bible.id);
+  return [app.lastBible, app.settings?.bible, "kjv"].find((id) => held.includes(id)) ?? held[0];
+}
+
 function pickBible(bible) {
   // Going from one translation to another keeps the typed passage and opens it in the new one.
   if (app.pick.kind !== "bible") $("#ref").value = "";
   app.pick = { kind: "bible", bible, cue: null };
-  app.lastBible = bible;
+  if (bible !== defaultBible()) {
+    app.lastBible = bible;
+    if (app.settings) saveSettings({ bible }).catch((fault) => console.warn("The translation wasn't kept", fault));
+  }
   fillSecond();
   app.refTicket += 1;
   app.refFault = null;
@@ -3097,14 +3146,14 @@ function findPassage(bible, reference) {
 }
 
 // Enter in the Bible shelf's search box: a translation's name opens that translation, and anything else is a
-// reference opened in the last translation used, or the first, so "John 3:16" then Enter shows its slides.
+// reference opened in the last translation picked, so "John 3:16" then Enter shows its slides.
 function openTyped() {
   const find = $("#find").value.trim();
   const bibles = shelfList("bibles");
   const named = bibles.find((bible) => folded(bible.name).includes(folded(find)) || folded(bible.id) === folded(find));
   if (named) return pickBible(named.id);
-  const bible = bibles.find((b) => b.id === app.lastBible) ?? bibles[0];
-  if (bible) findPassage(bible.id, find);
+  const bible = defaultBible();
+  if (bible) findPassage(bible, find);
 }
 
 function pickWords() {
@@ -3117,10 +3166,14 @@ function pickWords() {
 // Read apart from the library: listing the Mac's cameras asks FFmpeg, too slow to hold up every shelf.
 async function loadInputs() {
   const read = await invoke("inputs").catch((fault) => ({ fault }));
-  app.inputs = read.inputs ?? app.inputs ?? [];
+  app.inputs = read.inputs ?? app.inputs;
   app.inputsFault = read.fault;
   app.loaded += 1;
   renderShelf();
+}
+
+function usesInputs() {
+  return shelfList("playlists").some((playlist) => playlist.items.some((cue) => cue.kind === "input"));
 }
 
 // Every settings write goes through here. A library read under way while the engine keeps one may hold the
@@ -3138,9 +3191,11 @@ async function saveSettings(change) {
   }
 }
 
-async function loadLibrary() {
-  if (app.libraryLoading) return;
-  app.libraryLoading = true;
+function loadLibrary() {
+  return (app.libraryLoading ??= readLibrary());
+}
+
+async function readLibrary() {
   const edits = app.libraryEdits;
   const [answers, missing] = await Promise.all([
     Promise.all(SHELVES.map((shelf) => invoke(shelf).then((body) => ({ list: (shelf === "media" ? readableMedia : (list) => list)(body[shelf]?.filter((item) => !app.leaving.has(item.id))) }), (fault) => ({ fault })))),
@@ -3157,10 +3212,15 @@ async function loadLibrary() {
   // The library is read again every 15 polls; drawing every shelf afresh each time when nothing
   // changed grew the web view by about 300 MB an hour with 200 songs.
   const held = (list, gone, kept) => JSON.stringify([list, gone && [...gone], kept]);
-  const timersNow = JSON.stringify([...(app.timerNames ?? [])]);
+  const layouts = (await invoke("layouts").catch(() => null))?.layouts;
+  if (layouts && !sameJson(layouts, lay.stored?.list)) {
+    lay.stored = { list: layouts };
+    fillLayoutPick();
+  }
+  const timersNow = JSON.stringify([[...(app.timerNames ?? [])], lay.stored?.list?.map((layout) => layout.id)]);
   const same = held(answers, missing, [settings ?? app.settings, links]) === held(SHELVES.map((shelf) => app.library[shelf]), app.missingMedia, [app.settings, app.pcoLinks])
     && app.timersDrawn === timersNow;
-  app.libraryLoading = false;
+  app.libraryLoading = null;
   // A rename or delete that landed while the shelves were being read is newer than what they said,
   // so that answer is dropped and the shelves read again.
   if (app.libraryEdits !== edits) return loadLibrary();
@@ -3199,6 +3259,7 @@ async function loadLibrary() {
   renderBiblePane();
   freshSlides();
   if (settings) offerWelcome();
+  if (!app.inputs && usesInputs()) loadInputs();
 }
 
 // The first launch offers three ways in, then where each screen goes. It's a card, not a sheet,
@@ -3718,10 +3779,15 @@ async function trackTime() {
   return status?.playing?.media === app.record?.media ? status.playing.position_ms : null;
 }
 
+// Each time belongs to the slide it brought up, so going back takes off the times past that slide, and a switched-off
+// slide Next steps over goes by a moment before the one it lands on.
 function keepTime(was, live, at) {
-  const key = app.record?.key;
-  if (at === null || cueKey(was.cue) !== key || cueKey(live?.cue) !== key || live.index <= was.index) return;
-  app.record.times.push(at);
+  const record = app.record;
+  if (!record || cueKey(was.cue) !== record.key || cueKey(live?.cue) !== record.key) return;
+  const { times } = record;
+  const past = at !== null && live.index > was.index;
+  times.splice(past ? live.index - 1 : live.index);
+  if (past) while (times.length < live.index) times.push(Math.max(0, at - (live.index - 1 - times.length)));
   renderTrack();
 }
 
@@ -4057,6 +4123,7 @@ async function addToPlaylist(playlist, replace, after = heldAt(playlist), unlive
   }
   $("#sheetPlaylist").close();
   storePlaylist(stored, replace ? undefined : inserted(landed), replace ? landed : undefined);
+  askForCamera(cue);
   if (at !== null) app.held = { playlist: playlist.id, at };
   if (replace) {
     const putBack = async () => cueKey(named("playlists", playlist.id)?.items[held]) === cueKey(cue) && swapItem(playlist.id, held, was);
@@ -4132,14 +4199,13 @@ async function createPlaylist() {
   toast(cue ? `Made ${made.name} with ${cueLabel(cue)} in it` : `Made ${made.name}`);
 }
 
-// Remove acts on the playlist item that's open. Undo puts it back whole, open and live again if it still was.
-async function removeItem() {
-  const from = app.pick.from;
+// Undo puts the item back whole, open and live again if it still was.
+async function removeItem(from = app.pick.from) {
   const list = from && named("playlists", from.playlist);
   const cue = list?.items[from.at];
   if (!cue || app.link !== "up") return;
   const { playlist, at } = from;
-  const open = app.pick.cue;
+  const open = app.pick.from?.playlist === playlist && app.pick.from.at === at ? app.pick.cue : null;
   const live = app.liveFrom?.playlist === playlist && app.liveFrom.at === at ? app.liveFrom : null;
   if (!await takeOut(playlist, at)) return;
   const back = async () => {
@@ -4152,7 +4218,7 @@ async function removeItem() {
     }
     storePlaylist(stored, inserted(at));
     if (live && !app.liveFrom && cueKey(liveCue()?.cue) === live.key) keepLiveFrom(live);
-    if (app.pick.cue === open && !app.pick.from) pickCue(cue, { playlist, at });
+    if (open && app.pick.cue === open && !app.pick.from) pickCue(cue, { playlist, at });
     return true;
   };
   offerPlUndo(`Removed ${cueLabel(cue)} from ${list.name}. ⌘Z puts it back.`, back, `Put ${cueLabel(cue)} back in ${list.name}`);
@@ -4402,10 +4468,13 @@ async function deleteTimer(timer) {
   });
 }
 
-// Deletes an item, once asked when something still uses it, then offers it back with Undo. `reload` reads its
-// list again after either; a delete that's refused says why in `box`, and one that didn't happen answers false.
+// Deletes an item that isn't on screen or running, once asked when something still uses it, then offers it back
+// with Undo. `reload` reads its list again after either; a delete that's refused says why in `box`, and one that
+// didn't happen answers false.
 async function deleteOffered(shelf, { id, name }, box, remove, restore, reload) {
-  sheetError(box, null);
+  const held = heldBy(shelf, id, name);
+  sheetError(box, held);
+  if (held) return false;
   let gone;
   try {
     if (!(await mayDelete(shelf, id))) return false;
@@ -4539,6 +4608,10 @@ const MACRO_STEP_KINDS = [
   { type: "show_message", label: "Show message", needs: "message" },
   { type: "show_text", label: "Show words", needs: "text" },
   { type: "show_lower_third", label: "Show lower third", needs: "name" },
+  { type: "start_recording", label: "Start recording" },
+  { type: "stop_recording", label: "Stop recording" },
+  { type: "start_stream", label: "Start streaming" },
+  { type: "stop_stream", label: "Stop streaming" },
   { type: "stage_note", label: "Stage note", needs: "text" },
   { type: "use_look", label: "Use look", needs: "look" },
   { type: "set_stage_layout", label: "Set stage layout", needs: "layout" },
@@ -4999,7 +5072,7 @@ async function openMacros() {
 const IMPORT_KINDS = {
   usr: "songselect", txt: "songselect", cho: "songselect", chordpro: "songselect", chopro: "songselect", crd: "songselect", xml: "songselect",
   pro: "propresenter", pro6: "propresenter", pptx: "pptx", pdf: "pdf",
-  png: "image", jpg: "image", jpeg: "image", webp: "image", bmp: "image", tif: "image", tiff: "image",
+  png: "image", jpg: "image", jpeg: "image", heic: "image", heif: "image", webp: "image", bmp: "image", tif: "image", tiff: "image",
   mp4: "video", mov: "video", m4v: "video", lpbundle: "bundle", key: "keynote",
   mp3: "audio", m4a: "audio", wav: "audio", aac: "audio", flac: "audio", ogg: "audio", aif: "audio", aiff: "audio",
 };
@@ -5053,6 +5126,10 @@ function importKind(name) {
 // Pictures and video share the media limit a PowerPoint has.
 function importLimit(kind) {
   return app.importLimits[kind] ?? app.importLimits.pptx;
+}
+
+function overLimit(file, kind) {
+  return { detail: `It's ${megabytes(file.size)}, and the most this kind of file can be is ${megabytes(importLimit(kind))}` };
 }
 
 // "verse-1" reads as "Verse 1".
@@ -5555,12 +5632,14 @@ function saveEdit(e = app.edit) {
   e.again = e.unsent = false;
   const kept = editKept(e);
   const song = editedSong(e);
+  const back = Boolean(e.back);
+  e.back = false;
   // A slide deleted takes its chords with it, which needs no saying.
   const had = editRows(e).reduce((n, r) => n + (e.chorded.get(r.key) ?? 0), 0);
   const saved = had > chordCount(song.sections) ? "Saved. Some chords went with the words you changed" : "Saved";
-  e.saving = invoke("song_replace", { song, opened: e.stored })
+  e.saving = invoke("song_replace", { song, opened: e.stored, back })
     .then((stored) => { app.liveSlidesFor = ""; Object.assign(e, kept, { stored, fault: null }); editLive(e.sung, e); return saved; },
-      (fault) => { e.unsent = fault?.kind !== "refused"; e.fault = e.unsent ? null : fault; return faultText(fault); })
+      (fault) => { e.back ||= back; e.unsent = fault?.kind !== "refused"; e.fault = e.unsent ? null : fault; return faultText(fault); })
     .then((said) => { e.saving = null; if (e.again) saveEdit(e); else editSettled(e, said); });
 }
 
@@ -6269,8 +6348,10 @@ async function importDeck(imp) {
   const name = labelFor(stem);
   for (let tries = 1; ; tries += 1) {
     try {
-      if (imp.folder) return await invoke("media_folder_import", { id: mediaIdFor(stem), name, folder: imp.folder });
-      return await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": mediaIdFor(stem), "x-name": encodeURIComponent(name) } });
+      const item = imp.folder ? await invoke("media_folder_import", { id: mediaIdFor(stem), name, folder: imp.folder })
+        : await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": mediaIdFor(stem), "x-name": encodeURIComponent(name) } });
+      app.libraryEdits += 1;
+      return item;
     } catch (fault) {
       if (fault?.code !== "media_exists" || tries >= 5) throw fault;
       await loadLibrary();
@@ -6410,7 +6491,7 @@ function renderImport() {
     $("#pptxH").textContent = head;
     $("#pptxWhy").textContent = why;
     const count = imp.pictures === undefined ? what : `${imp.pictures} picture${imp.pictures === 1 ? "" : "s"}`;
-    $("#pptxFileSize").textContent = `${count} · ${megabytes(imp.size)}`;
+    $("#pptxFileSize").textContent = `${count} · ${megabytes(imp.size)}${imp.left ? ` · ${imp.left} other file${imp.left === 1 ? "" : "s"} left out` : ""}`;
     $("#pptxImport").disabled = !ready || !imp.file;
     $("#pptxImport").textContent = imp.busy ? "Adding…" : `Add to ${mediaShelfFor(imp.kind) === "audio" ? "Audio" : "Media"}`;
   }
@@ -6456,7 +6537,7 @@ async function importFolder() {
   const picked = app.importing;
   try {
     const found = await invoke("picture_folder", { folder });
-    Object.assign(picked, { size: found.bytes, pictures: found.pictures, file: folder });
+    Object.assign(picked, { size: found.bytes, pictures: found.pictures, left: found.left_out, file: folder });
   } catch (error) {
     sheetError($("#pptxErr"), error);
   }
@@ -6525,9 +6606,9 @@ async function importBatch(files) {
 
 async function importRow(row) {
   row.said = "Importing…";
-  renderBatch();
+  redrawBatchRow(row);
   try {
-    if (row.file.size > importLimit(row.kind)) throw { detail: `It's ${megabytes(row.file.size)}, and the most this kind of file can be is ${megabytes(importLimit(row.kind))}` };
+    if (row.file.size > importLimit(row.kind)) throw overLimit(row.file, row.kind);
     if (row.kind in MEDIA_SHEET) {
       const lost = lossSaid(await importDeck(row));
       const shelf = mediaShelfFor(row.kind);
@@ -6548,7 +6629,18 @@ async function importRow(row) {
   } catch (fault) {
     Object.assign(row, { said: faultText(fault), ok: false });
   }
-  renderBatch();
+  redrawBatchRow(row);
+}
+
+function redrawBatchRow(row) {
+  $("#batchList").children[app.batch.rows.indexOf(row)]?.replaceWith(batchLine(row));
+  renderBatch(false);
+}
+
+function batchLine(row) {
+  const said = el("div", {}, el("span", { className: "grow" }, el("span", { className: "k" }, row.name), el("br"), el("span", { className: row.ok === false ? "v err" : "v" }, row.said)));
+  said.dataset.state = row.ok === null ? "waiting" : row.ok ? "done" : "failed";
+  return said;
 }
 
 // A whole ProPresenter folder comes over at once: its songs, then its playlists, each row saying
@@ -6680,14 +6772,14 @@ function broughtAction(row) {
   }
 }
 
-// The engine counts the songs as they land, so a library of a thousand shows how far it's got. A
-// retry redraws only the heading and bar, leaving the report under them as it is.
+// The app counts the songs and playlists as they land, so a library of a thousand shows how far it's got.
+// A retry redraws only the heading and bar, leaving the report under them as it is.
 async function countBrought(batch) {
   const busy = () => batch.running || batch.retrying;
   while (busy()) {
     const songs = await invoke("propresenter_bring_progress").catch(() => null);
     if (!busy()) return;
-    if (songs?.total) batch.progress = songs;
+    if (songs?.total || songs?.playlists) batch.progress = songs;
     renderBatch(!batch.retrying);
     await new Promise((done) => setTimeout(done, 250));
   }
@@ -6766,14 +6858,20 @@ async function saveBringReport() {
   }
 }
 
+// What a bring is on: its songs, then its playlists once every song has landed.
+function bringCount(songs) {
+  if (songs?.playlists && songs.done === songs.total) return { done: songs.playlists_done, total: songs.playlists, noun: "playlist" };
+  return { done: songs?.done ?? 0, total: songs?.total ?? 0, noun: "song" };
+}
+
 // What the bring brought, leaving out what was already here: "Brought over 40 of 41 songs and 3 playlists".
 function bringHeading(batch) {
-  const { done, total } = batch.progress ?? {};
-  const of = total ? ` ${done.toLocaleString("en-US")} of ${counted(total, "song")}` : "";
-  if (batch.stopping && (batch.running || batch.retrying)) return `Stopping after this song…${of}`;
+  const { done, total, noun } = bringCount(stoppedShort(batch) ? batch.songs : batch.progress);
+  const of = total ? ` ${done.toLocaleString("en-US")} of ${counted(total, noun)}` : "";
+  if (batch.stopping && (batch.running || batch.retrying)) return `Stopping…${of}`;
   if (batch.running) return of ? `Bringing over…${of}` : "Bringing over from ProPresenter…";
   if (batch.retrying) return `${batch.rest ? "Bringing over the rest…" : "Trying again…"}${of}`;
-  if (stoppedShort(batch)) return `Stopped after ${batch.songs.done.toLocaleString("en-US")} of ${counted(batch.songs.total, "song")}`;
+  if (stoppedShort(batch)) return `Stopped after${of}`;
   const fresh = batch.rows.filter((row) => !row.already);
   const [lists, songs] = [fresh.filter(isPlaylistRow), fresh.filter((row) => !isPlaylistRow(row))];
   const landed = lists.filter((row) => row.ok).length;
@@ -6793,10 +6891,10 @@ function isPlaylistRow(row) {
   return row.name.includes(" › ");
 }
 
-// A bring stopped short never reaches the playlists, so when the library holds some the sheet says so beside the
-// button that brings the rest.
+// A bring stopped before the playlists, or among them, says so beside the button that brings the rest.
 function stoppedNote(batch) {
-  return stoppedShort(batch) && batch.songs.playlists ? "It stopped before the playlists. Bring over the rest to add them." : "";
+  if (!stoppedShort(batch) || !batch.songs.playlists) return "";
+  return `It stopped before the ${batch.songs.playlists_done ? "other " : ""}playlists. Bring over the rest to add them.`;
 }
 
 // Years of files brought over at once often hold the same song twice, so the report offers to tidy them.
@@ -6827,7 +6925,7 @@ function renderDupes() {
   const groups = app.dupes ?? [];
   const many = (n, one, more = `${one}s`) => `${n} ${n === 1 ? one : more}`;
   $("#dupesSaid").textContent = groups.length
-    ? `${many(groups.length, "song")} came in more than once. Pick the copy to keep in each, then Merge: playlists move over to it, and it gains the others' arrangements and translations.`
+    ? `${many(groups.length, "song")} came in more than once. Pick the copy to keep in each, then Merge: playlists and macros move over to it, and it gains the others' arrangements and translations.`
     : "No song in the library came in more than once.";
   $("#dupesList").replaceChildren(...groups.map((group, g) => {
     const rows = group.songs.map((song, n) => {
@@ -6857,8 +6955,8 @@ async function mergeDupes(group, button) {
   (app.mergeUndos ??= []).push(merged.undo);
   app.dupes = app.dupes.filter((other) => other !== group);
   renderDupes();
-  const moved = merged.moved ? `, moving ${merged.moved} playlist item${merged.moved === 1 ? "" : "s"} to it` : "";
-  $("#dupesSaid").textContent = `Merged ${merge.length === 1 ? "a copy" : `${merge.length} copies`} into ${merged.song.title}${moved}.`;
+  const moved = [[merged.moved, "playlist item"], [merged.macro_steps, "macro step"]].filter(([n]) => n).map(([n, noun]) => counted(n, noun)).join(" and ");
+  $("#dupesSaid").textContent = `Merged ${merge.length === 1 ? "a copy" : `${merge.length} copies`} into ${merged.song.title}${moved && `, moving ${moved} to it`}.`;
   renderDupesUndo();
   await loadLibrary();
 }
@@ -6872,7 +6970,7 @@ async function undoMerge() {
     const back = await invoke("song_merge_undo", { undo: { undo } });
     app.mergeUndos.pop();
     await openDuplicates();
-    $("#dupesSaid").textContent = `Took the merge back: ${back.song.title} ${back.edited ? "was edited since, so it stays as it is now; its copies and playlist items are back" : "is as it was, with its copies and playlist items"}.`;
+    $("#dupesSaid").textContent = `Took the merge back: ${back.song.title} ${back.edited ? "was edited since, so it stays as it is now; its copies, playlist items and macro steps are back" : "is as it was, with its copies, playlist items and macro steps"}.`;
   } catch (fault) {
     $("#dupesSaid").textContent = `The merge wasn't taken back: ${faultText(fault)}`;
   }
@@ -6908,7 +7006,7 @@ function renderBatch(rows = true) {
   const busy = batch.bringing && (batch.running || !!batch.retrying);
   if (batch.bringing) $("#batchH").textContent = bringHeading(batch);
   else $("#batchH").textContent = batch.running ? `Importing… ${done.length} of ${n} done` : `Imported ${good} of ${n} file${n === 1 ? "" : "s"}`;
-  const songs = busy ? batch.progress : null;
+  const songs = busy && batch.progress ? bringCount(batch.progress) : null;
   $("#batchBar").hidden = !songs;
   if (songs) {
     $("#batchFill").style.width = `${(100 * songs.done) / songs.total}%`;
@@ -6926,8 +7024,7 @@ function renderBatch(rows = true) {
   if (!rows) return;
   const report = batch.bringing && !batch.running && batch.rows.length > 0;
   const line = (row) => {
-    const said = el("div", {}, el("span", { className: "grow" }, el("span", { className: "k" }, row.name), el("br"), el("span", { className: row.ok === false ? "v err" : "v" }, row.said)));
-    said.dataset.state = row.ok === null ? "waiting" : row.ok ? "done" : "failed";
+    const said = batchLine(row);
     const action = report && row.ok && row.left?.length ? broughtAction(row) : null;
     if (action) said.append(action);
     return said;
@@ -7672,7 +7769,8 @@ async function showPage() {
   const msg = pickedMessage();
   if (!msg || $("#pageShow").disabled) return;
   const values = Object.fromEntries(typedBlanks(msg.text).map((name) => [name, app.msgValues[name].trim()]));
-  const fault = await send({ area: "live", type: "show_message", message: msg.id, values });
+  const hide = Number($("#msgHide").value);
+  const fault = await send({ area: "live", type: "show_message", message: msg.id, values, ...(hide ? { hide_after_s: hide } : {}) });
   sheetError($("#pageErr"), fault);
   if (fault) return;
   app.msgValues = {};
@@ -7824,6 +7922,7 @@ function renderPlayer() {
   scrub.setAttribute("aria-disabled", String(!up || !live || !length));
   scrub.setAttribute("aria-valuemax", String(length ?? 0));
   scrub.setAttribute("aria-valuenow", String(Math.round(at)));
+  scrub.setAttribute("aria-valuetext", length ? `${clockText(Math.floor(at / 1000))} of ${clockText(Math.floor(length / 1000))}` : "No video");
   const share = length ? `${(at / length) * 100}%` : "0%";
   $("#scrubFill").style.width = share;
   $("#scrubKnob").style.left = share;
@@ -7972,18 +8071,18 @@ function playedMs(item) {
   return (item.end_ms ?? item.duration_ms) - (item.start_ms ?? 0);
 }
 
-// "1:05", "1:05.5" or "65" seconds, as milliseconds; "" is no trim, and anything else is NaN.
+// "1:15:00", "1:05", "1:05.5" or "65" seconds, as milliseconds; "" is no trim, and anything else is NaN.
 function clockMs(text) {
   const t = text.trim();
   if (!t) return null;
-  const m = /^(?:(\d+):)?(\d+(?:\.\d+)?)$/.exec(t);
-  return m ? Math.round(((Number(m[1] ?? 0) * 60) + Number(m[2])) * 1000) : NaN;
+  const m = /^(?:(?:(\d+):)?(\d+):)?(\d+(?:\.\d+)?)$/.exec(t);
+  return m ? Math.round((Number(m[1] ?? 0) * 3600 + Number(m[2] ?? 0) * 60 + Number(m[3])) * 1000) : NaN;
 }
 
 function trimText(ms) {
   if (ms == null) return "";
-  const tenths = Math.round(ms / 100) % 10;
-  return clockText(Math.floor(ms / 1000)) + (tenths ? `.${tenths}` : "");
+  const tenths = Math.round(ms / 100);
+  return clockText(Math.floor(tenths / 10)) + (tenths % 10 ? `.${tenths % 10}` : "");
 }
 
 // Scaling, start and end belong to the media item, as volume does, so every cue of it follows.
@@ -8130,8 +8229,17 @@ function thumbsInView(root) {
   return thumbsSeen.get(root);
 }
 function mediaThumb(id) {
-  if (!mediaThumbs.has(id)) mediaThumbs.set(id, pngUrl("media_thumbnail", { id }).catch(() => null));
+  if (!mediaThumbs.has(id)) mediaThumbs.set(id, pngUrl("media_thumbnail", { id }).catch((fault) => {
+    if (fault?.kind !== "refused") mediaThumbs.delete(id);
+    return null;
+  }));
   return mediaThumbs.get(id);
+}
+
+// A playing video's picture is read every second, so it is asked for no wider than the monitors `at` show it.
+function playingWidth(settled, at) {
+  if (!settled || !app.video?.playing) return null;
+  return Math.ceil(Math.max(...$$(at).map((e) => e.clientWidth)) * devicePixelRatio) || null;
 }
 
 // A playing video moves on while its picture is drawn, so any picture of what is still live will do.
@@ -8140,7 +8248,7 @@ async function loadFrame(key, shows, settled) {
   let moving = false;
   app.frameLoading = true;
   try {
-    url = await pngFrame("frame", { settled });
+    url = await pngFrame("frame", { settled, width: playingWidth(settled, "#program, #edProgram, #screenCards [data-screen=audience] .slide") });
   } catch (fault) {
     // A picture a busy engine didn't answer for is asked for again on the next poll.
     if (app.frameFor === key) app.frameFor = "";
@@ -8205,7 +8313,7 @@ async function loadWords(key, shows, settled) {
   let url;
   app.wordsLoading = true;
   try {
-    url = await pngFrame("stream_frame", { settled });
+    url = await pngFrame("stream_frame", { settled, width: playingWidth(settled, "#miniWords, #screenCards [data-screen=stream] .slide") });
   } catch (fault) {
     if (app.wordsFor === key) app.wordsFor = "";
     if (fault?.code === "still_moving") setTimeout(followLive, SETTLE_RETRY_MS);
@@ -8591,10 +8699,16 @@ function faultText(fault) {
 
 // Themes are their own request, so a token without library:read still runs the screens.
 async function loadThemes() {
-  if (app.themesLoading) return;
+  // Asked for again while a read is out, as after a save, that read may be older than the save.
+  if (app.themesLoading) {
+    app.themesAgain = true;
+    return;
+  }
   app.themesLoading = true;
+  app.themesAgain = false;
   try {
     const themes = (await invoke("themes")).themes;
+    if (app.themesAgain) return;
     const held = JSON.stringify(themes);
     if (!app.themesFault && held === app.themesHeld && held === JSON.stringify(app.themes)) return;
     app.themesHeld = held;
@@ -8606,6 +8720,7 @@ async function loadThemes() {
     app.themesFault = fault;
   } finally {
     app.themesLoading = false;
+    if (app.themesAgain) loadThemes();
   }
   renderThemes();
   renderThemePane();
@@ -8622,15 +8737,18 @@ function wentUp(live) {
   return live?.type === "cue" ? `${cueKey(live.cue)}#${live.index}` : JSON.stringify(live ?? null);
 }
 
+// A message counting down with a timer has its words filled again each second; it is new only when its id or values are.
+function shownAs(message) {
+  return message ? JSON.stringify([message.message, message.values]) : null;
+}
+
 // A message, prop, lower third or timer that this state puts up and the last didn't.
 function wentUpBeside(state) {
   const key = (each) => JSON.stringify(each ?? null);
   const fresh = (now, was) => now != null && key(now) !== key(was);
   const props = new Set((app.upProps ?? []).map(key));
   const timers = new Set((app.timers ?? []).map((reading) => reading.timer));
-  // A message counting down with a timer has its words filled again each second; it is new only when its id or values are.
-  const shown = (message) => message && { message: message.message, values: message.values };
-  return fresh(shown(state.message), shown(app.message)) || fresh(state.lower_third, app.lowerThird)
+  return fresh(shownAs(state.message), shownAs(app.message)) || fresh(state.lower_third, app.lowerThird)
     || (state.props ?? []).some((prop) => !props.has(key(prop))) || (state.timers ?? []).some((reading) => !timers.has(reading.timer));
 }
 
@@ -8924,7 +9042,7 @@ function screensNow() {
     live,
     background: app.background,
     screens: { look: app.screens.look, stage_layout: app.screens.stage_layout ?? null, stage_two_layout: app.screens.stage_two_layout ?? null },
-    message: app.message ? { message: app.message.message, values: app.message.values ?? {} } : null,
+    message: app.message ? { message: app.message.message, values: app.message.values ?? {}, ...(app.message.hide_after_s ? { hide_after_s: app.message.hide_after_s } : {}) } : null,
     props: app.upProps.map((prop) => ({ media: prop.media, ...(prop.place ? { place: prop.place } : {}) })),
     lowerThird: app.lowerThird,
     video: app.video,
@@ -9270,12 +9388,23 @@ function hideCode() {
   renderSync();
 }
 
+const isCamera = (cue) => cue?.kind === "input" && !cue.input.startsWith("ndi:");
+const cameraPlanned = () => shelfList("playlists").some((playlist) => playlist.items.some((item) => isCamera(item)));
+
+// macOS asks for the camera once. Asked as one is planned, nobody meets the question mid-service.
+function askForCamera(...cues) {
+  if (cues.some(isCamera)) invoke("camera_ask").catch(() => {});
+}
+
 // Each output that needs software LivePresenter can't ship, with where to get it; an output whose
 // check fails says nothing here, since the engine's own status already shows it is down.
 // The engine names the DeckLink part it couldn't load by its path, for the log; an operator reads only what to do.
 const dlWords = (why) => why && /shim|ABI version|DeckLink host/.test(why)
   ? "This copy of LivePresenter is missing its DeckLink part. Reinstall LivePresenter to use a DeckLink card."
   : why;
+
+const CAMERA_BLOCKED = "macOS is blocking the camera. Turn on LivePresenter under Privacy & Security › Camera in System Settings.";
+const CAMERA_UNASKED = "macOS hasn't been asked to allow the camera. Ask now, then click Allow.";
 
 const NEEDS = [
   {
@@ -9295,6 +9424,21 @@ const NEEDS = [
     install: "the NDI runtime",
     from: "https://ndi.link/NDIRedistV6Apple",
   },
+  {
+    what: "Live cameras",
+    read: async () => {
+      if (!cameraPlanned()) return null;
+      const { access } = await invoke("camera_access");
+      return { blocked: CAMERA_BLOCKED, undecided: CAMERA_UNASKED }[access] ?? null;
+    },
+    button: (why) => {
+      const blocked = why === CAMERA_BLOCKED;
+      const go = el("button", { type: "button", className: "btn sm" }, blocked ? "Open System Settings" : "Ask macOS");
+      if (blocked) go.dataset.link = "camera-privacy";
+      else go.addEventListener("click", () => invoke("camera_ask").catch((fault) => toast(faultText(fault))));
+      return go;
+    },
+  },
 ];
 
 async function loadNeeds() {
@@ -9303,16 +9447,17 @@ async function loadNeeds() {
 }
 
 function renderNeeds() {
-  const rows = (app.needs ?? []).filter(({ why }) => why).flatMap(({ need, why }) => {
+  const needed = (app.needs ?? []).filter(({ why }) => why);
+  $("#outputNeeds").hidden = !needed.length;
+  fill($("#outputNeeds"), JSON.stringify(needed.map(({ need, why }) => [need.what, why])), () => needed.flatMap(({ need, why }) => {
     const row = el("div", {}, el("span", { className: "grow" }, el("span", { className: "k" }, need.what), el("span", { className: "v" }, why.includes(need.missing) ? "Not installed" : why)));
+    if (need.button) row.append(need.button(why));
     if (!why.includes(need.missing)) return [row];
     const link = el("code", {}, need.from);
     const copy = el("button", { type: "button", className: "btn sm" }, "Copy");
     copy.addEventListener("click", () => navigator.clipboard.writeText(need.from));
     return [row, el("div", {}, el("span", { className: "v grow" }, `Install ${need.install}, free from `, link), copy)];
-  });
-  $("#outputNeeds").replaceChildren(...rows);
-  $("#outputNeeds").hidden = !rows.length;
+  }));
 }
 
 // The page names a link, never a URL, so only the app's own list of pages can open.
@@ -9323,6 +9468,7 @@ async function openLink(link) {
   } catch (fault) {
     $("#linkErr").textContent = faultText(fault);
     $("#linkErr").hidden = false;
+    if (!$("#linkErr").offsetParent) toast(faultText(fault));
   }
 }
 
@@ -9509,6 +9655,7 @@ function renderSinger() {
     : chosen && !chosen.connected ? "Not connected. Nothing is heard until it's plugged back in or you choose another input."
     : singer.problem ?? speechText(singer.speech) ?? "";
   put($("#singerState"), why);
+  $("#singerAllow").hidden = !singer.blocked;
   $("#singerMeter").hidden = !chosen || !!singer.fault;
   const db = singer.peak_db ?? null;
   const share = db === null ? 0 : Math.max(0, Math.min(1, (db + 60) / 60));
@@ -9552,6 +9699,7 @@ function renderHeard() {
   const said = words ? (words.text.length > 120 ? `…${words.text.slice(-120)}` : words.text)
     : heard.problem ?? speechText(heard.speech) ?? "Listening…";
   put($("#heardWords"), said);
+  announce("heard", heard.problem ?? "Listening to the lead vocal");
   $("#heardWords").classList.toggle("quiet", !words);
   put($("#heardSure"), words ? `${words.sure}%` : "");
   const on = !!(heard.switch ?? app.singer?.switch);
@@ -9761,12 +9909,13 @@ async function loadDecklink(fill) {
   renderDecklink(fill);
 }
 
-// Listing the cards holds up the frames and sound going to them, so while one is sending only its state is read.
+// Listing the cards holds up the frames and sound going to them, so while one is sending only its state is read,
+// until another engine is the one sending.
 async function refreshDecklink() {
   if (app.mode !== "setup" || app.pane !== "decklink") return;
   if (!DL_FEEDS.some((feed) => app.decklink?.status?.[feed]?.running)) return loadDecklink(false);
   const read = await invoke("outputs").catch(() => null);
-  if (!read) return loadDecklink(false);
+  if (!read || read.engine !== app.decklink.engine) return loadDecklink(false);
   app.decklink.status = read.decklink;
   renderDecklink(false);
 }
@@ -11281,7 +11430,7 @@ for (const button of document.querySelectorAll("#shelves [data-shelf]")) {
     app.shelf = button.dataset.shelf;
     renderShelf();
     if (app.link === "up") loadLibrary();
-    if (app.link === "up" && app.shelf === "media") loadInputs();
+    if (app.link === "up" && (app.shelf === "media" || (app.shelf === "playlists" && usesInputs()))) loadInputs();
   });
 }
 $("#find").addEventListener("input", renderShelf);
@@ -11514,6 +11663,7 @@ const KEYS = [
   { group: "Playlist", keys: ["Alt+ArrowDown"], label: "Move the open playlist item down", run: () => stepItem(1), repeats: true, when: () => app.mode === "run" && !!app.pick.from },
   { group: "Playlist", keys: ["Shift+Enter"], label: "Add the picked song to the playlist beside the library, after its live item, to run next", run: () => addPicked(true), when: canAddPicked },
   { group: "Playlist", keys: ["Enter"], label: "Add the picked song to the playlist beside the library, after its open item", run: () => addPicked(false), when: canAddPicked },
+  { group: "Playlist", keys: ["Delete", "Backspace"], label: "Take the open item out of the playlist", run: () => removeItem(), when: () => app.mode === "run" && !!app.pick.from && !locked() },
   { group: "Playlist", keys: ["Mod+z"], label: "Undo the last playlist add, replace, move or removal, group transition, or turn of what's on screen", run: undoMove, when: () => app.mode === "run" && !!app.plUndo },
   { group: "Put back", keys: ["Shift+z"], label: "Show again what Put back took down", run: () => putBack(false), when: () => app.mode === "run" },
   { group: "Put back", keys: ["z", "Mod+z"], label: "Put back what was showing before, a slide or a look, up to five changes back", run: () => putBack(), when: () => app.mode === "run", button: "#putBackBtn" },
@@ -11608,7 +11758,7 @@ function stepRow(delta) {
 
 // As ProPresenter's Control-B: the Bible shelf, with the cursor in the reference box.
 function openBibleKey() {
-  const bible = app.pick.kind === "bible" ? app.pick.bible : app.lastBible ?? shelfList("bibles")[0]?.id;
+  const bible = app.pick.kind === "bible" ? app.pick.bible : defaultBible();
   setMode("run");
   app.shelf = "bibles";
   if (!bible) {
@@ -11960,8 +12110,8 @@ $("#headName").addEventListener("change", () => {
 });
 $("#headName").addEventListener("keydown", (event) => { if (event.key === "Enter") $("#headName").blur(); });
 $("#headColor").addEventListener("change", () => changeItem((cue) => ({ ...cue, color: $("#headColor").value })));
-$("#headRemove").addEventListener("click", removeItem);
-$("#plRemove").addEventListener("click", removeItem);
+$("#headRemove").addEventListener("click", () => removeItem());
+$("#plRemove").addEventListener("click", () => removeItem());
 $("#plTransition").addEventListener("change", setItemTransition);
 $("#edGroupMove").addEventListener("change", () => {
   const e = app.edit;
@@ -12252,6 +12402,7 @@ renderShelf();
 poll();
 setInterval(poll, POLL_MS);
 setInterval(() => { if (app.mode === "setup" && app.pane === "ndi") loadNdi(false); }, 2000);
+setInterval(() => { if (app.mode === "setup" && app.pane === "screens") loadNeeds(); }, 2000);
 setInterval(() => { if (app.mode === "setup" && app.pane === "remote") loadMidiStatus(); }, 1000);
 $("#ndiForm").addEventListener("submit", ndiSave);
 $("#soundOutput").addEventListener("change", soundChoose);

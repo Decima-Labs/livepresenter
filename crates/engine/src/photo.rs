@@ -81,6 +81,7 @@ pub fn serve() -> ExitCode {
     if livepresenter_decklink_sys::end_with_parent(MEMORY_EVERY).is_err() {
         return ExitCode::from(Refusal::Gone as u8);
     }
+    livepresenter_decklink_sys::photo::load_heif_decoder();
     crate::pdf::confine(DECODE_WITHIN);
     match decode(std::io::stdin().lock(), std::io::stdout().lock()) {
         Ok(()) => ExitCode::SUCCESS,

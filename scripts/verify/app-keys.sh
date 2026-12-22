@@ -33,7 +33,7 @@ seen = json.load(open(sys.argv[1]))["keys"]
 want = [
     "Clear", "Clear all = F1", "Clear all, pressed twice = Esc", "Clear words = F2", "Clear media = F3", "Clear props = F4", "Fade audio = F5", "Clear message = F6", "Clear announcements = F7", "Clear lower third = F8", "Logo = F12", "Unfreeze the screens = U",
     "Slides", "Next slide, or the picked item's first when nothing is up; after the last, the next item or the background = → or Space or Page Down", "Previous slide = ← or Page Up", "Go to the slide with that number, counting from 1 = 0–9 then ↩", "Show the slide picked with Jump to, or the picture picked with a click, which goes behind live words = ↩",
-    "Playlist", "Move the open playlist item up = ⌥↑", "Move the open playlist item down = ⌥↓", "Add the picked song to the playlist beside the library, after its live item, to run next = ⇧↩", "Add the picked song to the playlist beside the library, after its open item = ↩", "Undo the last playlist add, replace, move or removal, group transition, or turn of what's on screen = ⌘Z",
+    "Playlist", "Move the open playlist item up = ⌥↑", "Move the open playlist item down = ⌥↓", "Add the picked song to the playlist beside the library, after its live item, to run next = ⇧↩", "Add the picked song to the playlist beside the library, after its open item = ↩", "Take the open item out of the playlist = ⌦ or ⌫", "Undo the last playlist add, replace, move or removal, group transition, or turn of what's on screen = ⌘Z",
     "Put back", "Show again what Put back took down = ⇧Z", "Put back what was showing before, a slide or a look, up to five changes back = Z or ⌘Z",
     "Song groups", "Next group whose name starts with the letter, like C for Chorus = A–Z", "That verse = 1–9",
     "Library", "Pick the next item in the list = ↓", "Pick the item before = ↑", "Search the library = ⌘F", "Look up a Bible passage = ⌘B", "Bigger slides = ⌘+", "Smaller slides = ⌘-",
@@ -89,7 +89,7 @@ ask find "$(press document '{key:"f",metaKey:true}')await d.until(s=>s.focus===\
 [ "$(ui find focus)" = find ] && ok "⌘F puts the cursor in the search box" || fail "⌘F: $(cat "$evidence/find.json")"
 
 ask find-esc "d.type(\"#find\",\"grace\");$(press 'd.$("#find")' '{key:"Escape"}')await d.until(s=>s.find===\"\")"
-[ "$(ui find-esc find)" = "" ] && [ "$(ui find-esc clearedToast)" = "" ] && ok "Esc in the search box empties it and leaves the screens alone" || fail "Esc in the search box: $(cat "$evidence/find-esc.json")"
+[ "$(ui find-esc find)" = "" ] && [[ "$(ui find-esc clearedToast)" != "Press Esc again"* ]] && ok "Esc in the search box empties it and leaves the screens alone" || fail "Esc in the search box: $(cat "$evidence/find-esc.json")"
 
 # Mid-service, a clicker and the clear keys work wherever the cursor is and over a sheet.
 live_at() { "$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; l=json.load(sys.stdin)["live"]; print(l.get("cue",{}).get("song","nothing"), l.get("index",""))'; }

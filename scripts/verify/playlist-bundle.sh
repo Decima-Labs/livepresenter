@@ -17,7 +17,7 @@
 # and, for a playlist using all a cue, song, theme and layout can name, brings the backing track, the section's theme,
 # the slide's, theme's and layout's pictures, the layout, the video's trim, turn, mirroring and scaling and the speaker
 # notes; the export names the timer, macro and imported Bible it leaves out, but not the layout or a bundled Bible, and the import those the
-# second home lacks; refuses settings the media can't have; and still imports a bundle an earlier version wrote without them.
+# second home lacks; refuses settings the media can't have; says a bundle from a newer version needs an update; and still imports a bundle an earlier version wrote without them.
 # Owns: ^crates/engine/src/(bundles\.rs|server/bundle_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -260,6 +260,12 @@ with zipfile.ZipFile(dst, "w") as z:
 }
 setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y -i "$files/backdrop.png" -frames:v 1 "$files/backdrop.jpg"
 export LOOP_JPEG="$files/backdrop.jpg"
+remake "$files/newer-format.lpbundle" 'm["format"] = 2; m["songs"][0]["mood"] = "calm"'
+remake "$files/newer-field.lpbundle" 'm["songs"][0]["mood"] = "calm"'
+expect newer-format 1 "reads format 1; update it" "a bundle in a later format, with a setting this version doesn't know, says to update" playlist import "$files/newer-format.lpbundle"
+expect newer-field 1 "newer LivePresenter" "a bundle with a setting this version doesn't know says a newer LivePresenter made it" playlist import "$files/newer-field.lpbundle"
+grep -qF "(bundle_invalid)" "$evidence/newer-format.err" && [ "$(library)" = "0 0 0 0" ] \
+  && ok "neither newer bundle leaves anything behind" || fail "after the newer bundles: $(head -c 300 "$evidence/newer-format.err") $(library)"
 page='media/backdrop/page-0.png'
 remake "$files/dotdot.lpbundle" 'parts["media/clip/../../../../escape.png"] = parts["'$page'"]'
 remake "$files/absolute.lpbundle" 'parts["/tmp/livepresenter-bundle-escape.png"] = parts["'$page'"]'

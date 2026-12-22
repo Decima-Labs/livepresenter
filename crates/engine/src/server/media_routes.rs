@@ -1,4 +1,4 @@
-//! The media that playlists, layouts and macros name but the library no longer holds, such as an
+//! The media that playlists, songs, layouts and macros name but the library no longer holds, such as an
 //! item deleted after it was put in a playlist, and pointing them at an item it does hold; and how
 //! loud a video or sound item plays.
 
@@ -19,6 +19,7 @@ use livepresenter_api::library::{
 };
 use livepresenter_api::macros::MacroSteps;
 use livepresenter_api::screens::{OutputName, Wall};
+use livepresenter_api::songs::Song;
 use livepresenter_api::{ArmedScope, ProblemCode, Scope, routes};
 
 use super::song_routes::refused;
@@ -28,7 +29,7 @@ use super::{
 };
 use crate::app::{Turned, UserEvent};
 use crate::media::{SettingsError, SwapError, VolumeError};
-use crate::render::{Picture, Placed};
+use crate::render::{Picture, Placed, fills_canvas};
 use crate::shelf::StoreError;
 use crate::tokens::Caller;
 use crate::uses::Uses;
@@ -303,17 +304,31 @@ async fn rename(
 enum Takes {
     Any,
     Slides,
+    /// A box on a layout or a slide, which plays no video.
+    Stills,
+    /// A prop, which is one picture.
+    Picture,
     Sound,
 }
 
 impl Takes {
-    /// Whether an item of that kind can fill the place; a layout places no video.
-    fn fits(self, place: &MediaUse, kind: MediaKind) -> bool {
+    fn fits(self, kind: MediaKind) -> bool {
         match self {
             Self::Any => true,
-            Self::Sound => kind == MediaKind::Audio,
-            Self::Slides if kind == MediaKind::Video => !matches!(place, MediaUse::Layout { .. }),
             Self::Slides => kind != MediaKind::Audio,
+            Self::Stills => matches!(kind, MediaKind::Image | MediaKind::Presentation),
+            Self::Picture => kind == MediaKind::Image,
+            Self::Sound => kind == MediaKind::Audio,
+        }
+    }
+
+    fn needs(self) -> &'static str {
+        match self {
+            Self::Any => "any media",
+            Self::Slides => "a picture, a presentation or a video",
+            Self::Stills => "a picture or a presentation",
+            Self::Picture => "a picture",
+            Self::Sound => "sound",
         }
     }
 }
@@ -336,19 +351,68 @@ fn cue_media(cue: &mut Cue, alone: Takes) -> Vec<(&mut MediaId, Takes)> {
     }
 }
 
-fn step_media(command: &mut Command) -> Vec<(&mut MediaId, Takes)> {
-    let Command::Live(command) = command;
+fn command_media(command: &mut Command) -> Vec<(&mut MediaId, Takes)> {
     match command {
-        LiveCmd::ShowCue(show) => cue_media(&mut show.cue, Takes::Slides),
-        LiveCmd::SetBackground(set) => {
+        Command::Live(LiveCmd::ShowCue(show)) => cue_media(&mut show.cue, Takes::Slides),
+        Command::Live(LiveCmd::SetBackground(set)) => {
             let shown = set.media.iter_mut();
             shown.map(|media| (media, Takes::Slides)).collect()
         }
-        _ => Vec::new(),
+        Command::Live(LiveCmd::ShowProp(show)) => vec![(&mut show.media, Takes::Picture)],
+        Command::Live(_) => Vec::new(),
     }
 }
 
-/// Every place a playlist, layout or macro names media, with the id it names.
+/// Every place a song names media: its background, then each picture on a slide. One filling the
+/// screen behind a slide's words is a background too, so it may be a video.
+fn song_media(song: &Song) -> Vec<(MediaId, Takes, MediaUse)> {
+    let behind = song.background.iter().map(|media| {
+        let song = song.id.clone();
+        (media.clone(), Takes::Slides, MediaUse::Song { song })
+    });
+    let looks = song
+        .sections
+        .iter()
+        .flat_map(|section| section.looks.iter().map(move |look| (section, look)));
+    let placed = looks.flat_map(|(section, look)| {
+        look.items
+            .items()
+            .iter()
+            .enumerate()
+            .filter_map(|(at, item)| {
+                let Content::Media { media, .. } = &item.content else {
+                    return None;
+                };
+                let place = MediaUse::Slide {
+                    song: song.id.clone(),
+                    section: section.id.clone(),
+                    slide: look.slide,
+                };
+                let behind = at == 0 && fills_canvas(item.frame);
+                let takes = if behind { Takes::Slides } else { Takes::Stills };
+                Some((media.clone(), takes, place))
+            })
+    });
+    behind.chain(placed).collect()
+}
+
+/// The video a slide's box would hold still. One `stored` already holds still is let by, so a song
+/// saved before they were refused can still have its words changed; one that plays there isn't.
+pub(super) fn boxed_video(shared: &Shared, song: &Song, stored: Option<&Song>) -> Option<MediaId> {
+    let had: BTreeSet<MediaId> = stored
+        .into_iter()
+        .flat_map(song_media)
+        .filter(|(_, takes, _)| *takes == Takes::Stills)
+        .map(|(media, ..)| media)
+        .collect();
+    song_media(song)
+        .into_iter()
+        .filter(|(media, takes, _)| *takes == Takes::Stills && !had.contains(media))
+        .find(|(media, ..)| shared.media.is_video(media))
+        .map(|(media, ..)| media)
+}
+
+/// Every place a playlist, song, layout or macro names media, with the id it names.
 fn uses(shared: &Shared) -> Vec<(MediaId, Takes, MediaUse)> {
     let mut found = Vec::new();
     for playlist in shared.songs.playlists().playlists {
@@ -366,13 +430,16 @@ fn uses(shared: &Shared) -> Vec<(MediaId, Takes, MediaUse)> {
             }
         }
     }
+    for song in shared.songs.synced().0.all() {
+        found.extend(song_media(&song));
+    }
     for layout in shared.layouts.all() {
         for (item, placed) in layout.items.items().iter().enumerate() {
             if let Content::Media { media, .. } = &placed.content {
                 let item = count(item);
                 found.push((
                     media.clone(),
-                    Takes::Slides,
+                    Takes::Stills,
                     MediaUse::Layout {
                         layout: layout.id.clone(),
                         item,
@@ -383,7 +450,7 @@ fn uses(shared: &Shared) -> Vec<(MediaId, Takes, MediaUse)> {
     }
     for stored in shared.macros.all() {
         for (step, command) in stored.commands.commands().iter().enumerate() {
-            for (media, takes) in step_media(&mut command.clone()) {
+            for (media, takes) in command_media(&mut command.clone()) {
                 let step = count(step);
                 found.push((
                     media.clone(),
@@ -437,7 +504,7 @@ async fn missing(State(shared): State<Shared>) -> Response {
                 ],
                 uses: Vec::new(),
             });
-        gone.kinds.retain(|kind| takes.fits(&place, *kind));
+        gone.kinds.retain(|kind| takes.fits(*kind));
         gone.uses.push(place);
     }
     Json(MissingMediaList {
@@ -461,7 +528,12 @@ async fn relink(
             &format!("{from} is in the media library; see livepresenter media missing"),
         );
     }
-    let Some(slides) = shared.media.slides(&to) else {
+    let listed = shared.media.list().media;
+    let Some(kind) = listed
+        .iter()
+        .find(|item| item.id == to)
+        .map(|item| item.kind)
+    else {
         return problem(
             ProblemCode::MediaNotFound,
             &format!("no media is called {to}; see livepresenter media list"),
@@ -477,28 +549,18 @@ async fn relink(
             &format!("nothing names {from}; see livepresenter media missing"),
         );
     }
-    if slides.is_empty() && takes.contains(&Takes::Slides) {
-        return problem(
-            ProblemCode::InvalidRequest,
-            &format!("{to} is sound, and {from} is shown on a slide"),
-        );
-    }
-    if !slides.is_empty() && takes.contains(&Takes::Sound) {
-        return problem(
-            ProblemCode::InvalidRequest,
-            &format!("{to} isn't sound, and {from} is a song's backing track"),
-        );
-    }
-    let still = matches!(slides.as_slice(), [Slide::Page { .. }, ..]);
-    if !still
-        && places
-            .iter()
-            .any(|place| matches!(place, MediaUse::Layout { .. }))
-    {
+    if let Some(takes) = takes.iter().find(|takes| !takes.fits(kind)) {
         return problem(
             ProblemCode::InvalidRequest,
             &format!(
-                "{to} is a video; a layout that names {from} places images and presentation pages"
+                "{to} is {}, and a place naming {from} takes {}",
+                match kind {
+                    MediaKind::Image => "a picture",
+                    MediaKind::Video => "a video",
+                    MediaKind::Presentation => "a presentation",
+                    MediaKind::Audio => "sound",
+                },
+                takes.needs()
             ),
         );
     }
@@ -525,6 +587,17 @@ async fn relink(
     .into_response()
 }
 
+/// The boxes with `swap` run on each picture they place.
+fn swapped(items: &Items, swap: impl Fn(&mut MediaId)) -> Result<Items, StoreError> {
+    let mut items = items.items().to_vec();
+    for item in &mut items {
+        if let Content::Media { media, .. } = &mut item.content {
+            swap(media);
+        }
+    }
+    Items::try_from(items).map_err(|error| StoreError::Invalid(error.to_string()))
+}
+
 fn repoint(
     shared: &Shared,
     place: &MediaUse,
@@ -549,17 +622,27 @@ fn repoint(
             })
             .map(drop)
             .map_err(|error| (error, ProblemCode::PlaylistStoreFailed)),
+        MediaUse::Song { song } | MediaUse::Slide { song, .. } => shared
+            .songs
+            .synced()
+            .0
+            .change(song, |song| {
+                song.background.iter_mut().for_each(swap);
+                let looks = song
+                    .sections
+                    .iter_mut()
+                    .flat_map(|section| &mut section.looks);
+                for look in looks {
+                    look.items = swapped(&look.items, swap)?;
+                }
+                Ok(())
+            })
+            .map(drop)
+            .map_err(|error| (error, ProblemCode::SongStoreFailed)),
         MediaUse::Layout { layout, .. } => shared
             .layouts
             .change(layout, |layout| {
-                let mut items = layout.items.items().to_vec();
-                for item in &mut items {
-                    if let Content::Media { media, .. } = &mut item.content {
-                        swap(media);
-                    }
-                }
-                layout.items = Items::try_from(items)
-                    .map_err(|error| StoreError::Invalid(error.to_string()))?;
+                layout.items = swapped(&layout.items, swap)?;
                 Ok(())
             })
             .map(drop)
@@ -568,10 +651,8 @@ fn repoint(
             .macros
             .change(r#macro, |stored| {
                 let mut commands = stored.commands.commands().to_vec();
-                for command in &mut commands {
-                    for (media, _) in step_media(command) {
-                        swap(media);
-                    }
+                for (media, _) in commands.iter_mut().flat_map(command_media) {
+                    swap(media);
                 }
                 stored.commands = MacroSteps::try_from(commands)
                     .map_err(|error| StoreError::Invalid(error.to_string()))?;

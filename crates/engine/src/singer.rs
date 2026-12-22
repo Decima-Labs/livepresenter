@@ -11,9 +11,11 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use livepresenter_api::singer::{ChosenSinger, SingerHeard, SingerInput, SingerStatus};
+use livepresenter_decklink_sys::access::Device;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::access::Refused;
 use crate::ffmpeg::Tools;
 
 /// A folder holding `ffmpeg.txt` and `profiler.json`, read in place of asking the Mac, and
@@ -31,6 +33,10 @@ const FLOOR_DB: f32 = -60.0;
 const RETRY: Duration = Duration::from_secs(2);
 /// How often the ear checks, while it hears nothing, that its input is still the one wanted.
 const CHECK_EVERY: Duration = Duration::from_millis(200);
+/// How long an input that was heard may send nothing before it is opened again.
+const SILENT_FOR: Duration = Duration::from_secs(3);
+/// How long an input may take to send its first sound, as macOS may first ask for the microphone.
+const START_WITHIN: Duration = Duration::from_secs(15);
 /// How long a list of the inputs is reused, so a meter read several times a second doesn't ask
 /// FFmpeg and macOS each time.
 const LISTED_FOR: Duration = Duration::from_secs(2);
@@ -137,6 +143,7 @@ pub fn status(kept: &Kept, inputs: &[Listed], ear: &Ear) -> SingerStatus {
         chosen,
         inputs: inputs.iter().map(|l| l.input.clone()).collect(),
         peak_db,
+        blocked: problem.as_ref() == Some(&Refused::Blocked(Device::Microphone).to_string()),
         problem,
         speech,
         words,
@@ -291,9 +298,11 @@ impl Ear {
                 },
                 None => "this engine has no LGPL FFmpeg to listen with".to_owned(),
             };
-            tracing::warn!(name = %wanted.name, problem, "the singer's input can't be heard");
             let mut state = self.lock();
             if state.choice == choice {
+                if state.problem.as_ref() != Some(&problem) {
+                    tracing::warn!(name = %wanted.name, problem, "the singer's input can't be heard");
+                }
                 state.peak = None;
                 state.problem = Some(problem);
                 drop(
@@ -315,6 +324,7 @@ impl Ear {
         if let Some(fault) = channel_fault(wanted.channel, &found.input) {
             bail!(fault);
         }
+        crate::access::check(Device::Microphone)?;
         let seam = seam()?;
         let mut child = match &seam {
             Some(dir) => {
@@ -332,6 +342,7 @@ impl Ear {
     /// Hears `child` until another input is chosen, or it ends, which is Ok for a stand-in file
     /// that was heard, so the input is listed again and its file played again.
     fn hear(&self, child: &mut Child, choice: u64, file: bool) -> Result<()> {
+        let complaint = child.stderr.take().map(crate::ffmpeg::complaint);
         let mut out = child.stdout.take().context("FFmpeg gave no output")?;
         let (send, chunks) = mpsc::sync_channel::<Vec<i16>>(8);
         std::thread::Builder::new()
@@ -352,6 +363,7 @@ impl Ear {
             })
             .context("starting the singer's reader")?;
         let mut heard = false;
+        let mut last = Instant::now();
         loop {
             if self.lock().choice != choice {
                 return Ok(());
@@ -367,10 +379,16 @@ impl Ear {
                     drop(state);
                     self.speech.hear(&samples);
                     heard = true;
+                    last = Instant::now();
                 }
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Timeout)
+                    if last.elapsed() < if heard { SILENT_FOR } else { START_WITHIN } => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => bail!("it sends no sound"),
                 Err(mpsc::RecvTimeoutError::Disconnected) if file && heard => return Ok(()),
-                Err(mpsc::RecvTimeoutError::Disconnected) => bail!("FFmpeg ended"),
+                Err(mpsc::RecvTimeoutError::Disconnected) => {
+                    let said = complaint.and_then(|said| said.join().ok().flatten());
+                    bail!(said.unwrap_or_else(|| "FFmpeg ended".to_owned()));
+                }
             }
         }
     }

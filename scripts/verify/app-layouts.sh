@@ -4,7 +4,7 @@
 # Media, drags and sizes boxes, an oval by its corner too, changes a number without losing the focus, reads the engine's preview where the shape and picture sit, saves it, shows words
 # live in it from the words pane and reads the audience frame, adds it to a playlist as an announcement and puts
 # that item's one slide live with no words typed, reopens and saves it again without adding a second, refuses a
-# hostile name without quoting it, brings back a layout left unsaved, and deletes one and puts it back
+# hostile name without quoting it, brings back a layout left unsaved, and deletes one, but not while it's on screen, naming the playlist that still uses it, and puts it back
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Owns: ^crates/cli/src/layouts\.rs$
 # Paths: ^crates/engine/
@@ -119,7 +119,11 @@ ask kept-draft 'd.$("#layNew").click();d.type("#layName","Half done");d.$("#layA
 [ -z "$(ui kept-draft error)" ] && ok "Keep editing brings back a new layout left unsaved for another" || fail "leaving a layout unsaved: $(cat "$evidence/kept-draft.json")"
 
 was_card="$("$cli" layout show welcome-card 2>> "$log")"
-ask deleted 'd.$$("#layList [data-layout]")[0].click();await d.until(s=>!d.$("#layDelete").hidden);d.$("#layDelete").click();await d.until(()=>d.$("#sheetInUse").open&&d.$("#inUseWhere").textContent.startsWith("Welcome card is used by the playlist"));d.$("#inUseGo").click();await d.until(s=>s.ids==="")'
+ask on-screen 'd.$$("#layList [data-layout]")[0].click();await d.until(s=>!d.$("#layDelete").hidden);d.$("#layDelete").click();await d.until(s=>s.err!=="")'
+[ "$(ui on-screen err)" = "Welcome card is on screen now, so it can't be deleted." ] && [ "$("$cli" layout show welcome-card 2>> "$log")" = "$was_card" ] \
+  && ok "Delete on the layout on screen is refused, saying so" || fail "deleting the layout on screen: $(cat "$evidence/on-screen.json")"
+setup_to /dev/null "$cli" live clear
+ask deleted 'await d.until(()=>app.live?.type==="nothing");d.$("#layDelete").click();await d.until(()=>d.$("#sheetInUse").open&&d.$("#inUseWhere").textContent.startsWith("Welcome card is used by the playlist Sunday"));d.$("#inUseGo").click();await d.until(s=>s.ids==="")'
 [ "$("$cli" layout list 2>> "$log")" = '{"layouts":[]}' ] && [ "$(ui deleted pick)" = "" ] \
   && ok "Delete names the playlist using the layout, then removes it from the engine and from the words pane's list" || fail "deleting: app $(cat "$evidence/deleted.json"), engine $("$cli" layout list 2>&1 | head -c 300)"
 

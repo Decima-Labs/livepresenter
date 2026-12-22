@@ -18,7 +18,9 @@
 # a thirteenth in (`media_busy`), that a GPL ffprobe beside an LGPL ffmpeg is refused, a relative
 # `LIVEPRESENTER_FFMPEG_DIR` is refused before anything in the working folder runs, that an HFS+ home saves, and that
 # a media file claiming four billion pages or sizeless pages stops the engine. It also checks that on a disk full to
-# the last block, deleting a video frees its space and saves the library
+# the last block, deleting a video frees its space and saves the library.
+# A video plays only behind a whole slide: a song can't be added with one in a smaller box or updated so that a playing
+# one stops, while a song that already held one keeps it, and goes back after a delete with `--anyway`
 # Owns: ^crates/engine/src/server/media_routes\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -269,6 +271,59 @@ print(relink["to"] == "wide" and len(relink["uses"]) == 3, after["missing"] == [
   "$evidence/relink.json" "$evidence/missing-after.json" "$evidence/relinked-playlist.json" "$evidence/relinked-layout.json" "$evidence/relinked-macros.json" 2>> "$log")"
 [ "$relinked" = "True True True True True" ] && ok "media relink red wide points the playlist cue, layout picture and macro step at wide, and nothing is missing after" \
   || fail "media relink: $relinked $(head -c 300 "$evidence/relink.json") $(head -c 300 "$evidence/relink.err")"
+
+# A song's own background, a picture on one of its slides and a macro's prop, all naming one picture that is then deleted.
+setup_to /dev/null "$cli" media import "$files/red.png" --id gone
+setup_to "$files/laden.json" echo '{"id":"laden","title":"Laden","background":"gone","sections":[{"id":"v1","text":"ONE\n\nTWO","looks":[{"slide":1,"items":[{"frame":{"x":0,"y":0,"width":400,"height":300},"content":{"kind":"media","media":"gone","fit":"fit"}}]}]}]}'
+setup_to /dev/null "$cli" song add "$files/laden.json"
+setup_to /dev/null "$cli" macro add badge Badge <<< '[{"area":"live","type":"show_prop","media":"gone"}]'
+setup_to /dev/null "$cli" media delete gone --anyway
+"$cli" media missing > "$evidence/missing-song.json" 2>> "$log"
+[ "$(field "$evidence/missing-song.json" missing 2>> "$log")" = '[{"media": "gone", "kinds": ["image"], "was": "image", "uses": [{"kind": "song", "song": "laden"}, {"kind": "slide", "song": "laden", "section": "v1", "slide": 1}, {"kind": "macro", "macro": "badge", "step": 0}]}]' ] \
+  && ok "media missing names a song's background, a slide's picture and a macro's prop" || fail "a song's missing media: $(head -c 500 "$evidence/missing-song.json")"
+"$cli" media relink gone green > /dev/null 2> "$evidence/relink-boxed.err" && fail "a video was relinked into a slide's box" \
+  || { grep -qF "green is a video, and a place naming gone takes a picture" "$evidence/relink-boxed.err" && ok "relinking them to a video is refused, saying why" || fail "relinking to a video: $(head -c 300 "$evidence/relink-boxed.err")"; }
+"$cli" media relink gone wide > /dev/null 2>> "$log"
+"$cli" song show laden > "$evidence/relinked-song.json" 2>> "$log"
+[ "$("$cli" media missing 2>> "$log")" = '{"missing":[]}' ] && [ "$(grep -o '"wide"' "$evidence/relinked-song.json" | wc -l | tr -d ' ')" = 2 ] \
+  && ok "relinking them to a picture mends the song, its slide and the macro" || fail "relinking the song: $(head -c 400 "$evidence/relinked-song.json")"
+
+# dusk is black for its first half second, then blue, so a box holding its first frame alone stays black.
+boxed() { setup_to "$files/$1.json" printf '{"id":"%s","title":"%s","sections":[{"id":"v1","text":"ONE","looks":[{"slide":0,"items":[{"frame":{"x":0,"y":0,"width":%s,"height":%s},"content":{"kind":"media","media":"boxed-dusk","fit":"fill"}}]}]}]}' "$1" "$1" "$2" "$3"; }
+boxed held 400 300
+# Added while the library holds no such item, held is as a song saved before boxes were checked.
+setup_to /dev/null "$cli" song add "$files/held.json"
+setup_to /dev/null "$cli" media import "$files/dusk.mp4" --id boxed-dusk
+boxed small 400 300
+boxed full 1920 1080
+"$cli" song add "$files/small.json" > /dev/null 2> "$evidence/boxed.err" && fail "a video went into a small slide box, where it never plays" \
+  || { grep -qF "boxed-dusk is a video" "$evidence/boxed.err" && ok "a video in a small box on a song slide is refused, saying where one goes" || fail "a video in a box: $(head -c 300 "$evidence/boxed.err")"; }
+setup_to /dev/null "$cli" song add "$files/full.json"
+"$cli" live cue '{"kind":"song","song":"full"}' > /dev/null 2>> "$log"
+moved() { "$cli" frame --out "$evidence/boxed-full.png" > /dev/null 2>> "$log" && near "$(band "$evidence/boxed-full.png" top)" 0000ff; }
+wait_for --within 20 "the full-screen video to move off its first frame" moved
+moved && ok "a video filling the screen behind a slide's words plays" || fail "a full-screen video stayed on its first frame: $(band "$evidence/boxed-full.png" top)"
+setup_to /dev/null "$cli" live clear
+stored() { "$cli" song show "$1" 2>> "$log"; }
+was="$(stored full)"
+boxed full 1900 1060
+setup_to "$files/restacked.json" sed 's/"items":\[/&{"frame":{"x":0,"y":0,"width":400,"height":300},"content":{"kind":"shape","shape":"rectangle","fill":"#000000","opacity":50}},/; s/1900/1920/; s/1060/1080/' "$files/full.json"
+for change in full restacked; do
+  "$cli" song update "$files/$change.json" > /dev/null 2> "$evidence/boxed-$change.err"
+  code=$?
+  [ "$code" = 1 ] && grep -qF "boxed-dusk is a video" "$evidence/boxed-$change.err" && [ "$(stored full)" = "$was" ] \
+    && ok "a playing video can't be updated into a box where it would stop ($change), and the song stays as it was" || fail "updating a playing video's box ($change): exit $code $(head -c 300 "$evidence/boxed-$change.err")"
+done
+setup_to "$files/held-words.json" sed 's/"text":"ONE"/"text":"TWO"/' "$files/held.json"
+"$cli" song update "$files/held-words.json" > /dev/null 2> "$evidence/held-words.err" && ok "a song already holding a video in a small box can still have its words changed" || fail "a held box's words: $(head -c 300 "$evidence/held-words.err")"
+was="$(stored held)"
+setup_to "$files/held-gone.json" "$cli" song delete held
+"$cli" song add "$files/held-gone.json" > /dev/null 2> "$evidence/held-plain.err"
+grep -qF "to put back a song that already held it there, pass anyway" "$evidence/held-plain.err" && ok "adding it again says how to put it back" || fail "adding it again: $(head -c 300 "$evidence/held-plain.err")"
+"$cli" song add "$files/held-gone.json" --anyway > /dev/null 2> "$evidence/held-back.err"
+[ -n "$was" ] && [ "$(stored held)" = "$was" ] && ok "and with --anyway a deleted song goes back as it was" || fail "putting a deleted song back: $(head -c 300 "$evidence/held-back.err")"
+for song in held laden full; do setup_to /dev/null "$cli" song delete "$song"; done
+for media in gone boxed-dusk; do "$cli" media delete "$media" --anyway > /dev/null 2>> "$log"; done
 
 stop_engine
 start_engine "$home" "$ffmpeg_cache/bin" engine-restart

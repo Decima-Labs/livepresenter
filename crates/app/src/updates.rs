@@ -17,7 +17,7 @@ use std::process::Command;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
-use livepresenter_api::{EngineFile, Live, State, client::Client, client::ClientError};
+use livepresenter_api::{Live, State, client::Client, client::ClientError};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::{Error, Update, UpdaterExt};
@@ -606,13 +606,10 @@ fn outputs_off(client: &Client) -> bool {
 
 /// Stops the engine so the new app starts the new one; the app's watch is held off meanwhile.
 pub async fn stop_engine(home: &Path) -> Result<(), String> {
-    let file = home.join(livepresenter_api::home::ENGINE_FILE);
-    if let Ok(text) = std::fs::read(&file)
-        && let Ok(engine) = serde_json::from_slice::<EngineFile>(&text)
-    {
+    if let Some(pid) = crate::bundled::engine_pid(home) {
         let _ = Command::new("/bin/kill")
             .arg("-TERM")
-            .arg(engine.pid.to_string())
+            .arg(pid.to_string())
             .status();
     }
     let started = Instant::now();

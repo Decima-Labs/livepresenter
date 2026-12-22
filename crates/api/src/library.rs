@@ -8,6 +8,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 
 use crate::SlideText;
+use crate::songs::SectionId;
 use crate::theme::ThemeId;
 
 pub const LIBRARY_ID_MAX_CHARS: usize = 64;
@@ -1087,12 +1088,20 @@ pub struct MediaList {
     pub media: Vec<MediaSummary>,
 }
 
-/// Where a playlist, layout or macro names a media item.
+/// Where a playlist, song, layout or macro names a media item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum MediaUse {
     /// A playlist's cue, counting from 0.
     Playlist { playlist: PlaylistId, at: u32 },
+    /// The background behind a song's words.
+    Song { song: SongId },
+    /// A picture on one of a song's slides, counting its section's slides from 0.
+    Slide {
+        song: SongId,
+        section: SectionId,
+        slide: u16,
+    },
     /// A picture a layout places, counting its items from 0.
     Layout { layout: LayoutId, item: u32 },
     /// A macro's step that shows it, counting from 0.

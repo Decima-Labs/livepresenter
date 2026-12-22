@@ -274,7 +274,7 @@ button.chip:hover { border-color: var(--line-2); color: var(--text); }
 .onchip .k { flex: 0 1 auto; min-width: 0; font-weight: var(--w-semi); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .onchip .n { flex: 0 10 auto; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .onchip .clock { flex: none; font-family: var(--mono); font-variant-numeric: tabular-nums; }
-.onchip .x { flex: none; width: 22px; height: 22px; padding: 0; border: 0; border-radius: var(--r-pill); background: none; color: inherit; font: inherit; line-height: 1; cursor: pointer; }
+.onchip .x { flex: none; width: var(--s-12); height: var(--s-12); padding: 0; border: 0; border-radius: var(--r-pill); background: none; color: inherit; font: inherit; line-height: 1; cursor: pointer; }
 .onchip .x:hover { background: var(--hover); }
 .onchip .x:disabled { opacity: .4; cursor: default; }
 .screensdrawer > summary { padding: var(--s-3) 0; cursor: pointer; }
@@ -583,7 +583,7 @@ body.filedrag .dropzone { border-color: var(--accent); color: var(--text); }
 .arr button:not(:disabled):hover { color: var(--text); }
 .arr { display: flex; gap: var(--s-2); flex-wrap: wrap; padding: 0 var(--edge-wide) var(--s-6); }
 .arr :is(span, button) { display: inline-flex; align-items: center; gap: var(--s-2); font: var(--w-semi) var(--t-xs) var(--font); padding: var(--s-2) var(--s-3); border-radius: var(--r-xs); background: var(--bg); border: 1px solid var(--line); color: var(--text-2); }
-.arr .ach { align-items: stretch; gap: 0; padding: 0; border: 0; background: none; }
+.arr .ach { align-items: stretch; min-height: var(--s-12); gap: 0; padding: 0; border: 0; background: none; }
 .arr :is(.ach, .x)::before { content: none; }
 .arr .ach:has(> .go:not([hidden])) > :first-child { border-radius: var(--r-xs) 0 0 var(--r-xs); }
 .arr .go[hidden] { display: none; }
@@ -594,7 +594,7 @@ body.filedrag .dropzone { border-color: var(--accent); color: var(--text); }
 .arrbar .arr { padding: 0; }
 .arrbar .jumpto { font: var(--w-semi) var(--t-xs) var(--font); letter-spacing: .04em; text-transform: uppercase; color: var(--text-3); }
 .arr .jump .kc { margin-left: var(--s-1); padding: 0 var(--s-2); font-size: var(--t-2xs); background: none; color: var(--text-3); }
-.arr .go { justify-content: center; min-width: var(--s-8); margin-left: -1px; padding: 0 var(--s-2); border-radius: 0 var(--r-xs) var(--r-xs) 0; font-size: var(--t-2xs); color: var(--text-3); }
+.arr .go { justify-content: center; min-width: var(--s-12); margin-left: -1px; padding: 0 var(--s-2); border-radius: 0 var(--r-xs) var(--r-xs) 0; font-size: var(--t-2xs); color: var(--text-3); }
 .arr .go::before { content: none; }
 .arr .go:not(:disabled):hover { color: var(--live); }
 .arr .go:disabled { opacity: .4; }

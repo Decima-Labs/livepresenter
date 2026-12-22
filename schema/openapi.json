@@ -1,6 +1,27 @@
 {
   "components": {
     "schemas": {
+      "Access": {
+        "description": "Whether macOS lets LivePresenter use a device.",
+        "oneOf": [
+          {
+            "enum": [
+              "allowed"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "undecided",
+            "description": "Nobody has been asked yet; macOS asks once.",
+            "type": "string"
+          },
+          {
+            "const": "blocked",
+            "description": "Turned off in System Settings › Privacy & Security.",
+            "type": "string"
+          }
+        ]
+      },
       "AdvanceSeconds": {
         "description": "Seconds each slide holds before the next goes up on its own",
         "maximum": 3600,
@@ -96,6 +117,17 @@
               }
             ],
             "description": "The playlist item that goes up, such as the service's first."
+          },
+          "item": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The item at `go`, which goes up wherever it stands in the playlist by then. The engine\nfills it in for a place past the first; without it, whatever stands at `go` goes up."
           },
           "next": {
             "description": "The playlist's next item goes up when this timer's own playlist item is the one live, in\nplace of `go`.",
@@ -1080,6 +1112,19 @@
         ],
         "type": "object"
       },
+      "CameraAccess": {
+        "additionalProperties": false,
+        "description": "Whether macOS lets LivePresenter use the cameras and capture cards.",
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/Access"
+          }
+        },
+        "required": [
+          "access"
+        ],
+        "type": "object"
+      },
       "Canvas": {
         "additionalProperties": false,
         "description": "A canvas's size in pixels.",
@@ -1606,6 +1651,17 @@
               {
                 "description": "Puts a stored message over whatever the audience screens show, with its blanks filled in.",
                 "properties": {
+                  "hide_after_s": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/HideAfter"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Left out, it stays up until cleared."
+                  },
                   "message": {
                     "$ref": "#/components/schemas/MessageId"
                   },
@@ -2035,6 +2091,101 @@
                 "required": [
                   "type",
                   "look"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "What to record; anything left out takes its default.",
+                "properties": {
+                  "feed": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/RecordFeed"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null
+                  },
+                  "format": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/RecordFormat"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null
+                  },
+                  "type": {
+                    "const": "start_recording",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Stops the recording, as a macro's step.",
+                "properties": {
+                  "type": {
+                    "const": "stop_recording",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "What to stream; anything left out takes its default.",
+                "properties": {
+                  "feed": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/RecordFeed"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null
+                  },
+                  "kbps": {
+                    "default": null,
+                    "description": "The picture's bitrate in kilobits a second, from 500 to 20000; 6000 if left out.",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "type": {
+                    "const": "start_stream",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Ends the stream, as a macro's step.",
+                "properties": {
+                  "type": {
+                    "const": "stop_stream",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
                 ],
                 "type": "object"
               }
@@ -3713,7 +3864,7 @@
         "type": "object"
       },
       "HideAfter": {
-        "description": "Seconds the lower third stays up before it hides itself",
+        "description": "Seconds it stays up before it hides itself",
         "maximum": 300,
         "minimum": 1,
         "type": "integer"
@@ -4649,7 +4800,7 @@
         "type": "object"
       },
       "MediaUse": {
-        "description": "Where a playlist, layout or macro names a media item.",
+        "description": "Where a playlist, song, layout or macro names a media item.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -4672,6 +4823,53 @@
               "kind",
               "playlist",
               "at"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The background behind a song's words.",
+            "properties": {
+              "kind": {
+                "const": "song",
+                "type": "string"
+              },
+              "song": {
+                "$ref": "#/components/schemas/SongId"
+              }
+            },
+            "required": [
+              "kind",
+              "song"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A picture on one of a song's slides, counting its section's slides from 0.",
+            "properties": {
+              "kind": {
+                "const": "slide",
+                "type": "string"
+              },
+              "section": {
+                "$ref": "#/components/schemas/SectionId"
+              },
+              "slide": {
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "song": {
+                "$ref": "#/components/schemas/SongId"
+              }
+            },
+            "required": [
+              "kind",
+              "song",
+              "section",
+              "slide"
             ],
             "type": "object"
           },
@@ -4769,6 +4967,13 @@
           "edited": {
             "description": "Set when the kept song was edited after the merge, so it stays as edited, with what came\nfrom the merged songs still in it.",
             "type": "boolean"
+          },
+          "macro_steps": {
+            "default": 0,
+            "description": "How many macro steps cue their old song again; a step changed since the merge stays.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
           },
           "moved": {
             "description": "How many playlist items cue their old song again; an item changed since the merge stays.",
@@ -6815,6 +7020,7 @@
           "display_not_found",
           "audio_list_failed",
           "input_not_connected",
+          "camera_not_allowed",
           "input_failed",
           "input_list_failed",
           "bundle_incomplete",
@@ -7702,6 +7908,17 @@
         "additionalProperties": false,
         "description": "The operator's choices, kept in the engine's home across restarts.",
         "properties": {
+          "bible": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BibleId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The translation Scripture opens in, the last one picked; without it, or once it is gone,\n`kjv`, then the library's first."
+          },
           "ccli_licence": {
             "anyOf": [
               {
@@ -7893,6 +8110,17 @@
         "additionalProperties": false,
         "description": "Puts a stored message over whatever the audience screens show, with its blanks filled in.",
         "properties": {
+          "hide_after_s": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HideAfter"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Left out, it stays up until cleared."
+          },
           "message": {
             "$ref": "#/components/schemas/MessageId"
           },
@@ -7993,6 +8221,17 @@
         "additionalProperties": false,
         "description": "The message on the audience screens, as filled in.",
         "properties": {
+          "hide_after_s": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HideAfter"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The seconds it was given, so one put up again hides itself too."
+          },
           "message": {
             "$ref": "#/components/schemas/MessageId"
           },
@@ -8147,6 +8386,11 @@
         "additionalProperties": false,
         "description": "The Mac's sound inputs, the one the engine listens to for the lead vocal, and how loud it is.",
         "properties": {
+          "blocked": {
+            "default": false,
+            "description": "True while macOS blocks the microphone, which System Settings › Privacy & Security allows.",
+            "type": "boolean"
+          },
           "chosen": {
             "anyOf": [
               {
@@ -8746,7 +8990,7 @@
             "$ref": "#/components/schemas/Label"
           },
           "words": {
-            "description": "That slide's words.",
+            "description": "That slide's words, in the language that has the wanted ones.",
             "type": [
               "string",
               "null"
@@ -8838,7 +9082,7 @@
             "description": "The song kept."
           },
           "merge": {
-            "description": "1 to 20 other songs folded into it and taken out of the library. A CCLI number, author,\ncopyright, notes, theme or background the kept song lacks comes from the first that has\none. Their sections whose words the kept song lacks are added to it, chords and a\ntranslation it lacks are copied onto the section they fit, or added with a section of\ntheir own when they fit none, and each order they're sung in that the kept song lacks becomes one of\nits named arrangements. Every playlist item that cued them cues the kept song instead, in\nthe same order of sections.",
+            "description": "1 to 20 other songs folded into it and taken out of the library. A CCLI number, author,\ncopyright, notes, theme or background the kept song lacks comes from the first that has\none. Their sections whose words the kept song lacks are added to it, chords and a\ntranslation it lacks are copied onto the section they fit, or added with a section of\ntheir own when they fit none, and each order they're sung in that the kept song lacks becomes one of\nits named arrangements. Every playlist item, macro step and countdown that cued them cues\nthe kept song instead, in the same order of sections.",
             "items": {
               "$ref": "#/components/schemas/SongId"
             },
@@ -8856,6 +9100,13 @@
       "SongMerged": {
         "additionalProperties": false,
         "properties": {
+          "macro_steps": {
+            "default": 0,
+            "description": "How many macro steps now cue the kept song in place of a merged one.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "moved": {
             "description": "How many playlist items now cue the kept song in place of a merged one.",
             "format": "uint32",
@@ -8868,7 +9119,7 @@
           },
           "undo": {
             "$ref": "#/components/schemas/MergeId",
-            "description": "Sent to `POST /v1/library/song-merge/undo`, puts the songs and playlist items back."
+            "description": "Sent to `POST /v1/library/song-merge/undo`, puts back the songs and what cued them."
           }
         },
         "required": [
@@ -9539,6 +9790,16 @@
       "Stop": {
         "additionalProperties": false,
         "description": "Stops the live video and shows its first frame again.",
+        "type": "object"
+      },
+      "StopRecording": {
+        "additionalProperties": false,
+        "description": "Stops the recording, as a macro's step.",
+        "type": "object"
+      },
+      "StopStream": {
+        "additionalProperties": false,
+        "description": "Ends the stream, as a macro's step.",
         "type": "object"
       },
       "StreamDestination": {
@@ -11749,6 +12010,64 @@
         "summary": "List the cameras and capture cards connected to this Mac, to show live with an input cue",
         "x-cli": "input list",
         "x-scope": "live:view"
+      }
+    },
+    "/v1/inputs/access": {
+      "get": {
+        "operationId": "input_access",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CameraAccess"
+                }
+              }
+            },
+            "description": "What macOS says now"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Whether macOS lets LivePresenter use the cameras and capture cards",
+        "x-cli": "input access",
+        "x-scope": "live:view"
+      },
+      "post": {
+        "operationId": "input_ask",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CameraAccess"
+                }
+              }
+            },
+            "description": "What macOS says now"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Have macOS ask whoever is at the Mac to allow the cameras and capture cards, if nobody has been asked yet",
+        "x-cli": "input ask",
+        "x-scope": "outputs:admin"
       }
     },
     "/v1/library/bibles": {
@@ -14181,7 +14500,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Fold copies of a song into the one kept, moving every playlist item over and keeping their other arrangements and translations",
+        "summary": "Fold copies of a song into the one kept, moving every playlist item and macro step over and keeping their other arrangements and translations",
         "x-cli": "song merge",
         "x-scope": "library:write"
       }
@@ -14221,7 +14540,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Take back a merge of songs: the kept song as it was, the merged songs back and their playlist items cueing them again",
+        "summary": "Take back a merge of songs: the kept song as it was, the merged songs back and their playlist items and macro steps cueing them again",
         "x-cli": "song merge-undo",
         "x-scope": "library:write"
       }
@@ -14257,6 +14576,17 @@
       },
       "post": {
         "operationId": "song_add",
+        "parameters": [
+          {
+            "description": "Store it even with a video in a slide's box that doesn't fill the screen behind the words, where it never plays, as when putting back a song that held one",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -14389,6 +14719,15 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/SongId"
+            }
+          },
+          {
+            "description": "Store it even with a video in a slide's box that doesn't fill the screen behind the words, where it never plays, as when putting back a song that held one",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           },
           {
@@ -16189,6 +16528,86 @@
         "x-scope": "live:control"
       }
     },
+    "/v1/live/start-recording": {
+      "post": {
+        "operationId": "live_start_recording",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Start recording a screen with the sound, as a macro's step; one already going is left as it is",
+        "x-cli": "record start",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/start-stream": {
+      "post": {
+        "operationId": "live_start_stream",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StreamStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Start streaming to the server kept, as a macro's step; a stream already going is left as it is",
+        "x-cli": "stream start",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/live/start-timer": {
       "post": {
         "operationId": "live_start_timer",
@@ -16266,6 +16685,86 @@
         },
         "summary": "Stop the video on the audience screens and show its first frame",
         "x-cli": "live stop",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/stop-recording": {
+      "post": {
+        "operationId": "live_stop_recording",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StopRecording"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Stop the recording and finish its movie, as a macro's step; with none going there is nothing to do",
+        "x-cli": "record stop",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/stop-stream": {
+      "post": {
+        "operationId": "live_stop_stream",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StopStream"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "End the stream, as a macro's step; with none going there is nothing to do",
+        "x-cli": "stream stop",
         "x-scope": "live:control"
       }
     },
@@ -17193,6 +17692,17 @@
               "default": false,
               "type": "boolean"
             }
+          },
+          {
+            "description": "About how many pixels wide the picture will be shown. The engine may send a wider one, up to the screen's own size",
+            "in": "query",
+            "name": "width",
+            "required": false,
+            "schema": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -17475,6 +17985,17 @@
             "schema": {
               "default": false,
               "type": "boolean"
+            }
+          },
+          {
+            "description": "About how many pixels wide the picture will be shown. The engine may send a wider one, up to the screen's own size",
+            "in": "query",
+            "name": "width",
+            "required": false,
+            "schema": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
             }
           }
         ],

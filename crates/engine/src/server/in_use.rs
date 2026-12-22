@@ -168,9 +168,27 @@ async fn used(State(shared): State<Shared>, Path((shelf, id)): Path<(String, Str
 }
 
 #[derive(Debug, Deserialize)]
-struct Anyway {
+struct AnywayQuery {
     #[serde(default)]
     anyway: bool,
+}
+
+/// Whether the caller asked to go on past a refusal it can overrule.
+#[derive(Debug)]
+pub(super) struct Anyway(pub(super) bool);
+
+impl FromRequestParts<Shared> for Anyway {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, shared: &Shared) -> Result<Self, Response> {
+        match Query::from_request_parts(parts, shared).await {
+            Ok(Query(AnywayQuery { anyway })) => Ok(Self(anyway)),
+            Err(_) => Err(problem(
+                ProblemCode::InvalidRequest,
+                "anyway is true or false",
+            )),
+        }
+    }
 }
 
 /// Lets a delete go on when nothing stored names the item, or its caller asked for it anyway.
@@ -181,12 +199,7 @@ impl FromRequestParts<Shared> for Unused {
     type Rejection = Response;
 
     async fn from_request_parts(parts: &mut Parts, shared: &Shared) -> Result<Self, Response> {
-        let Ok(Query(Anyway { anyway })) = Query::from_request_parts(parts, shared).await else {
-            return Err(problem(
-                ProblemCode::InvalidRequest,
-                "anyway is true or false",
-            ));
-        };
+        let Anyway(anyway) = Anyway::from_request_parts(parts, shared).await?;
         let shelf = parts.uri.path().split('/').nth(3).unwrap_or_default();
         let shelf = shelf.to_owned();
         let Ok(Path(id)) = Path::<String>::from_request_parts(parts, shared).await else {

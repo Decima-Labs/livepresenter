@@ -215,7 +215,7 @@ fn read_finding(
         )),
         sections,
         off: slides_off(&file, &kept),
-        chorded: false,
+        ..Draft::default()
     };
     let mut song = draft.into_song(about.id.clone())?;
     let behind = backdrops(&file, &kept);

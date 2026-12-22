@@ -5,12 +5,15 @@
 # 7's reply); a wrong password, a key that only watches, this Mac's own key or a message before signing in each get
 # `authenticated: 0`, are closed and change nothing; a page in a browser (an Origin) and a plain GET are refused
 # before any WebSocket opens; then Next and Back step the live song, a playlist item's slide goes up by
-# `playlist:item`, one out of range changes nothing, the looks list names the four looks and which is up, a look
+# `playlist:item`, one out of range changes nothing, the current presentation is told by name, path and
+# sung groups with its slide's number, so is one asked for by path, a slide changed elsewhere is told unasked, so is
+# a second song put up on its own at the slide the first was on, a
+# numbered slide goes up in a song put up on its own, the looks list names the four looks and which is up, a look
 # button sets both screens, a church's own look is listed and its button sets the screens, clock buttons start, stop and reset the first timer, the stage message is shown and hidden,
 # Clear Text, Clear Messages and Clear All take off what they name, Clear Audio runs, Clear to Logo puts the logo up or
 # says why not, the stored macros are listed and their buttons run them, and a message this engine has nothing for is
 # logged once; an oversized message closes the connection and
-# the engine runs on; a person's key is refused, a key that can't watch isn't told the look, and a key taken back
+# the engine runs on; a person's key is refused, a key that can't watch isn't told the slide or the look, and a key taken back
 # or a network closed while a connection sits open ends it, and a connection opened before the close can't sign in
 # after it; a keepalive ping before the sign-in is answered; a connection from the network that says nothing for 25 s
 # stays open and its next press runs, while one that stopped answering is ended; a computer opening connections without a key
@@ -164,6 +167,40 @@ pro index-out "$port" "$(auth "$deck")" '{"action":"presentationTriggerIndex","s
 [ "$(live_where)" = "still-waters 1 1" ] && grep -qF "refused a ProPresenter message" "$evidence/engine.log" \
   && ok "an item out of range or a made-up path changes nothing and is logged" || fail "index out of range: live $(live_where)"
 
+# Whether step $1 was told a message of action $2 that passes the Python test $3, on it as r.
+told() {
+  python3 -I -c 'import json,sys
+rows=[json.loads(line) for line in open(sys.argv[1]) if line.startswith("{")]
+sys.exit(0 if any(row.get("action") == sys.argv[2] and eval(sys.argv[3], {"r": row}) for row in rows) else 1)' "$evidence/$1.out" "$2" "$3" 2>> "$log"
+}
+sung="[(g['groupName'], len(g['groupSlides'])) for g in r['presentation']['presentationSlideGroups']]"
+current='{"action":"presentationCurrent","presentationSlideQuality":"0"}'
+pro current "$port" "$(auth "$deck")" "$current" '{"action":"presentationSlideIndex"}'
+told current presentationCurrent "r['presentationPath'] == '0:1' and r['presentation']['presentationName'] == 'Still Waters' and $sung == [('Verse 1', 1), ('Chorus', 1)]" \
+  && told current presentationSlideIndex "r['slideIndex'] == '1'" \
+  && ok "the current presentation is told by name, path and sung groups, with its slide's number" || fail "current presentation: $(head -c 600 "$evidence/current.out")"
+pro by-path "$port" "$(auth "$deck")" '{"action":"presentationRequest","presentationPath":"0:0","presentationSlideQuality":0}'
+told by-path presentationCurrent "r['presentationPath'] == '0:0' and $sung == [('Verse 1', 1), ('Chorus', 1), ('Verse 2', 1)]" \
+  && ok "a presentation asked for by its path is told, so a group's button finds its slide" || fail "presentation by path: $(head -c 600 "$evidence/by-path.out")"
+python3 -I "$root/scripts/verify/propresenter_client.py" "$port" --stay "$(auth "$third")" > "$evidence/pushed.out" 2>&1 &
+watching=$!
+wait_for --within 10 "the watching deck to sign in" 'said pushed "\"authenticated\":1"'
+"$cli" live back > /dev/null 2>> "$log" < /dev/null
+first="int(r['slideIndex']) == 0 and r['presentationPath'] == '0:1'"
+wait_for --within 5 "the slide changed elsewhere to be told" 'told pushed presentationTriggerIndex "$first"' \
+  && ok "a slide changed elsewhere is told to Companion unasked" || fail "slide feedback: $(head -c 600 "$evidence/pushed.out")"
+alone_told() { grep -cF '"presentationPath":"live"' "$evidence/pushed.out"; }
+"$cli" live cue '{"kind":"song","song":"still-waters"}' > /dev/null 2>> "$log" < /dev/null
+wait_for --within 5 "the song put up on its own to be told" '[ "$(alone_told)" = 1 ]' alone_told
+"$cli" live cue '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log" < /dev/null
+wait_for --within 5 "the second song on its own to be told" '[ "$(alone_told)" = 2 ]' alone_told \
+  && ok "another song put up on its own at the same slide is told, so Companion asks for its name and slides" || fail "a second song on its own: $(head -c 900 "$evidence/pushed.out")"
+stop_pid "$watching"
+pro alone "$port" "$(auth "$deck")" "$current"
+alone="$(python3 -I -c 'import json,sys; print(next((r["presentationPath"] for r in map(json.loads, filter(lambda l: l.startswith("{"), open(sys.argv[1]))) if r["action"] == "presentationCurrent"), ""))' "$evidence/alone.out")"
+pro numbered "$port" "$(auth "$deck")" "{\"action\":\"presentationTriggerIndex\",\"slideIndex\":\"2\",\"presentationPath\":\"$alone\"}"
+[ "$(live_where)" = "harbour-lights 2 None" ] && ok "a numbered slide goes up in a song put up on its own" || fail "numbered slide: path '$alone', live $(live_where)"
+
 audience() { status | jq_ '"%s %s" % (v.get("screens", {}).get("look", {}).get("audience", {}).get("slide", True), v.get("screens", {}).get("look", {}).get("stream", {}).get("slide", True))'; }
 pro looks "$port" "$(auth "$deck")" '{"action":"looksRequest"}'
 said looks '"lookName":"Words only"' && said looks '"activeLook":{"lookID":"everything","lookName":"Everything"}' \
@@ -228,8 +265,9 @@ said oversized closed && [ "$(stage_note)" = None ] && [ "$(live_where)" = "harb
   && ok "a 40 KB message closes the connection, runs nothing after it, and the engine runs on" || fail "oversized: $(head -c 300 "$evidence/oversized.out"); live $(live_where)"
 
 expect_refused person "$person" "a remote's key" "a person's key, though it runs the screens, isn't a remote's and can't sign in"
-pro blind "$port" "$(auth "$blind")" '{"action":"looksRequest"}' '{"action":"macrosRequest"}'
-said blind '"authenticated":1' && ! said blind lookID && ! said blind macroID && ok "a key that runs the screens but can't watch them isn't told the look or the macros" || fail "looks for a key that can't watch: $(head -c 300 "$evidence/blind.out")"
+pro blind "$port" "$(auth "$blind")" "$current" '{"action":"presentationSlideIndex"}' '{"action":"looksRequest"}' '{"action":"macrosRequest"}'
+said blind '"authenticated":1' && ! said blind lookID && ! said blind macroID && ! said blind presentation && ! said blind slideIndex \
+  && ok "a key that runs the screens but can't watch them isn't told the slide, the look or the macros" || fail "looks for a key that can't watch: $(head -c 300 "$evidence/blind.out")"
 
 lan_ip="$(ipconfig getifaddr en0 2>/dev/null || ipconfig getifaddr en1 2>/dev/null)"
 python3 -I "$root/scripts/verify/propresenter_client.py" "$port" --host "${lan_ip:-127.0.0.1}" --stay "$(auth "$spare")" > "$evidence/kept-open.out" 2>&1 &

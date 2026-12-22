@@ -595,7 +595,10 @@ impl OutputFit {
                 "an output's scale is {SCALE_MIN} to {SCALE_MAX} percent"
             ));
         }
-        if self.x.abs() > SHIFT_MAX || self.y.abs() > SHIFT_MAX {
+        if [self.x, self.y]
+            .into_iter()
+            .any(|shift| !(-SHIFT_MAX..=SHIFT_MAX).contains(&shift))
+        {
             return Some(format!(
                 "an output's picture moves at most {SHIFT_MAX} pixels each way"
             ));
@@ -619,7 +622,7 @@ impl OutputFit {
         } = self.colour;
         if [brightness, contrast, saturation]
             .into_iter()
-            .any(|change| change.abs() > ADJUST_MAX)
+            .any(|change| !(-ADJUST_MAX..=ADJUST_MAX).contains(&change))
         {
             return Some(format!(
                 "an output's brightness, contrast and saturation change by at most {ADJUST_MAX} percent"
@@ -1040,7 +1043,7 @@ pub(crate) fn add_paths(
             "summary": "Capture the stream screen as it looks now",
             "x-scope": "live:view",
             "x-cli": "frame --screen stream",
-            "parameters": [settled()],
+            "parameters": frame_queries(),
             "responses": {
                 "200": { "description": "The frame", "content": { "image/png": { "schema": png } } },
                 "default": problems,
@@ -1057,16 +1060,25 @@ pub struct FrameQuery {
     /// engine answers `still_moving` rather than a picture holding both slides.
     #[serde(default)]
     pub settled: bool,
+    /// About how many pixels wide the picture will be shown, for one read again and again.
+    #[serde(default)]
+    pub width: Option<u32>,
 }
 
-/// The `settled` query a frame route takes, as the API document lists it.
+/// The queries a frame route takes, as the API document lists them.
 #[must_use]
-pub fn settled() -> Value {
-    json!({
+pub fn frame_queries() -> Value {
+    json!([{
         "name": "settled",
         "in": "query",
         "required": false,
         "description": "Only a screen that has finished moving to the live slide; while it still moves, the engine answers still_moving",
         "schema": { "type": "boolean", "default": false },
-    })
+    }, {
+        "name": "width",
+        "in": "query",
+        "required": false,
+        "description": "About how many pixels wide the picture will be shown. The engine may send a wider one, up to the screen's own size",
+        "schema": { "type": "integer", "format": "uint32", "minimum": 0 },
+    }])
 }

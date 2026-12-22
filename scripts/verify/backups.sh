@@ -2,7 +2,8 @@
 # Proves: Launches the engine on a scratch home and checks that it backs up the library as it starts, that `backup
 # take` with nothing changed answers with the newest backup and adds none, that a changed library is backed up into a
 # private folder holding only the library and settings files (no token, sync key or media), that `backup restore` puts
-# the messages and settings back, backs up the library as it was first and lasts across a restart, that restoring that
+# the messages and settings back, backs up the library as it was first, gives the stream its theme
+# and the audience screen its fit back at once and lasts across a restart, that restoring that
 # first backup undoes it, that an unknown backup exits 3 (`backup_not_found`), an id that isn't a date is refused, a
 # backup with a file that won't load is refused naming the file and changing nothing (`backup_invalid`), only the
 # newest 20 are kept, and a restore is refused while sync is on (`sync_on`). A deleted stage layout comes back with a
@@ -121,12 +122,24 @@ held="$(cd "$folder" && ls -A | tr '\n' ' ')"
 
 "$cli" message add fire "Fire drill" "A fire drill starts soon" > /dev/null 2>> "$log" < /dev/null
 "$cli" message delete car-lights > /dev/null 2>> "$log" < /dev/null
-"$cli" settings set --verses-per-slide 1 > /dev/null 2>> "$log" < /dev/null
+stream_sum() { "$cli" frame --screen stream --out "$evidence/stream-$1.png" > /dev/null 2>> "$log" < /dev/null; shasum < "$evidence/stream-$1.png"; }
+"$cli" live show "Amazing grace" > /dev/null 2>> "$log" < /dev/null
+plain="$(stream_sum plain)"
+"$cli" settings set --verses-per-slide 1 --stream-theme lower-third > /dev/null 2>> "$log" < /dev/null
+themed="$(stream_sum themed)"
+audience_sum() { "$cli" frame --out "$evidence/audience-$1.png" > /dev/null 2>> "$log" < /dev/null; shasum < "$evidence/audience-$1.png"; }
+whole="$(audience_sum whole)"
+curl -s -o "$evidence/shrunk.json" --max-time 10 -X PATCH -H "Authorization: Bearer $(cat "$home/api-token")" -H 'Content-Type: application/json' \
+  --data-binary '{"outputs":{"audience":{"scale":50}}}' "http://127.0.0.1:$(field "$home/engine.json" port)/v1/settings"
+shrunk="$(audience_sum shrunk)"
+changed="$("$cli" settings show)"
 expect restore 0 "\"restored\":\"$asked_id\"" "backup restore puts a backup back" backup restore "$asked_id"
 undo_id="$(field "$evidence/restore.out" undo)"
 [ "$(messages)" = car-lights ] && [ "$("$cli" settings show)" = '{"verses_per_slide":3}' ] \
   && ok "the messages and settings are as the backup held them" \
   || fail "after a restore: messages $(messages), settings $("$cli" settings show)"
+[ "$themed" != "$plain" ] && [ "$(stream_sum restored)" = "$plain" ] && ok "and the stream shows its words as they were then at once" || fail "the stream still shows the theme set after the backup"
+[ "$shrunk" != "$whole" ] && [ "$(audience_sum restored)" = "$whole" ] && ok "and the audience screen is back to the fit it had then" || fail "the audience screen keeps the fit set after the backup: $(head -c 300 "$evidence/shrunk.json")"
 [ "$(backups "[b['reason'] for b in v['backups'] if b['id']=='$undo_id']")" = "['before_restore']" ] \
   && ok "the library as it was is backed up first, as $undo_id" || fail "no backup before the restore: $("$cli" backup list)"
 
@@ -136,7 +149,7 @@ start_engine || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engi
   && ok "a restore lasts across a restart" || fail "after a restart: messages $(messages), settings $("$cli" settings show)"
 
 expect undo 0 "\"restored\":\"$undo_id\"" "restoring the backup taken first undoes the restore" backup restore "$undo_id"
-[ "$(messages)" = fire ] && [ "$("$cli" settings show)" = '{"verses_per_slide":1}' ] \
+[ "$(messages)" = fire ] && [ "$("$cli" settings show)" = "$changed" ] \
   && ok "the messages and settings are back as they were" || fail "after the undo: messages $(messages), settings $("$cli" settings show)"
 
 expect unknown 3 "(backup_not_found)" "restoring a backup that isn't there exits 3" backup restore 20000101-000000

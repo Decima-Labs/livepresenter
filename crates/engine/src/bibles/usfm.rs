@@ -91,10 +91,10 @@ impl<'a> Reader<'a> {
         Ok((name, false))
     }
 
-    /// The number after `\c` or `\v`, and whether it is a later part of a verse such as `3b`. A
-    /// range such as `1-2` counts as its first verse; anything else glued to the number is refused
-    /// rather than dropped.
-    fn number(&mut self) -> Result<(u16, bool), ImportError> {
+    /// The number after `\c` or `\v`, the last one of a range such as `1-2`, and whether it is a
+    /// later part of a verse such as `3b`. Anything else glued to the number is refused rather than
+    /// dropped.
+    fn number(&mut self) -> Result<((u16, u16), bool), ImportError> {
         let word = self.rest.trim_start();
         self.take(self.rest.len() - word.len());
         let length = word
@@ -109,17 +109,21 @@ impl<'a> Reader<'a> {
         } else {
             rest
         };
-        let suffix_ok = range.is_empty()
-            || range.strip_prefix('-').is_some_and(|end| {
-                end.trim_end_matches(|c: char| c.is_ascii_lowercase())
-                    .bytes()
-                    .all(|b| b.is_ascii_digit())
-            });
+        let end = range
+            .strip_prefix('-')
+            .map(|end| end.trim_end_matches(|c: char| c.is_ascii_lowercase()));
+        let suffix_ok =
+            range.is_empty() || end.is_some_and(|end| end.bytes().all(|b| b.is_ascii_digit()));
         number
             .parse::<u16>()
             .ok()
             .filter(|n| (1..=VERSE_NUMBER_MAX).contains(n) && suffix_ok)
-            .map(|n| (n, part.is_some_and(|p| p != 'a')))
+            .map(|n| {
+                let last = end
+                    .and_then(|end| end.parse::<u16>().ok())
+                    .filter(|last| (n..=VERSE_NUMBER_MAX).contains(last));
+                ((n, last.unwrap_or(n)), part.is_some_and(|p| p != 'a'))
+            })
             .ok_or_else(|| self.fault(Fault::Number))
     }
 
@@ -171,7 +175,7 @@ fn starts_verse(rest: &str) -> bool {
 struct Verse {
     book: Option<Book>,
     chapter: u16,
-    number: Option<(u16, bool, usize)>,
+    number: Option<((u16, u16), bool, usize)>,
     words: String,
 }
 
@@ -227,7 +231,7 @@ pub fn parse(source: &str) -> Result<Parsed, ImportError> {
                 if !in_book {
                     return Err(reader.fault(Fault::NoBook));
                 }
-                verse.chapter = reader.number()?.0;
+                verse.chapter = reader.number()?.0.0;
             }
             "v" => {
                 flush(&mut parsed, &mut verse)?;

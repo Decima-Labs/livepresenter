@@ -101,6 +101,7 @@ pub mod routes {
     pub const AUDIO_PAUSE: &str = "/v1/audio/pause";
     pub const AUDIO_OUTPUT: &str = "/v1/audio/output";
     pub const INPUTS: &str = "/v1/inputs";
+    pub const INPUT_ACCESS: &str = "/v1/inputs/access";
     pub const OPENAPI: &str = "/v1/openapi.json";
     pub const AI_ARM: &str = "/v1/live/ai-arm";
     pub const TOKENS: &str = "/v1/auth/tokens";

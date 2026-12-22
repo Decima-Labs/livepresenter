@@ -258,8 +258,8 @@ pub fn frame(screen: Screen, settled: bool, client: &Client) -> Result<Vec<u8>> 
         return Ok(png);
     }
     Ok(match screen {
-        Screen::Audience => client.audience_frame(false)?,
-        Screen::Stream => client.stream_frame(false)?,
+        Screen::Audience => client.audience_frame(false, None)?,
+        Screen::Stream => client.stream_frame(false, None)?,
     })
 }
 

@@ -2,14 +2,16 @@
 # Proves: Merges made-up copies of a song with `song merge` and takes it back with `song merge-undo`. The kept song
 # gains the copy's new section and a translation it lacked, keeps its own sung order, and gains the copy's other
 # orders as named arrangements, renamed on a clash. Every playlist item that cued a copy cues the kept song in the
-# same order of sections, the copies leave the library, and `song duplicates` no longer lists them. A merge naming
+# same order of sections, and every macro step and countdown that named a copy goes to the kept song too, so the macro still runs
+# to its end; the copies leave the library, and `song duplicates` no longer lists them. A merge naming
 # the kept song or a missing song is refused. After a restart, undo puts back the kept song, the copies and each
-# playlist item exactly; undoing twice is refused, and so is undoing while a copy's id is taken again. The kept song
+# playlist item, macro and timer exactly; undoing twice is refused, and so is undoing while a copy's id is taken again. The kept song
 # takes the CCLI number, credits, notes and look it lacks from a copy, and chords and a translation that fit its own
 # lines and slides; those that don't come in as sections of their own. Undoing after the kept song was edited brings the
 # copies back and leaves the edited song as it is, saying so
 # Paths: ^crates/engine/src/merge\.rs$
 # Paths: ^crates/engine/src/songs\.rs$
+# Paths: ^crates/api/src/(duplicates|macros)\.rs$
 # Paths: ^crates/engine/src/server/song_routes\.rs$
 # Paths: ^crates/cli/src/songs\.rs$
 set -uo pipefail
@@ -103,6 +105,13 @@ for cue in '{"kind":"song","song":"harbour-lights-2"}' '{"kind":"song","song":"h
   "$cli" playlist add sunday "$cue" >> "$log" 2>&1 || fail "a playlist item didn't go in: $cue"
 done
 "$cli" playlist show sunday > "$evidence/before-playlist.json" 2>> "$log"
+setup_to "$files/closing.json" printf '%s' '[{"area":"live","type":"clear"},{"area":"live","type":"show_cue","cue":{"kind":"song","song":"harbour-lights-2"},"slide":2,"from":{"playlist":"sunday","at":0}}]'
+setup_to "$files/later.json" printf '%s' '[{"area":"live","type":"show_cue","cue":{"kind":"song","song":"harbour-new"}}]'
+for name in closing later; do
+  "$cli" macro add "$name" "$name" < "$files/$name.json" >> "$log" 2>&1 || fail "the $name macro didn't go in"
+done
+"$cli" timer add doors "Doors" --countdown 5:00 --then-go sunday:3 >> "$log" 2>&1 || fail "the timer didn't go in"
+for what in macro timer; do "$cli" "$what" list > "$evidence/before-$what.json" 2>> "$log"; done
 
 expect keep-twice 1 "(invalid_request)" "a merge naming the kept song among the copies is refused" song merge harbour-lights harbour-lights
 expect missing 3 "(song_not_found)" "a merge naming a missing song is refused" song merge harbour-lights no-such-song
@@ -122,6 +131,14 @@ got = [(i["song"], i.get("arrangement"), i.get("theme")) for i in items]
 want = [("harbour-lights", "Harbour Lights (2)", None), ("harbour-lights", None, None), ("harbour-lights", "short (2)", None),
         ("harbour-lights", None, "lyrics"), ("lone-pine", None, None)]
 sys.exit(0 if got == want else 1)' "$evidence/after-playlist.json"
+for what in macro timer; do "$cli" "$what" list > "$evidence/after-$what.json" 2>> "$log"; done
+check "each macro step that showed a copy shows the kept song in the same order of sections, and the merge counts them" '
+steps = {m["id"]: m["commands"][-1]["cue"] for m in load(1)["macros"]}
+want = {"closing": {"kind": "song", "song": "harbour-lights", "arrangement": "Harbour Lights (2)"}, "later": {"kind": "song", "song": "harbour-lights"}}
+sys.exit(0 if steps == want and load(2).get("macro_steps") == 2 else 1)' "$evidence/after-macro.json" "$evidence/merge.out"
+check "a countdown that put a copy up at zero puts the kept song up" '
+sys.exit(0 if [t["at_zero"].get("item") for t in load(1)["timers"]] == [{"kind": "song", "song": "harbour-lights", "theme": "lyrics"}] else 1)' "$evidence/after-timer.json"
+expect run-macro 0 "Storm" "the macro runs to its end after the merge, showing the slide it did" macro run closing
 expect gone 3 "(song_not_found)" "the copies are out of the library" song show harbour-lights-2
 expect no-dupes 0 '{"groups":[]}' "song duplicates lists nothing once they're merged" song duplicates
 undo="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["undo"])' "$evidence/merge.out" 2>> "$log")"
@@ -135,6 +152,10 @@ for name in harbour-lights harbour-lights-2 harbour-new; do
 done
 "$cli" playlist show sunday > "$evidence/undone-playlist.json" 2>> "$log"
 cmp -s "$evidence/before-playlist.json" "$evidence/undone-playlist.json" && ok "the playlist is back exactly as it was" || fail "playlist after undo: $(head -c 400 "$evidence/undone-playlist.json")"
+for what in macro timer; do
+  "$cli" "$what" list > "$evidence/undone-$what.json" 2>> "$log"
+  cmp -s "$evidence/before-$what.json" "$evidence/undone-$what.json" && ok "each $what is back exactly as it was" || fail "each $what after undo: $(head -c 400 "$evidence/undone-$what.json")"
+done
 expect undo-twice 1 "(invalid_request)" "undoing the same merge twice is refused" song merge-undo "$undo"
 
 expect merge-again 0 "" "the copy is merged again" song merge harbour-lights harbour-lights-2
