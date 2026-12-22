@@ -1523,11 +1523,12 @@ pub fn slides(engine: tauri::State<'_, Engine>, cue: Cue) -> Result<SlideList, F
 pub fn frame(
     engine: tauri::State<'_, Engine>,
     settled: Option<bool>,
+    width: Option<u32>,
 ) -> Result<tauri::ipc::Response, Fault> {
     Ok(tauri::ipc::Response::new(
         engine
             .client()?
-            .audience_frame(settled.unwrap_or_default())?,
+            .audience_frame(settled.unwrap_or_default(), width)?,
     ))
 }
 
@@ -1575,9 +1576,12 @@ pub fn stage_preview(
 pub fn stream_frame(
     engine: tauri::State<'_, Engine>,
     settled: Option<bool>,
+    width: Option<u32>,
 ) -> Result<tauri::ipc::Response, Fault> {
     Ok(tauri::ipc::Response::new(
-        engine.client()?.stream_frame(settled.unwrap_or_default())?,
+        engine
+            .client()?
+            .stream_frame(settled.unwrap_or_default(), width)?,
     ))
 }
 

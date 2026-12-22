@@ -386,10 +386,8 @@ impl Ear {
                 Err(mpsc::RecvTimeoutError::Timeout) => bail!("it sends no sound"),
                 Err(mpsc::RecvTimeoutError::Disconnected) if file && heard => return Ok(()),
                 Err(mpsc::RecvTimeoutError::Disconnected) => {
-                    match complaint.and_then(|said| said.join().ok().flatten()) {
-                        Some(said) => bail!(said),
-                        None => bail!("FFmpeg ended"),
-                    }
+                    let said = complaint.and_then(|said| said.join().ok().flatten());
+                    bail!(said.unwrap_or_else(|| "FFmpeg ended".to_owned()));
                 }
             }
         }

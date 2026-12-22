@@ -85,7 +85,7 @@ pub fn document() -> Value {
             "summary": "Capture the audience screen as it looks now",
             "x-scope": "live:view",
             "x-cli": "frame",
-            "parameters": [crate::screens::settled()],
+            "parameters": crate::screens::frame_queries(),
             "responses": ok("The frame", "image/png", json!({ "type": "string", "contentMediaType": "image/png" })),
         }}),
     );

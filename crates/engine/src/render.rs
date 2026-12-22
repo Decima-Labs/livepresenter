@@ -1096,11 +1096,14 @@ impl Renderer {
         Ok(())
     }
 
+    /// Draws `what` near `width` pixels wide, or at its whole size with None. A dissolve or a fitted
+    /// output keeps its whole size, since it draws through textures the live screen holds at that size.
     pub fn capture(
         &mut self,
         what: Draw<'_>,
         output: Option<OutputName>,
         name: Option<&str>,
+        width: Option<u32>,
     ) -> Result<Capture> {
         let size = match what {
             Draw::Stage(_) => stage_frame(),
@@ -1110,6 +1113,9 @@ impl Renderer {
             Draw::Feed(_, Some(screen)) => self.moves(screen),
             Draw::Feed(_, None) | Draw::Stage(_) | Draw::Keyed(_) => false,
         };
+        let whole = moving || self.fits.iter().any(|fit| Some(fit.output) == output);
+        let width = width.filter(|_| !whole);
+        let size = width.map_or(size, |width| narrowed(size, width));
         let (pixels, bgra) = self.render_offscreen(size, what, output, name)?;
         Ok(Capture {
             pixels,
@@ -2516,6 +2522,15 @@ static CANVAS_WIDE: AtomicU32 = AtomicU32::new(CANVAS_WIDTH);
 /// The audience canvas's width and height in pixels.
 pub fn canvas() -> (u32, u32) {
     (CANVAS_WIDE.load(Ordering::Relaxed), CANVAS_HEIGHT)
+}
+
+/// At least `width` wide in the shape of `wide` by `high`: never larger than that, nor so small
+/// that whole pixels lose the shape.
+fn narrowed((wide, high): (u32, u32), width: u32) -> (u32, u32) {
+    let height = (width.min(wide) * high)
+        .div_ceil(wide)
+        .clamp(high / 4, high);
+    ((height * wide).div_ceil(high), height)
 }
 
 /// The largest size of the canvas's shape that fits in `width` by `height`. The canvas's width is

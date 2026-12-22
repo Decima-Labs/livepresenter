@@ -8164,13 +8164,19 @@ function mediaThumb(id) {
   return mediaThumbs.get(id);
 }
 
+// A playing video's picture is read every second, so it is asked for no wider than the monitors `at` show it.
+function playingWidth(settled, at) {
+  if (!settled || !app.video?.playing) return null;
+  return Math.ceil(Math.max(...$$(at).map((e) => e.clientWidth)) * devicePixelRatio) || null;
+}
+
 // A playing video moves on while its picture is drawn, so any picture of what is still live will do.
 async function loadFrame(key, shows, settled) {
   let url;
   let moving = false;
   app.frameLoading = true;
   try {
-    url = await pngFrame("frame", { settled });
+    url = await pngFrame("frame", { settled, width: playingWidth(settled, "#program, #edProgram, #screenCards [data-screen=audience] .slide") });
   } catch (fault) {
     // A picture a busy engine didn't answer for is asked for again on the next poll.
     if (app.frameFor === key) app.frameFor = "";
@@ -8235,7 +8241,7 @@ async function loadWords(key, shows, settled) {
   let url;
   app.wordsLoading = true;
   try {
-    url = await pngFrame("stream_frame", { settled });
+    url = await pngFrame("stream_frame", { settled, width: playingWidth(settled, "#miniWords, #screenCards [data-screen=stream] .slide") });
   } catch (fault) {
     if (app.wordsFor === key) app.wordsFor = "";
     if (fault?.code === "still_moving") setTimeout(followLive, SETTLE_RETRY_MS);

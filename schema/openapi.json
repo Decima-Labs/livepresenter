@@ -17324,6 +17324,17 @@
               "default": false,
               "type": "boolean"
             }
+          },
+          {
+            "description": "About how many pixels wide the picture will be shown. The engine may send a wider one, up to the screen's own size",
+            "in": "query",
+            "name": "width",
+            "required": false,
+            "schema": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -17606,6 +17617,17 @@
             "schema": {
               "default": false,
               "type": "boolean"
+            }
+          },
+          {
+            "description": "About how many pixels wide the picture will be shown. The engine may send a wider one, up to the screen's own size",
+            "in": "query",
+            "name": "width",
+            "required": false,
+            "schema": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
             }
           }
         ],

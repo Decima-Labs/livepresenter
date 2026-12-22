@@ -98,8 +98,8 @@ pub enum UserEvent {
     Turned(Box<Turned>),
     /// Freezes or unfreezes the screens, changes what they show, or sets the stage's note.
     Screens(ScreenOp, Ticket, oneshot::Sender<State>),
-    /// Captures a screen as its look has it now.
-    Frame(Shot, oneshot::Sender<Result<Capture, String>>),
+    /// Captures a screen as its look has it now, near the width asked for.
+    Frame(Shot, Option<u32>, oneshot::Sender<Result<Capture, String>>),
     /// Puts each output's name on it, or takes the names of that identify off; a later one's
     /// names stay up.
     Identify(Option<Names>, u64, oneshot::Sender<()>),
@@ -991,6 +991,7 @@ impl App {
                 ),
                 None,
                 None,
+                None,
             )
             .map_err(|e| format!("{e:#}"))
     }
@@ -1164,7 +1165,7 @@ impl App {
         self.redraw();
     }
 
-    fn capture(&mut self, shot: &Shot) -> Result<Capture, String> {
+    fn capture(&mut self, shot: &Shot, width: Option<u32>) -> Result<Capture, String> {
         let look = self.drawn();
         let named = self.naming.is_some().then_some(match shot {
             Shot::Audience => AUDIENCE,
@@ -1192,7 +1193,7 @@ impl App {
         };
         screen
             .renderer
-            .capture(draw, output, named)
+            .capture(draw, output, named, width)
             .map_err(|e| format!("{e:#}"))
     }
 
@@ -2050,8 +2051,8 @@ impl ApplicationHandler<UserEvent> for App {
                     let _ = reply.send(self.preview(&live, &scene));
                 }
             }
-            UserEvent::Frame(shot, reply) => {
-                let _ = reply.send(self.capture(&shot));
+            UserEvent::Frame(shot, width, reply) => {
+                let _ = reply.send(self.capture(&shot, width));
             }
             UserEvent::Identify(names, number, reply) => self.identify(names, number, reply),
             UserEvent::Displays(choice, reply) => {

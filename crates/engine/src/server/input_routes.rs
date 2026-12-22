@@ -41,16 +41,10 @@ pub(super) fn routes() -> Router<Shared> {
 }
 
 async fn allowed() -> Response {
-    let access = tokio::task::spawn_blocking(|| access::status(Device::Camera)).await;
-    access.map_or_else(
-        |_| {
-            problem(
-                ProblemCode::InputListFailed,
-                "reading macOS's answer stopped",
-            )
-        },
-        |access| Json(CameraAccess { access }).into_response(),
-    )
+    match tokio::task::spawn_blocking(|| access::status(Device::Camera)).await {
+        Ok(access) => Json(CameraAccess { access }).into_response(),
+        Err(_) => problem(ProblemCode::InputListFailed, "macOS's answer wasn't read"),
+    }
 }
 
 async fn allow(State(shared): State<Shared>, Extension(caller): Extension<Caller>) -> Response {

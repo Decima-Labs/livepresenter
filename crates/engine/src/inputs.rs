@@ -266,10 +266,9 @@ fn first_frame(
         _ => {
             let _ = child.kill();
             let _ = child.wait();
-            match complaint.and_then(|said| said.join().ok().flatten()) {
-                Some(said) => bail!("it sent no picture: {said}"),
-                None => bail!("it sent no picture"),
-            }
+            let said = complaint.and_then(|said| said.join().ok().flatten());
+            let said = said.as_deref().unwrap_or("FFmpeg gave no reason");
+            bail!("it sent no picture: {said}");
         }
     };
     child.stdout = Some(stdout);

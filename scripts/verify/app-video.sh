@@ -2,7 +2,7 @@
 # Proves: Launches the engine on a scratch home with a made-up video and the operator app headless against it, through
 # `app_drive.sh`. It checks that the Media shelf is a grid of pictures, each video's with its length on it, and that
 # a second click on the picked video puts it on every screen playing, in its player, with the player's time following the engine; that the program picture moves while it
-# plays, and the app lets go of each picture it moves on from;
+# plays, read no wider than its monitor shows and whole once paused, and the app lets go of each picture it moves on from;
 # that Pause holds it and Play carries on from there; that the scrubber is live only while the video is on
 # screen and shows the time still to run; that dragging the scrubber, Back 10 seconds and the Left arrow move the
 # playing video; that Loop and Stop at end set whether the engine loops it; that Soft on a looping video turns on a
@@ -54,6 +54,9 @@ ask playing 'const clip=()=>d.$$("#shelf .tile").find(b=>b.querySelector(".t").t
 
 ask moving 'const was=d.snap("").program;if(!was)throw "the program had no picture";await d.until(s=>s.program!==was)'
 [ -z "$(ui moving error)" ] && ok "the program picture moves while the video plays" || fail "the program picture: $(cat "$evidence/moving.json")"
+
+ask sized 'await d.hold(2500);const out=["#program","#miniWords"].map(at=>[at,d.$(at+" canvas").width,Math.ceil(d.$(at).clientWidth*devicePixelRatio)]);if(out.some(([,sent,shown])=>sent<shown||sent>Math.max(480,shown)+4))throw new Error(JSON.stringify(out));d.$("#ppBtn").click();await d.until(()=>d.$("#program canvas").width===1920);d.$("#ppBtn").click();await d.until(s=>s.pp==="Pause")'
+[ -z "$(ui sized error)" ] && ok "while a video plays the app reads pictures no wider than its monitors, and a whole one once it is paused" || fail "monitor, picture width, monitor width: $(cat "$evidence/sized.json")"
 
 # Counts each picture address the app makes and lets go of while the program picture moves on 12 times.
 ask let-go 'const made=window.createImageBitmap,gone=ImageBitmap.prototype.close,live=new Set();let count=0;window.createImageBitmap=async(...a)=>{const b=await made(...a);count++;live.add(b);return b};ImageBitmap.prototype.close=function(){live.delete(this);return gone.call(this)};const src=()=>d.$("#program canvas.frame")?.dataset.frame||"",seen=[src()];try{for(let i=0;i<12;i++){const was=seen[seen.length-1];await d.until(()=>src()!==was);seen.push(src())}}finally{window.createImageBitmap=made;ImageBitmap.prototype.close=gone}d.report({tag:"let-go",moved:seen.length-1,made:count,held:live.size,current:live.has(frames.get(src()))})'

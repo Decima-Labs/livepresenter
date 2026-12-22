@@ -31,7 +31,7 @@ pub enum Refused {
     #[error(
         "macOS is blocking the {name}; turn on LivePresenter in System Settings › Privacy & Security › {pane}",
         name = name(*.0),
-        pane = pane(*.0)
+        pane = names(*.0).1
     )]
     Blocked(Device),
     #[error(
@@ -41,18 +41,16 @@ pub enum Refused {
     Asking(Device),
 }
 
-const fn name(device: Device) -> &'static str {
+/// What a sentence calls the device, and the name of its page in System Settings.
+const fn names(device: Device) -> (&'static str, &'static str) {
     match device {
-        Device::Camera => "camera",
-        Device::Microphone => "microphone",
+        Device::Camera => ("camera", "Camera"),
+        Device::Microphone => ("microphone", "Microphone"),
     }
 }
 
-const fn pane(device: Device) -> &'static str {
-    match device {
-        Device::Camera => "Camera",
-        Device::Microphone => "Microphone",
-    }
+const fn name(device: Device) -> &'static str {
+    names(device).0
 }
 
 /// The device this process was started to answer for, and whether to have macOS ask first.
