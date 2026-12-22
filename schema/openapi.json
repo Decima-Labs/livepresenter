@@ -7180,7 +7180,7 @@
             ]
           },
           "problem": {
-            "description": "Why the last recording stopped on its own, if it did.",
+            "description": "Why the last recording stopped on its own, if it did; while one is going, what had it go on\nin a new file, if anything did.",
             "type": [
               "string",
               "null"
@@ -7238,6 +7238,15 @@
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "seconds_left": {
+            "description": "About how much longer the disk has room for, in whole seconds, before the recording stops\nitself; null when the disk can't be read.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [

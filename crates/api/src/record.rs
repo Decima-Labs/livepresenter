@@ -79,6 +79,9 @@ pub struct Recording {
     pub bytes: u64,
     /// Frames sent again because the Mac fell behind; each one is a moment the picture held.
     pub frames_held: u64,
+    /// About how much longer the disk has room for, in whole seconds, before the recording stops
+    /// itself; null when the disk can't be read.
+    pub seconds_left: Option<u64>,
 }
 
 /// Whether a recording is going on, where recordings go and the room left there.
@@ -93,7 +96,8 @@ pub struct RecordStatus {
     pub disk_free_bytes: Option<u64>,
     /// The file the last recording made, once it has finished.
     pub last_file: Option<String>,
-    /// Why the last recording stopped on its own, if it did.
+    /// Why the last recording stopped on its own, if it did; while one is going, what had it go on
+    /// in a new file, if anything did.
     pub problem: Option<String>,
 }
 

@@ -6,7 +6,7 @@
 # for its port to free before the next stub listens, and when that stub comes back the line counts a reconnect and says
 # Live again. Back in the show, a STREAM pill by On Air counts the time beside the REC pill, and the Live header still
 # fits Brightness and the transition button. End stream stops it without a warning, and the stub received
-# H.264 and AAC stereo that ffprobe reads. A stream whose encoder dies is named in the show, by On Air and in the
+# H.264 and AAC stereo that ffprobe reads. A stream whose every encoder dies is named in the show, by On Air and in the
 # status bar, as stopped, with why, but one its engine streams on with after a
 # crash warns of nothing, unless the engine was gone for more than two minutes, when it is named too; one ended while its server can't be reached warns of nothing. Forget takes
 # the key out of the Keychain. No log or evidence holds the key, and no keychain dialog opens during the run.
@@ -100,10 +100,10 @@ holds "$evidence/probe.json" 'sorted((s["codec_type"],s["codec_name"]) for s in 
 
 stub "$scratch/third.flv" || fail "the third RTMP stub never listened"
 ask third 'd.$("#strBtn").click();await d.until(s=>s.state==="live");d.$(".modes [data-mode=run]").click()'
-stop_pid -KILL $(pgrep -P "$engine_pid" -f "f32le -ac 2 -ar 48000 -i unix:")
+wait_for --within 40 "the stream to end as each encoder dies" 'stop_pid -KILL $(pgrep -P "$engine_pid" -f "f32le -ac 2 -ar 48000 -i unix:"); "$cli" stream status > "$evidence/dead.json" && holds "$evidence/dead.json" "r[\"streaming\"] is None"' 'cat "$evidence/dead.json"'
 ask died 'await d.until(s=>s.warned!=="")'
 [ "$(ui died run)" = True ] && [[ "$(ui died warned)" == "Stream stopped: "?* ]] && [ "$(ui died pill)" = "STREAM stopped" ] && [ "$(ui died pillState)" = stopped ] && [ "$(ui died fits)" = True ] \
-  && ok "a stream whose encoder dies is named in the show, by On Air and in the status bar: $(ui died warned)" || fail "a stream whose encoder died: $(cat "$evidence/died.json")"
+  && ok "a stream whose every encoder dies is named in the show, by On Air and in the status bar: $(ui died warned)" || fail "a stream whose every encoder died: $(cat "$evidence/died.json")"
 stop "$stub_pid"
 stub "$scratch/fourth.flv" || fail "the fourth RTMP stub never listened"
 ask fourth 'd.$("#stoppedOut").click();await d.until(s=>s.pane&&s.warned==="");d.$("#strBtn").click();await d.until(s=>s.state==="live");d.$(".modes [data-mode=run]").click();await d.until(s=>s.run&&s.pill.startsWith("STREAM 0:"))'

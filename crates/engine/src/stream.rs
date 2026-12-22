@@ -5,6 +5,7 @@
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use anyhow::Context as _;
 use livepresenter_api::record::{RecordFeed, RecordFormat};
 use livepresenter_api::stream::{
     KBPS_DEFAULT, KBPS_MAX, KBPS_MIN, StreamStart, StreamState, StreamStatus, Streaming,
@@ -15,7 +16,7 @@ use std::time::Duration;
 
 use crate::ffmpeg::{Encode, Tools};
 use crate::keychain::Item;
-use crate::record::{CUT_OFF, Recorder};
+use crate::record::{CUT_OFF, Recorder, Spawn};
 use crate::rtmp::{Health, Target};
 use crate::settings::Store;
 
@@ -247,25 +248,19 @@ impl Streamer {
         let publishing = Arc::clone(&health);
         let feed = start.feed.unwrap_or(RecordFeed::Stream);
         let encoder = tools.h264_encoder().to_owned();
-        let begun = self.tap.begin(
-            feed,
-            RecordFormat::H264,
-            encoder,
-            None,
-            size,
-            move |sound, log| {
-                let mut child = tools.recorder(size, sound, Encode::Flv { kbps }, log)?;
-                let flv = child
-                    .stdout
-                    .take()
-                    .ok_or_else(|| anyhow::anyhow!("FFmpeg gave no output"))?;
-                std::thread::Builder::new()
-                    .name("stream-publish".into())
-                    .spawn(move || crate::rtmp::publish(&target, flv, &publishing))?;
-                Ok(child)
-            },
-        );
-        match begun {
+        let (flvs, coming) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("stream-publish".into())
+            .spawn(move || crate::rtmp::publish_each(&target, &coming, &publishing))
+            .map_err(|error| Refusal::Failed(format!("no thread to stream on: {error}")))?;
+        let tools = tools.clone();
+        let spawn: Spawn = Box::new(move |sound, log, _| {
+            let mut child = tools.recorder(size, sound, Encode::Flv { kbps }, log)?;
+            flvs.send(child.stdout.take().context("FFmpeg gave no output")?)?;
+            Ok(child)
+        });
+        let h264 = RecordFormat::H264;
+        match self.tap.begin(feed, h264, encoder, None, size, spawn) {
             Ok(()) => {}
             Err(crate::record::Refusal::Recording) => return Err(Refusal::Streaming),
             Err(refusal) => return Err(Refusal::Failed(refusal.to_string())),
@@ -364,6 +359,8 @@ impl Streamer {
     /// Ends the publisher first, so nothing more goes to the server, then the recorder feeding it,
     /// and forgets any trouble the server gave, as a stream ended on purpose has none to report.
     fn end(&self) {
+        // The encoder fails as its publisher ends; asked to stop already, it isn't started again.
+        self.tap.halt();
         let going = self
             .going
             .lock()

@@ -40,12 +40,25 @@ const LOG_TAIL: u64 = 400;
 const DISK_SPARE: u64 = 500_000_000;
 /// How often a recording looks at that, and has the disk hold what is written so far.
 const DISK_EVERY: Duration = Duration::from_secs(2);
+/// How often in a row an encoder may fail before its recording or stream ends, and how long one
+/// must run to break the row.
+const FAILURES: u64 = 3;
+const STEADY: Duration = Duration::from_secs(60);
 const DISK_FULL: &str = "the disk is almost full";
 pub(crate) const CUT_OFF: &str = "LivePresenter stopped unexpectedly";
 
 /// How long after a crash what was on the screens and the recording still go on; after longer, what
 /// they were for is over.
 pub(crate) const OVER_SECS: i64 = 60 * 60;
+
+/// The space each format takes in a second, about.
+const fn usual_rate(format: RecordFormat) -> u64 {
+    match format {
+        RecordFormat::H264 => 830_000,
+        RecordFormat::Hevc => 420_000,
+        RecordFormat::Prores => 22_000_000,
+    }
+}
 
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -56,6 +69,12 @@ pub enum Refusal {
     #[error("{0}")]
     Failed(String),
 }
+
+/// Starts an FFmpeg, given the sound's socket, its log and the recording's file, if it has one.
+pub(crate) type Spawn =
+    Box<dyn Fn(&Path, std::fs::File, Option<&Path>) -> anyhow::Result<Child> + Send>;
+/// An FFmpeg started, the socket it takes the sound from, and the folder that is in.
+type Encoder = (Child, UnixListener, PathBuf);
 
 /// Records one screen at a time.
 #[derive(Debug, Clone)]
@@ -133,22 +152,27 @@ impl Recorder {
     }
 
     pub fn status(&self) -> RecordStatus {
+        let free = disk_free(&self.inner.folder);
         let state = self.inner.lock();
         RecordStatus {
             recording: state.job.as_ref().and_then(|job| {
                 let file = job.file.as_ref()?;
+                let seconds = job.started.elapsed().as_secs();
+                let bytes = std::fs::metadata(file).map_or(0, |meta| meta.len());
+                let rate = usual_rate(job.format).max(bytes / seconds.max(10));
                 Some(Recording {
                     feed: job.feed,
                     format: job.format,
                     encoder: job.encoder.clone(),
                     file: file.display().to_string(),
-                    seconds: job.started.elapsed().as_secs(),
-                    bytes: std::fs::metadata(file).map_or(0, |meta| meta.len()),
+                    seconds,
+                    bytes,
                     frames_held: job.held,
+                    seconds_left: free.map(|free| free.saturating_sub(DISK_SPARE) / rate),
                 })
             }),
             folder: self.inner.folder.display().to_string(),
-            disk_free_bytes: disk_free(&self.inner.folder),
+            disk_free_bytes: free,
             last_file: state
                 .last_file
                 .as_ref()
@@ -222,31 +246,15 @@ impl Recorder {
             return Err(Refusal::Failed(DISK_FULL.to_owned()));
         }
         let file = new_file(folder);
-        self.begin(
-            feed,
-            format,
-            encoder.clone(),
-            Some(file.clone()),
-            size,
-            |sound, log| tools.recorder(size, sound, Encode::File(format, &file), log),
-        )?;
+        let tools = tools.clone();
+        let spawn: Spawn = Box::new(move |sound, log, file| {
+            let file = file.unwrap_or(Path::new(""));
+            tools.recorder(size, sound, Encode::File(format, file), log)
+        });
+        let first = Some(file.clone());
+        self.begin(feed, format, encoder.clone(), first, size, spawn)?;
         tracing::info!(file = %file.display(), ?feed, ?format, encoder = %encoder, "recording");
-        // Kept under the lock, and only while this recording still goes, so one whose FFmpeg ended
-        // at once, and was forgotten, isn't kept after it.
-        let state = self.inner.lock();
-        if state.job.as_ref().and_then(|job| job.file.as_ref()) == Some(&file) {
-            let going = Going { feed, format, file };
-            let kept = serde_json::to_vec(&going)
-                .map_err(anyhow::Error::from)
-                .and_then(|bytes| crate::home::write_private(&self.inner.kept, &bytes));
-            if let Err(error) = kept {
-                tracing::warn!(
-                    error = format!("{error:#}"),
-                    "couldn't keep the recording; a crash would end it"
-                );
-            }
-        }
-        drop(state);
+        self.inner.keep(&self.inner.lock());
         Ok(self.status())
     }
 
@@ -321,24 +329,13 @@ impl Recorder {
         encoder: String,
         file: Option<PathBuf>,
         size: (u32, u32),
-        spawn: impl FnOnce(&Path, std::fs::File) -> anyhow::Result<Child>,
+        spawn: Spawn,
     ) -> Result<(), Refusal> {
         let mut state = self.inner.lock();
         if state.job.is_some() {
             return Err(Refusal::Recording);
         }
-        let socket_dir = private_dir().map_err(|error| {
-            Refusal::Failed(format!(
-                "no private folder for the sound to pass through: {error}"
-            ))
-        })?;
-        let (child, listener) = match launch(&socket_dir, spawn) {
-            Ok(started) => started,
-            Err(error) => {
-                let _ = std::fs::remove_dir_all(&socket_dir);
-                return Err(Refusal::Failed(error));
-            }
-        };
+        let first = launch(&spawn, file.as_deref()).map_err(Refusal::Failed)?;
         state.job = Some(Job {
             feed,
             format,
@@ -355,12 +352,19 @@ impl Recorder {
         let inner = Arc::clone(&self.inner);
         let spawned = std::thread::Builder::new()
             .name("record".into())
-            .spawn(move || pace(&inner, child, listener, &socket_dir));
+            .spawn(move || pace(&inner, first, &spawn));
         if let Err(error) = spawned {
             state.job = None;
             return Err(Refusal::Failed(format!("no thread to record on: {error}")));
         }
         Ok(())
+    }
+
+    /// Asks what is going to stop, without waiting for it.
+    pub(crate) fn halt(&self) {
+        if let Some(job) = &mut self.inner.lock().job {
+            job.stop = true;
+        }
     }
 
     /// Stops the recording and waits for its file to be finished.
@@ -394,6 +398,48 @@ impl Recorder {
 impl Inner {
     fn lock(&self) -> MutexGuard<'_, State> {
         self.state.lock().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    /// Keeps the recording to a file that is going, under the lock so one that ended, and was
+    /// forgotten, isn't kept after it.
+    fn keep(&self, state: &State) {
+        let Some(job) = &state.job else { return };
+        let Some(file) = job.file.clone() else { return };
+        let (feed, format) = (job.feed, job.format);
+        let kept = serde_json::to_vec(&Going { feed, format, file })
+            .map_err(anyhow::Error::from)
+            .and_then(|bytes| crate::home::write_private(&self.kept, &bytes));
+        if let Err(error) = kept {
+            tracing::warn!(
+                error = format!("{error:#}"),
+                "couldn't keep the recording; a crash would end it"
+            );
+        }
+    }
+
+    /// Starts another encoder for what the last one failed at, `why`; a recording goes on in a
+    /// new file.
+    fn again(&self, spawn: &Spawn, why: &str) -> Result<Encoder, String> {
+        let to_file = self
+            .lock()
+            .job
+            .as_ref()
+            .is_some_and(|job| job.file.is_some());
+        let file = to_file.then(|| new_file(&self.folder));
+        let encoder = launch(spawn, file.as_deref())?;
+        let mut state = self.lock();
+        let Some(job) = &mut state.job else {
+            return Ok(encoder);
+        };
+        // The sound that came in between has no picture to go with, and would play late.
+        job.sound.clear();
+        if to_file {
+            let ended = std::mem::replace(&mut job.file, file);
+            state.last_file = ended;
+            state.problem = Some(format!("{why}; recording on in a new file"));
+            self.keep(&state);
+        }
+        Ok(encoder)
     }
 
     /// Forgets the recording kept as going, once it has ended in any way but a crash.
@@ -432,9 +478,20 @@ fn private_dir() -> std::io::Result<PathBuf> {
     Ok(dir)
 }
 
-fn launch(
+fn launch(spawn: &Spawn, file: Option<&Path>) -> Result<Encoder, String> {
+    let socket_dir = private_dir()
+        .map_err(|error| format!("no private folder for the sound to pass through: {error}"))?;
+    let started = launch_in(&socket_dir, spawn, file);
+    if started.is_err() {
+        let _ = std::fs::remove_dir_all(&socket_dir);
+    }
+    started.map(|(child, listener)| (child, listener, socket_dir))
+}
+
+fn launch_in(
     socket_dir: &Path,
-    spawn: impl FnOnce(&Path, std::fs::File) -> anyhow::Result<Child>,
+    spawn: &Spawn,
+    file: Option<&Path>,
 ) -> Result<(Child, UnixListener), String> {
     let socket = socket_dir.join("sound");
     let listener = UnixListener::bind(&socket)
@@ -442,13 +499,46 @@ fn launch(
         .map_err(|error| format!("the sound socket couldn't be opened: {error}"))?;
     let log = std::fs::File::create(socket_dir.join("ffmpeg.log"))
         .map_err(|error| format!("FFmpeg's log couldn't be made: {error}"))?;
-    let child = spawn(&socket, log).map_err(|error| format!("{error:#}"))?;
+    let child = spawn(&socket, log, file).map_err(|error| format!("{error:#}"))?;
     Ok((child, listener))
 }
 
+/// Records with one encoder after another until the recording is stopped, its disk is full or
+/// encoders keep failing.
+fn pace(inner: &Inner, mut encoder: Encoder, spawn: &Spawn) {
+    let mut failures = 0;
+    let problem = loop {
+        let began = Instant::now();
+        let (problem, over) = encode(inner, encoder);
+        if began.elapsed() >= STEADY {
+            failures = 0;
+        }
+        failures += 1;
+        let Some(why) = problem.as_ref().filter(|_| !over && failures <= FAILURES) else {
+            break problem;
+        };
+        std::thread::sleep(Duration::from_secs(failures - 1));
+        if inner.lock().job.as_ref().is_none_or(|job| job.stop) {
+            break problem;
+        }
+        match inner.again(spawn, why) {
+            Ok(next) => encoder = next,
+            Err(error) => break Some(error),
+        }
+    };
+    let mut state = inner.lock();
+    if let Some(file) = state.job.take().and_then(|job| job.file) {
+        tracing::info!(file = %file.display(), "recording finished");
+        inner.forget();
+        state.last_file = Some(file);
+    }
+    state.problem = problem;
+    inner.ended.notify_all();
+}
+
 /// Gives FFmpeg a frame and its sound each tick until the recording stops or FFmpeg does, then
-/// finishes the file.
-fn pace(inner: &Inner, mut child: Child, listener: UnixListener, socket_dir: &Path) {
+/// finishes the file. Says what went wrong, and whether that ends the recording.
+fn encode(inner: &Inner, (mut child, listener, socket_dir): Encoder) -> (Option<String>, bool) {
     let (sound_tx, sound_rx) = sync_channel::<Vec<f32>>(SOUND_QUEUE);
     let (picture_tx, picture_rx) = sync_channel::<Arc<Vec<u8>>>(PICTURE_QUEUE);
     let sounder = std::thread::Builder::new()
@@ -493,14 +583,8 @@ fn pace(inner: &Inner, mut child: Child, listener: UnixListener, socket_dir: &Pa
             why
         });
     let _ = std::fs::remove_dir_all(socket_dir);
-    let mut state = inner.lock();
-    if let Some(file) = state.job.take().and_then(|job| job.file) {
-        tracing::info!(file = %file.display(), "recording finished");
-        inner.forget();
-        state.last_file = Some(file);
-    }
-    state.problem = problem;
-    inner.ended.notify_all();
+    let over = stopped || problem.as_deref() == Some(DISK_FULL);
+    (problem, over)
 }
 
 /// The ticks themselves; says why it stopped, if not asked to.
@@ -509,11 +593,7 @@ fn feed(
     picture_tx: &SyncSender<Arc<Vec<u8>>>,
     sound_tx: &SyncSender<Vec<f32>>,
 ) -> Option<String> {
-    let started = inner
-        .lock()
-        .job
-        .as_ref()
-        .map_or_else(Instant::now, |job| job.started);
+    let started = Instant::now();
     let (size, file) = inner
         .lock()
         .job

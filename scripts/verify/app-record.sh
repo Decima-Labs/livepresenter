@@ -4,11 +4,12 @@
 # counts up there and in a REC pill by On Air that stays when the operator goes back to the show, the size line names
 # the FFmpeg encoder and frames held, and the feed and quality can't change while it records. Stop finishes the movie,
 # names it as the last recording and hides the pill, and the movie holds HEVC video and AAC sound. A recording started
-# from the CLI shows in the app too. A recording whose encoder dies is named in the status bar and by On Air as
-# stopped, with why, in the show and in Setup, said to a screen reader without moving the focus; it stays until
-# clicked, which opens Setup › Record, or until the next recording starts, and an ordinary Stop warns of nothing.
-# Starting and stopping are said to a screen reader too. The Record and Stream sections each say their only sound is
-# LivePresenter's own, with no microphone or sound desk.
+# from the CLI shows in the app too. A recording whose encoder dies goes on, and Setup says it is in a new file; one
+# whose every encoder dies is named in the status bar and by On Air as stopped, with why, in the show and in Setup,
+# said to a screen reader without moving the focus; it stays until clicked, which opens Setup › Record, or until the
+# next recording starts, and an ordinary Stop warns of nothing. On a disk with room for under an hour the REC pill
+# says how long is left and a screen reader is told. Starting and stopping are said to a screen reader too. The
+# Record and Stream sections each say their only sound is LivePresenter's own, with no microphone or sound desk.
 # Paths: ^crates/engine/
 # Paths: ^crates/api/
 # Paths: ^crates/cli/
@@ -61,11 +62,19 @@ ask cli 'await d.until(s=>s.btn==="Stop"&&s.pill.startsWith("REC "))'
 setup_to /dev/null "$cli" record stop
 ask cli-stopped 'await d.until(s=>s.btn==="Record"&&s.pill==="")'
 
-# kill_encoder: kills the FFmpeg of this loop's own engine, as a full disk or a crash would end it
+# kill_encoder: kills the FFmpeg of this loop's own engine, as a crash would end it
 kill_encoder() { stop_pid -KILL $(pgrep -P "$engine_pid" -f "f32le -ac 2 -ar 48000 -i unix:"); }
+# kill_every_encoder: kills each FFmpeg the recording goes on with, until it ends
+kill_every_encoder() {
+  wait_for --within 40 "the recording to end as each encoder dies" 'kill_encoder; "$cli" record status > "$evidence/status-dead.json" && holds "$evidence/status-dead.json" "r[\"recording\"] is None"' 'cat "$evidence/status-dead.json"'
+}
 setup_to /dev/null "$cli" record start
 ask dying 'd.$(".modes [data-mode=run]").click();d.$(".modes [data-mode=run]").focus();await d.until(s=>s.run&&s.pill>="REC 0:00:01"&&s.warned==="")'
 kill_encoder
+ask went-on 'await d.until(s=>/new file/.test(s.last));await d.hold(1500)'
+[ "$(ui went-on warned)" = "" ] && [[ "$(ui went-on pill)" == "REC 0:"* ]] && [[ "$(ui went-on last)" == "FFmpeg "*"; recording on in a new file" ]] \
+  && ok "a recording whose encoder dies once goes on: $(ui went-on pill), and Setup says: $(ui went-on last)" || fail "a recording whose encoder died once: $(cat "$evidence/went-on.json")"
+kill_every_encoder
 ask died 'await d.until(s=>s.warned!=="")'
 [ "$(ui died run)" = True ] && [[ "$(ui died warned)" == "Recording stopped: "?* ]] && [ "$(ui died pill)" = "REC stopped" ] && [ "$(ui died pillState)" = stopped ] \
   && [ "$(ui died said)" = "$(ui died warned)" ] && [ "$(ui dying focus)" = run ] && [ "$(ui died focus)" = run ] \
@@ -78,7 +87,7 @@ ask opened-warning 'd.$("#stoppedOut").click();await d.until(s=>s.pane&&s.warned
   && ok "clicking it opens Setup › Record, which says $(ui opened-warning last), and clears it" || fail "clicking the warning: $(cat "$evidence/opened-warning.json")"
 setup_to /dev/null "$cli" record start
 ask again 'await d.until(s=>s.btn==="Stop"&&s.pill.startsWith("REC 0:"))'
-kill_encoder
+kill_every_encoder
 ask died-again 'await d.until(s=>s.warned!=="")'
 setup_to /dev/null "$cli" record start
 ask restarted 'await d.until(s=>s.btn==="Stop"&&s.pill.startsWith("REC 0:"))'
@@ -87,5 +96,17 @@ ask restarted 'await d.until(s=>s.btn==="Stop"&&s.pill.startsWith("REC 0:"))'
 setup_to /dev/null "$cli" record stop
 ask ended 'await d.until(s=>s.btn==="Record"&&s.pill==="")'
 [ "$(ui ended warned)" = "" ] || fail "an ordinary stop warns: $(ui ended warned)"
+
+# A disk of 800 MB in place of the recordings folder has room for a few minutes. The start is said with it when
+# the app hears of both at once.
+trap 'hdiutil detach -quiet -force "$movies" 2> /dev/null; cleanup' EXIT
+setup hdiutil create -quiet -size 800m -type SPARSE -fs APFS -volname app-record-loop "$scratch/small.sparseimage"
+setup hdiutil attach -quiet -nobrowse -noautoopen -mountpoint "$movies" "$scratch/small.sparseimage"
+setup_to /dev/null "$cli" record start
+ask short 'd.$(".modes [data-mode=run]").click();await d.until(s=>s.run&&s.pillState==="short"&&/room/.test(s.said))'
+[[ "$(ui short pill)" =~ ^REC\ 0:00:[0-9]+\ ·\ [0-9]+\ min\ left$ ]] && [[ "$(ui short said)" =~ ^"Recording: the disk has room for under an hour"(". Recording started")?$ ]] && [ "$(ui short warned)" = "" ] \
+  && ok "with little room on the disk the pill says $(ui short pill), and a screen reader hears it once" || fail "a recording short of room: $(cat "$evidence/short.json")"
+setup_to /dev/null "$cli" record stop
+ask short-ended 'await d.until(s=>s.btn==="Record"&&s.pill==="")'
 
 finish

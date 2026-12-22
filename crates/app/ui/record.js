@@ -64,14 +64,24 @@ async function loadRecord() {
   renderRecord();
 }
 
+// How long the disk has room for, once that is under an hour: less than a service may take.
+function shortOfRoom(going) {
+  const left = going?.seconds_left;
+  if (left == null || left >= 3600) return "";
+  return left < 60 ? "under a minute left" : `${Math.floor(left / 60)} min left`;
+}
+
 function renderRecord() {
   const rec = app.recorder;
   if (!rec) return;
   const going = rec.fault ? null : rec.recording;
   const stopped = stoppedItself(stops.record, going, rec);
   $("#recPill").hidden = !(going || stopped);
-  $("#recPill").dataset.state = stopped ? "stopped" : "";
-  if (going || stopped) put($("#recPillTime"), stopped ? "REC stopped" : `REC ${recordClock(going.seconds)}`);
+  const short = shortOfRoom(going);
+  $("#recPill").dataset.state = stopped ? "stopped" : short ? "short" : "";
+  if (going || stopped) put($("#recPillTime"), stopped ? "REC stopped" : [`REC ${recordClock(going.seconds)}`, short].filter(Boolean).join(" · "));
+  if (short) announce("short", "Recording: the disk has room for under an hour", true);
+  else if (!going) heard.delete("short");
   if (rec.fault) {
     put($("#recDisk"), faultText(rec.fault));
     return;
@@ -103,7 +113,7 @@ function renderRecord() {
   );
   const last = $("#recLast");
   last.hidden = !(rec.last_file || rec.problem);
-  put(last, rec.problem ? `Stopped on its own: ${rec.problem}` : rec.last_file ? `Last recording: ${rec.last_file}` : "");
+  put(last, going && rec.problem ? rec.problem : rec.problem ? `Stopped on its own: ${rec.problem}` : rec.last_file ? `Last recording: ${rec.last_file}` : "");
 }
 
 async function recordToggle() {

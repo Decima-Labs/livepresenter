@@ -15,9 +15,10 @@
 # was recording, says so. Starting again removes the sound folder the killed engine left, named
 # for it, and the picked files and update checks a killed run of LivePresenter left, keeping a running one's. When the
 # audience screen changes shape mid-recording, as a 4:3 projector is plugged in or out, the recording goes on showing
-# what the room sees, between black bars. An FFmpeg killed mid-recording leaves an H.264, HEVC or
-# ProRes movie that plays all but its last seconds, and so does a disk copied mid-recording, which holds only what a
-# power cut would leave on it. On a small disk of its own, a recording stops by itself
+# what the room sees, between black bars. When FFmpeg is killed mid-recording the recording goes on in a new file, with
+# its sound, and says why; the H.264, HEVC or ProRes movie it leaves plays all but its last seconds. One whose every
+# FFmpeg dies ends and says why. A disk copied mid-recording, which holds only what a power cut would leave on it, plays
+# too, and the status says how long the disk has room for. On a small disk of its own, a recording stops by itself
 # with room to spare as the disk fills, says why and plays, another isn't started, and one on a disk filled to the
 # last byte at once still plays. Nothing is left running.
 # Paths: ^crates/engine/
@@ -151,7 +152,7 @@ record() {
 }
 
 if record h264 3; then
-  holds "$evidence/status-going-h264.json" 'r["recording"]["feed"]=="audience" and r["recording"]["format"]=="h264" and r["recording"]["encoder"] in ("h264_videotoolbox","libopenh264") and r["recording"]["bytes"]>0 and r["recording"]["file"].endswith(".mov") and r["disk_free_bytes"]>0' \
+  holds "$evidence/status-going-h264.json" 'r["recording"]["feed"]=="audience" and r["recording"]["format"]=="h264" and r["recording"]["encoder"] in ("h264_videotoolbox","libopenh264") and r["recording"]["bytes"]>0 and r["recording"]["file"].endswith(".mov") and r["disk_free_bytes"]>0 and r["recording"]["seconds_left"]>600' \
     && ok "while it records the status counts $(python3 -I -c 'import json,sys; g=json.load(open(sys.argv[1]))["recording"]; print(g["seconds"], "s and", g["bytes"], "bytes on", g["encoder"])' "$evidence/status-going-h264.json") and the space left" \
     || fail "the status while recording: $(cat "$evidence/status-going-h264.json")"
   [[ "$file" == "$movies/LivePresenter "*.mov ]] && ok "the movie is $file" || fail "the movie went to $file, not $movies"
@@ -384,14 +385,26 @@ plays() {
     || fail "$4 doesn't play: $(tail -c 200 "$evidence/probe-$1.err") $(head -c 300 "$evidence/probe-$1.json")"
 }
 
+went_on='r["recording"] is not None and r["recording"]["file"]!=sys.argv[3] and r["last_file"]==sys.argv[3] and "new file" in (r["problem"] or "")'
 # FFmpeg writes in fragments of 2 seconds and has a second or so in hand, so 6 seconds leave at least 2 to play.
 for format in h264 hevc prores; do
   going_for "cut-$format" 6 "$format" || continue
-  encoder="$(recorders)"
-  stop_pid -KILL $encoder
-  wait_for "the $format recording to have ended with its encoder" "stopped_itself cut-$format" "cat '$evidence/status-cut-$format.json'" || fail "a killed encoder isn't named"
+  stop_pid -KILL $(recorders)
+  wait_for "the $format recording to go on in a new file" 'status "on-$format" && holds "$evidence/status-on-$format.json" "$went_on" "$file"' 'cat "$evidence/status-on-$format.json"' \
+    && ok "a $format recording whose encoder is killed goes on: $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["problem"])' "$evidence/status-on-$format.json")" \
+    || { fail "a $format recording whose encoder was killed: $(cat "$evidence/status-on-$format.json")"; record_api DELETE > /dev/null 2>> "$log"; continue; }
   plays "cut-$format" "$format" 60 "a $format movie whose encoder was killed"
+  hold 4
+  record_api DELETE > "$evidence/stop-on-$format.json" 2>> "$log"
+  file="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["last_file"] or "")' "$evidence/stop-on-$format.json")"
+  plays "on-$format" "$format" 75 "the $format movie it went on in"
+  holds "$evidence/stop-on-$format.json" 'r["recording"] is None and r["problem"] is None' || fail "a stop after that says: $(cat "$evidence/stop-on-$format.json")"
 done
+if going_for dying 2 h264; then
+  wait_for --within 40 "the recording to end as each encoder dies" 'stop_pid -KILL $(recorders); stopped_itself died' 'cat "$evidence/status-died.json"' \
+    && ok "a recording whose every encoder dies ends and says: $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["problem"])' "$evidence/status-died.json")" \
+    || { fail "a recording whose every encoder dies: $(cat "$evidence/status-died.json")"; record_api DELETE > /dev/null 2>> "$log"; }
+fi
 
 # plug <displays as JSON objects...>: the displays the Mac has from now on
 plug() {
@@ -449,6 +462,9 @@ setup_to /dev/null "$cli" audio play walk
 # A still picture's few bytes are the slowest to reach the disk. Its image, cloned at one instant, holds what a power
 # cut then would leave, without what the Mac still has in memory.
 if going_for unplugged 9 h264; then
+  holds "$evidence/status-going-unplugged.json" '60<r["recording"]["seconds_left"]<420' \
+    && ok "on a disk with little room the status says how long is left: $(python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); print(r["recording"]["seconds_left"], "s with", r["disk_free_bytes"]//1000000, "MB free")' "$evidence/status-going-unplugged.json")" \
+    || fail "the room left on a small disk: $(cat "$evidence/status-going-unplugged.json")"
   setup cp -c "$scratch/small.sparseimage" "$scratch/unplugged.sparseimage"
   setup_to /dev/null record_api DELETE
   setup mkdir "$scratch/unplugged"
