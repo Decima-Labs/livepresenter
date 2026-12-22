@@ -41,7 +41,7 @@ if "$plan"; then
 fi
 if ! "$all"; then
   size="$(git diff --numstat "$base" "$sha" -- . ':!Cargo.lock' ':!schema/' ':!crates/decklink-sys/shim/sdk/' | awk '$1 != "-" {n += $1 + $2} END {print n + 0}')"
-  [ "$size" -le 6000 ] || { echo "pre-pr: this change touches $size lines, not counting Cargo.lock, schema/ and the vendored DeckLink SDK; split it into pull requests that each do one thing, 6000 lines at most, raised from 1000 for the December 2026 fixes and going back to 1000 after them" >&2; exit 1; }
+  [ "$size" -le 1000 ] || { echo "pre-pr: this change touches $size lines, not counting Cargo.lock, schema/ and the vendored DeckLink SDK; split it into pull requests that each do one thing, 1000 lines at most" >&2; exit 1; }
   message="$(mktemp)"
   trap 'rm -f "${message:?}"' EXIT
   while IFS= read -r commit; do
