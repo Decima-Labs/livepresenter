@@ -1,7 +1,9 @@
 //! Reads an `OpenLyrics` song: its title, authors, copyright, CCLI number and verse order, and
 //! each verse's words, with every `<chord>` kept as `[chord]` before the syllable it falls on so
-//! the song keeps its chords beside the words.
+//! the song keeps its chords beside the words. A verse given again in a second language is the
+//! first one's translation.
 
+use livepresenter_api::SlideText;
 use livepresenter_api::library::SongId;
 use livepresenter_api::songs::Song;
 use livepresenter_api::songselect::{
@@ -56,53 +58,112 @@ pub fn parse(text: &str, id: Option<SongId>) -> Result<Song, ImportError> {
         draft.author = Some(authors.join(", "));
     }
 
-    let mut verses: Vec<(String, Vec<String>)> = Vec::new();
+    let mut verses: Vec<Verse> = Vec::new();
+    let mut second = None;
+    let mut dropped: Vec<String> = Vec::new();
     for verse in child(song, "lyrics")
         .into_iter()
         .flat_map(|l| children(l, "verse"))
     {
-        let name = verse
-            .attribute("name")
-            .unwrap_or_default()
-            .trim()
-            .to_lowercase();
-        if verses.iter().any(|(seen, _)| *seen == name) {
+        let said = |name: &str| {
+            let value = verse.attribute(name).unwrap_or_default();
+            value.trim().to_lowercase()
+        };
+        let (name, language) = (said("name"), (said("lang"), said("translit")));
+        let slides = children(verse, "lines").into_iter();
+        let slides = slides.map(|slide| slide_lines(slide, &mut draft.chorded));
+        let slides: Vec<_> = slides.collect();
+        let Some(first) = verses.iter_mut().find(|seen| seen.name == name) else {
+            verses.push(Verse {
+                name,
+                language,
+                slides,
+                translation: Vec::new(),
+            });
+            continue;
+        };
+        if first.language == language {
             continue;
         }
-        let mut lines = Vec::new();
-        for slide in children(verse, "lines") {
-            let read = slide_lines(slide, &mut draft.chorded);
-            if read.is_empty() {
-                continue;
+        if *second.get_or_insert_with(|| language.clone()) != language {
+            if !dropped.contains(&language.0) {
+                dropped.push(language.0);
             }
-            if !lines.is_empty() {
-                lines.push(String::new());
-            }
-            lines.extend(read);
+        } else if first.translation.is_empty() {
+            first.translation = slides;
         }
-        verses.push((name, lines));
     }
     let order: Vec<String> = words(&["verseOrder"])
         .first()
         .map_or_default(|order| order.split_whitespace().map(str::to_lowercase).collect());
-    let ordered: Vec<&(String, Vec<String>)> = order
+    let ordered: Vec<&Verse> = order
         .iter()
-        .filter_map(|name| verses.iter().find(|(seen, _)| seen == name))
+        .filter_map(|name| verses.iter().find(|verse| verse.name == *name))
         .collect();
     let in_order = if ordered.is_empty() {
         verses.iter().collect()
     } else {
         ordered
     };
-    draft.sections = in_order
-        .into_iter()
-        .filter(|(_, lines)| !lines.is_empty())
-        .map(|(name, lines)| (heading(name), lines.clone()))
-        .collect();
+    for verse in in_order {
+        verse.add_to(&mut draft);
+    }
     if draft.title.is_empty() || draft.sections.is_empty() {
         return Err(ImportError::NotOpenLyrics);
     }
-    draft.into_song(id)
+    let mut song = draft.into_song(id)?;
+    if !dropped.is_empty() {
+        let dropped = dropped.join(", ");
+        let left = format!("Left out: the words in {dropped}. A song keeps one second language.");
+        song.notes = SlideText::try_from(left).ok();
+    }
+    Ok(song)
+}
+
+struct Verse {
+    name: String,
+    /// Its `lang` and `translit`.
+    language: (String, String),
+    /// The lines of each `<lines>`.
+    slides: Vec<Vec<String>>,
+    translation: Vec<Vec<String>>,
+}
+
+impl Verse {
+    fn add_to(&self, draft: &mut Draft) {
+        let slides = self.slides.iter().filter(|lines| !lines.is_empty());
+        let slides: Vec<_> = slides.map(|lines| lines.join("\n")).collect();
+        if !slides.is_empty() {
+            let words = slides.join("\n\n");
+            let lines = words.split('\n').map(str::to_owned).collect();
+            draft.sections.push((heading(&self.name), lines));
+            draft.translations.push(self.translated());
+        }
+    }
+
+    /// The translation's words, a part to each slide of the verse and any left over on the last.
+    fn translated(&self) -> Option<String> {
+        let words = |lines: &Vec<String>| {
+            let words: Vec<_> = lines.iter().map(|line| without_chords(line)).collect();
+            words.join("\n")
+        };
+        let mut translation = self.translation.iter().map(words);
+        let mut parts = Vec::new();
+        for slide in &self.slides {
+            let part = translation.next().unwrap_or_default();
+            if !slide.is_empty() {
+                parts.push(part);
+            }
+        }
+        if let Some(last) = parts.last_mut() {
+            for part in translation.filter(|part| !part.is_empty()) {
+                last.push('\n');
+                last.push_str(&part);
+            }
+        }
+        let text = parts.join("\n\n");
+        (!text.trim().is_empty()).then_some(text)
+    }
 }
 
 fn children<'a, 'input>(node: Node<'a, 'input>, name: &str) -> Vec<Node<'a, 'input>> {
@@ -159,14 +220,27 @@ fn slide_lines(slide: Node<'_, '_>, chorded: &mut bool) -> Vec<String> {
     }
     lines
         .iter()
-        .map(|line| {
-            line.split_whitespace()
-                .collect::<Vec<_>>()
-                .join(" ")
-                .replace("] ", "]")
-        })
+        .map(|line| closed_up(line))
         .filter(|line| !without_chords(line).is_empty())
         .collect()
+}
+
+/// A line with its whitespace closed up, and a chord at the start of a word set against it.
+fn closed_up(line: &str) -> String {
+    let mut out = String::with_capacity(line.len());
+    let (mut in_chord, mut between_words) = (false, true);
+    let words: Vec<_> = line.split_whitespace().collect();
+    for c in words.join(" ").chars() {
+        match c {
+            '[' => in_chord = true,
+            ']' => in_chord = false,
+            ' ' if between_words => continue,
+            _ if !in_chord => between_words = c == ' ',
+            _ => {}
+        }
+        out.push(c);
+    }
+    out
 }
 
 /// `name` in `OpenLyrics` 0.8, or the root, structure and bass 0.9 splits it into.

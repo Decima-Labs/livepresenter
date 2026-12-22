@@ -182,6 +182,8 @@ pub struct Draft {
     pub copyright: Option<String>,
     /// Each section's heading and lines, in the order they are sung.
     pub sections: Vec<(String, Vec<String>)>,
+    /// Each of `sections` in a second language, a part to a slide; one past the end has none.
+    pub translations: Vec<Option<String>>,
     /// The slides switched off in each of `sections`, counted from 0; one past the end has none.
     pub off: Vec<Vec<u16>>,
     /// The lines hold `[chord]`s, which the words leave out and the section's chords keep.
@@ -237,13 +239,16 @@ impl Draft {
                 .or_else(|_| SectionId::try_from(format!("part-{}", place + 1)))?;
             let candidate = Section::plain(wanted.clone(), text.clone(), chords);
             let slides = candidate.slides().count();
+            let translation = self.translations.get(place).cloned().flatten();
+            let translation = translation.map(SlideText::try_from).transpose();
+            let translation = translation.map_err(|_| ImportError::Words)?;
             let mut off = self.off.get(place).cloned().unwrap_or_default();
             off.retain(|slide| usize::from(*slide) < slides);
             let chords = candidate.chords_fit().then_some(candidate.chords).flatten();
-            if let Some(same) = sections
-                .iter()
-                .find(|s| s.id == wanted && s.text == text && s.chords == chords && s.off == off)
-            {
+            if let Some(same) = sections.iter().find(|s| {
+                (&s.id, &s.text, &s.chords, &s.translation, &s.off)
+                    == (&wanted, &text, &chords, &translation, &off)
+            }) {
                 arrangement.push(same.id.clone());
                 continue;
             }
@@ -255,6 +260,7 @@ impl Draft {
                 .ok_or(SongError::Sections)?;
             arrangement.push(id.clone());
             sections.push(Section {
+                translation,
                 off,
                 ..Section::plain(id, text, chords)
             });
