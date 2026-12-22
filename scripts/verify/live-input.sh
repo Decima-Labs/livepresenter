@@ -5,7 +5,8 @@
 # end it; an input that isn't connected is refused with `input_not_connected` and the screens left as they were; one
 # that is listed but won't start is reported with `input_failed` and taken off the screens; words go out at once while a
 # camera that never sends is starting, and end its start, as stopping the engine does; a macro that shows a camera also
-# lets the turn go while that camera starts, so words go out at once over it, and once it ends; so do words from a MIDI pad, a
+# lets the turn go while that camera starts, so words go out at once over it, and once it ends; a
+# camera whose own macro puts words up in its place isn't started; so do words from a MIDI pad, a
 # lighting desk's OSC and Companion's ProPresenter connection after one that shows a camera; an engine killed with a
 # slide live comes back to it without running its macro again, one killed with a camera live and frozen comes back to
 # both, its picture held and its macro not run again either; one killed with a camera live that then sends nothing
@@ -244,6 +245,11 @@ over() {
   "$cli" live clear > /dev/null 2>> "$log"
 }
 printf '%s' '[{"area":"live","type":"show_text","text":"Words from the pad"}]' | setup_to /dev/null "$cli" macro add words "Words"
+"$cli" live cue '{"kind":"input","input":"0x1100000a1234","macro":"words"}' > /dev/null 2>> "$log"
+status own-words
+grep -qF "Words from the pad" "$evidence/status-own-words.json" && [ -z "$(feeding 0)" ] \
+  && ok "a camera whose own macro puts words up in its place isn't started" || fail "words from a camera's own macro: feed $(feeding 0), status $(head -c 300 "$evidence/status-own-words.json")"
+"$cli" live clear > /dev/null 2>> "$log"
 printf '%s' '{"triggers":[{"on":{"kind":"note","number":1},"macro":"cam"},{"on":{"kind":"note","number":2},"macro":"words"}]}' \
   | setup_to /dev/null "$cli" midi set
 setup mkfifo "$scratch/pad"

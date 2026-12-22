@@ -5,7 +5,8 @@
 # puts the service playlist's first item up, past the header it opens with, never before the countdown has run; a timer added
 # with no zero action counts on past zero with its message still up and the screen as it was; and a
 # timer that puts up an item further down its playlist still puts that one up once another goes in
-# above it, and once it's taken out, the one now in its place
+# above it, and once it's taken out, the one now in its place; one read back over the API and given
+# another place, or the first, puts up what stands there, not the item it had before
 # Owns: ^crates/engine/src/server/at_zero\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -156,6 +157,29 @@ grep -q '^first-carol evening:2 ' "$evidence/now-moved.txt" \
 at_zero_up gone
 grep -q '^coffee evening:1 ' "$evidence/now-gone.txt" \
   && ok "once its item is taken out, the one now in its place goes up" || fail "at zero after its item was taken out: $(cat "$evidence/now-gone.txt")"
+
+"$cli" playlist add evening '{"kind":"song","song":"first-carol"}' > /dev/null 2>> "$log" || fail "putting the evening's song back: $(tail -n 2 "$log")"
+"$cli" timer update evening "evening" --countdown 1 --then-go evening:1 > /dev/null 2>> "$log" || fail "pointing the evening timer at the coffee: $(tail -n 2 "$log")"
+# timers_api <path> [<curl option>...]: asks the engine's timers route, as a remote with no command line does.
+timers_api() {
+  local path="$1"; shift
+  curl -sf --max-time 30 -H "Authorization: Bearer $(cat "$home/api-token")" -H "Content-Type: application/json" "$@" "http://127.0.0.1:$port/v1/library/timers$path" 2>> "$log"
+}
+port="$(python3 -I -c 'import json, sys; print(json.load(open(sys.argv[1]))["port"])' "$home/engine.json")"
+# placed <name> <place> <item>: sends the evening timer back as read but for its place, which must be what goes up.
+placed() {
+  setup_to "$evidence/read-$1.json" timers_api ""
+  setup_to "$evidence/sent-$1.json" python3 -I -c 'import json, sys
+timer = next(t for t in json.load(open(sys.argv[1]))["timers"] if t["id"] == "evening")
+timer["at_zero"]["go"]["at"] = int(sys.argv[2])
+print(json.dumps(timer))' "$evidence/read-$1.json" "$2"
+  timers_api /evening -X PUT --data-binary "@$evidence/sent-$1.json" > "$evidence/kept-$1.json" || fail "moving the evening timer to place $2: $(cat "$evidence/kept-$1.json")"
+  at_zero_up "$1"
+  grep -q '"item"' "$evidence/sent-$1.json" && grep -q "^$3 evening:$2 " "$evidence/now-$1.txt" \
+    && ok "a countdown read back and given place $2 puts up what stands there" || fail "at zero after its place became $2: $(cat "$evidence/now-$1.txt"), sent $(cat "$evidence/sent-$1.json")"
+}
+placed later 2 first-carol
+placed first 0 welcome
 
 if [ "$failures" -eq 0 ]; then
   note "countdown-zero: passed; evidence in ${evidence#"$root/"}"

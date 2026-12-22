@@ -16,10 +16,11 @@ use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post};
 use livepresenter_api::home::SINGER_FILE;
+use livepresenter_api::inputs::InputId;
 use livepresenter_api::layouts::{Content, Items, Opacity, ShapeKind};
 use livepresenter_api::library::{
-    Cue, MEDIA_FILE_MAX_BYTES, MediaId, MediaImport, MediaKind, PlaylistPlace, Scaling, Slide,
-    SlideList,
+    Cue, MEDIA_FILE_MAX_BYTES, MacroId, MediaId, MediaImport, MediaKind, PlaylistPlace, Scaling,
+    Slide, SlideList,
 };
 use livepresenter_api::lower_thirds::{HideAfter, ShowLowerThird};
 use livepresenter_api::messages::{ClearMessage, ShowMessage, ShownMessage};
@@ -2594,6 +2595,36 @@ async fn set_background(shared: &Shared, background: Option<MediaId>) -> Respons
     changed
 }
 
+/// Plays the video just put up if it is set to play, runs what is live's macros and starts its live
+/// input. A macro can wait many seconds, on a recording to finish, with the turn free for the
+/// operator to go on, so the video plays first and an input no longer live isn't started.
+async fn set_off(
+    shared: &Shared,
+    mut state: State,
+    autoplay: bool,
+    due: Vec<MacroId>,
+    input: Option<InputId>,
+    turn: Turn,
+) -> Response {
+    let video = if autoplay {
+        Some(play_now(shared).await)
+    } else {
+        None
+    };
+    // A slide's macros share this turn so a camera they show can let it go while starting.
+    let after = cue_macros::fire(shared, due, Arc::clone(&turn)).await;
+    if let Some(video) = video.filter(|video| after.is_none() || !video.status().is_success()) {
+        return video;
+    }
+    if let Some(now) = after {
+        state = now;
+    }
+    let input = input.filter(|input| input_routes::shown(&state.live) == Some(input));
+    input_routes::start(shared, input, turn)
+        .await
+        .unwrap_or_else(|| Json::<State>(state).into_response())
+}
+
 async fn perform_now(shared: &Shared, command: Command, turn: Turn) -> Response {
     let shared = shared.clone();
     let shown = match command {
@@ -2659,7 +2690,7 @@ async fn perform_now(shared: &Shared, command: Command, turn: Turn) -> Response 
     };
     let event = |reply| UserEvent::Show(live, scene, ticket.clone(), reply);
     match ask(&shared.proxy, Some(&ticket), event).await {
-        Ok(mut state) => {
+        Ok(state) => {
             // While following, the main logs the song; logging it here too would count it twice.
             if let Some(song) =
                 song.filter(|_| shared.follow.mode() != crate::follow::Mode::Following)
@@ -2681,16 +2712,7 @@ async fn perform_now(shared: &Shared, command: Command, turn: Turn) -> Response 
             if let Some(media) = backdrop.filter(|_| !carried) {
                 play_backdrop(&shared, media).await;
             }
-            // A slide's macros share this turn so a camera they show can let it go while starting.
-            if let Some(now) = cue_macros::fire(&shared, due, Arc::clone(&turn)).await {
-                state = now;
-            }
-            if autoplay {
-                return play_now(&shared).await;
-            }
-            input_routes::start(&shared, input, turn)
-                .await
-                .unwrap_or_else(|| Json::<State>(state).into_response())
+            Box::pin(set_off(&shared, state, autoplay, due, input, turn)).await
         }
         Err(response) => response,
     }

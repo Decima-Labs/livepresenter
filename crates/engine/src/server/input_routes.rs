@@ -71,15 +71,22 @@ async fn list(State(shared): State<Shared>) -> Response {
 /// The input the live cue shows, refused before anything on the screens changes when it isn't
 /// connected or macOS doesn't allow the camera.
 pub(super) async fn check(shared: &Shared, live: &Live) -> Result<Option<InputId>, Box<Response>> {
-    let Live::Cue {
-        slide: Slide::Input { input },
-        ..
-    } = live
-    else {
+    let Some(input) = shown(live) else {
         return Ok(None);
     };
     usable(shared, input).await?;
     Ok(Some(input.clone()))
+}
+
+/// The input what is live shows, if it shows one.
+pub(super) fn shown(live: &Live) -> Option<&InputId> {
+    match live {
+        Live::Cue {
+            slide: Slide::Input { input },
+            ..
+        } => Some(input),
+        Live::Cue { .. } | Live::Text { .. } | Live::Nothing => None,
+    }
 }
 
 /// Whether a step can put the cue up now: a live input that isn't connected, or that

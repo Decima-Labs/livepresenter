@@ -155,6 +155,22 @@ fn with_item(shared: &Shared, mut timer: Timer) -> Timer {
     timer
 }
 
+/// The timer without the item it was read back with, once its place at zero has changed: that
+/// item stood at the old place.
+fn moved(shared: &Shared, mut timer: Timer) -> Timer {
+    let before = shared
+        .timers
+        .find(&timer.id)
+        .and_then(|stored| stored.at_zero);
+    if let (Some(at_zero), Some(before)) = (&mut timer.at_zero, before)
+        && at_zero.go != before.go
+        && at_zero.item == before.item
+    {
+        at_zero.item = None;
+    }
+    timer
+}
+
 async fn add(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -188,7 +204,9 @@ async fn update(
         Ok(timer) => logged(
             &caller,
             "updated",
-            shared.timers.update(with_item(&shared, timer)),
+            shared
+                .timers
+                .update(with_item(&shared, moved(&shared, timer))),
         ),
         Err(response) => *response,
     }
