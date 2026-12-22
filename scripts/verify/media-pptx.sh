@@ -2,13 +2,13 @@
 # Proves: Imports a generated PowerPoint deck and cues each slide live: a slide's own background fills the screen,
 # filled shapes land where the deck puts them, a placeholder takes its layout's place, words are drawn in their
 # colour, centred in their box, a group's shapes take its scale, a picture is stretched over its frame and one that is
-# really an HLS playlist is left out, an import names the slides that lost parts of their design and no others, links
+# really an HLS playlist or is linked from a file outside the deck is left out, an import names the slides that lost parts of their design and no others, links
 # percent-encoded or in other capitals are followed; 2000 placeholders over
 # a 5000-shape layout import within 8 s, as do 6000 paragraphs and 2000 placeholders over a layout and theme whose
 # styles sit behind 90000 empty elements, and a deck still drawing stops within 5 s when its caller hangs up and when
 # the engine gets SIGTERM; then links climbing out through encoded dots or slashes, a slide of too many words, a slide
 # covered 100 times over, 10001 shapes, an element of 300 attributes, elements nested 1000 deep, a part padded after
-# its deflated end, groups nested nine deep, a zip bomb, a name or link climbing out of the file, an external link, an
+# its deflated end, groups nested nine deep, a zip bomb, a name or link climbing out of the file, an
 # oversized part, a lying size, encryption, XML entities, words that are an external entity naming a local file (whose
 # words must reach nothing) and a zip that isn't a deck are each refused as `media_unreadable`, keeping nothing,
 # quoting nothing and leaving the engine up
@@ -17,7 +17,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/media-pptx.sh [--bin <dir>]: imports a generated PowerPoint deck into the built engine on a scratch home, cues each slide live and proves from the audience frame that backgrounds, filled shapes, layout placeholders, words, groups and pictures are drawn where the deck puts them, and a picture that is really an HLS playlist is left out; that an import names the slides that lost parts of their design; that links percent-encoded or in other capitals are followed as PowerPoint does; that a deck of many placeholders, and one of many paragraphs over a huge style list, import quickly, and one still drawing stops when its caller hangs up and when the engine stops; then proves hostile decks (links whose encoded dots or slashes climb out, a slide of too many words, shapes covering it a hundred times, over 10000 shapes, an element of 300 attributes, elements nested 1000 deep, a part padded after its deflated end, groups nested too deep, a zip bomb, a name or link climbing out, an external link, an oversized part, a lying size, encryption, XML entities, an external entity naming a local file, a zip that isn't a deck) are refused as media_unreadable, keep nothing and quote nothing"
+usage="usage: scripts/verify/media-pptx.sh [--bin <dir>]: imports a generated PowerPoint deck into the built engine on a scratch home, cues each slide live and proves from the audience frame that backgrounds, filled shapes, layout placeholders, words, groups and pictures are drawn where the deck puts them, and a picture that is really an HLS playlist or is linked from outside the deck is left out; that an import names the slides that lost parts of their design; that links percent-encoded or in other capitals are followed as PowerPoint does; that a deck of many placeholders, and one of many paragraphs over a huge style list, import quickly, and one still drawing stops when its caller hangs up and when the engine stops; then proves hostile decks (links whose encoded dots or slashes climb out, a slide of too many words, shapes covering it a hundred times, over 10000 shapes, an element of 300 attributes, elements nested 1000 deep, a part padded after its deflated end, groups nested too deep, a zip bomb, a name or link climbing out, an oversized part, a lying size, encryption, XML entities, an external entity naming a local file, a zip that isn't a deck) are refused as media_unreadable, keep nothing and quote nothing"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -83,7 +83,7 @@ inked() {
 }
 colours() { local n="$1" out=""; shift; while [ "$#" -gt 1 ]; do out="$out $1,$2=$(at "$evidence/frame-$n.png" "$1" "$2")"; shift 2; done; echo "$out"; }
 
-for kind in good lossy logo encoded encoded-climb encoded-slash bomb traversal climbing-link external oversized lying encrypted entities wordy fills crowded attributes deep-xml padded deep-groups playlist-picture placeholders wide-styles pictures not-a-deck; do
+for kind in good lossy logo encoded encoded-climb encoded-slash bomb traversal climbing-link oversized lying encrypted entities wordy fills crowded attributes deep-xml padded deep-groups playlist-picture placeholders wide-styles pictures not-a-deck; do
   setup python3 -I "$root/scripts/verify/make_pptx.py" "$kind" "$files/$kind.pptx"
 done
 
@@ -135,6 +135,11 @@ for kind in lossy logo; do "$cli" media import "$files/$kind.pptx" --id "$kind" 
 [ "$(lost playlist)" = "[5]" ] && ok "a slide whose picture was left out is named" || fail "the left-out picture: $(lost playlist)"
 grep -q "^Slides 2-4, 6-9 and 11 lost parts of their design.*import the PDF" "$evidence/import-lossy.err" && ! "$cli" media list | grep -q lossy_slides \
   && ok "the CLI says which slides lost parts and to import a PDF, and the library keeps no such note" || fail "the CLI's words: $(head -c 300 "$evidence/import-lossy.err")"
+setup python3 -I "$root/scripts/verify/make_pptx.py" external "$files/external.pptx" "$scratch/linked-outside.png"
+"$cli" media import "$files/external.pptx" --id external > "$evidence/import-external.json" 2> "$evidence/import-external.err"
+slide 4 external
+[ "$(field "$evidence/import-external.json" kind 2>/dev/null)" = presentation ] && looks 4 1400 700 ffffff && looks 4 250 350 0000ff && [ "$(lost external)" = "[5]" ] && ! grep -rqF linked-outside "$home" "$evidence" \
+  && ok "a deck whose picture links to a real one outside it imports without opening it, the rest of the slide drawn and the slide named" || fail "a linked picture:$(colours 4 1400 700 250 350), lost $(lost external) $(head -c 300 "$evidence/import-external.err")"
 
 "$cli" media import "$files/encoded.pptx" --id encoded > "$evidence/import-encoded.json" 2> "$evidence/import-encoded.err"
 slide 1 encoded
@@ -186,7 +191,6 @@ refused encoded-slash "a deck whose slide link hides its climb in percent-encode
 refused bomb "a zip bomb whose slides share one stretch of the file"
 refused traversal "a deck holding a file named ../../escaped.xml"
 refused climbing-link "a deck whose picture link climbs out to /etc/passwd"
-refused external "a deck whose picture links to a file outside it"
 refused oversized "a deck with a slide over 8 MB of XML"
 refused lying "a deck whose directory understates each part's size"
 refused encrypted "an encrypted deck"

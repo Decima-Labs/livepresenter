@@ -1,7 +1,8 @@
 //! Presentations in .pptx files, turned into one picture per slide without trusting the file. The
 //! zip is read by `crate::zip`, which refuses zip bombs and names outside the file; here links
-//! that climb out of the file or point at anything outside it are refused, and XML is parsed by
-//! `crate::xml`, with no DTD, no external entity and a node limit. Slides are drawn on the CPU
+//! that climb out of the file are refused, what the deck marks as kept outside it is left out and
+//! never opened, and XML is parsed by `crate::xml`, with no DTD, no external entity and its limits
+//! on nodes, attributes and depth. Slides are drawn on the CPU
 //! from their own shapes: fills, words, groups and pictures, with pictures decoded one at a time
 //! by the LGPL FFmpeg as stills only.
 
@@ -32,12 +33,6 @@ const SHAPES_MAX: usize = 10_000;
 /// How many times over a slide's shapes may cover it, so a few kilobytes can't ask for hours of
 /// filling.
 const COVER_MAX: u64 = 64;
-/// More attributes than this on one element is refused before parsing, since the parser checks
-/// each for a repeat of the others.
-const ATTRIBUTES_MAX: usize = 256;
-/// The parser recurses once per level of nesting, so a few hundred bytes nested deeper than this
-/// would overflow its thread's stack and take the engine down; real decks stay under 40.
-const XML_DEPTH_MAX: usize = 100;
 const IMPORT_WITHIN: Duration = Duration::from_secs(300);
 const EMU_PER_POINT: f32 = 12_700.0;
 /// The smallest and largest slide sides the .pptx format allows, in EMU.
@@ -658,7 +653,8 @@ struct Rel {
 }
 
 /// The relationships of `part` ("" for the package), with each target resolved to a part name.
-/// Refuses one that leaves the file, except a hyperlink, which is never followed.
+/// One the deck marks as outside the file, such as a hyperlink or a linked picture, is left out,
+/// so nothing can open it; any other that leaves the file is refused.
 fn rels(zip: &mut Zip, part: &str) -> Result<HashMap<String, Rel>> {
     let (dir, file) = part.rsplit_once('/').unwrap_or(("", part));
     let name = if dir.is_empty() {
@@ -685,10 +681,6 @@ fn rels(zip: &mut Zip, part: &str) -> Result<HashMap<String, Rel>> {
             bail!("a link in it is incomplete");
         };
         if rel.attribute("TargetMode") == Some("External") {
-            ensure!(
-                kind == "hyperlink",
-                "it links to a file outside itself, which LivePresenter never opens"
-            );
             continue;
         }
         let target = resolve(dir, target)?;
@@ -749,55 +741,7 @@ fn decode(segment: &str) -> Option<String> {
 }
 
 fn parse(text: &str) -> Result<Document<'_>> {
-    let (attributes, depth) = shape(text);
-    ensure!(
-        attributes <= ATTRIBUTES_MAX,
-        "a part of it has an element with more than {ATTRIBUTES_MAX} attributes"
-    );
-    ensure!(
-        depth <= XML_DEPTH_MAX,
-        "a part of it nests elements more than {XML_DEPTH_MAX} deep"
-    );
-    crate::xml::parse(text, XML_NODES_MAX)
-        .map_err(|_| anyhow!("a part of it isn't XML LivePresenter reads"))
-}
-
-/// Upper bounds, found without parsing, on the attributes of any one tag (its `=` signs outside
-/// quotes) and on how deep elements nest (comments and CDATA are counted as markup, so only ever
-/// over).
-fn shape(text: &str) -> (usize, usize) {
-    let (mut most, mut count, mut quote) = (0, 0, None);
-    let (mut depth, mut deepest) = (0_usize, 0);
-    let mut tag: Option<bool> = None;
-    let mut last = 0;
-    let mut bytes = text.bytes().peekable();
-    while let Some(byte) = bytes.next() {
-        match (tag, quote, byte) {
-            (_, Some(open), _) if byte == open => quote = None,
-            (None, None, b'<') => {
-                count = 0;
-                let opens = !matches!(bytes.peek(), Some(b'/' | b'?' | b'!'));
-                if opens {
-                    depth += 1;
-                    deepest = deepest.max(depth);
-                } else if bytes.peek() == Some(&b'/') {
-                    depth = depth.saturating_sub(1);
-                }
-                tag = Some(opens);
-            }
-            (Some(_), None, b'"' | b'\'') => quote = Some(byte),
-            (Some(_), None, b'=') => count += 1,
-            (Some(opens), None, b'>') => {
-                if opens && last == b'/' {
-                    depth = depth.saturating_sub(1);
-                }
-                (tag, most) = (None, most.max(count));
-            }
-            _ => {}
-        }
-        last = byte;
-    }
-    (most.max(count), deepest)
+    crate::xml::parse(text, XML_NODES_MAX).map_err(|error| anyhow!("a part of it {error}"))
 }
 
 fn child<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
