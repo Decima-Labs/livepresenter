@@ -246,7 +246,17 @@ pub fn transition(args: &TransitionArgs, client: &Client) -> Result<String> {
     )?)
 }
 
-pub fn frame(screen: Screen, client: &Client) -> Result<Vec<u8>> {
+pub fn frame(screen: Screen, settled: bool, client: &Client) -> Result<Vec<u8>> {
+    if settled {
+        let (png, still) = match screen {
+            Screen::Audience => client.audience_frame_settled()?,
+            Screen::Stream => client.stream_frame_settled()?,
+        };
+        if !still {
+            bail!("that screen never stopped moving from one slide to the next");
+        }
+        return Ok(png);
+    }
     Ok(match screen {
         Screen::Audience => client.audience_frame(false)?,
         Screen::Stream => client.stream_frame(false)?,

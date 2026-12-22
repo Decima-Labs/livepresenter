@@ -497,7 +497,7 @@ pub fn import(
                 let _ = layouts.delete(id);
             }
             for id in &added.media {
-                let _ = media.delete(id);
+                let _ = media.delete(id, false);
             }
             Err(error)
         }

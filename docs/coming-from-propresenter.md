@@ -28,22 +28,23 @@ Pictures and videos stay in their folders. Bring them in with **Import**, then *
 | Backgrounds | Backgrounds | With words up, click a picture or video in the media bin and it goes behind them, for that item only. F3 takes it off again, and **Show** on its tile puts it up by itself. To keep one, drop it on a song or passage in a playlist |
 | Recording and streaming | Record & stream | **Setup › Record & stream**. The only sound is LivePresenter's own, the walk-in music and videos it plays: there is no microphone or sound desk in it yet, so preaching and singing won't be heard |
 | Locate missing files | Find missing files… | Open an item badged **Missing** and choose **Find missing files…**, then pick the folder that holds your media; every missing file found there by name comes back at once. **Relink…** picks one file |
-| Audio bin | Sounds in Media | Import a sound and pick it on the **Media** shelf to see **Play** and **Fade out** |
+| Audio bin | Sounds in Media | Import a sound and pick it on the **Audio** shelf to see **Play** and **Fade out** |
 | Bible | Bible | The **Bible** shelf; type a reference such as *John 3:16* in its search box and press Return |
 | Announcements layer | An announcement loop | Pick a playlist item and choose how many seconds each slide shows; the slides then run on by themselves. F7 stops them |
-| Props | Props | In **Media**, pick a picture and choose **Add to props**, then click its tile on the **Props** shelf in the live column; click it again, or press F4, to take it down |
-| Messages | Messages | The **Messages** button in the live column |
+| Props | Props | In **Media**, pick a picture and choose **Add to props**, then click its tile on the **Props** tab of the media bin; click it again, or press F4, to take it down |
+| Messages | Messages | The **Messages** button in the toolbar at the top |
 | Logo | Logo | Choose **Use as logo** on a picture in **Media**; **Logo** in the live column, or F12, puts it up |
-| Clear buttons and Clear groups | Clear words, Clear all and the clear keys | The live column, and F1 to F8. Cleared words come back with the next slide. Z, or Put back under Back, puts back what the screens showed before any change, five deep. Clear groups, under them, are your own buttons: Edit… names one, picks the layers it takes off (music too) and an icon |
+| Clear buttons and Clear groups | Clear words, Clear all and the clear keys | The live column, and F1 to F8. Cleared words come back with the next slide. Z, or Put back under Back, puts back what the screens showed before any change, five deep. Clear groups are your own buttons: open **Screens** at the bottom of the live column, where **Edit…** beside **Clear groups** names one, picks the layers it takes off (music too) and an icon |
 | Stage Display | Stage screen | **Setup › Screens & outputs**, on the stage card |
-| Stage Display layouts | Stage layouts | **Stage layout** in the live column: pick one to put it on the stage screen, or **Edit…** to start one from a preset and drag its boxes |
-| Looks | What each screen shows | **Looks** in the Live column: Everything, Words only, Room only and Stream only, one click each. **Setup › Screens & outputs**: each screen's card picks its own layers |
+| Stage Display layouts | Stage layouts | Open **Screens** at the bottom of the live column. Under **Stage layout**, pick one to put it on the stage screen, or **Edit…** to start one from a preset and drag its boxes |
+| Looks | What each screen shows | Open **Screens** at the bottom of the live column. Under **Looks**: Everything, Words only, Room only and Stream only, one click each. **Setup › Screens & outputs**: each screen's card picks its own layers |
+| Freeze | Freeze | Open **Screens** at the bottom of the live column and click **Freeze**: the audience and stream screens hold what they show while you click around. Click it again, or press U, to let them go |
 | Screens and outputs, Identify | Screens & outputs | **Setup › Screens & outputs**, with **Identify screens** |
 | Screen configuration: colour adjustments, position, scale and edge masks | Adjust each output | **Setup › Screens & outputs**, under **Adjust each output**: pick an output's box, then change its brightness, contrast and saturation, move and size its picture, and trim each edge |
 | Themes | Themes | **Setup › Themes** |
-| Timers and countdowns | Timers | The **Timers** button in the live column. Started timers show on the stage screen |
-| Macros | Macros | The **Macros** button in the live column |
-| Slide layouts | Layouts | The **Layouts** button in the live column |
+| Timers and countdowns | Timers | The **Timers** button in the toolbar at the top. Started timers show on the stage screen |
+| Macros | Macros | The **Macros** button in the toolbar at the top |
+| Slide layouts | Layouts | The **Layouts** button in the toolbar at the top |
 | Planning Center Online | Planning Center | **Setup › Planning Center** |
 | CCLI reporting | SongSelect & CCLI | **Setup › SongSelect & CCLI** |
 | Remote and Stage apps | Remote & Companion | **Setup › Remote & Companion** |

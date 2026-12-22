@@ -154,12 +154,13 @@ corners() {
   done | python3 -I -c 'import sys; print("".join(str(b // 128) for b in sys.stdin.buffer.read()))'
 }
 decoder() { pgrep -f "hwaccel videotoolbox.*file:$home/media/clip/"; }
-# looped: waits until the video has started again twice, so a pass that opened its file after the last command has shown.
+# looped: waits until a pass that opened its file after the last command has shown. A pass opens its file before the
+# one it follows ends, so each time round waits for every pass running then to be gone and another to run.
 looped() {
   local was
   for _ in 1 2; do
     was="$(decoder)"
-    wait_for "the video to loop" 'now="$(decoder)" && [ "$now" != "$was" ]' decoder || return 1
+    wait_for "the video to loop" 'now="$(decoder)" && ! grep -qxF "$was" <<< "$now"' decoder || return 1
   done
 }
 # steady <what> <method> <path> <body>: neither assistant does it unarmed, and the looping video still looks the same.
@@ -183,7 +184,7 @@ steady "swapping the video behind a song's words" POST /v1/library/media/clip/sw
 steady "swapping a back wall's video" POST /v1/library/media/clip/swap '{"with":"other"}'
 steady "turning a back wall's video" PATCH /v1/library/media/clip/settings '{"rotation":"half"}'
 "$cli" media settings clip --rotation none > /dev/null 2>> "$log"
-steady "deleting a back wall's video" DELETE /v1/library/media/clip ''
+steady "deleting a back wall's video" DELETE '/v1/library/media/clip?anyway=true' ''
 again
 [ "$(send "$plain" POST /v1/library/media/clip/swap '{"with":"other"}') $(send "$plain" POST /v1/library/media/other/swap '{"with":"clip"}') $(send "$plain" DELETE /v1/library/media/idle '')" = "200 200 200" ] \
   && ok "it still swaps and deletes items that aren't up" || fail "items that aren't up: $(cat "$evidence/sent.json")"

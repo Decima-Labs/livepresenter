@@ -21,7 +21,13 @@ pub(crate) enum PlaylistTool {
     Remove,
     Move,
     Folder,
-    Delete,
+}
+
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Find {
+    /// Only the playlists with these words in their name; left out, every one
+    name: Option<String>,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -82,7 +88,7 @@ struct Folder {
 }
 
 impl PlaylistTool {
-    pub(crate) const ALL: [Self; 9] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::List,
         Self::Show,
         Self::Create,
@@ -91,7 +97,6 @@ impl PlaylistTool {
         Self::Remove,
         Self::Move,
         Self::Folder,
-        Self::Delete,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -104,7 +109,6 @@ impl PlaylistTool {
             Self::Remove => "playlist_remove",
             Self::Move => "playlist_move",
             Self::Folder => "playlist_folder",
-            Self::Delete => "playlist_delete",
         }
     }
 
@@ -117,8 +121,8 @@ impl PlaylistTool {
             .into_generator();
         let (description, schema) = match self {
             Self::List => (
-                "List the playlists: each service's running order of cues",
-                json!({ "type": "object", "properties": {}, "additionalProperties": false }),
+                "List the playlists, each with its id, name, folder and how many cues it has; the playlist tool gives one's cues in order",
+                generator.root_schema_for::<Find>().to_value(),
             ),
             Self::Show => (
                 "Read one playlist and its cues in order",
@@ -148,10 +152,6 @@ impl PlaylistTool {
                 "Put a playlist in a folder on the Playlists shelf, or take it out of one",
                 generator.root_schema_for::<Folder>().to_value(),
             ),
-            Self::Delete => (
-                "Delete a playlist; the songs and media it names stay in the library",
-                generator.root_schema_for::<ById>().to_value(),
-            ),
         };
         json!({
             "name": self.name(),
@@ -159,7 +159,7 @@ impl PlaylistTool {
             "inputSchema": schema,
             "annotations": {
                 "readOnlyHint": matches!(self, Self::List | Self::Show),
-                "destructiveHint": matches!(self, Self::Replace | Self::Remove | Self::Delete),
+                "destructiveHint": matches!(self, Self::Replace | Self::Remove),
                 "openWorldHint": false,
             },
         })
@@ -167,16 +167,21 @@ impl PlaylistTool {
 
     pub(crate) fn call(self, client: &Client, arguments: &Value) -> Value {
         match self {
-            Self::List => {
-                if arguments.as_object().is_some_and(|given| !given.is_empty()) {
-                    return refused("playlists takes no arguments");
-                }
-                as_text(client.playlists())
-            }
-            Self::Show => self.with(arguments, |ById { id }| as_text(client.playlist(&id))),
-            Self::Delete => self.with(arguments, |ById { id }| {
-                as_text(client.playlist_delete(&id))
+            Self::List => self.with(arguments, |Find { name }| {
+                let words = name.unwrap_or_default().to_lowercase();
+                as_text(client.playlists().map(|list| {
+                    let found = list.playlists.iter().filter(|playlist| {
+                        playlist.name.as_str().to_lowercase().contains(&words)
+                    });
+                    let playlists: Vec<Value> = found
+                        .map(|Playlist { id, name, folder, items }| {
+                            json!({ "id": id, "name": name, "folder": folder, "items": items.len() })
+                        })
+                        .collect();
+                    json!({ "playlists": playlists })
+                }))
             }),
+            Self::Show => self.with(arguments, |ById { id }| as_text(client.playlist(&id))),
             Self::Create => self.with(arguments, |Create { id, name }| {
                 as_text(client.playlist_create(&Playlist {
                     id,
@@ -216,7 +221,7 @@ impl PlaylistTool {
             Err(failure) => refused(&format!(
                 "those aren't {}'s arguments: {}",
                 self.name(),
-                livepresenter_api::songs::file_fault(&failure)
+                livepresenter_api::problem::json_fault(&failure)
             )),
         }
     }

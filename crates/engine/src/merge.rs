@@ -141,7 +141,7 @@ impl Songs {
         let undo = record.id.clone();
         let count = u32::try_from(record.moved.len()).unwrap_or(u32::MAX);
         self.merges.add(record)?;
-        let song = self.update(song)?;
+        let song = self.update(song, None)?;
         for (id, items) in changes {
             self.places.replaced(&id, &items);
             self.playlist_change(&id, |playlist| {
@@ -192,7 +192,7 @@ impl Songs {
         });
         let song = match now {
             Some(now) if edited => now,
-            Some(_) => self.update(record.keeper.clone())?,
+            Some(_) => self.update(record.keeper.clone(), None)?,
             None => self.add(record.keeper.clone())?,
         };
         for merged in &record.merged {

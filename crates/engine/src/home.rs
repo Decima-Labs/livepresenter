@@ -17,16 +17,33 @@ pub struct Home {
     _lock: File,
 }
 
+/// Space the engine gives back to itself to start with when the disk is full.
+const RESERVE: &str = "reserve";
+const RESERVE_BYTES: usize = 1 << 20;
+
 impl Home {
     pub fn open(dir: PathBuf) -> Result<Self> {
         create_private_dir(&dir)?;
         let lock = take_lock(&dir)?;
         remove_if_present(&dir.join(livepresenter_api::home::ENGINE_FILE))?;
         let token = new_token()?;
-        write_private(
-            &dir.join(livepresenter_api::home::TOKEN_FILE),
-            token.as_bytes(),
-        )?;
+        let token_file = dir.join(livepresenter_api::home::TOKEN_FILE);
+        let reserve = dir.join(RESERVE);
+        match write_private(&token_file, token.as_bytes()) {
+            Err(error) if crate::media::disk_full(&error) => {
+                tracing::warn!("the disk is full; starting on the space kept back for it");
+                remove_if_present(&reserve)?;
+                write_private(&token_file, token.as_bytes())?;
+            }
+            written => {
+                written?;
+                if !reserve.exists()
+                    && let Err(error) = write_private(&reserve, &vec![0; RESERVE_BYTES])
+                {
+                    tracing::warn!(error = format!("{error:#}"), "couldn't keep space back");
+                }
+            }
+        }
         Ok(Self {
             dir,
             token,

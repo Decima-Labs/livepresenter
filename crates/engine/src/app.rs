@@ -11,8 +11,11 @@ use livepresenter_api::displays::{
     Canvas, Display, DisplayChoice, DisplayScreen, Displays, Placement,
 };
 use livepresenter_api::layouts::{Content, Items};
-use livepresenter_api::library::{MediaId, PlaylistPlace, Scaling, Slide, StageLayoutId, TimerId};
+use livepresenter_api::library::{
+    MacroId, MediaId, PlaylistPlace, Scaling, Slide, StageLayoutId, TimerId,
+};
 use livepresenter_api::lower_thirds::ShowLowerThird;
+use livepresenter_api::macros::MacroStopped;
 use livepresenter_api::messages::ShownMessage;
 use livepresenter_api::props::{PROPS_MAX, ShownProp};
 use livepresenter_api::screen_looks::ScreenLook;
@@ -80,6 +83,8 @@ pub enum UserEvent {
     WallFrame(OutputName, u64, Picture, Sent),
     /// A step landed on a playlist's sound item and played it, with what is live left up.
     Landed(PlaylistPlace),
+    /// A macro an item or slide set off didn't finish, and why.
+    MacroStopped(MacroId, String),
     /// A soft-looping video session went back to its first frame.
     VideoLooped(u64),
     /// A picture or video's settings changed, which the screens take at once if it is live, with
@@ -1390,6 +1395,15 @@ impl App {
         }
     }
 
+    fn macro_stopped(&mut self, r#macro: MacroId, detail: String) {
+        let before = self.state.macro_stopped.as_ref().map_or(0, |was| was.count);
+        self.state.macro_stopped = Some(MacroStopped {
+            r#macro,
+            detail,
+            count: before.saturating_add(1),
+        });
+    }
+
     fn show_stage_view(&mut self, stage: StageScreen, view: StageView) {
         if self.stage_view.of(stage).as_ref() == Some(&view) {
             return;
@@ -2001,6 +2015,7 @@ impl ApplicationHandler<UserEvent> for App {
                 }
             }
             UserEvent::Landed(place) => self.state.landed = Some(place),
+            UserEvent::MacroStopped(id, detail) => self.macro_stopped(id, detail),
             UserEvent::State(reply) => {
                 let _ = reply.send(self.snapshot());
             }

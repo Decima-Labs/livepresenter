@@ -4,7 +4,8 @@
 # offers its arrangements too, lays its slides out in Sunday when Sunday is picked, and goes into the playlist in
 # Sunday through Add to playlist; that the song view's own Arrangement picker,
 # shown without opening Options, offers the song's own order and Sunday; that picking Sunday keeps it on the item in the engine and lays the item's slides and group chips
-# out in that order; that B then puts that order's Bridge live; that right-clicking Sunday's last Chorus and choosing
+# out in that order; that Next from the song's own order into the same song again in Sunday opens it there, marks that
+# item and its first card live, and a remote going back to the first copy moves the mark back; that B then puts that order's Bridge live; that right-clicking Sunday's last Chorus and choosing
 # Edit words… then Full editor opens the editor on that Chorus, not on the live Bridge; that picking the song's own order takes it off again;
 # and that in the editor dragging a group onto another moves it there and saves the song in that order, that with
 # Sunday picked Alt and an arrow move a group, Delete takes one out and each chip's ✕ takes out just that one, changing
@@ -14,7 +15,7 @@
 # Paths: ^crates/app/
 loop=app-arrangements
 usage="usage: scripts/verify/app-arrangements.sh [--bin <dir>]: starts the engine with a song that has a named Sunday arrangement in a playlist and the operator app headless against it, then checks a song from the Songs shelf can be picked in Sunday and added to the playlist in it, that the song view's Arrangement picker shows without Options and offers the song's own order and Sunday, that picking Sunday keeps it on the item in the engine and lays the slides and group chips out in that order, that B then puts that order's Bridge live, that picking the song's own order takes it off again, and that the editor reorders groups by dragging, by Alt and an arrow, by Delete and by each chip's ✕, adds a named arrangement and turns away a repeated name"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),arr:v("#arrPick")?$("#plArr").value:"hidden",seen:$("#plArr").getClientRects().length>0&&!$("#plArr").closest("#itemOpts"),arrs:$$("#plArr option").map(o=>o.textContent),chips:$$("#cueArr .jump").map(b=>[...b.childNodes].filter(n=>!n.matches?.(".kc")).map(n=>n.textContent).join("")),slides:$$("#cueSlides .card").length,edChips:$$("#edArr button:not(.x)").map(b=>b.textContent),xs:$$("#edArr button.x").map(b=>b.getAttribute("aria-label")),edPick:($("#edArrPick")||{}).value??"",edErr:v("#edArrErr")?$("#edArrErr").textContent:"",mode:app.mode,edAt:app.edit?String(app.edit.at):"",menu:$$("#themeMenu .menu-item").map(b=>b.textContent)}'
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item").map(b=>b.querySelector(".t").textContent),arr:v("#arrPick")?$("#plArr").value:"hidden",seen:$("#plArr").getClientRects().length>0&&!$("#plArr").closest("#itemOpts"),arrs:$$("#plArr option").map(o=>o.textContent),chips:$$("#cueArr .jump").map(b=>[...b.childNodes].filter(n=>!n.matches?.(".kc")).map(n=>n.textContent).join("")),slides:$$("#cueSlides .card").length,liveCard:$$("#cueSlides .card").findIndex(c=>c.classList.contains("is-live")),liveRows:$$("#shelf .item").filter(b=>b.querySelector(".t").textContent==="Harbour Song").map(b=>b.classList.contains("is-live")),edChips:$$("#edArr button:not(.x)").map(b=>b.textContent),xs:$$("#edArr button.x").map(b=>b.getAttribute("aria-label")),edPick:($("#edArrPick")||{}).value??"",edErr:v("#edArrErr")?$("#edArrErr").textContent:"",mode:app.mode,edAt:app.edit?String(app.edit.at):"",menu:$$("#themeMenu .menu-item").map(b=>b.textContent)}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 start_engine
@@ -50,6 +51,14 @@ ask picked 'd.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.ro
   && ok "the playlist item offers the song's own order and Sunday, and opens in the song's own" || fail "the arrangement menu: $(cat "$evidence/picked.json")"
 [ "$(ui picked seen)" = True ] && ok "the Arrangement picker shows in the song view itself, not behind Options" \
   || fail "the Arrangement picker isn't on show in the song view: $(cat "$evidence/picked.json")"
+
+ask reprise 'd.$$("#cueSlides .card")[3].click();await d.until(s=>s.liveCard===3&&s.liveRows[0]);d.$("#nextBtn").click();await d.until(s=>s.slides===6&&s.liveCard===0&&s.liveRows[1])'
+[ "$(ui reprise arr) $(ui reprise slides) $(ui reprise liveCard) $(ui reprise liveRows)" = "Sunday 6 0 [false, true]" ] \
+  && ok "Next into the same song again, in Sunday, opens it in Sunday with its first card live and marks the second copy live" || fail "Next into the reprise: $(cat "$evidence/reprise.json")"
+"$cli" playlist go sunday 0 > /dev/null 2>> "$log"
+ask reprise-back 'await d.until(s=>s.liveRows[0]);d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Harbour Song").click();await d.until(s=>s.arr===""&&s.slides===4)'
+[ "$(ui reprise-back liveRows)" = "[true, false]" ] \
+  && ok "a remote putting the first copy up again moves the live mark back to it" || fail "back to the first copy: $(cat "$evidence/reprise-back.json")"
 
 ask sunday "$(choose '"Sunday"')await d.until(s=>s.slides===6)"
 [ "$(picked_arr)" = Sunday ] && [ "$(ui sunday chips)" = '["Verse 1", "Chorus", "Verse 2", "Chorus", "Bridge", "Chorus"]' ] && [ "$(ui sunday arr)" = Sunday ] \

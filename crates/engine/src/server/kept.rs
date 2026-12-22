@@ -7,7 +7,7 @@
 
 use std::path::PathBuf;
 use std::sync::Arc;
-use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, Ordering};
 use std::time::{Duration, Instant};
 
 use livepresenter_api::command::{Command, LiveCmd};
@@ -45,6 +45,8 @@ pub(super) struct Keeper {
     started: Instant,
     /// How many times in a row the screens were put back, this start's too.
     tries: AtomicU32,
+    /// Whether the last keep failed, so a full disk is logged once, not four times a second.
+    failing: AtomicBool,
 }
 
 #[derive(Debug)]
@@ -62,6 +64,7 @@ impl Keeper {
             last: Mutex::new(None),
             started: Instant::now(),
             tries: AtomicU32::new(0),
+            failing: AtomicBool::new(false),
         }
     }
 
@@ -157,12 +160,14 @@ pub(super) async fn keep(shared: &Shared) {
             tries,
         })
     };
+    let failed = shared.kept.failing.swap(kept.is_err(), Ordering::Relaxed);
     match kept {
         Ok(()) => *last = Some(Last { at_ms, tries, seen }),
-        Err(error) => tracing::warn!(
+        Err(error) if !failed => tracing::warn!(
             error = format!("{error:#}"),
             "couldn't keep what is on the screens"
         ),
+        Err(_) => {}
     }
 }
 

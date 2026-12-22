@@ -5,7 +5,13 @@
 # and offers Save and update screen, which puts the new words up (⌘↩ too), and Save for next time, which leaves the
 # screens as they were. ⌘E opens it on the live slide and Esc closes it unsaved. A passage's Cancel leaves the
 # playlist and the songs as they were, and its Save makes it a song of its own in the passage's place,
-# or says the playlist wasn't changed when the passage has left it.
+# or says the playlist wasn't changed when the passage has left it. Fixing a word keeps the group's chords; words
+# another person changes in the open song show on its cards, are kept by a save to another slide and refuse a save
+# to the same one; Next pressed during a save keeps its slide; words typed and left for another item are offered
+# back; a Bible answer that comes after a song was opened leaves the song open; a song is renamed on its shelf;
+# a pasted line that starts with a section's name stays a line, while Verse One and Verse 2nd start groups; a line
+# split in two takes its chords along, and one cut short says some went; and a run sheet with a placeholder or an
+# item that can't be read shows a song's new slide.
 # Paths: ^crates/app/ui/(app\.js|app\.css|index\.html)$
 # Paths: ^scripts/verify/app-quick-edit\.sh$
 loop=app-quick-edit
@@ -81,5 +87,76 @@ setup_to /dev/null "$cli" playlist remove sunday 2
 ask gone "$pen"'await d.until(()=>d.$$("#shelf .item[data-at]").length===2);type("Verse sixteen, in our words");d.$("#quickSave").click();await d.until(s=>s.toast!==""||!d.$("#quickErr").hidden);d.report({tag:"gone-err",fault:d.$("#quickErr").textContent})'
 grep -q '"tag":"gone-err","fault":"The playlist wasn.t changed' "$report" && [ "$(ui gone toast)" = "" ] && [ "$(items)" = "song:harbour $passage" ] \
   && ok "with the passage taken out of the playlist elsewhere, Save says the playlist wasn't changed" || fail "a gone passage's Save: playlist $(items), $(grep -m1 gone-err "$report") $(cat "$evidence/gone.json")"
+
+setup python3 -I -c '
+import json, sys
+json.dump({"id": "boat", "title": "Boat Sonng", "sections": [
+  {"id": "verse-1", "text": "Lower the sail\nTurn for home\n\nCalling every boat", "chords": "[G]Lower the [C]sail\nTurn for [D]home\n\nCalling [G]every boat"},
+  {"id": "chorus", "text": "Hold the light"}]}, open(sys.argv[1], "w"))' "$scratch/boat.json"
+setup_to /dev/null "$cli" song add "$scratch/boat.json"
+setup_to /dev/null "$cli" playlist add sunday '{"kind":"song","song":"boat"}'
+boat() { "$cli" song show boat 2>> "$log" | python3 -I -c 'import json,sys; s=json.load(sys.stdin); print(json.dumps(eval(sys.argv[1])))' "$1"; }
+# elsewhere(id, change): the song changes in the engine as another Mac or an assistant changes it.
+pen="$pen"'const real=window.__TAURI_INTERNALS__.invoke;const elsewhere=async(id,f)=>{const s=await real("song",{id});f(s);await real("song_replace",{song:s})};'
+
+ask chords "$pen"'await d.until(()=>d.$$("#shelf .item[data-at]").length===3);'"$(row 2 3)"'pen(0);await d.until(s=>s.quick!=="");type("Lower the sails\nTurn for home");d.$("#quickSave").click();await d.until(s=>s.quick==="")'
+[ "$(boat 's["sections"][0].get("chords")')" = '"[G]Lower the [C]sails\nTurn for [D]home\n\nCalling [G]every boat"' ] \
+  && ok "fixing a word keeps the group's chords, on the fixed line and every other" || fail "chords after a word is fixed: $(boat 's["sections"][0]')"
+
+ask elsewhere "$pen"'await d.until(s=>s.cards===3);pen(2);await d.until(s=>s.quick!=="");await elsewhere("boat",s=>{s.sections[0].text=s.sections[0].text.replace("Calling every","Calling each");s.sections[0].chords=undefined});type("Hold the lamp");d.$("#quickSave").click();await d.until(s=>s.quick==="")'
+[ "$(boat '[x["text"] for x in s["sections"]]')" = '["Lower the sails\nTurn for home\n\nCalling each boat", "Hold the lamp"]' ] \
+  && ok "a save keeps what another person changed on the song's other slides" || fail "a save over another person's change: $(boat '[x["text"] for x in s["sections"]]')"
+
+ask clash "$pen"'await d.until(s=>s.cards===3);pen(2);await d.until(s=>s.quick!=="");await elsewhere("boat",s=>{s.sections[1].text="Hold the lantern"});type("Hold the candle");d.$("#quickSave").click();await d.until(s=>s.quick===""||!d.$("#quickErr").hidden)'
+[ "$(boat 's["sections"][1]["text"]')" = '"Hold the lantern"' ] && [ "$(ui clash text)" = "Hold the candle" ] && [ "$(ui clash quick)" != "" ] \
+  && ok "a save to words another person changed is refused, with the typing kept in the box" || fail "a save to words changed elsewhere: $(boat 's["sections"][1]["text"]') $(cat "$evidence/clash.json")"
+
+ask fresh "$pen"'d.$("#quickCancel").click();await elsewhere("boat",s=>{s.sections[0].text+="\n\nHome at last"});await d.until(s=>s.cards===4)'
+[ "$(ui fresh cards)" = 4 ] && ok "a slide added elsewhere shows on the open song's cards" || fail "the open song's cards after a change elsewhere: $(cat "$evidence/fresh.json")"
+
+ask passed "$pen$(row 0 3)$(row 2 4)"'d.$$("#cueSlides .card")[0].click();await d.until(()=>liveCue()?.index===0);pen(0);await d.until(s=>s.later);type("Lower the mainsail\nTurn for home");d.invoke=async(c,a,o)=>{if(c==="song_replace"){d.$("#nextBtn").click();for(let i=0;i<50&&(await real("live")).live?.index!==1;i++)await d.hold(100)}return real(c,a,o)};d.$("#quickSave").click();await d.until(s=>s.quick==="");await d.hold(800);d.invoke=null'
+[ "$(shown)" = "'Calling each boat'" ] \
+  && ok "Next pressed while Save and update screen saves keeps the slide it went to" || fail "Next during a save: live $(shown), app $(cat "$evidence/passed.json")"
+
+ask left "$pen"'d.invoke=null;d.$("#toast").classList.remove("on");await d.until(s=>s.cards===4);pen(1);await d.until(s=>s.quick!=="");type("Calling all the boats");'"$(row 0 3)"'await d.hold(300)'
+ask left-back 'd.$("#toastUndo").click();await d.until(s=>s.quick!=="");await d.hold(300)'
+[ "$(ui left quick)" = "" ] && [ "$(ui left toast)" != "" ] && [ "$(ui left-back text)" = "Calling all the boats" ] && [ "$(boat 's["sections"][0]["text"].split("\n\n")[1]')" = '"Calling each boat"' ] \
+  && ok "words typed and left for another item are kept, and the toast's button brings them back" || fail "words left for another item: $(cat "$evidence/left.json" "$evidence/left-back.json")"
+
+ask late-bible "$pen"'d.$("#quickCancel").click();d.$("#shelves [data-shelf=bibles]").click();await d.until(()=>d.$("#shelf .item"));d.$("#shelf .item").click();await d.until(()=>app.pick.kind==="bible");let free;const gate=new Promise(r=>{free=r});d.invoke=async(c,a,o)=>{if(c==="bible_lookup")await gate;return real(c,a,o)};d.type("#ref","John 3:16");d.$("#shelves [data-shelf=playlists]").click();await d.until(()=>d.$$("#shelf .item[data-at]").length===3);'"$(row 2 4)"'free();await d.hold(800);d.invoke=null;d.report({tag:"late-pick",cue:app.pick.cue?.kind})'
+grep -q '"tag":"late-pick","cue":"song"' "$report" && [ "$(ui late-bible cards)" = 4 ] \
+  && ok "a Bible answer that comes after a song was opened leaves the song open" || fail "a late Bible answer: $(grep -m1 late-pick "$report") $(cat "$evidence/late-bible.json")"
+
+ask renamed 'd.invoke=null;d.$("#shelves [data-shelf=songs]").click();const row=(t)=>d.$$("#shelf .item").find(b=>b.textContent.includes(t));await d.until(()=>row("Boat Sonng"));row("Boat Sonng").dispatchEvent(new MouseEvent("contextmenu",{bubbles:true,cancelable:true}));const item=d.$$("[role=menuitem]").find(b=>b.textContent.includes("Rename"));if(!item)throw new Error("no Rename in the menu");item.click();await d.until(()=>d.$("#shelf input"));const box=d.$("#shelf input");box.value="Boat Song";box.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));await d.until(()=>row("Boat Song"))'
+[ "$(boat '[s["title"], len(s["sections"])]')" = '["Boat Song", 2]' ] \
+  && ok "Rename on a song's row gives it the new title and keeps its words" || fail "renaming a song: $(boat 's["title"]') $(cat "$evidence/renamed.json")"
+
+ask pasted 'd.invoke=null;const r=await invoke("song_new",{song:{id:"gap",title:"Gap",words:"Verse 1\nOver the water\nBridge the gap\nTag me in\n\nBridge 2\nHold on\n\nChorus x2\nSing"}});d.report({tag:"new-song",sections:r.sections.map(s=>s.id).join()})'
+"$cli" song show gap > "$scratch/gap.json" 2>> "$log"
+[ "$(python3 -I -c 'import json,sys; print([s["text"] for s in json.load(open(sys.argv[1]))["sections"]])' "$scratch/gap.json")" = "['Over the water\\nBridge the gap\\nTag me in', 'Hold on', 'Sing']" ] \
+  && ok "a pasted line that starts with a section's name stays a line, and real headings still start groups" || fail "a pasted song's groups: $(cat "$scratch/gap.json")"
+
+ask headed 'const r=await invoke("song_new",{song:{id:"counted",title:"Counted",words:"Verse One\nOver\n\nVerse Three\nUnder\n\nChorus Two\nSing\n\nVerse 2nd\nOn\n\nCoro bis\nCanta"}});d.report({tag:"counted",words:r.sections.map(s=>s.text).join()})'
+grep -q '"tag":"counted","words":"Over,Under,Sing,On,Canta"' "$report" \
+  && ok "Verse One, Verse Three, Chorus Two, Verse 2nd and Coro bis start groups and aren't sung" || fail "headings numbered in words: $(grep -m1 '"tag":"counted"' "$report") $(cat "$evidence/headed.json")"
+
+setup python3 -I -c '
+import json, sys
+json.dump({"id": "split", "title": "Split Song", "sections": [
+  {"id": "verse-1", "text": "Lower the sail turn for home\n\nHold fast", "chords": "[G]Lower the [C]sail [D]turn for [G]home\n\nHold [D]fast"}]}, open(sys.argv[1], "w"))' "$scratch/split.json"
+setup_to /dev/null "$cli" song add "$scratch/split.json"
+setup_to /dev/null "$cli" playlist add sunday '{"kind":"song","song":"split"}'
+split() { "$cli" song show split 2>> "$log" | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["sections"][0].get("chords")))'; }
+ask split "$pen"'d.$("#shelves [data-shelf=playlists]").click();await d.until(()=>d.$$("#shelf .item[data-at]").length===4);'"$(row 3 2)"'d.$("#toast").classList.remove("on");pen(0);await d.until(s=>s.quick!=="");type("Lower the sail\nturn for home");d.$("#quickSave").click();await d.until(s=>s.quick==="")'
+[ "$(split)" = '"[G]Lower the [C]sail\n[D]turn for [G]home\n\nHold [D]fast"' ] && [ "$(ui split toast)" = "" ] \
+  && ok "a line split in two keeps each chord over its own word" || fail "chords after a line is split: $(split) $(cat "$evidence/split.json")"
+ask cut "$pen"'await d.until(s=>s.cards===2);pen(0);await d.until(s=>s.quick!=="");type("Lower the sail turn");d.$("#quickSave").click();await d.until(s=>s.quick==="")'
+[ "$(split)" = '"[G]Lower the [C]sail [D]turn\n\nHold [D]fast"' ] && [[ "$(ui cut toast)" == "Some chords in Verse 1 went"* ]] \
+  && ok "two lines made one keep the chords whose words stayed, and it says the others went" || fail "chords after words are cut: $(split) $(cat "$evidence/cut.json")"
+
+setup_to /dev/null "$cli" playlist add sunday '{"kind":"placeholder","title":"Sermon"}'
+ask sheet "$pen"'await d.until(()=>d.$$("#shelf .item[data-at]").length===5);d.$("#sheetBtn").click();const at=(n)=>d.$$(`#cueSlides .card[data-at="${n}"]`).length;await d.until(()=>app.sheet?.[4]?.fault&&at(3)===2);const had=at(0);d.invoke=async(c,a,o)=>{if(c==="slides"&&a.cue.song==="harbour")throw{kind:"refused",detail:"no"};return real(c,a,o)};await elsewhere("split",s=>{s.sections[0].text+="\n\nHome at last";s.sections[0].chords=undefined});try{await d.until(()=>at(3)===3)}finally{d.report({tag:"sheet-cards",split:at(3),kept:had>0&&at(0)===had});d.invoke=null}'
+grep -q '"tag":"sheet-cards","split":3,"kept":true' "$report" \
+  && ok "a slide added elsewhere shows in a run sheet with a placeholder, and an item that can't be read keeps its slides" || fail "a run sheet after a change elsewhere: $(grep -m1 sheet-cards "$report") $(cat "$evidence/sheet.json")"
 
 finish

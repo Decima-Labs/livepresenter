@@ -159,7 +159,7 @@ pub fn heard(kept: &Kept, ear: &Ear) -> SingerHeard {
 }
 
 /// `[AVFoundation indev @ 0x…] [1] Dante Virtual Soundcard  [uid:com.audinate…] [serial:…]`
-fn device_line(line: &str) -> Option<(u32, &str, &str)> {
+pub(crate) fn device_line(line: &str) -> Option<(u32, &str, &str)> {
     let rest = line.strip_prefix("[AVFoundation indev @ ")?;
     let rest = rest.split_once("] [")?.1;
     let (index, rest) = rest.split_once(']')?;

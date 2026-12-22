@@ -49,12 +49,13 @@ use crate::ndi::Ndi;
 use crate::render::{Picture, Placed, Scene};
 use crate::screen_looks::ScreenLooks;
 use crate::songs::Songs;
+use crate::sound_outputs::Outlet;
 use crate::stage_layouts::StageLayouts;
 use crate::sync::Sharing;
 use crate::themes::{DeleteError, ImportError, Themes};
 use crate::timers::Timers;
 use crate::tokens::{Caller, MintError, RevokeError, Tokens};
-use crate::video::Player;
+use crate::video::{Player, Soundtrack};
 
 mod announce;
 mod at_zero;
@@ -67,6 +68,7 @@ mod cue_macros;
 mod display_routes;
 mod follow_routes;
 mod identify_routes;
+mod in_use;
 mod input_routes;
 mod kept;
 mod layout_routes;
@@ -567,7 +569,7 @@ fn router(shared: Shared, door: Door) -> Router {
         );
     router = playlist_routes::routes(library_routes(router).merge(song_routes::routes()));
     router = router.merge(media_routes::routes());
-    router = router.merge(pattern_routes::routes());
+    router = router.merge(pattern_routes::routes().merge(in_use::routes()));
     router = timer_routes::routes(message_routes::routes(bible_routes::routes(router)));
     router = macro_routes::routes(router)
         .merge(layout_routes::routes())
@@ -851,6 +853,7 @@ async fn media_thumbnail(
 async fn media_delete(
     axum::extract::State(shared): axum::extract::State<Shared>,
     Extension(caller): Extension<Caller>,
+    _: in_use::Unused,
     id: Result<Path<String>, PathRejection>,
 ) -> Response {
     let id = match media_id(id) {
@@ -861,7 +864,7 @@ async fn media_delete(
     if let Some(refusal) = media_routes::unarmed_on_screen(&shared, &caller, [&id]).await {
         return refusal;
     }
-    match shared.media.delete(&id) {
+    match shared.media.delete(&id, media_routes::named(&shared, &id)) {
         Ok(item) => {
             tracing::info!(by = caller.id, media = %id, "deleted media");
             Json(item).into_response()
@@ -995,6 +998,7 @@ fn theme_saved(caller: &Caller, what: &str, outcome: Result<Theme, ImportError>)
 async fn theme_delete(
     axum::extract::State(shared): axum::extract::State<Shared>,
     Extension(caller): Extension<Caller>,
+    _: in_use::Unused,
     id: Result<Path<String>, PathRejection>,
 ) -> Response {
     let Ok(Path(id)) = id else {
@@ -1675,7 +1679,8 @@ async fn health() -> Json<Health> {
 async fn state(axum::extract::State(shared): axum::extract::State<Shared>) -> Response {
     match ask(&shared.proxy, None, UserEvent::State).await {
         Ok(state) => {
-            let audio = Some(shared.audio.status()).filter(|status| status.playing.is_some());
+            let audio = Some(audio_routes::now(&shared))
+                .filter(|now| now.playing.is_some() || now.output_lost || now.video_output_lost);
             Json(State { audio, ..state }).into_response()
         }
         Err(response) => response,
@@ -2012,14 +2017,19 @@ enum Reached {
 /// be shown now. Either way lands on a sound item, as ProPresenter plays a playlist's audio cue when
 /// the cue reaches it. With only such inputs left it is the first of them, whose refusal says why.
 async fn beyond(shared: &Shared, place: &PlaylistPlace, step: Step) -> Option<Reached> {
+    let mut place = place.clone();
     let items = shared.songs.playlist(&place.playlist)?.items;
-    let mut at = place.at;
+    place.at = shown_after(&items, place.at, step)?;
+    first_from(shared, &place, step).await
+}
+
+/// What `beyond` finds, looking at the item in the place too.
+async fn first_from(shared: &Shared, place: &PlaylistPlace, step: Step) -> Option<Reached> {
+    let items = shared.songs.playlist(&place.playlist)?.items;
+    let mut next = Some(place.at);
     let mut passed = None;
-    loop {
-        let Some(next) = shown_after(&items, at, step) else {
-            return passed;
-        };
-        at = next;
+    while let Some(at) = next {
+        next = shown_after(&items, at, step);
         let cue = items.get(usize::try_from(at).ok()?)?.clone();
         let from = PlaylistPlace {
             at,
@@ -2041,6 +2051,7 @@ async fn beyond(shared: &Shared, place: &PlaylistPlace, step: Step) -> Option<Re
             passed.get_or_insert(reached);
         }
     }
+    passed
 }
 
 /// The sound the cue plays, when it is one.
@@ -2100,18 +2111,20 @@ fn shown_after(items: &[Cue], at: u32, step: Step) -> Option<u32> {
     }
 }
 
-/// Plays the sound item a step landed on, through the music player as Play on the Audio shelf does,
+/// Plays the sound item a step or a cue landed on, through the music player as Play on the Audio shelf does,
 /// and answers with what is live, which stays up. One that won't play is landed on all the same, so
 /// the next step goes on past it.
-async fn landed_on(shared: &Shared, place: PlaylistPlace, media: MediaId) -> Response {
+async fn landed_on(shared: &Shared, place: Option<PlaylistPlace>, media: MediaId) -> Response {
     if let Some(response) = following(shared) {
         return response;
     }
     let played = audio_routes::start(shared, vec![media], Duration::ZERO, false).await;
-    if let Some(sound) = item_at(shared, &place) {
-        shared.songs.went_up(&place, &sound);
+    if let Some(place) = place {
+        if let Some(sound) = item_at(shared, &place) {
+            shared.songs.went_up(&place, &sound);
+        }
+        let _ = shared.proxy.send_event(UserEvent::Landed(place));
     }
-    let _ = shared.proxy.send_event(UserEvent::Landed(place));
     if let Err(response) = played {
         return *response;
     }
@@ -2123,7 +2136,7 @@ async fn landed_on(shared: &Shared, place: PlaylistPlace, media: MediaId) -> Res
 
 /// Turns Next and Back into the slide they reach, so what is kept live is that slide, and a clear
 /// of chosen layers into the plain clear of the live slide it comes to, if any. Next that lands on
-/// a sound item plays it and is answered at once. Next with the logo up over the whole screen
+/// a sound item, or a sound item shown as a cue, plays it and is answered at once. Next with the logo up over the whole screen
 /// takes the logo down, showing the slide under it again, and steps on only from the press after.
 async fn resolved(shared: &Shared, command: Command) -> Result<Command, Response> {
     let step = match command {
@@ -2148,13 +2161,22 @@ async fn resolved(shared: &Shared, command: Command) -> Result<Command, Response
             if show.from.is_none() {
                 check_named(shared, &show.cue).map_err(|response| *response)?;
             }
+            if let Cue::Media { media, .. } = &show.cue
+                && shared
+                    .media
+                    .slides(media)
+                    .is_some_and(|slides| slides.is_empty())
+            {
+                let place = show.from.and_then(|place| placed(shared, place, &show.cue));
+                return Err(landed_on(shared, place, media.clone()).await);
+            }
             return Ok(Command::Live(LiveCmd::ShowCue(show)));
         }
         command @ Command::Live(_) => return Ok(command),
     };
     match stepped(shared, step).await {
         Ok(Reached::Slide(show)) => Ok(Command::Live(LiveCmd::ShowCue(show))),
-        Ok(Reached::Sound(place, media)) => Err(landed_on(shared, place, media).await),
+        Ok(Reached::Sound(place, media)) => Err(landed_on(shared, Some(place), media).await),
         Err(Stepless::Unanswered(response)) => Err(response),
         Err(stepless @ (Stepless::Edge(Step::Next) | Stepless::PlaylistEdge(Step::Next))) => {
             Err(problem(ProblemCode::LastSlide, stepless.why()))
@@ -2984,7 +3006,7 @@ async fn seek_now(shared: &Shared, at_ms: u64) -> Response {
 }
 
 /// Starts the video `media` from a point in it, with its sound through the chosen output when
-/// `with_sound`. A chosen output that isn't connected leaves the picture playing without it.
+/// `with_sound`. The room goes without the sound while a chosen output isn't connected.
 fn starter(shared: &Shared, media: &MediaId, with_sound: bool) -> crate::video::Starter {
     let library = Arc::clone(&shared.media);
     let kept = Arc::clone(&shared.sound);
@@ -2994,19 +3016,14 @@ fn starter(shared: &Shared, media: &MediaId, with_sound: bool) -> crate::video::
     Arc::new(move |from| {
         let mut stream = library.playback(&media, from)?;
         let sound = stream.sound.take().filter(|_| with_sound);
-        stream.sound = sound.and_then(|mut sound| {
-            match crate::sound_outputs::route(&sound.tools, kept.get().for_video()) {
-                Ok(device) => {
-                    sound.device = device;
-                    sound.looping = Some(Arc::clone(&looping));
-                    sound.bus = Some(Arc::clone(&bus));
-                    Some(sound)
-                }
-                Err(error) => {
-                    tracing::warn!(%media, "the video plays without its sound: {error:#}");
-                    None
-                }
-            }
+        stream.sound = sound.map(|sound| Soundtrack {
+            outlet: Some(Outlet {
+                kept: Arc::clone(&kept),
+                video: true,
+            }),
+            looping: Some(Arc::clone(&looping)),
+            bus: Some(Arc::clone(&bus)),
+            ..sound
         });
         Ok(stream)
     })

@@ -5,7 +5,8 @@
 # which the engine then holds; the row gains the look, and clicking it sets every screen as it says and shows it on.
 # The sheet renames a look keeping its id, moves one down so the engine's order follows, and deletes them, leaving the
 # row with the four. A macro made in the Macros sheet with a Use look step switches the screens to the look it names.
-# Pictures of the sheet and the row are kept as sheet.png and row.png.
+# A look moved while it's being changed still saves, one naming a deleted stage layout can be moved and renamed, a press
+# keeps the focus, and Undo puts a deleted look back. Pictures of the sheet and the row are kept as sheet.png and row.png.
 # Paths: ^crates/app/
 # Paths: ^crates/api/src/screen_looks\.rs$
 # Paths: ^crates/engine/src/server/look_routes\.rs$
@@ -41,6 +42,7 @@ row_ready='await d.until(s=>s.link==="up"&&s.onair!==""&&!s.rowOff);'
 open_sheet='d.$("#looksBtn").click();await d.until(s=>s.open&&s.form==="New look"&&!s.busy);'
 act() { printf 'd.$("#lookList > [data-look=\\"%s\\"] [data-act=\\"%s\\"]").click();' "$1" "$2"; }
 
+layers='{"slide":true,"media":true,"message":true,"props":true,"lower_third":true}'
 start_engine
 printf '{"id":"band","name":"Band","boxes":[{"part":"clock","frame":{"x":40,"y":40,"width":580,"height":160}}]}' \
   | "$cli" stage-layout add > /dev/null 2>> "$log" || fail "storing the band stage layout"
@@ -86,8 +88,22 @@ ask macro 'd.$("#macrosBtn").click();await d.until(s=>s.macOpen);d.type("#macNew
   && [ "$(screens macro)" = "False True chords band band" ] && [ -z "$(ui macro error)" ] \
   && ok "a macro made with a Use look step stores the look and, run, switches the screens to it" || fail "the Use look macro: engine $(screens macro), app $(cat "$evidence/macro.json")"
 
-ask deleted "$open_sheet$(act quiet delete)"'await d.until(s=>s.ids==="band-out"&&!s.busy);'"$(act band-out delete)"'await d.until(s=>s.ids===""&&s.empty!==""&&!s.busy);d.$("#sheetLooks [data-close]").click();await d.until(s=>!s.open&&s.row==="everything,words,room,stream")'
+ask deleted "$open_sheet$(act quiet delete)"'await d.until(s=>s.ids==="band-out"&&!s.busy);'"$(act band-out delete)"'await d.until(()=>d.$("#sheetInUse").open&&d.$("#inUseWhere").textContent.startsWith("Band only is used by the macro"));d.$("#inUseGo").click();await d.until(s=>s.ids===""&&s.empty!==""&&!s.busy);d.$("#sheetLooks [data-close]").click();await d.until(s=>!s.open&&s.row==="everything,words,room,stream")'
 [ "$(listed deleted)" = "" ] && [ -z "$(ui deleted err)" ] \
-  && ok "Delete removes both looks from the engine and the row keeps the four built in" || fail "deleting: app $(cat "$evidence/deleted.json"), engine $(listed deleted)"
+  && ok "Delete removes both looks from the engine, asking first about the one a macro uses, and the row keeps the four built in" || fail "deleting: app $(cat "$evidence/deleted.json"), engine $(listed deleted)"
+
+# A look being changed goes on being saved after it moves, and one whose stage layout is gone can still be moved. A
+# step ends by throwing what it found, which `ui <step> error` reads.
+for name in Evening Morning; do
+  printf '{"id":"%s","name":"%s","place":0,"audience":%s,"stream":%s,"stage":"slides","stage_layout":"band"}' "$(tr '[:upper:]' '[:lower:]' <<< "$name")" "$name" "$layers" "$layers" | "$cli" look add > /dev/null 2>> "$log" || fail "storing $name"
+done
+setup_to /dev/null "$cli" stage-layout delete band --anyway
+ask dead-layout "$open_sheet"'await loadStageLayouts();await loadLooks();await d.until(s=>s.ids==="evening,morning");'"$(act evening edit)"'await d.until(s=>s.form==="Change Evening");'"$(act evening down)"'await d.until(s=>(s.ids==="morning,evening"||s.err!=="")&&!s.busy);const at=[d.$("#lookStageLayout").selectedOptions[0]?.textContent,d.$("#lookList").textContent.includes("stage layout: band (deleted)")];d.$("#lookName").value="";d.type("#lookName","Vespers");d.$("#lookSave").click();await d.until(s=>s.rows.includes("Vespers:")||s.err!=="");throw "said: "+at'
+[ "$(listed dead-layout)" = "morning=Morning evening=Vespers" ] && [ "$(ui dead-layout error)" = "said: band (deleted),true" ] \
+  && ok "a look moved while it's being changed still saves, and its deleted stage layout is named and doesn't stop either" || fail "changing a look after moving it: engine $(listed dead-layout), app $(ui dead-layout error)"
+ask look-focus "$(act morning edit)"'const b=()=>d.$("#lookAudience [data-layer=media]");b().focus();const was=b().getAttribute("aria-pressed");b().click();await loadLooks();throw "said: "+[document.activeElement===b(),b().getAttribute("aria-pressed")!==was]'
+[ "$(ui look-focus error)" = "said: true,true" ] && ok "a layer pressed in the sheet keeps the keyboard's focus as the looks are read again" || fail "the focus after a press: $(ui look-focus error)"
+ask look-undo "$(act morning delete)"'await d.until(s=>s.ids==="evening"&&!s.busy);const said=d.$("#toastText").textContent;d.$("#toastUndo").click();await d.until(s=>s.ids==="morning,evening");throw "said: "+said'
+[ "$(ui look-undo error)" = "said: Deleted Morning" ] && ok "Undo puts back a look just deleted" || fail "undoing a look's delete: $(ui look-undo error)"
 
 finish

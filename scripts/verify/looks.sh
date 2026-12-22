@@ -147,7 +147,7 @@ start_engine && ok "the engine restarts" || { fail "the engine never restarted; 
 order="$(listed kept)"
 [ "$order" = "band-out=Band away baptism=Baptism" ] && ok "the looks are still stored, in order, after a restart" || fail "after a restart: $order"
 
-expect layout-gone 0 '"id":"band"' "the stage layout band-out uses is deleted" stage-layout delete band
+expect layout-gone 0 '"id":"band"' "the stage layout band-out uses is deleted" stage-layout delete band --anyway
 expect use-gone 0 "" "look use band-out after that" look use band-out
 seen="$(screens layout-gone)"
 [ "$seen" = "False True chords none none" ] && ok "sets the layers and leaves both stage screens on their own arrangement" || fail "band-out without its layout: $seen"

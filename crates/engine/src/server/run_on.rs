@@ -10,11 +10,14 @@ use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use livepresenter_api::Live;
-use livepresenter_api::command::{Command, LiveCmd, Next};
+use livepresenter_api::command::{Command, LiveCmd};
 use livepresenter_api::library::{Cue, PlaylistPlace, Slide};
 
 use super::announce::onward;
-use super::{Shared, UserEvent, ask, holding, item_at, perform, placed, play_now};
+use super::{
+    Reached, Shared, Step, UserEvent, ask, following, holding, item_at, landed_on, perform, placed,
+    play_now, stepped,
+};
 
 /// How often a running video is checked for its end.
 const LOOK: Duration = Duration::from_millis(25);
@@ -121,7 +124,14 @@ async fn run_on(shared: &Shared, watch: &Watch) {
         };
         LiveCmd::ShowCue(show)
     } else {
-        LiveCmd::Next(Next {})
+        match stepped(shared, Step::Next).await {
+            Ok(Reached::Slide(show)) => LiveCmd::ShowCue(show),
+            Ok(Reached::Sound(place, media)) if following(shared).is_none() => {
+                landed_on(shared, Some(place), media).await;
+                return;
+            }
+            _ => return,
+        }
     };
     let response = perform(shared, Command::Live(command), holding(turn)).await;
     if !response.status().is_success() {

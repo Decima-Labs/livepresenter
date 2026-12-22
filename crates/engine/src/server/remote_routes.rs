@@ -965,7 +965,7 @@ async fn go(
     let turn = Arc::clone(&shared.live).lock_owned().await;
     tracing::info!(peer = %peer.ip(), %playlist, at, "the phone remote put up a playlist item");
     if let Some(media) = sound(&shared, &cue) {
-        let played = landed_on(&shared, PlaylistPlace { playlist, at }, media).await;
+        let played = landed_on(&shared, Some(PlaylistPlace { playlist, at }), media).await;
         drop(turn);
         return answered(&shared, played).await;
     }

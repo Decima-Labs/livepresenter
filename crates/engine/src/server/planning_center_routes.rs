@@ -394,7 +394,7 @@ fn sung_in(
             order,
         });
     }
-    match shared.songs.update(song) {
+    match shared.songs.update(song, None) {
         Ok(_) => Some(name),
         Err(error) => {
             tracing::info!(song = %id, %error, "left a plan's arrangement off a song");

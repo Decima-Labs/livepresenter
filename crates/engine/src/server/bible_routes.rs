@@ -199,6 +199,7 @@ async fn import(
 async fn remove(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
+    _: super::in_use::Unused,
     id: Result<Path<String>, PathRejection>,
 ) -> Response {
     let id = match bible_id(id) {

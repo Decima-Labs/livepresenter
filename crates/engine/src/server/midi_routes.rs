@@ -57,10 +57,12 @@ async fn set(
     if let Some(fault) = triggers.fault() {
         return problem(ProblemCode::InvalidRequest, &fault);
     }
+    // A trigger kept as it was may name a macro deleted since, so the rest can still be changed.
+    let held = shared.midi.get().triggers;
     if let Some(missing) = triggers
         .triggers
         .iter()
-        .find(|trigger| shared.macros.find(&trigger.r#macro).is_none())
+        .find(|trigger| !held.contains(trigger) && shared.macros.find(&trigger.r#macro).is_none())
     {
         return problem(
             ProblemCode::MacroNotFound,

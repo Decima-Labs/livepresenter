@@ -1,10 +1,14 @@
-//! What playlists, songs, themes and layouts show and play, found in one place so a bundle and the
-//! shared folder carry the same.
+//! What playlists, songs, themes, layouts and commands name, found in one place so a bundle and the
+//! shared folder carry the same, and a delete says the same places.
 
 use std::collections::BTreeSet;
 
+use livepresenter_api::command::{Command, LiveCmd};
 use livepresenter_api::layouts::{Content, Items};
-use livepresenter_api::library::{BibleId, Cue, LayoutId, MacroId, MediaId, SongId, TimerId};
+use livepresenter_api::library::{
+    BibleId, Cue, LayoutId, LookId, MacroId, MediaId, MessageId, PlaylistId, SongId, StageLayoutId,
+    TimerId,
+};
 use livepresenter_api::songs::Song;
 use livepresenter_api::theme::{Theme, ThemeId};
 
@@ -14,8 +18,12 @@ pub struct Uses {
     pub themes: BTreeSet<ThemeId>,
     pub layouts: BTreeSet<LayoutId>,
     pub media: BTreeSet<MediaId>,
-    pub macros: BTreeSet<MacroId>,
+    pub playlists: BTreeSet<PlaylistId>,
+    pub stage_layouts: BTreeSet<StageLayoutId>,
+    pub looks: BTreeSet<LookId>,
+    pub messages: BTreeSet<MessageId>,
     pub timers: BTreeSet<TimerId>,
+    pub macros: BTreeSet<MacroId>,
     pub bibles: BTreeSet<BibleId>,
 }
 
@@ -74,9 +82,8 @@ impl Uses {
         self.media.extend(song.background.clone());
         for section in &song.sections {
             self.themes.extend(section.theme.clone());
-            let macros = section.macros.iter();
             self.macros
-                .extend(macros.map(|slide| slide.r#macro.clone()));
+                .extend(section.macros.iter().map(|on| on.r#macro.clone()));
             let looks = section.looks.iter();
             looks.for_each(|look| self.items(&look.items));
         }
@@ -91,6 +98,32 @@ impl Uses {
             if let Content::Media { media, .. } = &item.content {
                 self.media.insert(media.clone());
             }
+        }
+    }
+
+    pub fn command(&mut self, command: &Command) {
+        let Command::Live(command) = command;
+        match command {
+            LiveCmd::ShowText(show) => {
+                self.themes.extend(show.theme.clone());
+                self.layouts.extend(show.layout.clone());
+            }
+            LiveCmd::ShowCue(show) => {
+                self.cue(&show.cue);
+                self.playlists
+                    .extend(show.from.as_ref().map(|from| from.playlist.clone()));
+            }
+            LiveCmd::SetBackground(set) => self.media.extend(set.media.clone()),
+            LiveCmd::ShowMessage(show) => self.messages.extend([show.message.clone()]),
+            LiveCmd::ShowProp(show) => self.media.extend([show.media.clone()]),
+            LiveCmd::ClearProp(clear) => self.media.extend(clear.media.clone()),
+            LiveCmd::StartTimer(on) | LiveCmd::StopTimer(on) | LiveCmd::ResetTimer(on) => {
+                self.timers.extend([on.timer.clone()]);
+            }
+            LiveCmd::RunMacro(run) => self.macros.extend([run.r#macro.clone()]),
+            LiveCmd::SetStageLayout(set) => self.stage_layouts.extend(set.layout.clone()),
+            LiveCmd::UseLook(on) => self.looks.extend([on.look.clone()]),
+            _ => {}
         }
     }
 }

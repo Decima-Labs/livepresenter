@@ -38,7 +38,9 @@
  * start take that long, LIVEPRESENTER_DECKLINK_FAKE_FRAME_ERROR makes every frame after an output's
  * second return that error code, and LIVEPRESENTER_DECKLINK_FAKE_STOP_FAILS makes stop fail. Sound
  * played on an output is counted in LIVEPRESENTER_DECKLINK_FAKE_FRAMES/<persistent id in hex>.frame.sound:
- * one line of "frames peak_left peak_right" since the output started.
+ * one line of "frames peak_left peak_right most_at_once" since the output started. A file named
+ * stall beside the frames holds up the next sound for a second, once, and cards.calls there
+ * counts the listings of the cards.
  * LIVEPRESENTER_DECKLINK_FAKE_DROP_EVERY=N drops every Nth frame, counting it in the output's
  * health and leaving the frame file as it was. An output's reference is none on a card with SDI and
  * unsupported on one without, unless LIVEPRESENTER_DECKLINK_FAKE_REFERENCE says "unlocked",
@@ -97,6 +99,7 @@ static struct {
     uint32_t connection, display_mode, pixel_format, keying, width, height;
     uint64_t frames, dropped, sounded;
     float peak[2];
+    uint32_t most;
 } outputs[FAKE_MAX];
 
 static const struct {
@@ -313,6 +316,11 @@ static int32_t fill(void) {
 }
 
 int32_t lp_dl_endpoint_count(void) {
+    static int listed;
+    char path[1024];
+    const char *dir = getenv("LIVEPRESENTER_DECKLINK_FAKE_FRAMES");
+    FILE *calls = dir != NULL && snprintf(path, sizeof path, "%s/cards.calls", dir) < (int)sizeof path ? private_file(path) : NULL;
+    if (calls != NULL && (fprintf(calls, "%d\n", ++listed) < 0 || fclose(calls) != 0)) return LP_DL_ERR_FAILED;
     return fill();
 }
 
@@ -413,7 +421,7 @@ int32_t lp_dl_output_start(uint64_t persistent_id, uint32_t connection, uint32_t
         outputs[i].height = modes[m].height;
         outputs[i].frames = 0;
         outputs[i].dropped = 0;
-        outputs[i].sounded = 0;
+        outputs[i].sounded = outputs[i].most = 0;
         outputs[i].peak[0] = outputs[i].peak[1] = 0;
         return write_frame(i, persistent_id, NULL, 0);
     }
@@ -467,14 +475,17 @@ int32_t lp_dl_output_sound(uint64_t persistent_id, const float *stereo, uint32_t
         if (level > outputs[i].peak[n % 2]) outputs[i].peak[n % 2] = level;
     }
     outputs[i].sounded += frames;
+    if (frames > outputs[i].most) outputs[i].most = frames;
     char path[1024], staged[1040];
+    const char *dir = getenv("LIVEPRESENTER_DECKLINK_FAKE_FRAMES");
+    if (dir != NULL && snprintf(path, sizeof path, "%s/stall", dir) < (int)sizeof path && unlink(path) == 0) sleep(1);
     if (!frame_path(path, sizeof path, persistent_id, ".sound") ||
         !frame_path(staged, sizeof staged, persistent_id, ".sound.part")) {
         return LP_DL_OK;
     }
     FILE *f = private_file(staged);
     if (f == NULL) return LP_DL_ERR_FAILED;
-    fprintf(f, "%" PRIu64 " %.3f %.3f\n", outputs[i].sounded, outputs[i].peak[0], outputs[i].peak[1]);
+    fprintf(f, "%" PRIu64 " %.3f %.3f %" PRIu32 "\n", outputs[i].sounded, outputs[i].peak[0], outputs[i].peak[1], outputs[i].most);
     if (fclose(f) != 0 || rename(staged, path) != 0) return LP_DL_ERR_FAILED;
     return LP_DL_OK;
 }

@@ -1,10 +1,10 @@
 #!/bin/bash
 # Proves: Launches the engine on a scratch home with no pictures, and the operator app headless against it, then in
 # the Layouts sheet builds a layout of the slide's words, a shape and a picture chosen from a file, which goes into
-# Media, drags and sizes boxes, reads the engine's preview where the shape and picture sit, saves it, shows words
+# Media, drags and sizes boxes, an oval by its corner too, changes a number without losing the focus, reads the engine's preview where the shape and picture sit, saves it, shows words
 # live in it from the words pane and reads the audience frame, adds it to a playlist as an announcement and puts
 # that item's one slide live with no words typed, reopens and saves it again without adding a second, refuses a
-# hostile name without quoting it, and deletes it
+# hostile name without quoting it, brings back a layout left unsaved, and deletes one and puts it back
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Owns: ^crates/cli/src/layouts\.rs$
 # Paths: ^crates/engine/
@@ -77,6 +77,10 @@ ask space-box "$(key 0 " ")"
 [ "$(ui enter-box pressed)" = 1 ] && [ "$(ui enter-box focused)" = 1 ] && [ "$(ui space-box pressed)" = 0 ] && [ "$(ui space-box focused)" = 0 ] \
   && ok "Return or Space on a focused box chooses it, as a click does, and the focus stays on it" || fail "choosing a box by key: $(cat "$evidence/enter-box.json" "$evidence/space-box.json" | head -c 400)"
 
+ask corner "$(key 1 Enter)"'const oval=(v)=>{const c=d.$$("#layPanel select").find(s=>[...s.options].some(o=>o.value==="ellipse"));c.value=v;c.dispatchEvent(new Event("change",{bubbles:true}))};oval("ellipse");'"$(set_control '[data-key=\"opacity\"]' 40)"'await d.hold(100);const b=d.$$("#layCanvas .lbox")[1];b.scrollIntoView();const g=b.querySelector(".grip").getBoundingClientRect(),hit=document.elementFromPoint(g.right-3,g.bottom-3),{opacity,borderRadius}=getComputedStyle(b);oval("rectangle");'"$(set_control '[data-key=\"opacity\"]' 100)"'const x=d.$("#layPanel [data-frame=x]");x.focus();x.dispatchEvent(new Event("change",{bubbles:true}));d.report({tag:"corner",hit:hit?.className,opacity,borderRadius,focus:document.activeElement?.dataset?.frame??document.activeElement?.tagName})'
+grep -q '"tag":"corner","hit":"grip","opacity":"1","borderRadius":"0px","focus":"x"' "$report" \
+  && ok "a see-through oval's corner grip shows whole at its corner, and a number changed in the panel keeps the focus" || fail "an oval's corner and the panel's focus: $(grep -m1 '"tag":"corner"' "$report")"
+
 # The picture's import can redraw the preview once more after the drag, so wait for the drawing that has the shape.
 ask previewed 'window.__probe=[960,'"$((${shape_y:-600} + 100))"'];try{await d.until(s=>/^[0-3].[c-f]..[0-3]/.test(s.px))}catch{}'
 near "$(ui previewed px)" 00ff00 && ok "the engine's preview draws the shape green where the editor put it" || fail "the preview at the shape: $(ui previewed px) $(ui previewed prevErr)"
@@ -111,12 +115,16 @@ ask hostile 'd.$("#layNew").click();d.type("#layName","Bad‮SENTINEL");await d.
 [ -n "$(ui hostile err)" ] && [[ "$(ui hostile err)" != *SENTINEL* ]] && [[ "$(ui hostile err)" != *"invalid args"* ]] && [ "$(ui hostile ids)" = welcome-card ] \
   && ok "a name with a right-to-left override is refused in the sheet without quoting it: $(ui hostile err)" || fail "the hostile name: $(cat "$evidence/hostile.json")"
 
-ask deleted 'd.$$("#layList [data-layout]")[0].click();await d.until(s=>!d.$("#layDelete").hidden);d.$("#layDelete").click();await d.until(s=>s.ids==="")'
-[ "$("$cli" layout list 2>> "$log")" = '{"layouts":[]}' ] && [ "$(ui deleted pick)" = "" ] \
-  && ok "Delete removes the layout from the engine and from the words pane's list" || fail "deleting: app $(cat "$evidence/deleted.json"), engine $("$cli" layout list 2>&1 | head -c 300)"
+ask kept-draft 'd.$("#layNew").click();d.type("#layName","Half done");d.$("#layAddShape").click();d.$("#layList [data-layout=welcome-card]").click();await d.until(s=>JSON.parse(s.draft).id==="welcome-card");d.$("#toastUndo").click();await d.until(s=>JSON.parse(s.draft).name==="Half done"&&s.boxes===2)'
+[ -z "$(ui kept-draft error)" ] && ok "Keep editing brings back a new layout left unsaved for another" || fail "leaving a layout unsaved: $(cat "$evidence/kept-draft.json")"
 
-words_card='{"id":"welcome-card","name":"Welcome card","items":[{"frame":{"x":0,"y":0,"width":960,"height":540},"content":{"kind":"words"}}]}'
-echo "$words_card" | "$cli" layout add > /dev/null 2>> "$log" || fail "adding a layout from the command line"
+was_card="$("$cli" layout show welcome-card 2>> "$log")"
+ask deleted 'd.$$("#layList [data-layout]")[0].click();await d.until(s=>!d.$("#layDelete").hidden);d.$("#layDelete").click();await d.until(()=>d.$("#sheetInUse").open&&d.$("#inUseWhere").textContent.startsWith("Welcome card is used by the playlist"));d.$("#inUseGo").click();await d.until(s=>s.ids==="")'
+[ "$("$cli" layout list 2>> "$log")" = '{"layouts":[]}' ] && [ "$(ui deleted pick)" = "" ] \
+  && ok "Delete names the playlist using the layout, then removes it from the engine and from the words pane's list" || fail "deleting: app $(cat "$evidence/deleted.json"), engine $("$cli" layout list 2>&1 | head -c 300)"
+
+ask put-back 'd.$("#toastUndo").click();await d.until(s=>s.ids==="welcome-card")'
+[ -n "$was_card" ] && [ "$("$cli" layout show welcome-card 2>> "$log")" = "$was_card" ] && ok "Undo puts the deleted layout back as it was" || fail "undoing a layout's delete: $(cat "$evidence/put-back.json")"
 names() { "$cli" layout list 2>> "$log" | python3 -I -c 'import json,sys; print(json.dumps(sorted((l["id"], l["name"]) for l in json.load(sys.stdin)["layouts"]), ensure_ascii=False))'; }
 save_new='d.$("#layNew").click();d.type("#layName",NAME);await d.until(s=>!d.$("#laySave").disabled);const n=d.snap("").ids.split(",").filter(Boolean).length;d.$("#laySave").click();await d.until(s=>s.ids.split(",").filter(Boolean).length===n+1)'
 ask alike "${save_new/NAME/\"Welcome Card!\"}"

@@ -271,6 +271,11 @@
             },
             "type": "array"
           },
+          "output_lost": {
+            "default": false,
+            "description": "Whether music is playing whose sound output is gone or takes no sound. The recording, the\nstream, NDI and DeckLink still get it, and it plays on once the output is back.",
+            "type": "boolean"
+          },
           "paused": {
             "default": false,
             "description": "Whether the music is held where it is.",
@@ -288,6 +293,11 @@
             "description": "The track playing, or null when nothing is."
           },
           "repeat": {
+            "type": "boolean"
+          },
+          "video_output_lost": {
+            "default": false,
+            "description": "Whether that is so of a video's sound, which can have an output of its own.",
             "type": "boolean"
           }
         },
@@ -4163,6 +4173,31 @@
         "minItems": 1,
         "type": "array"
       },
+      "MacroStopped": {
+        "additionalProperties": false,
+        "description": "A macro an item or slide set off as it went live that didn't finish.",
+        "properties": {
+          "count": {
+            "description": "How many have stopped since the engine started, so the same one stopping again shows.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "detail": {
+            "description": "Which step was refused and why, or that the macro is gone.",
+            "type": "string"
+          },
+          "macro": {
+            "$ref": "#/components/schemas/MacroId"
+          }
+        },
+        "required": [
+          "macro",
+          "detail",
+          "count"
+        ],
+        "type": "object"
+      },
       "Margin": {
         "description": "Pixels kept clear at each edge of a 1920 by 1080 canvas",
         "maximum": 480,
@@ -4666,7 +4701,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "A macro's step that shows a cue, counting from 0.",
+            "description": "A macro's step that shows it, counting from 0.",
             "properties": {
               "kind": {
                 "const": "macro",
@@ -5036,6 +5071,13 @@
         "additionalProperties": false,
         "description": "A media id the library doesn't hold, and everything that still names it.",
         "properties": {
+          "kinds": {
+            "description": "The kinds of file that can fill every place naming it: a background is never sound, and a\nbacking track always is.",
+            "items": {
+              "$ref": "#/components/schemas/MediaKind"
+            },
+            "type": "array"
+          },
           "media": {
             "$ref": "#/components/schemas/MediaId"
           },
@@ -5044,10 +5086,22 @@
               "$ref": "#/components/schemas/MediaUse"
             },
             "type": "array"
+          },
+          "was": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind it was while the library held it; absent when the library doesn't know."
           }
         },
         "required": [
           "media",
+          "kinds",
           "uses"
         ],
         "type": "object"
@@ -6671,6 +6725,7 @@
           "unsupported_media_type",
           "body_too_large",
           "not_found",
+          "in_use",
           "method_not_allowed",
           "renderer_timeout",
           "shutting_down",
@@ -6689,6 +6744,7 @@
           "slide_not_found",
           "last_slide",
           "song_exists",
+          "song_changed",
           "song_library_full",
           "song_store_failed",
           "playlist_not_found",
@@ -9401,6 +9457,17 @@
             ],
             "description": "The lower third on the stream, and the audience screen if asked; present only while one is up."
           },
+          "macro_stopped": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MacroStopped"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last macro an item or slide set off that didn't finish; absent while all have."
+          },
           "message": {
             "anyOf": [
               {
@@ -9699,10 +9766,10 @@
       },
       "SyncCreated": {
         "additionalProperties": false,
-        "description": "The new library, and its code, shown only here.",
+        "description": "The new library, and its code.",
         "properties": {
           "code": {
-            "description": "Type it on each other engine to join; anyone with it and the folder can read and change\nthe whole library. It is never shown again.",
+            "description": "Type it on each other engine to join; anyone with it and the folder can read and change\nthe whole library. `sync_code` gives it again to a person's admin token.",
             "type": "string"
           },
           "status": {
@@ -10507,6 +10574,26 @@
         ],
         "type": "object"
       },
+      "UsedBy": {
+        "additionalProperties": false,
+        "description": "What a stored item is called, and everything that names it, such as \"the playlist Sunday\".",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "used_by": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "used_by"
+        ],
+        "type": "object"
+      },
       "Verses": {
         "additionalProperties": false,
         "properties": {
@@ -10739,7 +10826,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Choose the sound output walk-in music and video sound play through from its next start; kept across restarts",
+        "summary": "Choose the sound output walk-in music and video sound play through, moving what is playing; kept across restarts",
         "x-cli": "audio output",
         "x-scope": "outputs:admin"
       }
@@ -11774,6 +11861,15 @@
             "schema": {
               "$ref": "#/components/schemas/BibleId"
             }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -12188,6 +12284,15 @@
             "schema": {
               "$ref": "#/components/schemas/LayoutId"
             }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -12382,6 +12487,15 @@
             "schema": {
               "$ref": "#/components/schemas/LookId"
             }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -12537,6 +12651,15 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/MacroId"
+            }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -12696,6 +12819,15 @@
             "schema": {
               "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
               "type": "string"
+            }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -13210,6 +13342,15 @@
             "schema": {
               "$ref": "#/components/schemas/MessageId"
             }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -13395,6 +13536,15 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/PlaylistId"
+            }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -14155,6 +14305,15 @@
             "schema": {
               "$ref": "#/components/schemas/SongId"
             }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -14230,6 +14389,14 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/SongId"
+            }
+          },
+          {
+            "description": "The SHA-256, as lowercase hex, of the song as it was read, written as JSON with sorted keys and no spaces; the change is refused with song_changed when the library holds another",
+            "in": "query",
+            "name": "was",
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -14348,6 +14515,15 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/StageLayoutId"
+            }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -14543,6 +14719,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -14737,6 +14922,15 @@
             "schema": {
               "$ref": "#/components/schemas/TimerId"
             }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -14841,6 +15035,67 @@
         },
         "summary": "The CCLI usage log: each song shown live, once for each day it was shown",
         "x-cli": "usage list",
+        "x-scope": "library:read"
+      }
+    },
+    "/v1/library/{shelf}/{id}/uses": {
+      "get": {
+        "operationId": "library_uses",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "shelf",
+            "required": true,
+            "schema": {
+              "enum": [
+                "songs",
+                "playlists",
+                "themes",
+                "media",
+                "layouts",
+                "stage-layouts",
+                "looks",
+                "messages",
+                "timers",
+                "macros",
+                "bibles"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsedBy"
+                }
+              }
+            },
+            "description": "What uses the item"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List what uses a stored item, such as the playlists a song is in, which deleting it would leave a gap in",
+        "x-cli": "uses",
         "x-scope": "library:read"
       }
     },
@@ -17078,6 +17333,15 @@
             "schema": {
               "$ref": "#/components/schemas/TimerId"
             }
+          },
+          {
+            "description": "The stage screen; the first when left out",
+            "in": "query",
+            "name": "screen",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/StageScreen"
+            }
           }
         ],
         "responses": {
@@ -17118,6 +17382,15 @@
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/TimerId"
+            }
+          },
+          {
+            "description": "The stage screen; the first when left out",
+            "in": "query",
+            "name": "screen",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/StageScreen"
             }
           }
         ],
@@ -17663,6 +17936,7 @@
     },
     "/v1/stream/destination": {
       "delete": {
+        "description": "Only a person's admin token may call this",
         "operationId": "stream_destination_forget",
         "responses": {
           "200": {
@@ -17688,9 +17962,11 @@
         },
         "summary": "Forget the server and remove its stream key from the Keychain",
         "x-cli": "stream forget",
+        "x-people-only": true,
         "x-scope": "admin"
       },
       "put": {
+        "description": "Only a person's admin token may call this",
         "operationId": "stream_destination_set",
         "requestBody": {
           "content": {
@@ -17726,6 +18002,7 @@
         },
         "summary": "Set the server to stream to and its stream key, which goes in the Keychain",
         "x-cli": "stream set",
+        "x-people-only": true,
         "x-scope": "admin"
       }
     },
@@ -17857,7 +18134,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Start a shared library in a folder this Mac syncs, and show the code other engines join it with, once",
+        "summary": "Start a shared library in a folder this Mac syncs, and show the code other engines join it with",
         "x-cli": "sync create",
         "x-people-only": true,
         "x-scope": "admin"

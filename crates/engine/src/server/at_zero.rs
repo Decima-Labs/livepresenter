@@ -7,12 +7,12 @@ use std::sync::{Arc, PoisonError};
 use std::time::Duration;
 
 use livepresenter_api::Live;
-use livepresenter_api::command::{Command, LiveCmd, Next, ShowCue};
+use livepresenter_api::command::{Command, LiveCmd, Next};
 use livepresenter_api::library::{Cue, TimerId};
 use livepresenter_api::messages::ClearMessage;
 use livepresenter_api::timers::AtZero;
 
-use super::{Shared, Step, UserEvent, ask, end_on, holding, perform};
+use super::{Reached, Shared, Step, UserEvent, ask, first_from, holding, landed_on, perform};
 
 /// How often the timers are read, so zero is acted on at most this long after it shows.
 const LOOK: Duration = Duration::from_millis(100);
@@ -99,21 +99,17 @@ async fn reached(shared: &Shared, timer: &TimerId, at_zero: AtZero) {
     let Some(place) = at_zero.go else {
         return;
     };
-    let Some(cue) = shared
-        .songs
-        .playlist(&place.playlist)
-        .and_then(|playlist| playlist.items.get(usize::try_from(place.at).ok()?).cloned())
-    else {
-        tracing::warn!(playlist = %place.playlist, at = place.at, "nothing to put up at zero");
-        return;
-    };
     let turn = Arc::clone(&shared.live).lock_owned().await;
-    let show = ShowCue {
-        slide: end_on(shared, &cue, Step::Next).unwrap_or(0),
-        cue,
-        from: Some(place),
+    let response = match first_from(shared, &place, Step::Next).await {
+        Some(Reached::Slide(show)) => {
+            perform(shared, Command::Live(LiveCmd::ShowCue(show)), holding(turn)).await
+        }
+        Some(Reached::Sound(place, media)) => landed_on(shared, Some(place), media).await,
+        None => {
+            tracing::warn!(playlist = %place.playlist, at = place.at, "nothing to put up at zero");
+            return;
+        }
     };
-    let response = perform(shared, Command::Live(LiveCmd::ShowCue(show)), holding(turn)).await;
     if !response.status().is_success() {
         tracing::warn!(status = %response.status(), "the service's first item didn't go up at zero");
     }

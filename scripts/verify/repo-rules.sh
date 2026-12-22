@@ -505,9 +505,10 @@ plant "quoted serde error in MCP" "quotes what the caller sent" "crates/mcp/src/
 plant "XML parsed around the helper" "only through livepresenter_api::xml::parse" "crates/engine/src/pptx.rs" 'fn planted(t: &str) -> bool { roxmltree::Document::parse(t).is_ok() }'
 plant "XML tree through an alias" "only through livepresenter_api::xml::parse" "crates/engine/src/pptx.rs" $'use roxmltree::Document as Tree;\nfn planted(t: &str) -> bool { Tree::parse(t).is_ok() }'
 plant "XML read with quick-xml" "stream XML only through" "crates/engine/src/pptx.rs" 'fn planted(t: &str) -> bool { quick_xml::Reader::from_str(t).read_event().is_ok() }'
-plant "settings written around saveSettings" "write settings with saveSettings" "crates/app/ui/cleargroups.js" 'invoke("settings_set", { settings: {} });'
+plant "settings written around saveSettings" "write settings with saveSettings" "crates/app/ui/cleargroups.js" 'invoke("settings_change", { change: {} });'
 plant "UI function declared twice" "share one global scope" "crates/app/ui/slidecanvas.js" 'function renderEditor() {}'
 plant "plan file" "plans, notes and drafts stay out" "notes.md" "# what I'll do next"
+plant "one release's download in the README" "link the Releases page" "README.md" "Download LivePresenter-0.1.0-beta.1"".dmg"
 plant "old brand in the README" "is from Decima Labs" "README.md" "Free presentation software from UP""2LIVE."
 plant "old brand in a file name" "is from Decima Labs" "crates/app/ui/up""2live.svg" "<svg/>"
 plant "log file" "scratch or generated output" "crates/engine/debug.log" "planted"
@@ -523,6 +524,7 @@ plant "unchecked setup write in a loop's helper" "a setup write that fails" "scr
 plant "unchecked mktemp in a loop" "a mktemp that fails" "scripts/verify/text-slide.sh" 'planted="$(mktemp -d)"'
 plant "loop that doesn't say what it proves" "comment under its #! line saying what it drives" "scripts/verify/planted-proves.sh" $'#!/bin/bash\nexit 0'
 plant "loop listed in CONTRIBUTING" "edits its own file, not a list" "CONTRIBUTING.md" '| `songs.sh` | Adds a made-up song |'
+plant "loop that opens the app on the real library" "opens the real library" "scripts/verify/planted-app.sh" $'#!/bin/bash\n"$app" > /dev/null &'
 plant "setup step with no helper sourced" "source scripts/verify/setup_step.sh" "scripts/verify/planted-setup.sh" $'#!/bin/bash\nsetup mkdir -p planted'
 plant "absolute hooksPath in setup" "relative path .githooks" "scripts/setup.sh" 'git config --local core.hooksPath "$(pwd)/.githooks"'
 plant "fixed sleep in a loop" "a fixed sleep is too short" "scripts/verify/text-slide.sh" 'for _ in $(seq 1 50); do [ -f "$home/engine.json" ] && break; sleep 0.1; done'

@@ -12,7 +12,7 @@ use livepresenter_api::duplicates::{MergeUndo, SongMerge};
 use livepresenter_api::library::{MacroId, SongId};
 use livepresenter_api::propresenter::{self, PRO_FILE_MAX_BYTES, ProImport};
 use livepresenter_api::song_find::{SONG_HITS_DEFAULT, SONG_HITS_MAX, SongFind};
-use livepresenter_api::songs::Song;
+use livepresenter_api::songs::{Song, SongReplace};
 use livepresenter_api::songselect::{self, SongImport};
 use livepresenter_api::{LIBRARY_BODY_MAX_BYTES, ProblemCode, Scope, routes};
 
@@ -280,11 +280,18 @@ async fn update(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
     id: Result<Path<String>, PathRejection>,
+    query: Result<Query<SongReplace>, QueryRejection>,
     body: Body,
 ) -> Response {
     let id = match song_id(id) {
         Ok(id) => id,
         Err(response) => return *response,
+    };
+    let Ok(Query(SongReplace { was })) = query else {
+        return problem(
+            ProblemCode::InvalidRequest,
+            "the query takes only was, the digest of the song as it was read",
+        );
     };
     let song: Song = match object_body(body) {
         Ok(song) => song,
@@ -301,7 +308,10 @@ async fn update(
     if let Some(response) = unpointable(&shared, &caller, &macros(&song), &standing) {
         return response;
     }
-    let updated = shared.songs.update(song);
+    let updated = shared.songs.update(song, was.as_deref());
+    if let Err(StoreError::Exists(changed)) = &updated {
+        return problem(ProblemCode::SongChanged, changed);
+    }
     if updated.is_ok() {
         tracing::info!(by = caller.id, song = %id, "updated a song");
     }
@@ -311,6 +321,7 @@ async fn update(
 async fn delete(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
+    _: super::in_use::Unused,
     id: Result<Path<String>, PathRejection>,
 ) -> Response {
     let id = match song_id(id) {

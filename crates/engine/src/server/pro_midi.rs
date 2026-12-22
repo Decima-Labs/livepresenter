@@ -217,7 +217,7 @@ async fn step_item(
             show(shared, caller, up.cue, slide, up.from).await
         }
         Reached::Sound(place, media) => {
-            let played = landed_on(shared, place, media).await;
+            let played = landed_on(shared, Some(place), media).await;
             if !played.status().is_success() {
                 return Err(format!("the sound was refused with {}", played.status()));
             }

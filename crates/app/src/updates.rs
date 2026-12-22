@@ -20,7 +20,7 @@ use std::time::{Duration, Instant, SystemTime};
 use livepresenter_api::{EngineFile, Live, State, client::Client, client::ClientError};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
-use tauri_plugin_updater::{Update, UpdaterExt};
+use tauri_plugin_updater::{Error, Update, UpdaterExt};
 
 /// The menu item's id.
 pub const CHECK: &str = "check-updates";
@@ -33,6 +33,9 @@ const DEVELOPER_ID: &str = "identifier \"org.decimalabs.livepresenter\" and anch
 const DAILY: Duration = Duration::from_hours(24);
 /// How often the daily check looks at the clock; a Mac asleep overnight doesn't count the night.
 const WAKE: Duration = Duration::from_mins(10);
+/// How long a check or download goes on without hearing anything. The whole download has no limit,
+/// since a slow line can need longer than any that would fit a fast one.
+const STALL: Duration = Duration::from_mins(1);
 const SETTLE: Duration = Duration::from_secs(1);
 /// How long nothing must be on screen or playing before the update installs, so it doesn't take
 /// the engine down in the moment between one song and the next.
@@ -215,6 +218,12 @@ fn debug_env(name: &str) -> Option<String> {
     }
 }
 
+fn debug_secs(name: &str, shipped: Duration) -> Duration {
+    debug_env(name)
+        .and_then(|seconds| seconds.parse().ok())
+        .map_or(shipped, Duration::from_secs)
+}
+
 /// Whether this app can update itself: it runs from LivePresenter.app, and when it's a debug
 /// build, a loop named a feed, so other loops never reach the real one.
 fn enabled() -> bool {
@@ -224,7 +233,7 @@ fn enabled() -> bool {
 
 const FEED_ENV: &str = "LIVEPRESENTER_UPDATE_FEED";
 
-/// Checks on launch, then once a day while the app runs.
+/// Checks on launch, again until one gets through, then once a day while the app runs.
 pub fn start(app: &AppHandle) {
     if !enabled() {
         return;
@@ -237,7 +246,7 @@ pub fn start(app: &AppHandle) {
             if due {
                 tauri::async_runtime::block_on(check(&app, false));
             }
-            std::thread::sleep(WAKE);
+            std::thread::sleep(debug_secs("LIVEPRESENTER_UPDATE_WAKE", WAKE));
         }
     });
 }
@@ -251,8 +260,11 @@ pub async fn check(app: &AppHandle, asked: bool) {
     if asked {
         updates.set(Status::Checking);
     }
-    *held(&updates.checked) = Some(SystemTime::now());
-    match find(app).await {
+    let found = find(app).await;
+    if found.is_ok() {
+        *held(&updates.checked) = Some(SystemTime::now());
+    }
+    match found {
         Ok(Some(update)) => updates.found(
             Status::Available {
                 version: update.version.clone(),
@@ -281,11 +293,12 @@ async fn find(app: &AppHandle) -> Result<Option<Update>, String> {
     let feed = debug_env(FEED_ENV).unwrap_or_else(|| FEED.to_owned());
     let url = format!("{feed}/{}.json", if beta { "beta" } else { "stable" });
     let url = url.parse().map_err(|error| format!("{url}: {error}"))?;
+    let stall = debug_secs("LIVEPRESENTER_UPDATE_STALL", STALL);
     let mut builder = app
         .updater_builder()
         .endpoints(vec![url])
         .map_err(|error| error.to_string())?
-        .timeout(Duration::from_secs(120))
+        .configure_client(move |client| client.connect_timeout(stall).read_timeout(stall))
         .version_comparator(move |current, release| {
             release.version > current && (beta || release.version.pre.is_empty())
         });
@@ -407,8 +420,11 @@ async fn download(app: &AppHandle, update: Update) -> Result<Ready, String> {
             },
         )
         .await
-        .map_err(|error| {
-            format!("The update didn't download or isn't signed by LivePresenter: {error}")
+        .map_err(|error| match error {
+            Error::Reqwest(_) | Error::Network(_) | Error::Io(_) => format!(
+                "The update didn't finish downloading; check this Mac's internet connection, then try again: {error}"
+            ),
+            error => format!("The update isn't signed by LivePresenter: {error}"),
         })?;
     let bytes = Arc::new(bytes);
     let checked = Arc::clone(&bytes);
@@ -427,9 +443,7 @@ async fn download(app: &AppHandle, update: Update) -> Result<Ready, String> {
 async fn install_when_clear(app: &AppHandle, ready: &Ready) -> Result<bool, String> {
     let updates = app.state::<Updates>();
     let home = app.state::<crate::engine::Engine>().home();
-    let quiet_for = debug_env("LIVEPRESENTER_UPDATE_QUIET")
-        .and_then(|seconds| seconds.parse().ok())
-        .map_or(QUIET, Duration::from_secs);
+    let quiet_for = quiet_for();
     let mut quiet_since: Option<Instant> = None;
     while updates.waiting() {
         if !quiet(home.clone(), false).await {
@@ -472,6 +486,11 @@ async fn install_now(app: &AppHandle, ready: &Ready, quitting: bool) -> Result<b
         .map_err(|error| error.to_string())?
         .map_err(|error| format!("The update didn't install: {error}"))?;
     Ok(true)
+}
+
+/// How long nothing must be on screen or playing before the engine is replaced.
+pub fn quiet_for() -> Duration {
+    debug_secs("LIVEPRESENTER_UPDATE_QUIET", QUIET)
 }
 
 async fn quiet(home: Option<PathBuf>, quitting: bool) -> bool {
@@ -535,7 +554,7 @@ async fn pause(time: Duration) {
 /// third, started timer, stage note, test pattern, frozen screen, walk-in music, sound, recording
 /// or stream. Unless the operator is quitting, every output is off too, as the room sees one drop
 /// out for the new engine. An engine that isn't running shows nothing.
-fn clear(home: &Path, quitting: bool) -> bool {
+pub fn clear(home: &Path, quitting: bool) -> bool {
     let client = match Client::from_home(home, None) {
         Ok(client) => client,
         Err(
@@ -586,7 +605,7 @@ fn outputs_off(client: &Client) -> bool {
 }
 
 /// Stops the engine so the new app starts the new one; the app's watch is held off meanwhile.
-async fn stop_engine(home: &Path) -> Result<(), String> {
+pub async fn stop_engine(home: &Path) -> Result<(), String> {
     let file = home.join(livepresenter_api::home::ENGINE_FILE);
     if let Ok(text) = std::fs::read(&file)
         && let Ok(engine) = serde_json::from_slice::<EngineFile>(&text)

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Proves: In the operator app, run headless with the engine on a scratch keychain, Setup's Record & stream entry
 # leads to the Stream section, which asks for a server and stream key before Go live works. Saving them keeps the key in the Keychain, empties the key field and
-# offers Forget. Go live streams to a local RTMP stub that takes only that key, and the health line says Live with the
+# offers Forget. Go live streams at the quality picked to a local RTMP stub that takes only that key, and the health line says Live with the
 # time, the bitrate sent against the target, the frames dropped and the reconnects; when the stub goes away the loop waits
 # for its port to free before the next stub listens, and when that stub comes back the line counts a reconnect and says
 # Live again. Back in the show, a STREAM pill by On Air counts the time beside the REC pill, and the Live header still
@@ -69,8 +69,8 @@ security set-generic-password-partition-list -S "unsigned:,apple-tool:,apple:" -
   && ok "the key is in the scratch keychain, trusted for the engine" || fail "the key isn't in the scratch keychain"
 
 stub "$scratch/first.flv" || { fail "the RTMP stub never listened"; exit 1; }
-ask live 'd.$("#strBtn").click();await d.until(s=>s.state==="live"&&/ · [1-9][0-9]* of 6000 kbps · /.test(s.health))'
-[[ "$(ui live health)" =~ ^Live\ 0:00:0[0-9]\ ·\ [0-9]+\ of\ 6000\ kbps\ ·\ [0-9]+\ frames?\ dropped\ ·\ 0\ reconnects$ ]] && [ "$(ui live btn)" = "End stream" ] && [ "$(ui live locked)" = True ] \
+ask live 'const q=d.$("#strKbps");q.value="2500";q.dispatchEvent(new Event("change"));d.$("#strBtn").click();await d.until(s=>s.state==="live"&&/ · [1-9][0-9]* of 2500 kbps · /.test(s.health))'
+[[ "$(ui live health)" =~ ^Live\ 0:00:0[0-9]\ ·\ [0-9]+\ of\ 2500\ kbps\ ·\ [0-9]+\ frames?\ dropped\ ·\ 0\ reconnects$ ]] && [ "$(ui live btn)" = "End stream" ] && [ "$(ui live locked)" = True ] \
   && ok "Go live streams, and the health line says: $(ui live health)" || fail "while live: $(cat "$evidence/live.json")"
 
 setup_to /dev/null "$cli" record start

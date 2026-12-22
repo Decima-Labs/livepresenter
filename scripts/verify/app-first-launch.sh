@@ -12,7 +12,9 @@
 # beside the Mac's own, the card finds that folder on its own, one click brings its song over, its Brought over sheet
 # sits over the screens step's card, which waits hidden until Done, the screens step suggests the projector for the audience and the second display for the stage, and Use these puts each full screen
 # there in the engine, keeping the projector by name, so unplugging it shows the audience screen nowhere rather than on
-# the stage display; `settings set` afterwards keeps the welcome seen.
+# the stage display; `settings set` afterwards keeps the welcome seen. Last, on a third empty home, Use pressed after the
+# engine has filled a projector just plugged in, but before the card has read the displays again, leaves the audience
+# screen there, and A window picked by hand is still used.
 # Paths: ^crates/app/
 # Paths: ^crates/api/src/(settings|propresenter/bring)\.rs$
 # Paths: ^crates/cli/src/main\.rs$
@@ -85,8 +87,13 @@ audience() { "$cli" screens displays 2>> "$log" | python3 -I -c 'import json,sys
 waiting="a['on'] is None and a['chosen'].get('connected') is False"
 to_screens='openWelcome();await d.until(s=>s.welcome&&s.ways.length===3);d.$("[data-way=pco]").click();await d.until(s=>s.title==="Your screens"&&s.use)'
 use='d.$("#welcomeUse").click();await d.until(s=>!s.welcome||s.err!=="")'
+ask late "$to_screens"
 setup_to "$scratch/displays.json" printf '[%s,%s]\n' "$mac" "$projector"
 wait_for "EPSON PJ to fill by itself" 'audience "a[\"on\"] == \"2\""' '"$cli" screens displays'
+ask late-in 'await d.until(s=>s.picks.some(([screen,on])=>screen==="audience"&&on==="display:2"));window.onTop=[d.$("#welcomeScreensWhy").textContent];d.$("#welcomeSkip").click()'
+[ "$(ui late picks)" = '[["audience", "window"], ["stage", "off"]]' ] && [[ "$(ui late-in onTop)" == *"Found EPSON PJ."* ]] \
+  && ok "EPSON PJ plugged in while the screens step is up is found and suggested for the audience screen at once" \
+  || fail "EPSON PJ plugged in while the screens step is up: $(cat "$evidence/late.json") then $(cat "$evidence/late-in.json")"
 ask fills "$to_screens"
 setup_to "$scratch/displays.json" printf '[%s]\n' "$mac"
 wait_for "the engine to see EPSON PJ unplugged" 'audience "$waiting"' '"$cli" screens displays'
@@ -168,5 +175,27 @@ setup_to "$scratch/displays.json" printf '[%s,%s,%s]\n' "$mac" "$projector" "$st
 [ "$(field "$evidence/used-settings.json" welcomed)" = True ] && ok "finishing the welcome keeps that it was seen" || fail "settings after Use these: $(cat "$evidence/used-settings.json")"
 "$cli" settings set --verses-per-slide 2 > "$evidence/set-settings.json" 2>> "$log"
 [ "$(field "$evidence/set-settings.json" welcomed)" = True ] && ok "settings set from the command line keeps that the welcome was seen" || fail "after settings set: $(cat "$evidence/set-settings.json")"
+
+exec 3>&-
+stop "$app_pid"
+stop "$engine_pid"
+home="$scratch/home3"
+export LIVEPRESENTER_HOME="$home"
+setup mkdir -p "$home"
+setup_to "$scratch/displays.json" printf '[%s]\n' "$mac"
+start_engine LIVEPRESENTER_DISPLAYS="$scratch/displays.json"
+start_app early HOME="$scratch/mac" || { fail "the app never started on the third home: $(tail -3 "$evidence/app.log")"; exit 1; }
+# The card's own reads are held at the one before EPSON PJ until Use is pressed, so the press always beats them.
+ask early 'await d.until(s=>s.link==="up"&&s.welcome&&s.ways.length===3&&!s.ways[0][3]);'"$to_screens"';const real=window.__TAURI_INTERNALS__.invoke,before=await real("screen_displays");d.invoke=(c,...a)=>c==="screen_displays"?Promise.resolve(before):real(c,...a)'
+setup_to "$scratch/displays.json" printf '[%s,%s]\n' "$mac" "$projector"
+wait_for "EPSON PJ to fill by itself again" 'audience "a[\"on\"] == \"2\""' '"$cli" screens displays'
+ask early-used 'window.onTop=[d.$("[data-welcome-screen=audience]").value];delete d.invoke;'"$use"
+[ "$(ui early-used onTop)" = '["window"]' ] && [ "$(ui early-used welcome)" = False ] && audience "a['on'] == '2'" \
+  && ok "Use pressed before the card has seen EPSON PJ plugged in leaves the audience screen on it" \
+  || fail "Use before the card saw EPSON PJ: $(cat "$evidence/early-used.json") then $("$cli" screens displays 2>&1 | head -c 600)"
+ask by-hand "$to_screens"';const s=d.$("[data-welcome-screen=audience]");window.onTop=[s.value];s.value="window";s.dispatchEvent(new Event("change",{bubbles:true}));'"$use"
+[ "$(ui by-hand onTop)" = '["display:2"]' ] && [ "$(ui by-hand welcome)" = False ] && audience "a['on'] is None and a['chosen']['to'] == 'window'" \
+  && ok "A window picked by hand on the card moves the audience screen off EPSON PJ" \
+  || fail "A window picked by hand: $(cat "$evidence/by-hand.json") then $("$cli" screens displays 2>&1 | head -c 600)"
 
 finish

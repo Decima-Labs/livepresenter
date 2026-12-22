@@ -127,13 +127,16 @@ pub(crate) fn add_paths(
             },
         }),
     );
+    let people_only = "Only a person's admin token may call this";
     paths.insert(
         routes::STREAM_DESTINATION.into(),
         json!({
             "put": {
                 "operationId": "stream_destination_set",
                 "summary": "Set the server to stream to and its stream key, which goes in the Keychain",
+                "description": people_only,
                 "x-scope": "admin",
+                "x-people-only": true,
                 "x-cli": "stream set",
                 "requestBody": body(generator.subschema_for::<StreamDestination>().to_value()),
                 "responses": ok("Where streams go now"),
@@ -141,7 +144,9 @@ pub(crate) fn add_paths(
             "delete": {
                 "operationId": "stream_destination_forget",
                 "summary": "Forget the server and remove its stream key from the Keychain",
+                "description": people_only,
                 "x-scope": "admin",
+                "x-people-only": true,
                 "x-cli": "stream forget",
                 "responses": ok("Nowhere to stream"),
             },

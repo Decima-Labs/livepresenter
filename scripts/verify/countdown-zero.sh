@@ -2,7 +2,7 @@
 # Proves: Before a service, with an announcement playlist looping, walk-in music playing and a
 # "Service starts in {service}" message counting a three-second countdown down over them, the
 # countdown reaching zero takes the message off, fades the music out rather than cutting it, and
-# puts the service playlist's first item up, never before the countdown has run; a timer added
+# puts the service playlist's first item up, past the header it opens with, never before the countdown has run; a timer added
 # with no zero action counts on past zero with its message still up and the screen as it was
 # Owns: ^crates/engine/src/server/at_zero\.rs$
 # Paths: ^crates/engine/
@@ -98,6 +98,7 @@ for picture in welcome coffee; do
   "$cli" playlist add before "{\"kind\":\"media\",\"media\":\"$picture\",\"advance_s\":1}" > /dev/null 2>> "$log" || fail "adding $picture: $(tail -n 2 "$log")"
 done
 "$cli" playlist create service "Service" > /dev/null 2>> "$log" \
+  && "$cli" playlist add service '{"kind":"header","title":"Gathering"}' > /dev/null 2>> "$log" \
   && "$cli" playlist add service '{"kind":"song","song":"first-carol"}' > /dev/null 2>> "$log" || fail "making the service: $(tail -n 2 "$log")"
 "$cli" timer add service "service" --countdown 3 --then-go service --fade-music 1500 > "$evidence/timer.json" 2>> "$log"
 grep -qF '"at_zero":{"go":{"playlist":"service","at":0},"fade_music_ms":1500}' "$evidence/timer.json" \
@@ -115,11 +116,11 @@ now > "$evidence/now-counting.txt"
 grep -qE '^(welcome|coffee) before:[01] \| Service starts in 0:0[23]$' "$evidence/now-counting.txt" \
   && ok "the countdown shows over the announcements ($(cat "$evidence/now-counting.txt"))" || fail "while counting: $(cat "$evidence/now-counting.txt")"
 
-wait_for --within 10 "the service's first item" 'now | grep -q "^first-carol service:0 "' now
+wait_for --within 10 "the service's first item" 'now | grep -q "^first-carol service:1 "' now
 reached=$(( $(ms) - went ))
 heard="$(music)"
 now > "$evidence/now-zero.txt"
-grep -q "^first-carol service:0 " "$evidence/now-zero.txt" && [ "$reached" -ge 2500 ] && ok "the service's first item goes up at zero (${reached} ms after the countdown started)" || fail "${reached} ms after the countdown started: $(cat "$evidence/now-zero.txt")"
+grep -q "^first-carol service:1 " "$evidence/now-zero.txt" && [ "$reached" -ge 2500 ] && ok "the service's first item goes up at zero (${reached} ms after the countdown started)" || fail "${reached} ms after the countdown started: $(cat "$evidence/now-zero.txt")"
 grep -q ' | -$' "$evidence/now-zero.txt" && ok "the countdown's message comes off at zero" || fail "at zero: $(cat "$evidence/now-zero.txt")"
 [ "$heard" = fading ] && ok "the music fades out at zero rather than cutting" || fail "the music at zero: $heard"
 wait_for --within 10 "the music to fall silent" '[ "$(music)" = silent ]' music
@@ -129,7 +130,7 @@ wait_for --within 10 "the music to fall silent" '[ "$(music)" = silent ]' music
 wait_for --within 10 "the plain countdown past zero" 'now | grep -q "Later in -0:0"' now
 hold 1
 now > "$evidence/now-plain.txt"
-grep -qE '^first-carol service:0 \| Later in -0:0[1-9]$' "$evidence/now-plain.txt" \
+grep -qE '^first-carol service:1 \| Later in -0:0[1-9]$' "$evidence/now-plain.txt" \
   && ok "a timer with nothing set at zero counts on past it, its message up ($(cat "$evidence/now-plain.txt"))" || fail "the plain countdown: $(cat "$evidence/now-plain.txt")"
 
 if [ "$failures" -eq 0 ]; then

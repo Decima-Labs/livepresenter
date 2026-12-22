@@ -5,9 +5,10 @@
 # its key and says so. A group's
 # letter pressed in a text box, or after a press outside the slides, changes nothing, and after a click on a slide it
 # jumps. A double-click on a slide only puts it live, and its pencil opens quick edit on it. With words live, one click
-# on a media bin tile puts it behind them, as does Return on a tile picked in the Media shelf. With none, a first click anywhere on a tile, its name too, only picks it and
-# says to click again, and a second click there or Return puts it on the screens. With the volunteer lock on, Next after
-# a chip still shows its slide, a click on a tile puts it behind the words, and the tile's Show puts it up by itself.
+# on a media bin tile puts it behind them, as does Return on a tile picked in the Media shelf. With none, a first click
+# anywhere on a tile, its name too, only picks it and says to click again, and a second click there or Return puts it
+# on the screens, but Return on another chip or tile than the pick only picks that one. With the volunteer lock on, Next
+# after a chip still shows its slide, a click on a tile puts it behind the words, and the tile's Show puts it up by itself.
 # Paths: ^crates/app/ui/(app\.js|app\.css|index\.html)$
 # Paths: ^scripts/verify/app-look-first\.sh$
 loop=app-look-first
@@ -104,6 +105,11 @@ wait_for "a second click to show Dawn" '[ "$(shown)" = dawn:0 ]' shown \
 ask tile-return "$jump"'tile("Ember").querySelector(".pic").click();await d.until(s=>s.again.length===1);await d.hold(500);'"$(key Enter)"'await d.hold(300)'
 wait_for "Return to show the picked tile" '[ "$(shown)" = ember:0 ]' shown \
   && ok "Return shows the bin tile just picked" || fail "Return on a picked tile: live $(shown), app $(cat "$evidence/tile-return.json")"
+
+enter='const enter=async(b)=>{b.focus();if(b.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true})))b.click();await d.hold(500)};'
+ask refocused "$jump$enter"'tile("Dawn").click();await d.until(s=>s.again.join()==="Dawn");await enter(tile("Ember"));tile("Dawn").click();await d.until(s=>s.again.join()==="Dawn");d.$("#shelf .item[data-at]").click();await d.until(s=>s.jumps.length===3);jump("Verse 2").click();await d.until(s=>s.next===3);await enter(jump("Chorus"));document.activeElement.blur()'
+[ "$(shown)" = ember:0 ] && [ "$(ui refocused next)" = 2 ] \
+  && ok "Return on another chip or tile than the one picked picks that one, and shows nothing" || fail "Return on another chip: live $(shown), app $(cat "$evidence/refocused.json")"
 
 ask locked "$jump"'d.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=lock]").click();d.$("#lockPass").value="psalm 23";d.$("#lockAgain").value="psalm 23";d.$("#lockForm").requestSubmit();await d.until(()=>"locked" in document.documentElement.dataset);d.$(".modes [data-mode=run]").click();d.$("#shelf .item[data-at]").click();await d.until(s=>s.cards===4&&s.jumps.length===3);jump("Chorus").click();await d.until(s=>s.next===2);d.$("#nextBtn").click();await d.hold(300)'
 wait_for "Next to show the Chorus with the app locked" '[ "$(shown)" = harbour:2 ]' shown \

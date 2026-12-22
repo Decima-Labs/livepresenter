@@ -27,7 +27,7 @@ use livepresenter_api::follow::{FollowSet, FollowStatus};
 use livepresenter_api::library::{
     BibleId, BibleList, Cue, LIBRARY_ID_MAX_CHARS, Label, MEDIA_FILE_MAX_BYTES,
     MEDIA_PDF_MAX_BYTES, MacroId, MediaId, MediaList, MediaSummary, MessageId, Playlist,
-    PlaylistId, PlaylistList, SlideList, SongId, SongList, TimerId,
+    PlaylistId, PlaylistList, SlideList, SongId, SongList, TimerId, UsedBy,
 };
 use livepresenter_api::looks::looks;
 use livepresenter_api::macros::{Macro, MacroList, MacroSteps};
@@ -142,12 +142,20 @@ pub enum Fault {
     Unreachable {
         detail: String,
     },
+    /// The engine did it and answered in words another version of LivePresenter uses.
+    OtherVersion {
+        detail: String,
+    },
     /// A file the operator picked that the app can't read as what it says it is.
     Unreadable {
         detail: String,
     },
     /// The folder picker, save dialog or browser couldn't open, or gave a path that can't be used.
     NoPicker {
+        detail: &'static str,
+    },
+    /// The volunteer lock is on, and the command isn't one a locked app runs.
+    Locked {
         detail: &'static str,
     },
     /// The volunteer lock's file couldn't be read or written, or the password was empty.
@@ -192,6 +200,7 @@ impl From<ClientError> for Fault {
                 detail,
             },
             ClientError::Unanswered => Self::Unanswered { detail },
+            ClientError::Unreadable(_) => Self::OtherVersion { detail },
             ClientError::Transport(_) => Self::Unreachable { detail },
         }
     }
@@ -220,7 +229,8 @@ impl Engine {
         self.home.clone()
     }
 
-    /// A fresh client each call, so the app finds an engine that started or restarted after it.
+    /// A fresh client each call, so the app finds an engine that started or restarted after it. Its
+    /// deletes go through, as the app asks what uses an item first.
     pub(crate) fn client(&self) -> Result<Client, Fault> {
         let home = self.home.as_deref().ok_or(Fault::NoHome)?;
         let token = match &self.token {
@@ -228,7 +238,7 @@ impl Engine {
             Token::Given(token) => Some(token.as_str()),
             Token::Unusable => return Err(Fault::BadToken),
         };
-        Ok(Client::from_home(home, token)?)
+        Ok(Client::from_home(home, token)?.anyway(true))
     }
 }
 
@@ -733,10 +743,25 @@ pub fn macro_update(
         .macro_update(&Macro { id, name, commands })?)
 }
 
+#[tauri::command(async)]
+pub fn library_uses(
+    engine: tauri::State<'_, Engine>,
+    shelf: String,
+    id: String,
+) -> Result<UsedBy, Fault> {
+    Ok(engine.client()?.uses(&shelf, &id)?)
+}
+
 /// Deletes a stored macro.
 #[tauri::command(async)]
 pub fn macro_delete(engine: tauri::State<'_, Engine>, id: MacroId) -> Result<Macro, Fault> {
     Ok(engine.client()?.macro_delete(&id)?)
+}
+
+/// Puts back the macro a delete took, under its own id.
+#[tauri::command(async)]
+pub fn macro_restore(engine: tauri::State<'_, Engine>, gone: Macro) -> Result<Macro, Fault> {
+    Ok(engine.client()?.macro_add(&gone)?)
 }
 
 #[tauri::command(async)]
@@ -745,11 +770,11 @@ pub fn settings(engine: tauri::State<'_, Engine>) -> Result<Settings, Fault> {
 }
 
 #[tauri::command(async)]
-pub fn settings_set(
+pub fn settings_change(
     engine: tauri::State<'_, Engine>,
-    settings: Settings,
+    change: serde_json::Map<String, serde_json::Value>,
 ) -> Result<Settings, Fault> {
-    Ok(engine.client()?.settings_set(&settings)?)
+    Ok(engine.client()?.settings_change(&change)?)
 }
 
 #[tauri::command(async)]
@@ -1162,9 +1187,17 @@ pub fn message_add(
         detail: format!("the message: {error}"),
     })?;
     let client = engine.client()?;
-    let taken = client
-        .messages()?
-        .messages
+    let stored = client.messages()?.messages;
+    store_message(&client, stored, name, text)
+}
+
+fn store_message(
+    client: &Client,
+    stored: Vec<Message>,
+    name: Label,
+    text: MessageText,
+) -> Result<Message, Fault> {
+    let taken = stored
         .into_iter()
         .map(|message| message.id.into())
         .collect();
@@ -1180,6 +1213,12 @@ pub fn message_add(
 #[tauri::command(async)]
 pub fn message_delete(engine: tauri::State<'_, Engine>, id: MessageId) -> Result<Message, Fault> {
     Ok(engine.client()?.message_delete(&id)?)
+}
+
+/// Puts back the message a delete took, under its own id.
+#[tauri::command(async)]
+pub fn message_restore(engine: tauri::State<'_, Engine>, gone: Message) -> Result<Message, Fault> {
+    Ok(engine.client()?.message_add(&gone)?)
 }
 
 /// Replaces a stored message's name and words.
@@ -1230,10 +1269,49 @@ pub fn timer_add(
     })?)
 }
 
+/// The message that shows only this timer's count, stored the first time it's asked for. It takes no
+/// words from the caller, so a locked app may ask for it.
+#[tauri::command(async)]
+pub fn timer_message(engine: tauri::State<'_, Engine>, timer: TimerId) -> Result<Message, Fault> {
+    let client = engine.client()?;
+    let refused = |detail: &str| Fault::BadName {
+        detail: detail.to_owned(),
+    };
+    let timer = client
+        .timers()?
+        .timers
+        .into_iter()
+        .find(|stored| stored.id == timer)
+        .ok_or_else(|| refused("this timer was deleted"))?;
+    let text = [timer.name.as_str().to_owned(), timer.id.into()]
+        .into_iter()
+        .find_map(|blank: String| {
+            MessageText::try_from(format!("{{{blank}}}"))
+                .ok()
+                .filter(|text| text.blanks() == [blank.as_str()])
+        })
+        .ok_or_else(|| refused("rename this timer with letters, digits and spaces to show it"))?;
+    let stored = client.messages()?.messages;
+    if let Some(message) = stored.iter().find(|message| message.text == text) {
+        return Ok(message.clone());
+    }
+    let name = label(
+        format!("{} countdown", timer.name.as_str()),
+        "a message's name",
+    )?;
+    store_message(&client, stored, name, text)
+}
+
 /// Deletes a stored timer, taking it off the stage.
 #[tauri::command(async)]
 pub fn timer_delete(engine: tauri::State<'_, Engine>, id: TimerId) -> Result<Timer, Fault> {
     Ok(engine.client()?.timer_delete(&id)?)
+}
+
+/// Puts back the timer a delete took, under its own id.
+#[tauri::command(async)]
+pub fn timer_restore(engine: tauri::State<'_, Engine>, gone: Timer) -> Result<Timer, Fault> {
+    Ok(engine.client()?.timer_add(&gone)?)
 }
 
 /// Replaces a stored timer's name and setting; a started one keeps its old setting until reset.
@@ -1638,6 +1716,27 @@ pub fn engine_restarts() -> bool {
     false
 }
 
+/// Why the screens can't start, or that they still run the version before; null when all is well.
+#[tauri::command]
+pub fn engine_notice() -> Option<serde_json::Value> {
+    #[cfg(target_os = "macos")]
+    return serde_json::to_value(crate::bundled::notice()).ok();
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
+/// Shows the file the screens can't start with in the Finder, which a headless run never opens.
+#[tauri::command(async)]
+pub fn engine_trouble_show(engine: tauri::State<'_, Engine>) -> bool {
+    #[cfg(target_os = "macos")]
+    return !headless()
+        && engine
+            .home()
+            .is_some_and(|home| crate::bundled::show_trouble(&home));
+    #[cfg(not(target_os = "macos"))]
+    engine.home().is_none()
+}
+
 /// Starts the screens again when they stopped answering.
 #[tauri::command(async)]
 pub fn engine_restart(engine: tauri::State<'_, Engine>) -> Result<(), String> {
@@ -1654,8 +1753,12 @@ pub fn engine_restart(engine: tauri::State<'_, Engine>) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
-pub fn song_replace(engine: tauri::State<'_, Engine>, song: Song) -> Result<Song, Fault> {
-    Ok(engine.client()?.song_update(&song)?)
+pub fn song_replace(
+    engine: tauri::State<'_, Engine>,
+    song: Song,
+    opened: Option<Song>,
+) -> Result<Song, Fault> {
+    Ok(engine.client()?.song_update(&song, opened.as_ref())?)
 }
 
 /// Takes the next piece of the picked file the x-upload header names; the piece at offset 0

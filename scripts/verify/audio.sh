@@ -9,7 +9,10 @@
 # a one-track list starts again after its end with no gap; a stop with no fade ends it at once; `media volume 50` turns
 # a playing track to a quarter of its level at once, the meter in `live status` reads the level and reads nothing in
 # silence, and the volume shows in `media list` and survives a restart; the sound items survive a restart; a sound item
-# is refused as a cue, a thumbnail, a layout picture and a relink target; play refuses an empty list, a fade over
+# shown as a cue plays and leaves the screens alone, and one is refused as a thumbnail, a layout picture and in place of
+# a song's missing background; a song's missing
+# background and backing track are listed as missing, the track is relinked to sound, and a playlist's own item may be
+# relinked to sound too; play refuses an empty list, a fade over
 # 10000 ms, a picture, an unknown id, a body that isn't a JSON object, a `live:view` token and an unarmed assistant,
 # while `live:view` may read what is playing
 # Owns: ^crates/engine/src/server/media_routes\.rs$
@@ -104,27 +107,44 @@ library_holds media.json && ok "the tones import as sound four seconds long; a p
 "$cli" media thumbnail low --out "$evidence/thumb.png" > /dev/null 2> "$evidence/thumb.err"
 code=$?
 [ "$code" = 3 ] && grep -qF "is sound" "$evidence/thumb.err" && ok "a sound item has no thumbnail (exit 3)" || fail "thumbnail of a sound item: exit $code $(head -c 300 "$evidence/thumb.err")"
-"$cli" live cue '{"kind":"media","media":"low"}' > /dev/null 2> "$evidence/cue.err"
+"$cli" live cue '{"kind":"media","media":"low"}' > "$evidence/cue.json" 2> "$evidence/cue.err"
 code=$?
-[ "$code" = 1 ] && grep -qF "audio play" "$evidence/cue.err" && ok "a sound item is refused as a cue and pointed at audio play (exit 1)" || fail "cueing a sound item: exit $code $(head -c 300 "$evidence/cue.err")"
+[ "$code" = 0 ] && holds "$evidence/cue.json" "r['live']['type'] == 'nothing'" && playing cued "r['playing']['media'] == 'low'" \
+  && ok "a sound item shown as a cue plays, and the screens stay as they were" || fail "cueing a sound item: exit $code $(head -c 300 "$evidence/cue.err") $(head -c 300 "$evidence/status-cued.json")"
+"$cli" audio stop --fade-ms 0 > /dev/null 2>> "$log"
+from="$(size)"
 echo '{"id":"card","name":"Card","items":[{"frame":{"x":0,"y":0,"width":960,"height":540},"content":{"kind":"media","media":"low","fit":"fit"}}]}' \
   | "$cli" layout add > /dev/null 2> "$evidence/layout.err"
 code=$?
 [ "$code" = 1 ] && grep -qF "is sound" "$evidence/layout.err" && ok "a layout can't place a sound item (exit 1)" || fail "a layout with a sound item: exit $code $(head -c 300 "$evidence/layout.err")"
 "$cli" playlist create service "Service" > /dev/null 2>> "$log"
 "$cli" playlist add service '{"kind":"media","media":"pic"}' > /dev/null 2>> "$log"
-"$cli" media delete pic > /dev/null 2>> "$log"
+"$cli" media import "$files/low.m4a" --id gone > /dev/null 2>> "$log" || fail "importing low.m4a as gone"
+setup_to "$files/hymn.json" echo '{"id":"hymn","title":"Hymn","sections":[{"id":"v1","text":"Sing"}]}'; setup_to /dev/null "$cli" song add "$files/hymn.json"
+"$cli" playlist add service '{"kind":"song","song":"hymn","background":"pic","track":{"media":"gone","slides_ms":[]}}' > /dev/null 2>> "$log"
+"$cli" media delete pic --anyway > /dev/null 2>> "$log"
+"$cli" media delete gone --anyway > /dev/null 2>> "$log"
 "$cli" media relink pic low > /dev/null 2> "$evidence/relink.err"
 code=$?
 "$cli" media missing > "$evidence/missing.json" 2>> "$log"
-[ "$code" = 1 ] && grep -qF "is sound" "$evidence/relink.err" && holds "$evidence/missing.json" "[m['media'] for m in r['missing']] == ['pic']" \
-  && ok "a missing picture can't be relinked to a sound item (exit 1) and stays missing" || fail "relinking to a sound item: exit $code $(head -c 300 "$evidence/relink.err") $(head -c 300 "$evidence/missing.json")"
+[ "$code" = 1 ] && grep -qF "is sound" "$evidence/relink.err" && holds "$evidence/missing.json" "[(m['media'], [u['at'] for u in m['uses']]) for m in r['missing']] == [('gone', [1]), ('pic', [0, 1])]" \
+  && ok "a song's missing background and backing track are listed, and the background can't be relinked to a sound item (exit 1)" || fail "relinking to a sound item: exit $code $(head -c 300 "$evidence/relink.err") $(head -c 300 "$evidence/missing.json")"
+"$cli" media relink gone high > /dev/null 2>> "$log"
+"$cli" playlist show service > "$evidence/track.json" 2>> "$log"
+"$cli" playlist remove service 1 > /dev/null 2>> "$log"
+"$cli" media relink pic low > /dev/null 2>> "$log"
+"$cli" playlist show service > "$evidence/item.json" 2>> "$log"
+holds "$evidence/track.json" "r['items'][1]['track']['media'] == 'high'" && holds "$evidence/item.json" "[i['media'] for i in r['items']] == ['low']" \
+  && ok "a missing backing track and a playlist's own missing item are each relinked to sound" || fail "relinking to sound: $(head -c 500 "$evidence/track.json") $(head -c 300 "$evidence/item.json")"
 "$cli" media import "$files/pic.png" --id pic > /dev/null 2>> "$log" || fail "importing pic.png again"
 
-playing idle "r == {'playing': None, 'media': [], 'crossfade_ms': 0, 'repeat': False, 'fading_out': False, 'paused': False}" \
+playing idle "r == {'playing': None, 'media': [], 'crossfade_ms': 0, 'repeat': False, 'fading_out': False, 'paused': False, 'output_lost': False, 'video_output_lost': False}" \
   && ok "audio status says nothing plays before a play" || fail "status before a play: $(head -c 300 "$evidence/status-idle.json")"
 
 # Two tones in turn, played once.
+"$cli" audio play $(printf 'low %.0s' {1..50}) $(printf 'high %.0s' {1..50}) --shuffle > "$evidence/shuffle.json" 2>> "$log"
+holds "$evidence/shuffle.json" "r['media'].count('high') == 50 and r['media'][50:] != ['high'] * 50" && ok "audio play --shuffle plays the list in a new order" || fail "audio play --shuffle: $(tail -n 1 "$log") $(head -c 300 "$evidence/shuffle.json")"
+"$cli" audio stop > /dev/null 2>> "$log"
 "$cli" audio play low high --crossfade-ms 1000 --once > "$evidence/play-once.json" 2> "$evidence/play-once.err"
 holds "$evidence/play-once.json" "r['playing']['media'] == 'low' and r['media'] == ['low', 'high'] and r['crossfade_ms'] == 1000 and r['repeat'] is False" \
   && ok "audio play starts the first track and replies with the list" || fail "audio play: $(head -c 300 "$evidence/play-once.json") $(head -c 300 "$evidence/play-once.err")"
@@ -133,7 +153,7 @@ wait_for "the second track to play" "playing second \"(r['playing'] or {}).get('
 wait_for "the list to end" "playing ended \"r['playing'] is None\"" 'cat "$evidence/status-ended.json"' \
   && ok "with --once the music ends after the last track" || fail "the music didn't end"
 wait_for "the decoders to go" '[ -z "$(decoders)" ]' decoders || fail "decoders left after the music ended: $(decoders)"
-tones once 0
+tones once "$from"
 python3 -I - "$evidence/tones-once.json" > "$evidence/once.txt" 2>> "$log" <<'EOF'
 import json, sys
 w = json.load(open(sys.argv[1]))["windows"]

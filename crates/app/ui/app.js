@@ -1,8 +1,14 @@
 "use strict";
 
 // A loop drives the app headless, so the debug-only drive harness may stand in for the engine.
-const invoke = (command, args, options) =>
-  (window.__drive?.invoke ?? window.__TAURI_INTERNALS__.invoke)(command, args, options);
+async function invoke(command, args, options) {
+  try {
+    return await (window.__drive?.invoke ?? window.__TAURI_INTERNALS__.invoke)(command, args, options);
+  } catch (fault) {
+    if (fault?.kind === "locked") toast(fault.detail);
+    throw fault;
+  }
+}
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 const POLL_MS = 1000;
@@ -18,12 +24,12 @@ const CANVAS_PX_PER_CQW = 19.2;
 const SHELVES = ["playlists", "songs", "bibles", "media"];
 const SHELF_EMPTY = {
   playlists: ["No playlists yet", "Make one with New playlist below, then open a song, passage or picture and choose Add to playlist."],
-  songs: ["No songs yet", "Bring them over from ProPresenter: choose Import below, then Bring over from ProPresenter, and pick your ProPresenter folder."],
+  songs: ["No songs yet", "Bring them over from ProPresenter: choose Import at the top, then Bring over from ProPresenter, and pick your ProPresenter folder."],
   bibles: ["No Bibles yet", "Import a translation in Setup, under Bibles."],
-  media: ["No media yet", "Bring in pictures, videos or a PowerPoint with Import below."],
+  media: ["No media yet", "Bring in pictures, videos or a PowerPoint with Import at the top."],
   audio: ["No audio yet", "Bring in walk-in music or sound effects with Import audio below."],
 };
-const NO_AUDIO = { playing: null, media: [], crossfade_ms: 0, repeat: false, fading_out: false, paused: false };
+const NO_AUDIO = { playing: null, media: [], crossfade_ms: 0, repeat: false, fading_out: false, paused: false, output_lost: false, video_output_lost: false };
 const BOOKS = ("Gen:Genesis Exod:Exodus Lev:Leviticus Num:Numbers Deut:Deuteronomy Josh:Joshua Judg:Judges Ruth 1Sam:1_Samuel 2Sam:2_Samuel "
   + "1Kgs:1_Kings 2Kgs:2_Kings 1Chr:1_Chronicles 2Chr:2_Chronicles Ezra Neh:Nehemiah Esth:Esther Job Ps:Psalms Prov:Proverbs "
   + "Eccl:Ecclesiastes Song:Song_of_Songs Isa:Isaiah Jer:Jeremiah Lam:Lamentations Ezek:Ezekiel Dan:Daniel Hos:Hosea Joel Amos "
@@ -55,6 +61,7 @@ const app = {
   library: { playlists: null, songs: null, bibles: null, media: null },
   // The media ids the library lacks that something still names, or null until the engine answers.
   missingMedia: null,
+  timersDrawn: null,
   // The playlist the operator was last told has missing media, so opening it again doesn't repeat it.
   warnedPlaylist: null,
   // The slide a clear took off, which Next goes on from while nothing is live.
@@ -116,6 +123,9 @@ const app = {
   // poll never rebuilds a list under the operator's pointer.
   loaded: 0,
   drawn: { shelf: "", pick: "", program: "", bin: "", dock: "" },
+  // Words typed in quick edit and not saved, by slide, and songs whose last edit isn't in the engine, by id.
+  drafts: new Map(),
+  unsaved: new Map(),
   // The live cue's slides, for Back and Next, and the engine's own picture of the screen. Each is
   // fetched when what's live changes, and an answer for something no longer live is dropped.
   // An edit keeps the live cue and so its key: liveSlidesFor is emptied to read the slides again.
@@ -178,8 +188,8 @@ const app = {
   // The Macros sheet's draft: name, steps, and the id being edited (null when adding).
   macDraft: { name: "", steps: [], edit: null },
   // Timers and messages for the draft's step pickers, loaded with the macros list.
-  macTimers: [],
-  macMessages: [],
+  macTimers: null,
+  macMessages: null,
   // Bumped by every send, so a poll that started before it can't overwrite its answer.
   epoch: 0,
 };
@@ -489,6 +499,11 @@ function cueKey(cue) {
   return [cue.kind, cue.song ?? cue.media ?? cue.input ?? cue.bible ?? cue.title ?? cue.layout ?? cue.timer, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, JSON.stringify(cue.passage?.more ?? []), cue.verses_per_slide, cue.theme, cue.parallel?.bible, cue.parallel?.layout, cue.color].join("|");
 }
 
+// Which slides a cue shows: one song sings other slides in each of its arrangements.
+function slidesKey(cue) {
+  return cue ? `${cueKey(cue)}|${cue.arrangement ?? ""}` : "";
+}
+
 function liveCue() {
   return app.live?.type === "cue" ? app.live : null;
 }
@@ -518,16 +533,22 @@ function slideFace(s) {
 
 // What's wrong with a cue before it goes live, as { label, head, why, relink }, or null when nothing is.
 function cueWarning(cue) {
-  const shared = cue?.kind === "media" && app.missingMedia?.has(cue.media) ? sharedMedia().find((item) => item.id === cue.media) : null;
+  const media = [cue?.media, cue?.background, cue?.track?.media].find((id) => id && app.missingMedia?.has(id));
+  const what = media === cue?.media ? "file" : media === cue?.background ? "background" : "backing track";
+  const shared = media && sharedMedia().find((item) => item.id === media);
   if (shared?.problem) {
-    return { label: "Missing", head: "Not on this Mac", why: `It's in the shared library but isn't here: ${shared.problem}. Choose Relink… to pick a copy of it yourself, or Find missing files… to pick a folder that holds one.`, relink: true };
+    return { label: "Missing", head: "Not on this Mac", why: `Its ${what} is in the shared library but isn't here: ${shared.problem}. Choose Relink… to pick a copy of it yourself, or Find missing files… to pick a folder that holds one.`, relink: media };
   }
   if (shared) {
     return { label: "Arriving", head: "Still arriving", why: "Its file is on its way from the shared library and goes live once it's all here; the rest of the playlist goes live now.", relink: false, arriving: true };
   }
-  if (cue?.kind === "media" && app.missingMedia?.has(cue.media)) {
-    return { label: "Missing", head: "File missing", why: "Its file isn't in the library any more. Choose Relink… to pick the file again, or Find missing files… to pick the folder that holds it and every other missing file.", relink: true };
+  if (media) {
+    return { label: "Missing", head: "File missing", why: `Its ${what} isn't in the library any more. Choose Relink… to pick the file again, or Find missing files… to pick the folder that holds it and every other missing file.`, relink: media };
   }
+  const gone = cue?.kind === "song" && app.library.songs?.list && !named("songs", cue.song) ? "song"
+    : cue?.kind === "scripture" && app.library.bibles?.list && !named("bibles", cue.bible) ? "Bible"
+    : cue?.kind === "timer" && app.timerNames && !app.timerNames.has(cue.timer) ? "timer" : null;
+  if (gone) return { label: "Missing", head: `The ${gone} is gone`, why: `This ${gone} isn't in the library any more, so Next passes over it. Remove the item, or put another in its place.`, relink: null };
   if (cue?.kind === "placeholder") {
     return { label: "Not in library", head: "Not in the library", why: "It keeps its place in the playlist, but nothing in the library goes with it yet. Choose Fill with… to put a song, presentation, video or music in its place.", relink: false };
   }
@@ -550,11 +571,11 @@ function playlistWarnings(playlist) {
 // A playlist's badges: files gone from the library apart from placeholders still to fill.
 function playlistBadges(playlist) {
   const warnings = playlist.items.map(cueWarning).filter(Boolean);
-  const missing = warnings.filter((w) => w.relink).length;
+  const missing = warnings.filter((w) => w.label === "Missing").length;
   const arriving = warnings.filter((w) => w.arriving).length;
   const unfilled = warnings.length - missing - arriving;
   return [
-    ...(missing ? [warnBadge({ label: `${missing} missing`, why: "Some of its media isn't in this Mac's library." })] : []),
+    ...(missing ? [warnBadge({ label: `${missing} missing`, why: "Some of what it needs isn't in this Mac's library." })] : []),
     ...(arriving ? [warnBadge({ label: `${arriving} arriving`, why: "Some of its media is still on its way from the shared library; the rest goes live now." })] : []),
     ...(unfilled ? [warnBadge({ label: `${unfilled} to fill`, why: "Some of its items have nothing from the library yet. Open each and choose Fill with…" })] : []),
   ];
@@ -835,12 +856,14 @@ function sameInputs(part, ...inputs) {
 // arrow key would step the live slide.
 function redraw(part, ...children) {
   const controls = () => [...part.querySelectorAll("button, select, input")];
-  const name = (one) => `${one.tagName} ${one.ariaLabel ?? one.textContent}`;
+  const name = (one) => `${one.tagName} ${one.ariaLabel ?? one.textContent} ${one.dataset.fmt ?? one.dataset.frame ?? ""}`;
   const focused = document.activeElement;
   const at = controls().indexOf(focused);
   part.replaceChildren(...children);
-  const again = at < 0 ? null : controls()[at];
-  if (again && name(again) === name(focused)) again.focus({ preventScroll: true });
+  if (at < 0) return;
+  const same = controls().filter((one) => name(one) === name(focused));
+  const again = same.includes(controls()[at]) ? controls()[at] : same.length === 1 ? same[0] : null;
+  again?.focus({ preventScroll: true });
 }
 
 // Case and accents don't matter, so "cafe" finds "Café".
@@ -950,7 +973,7 @@ function binNamer() {
 // delete takes the item off its shelf at once and offers Undo, which puts it back with the same id.
 // Something on a screen or in a playlist isn't deleted, and the toast says why.
 const LIBRARY_KINDS = {
-  songs: { one: "song", name: (song) => song.title, remove: "song_delete", restore: (song) => invoke("song_restore", { song }) },
+  songs: { one: "song", name: (song) => song.title, remove: "song_delete", rename: "song_replace", restore: (song) => invoke("song_restore", { song }) },
   playlists: { one: "playlist", name: (playlist) => playlist.name, remove: "playlist_delete", rename: "playlist_rename", restore: (playlist) => invoke("playlist_restore", { playlist }) },
   media: { one: "media item", name: (item) => item.name, remove: "media_delete", rename: "media_rename" },
 };
@@ -1025,12 +1048,118 @@ function songSpots(song, cue) {
   });
 }
 
+// How many of `was` and `now` are the same from the start, and from the end of what is left.
+function sameEnds(was, now) {
+  const most = Math.min(was.length, now.length);
+  let head = 0;
+  while (head < most && was[head] === now[head]) head += 1;
+  let tail = 0;
+  while (tail < most - head && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail += 1;
+  return [head, tail];
+}
+
+const withoutChords = (line) => line.replace(/\[[^\]]*\]/g, "");
+const chordCount = (sections) => sections.reduce((n, s) => n + (s.chords?.match(/\[/g)?.length ?? 0), 0);
+
+// Which of the lines `now` each of the lines `was` became, as [places in was, places in now]: the pairs that keep the
+// most of the words, first of all in lines left as they were, where up to three lines may have become up to three. A
+// line mostly changed has no pair.
+function pairedLines(was, now) {
+  const best = Array.from({ length: was.length + 1 }, () => Array(now.length + 1).fill({ kept: 0, pairs: [] }));
+  const places = (from, count) => Array.from({ length: count }, (_, n) => from + n);
+  for (let i = was.length - 1; i >= 0; i -= 1) for (let j = now.length - 1; j >= 0; j -= 1) {
+    let top = { kept: 0, pairs: [] };
+    for (let a = 1; a <= Math.min(3, was.length - i); a += 1) for (let b = 1; b <= Math.min(3, now.length - j); b += 1) {
+      const [old, line] = [was.slice(i, i + a).join(" "), now.slice(j, j + b).join(" ")];
+      const same = sameEnds(old, line).reduce((x, y) => x + y);
+      const rest = best[i + a][j + b];
+      const kept = rest.kept + (a === b && a === 1 && old === line ? 2 * same : same);
+      if (same * 2 >= old.length && kept > top.kept) top = { kept, pairs: [[places(i, a), places(j, b)], ...rest.pairs] };
+    }
+    best[i][j] = [best[i + 1][j], best[i][j + 1]].reduce((x, y) => (y.kept > x.kept ? y : x), top);
+  }
+  return best[0][0].pairs;
+}
+
+// The lines `now`, which `was` became, with each chord on the word it was over. One whose word is gone goes with it.
+function movedChords(was, now) {
+  const wordsOf = (text) => [...text.matchAll(/\S+/g)].map(({ 0: word, index }) => ({ word, from: index }));
+  const chorded = was.join(" ");
+  const old = wordsOf(withoutChords(chorded));
+  const words = wordsOf(now.join(" "));
+  const [head, tail] = sameEnds(old.map((w) => w.word), words.map((w) => w.word));
+  const more = words.length - old.length;
+  const marks = [];
+  let at = 0;
+  for (const part of chorded.split(/(\[[^\]]*\])/)) {
+    if (!part.startsWith("[")) { at += part.length; continue; }
+    const n = old.findIndex((w) => w.from + w.word.length >= at);
+    const kept = n >= old.length - tail;
+    const to = kept ? n + more : n <= head || !more ? n : -1;
+    if (n < 0 || to < 0 || (!kept && to >= words.length - tail)) continue;
+    const [{ word, from }, next] = [old[n], words[to]];
+    const [first, last] = sameEnds(word, next.word);
+    const over = Math.max(0, at - from);
+    const moved = over >= word.length ? next.word.length : over <= first ? over : over >= word.length - last ? over + next.word.length - word.length : Math.min(over, next.word.length - last);
+    marks.push({ part, at: next.from + moved });
+  }
+  let start = 0;
+  return now.map((line) => {
+    let out = "";
+    let done = 0;
+    for (const mark of marks) {
+      const to = mark.at - start;
+      if (to < 0 || to > line.length) continue;
+      out += line.slice(done, to) + mark.part;
+      done = to;
+    }
+    start += line.length + 1;
+    return out + line.slice(done);
+  });
+}
+
+// The chords for `text`, the words the group `id` is to have. A line keeps its chords wherever in the song
+// it went, and a changed line keeps those of the line it was, or of the few it was split from or joined
+// with. The engine holds chords line for line.
+function keptChords(song, id, text) {
+  const was = song.sections.find((s) => s.id === id);
+  if (was?.text === text) return was.chords;
+  if (/[[\]]/.test(text)) return undefined;
+  const paired = (s) => s.text.split("\n").map((words, i) => [words, s.chords?.split("\n")[i] ?? words]);
+  const own = was ? paired(was) : [];
+  const all = [...own, ...song.sections.flatMap(paired)];
+  const lines = text.split("\n");
+  const chorded = [...lines];
+  const worded = (list) => list.flatMap((line, n) => (line.trim() ? [n] : []));
+  const elsewhere = (n) => all.find(([words]) => words === lines[n]);
+  const left = { olds: new Set(worded(own.map(([words]) => words))), news: new Set(worded(lines)) };
+  const pair = () => {
+    const [olds, news] = [[...left.olds], [...left.news]];
+    for (const [from, to] of pairedLines(olds.map((n) => own[n][0]), news.map((n) => lines[n]))) {
+      const moved = movedChords(from.map((n) => own[olds[n]][1]), to.map((n) => lines[news[n]]));
+      from.forEach((n) => left.olds.delete(olds[n]));
+      const [words, marked] = own[olds[from[0]]];
+      to.forEach((n, k) => { chorded[news[n]] = lines[news[n]] === words ? marked : moved[k]; left.news.delete(news[n]); });
+    }
+  };
+  const found = (n) => { chorded[n] = elsewhere(n)[1]; left.news.delete(n); };
+  // A line from another group is found first; what's then left was moved within this one, unchanged or not.
+  for (const n of left.news) if (elsewhere(n) && !own.some(([words]) => words === lines[n])) found(n);
+  pair();
+  for (const n of left.news) if (elsewhere(n)) found(n);
+  pair();
+  return chorded.some((line) => line.includes("[")) ? chorded.join("\n") : undefined;
+}
+
+const spotPlaces = (spots, { id, slide }) => spots.flatMap((spot, i) => (spot.id === id && spot.slide === slide ? [i] : []));
+
 function quickTarget(index) {
   const cue = app.pick.kind === "cue" ? app.pick.cue : null;
   if (!quickable(cue)) return null;
   if (cue.kind === "song") {
-    const spot = songSpots(app.slides.song, cue)[index];
-    return spot ? { title: `${sectionLabel(spot.id)}, slide ${spot.slide + 1}`, words: spot.words, spot } : null;
+    const spots = songSpots(app.slides.song, cue);
+    const spot = spots[index];
+    return spot ? { title: `${sectionLabel(spot.id)}, slide ${spot.slide + 1}`, words: spot.words, spot, round: spotPlaces(spots, spot).indexOf(index) } : null;
   }
   const shown = app.slides?.list?.[index];
   return shown?.kind === "text" ? { title: `${cueLabel(cue)}, slide ${index + 1}`, words: shown.text.replace(/\n\s*\n/g, "\n").trim() } : null;
@@ -1039,9 +1168,12 @@ function quickTarget(index) {
 function quickEdit(index) {
   const target = quickTarget(index);
   if (!target || locked()) return;
-  app.quick = { cue: app.pick.cue, from: app.pick.from, index, ...target };
+  closeQuick();
+  const cue = app.pick.cue;
+  const draft = app.drafts.get(`${cueKey(cue)}#${index}`);
+  app.quick = { cue, from: app.pick.from, index, ...target, words: draft?.words ?? target.words };
   $("#quickTitle").textContent = `Edit words: ${target.title}`;
-  $("#quickText").value = target.words;
+  $("#quickText").value = draft?.text ?? target.words;
   $("#quickErr").hidden = true;
   $("#quickFull").hidden = target.spot === undefined;
   $("#quick").hidden = false;
@@ -1078,6 +1210,7 @@ function renderQuick() {
   $("#quickLater").hidden = !live;
   put($("#quickSave"), live ? "Save and update screen" : "Save");
   $("#quickSave").disabled = $("#quickLater").disabled = !$("#quickText").value.trim() || !!q.busy || app.link !== "up";
+  $("#quickText").readOnly = !!q.busy;
 }
 
 function closeQuick(back = false) {
@@ -1085,23 +1218,40 @@ function closeQuick(back = false) {
   if (!q) return;
   app.quick = null;
   $("#quick").hidden = true;
+  if (!back && !q.busy) return keepDraft(q, $("#quickText").value);
+  app.drafts.delete(`${cueKey(q.cue)}#${q.index}`);
   if (back) $$("#cueSlides .card")[q.index]?.focus();
+  freshSlides();
+}
+
+// Words typed and left for another item are there again when that slide's quick edit opens.
+function keepDraft(q, text) {
+  if (text === q.words) return;
+  app.drafts.set(`${cueKey(q.cue)}#${q.index}`, { words: q.words, text });
+  toast(`The words typed in ${q.title} aren't saved.`, async () => {
+    if (app.mode === "edit" && !closeEditor()) return;
+    await pickCue(q.cue, q.from);
+    quickEdit(q.index);
+  }, null, "Open");
 }
 
 async function saveQuick(update) {
   const q = app.quick;
-  const words = $("#quickText").value.trim().replace(/\n\s*\n/g, "\n");
+  const text = $("#quickText").value;
+  const words = text.trim().replace(/\n\s*\n/g, "\n");
   if (!q || q.busy || !words) return;
   const live = update && quickLive() ? liveCue() : null;
   q.busy = true;
   renderQuick();
   try {
     const cue = q.spot ? await quickSong(q, words) : await passageSong(q, words);
-    if (live) showAgain({ area: "live", type: "show_cue", cue, slide: q.index, ...fromPart(live.from) });
+    // Next may have been pressed while this saved, so only a slide still up is shown again.
+    const now = live && (await invoke("live").catch(() => app)).live;
+    if (now?.type === "cue" && cueKey(now.cue) === cueKey(live.cue) && now.index === live.index) showAgain({ area: "live", type: "show_cue", cue, slide: q.index, ...fromPart(live.from) });
     if (app.quick === q) closeQuick(true);
   } catch (fault) {
     q.busy = false;
-    if (app.quick !== q) return;
+    if (app.quick !== q) return keepDraft(q, text);
     $("#quickErr").textContent = faultText(fault);
     $("#quickErr").hidden = false;
     renderQuick();
@@ -1109,19 +1259,21 @@ async function saveQuick(update) {
 }
 
 async function quickSong(q, words) {
-  const song = app.slides?.song;
-  if (song?.id !== q.cue.song || cueKey(app.pick.cue) !== cueKey(q.cue)) throw { detail: "The song changed since this was opened; open it again." };
-  const sections = song.sections.map((section) => {
-    if (section.id !== q.spot.id) return section;
-    const slides = section.text.split("\n\n").filter((chunk) => chunk.trim());
-    slides[q.spot.slide] = words;
-    const text = slides.join("\n\n");
-    // Chords stay only on words left as they were; changed words would no longer match them.
-    return text === section.text ? section : { ...section, text, chords: undefined };
-  });
-  if (cueKey(liveCue()?.cue) === cueKey(q.cue)) noteLive(app.slides.list);
-  await invoke("song_replace", { song: { ...song, sections } });
-  await loadSlides(app.pick.cue);
+  const song = await invoke("song", { id: q.cue.song });
+  const { id, slide } = q.spot;
+  const section = song.sections.find((s) => s.id === id);
+  const slides = section?.text.split("\n\n").filter((chunk) => chunk.trim()) ?? [];
+  if (slides[slide] !== q.words) throw { detail: "These words were changed somewhere else while this was open, so yours aren't saved. Copy them, then press Cancel and open the slide again." };
+  slides[slide] = words;
+  const text = slides.join("\n\n");
+  const chords = keptChords(song, id, text);
+  const next = { ...song, sections: song.sections.map((s) => (s === section ? { ...s, text, chords } : s)) };
+  const picked = () => cueKey(app.pick.cue) === cueKey(q.cue);
+  if (picked() && cueKey(liveCue()?.cue) === cueKey(q.cue)) noteLive(app.slides?.list);
+  await invoke("song_replace", { song: next, opened: song });
+  if (chordCount([section]) > chordCount([{ chords }])) toast(`Some chords in ${sectionLabel(id)} went with the words you changed`);
+  q.index = spotPlaces(songSpots(next, q.cue), q.spot)[q.round] ?? q.index;
+  if (picked()) await loadSlides(app.pick.cue);
   return q.cue;
 }
 
@@ -1240,7 +1392,7 @@ async function turnOnce(id, how) {
 }
 
 const REPLACE_TAKES = { image: ".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff", video: ".mp4,.mov,.m4v", presentation: ".pptx,.pdf" };
-const KIND_WORDS = { image: "a picture", video: "a video", presentation: "a presentation" };
+const KIND_WORDS = { image: "a picture", video: "a video", presentation: "a presentation", audio: "a sound" };
 
 function fileKind(name) {
   const kind = importKind(name);
@@ -1303,6 +1455,17 @@ function offerReplaceUndo(id, old, name, turned, text) {
   }, () => forgetMedia(old));
 }
 
+// Whether to delete a stored item: asked when something still uses it, saying where, yes when nothing does.
+async function mayDelete(shelf, id) {
+  const { name, used_by: places } = await invoke("library_uses", { shelf, id });
+  if (!places.length) return true;
+  const sheet = $("#sheetInUse");
+  put($("#inUseWhere"), `${name} is used by ${new Intl.ListFormat("en").format(places)}. Deleting it leaves a gap there.`);
+  sheet.returnValue = "";
+  sheet.showModal();
+  return new Promise((answer) => sheet.addEventListener("close", () => answer(sheet.returnValue === "go"), { once: true }));
+}
+
 async function forgetMedia(id) {
   try {
     await invoke("media_delete", { id });
@@ -1319,8 +1482,11 @@ async function shownAgain(id) {
   if (app.pick.cue?.media === id) loadSlides(app.pick.cue);
 }
 
+// The file dialog offers only files that can fill every place naming the missing item.
 function pickRelink(cue) {
+  const kinds = app.missingMedia?.get(cueWarning(cue)?.relink)?.kinds ?? [];
   app.relinkFor = cue;
+  $("#relinkFile").accept = Object.keys(IMPORT_KINDS).map((ext) => `.${ext}`).filter((ext) => kinds.includes(fileKind(ext))).join(",");
   $("#relinkFile").value = "";
   $("#relinkFile").click();
 }
@@ -1396,7 +1562,8 @@ function renamer(shelf, id, where = "shelf") {
 async function renameInLibrary(shelf, id, name) {
   let stored;
   try {
-    stored = await invoke(LIBRARY_KINDS[shelf].rename, { id, name });
+    const song = shelf === "songs" ? await invoke("song", { id }) : null;
+    stored = await invoke(LIBRARY_KINDS[shelf].rename, song ? { song: { ...song, title: name }, opened: song } : { id, name });
   } catch (fault) {
     showError(faultText(fault));
     return;
@@ -1406,7 +1573,13 @@ async function renameInLibrary(shelf, id, name) {
   if (shelf === "media") app.lossy = app.lossy.map((item) => (item.id === id ? { ...item, name } : item));
   showError(lost && $("#cueErr").textContent === lost ? lossesSaid(app.lossy) : null);
   if (shelf === "playlists") storePlaylist(stored);
-  else {
+  else if (shelf === "songs") {
+    app.libraryEdits += 1;
+    app.library.songs = { list: shelfList("songs").map((song) => (song.id === id ? { ...song, title: name } : song)) };
+    app.loaded += 1;
+    if (app.slides?.song?.id === id) loadSlides(app.pick.cue);
+    loadLibrary();
+  } else {
     storeMedia(stored);
     app.loaded += 1;
   }
@@ -1431,9 +1604,10 @@ async function deleteFromLibrary(shelf, id) {
   if (!item || !libraryReady()) return;
   const held = heldBy(shelf, id, kind.name(item));
   if (held) return toast(held);
-  if (!kind.restore) return deleteLater(shelf, id, kind.name(item));
   let gone;
   try {
+    if (!(await mayDelete(shelf, id))) return;
+    if (!kind.restore) return deleteLater(shelf, id, kind.name(item));
     gone = await invoke(kind.remove, { id });
   } catch (fault) {
     showError(faultText(fault));
@@ -1485,6 +1659,7 @@ async function deleteTheme(theme) {
   if (onScreen("themes").includes(theme.id)) return toast(`${theme.name} is on screen now, so it can't be deleted.`);
   let gone;
   try {
+    if (!(await mayDelete("themes", theme.id))) return;
     gone = await invoke("theme_delete", { id: theme.id });
   } catch (fault) {
     showError(faultText(fault));
@@ -1691,7 +1866,8 @@ function renderBin() {
   const inputs = sound ? [] : (app.inputs ?? []).map((input) => binCard({ kind: "input", input: input.input }, "Live input", "input"));
   const media = shelfList("media").filter((item) => (item.kind === "audio") === sound).map((item) => binCard({ kind: "media", media: item.id }, item.kind[0].toUpperCase() + item.kind.slice(1), item.kind, item));
   const cards = [...inputs, ...media];
-  $("#binTiles").replaceChildren(cards.length ? el("div", { className: "bin" }, ...cards)
+  const fault = !sound && app.inputsFault ? [el("p", { className: "fault", role: "status" }, faultText(app.inputsFault))] : [];
+  $("#binTiles").replaceChildren(...fault, cards.length ? el("div", { className: "bin" }, ...cards)
     : emptyState(sound ? "No sound yet" : "No pictures or video yet", "Drag files here from the Finder to bring them into the library."));
   markShelf();
 }
@@ -1921,7 +2097,7 @@ async function slideBackdrop(index, media) {
       const items = [back, ...(backdrop(had) ? had.slice(1) : had)];
       return { ...s, looks: [...(s.looks ?? []).filter((look) => look.slide !== place.at), { slide: place.at, items }].sort((a, b) => a.slide - b.slide) };
     });
-    await invoke("song_replace", { song: { ...fresh, sections } });
+    await invoke("song_replace", { song: { ...fresh, sections }, opened: fresh });
   } catch (fault) {
     toast(`The slide's background wasn't set: ${faultText(fault)}`);
     return;
@@ -2265,8 +2441,8 @@ function renderShelf() {
   else if (app.shelf === "playlists") rows = playlistShelf(list, find);
   else if (app.shelf === "songs") {
     const found = find && app.found?.words === find ? app.found.hits : null;
-    rows = found ? found.map((hit) => dragsToDock(foundRow(hit), { kind: "song", song: hit.song })) : list.filter((song) => matches(song.title, song.ccli, song.author))
-      .map((song) => dragsToDock(cueRow({ kind: "song", song: song.id }, song.ccli ? `CCLI ${song.ccli}` : ""), { kind: "song", song: song.id }));
+    rows = found ? found.map((hit) => renamer("songs", hit.song) ?? dragsToDock(foundRow(hit), { kind: "song", song: hit.song })) : list.filter((song) => matches(song.title, song.ccli, song.author))
+      .map((song) => renamer("songs", song.id) ?? dragsToDock(cueRow({ kind: "song", song: song.id }, song.ccli ? `CCLI ${song.ccli}` : ""), { kind: "song", song: song.id }));
   } else if (app.shelf === "media") {
     rows = mediaShelf(list.filter((item) => matches(item.name, item.folder)), find);
   } else if (app.shelf === "audio") {
@@ -2553,7 +2729,7 @@ function markPick() {
     const i = Number(card.dataset.index);
     const at = sheet ? Number(card.dataset.at) : null;
     const item = sheet ? app.sheet?.[at] : { cue: app.pick.cue, off: app.slides?.off };
-    const here = !!live && !!item?.cue && cueKey(live.cue) === cueKey(item.cue)
+    const here = !!live && !!item?.cue && slidesKey(live.cue) === slidesKey(item.cue)
       && (!sheet || !app.liveFrom || (app.liveFrom.playlist === app.pick.playlist && app.liveFrom.at === at));
     card.classList.toggle("is-live", here && i === live.index);
     card.classList.toggle("is-next", aimed >= 0 ? i === aimed : here && i !== live.index && i === nextOn(item.off ?? [], live.index));
@@ -2610,7 +2786,7 @@ function buildPick() {
   if (picture) $("#propMove").value = propMoves()[cue.media] ?? "";
   const shelved = picture && app.props.includes(cue.media);
   $("#propSet").textContent = shelved ? "Remove from props" : "Add to props";
-  $("#propSet").title = shelved ? "Take this picture off the props shelf in the Live column" : "Put this picture on the props shelf in the Live column, to show above the slides";
+  $("#propSet").title = shelved ? "Take this picture off the media bin's Props tab" : "Put this picture on the media bin's Props tab, to show above the slides";
   const from = app.pick.from;
   const count = from ? named("playlists", from.playlist)?.items.length ?? 0 : 0;
   $("#plItemCtl").hidden = !from;
@@ -2637,7 +2813,7 @@ function buildPick() {
   $("#arrPick").hidden = !arrs.length;
   $("#plArr").replaceChildren(el("option", { value: "" }, "Song's order"), ...arrs.map((named) => el("option", { value: named.name }, named.name)));
   $("#plArr").value = arrs.some((named) => named.name === sung.arrangement) ? sung.arrangement : "";
-  $("#plArr").disabled = !up;
+  $("#plArr").disabled = !up || (!!from && locked());
   $("#plArr").title = from ? "The song's arrangement this playlist item is sung in" : "The arrangement to show the song in and add it to a playlist in";
   $("#cueArr").replaceChildren(...(groups ? arrangement(app.slides.song, cue) : []).map((id) => {
     const at = next;
@@ -2657,7 +2833,7 @@ function buildPick() {
     const card = el("button", { className: `card${mark}`, type: "button" },
       slideCard(s),
       el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), ...(chip ? [chip] : []), ...(labels[i] ? [el("span", { className: "lbl" }, labels[i])] : []), ...(ownMoves[i] ? [el("span", { className: "mv", title: `Its own transition, in place of every ${sectionLabel(groups[i])} slide's` }, moveText(ownMoves[i]))] : []), ...(fires[i] ? [macroMark(fires[i], "as the slide goes up")] : []), el("span", { className: "tx" }, (face.text ?? "").split("\n")[0])));
-    if (chip) card.style.setProperty("--gc", chip.style.getPropertyValue("--gc"));
+    if (chip) for (const part of ["--gc", "--gi"]) card.style.setProperty(part, chip.style.getPropertyValue(part));
     card.dataset.index = String(i);
     if (app.pick.kind === "cue" && quickable(cue)) card.append(editPencil(i));
     offCard(card, off.includes(i));
@@ -2749,21 +2925,43 @@ async function loadSlides(cue) {
   app.picked += 1;
   renderPick();
   if (!cue) return;
-  let slides;
+  const slides = await readSlides(cue);
+  if (ticket !== app.slidesTicket) return;
+  app.slides = slides;
+  app.picked += 1;
+  renderPick();
+}
+
+async function readSlides(cue) {
   // A sound has no picture, so the engine has no slides to give for it.
-  if (pickedSound() || cue.kind === "header") slides = { list: [] };
-  else try {
+  if (pickedSound() || cue.kind === "header") return { list: [] };
+  try {
     // The song only labels the slides by group, so a song that can't be read still opens.
     const [list, song] = await Promise.all([
       invoke("slides", { cue }),
       cue.kind === "song" ? invoke("song", { id: cue.song }).catch(() => null) : null,
     ]);
-    slides = { list: list.slides, off: list.off ?? [], song };
+    return { list: list.slides, off: list.off ?? [], song };
   } catch (fault) {
-    slides = { fault };
+    return { fault };
   }
-  if (ticket !== app.slidesTicket) return;
-  app.slides = slides;
+}
+
+// Another person, the phone or an assistant can change what's open, so its cards are read again with the library.
+async function freshSlides() {
+  const { pick, slidesTicket: ticket } = app;
+  const [part, was] = pick.kind === "sheet" ? ["sheet", app.sheet] : ["slides", pick.kind === "cue" ? app.slides : null];
+  const busy = () => app.mode === "edit" || app.quick;
+  if (!was || busy()) return;
+  // What had slides and can't be read now keeps those it had; a sound or a placeholder in a sheet never has any.
+  const known = (one, old) => (one.fault && !old.fault ? old : one);
+  const now = part === "sheet"
+    ? (await readSheet(was.map((item) => item.cue))).map((one, i) => known(one, was[i]))
+    : known(await readSlides(pick.cue), was);
+  if (ticket !== app.slidesTicket || app.pick !== pick || busy() || JSON.stringify(now) === JSON.stringify(was)) return;
+  if (part === "slides" && cueKey(liveCue()?.cue) === cueKey(pick.cue)) noteLive(was.list);
+  app[part] = now;
+  app.liveSlidesFor = "";
   app.picked += 1;
   renderPick();
 }
@@ -2812,12 +3010,16 @@ function pickSheet(playlist) {
 // Answers for a playlist the operator has since moved on from, or one that has changed, are dropped.
 async function loadSheet(items) {
   const ticket = ++app.slidesTicket;
-  const sheet = await Promise.all(items.map((cue) => cue.kind === "header" ? { cue, list: [] } : invoke("slides", { cue })
-    .then((answer) => ({ cue, list: answer.slides, off: answer.off ?? [] }), (fault) => ({ cue, fault }))));
+  const sheet = await readSheet(items);
   if (ticket !== app.slidesTicket) return;
   app.sheet = sheet;
   app.picked += 1;
   renderPick();
+}
+
+function readSheet(items) {
+  return Promise.all(items.map((cue) => cue.kind === "header" ? { cue, list: [] } : invoke("slides", { cue })
+    .then((answer) => ({ cue, list: answer.slides, off: answer.off ?? [] }), (fault) => ({ cue, fault }))));
 }
 
 function renderSheet() {
@@ -2914,7 +3116,9 @@ function pickWords() {
 
 // Read apart from the library: listing the Mac's cameras asks FFmpeg, too slow to hold up every shelf.
 async function loadInputs() {
-  app.inputs = await invoke("inputs").then((body) => body.inputs, () => []);
+  const read = await invoke("inputs").catch((fault) => ({ fault }));
+  app.inputs = read.inputs ?? app.inputs ?? [];
+  app.inputsFault = read.fault;
   app.loaded += 1;
   renderShelf();
 }
@@ -2922,10 +3126,10 @@ async function loadInputs() {
 // Every settings write goes through here. A library read under way while the engine keeps one may hold the
 // settings from before it, and drawing those undoes it, such as Per slide going back to Whole passage, so
 // loadLibrary drops that read and this reads the library again once the write is answered.
-async function saveSettings(settings) {
+async function saveSettings(change) {
   app.settingsWrites += 1;
   try {
-    app.settings = await invoke("settings_set", { settings });
+    app.settings = await invoke("settings_change", { change });
     return app.settings;
   } finally {
     app.settingsWrites -= 1;
@@ -2940,7 +3144,7 @@ async function loadLibrary() {
   const edits = app.libraryEdits;
   const [answers, missing] = await Promise.all([
     Promise.all(SHELVES.map((shelf) => invoke(shelf).then((body) => ({ list: (shelf === "media" ? readableMedia : (list) => list)(body[shelf]?.filter((item) => !app.leaving.has(item.id))) }), (fault) => ({ fault })))),
-    invoke("missing_media").then((body) => new Set(body.missing.map((item) => item.media)), () => null),
+    invoke("missing_media").then((body) => new Map(body.missing.map((item) => [item.media, item])), () => null),
   ]);
   const settings = await invoke("settings").catch(() => null);
   const timers = await invoke("timers").catch(() => null);
@@ -2953,13 +3157,16 @@ async function loadLibrary() {
   // The library is read again every 15 polls; drawing every shelf afresh each time when nothing
   // changed grew the web view by about 300 MB an hour with 200 songs.
   const held = (list, gone, kept) => JSON.stringify([list, gone && [...gone], kept]);
-  const same = held(answers, missing, [settings ?? app.settings, links]) === held(SHELVES.map((shelf) => app.library[shelf]), app.missingMedia, [app.settings, app.pcoLinks]);
+  const timersNow = JSON.stringify([...(app.timerNames ?? [])]);
+  const same = held(answers, missing, [settings ?? app.settings, links]) === held(SHELVES.map((shelf) => app.library[shelf]), app.missingMedia, [app.settings, app.pcoLinks])
+    && app.timersDrawn === timersNow;
   app.libraryLoading = false;
   // A rename or delete that landed while the shelves were being read is newer than what they said,
   // so that answer is dropped and the shelves read again.
   if (app.libraryEdits !== edits) return loadLibrary();
   if (app.settingsWrites) return;
   if (same) {
+    freshSlides();
     if (settings) offerWelcome();
     return;
   }
@@ -2972,6 +3179,7 @@ async function loadLibrary() {
   if (wasEmpty && !firstRun() && app.welcome?.step === "start") welcomeScreens();
   app.findWords = "";
   app.missingMedia = missing;
+  app.timersDrawn = timersNow;
   if (settings) {
     app.settings = settings;
     app.logo = settings.logo ?? null;
@@ -2989,6 +3197,7 @@ async function loadLibrary() {
   renderPlaylistSheet();
   renderLive();
   renderBiblePane();
+  freshSlides();
   if (settings) offerWelcome();
 }
 
@@ -3001,8 +3210,9 @@ function offerWelcome() {
 }
 
 async function openWelcome() {
+  if (heldByLock()) return;
   if ($("#sheetKeys").open) $("#sheetKeys").close();
-  const welcome = { step: "start", folders: null, then: null, picks: null, busy: false };
+  const welcome = { step: "start", folders: null, then: null, picks: null, picked: {}, busy: false };
   app.welcome = welcome;
   tuckWelcome(false);
   $("#welcome").hidden = false;
@@ -3070,6 +3280,19 @@ function suggestScreens() {
   };
 }
 
+const connected = (place) => app.displays?.displays?.some((d) => `display:${d.id}` === place);
+
+// A projector plugged in while the card is open is suggested at once, beside what was picked by hand.
+function welcomeDisplays() {
+  const welcome = app.welcome;
+  if (welcome?.step !== "screens" || welcome.busy || app.displays.fault) return;
+  const seen = JSON.stringify([app.displays.displays, app.displays.screens]);
+  if (welcome.seen === seen) return;
+  const picked = Object.entries(welcome.picked).filter(([, place]) => !place.startsWith("display:") || connected(place));
+  Object.assign(welcome, { seen, picks: { ...suggestScreens(), ...Object.fromEntries(picked) } });
+  renderWelcome();
+}
+
 async function welcomeScreens(then = null) {
   const welcome = app.welcome;
   if (!welcome) return;
@@ -3077,7 +3300,7 @@ async function welcomeScreens(then = null) {
   renderWelcome();
   await loadDisplays();
   if (app.welcome !== welcome) return;
-  welcome.picks = suggestScreens();
+  welcome.picks ??= suggestScreens();
   renderWelcome();
 }
 
@@ -3088,7 +3311,7 @@ function welcomeScreenRow(screen, label) {
     el("option", { value: "off" }, "Not shown"));
   select.dataset.welcomeScreen = screen;
   select.value = app.welcome.picks[screen] ?? "off";
-  select.addEventListener("change", () => { app.welcome.picks[screen] = select.value; });
+  select.addEventListener("change", () => { app.welcome.picks[screen] = app.welcome.picked[screen] = select.value; });
   return el("div", {}, el("span", { className: "k grow" }, label), select);
 }
 
@@ -3103,14 +3326,14 @@ function renderWelcome() {
   $("#welcomeUse").disabled = welcome.busy || !welcome.picks;
   $("#welcomeSkip").textContent = screens ? "Skip" : "Skip for now";
   if (!screens) $("#welcomeWays").replaceChildren(...welcomeWays(welcome.folders));
-  const fault = screens ? app.displays?.fault : null;
+  const fault = screens ? app.displayRefused?.fault ?? app.displays?.fault : null;
   $("#welcomeErr").hidden = !fault;
   $("#welcomeErr").textContent = fault ? faultText(fault) : "";
   if (!screens) return;
   const others = (app.displays?.displays ?? []).filter((d) => !d.main);
   $("#welcomeScreensWhy").textContent = !welcome.picks ? "Looking for screens…"
-    : !others.length && mirroring() ? `${MIRRORING} Then open this again from Help.`
-    : !others.length ? "Only this Mac's screen is connected. Plug in the projector, then open this again from Help."
+    : !others.length && mirroring() ? `${MIRRORING} The projector then shows here.`
+    : !others.length ? "Only this Mac's screen is connected. Plug in the projector and it shows here."
       : `Found ${others.map((d) => d.name).join(" and ")}. Change any before you use them.`;
   const rows = welcome.picks ? [["audience", "Audience screen"], ["stage", "Stage screen"]].filter(([screen]) => placeOf(screen) !== null) : [];
   $("#welcomeScreenList").replaceChildren(...rows.map(([screen, label]) => welcomeScreenRow(screen, label)));
@@ -3125,11 +3348,12 @@ async function welcomeUse() {
   // it later says so instead of moving the screen onto whatever display is left. One unplugged
   // since can't be chosen, so a screen already waiting for it goes on waiting.
   await loadDisplays();
-  const connected = (value) => app.displays?.displays?.some((d) => `display:${d.id}` === value);
-  for (const [screen, value] of Object.entries(welcome.picks)) {
+  for (const [screen, pick] of Object.entries(welcome.picks)) {
+    // A screen nobody picked for, with no display suggested, stays wherever the engine has it by now.
+    const value = welcome.picked[screen] || pick?.startsWith("display:") ? pick : placeOf(screen);
     if (!value || (value === placeOf(screen) && !connected(value))) continue;
     await displayChoose(screen, value.startsWith("display:") ? { to: "display", display: value.slice("display:".length), full_screen: true } : { to: value });
-    if (app.displays?.fault) {
+    if (app.displayRefused) {
       welcome.busy = false;
       renderWelcome();
       return;
@@ -3155,7 +3379,7 @@ async function closeWelcome() {
   }
   if (!app.settings || app.settings.welcomed) return;
   try {
-    await saveSettings({ ...app.settings, welcomed: true });
+    await saveSettings({ welcomed: true });
   } catch (fault) {
     showError(faultText(fault));
   }
@@ -3171,20 +3395,28 @@ new ResizeObserver(markMore).observe($(".livecol"));
 for (const child of $(".livecol").children) new ResizeObserver(markMore).observe(child);
 
 function renderLink() {
+  const why = app.link === "down" ? app.notice?.trouble : "";
+  const old = app.link === "up" && app.notice?.old;
   const states = {
     looking: ["off", "Starting", "Starting the screens"],
-    up: ["", "Connected", "Screens running"],
-    down: ["off", "Screens stopped", app.restarts ? "Screens stopped. Starting them again" : "Screens stopped. Quit LivePresenter and open it again"],
+    up: ["", "Connected", old ? "Screens still run the version before. The new one takes over once nothing is live and the outputs are off" : "Screens running"],
+    down: why ? ["fail", "Screens can't start", `Screens can't start: ${why}`] : ["off", "Screens stopped", app.restarts ? "Screens stopped. Starting them again" : "Screens stopped. Quit LivePresenter and open it again"],
     refused: ["fail", "Not allowed", "This window isn't allowed to run the screens"],
     badToken: ["fail", "Key isn't valid", "The access key LivePresenter started with isn't valid"],
     lost: ["fail", "Not answering", app.restarts ? "Screens not answering" : "Screens not answering. Quit LivePresenter and open it again"],
+    otherVersion: ["fail", "Different version", `Screens run another LivePresenter version. ${app.restarts ? "Restart them between services" : "Update the older one"}`],
   };
-  $("#restartEngine").hidden = !app.restarts || (app.link !== "down" && app.link !== "lost");
+  $("#restartEngine").hidden = !app.restarts || (!["down", "lost", "otherVersion"].includes(app.link) && !old);
+  $("#troubleShow").hidden = !why;
+  if (why) app.hearing = true;
+  if (why) announce("trouble", `The screens can't start: ${why}`, true);
+  else heard.delete("trouble");
   const [dot, chip, foot] = states[app.link];
   $("#linkDot").className = `dot ${dot}`;
   $("#footDot").className = `dot ${dot}`;
   put($("#linkText"), chip);
   put($("#footText"), foot);
+  $("#footText").title = foot;
   $("#link").dataset.state = app.link;
   renderSyncFoot();
   renderOutputs();
@@ -3206,7 +3438,7 @@ function renderThemes() {
 
 function livePicture(shown, frame) {
   const words = shown && (app.live.type === "text" || app.live.slide?.kind === "text") ? shown.text : "";
-  const picture = slide(words, shown ? themeById(shown.theme) : null, shown ? "" : app.live !== null ? "Nothing on screen\nClick a slide to put it up" : "Not connected\nThe engine isn't answering");
+  const picture = slide(words, shown ? themeById(shown.theme) : null, shown ? "" : app.live !== null ? "Nothing on screen\nClick a slide to put it up" : app.link === "otherVersion" ? "Can't read the screens\nThey run another LivePresenter version" : app.notice?.trouble ? `The screens can't start\n${app.notice.trouble}` : "Not connected\nThe engine isn't answering");
   if (frame) picture.append(frameCanvas(frame));
   return picture;
 }
@@ -3227,13 +3459,13 @@ function renderLive() {
   // Until the engine's picture of the new slide is decoded, the monitor keeps the one before, as the
   // screens do. A picture's name is never drawn in its place: the screens never show it.
   const held = shown && !frame && $("#program canvas.frame");
-  if (!held && !unchanged("program", liveKey(), frame)) $("#program").replaceChildren(livePicture(shown, frame));
+  if (!held && !unchanged("program", liveKey() + (app.notice?.trouble ?? ""), frame, app.link)) $("#program").replaceChildren(livePicture(shown, frame));
   const theme = shown && themeById(shown.theme);
-  fill($("#whatson"), JSON.stringify([frozen, shown?.what, theme?.name, wordsOff("audience"), known]), () => (frozen
+  fill($("#whatson"), JSON.stringify([frozen, shown?.what, theme?.name, wordsOff("audience"), known, app.link]), () => (frozen
     ? [el("b", {}, "Frozen."), " Turn Freeze off to send changes."]
     : shown
     ? [el("b", {}, shown.what), theme ? ` in ${theme.name}` : "", ...(wordsOff("audience") ? [" · ", el("b", {}, "words cleared")] : [])]
-    : [known ? "Clear. Type words and show them." : "Waiting for the engine."]));
+    : [known ? "Clear. Type words and show them." : app.link === "otherVersion" ? "The screens run another LivePresenter version." : "Waiting for the engine."]));
   $("#whatson").dataset.live = shown ? "live" : known ? "clear" : "unknown";
   announce("live", !known ? "" : frozen ? "Screens frozen" : shown ? `Live: ${shown.what}` : "Screens clear");
   renderSource();
@@ -3968,10 +4200,8 @@ function timerBlank(timer) {
 }
 
 async function showTimer(timer) {
-  const text = `{${timerBlank(timer)}}`;
   try {
-    const messages = (await invoke("messages")).messages ?? [];
-    const message = messages.find((m) => m.text === text) ?? await invoke("message_add", { name: `${timer.name} countdown`, text });
+    const message = await invoke("timer_message", { timer: timer.id });
     sheetError($("#timerErr"), await send({ area: "live", type: "show_message", message: message.id, values: {} }));
   } catch (fault) {
     sheetError($("#timerErr"), fault);
@@ -4012,7 +4242,7 @@ function renderTimers() {
       add.addEventListener("click", () => { $("#sheetTimers").close(); openPlaylistSheet({ kind: "timer", timer: timer.id }); });
       const del = el("button", { className: "btn sm danger", type: "button", disabled: busy || locked(), title: "Take this timer out of the Timers list" }, "Delete");
       del.dataset.act = "delete";
-      del.addEventListener("click", () => deleteTimer(timer.id));
+      del.addEventListener("click", () => deleteTimer(timer));
       const edit = el("button", { className: "btn sm", type: "button", disabled: busy || locked(), title: "Change this timer's name or setting" }, "Edit");
       edit.dataset.act = "edit";
       edit.addEventListener("click", () => editTimer(timer));
@@ -4090,7 +4320,10 @@ async function addTimer() {
     return;
   }
   const go = kind.type === "count_up" ? "" : $("#timNewThen").value;
-  const atZero = go === NEXT_ITEM ? { next: true } : go ? { go: { playlist: go, at: 0 }, fade_music_ms: 3000 } : null;
+  // The form shows only which playlist, so one left as it was keeps its item and its fade.
+  const stored = app.timerList?.list?.find((timer) => timer.id === app.timEdit);
+  const atZero = stored && kind.type !== "count_up" && go === app.timThen ? stored.at_zero ?? null
+    : go === NEXT_ITEM ? { next: true } : go ? { go: { playlist: go, at: 0 }, fade_music_ms: 3000 } : null;
   const overrun = kind.type === "count_up" ? null : $("#timNewOverrun").value;
   await storeTimer($("#timNewName").value.trim(), kind, atZero, overrun);
 }
@@ -4125,6 +4358,7 @@ function editTimer(timer) {
   app.drawn.timers = "";
   renderTimers();
   $("#timNewThen").value = then === NEXT_ITEM || shelfList("playlists").some((p) => p.id === then) ? then : "";
+  app.timThen = $("#timNewThen").value;
   $("#timNewName").focus();
 }
 
@@ -4157,19 +4391,50 @@ async function timerSend(type, timer) {
   sheetError($("#timerErr"), await send({ area: "live", type, timer }));
 }
 
-async function deleteTimer(id) {
+async function deleteTimer(timer) {
   if (locked() || app.link !== "up") return;
-  sheetError($("#timerErr"), null);
+  await deleteOffered("timers", timer, $("#timerErr"), () => invoke("timer_delete", { id: timer.id }), (gone) => invoke("timer_restore", { gone }), async () => {
+    const list = (await invoke("timers")).timers;
+    app.timerList = { list };
+    app.timerNames = new Map(list.map((one) => [one.id, one.name]));
+    app.drawn.timers = "";
+    renderTimers();
+  });
+}
+
+// Deletes an item, once asked when something still uses it, then offers it back with Undo. `reload` reads its
+// list again after either; a delete that's refused says why in `box`, and one that didn't happen answers false.
+async function deleteOffered(shelf, { id, name }, box, remove, restore, reload) {
+  sheetError(box, null);
+  let gone;
   try {
-    await invoke("timer_delete", { id });
+    if (!(await mayDelete(shelf, id))) return false;
+    gone = await remove();
+    await reload();
   } catch (fault) {
-    sheetError($("#timerErr"), fault);
-    return;
+    sheetError(box, fault);
+    return false;
   }
-  app.timerList = { list: (app.timerList?.list ?? []).filter((timer) => timer.id !== id) };
-  app.timerNames = new Map([...(app.timerNames ?? [])].filter(([kept]) => kept !== id));
-  app.drawn.timers = "";
-  renderTimers();
+  toast(`Deleted ${name}`, async () => {
+    try {
+      await restore(gone);
+      await reload();
+    } catch (fault) {
+      return toast(faultText(fault));
+    }
+    toast(`Put back ${name}`);
+  });
+  return true;
+}
+
+// Keeps an edit that's replaced or closed unsaved a click away; `from` is the draft as it began, as JSON.
+function offerDraft(draft, from, sheet, again) {
+  if (!draft || JSON.stringify(draft) === from) return;
+  toast(`${draft.name.trim() || "What you were making"} wasn't saved`, () => {
+    if (heldByLock()) return;
+    if (!sheet.open) sheet.showModal();
+    again();
+  }, null, "Keep editing");
 }
 
 async function openTimers() {
@@ -4197,22 +4462,37 @@ function stepWords(command) {
   const words = macroStepKind(String(command?.type ?? "step")).label.toLowerCase();
   let what = command?.timer ?? command?.message ?? command?.look ?? command?.layout ?? command?.media
     ?? command?.text ?? command?.name;
-  if (what == null && command?.type === "show_cue") {
-    const pick = macroPicks("playlist item").find((one) => one.id === cuePlaceId(command));
-    what = pick?.name ?? (command.cue ? cueLabel(command.cue) : null);
+  if (command?.type === "show_cue" && command.cue) {
+    what = [named("playlists", command.from?.playlist)?.name, cueLabel(command.cue)].filter(Boolean).join(" · ");
   }
   if (what == null && command?.type === "seek" && command.position_ms != null) what = `${command.position_ms} ms`;
   if (what == null && command?.type === "set_transition" && command.screen) {
     const move = command.kind ? { kind: command.kind, ms: command.ms ?? 500 } : null;
     what = move ? `${command.screen} ${moveText(move)}` : command.screen;
   }
-  // Clear names its layers the way LiveCmd ClearLayers does: "all", or slide / media / audio.
-  if (what == null && command?.type === "clear") {
-    const layers = command.layers;
-    what = layers === "all" || layers == null ? "all"
-      : Array.isArray(layers) ? layers.join(", ") : null;
-  }
-  return typeof what === "string" ? `${words} ${what.length > 24 ? `${what.slice(0, 24)}…` : what}` : words;
+  if (command?.type === "clear") what = layersCleared(command.layers);
+  return typeof what === "string" ? `${words} ${what.length > 24 ? `${what.slice(0, 24)}…` : what}${stepGone(command) ? " (deleted)" : ""}` : words;
+}
+
+// What a clear takes off; one that names no layers leaves messages, props and lower thirds up.
+function layersCleared(layers) {
+  return layers == null ? "slide and media" : Array.isArray(layers) ? layers.join(", ").replaceAll("_", " ") : layers;
+}
+
+// The id a macro's step names that's no longer stored; none while its list still loads.
+function stepGone(step) {
+  const lists = {
+    timer: app.macTimers, message: app.macMessages, look: own.stored?.list && everyLook(),
+    layout: (step.type === "show_text" ? lay : stl).stored?.list, media: app.library.media?.list,
+  };
+  return Object.entries(lists).find(([field, list]) => step[field] && list && !list.some(({ id }) => id === step[field]))?.[0] ?? null;
+}
+
+// What a step holds that its picker doesn't list, as an option of its own, so opening a macro never changes it.
+function stepHeld(step, picked) {
+  if (step.show) return `${cueLabel(step.show.cue)}${step.show.from ? " (not in the playlist now)" : ""}`;
+  if (step.layers === "stored") return layersCleared(step.stored.layers);
+  return stepGone(step) ? `${picked} (deleted)` : named("media", picked)?.name ?? picked;
 }
 
 // Freeze and All screens are pinned at the top: they are the switches in the live column.
@@ -4272,10 +4552,18 @@ function macroStepKind(type) {
   return MACRO_STEP_KINDS.find((kind) => kind.type === type) ?? { type, label: type.replaceAll("_", " ") };
 }
 
-// A show_cue step's playlist place, as the step picker's option value.
+// Where a show_cue's item is in its playlist now, as the step picker's option value.
 function cuePlaceId(command) {
-  const from = command?.from;
-  return from ? `${from.playlist}@${from.at}` : "";
+  const same = macroPicks("playlist item").filter((one) => one.playlist === command?.from?.playlist && cueKey(one.cue) === cueKey(command.cue));
+  return (same.find((one) => one.at === command.from.at) ?? same[0])?.id ?? "stored";
+}
+
+// What a pick in a Show cue step puts up. The step holds the cue, not its place, so a playlist put in a new
+// order never swaps it, and the item it already shows keeps its slide.
+function cuePicked(step, place) {
+  const kept = [step.show, step.stored].find((one) => one && cuePlaceId(one) === place);
+  const pick = macroPicks("playlist item").find((one) => one.id === place);
+  return kept ?? (pick && { cue: pick.cue, slide: 0, from: { playlist: pick.playlist, at: pick.at } });
 }
 
 function stepCommand(step) {
@@ -4320,34 +4608,40 @@ function stepCommand(step) {
   }
   if (kind.needs === "layer") {
     // Match LiveCmd ClearLayers: `"all"`, or a one-layer list for slide / media / audio.
-    if (step.layers === "all") command.layers = "all";
-    else if (step.layers) command.layers = [step.layers];
-    else delete command.layers;
+    if (step.layers !== "stored") command.layers = step.layers === "all" ? "all" : [step.layers];
   }
   if (kind.needs === "prop" && step.media !== step.stored?.media) Object.assign(command, propShow(step.media));
   else if (kind.may === "prop" && step.media) command.media = step.media;
   else if (kind.may === "prop") delete command.media;
   else if (kind.needs === "playlist item") {
-    const pick = macroPicks("playlist item").find((one) => one.id === step.item);
-    if (pick && step.item !== cuePlaceId(step.stored)) {
-      command.cue = pick.cue;
-      command.slide = 0;
-      command.from = { playlist: pick.playlist, at: pick.at };
-    }
+    const now = macroPicks("playlist item").find((one) => one.id === cuePlaceId(step.show));
+    Object.assign(command, step.show, now && { from: { playlist: now.playlist, at: now.at } });
   }
   return command;
 }
 
 function resetMacDraft() {
   app.macDraft = { name: "", steps: [], edit: null };
+  app.macFrom = JSON.stringify(app.macDraft);
   $("#macNewName").value = "";
   sheetError($("#macNewErr"), null);
+}
+
+function leaveMacDraft() {
+  const { macDraft, macFrom } = app;
+  offerDraft(macDraft, macFrom, $("#sheetMacros"), () => {
+    Object.assign(app, { macDraft, macFrom });
+    app.drawn.macros = "";
+    renderMacros();
+  });
 }
 
 function macroDraftReady() {
   const draft = app.macDraft;
   return !!draft.name.trim() && draft.steps.length > 0
     && draft.steps.every((step) => {
+      // Show words has no menu to pick another layout from, so a deleted one doesn't hold Save.
+      if (stepGone(step) && step.type !== "show_text") return false;
       const needs = macroStepKind(step.type).needs;
       if (needs === "timer") return !!step.timer;
       if (needs === "message") return !!step.message;
@@ -4355,7 +4649,7 @@ function macroDraftReady() {
       if (needs === "layout") return !!step.layout;
       if (needs === "prop") return !!step.media;
       if (needs === "text") return !!(step.text && step.text.trim());
-      if (needs === "playlist item") return !!step.item;
+      if (needs === "playlist item") return !!step.show;
       if (needs === "name") return !!(step.name && step.name.trim());
       if (needs === "loop") return !!step.loop;
       if (needs === "position") return Number.isFinite(step.position_ms) && step.position_ms >= 0;
@@ -4421,16 +4715,18 @@ function renderMacroDraft() {
         el("div", { className: "grow" }, el("div", { className: "small" }, "Audience"), layersFor("audience")),
         el("div", { className: "grow" }, el("div", { className: "small" }, "Stream"), layersFor("stream")));
     } else if (picks) {
+      const picked = step.timer ?? step.message ?? step.look ?? step.layout ?? step.media ?? (step.show && cuePlaceId(step.show)) ?? step.loop ?? step.screen ?? step.layers;
+      const listed = macroPicks(picks);
+      if (picked && !listed.some(({ id }) => id === picked)) listed.push({ id: picked, name: stepHeld(step, picked) });
       const field = picks === "text" || picks === "name"
         ? el("input", { className: "input", type: "text", value: picks === "name" ? (step.name ?? "") : (step.text ?? ""),
           placeholder: picks === "name" ? "Name" : step.type === "stage_note" ? "Wrap up in 5" : "The words to show",
           autocomplete: "off", spellcheck: "false" })
         : el("select", { className: "input" },
           el("option", { value: "" }, kindInfo.may ? `Every ${picks}` : `Pick a ${picks}`),
-          ...macroPicks(picks).map((item) => {
+          ...listed.map((item) => {
             const option = el("option", { value: item.id }, item.name);
-            if (item.id === (step.timer ?? step.message ?? step.look ?? step.layout ?? step.media ?? step.item
-              ?? step.loop ?? step.screen ?? step.layers)) option.selected = true;
+            if (item.id === picked) option.selected = true;
             return option;
           }));
       field.addEventListener("input", () => {
@@ -4440,7 +4736,7 @@ function renderMacroDraft() {
         else if (picks === "look") step.look = field.value || undefined;
         else if (picks === "layout") step.layout = field.value || undefined;
         else if (picks === "prop") step.media = field.value || undefined;
-        else if (picks === "playlist item") step.item = field.value || undefined;
+        else if (picks === "playlist item") step.show = cuePicked(step, field.value);
         else if (picks === "loop") step.loop = field.value || undefined;
         else if (picks === "screen") {
           step.screen = field.value || undefined;
@@ -4489,9 +4785,9 @@ function renderMacroDraft() {
 // What a step that needs a timer, a message, a look, a stage layout, a playlist item, a loop mode,
 // a screen or a clear layer can pick from.
 function macroPicks(needs) {
-  if (needs === "timer") return app.macTimers;
-  if (needs === "look") return typeof everyLook === "function" ? everyLook() : LOOKS;
-  if (needs === "layout") return (typeof stl !== "undefined" && stl.stored?.list ? stl.stored.list : []).map(({ id, name }) => ({ id, name }));
+  if (needs === "timer") return [...app.macTimers ?? []];
+  if (needs === "look") return everyLook();
+  if (needs === "layout") return (stl.stored?.list ?? []).map(({ id, name }) => ({ id, name }));
   if (needs === "prop") return [...new Set([...app.props, ...app.upProps.map((prop) => prop.media)])].map((id) => named("media", id)).filter(Boolean);
   if (needs === "playlist item") {
     return shelfList("playlists").flatMap((playlist) => playlist.items
@@ -4505,10 +4801,10 @@ function macroPicks(needs) {
         cue,
       })));
   }
-  if (needs === "loop") return LOOP_PICKS;
+  if (needs === "loop") return [...LOOP_PICKS];
   if (needs === "screen") return Object.entries(MOVE_SCREENS).map(([id, name]) => ({ id, name }));
-  if (needs === "layer") return MACRO_CLEAR_LAYERS;
-  return app.macMessages;
+  if (needs === "layer") return [...MACRO_CLEAR_LAYERS];
+  return [...app.macMessages ?? []];
 }
 
 function renderMacros() {
@@ -4518,9 +4814,11 @@ function renderMacros() {
   emptyInto("macro", !list ? ["Loading", ""] : list.fault ? ["Can't read the macros", faultText(list.fault)]
     : !macros.length ? ["No macros of your own yet", "Make one below, like Clear all then start the sermon timer."] : null);
   const busy = app.link !== "up" || app.sending || app.live === null;
-  const draftKey = JSON.stringify([app.macDraft, ...["timer", "message", "look", "layout", "prop", "playlist item", "loop", "layer"]
-    .map((needs) => macroPicks(needs).map((one) => one.id))]);
-  const key = JSON.stringify([macros, PINNED_MACROS.map((m) => m.on()), busy, draftKey]);
+  // What's typed or picked in a step stays out of the key: drawing the steps again would take the focus out of them.
+  const { edit, steps } = app.macDraft;
+  const draftKey = JSON.stringify([edit, steps.length, steps.map(stepGone), ...["timer", "message", "look", "layout", "prop", "playlist item"]
+    .map((needs) => macroPicks(needs).map((one) => [one.id, one.name]))]);
+  const key = JSON.stringify([macros, macros.map((m) => m.commands.map(stepWords)), PINNED_MACROS.map((m) => m.on()), busy, draftKey]);
   if (app.drawn.macros === key) return;
   app.drawn.macros = key;
   const line = (id, name, what, run, note, stored) => {
@@ -4535,10 +4833,13 @@ function renderMacros() {
     if (stored) {
       const edit = el("button", { className: "btn sm", type: "button", disabled: app.link !== "up" }, "Edit");
       edit.dataset.act = "edit";
-      edit.addEventListener("click", () => editMacro(stored));
+      edit.addEventListener("click", () => {
+        leaveMacDraft();
+        editMacro(stored);
+      });
       const del = el("button", { className: "btn sm", type: "button", disabled: app.link !== "up" }, "Delete");
       del.dataset.act = "delete";
-      del.addEventListener("click", () => deleteMacro(stored.id));
+      del.addEventListener("click", () => deleteMacro(stored));
       kids.push(edit, del);
     }
     const row = el("div", {}, ...kids);
@@ -4564,7 +4865,7 @@ function editMacro(stored) {
       if (command.layout) step.layout = command.layout;
       if (command.media) step.media = command.media;
       if (command.text != null) step.text = command.text;
-      if (command.type === "show_cue" && command.from) step.item = cuePlaceId(command);
+      if (command.type === "show_cue") step.show = command;
       if (command.name != null) step.name = command.name;
       if (command.second != null) step.second = command.second;
       if (command.type === "set_loop") step.loop = !command.on ? "off" : command.soft ? "soft" : "on";
@@ -4578,14 +4879,13 @@ function editMacro(stored) {
         step.move = moveValue({ kind: command.kind, ms: command.ms ?? 500 });
       }
       if (command.type === "clear") {
-        const layers = command.layers;
-        step.layers = layers === "all" || layers == null ? "all"
-          : Array.isArray(layers) && layers.length === 1 && MACRO_CLEAR_LAYERS.some((one) => one.id === layers[0])
-            ? layers[0] : "all";
+        const layers = [command.layers].flat();
+        step.layers = layers.length === 1 && MACRO_CLEAR_LAYERS.some((one) => one.id === layers[0]) ? layers[0] : "stored";
       }
       return step;
     }),
   };
+  app.macFrom = JSON.stringify(app.macDraft);
   $("#macNewName").value = stored.name;
   sheetError($("#macNewErr"), null);
   app.drawn.macros = "";
@@ -4597,12 +4897,12 @@ async function addMacroStep() {
   const type = $("#macStepKind").value;
   const kind = macroStepKind(type);
   const step = { type };
-  if (kind.needs === "timer") step.timer = app.macTimers[0]?.id;
-  if (kind.needs === "message") step.message = app.macMessages[0]?.id;
+  if (kind.needs === "timer") step.timer = app.macTimers?.[0]?.id;
+  if (kind.needs === "message") step.message = app.macMessages?.[0]?.id;
   if (kind.needs === "look") step.look = macroPicks("look")[0]?.id;
   if (kind.needs === "layout") step.layout = macroPicks("layout")[0]?.id;
   if (kind.needs === "prop") step.media = macroPicks("prop")[0]?.id;
-  if (kind.needs === "playlist item") step.item = macroPicks("playlist item")[0]?.id;
+  if (kind.needs === "playlist item") step.show = cuePicked(step, macroPicks("playlist item")[0]?.id);
   if (kind.needs === "layer") step.layers = "all";
   if (kind.needs === "text") step.text = "";
   if (kind.needs === "name") step.name = "";
@@ -4647,22 +4947,16 @@ async function saveMacro() {
   renderMacros();
 }
 
-async function deleteMacro(id) {
-  sheetError($("#macroErr"), null);
-  try {
-    await invoke("macro_delete", { id });
-  } catch (fault) {
-    sheetError($("#macroErr"), fault);
-    return;
-  }
-  app.macroWrites += 1;
-  if (app.macroList?.list) {
-    app.macroList = { list: app.macroList.list.filter((m) => m.id !== id) };
-    app.macroNames = new Map(app.macroList.list.map((one) => [one.id, one.name]));
-  }
-  if (app.macDraft.edit === id) resetMacDraft();
-  app.drawn.macros = "";
-  renderMacros();
+async function deleteMacro({ id, name }) {
+  await deleteOffered("macros", { id, name }, $("#macroErr"), () => invoke("macro_delete", { id }), (gone) => invoke("macro_restore", { gone }), async () => {
+    app.macroWrites += 1;
+    await readMacroList();
+    const list = app.macroList.list ?? [];
+    app.macroNames = new Map(list.map((one) => [one.id, one.name]));
+    if (app.macDraft.edit === id && !list.some((one) => one.id === id)) resetMacDraft();
+    app.drawn.macros = "";
+    renderMacros();
+  });
 }
 
 async function runMacro(id) {
@@ -4688,25 +4982,17 @@ async function readMacroList() {
 async function openMacros() {
   if (app.link !== "up") return;
   app.macroList = null;
-  app.macTimers = [];
-  app.macMessages = [];
+  app.macTimers = null;
+  app.macMessages = null;
   app.drawn.macros = "";
   resetMacDraft();
   sheetError($("#macroErr"), null);
   $("#sheetMacros").showModal();
   renderMacros();
   await readMacroList();
-  try {
-    app.macTimers = (await invoke("timers")).timers ?? [];
-  } catch {
-    app.macTimers = [];
-  }
-  try {
-    app.macMessages = (await invoke("messages")).messages ?? [];
-  } catch {
-    app.macMessages = [];
-  }
-  if (typeof loadStageLayouts === "function") await loadStageLayouts();
+  app.macTimers = await invoke("timers").then((read) => read.timers, () => null);
+  app.macMessages = await invoke("messages").then((read) => read.messages, () => null);
+  await Promise.all([loadStageLayouts(), loadLayouts()]);
   renderMacros();
 }
 
@@ -4715,7 +5001,7 @@ const IMPORT_KINDS = {
   pro: "propresenter", pro6: "propresenter", pptx: "pptx", pdf: "pdf",
   png: "image", jpg: "image", jpeg: "image", webp: "image", bmp: "image", tif: "image", tiff: "image",
   mp4: "video", mov: "video", m4v: "video", lpbundle: "bundle", key: "keynote",
-  mp3: "audio", m4a: "audio", wav: "audio", aac: "audio", flac: "audio", ogg: "audio",
+  mp3: "audio", m4a: "audio", wav: "audio", aac: "audio", flac: "audio", ogg: "audio", aif: "audio", aiff: "audio",
 };
 const KEYNOTE_REFUSAL = "LivePresenter can't open Keynote files directly. In Keynote, choose File > Export To > PowerPoint and import that file. Your presenter notes come along. (PDF works too, without notes.)";
 // What each choice under Import lets the file picker show.
@@ -4847,7 +5133,7 @@ async function switchSlide(cue, i) {
       const off = was ? (s.off ?? []).filter((n) => n !== place.at) : [...new Set([...(s.off ?? []), place.at])].sort((a, b) => a - b);
       return { ...s, off: off.length ? off : undefined };
     });
-    await invoke("song_replace", { song: { ...fresh, sections } });
+    await invoke("song_replace", { song: { ...fresh, sections }, opened: fresh });
   } catch (fault) {
     toast(`The slide wasn't ${was ? "enabled" : "disabled"}: ${faultText(fault)}`);
     return;
@@ -4914,7 +5200,7 @@ function movesText(section) {
 
 function putGroupMoves(song, id, transition, transitions) {
   const sections = song.sections.map((s) => s.id !== id ? s : { ...s, transition, transitions });
-  return invoke("song_replace", { song: { ...song, sections } });
+  return invoke("song_replace", { song: { ...song, sections }, opened: song });
 }
 
 function editGroupMenu(at, id) {
@@ -5061,6 +5347,14 @@ function tilePicked() {
   return app.pressedTile && !!kind && kind !== "audio" && cueKey(liveCue()?.cue) !== cueKey(cue);
 }
 
+// On a focused chip or tile that isn't the pick, Return is its own click, which picks it.
+function returnShows() {
+  const button = document.activeElement?.closest("button");
+  const aimed = slideKeysHere() && aimedSlide() >= 0;
+  if (button?.matches(".jump")) return aimed && button.nextElementSibling.dataset.first === String(aimedSlide());
+  return button ? button.matches(".tile[aria-current=true]") && tilePicked() : aimed || tilePicked();
+}
+
 function editPencil(index) {
   const pen = el("span", { className: "pen", role: "button", title: "Edit words (⌘E)", ariaLabel: "Edit words" }, "✎");
   pen.addEventListener("click", (event) => {
@@ -5078,8 +5372,16 @@ function groupKind(id) {
 // A group the song gives a colour of its own shows in it; the rest take their kind's.
 function groupChip(id, className = "", tag = "span", sections = null) {
   const chip = el(tag, { className }, sectionLabel(id));
-  chip.style.setProperty("--gc", sections?.find((s) => s.id === id)?.color ?? `var(--g-${groupKind(id)})`);
+  const own = sections?.find((s) => s.id === id)?.color;
+  chip.style.setProperty("--gc", own ?? `var(--g-${groupKind(id)})`);
+  if (own) chip.style.setProperty("--gi", inkOn(own));
   return chip;
+}
+
+// The caption ink that reads best on a colour, black or white: they contrast alike at a luminance of 0.18.
+function inkOn(colour) {
+  const [r, g, b] = colour.match(/[\da-f]{2}/gi).map((part) => (parseInt(part, 16) / 255) ** 2.2);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.18 ? "var(--screen-ink)" : "var(--group-ink)";
 }
 
 const EDIT_SCREENS = {
@@ -5107,9 +5409,12 @@ function openEditor(shown) {
   if (locked()) return;
   closeQuick();
   app.drawn.edProgram = null;
-  const song = app.slides.song;
-  app.edit = {
+  const song = structuredClone(app.slides.song);
+  // Edits the engine doesn't have yet are taken up where they were left.
+  const left = app.unsaved.get(song.id);
+  app.edit = left ?? {
     song,
+    stored: app.slides.song,
     theme: song.theme ?? null,
     background: song.background ?? null,
     transpose: song.transpose ?? 0,
@@ -5130,19 +5435,23 @@ function openEditor(shown) {
   loadCanvasShape();
   const cue = app.pick.cue;
   const from = app.pick.from;
-  if (from && cue?.kind === "song" && cue.song === song.id) {
+  if (!left && from && cue?.kind === "song" && cue.song === song.id) {
     const e = app.edit;
     e.own = { theme: e.theme, background: e.background };
     e.svc = { playlist: from.playlist, at: from.at, on: Boolean(cue.theme || cue.background) };
     if (e.svc.on) Object.assign(e, { theme: cue.theme ?? e.theme, background: cue.background ?? e.background });
   }
-  Object.assign(app.edit, editKept());
+  if (left) left.leaving = false;
+  else {
+    Object.assign(app.edit, editKept());
+    const chords = song.sections.flatMap((s) => (s.chords ?? s.text).split("\n\n").filter((chunk) => chunk.trim()));
+    app.edit.chorded = new Map(editRows().map((r, i) => [r.key, chordCount([{ chords: chords[i] }])]));
+  }
   const picked = (app.edit.sung[cue?.arrangement] ?? app.edit.sung[""])[shown] ?? editLive()?.key;
   app.edit.at = editRows().find((r) => r.key === picked)?.at ?? app.edit.at;
   editAsText(false);
   setMode("edit");
-  renderEditor();
-  $("#canvas .txt")?.focus();
+  typeOnSlide(app.edit);
 }
 
 // A song left without a theme of its own follows the church's song theme, so a typo fix doesn't pin
@@ -5164,12 +5473,11 @@ const SLIDE_OWN = ["looks", "labels", "moves", "offs", "notes", "fires", "keys"]
 // A slide's key names it while the editor is open, however slides move around it; a copy gets its own.
 let slideKeys = 0;
 
-function editRows() {
-  return app.edit.sections.flatMap((s, si) => s.slides.map((text, i) => ({ id: s.id, at: [si, i], text, label: s.labels?.[i] ?? null, note: s.notes?.[i] ?? null, fire: s.fires?.[i] ?? null, off: Boolean(s.offs?.[i]), key: s.keys?.[i] })));
+function editRows(e = app.edit) {
+  return e.sections.flatMap((s, si) => s.slides.map((text, i) => ({ id: s.id, at: [si, i], text, label: s.labels?.[i] ?? null, note: s.notes?.[i] ?? null, fire: s.fires?.[i] ?? null, off: Boolean(s.offs?.[i]), key: s.keys?.[i] })));
 }
 
-function editedSong() {
-  const e = app.edit;
+function editedSong(e) {
   // A blank line would split a slide in two, so one slide's words never hold one.
   const sections = e.sections
     .map((s) => {
@@ -5183,12 +5491,7 @@ function editedSong() {
       return { id: s.id, text: kept.map((k) => k.text).join("\n\n"), translation: s.translation?.trim() || undefined, looks: own("items"), labels: own("label"), notes: own("note"), macros: own("macro"), transition: s.move || undefined, transitions: own("transition"), off: off.length ? off : undefined, color: s.color || undefined };
     })
     .filter((s) => s.text)
-    .map((s) => {
-      // Chords stay only on words left as they were; changed words would no longer match them.
-      const was = e.song.sections.find((o) => o.id === s.id);
-      const own = { ...s, theme: was?.theme };
-      return was?.chords && was.text === s.text ? { ...own, chords: was.chords } : own;
-    });
+    .map((s) => ({ ...s, theme: e.song.sections.find((o) => o.id === s.id)?.theme, chords: keptChords(e.song, s.id, s.text) }));
   const kept = new Set(sections.map((s) => s.id));
   const look = e.svc?.on ? e.own : e;
   const song = { ...e.song, sections, theme: look.theme ?? undefined, background: look.background ?? undefined, transpose: e.transpose || undefined, unfollowed: e.follow ? undefined : true };
@@ -5202,7 +5505,7 @@ function editedSong() {
 // leaving the song as every other service has it.
 function lookPicked(e) {
   if (e.svc?.on) saveServiceLook(e);
-  else saveEdit();
+  else saveEdit(e);
 }
 
 async function saveServiceLook(e) {
@@ -5244,23 +5547,85 @@ $("#edSvc").addEventListener("change", () => {
 // Each change is saved at once, so words typed just before the app or the screens stop are kept.
 // Saves run one at a time, and typing during a save queues one more with the latest words. One the
 // engine never got goes again once the screens answer (see poll).
-function saveEdit() {
-  const e = app.edit;
+function saveEdit(e = app.edit) {
+  app.unsaved.set(e.song.id, e);
   e.saved = "Saving";
-  $("#edSaved").textContent = e.saved;
+  showSaved(e);
   if (e.saving) { e.again = true; return; }
+  e.again = e.unsent = false;
+  const kept = editKept(e);
+  const song = editedSong(e);
+  // A slide deleted takes its chords with it, which needs no saying.
+  const had = editRows(e).reduce((n, r) => n + (e.chorded.get(r.key) ?? 0), 0);
+  const saved = had > chordCount(song.sections) ? "Saved. Some chords went with the words you changed" : "Saved";
+  e.saving = invoke("song_replace", { song, opened: e.stored })
+    .then((stored) => { app.liveSlidesFor = ""; Object.assign(e, kept, { stored, fault: null }); editLive(e.sung, e); return saved; },
+      (fault) => { e.unsent = fault?.kind !== "refused"; e.fault = e.unsent ? null : fault; return faultText(fault); })
+    .then((said) => { e.saving = null; if (e.again) saveEdit(e); else editSettled(e, said); });
+}
+
+function editSettled(e, said) {
+  e.saved = said;
+  if (!e.fault && !e.unsent && app.unsaved.get(e.song.id) === e) app.unsaved.delete(e.song.id);
+  showSaved(e);
+  if (app.mode === "edit" && app.edit === e) return;
+  if (app.pick.cue?.song === e.song.id && !app.quick) loadSlides(app.pick.cue);
+  tellUnsaved(e);
+}
+
+function tellUnsaved(e) {
+  if (!e.fault || app.unsaved.get(e.song.id) !== e) return;
+  toast(`Your last change to ${e.song.title} isn't saved: ${faultText(e.fault)}`, async () => {
+    if (app.mode === "edit" && !closeEditor()) return;
+    if (app.pick.cue?.song !== e.song.id) await pickCue({ kind: "song", song: e.song.id });
+    if (app.slides?.song?.id === e.song.id) openEditor();
+  }, null, "Open", 30000);
+}
+
+// A save refused because the song changed elsewhere asks which to keep; one refused for another reason
+// says so once the operator goes to leave.
+function showSaved(e) {
+  if (app.edit !== e) return;
+  const clash = e.fault?.code === "song_changed";
+  $("#edSaved").textContent = clash ? "Not saved" : e.saved;
+  $("#edFault").hidden = !clash && !(e.fault && e.leaving);
+  $("#edFaultText").textContent = clash ? "This song was changed somewhere else while you had it open. Your words are here but not saved." : `Your last change isn't saved: ${faultText(e.fault)}`;
+  $("#edKeep").hidden = !clash;
+  put($("#edTheirs"), clash ? "Use the other version" : "Leave without saving");
+}
+
+async function keepMine() {
+  const e = app.edit;
+  try {
+    e.stored = await invoke("song", { id: e.song.id });
+    saveEdit(e);
+  } catch (fault) {
+    showError(faultText(fault));
+  }
+}
+
+async function dropMine() {
+  const e = app.edit;
   e.again = false;
-  e.unsent = false;
-  const kept = editKept();
-  e.saving = invoke("song_replace", { song: editedSong() })
-    .then(() => { app.liveSlidesFor = ""; Object.assign(e, kept); editLive(e.sung, e); return "Saved"; }, (fault) => { e.unsent = fault?.kind !== "refused"; return faultText(fault); })
-    .then((said) => { e.saving = null; if (e.again) saveEdit(); else e.saved = said; if (app.edit === e) $("#edSaved").textContent = e.saved; });
+  app.unsaved.delete(e.song.id);
+  setMode("run");
+  if (app.pick.kind === "cue") await loadSlides(app.pick.cue);
+  if (e.fault?.code === "song_changed" && app.slides?.song?.id === e.song.id) openEditor();
+}
+
+// Waits until the words typed last are saved, trying once more any the engine never got; the first song whose
+// words still aren't, or undefined.
+async function settleEdits() {
+  for (const e of [...app.unsaved.values()]) {
+    if (e.unsent && !e.saving) saveEdit(e);
+    while (e.saving) await e.saving;
+  }
+  return app.unsaved.values().next().value;
 }
 
 // The key of each slide the engine shows for the song, in sung order, for its own order under "" and
 // for each named arrangement under its name, as a live item may sing either.
-function editSung() {
-  const e = app.edit;
+function editSung(e = app.edit) {
   const own = e.arrangement?.length ? e.arrangement : e.sections.map((s) => s.id);
   const keys = new Map(e.sections.map((s) => [s.id, s.slides.flatMap((text, i) => {
     const key = ((s.keys ??= [])[i] ??= ++slideKeys);
@@ -5271,9 +5636,9 @@ function editSung() {
 }
 
 // The song's sung order and each slide's words by its key, as they are when it's saved.
-function editKept() {
-  const sung = editSung();
-  return { sung, said: new Map(editRows().map((r) => [r.key, r.text.trim().replace(/\n\s*\n/g, "\n")])) };
+function editKept(e = app.edit) {
+  const sung = editSung(e);
+  return { sung, said: new Map(editRows(e).map((r) => [r.key, r.text.trim().replace(/\n\s*\n/g, "\n")])) };
 }
 
 // The order the editor's chips show and change: the picked named arrangement, else the song's own.
@@ -5358,12 +5723,8 @@ function noteLive(list) {
 // slides that are the same at either end, it's the one with its words if as many have them as did; with
 // fewer, its own words were changed, so it's still in its place if no slide came or went.
 function slideNow(was, at, now) {
-  const most = Math.min(was.length, now.length);
-  let head = 0;
-  while (head < most && was[head] === now[head]) head += 1;
+  const [head, tail] = sameEnds(was, now);
   if (at < head) return at;
-  let tail = 0;
-  while (tail < most - head && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail += 1;
   if (at >= was.length - tail) return at + now.length - was.length;
   const alike = (list) => list.flatMap((words, i) => (i >= head && i < list.length - tail && words === was[at] ? [i] : []));
   const had = alike(was);
@@ -5393,7 +5754,7 @@ function editLive(sung, e = app.edit) {
     return places[Math.min(e.liveRound, places.length - 1)] ?? null;
   };
   app.liveAt = { shown, text: live.slide.text, at: place(had) ?? -1, words };
-  return { key: e.liveSlide, slide: place(order(sung ?? editSung())) };
+  return { key: e.liveSlide, slide: place(order(sung ?? editSung(e))) };
 }
 
 // The engine keeps showing a slide as it was put live, so saved words reach the screens only when
@@ -5452,10 +5813,11 @@ function renderEditLive() {
 function wordsView(e, here, theme, cur) {
   const face = slide(here?.text || " ", editLook(e));
   const words = face.querySelector(".txt");
-  Object.assign(words, { contentEditable: "true", spellcheck: true });
+  Object.assign(words, { contentEditable: "plaintext-only", spellcheck: true });
   words.setAttribute("aria-label", "Slide words");
   words.textContent = here?.text ?? "";
   words.addEventListener("input", () => {
+    if (e.typing !== `words:${e.at}`) remember(e, `words:${e.at}`);
     const text = words.innerText.replace(/\n+$/, "");
     e.sections[e.at[0]].slides[e.at[1]] = text;
     const row = $$("#elist .erow")[cur];
@@ -5493,7 +5855,7 @@ function renderEditor() {
   markTooLong();
   $("#edScreenNote").textContent = EDIT_SCREENS[e.screen];
   $$("#edScreens [data-ls]").forEach((b) => b.setAttribute("aria-pressed", String(b.dataset.ls === e.screen)));
-  $("#canvas").replaceChildren(e.screen === "stage" ? stageView(here, rows[cur + 1]) : e.screen === "words" ? wordsView(e, here, theme, cur) : slideCanvas(e, here));
+  redraw($("#canvas"), e.screen === "stage" ? stageView(here, rows[cur + 1]) : e.screen === "words" ? wordsView(e, here, theme, cur) : slideCanvas(e, here));
   $("#edGroups").replaceChildren(...[...new Set([...e.sections.map((s) => s.id), ...GROUPS])].map((id) => {
     const button = el("button", { className: "gbtn", type: "button", "aria-pressed": String(here?.id === id) }, sectionLabel(id));
     button.style.setProperty("--gc", groupChip(id, "", "span", e.sections).style.getPropertyValue("--gc"));
@@ -5506,10 +5868,10 @@ function renderEditor() {
   }), ...(here ? groupColour(e, here.id) : []));
   $("#edUndo").disabled = !e.undo.length;
   $("#edRedo").disabled = !e.redo.length;
-  $("#edThemes").replaceChildren(...app.themes.map((t) => {
+  if (!sameInputs("edThemes", app.loaded, shownTheme(e), here?.text)) $("#edThemes").replaceChildren(...app.themes.map((t) => {
     const button = el("button", { className: "theme", type: "button", "aria-pressed": String(t.id === shownTheme(e)) }, slide(here?.text || t.name, t), tileName(t.name));
     button.dataset.theme = t.id;
-    button.addEventListener("click", () => { e.theme = t.id; renderEditor(); lookPicked(e); });
+    button.addEventListener("click", () => { app.edit.theme = t.id; renderEditor(); lookPicked(app.edit); });
     return button;
   }));
   const pictures = (app.library.media?.list ?? []).filter((item) => item.kind === "image" || item.kind === "video");
@@ -5519,7 +5881,7 @@ function renderEditor() {
     $("#edSvcName").textContent = named("playlists", e.svc.playlist)?.name ?? e.svc.playlist;
   }
   // A playlist item can only add a background, so None is the song's own choice.
-  $("#edBgs").replaceChildren(...[...(e.svc?.on ? [] : [{ id: null, name: "None" }]), ...pictures].map((item) => {
+  if (!sameInputs("edBgs", app.loaded, e.background, e.svc?.on)) $("#edBgs").replaceChildren(...[...(e.svc?.on ? [] : [{ id: null, name: "None" }]), ...pictures].map((item) => {
     const button = el("button", { className: "gbtn", type: "button", "aria-pressed": String(item.id === e.background) }, item.name);
     if (item.id) {
       button.dataset.media = item.id;
@@ -5528,7 +5890,7 @@ function renderEditor() {
       mediaThumb(item.id).then((url) => { if (url) picture.src = url; });
       button.prepend(picture);
     }
-    button.addEventListener("click", () => { e.background = item.id; renderEditor(); lookPicked(e); });
+    button.addEventListener("click", () => { app.edit.background = item.id; renderEditor(); lookPicked(app.edit); });
     return button;
   }), el("button", { className: "btn sm", type: "button", id: "edBgPick" }, "From a file…"));
   $("#edKeyBox").hidden = !e.song.sections.some((s) => s.chords);
@@ -5564,7 +5926,7 @@ function renderEditor() {
   moveOptions($("#edMove"), here ? `As every ${sectionLabel(here.id)} slide` : "As its group", own);
   $("#edGroupMove").disabled = $("#edMove").disabled = !here;
   if (own) $("#edOwnMove").open = true;
-  $("#edSaved").textContent = e.saved;
+  showSaved(e);
   renderEditLive();
 }
 
@@ -5622,10 +5984,10 @@ function addSlide(copy) {
   remember(e);
   const [si, i] = e.at;
   const section = e.sections[si];
-  section.slides.splice(i + 1, 0, copy ? section.slides[i] : "New slide");
+  section.slides.splice(i + 1, 0, copy ? section.slides[i] : "");
   for (const list of SLIDE_OWN) section[list]?.splice(i + 1, 0, copy && list !== "keys" && section[list][i] ? structuredClone(section[list][i]) : null);
   e.at = [si, i + 1];
-  renderEditor();
+  typeOnSlide(e);
   saveEdit();
 }
 
@@ -5820,20 +6182,32 @@ function textTyped() {
   const sections = textSections($("#edText").value, e.sections[0]?.id ?? "verse-1");
   const ids = sections.map((s) => s.id);
   carryKeys(e, sections);
-  if (e.arrangement) e.arrangement = [...e.arrangement.filter((id) => ids.includes(id)), ...ids.filter((id) => !e.sections.some((s) => s.id === id))];
-  // Typed as text, a group keeps its slides' own boxes, labels and transitions in order.
-  e.sections = sections.map((s) => {
-    const was = e.sections.find((o) => o.id === s.id);
-    return { ...s, translation: was?.translation, ...Object.fromEntries(SLIDE_OWN.map((list) => [list, was?.[list]?.slice(0, s.slides.length)])), keys: s.keys, color: was?.color ?? null };
-  });
+  // What a slide or group has besides its words is taken from the song as this typing began, so one cut to
+  // paste elsewhere has it again.
+  const start = JSON.parse(e.undo.at(-1));
+  if (start.arrangement) e.arrangement = [...start.arrangement.filter((id) => ids.includes(id)), ...ids.filter((id) => !start.sections.some((s) => s.id === id))];
+  const own = new Map(start.sections.flatMap((s) => s.slides.flatMap((_, i) => (s.keys?.[i] ? [[s.keys[i], SLIDE_OWN.map((list) => s[list]?.[i] ?? null)]] : []))));
+  e.sections = sections.map((s) => ({
+    ...start.sections.find((o) => o.id === s.id), ...s,
+    ...Object.fromEntries(SLIDE_OWN.map((list, at) => [list, s.keys.map((key) => own.get(key)?.[at] ?? null)])), keys: s.keys,
+  }));
   e.at = [0, 0];
   renderEditor();
   saveEdit();
 }
 
+// True once it has left. A change the engine refused holds the editor open, except when the app is locked.
 function closeEditor() {
+  const e = app.edit;
+  if (e.fault && !locked()) {
+    e.leaving = true;
+    showSaved(e);
+    $("#edTheirs").focus();
+    return false;
+  }
   setMode("run");
   if (app.pick.kind === "cue") loadSlides(app.pick.cue);
+  return true;
 }
 
 // The colour of the picked slide's group, for its label here and on the operator's slides.
@@ -5915,13 +6289,19 @@ async function importPictureFile(file) {
 // Imports the picked file under the missing item's own id, so every playlist, layout and macro
 // naming it finds it again.
 async function relinkPicked(cue, file) {
-  if (!file || !cueWarning(cue)?.relink) return;
+  const id = cueWarning(cue)?.relink;
+  const kinds = app.missingMedia?.get(id)?.kinds;
+  if (!file || !kinds) return;
+  if (!kinds.includes(fileKind(file.name))) {
+    const fits = new Intl.ListFormat("en", { type: "disjunction" }).format(kinds.map((kind) => KIND_WORDS[kind]));
+    return showError(`${file.name} can't go there${fits ? `; pick ${fits}` : ""}.`);
+  }
   const name = labelFor(file.name.replace(/\.[^.]*$/, ""));
   $("#relinkBtn").disabled = true;
   let item;
   try {
     const upload = await sendPicked(file);
-    item = await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": cue.media, "x-name": encodeURIComponent(name) } });
+    item = await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": id, "x-name": encodeURIComponent(name) } });
   } catch (fault) {
     showError(faultText(fault));
     $("#relinkBtn").disabled = false;
@@ -5935,25 +6315,31 @@ async function relinkPicked(cue, file) {
 
 // Every missing item a file in the picked folder, or a folder in it, is named for comes back under
 // its own id, as Relink… brings one back; after a move to another Mac or drive one folder usually
-// holds them all.
+// holds them all. Only a file of the kind the item was comes back; when the engine doesn't know that,
+// one of a kind that fits does, unless files of two kinds share the name.
 async function relinkFolder(files) {
-  const takes = /\.(png|jpe?g|webp|bmp|tiff?|mp4|mov|m4v|pptx|pdf)$/i;
   const arriving = new Set(sharedMedia().filter((item) => !item.problem).map((item) => item.id));
-  const missing = [...(app.missingMedia ?? [])].filter((id) => !arriving.has(id));
+  const missing = [...(app.missingMedia?.values() ?? [])].filter((item) => !arriving.has(item.media));
   if (!files.length || !missing.length) return;
   const byId = new Map();
   for (const file of files) {
-    if (!takes.test(file.name) || file.name.startsWith(".")) continue;
+    if (!KIND_WORDS[fileKind(file.name)] || file.name.startsWith(".")) continue;
     const id = mediaSlug(file.name.replace(/\.[^.]*$/, ""));
-    if (!byId.has(id)) byId.set(id, file);
+    byId.set(id, [...(byId.get(id) ?? []), file]);
   }
   $("#relinkAllBtn").disabled = true;
   let found = 0;
   const refused = [];
   const came = [];
-  for (const id of missing) {
-    const file = byId.get(id);
+  for (const { media: id, kinds, was } of missing) {
+    const wanted = kinds.includes(was) ? [was] : kinds;
+    const fits = (byId.get(id) ?? []).filter((one) => wanted.includes(fileKind(one.name)));
+    const file = fits[0];
     if (!file) continue;
+    if (fits.some((one) => fileKind(one.name) !== fileKind(file.name))) {
+      refused.push(`${new Intl.ListFormat("en").format(fits.map((one) => one.name))} have the same name, so pick the right one with Relink….`);
+      continue;
+    }
     try {
       const upload = await sendPicked(file);
       came.push(await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": id, "x-name": encodeURIComponent(labelFor(file.name.replace(/\.[^.]*$/, ""))) } }));
@@ -6422,6 +6808,7 @@ async function findBatchDupes(songsCame) {
 }
 
 async function openDuplicates() {
+  if (heldByLock()) return;
   if (!$("#sheetDupes").open) $("#sheetDupes").showModal();
   $("#dupesSaid").textContent = "Looking for songs that came in more than once…";
   $("#dupesList").replaceChildren();
@@ -6445,7 +6832,7 @@ function renderDupes() {
   $("#dupesList").replaceChildren(...groups.map((group, g) => {
     const rows = group.songs.map((song, n) => {
       const said = [song.ccli ? `CCLI ${song.ccli}` : null, song.cued ? `in ${many(song.cued, "playlist item")}` : "in no playlist", n ? `${song.alike}% alike` : null];
-      return el("label", {}, el("input", { type: "radio", name: `dupe-${g}`, value: song.song, checked: n === 0 }),
+      return el("label", {}, el("input", { type: "radio", name: `dupe-${g}`, value: song.song, checked: song.song === (group.keep ?? group.songs[0].song), onchange: () => { group.keep = song.song; } }),
         el("span", { className: "grow" }, el("span", { className: "k" }, song.title), el("br"), el("span", { className: "v" }, said.filter(Boolean).join(" · "))));
     });
     const merge = el("button", { className: "btn", type: "button" }, "Merge");
@@ -6455,9 +6842,8 @@ function renderDupes() {
 }
 
 async function mergeDupes(group, button) {
-  const at = (app.dupes ?? []).indexOf(group);
-  if (at < 0) return;
-  const keep = $(`#dupesList input[name="dupe-${at}"]:checked`)?.value ?? group.songs[0].song;
+  if (!app.dupes?.includes(group)) return;
+  const keep = group.keep ?? group.songs[0].song;
   const merge = group.songs.map((song) => song.song).filter((id) => id !== keep);
   button.disabled = true;
   let merged;
@@ -6628,7 +7014,7 @@ async function applyTheme(theme, target) {
     if (target.where === "playlist") storePlaylist(await invoke("playlist_theme", { id: target.playlist, theme: theme.id }));
     else {
       const fresh = await invoke("song", { id: target.song });
-      await invoke("song_replace", { song: target.where === "song"
+      await invoke("song_replace", { opened: fresh, song: target.where === "song"
         ? { ...fresh, theme: theme.id }
         : { ...fresh, sections: fresh.sections.map((s) => (s.id === target.section ? { ...s, theme: theme.id } : s)) } });
     }
@@ -6663,7 +7049,7 @@ function themeShelf() {
     const open = async (event) => {
       event.preventDefault();
       app.starters ??= await invoke("theme_starters").catch(() => undefined);
-      const { song, playlist } = themeTargets();
+      const { song, playlist } = libraryReady() ? themeTargets() : {};
       const targets = [
         ...(song ? song.sections.map((s) => sectionTarget(song, s.id)) : []),
         ...(song ? [{ where: "song", song: song.id, label: song.title }] : []),
@@ -6672,7 +7058,7 @@ function themeShelf() {
       openMenu(menuAt(event, button), [
         { head: targets.length ? `Use ${theme.name} for` : "Open a song or a playlist to use this theme for it" },
         ...targets.map((target) => ({ label: target.label, run: () => applyTheme(theme, target) })),
-        { label: "Edit theme…", run: () => editTheme(theme) },
+        ...(libraryReady() ? [{ label: "Edit theme…", run: () => editTheme(theme) }] : []),
         ...(app.starters?.includes(theme.id) || !libraryReady() ? [] : [{ label: "Delete", run: () => deleteTheme(theme) }]),
       ]);
     };
@@ -6688,7 +7074,7 @@ function targetMenu(at, targets, lead = []) {
 }
 
 function themeItems(at, targets) {
-  return targets.length && app.themes.length ? [
+  return targets.length && app.themes.length && libraryReady() ? [
     { head: "Apply theme to" },
     ...targets.map((target) => ({ label: `${target.label}…`, run: () => openMenu(at, [
       { head: `Apply to ${target.label}` },
@@ -6749,9 +7135,8 @@ $("#themeUsePlaylist").addEventListener("click", () => useTheme("playlist"));
 $("#themeEditBtn").addEventListener("click", () => { const theme = themeById(app.themeUse); if (theme) editTheme(theme); });
 
 async function setSongTheme(theme) {
-  const { song_theme: _, ...rest } = app.settings ?? {};
   try {
-    await saveSettings({ ...rest, ...(theme ? { song_theme: theme } : {}) });
+    await saveSettings({ song_theme: theme || null });
     if (app.pick.kind === "cue" && app.pick.cue?.kind === "song") loadSlides(app.pick.cue);
   } catch (fault) {
     toast(`The songs' theme wasn't changed: ${faultText(fault)}`);
@@ -7171,7 +7556,7 @@ function keepPeople(people) {
 
 async function keepSettings(change, what) {
   try {
-    await saveSettings({ ...app.settings, ...change });
+    await saveSettings(change);
   } catch (fault) {
     toast(`${what} wasn't changed: ${faultText(fault)}`);
   }
@@ -7270,20 +7655,17 @@ async function storeMessage(name, text) {
 async function deleteMessage() {
   const msg = pickedMessage();
   if (!msg || locked() || app.link !== "up") return;
-  sheetError($("#pageErr"), null);
-  try {
-    await invoke("message_delete", { id: msg.id });
-  } catch (fault) {
-    sheetError($("#pageErr"), fault);
-    return;
-  }
-  const rest = (app.messages?.list ?? []).filter((kept) => kept.id !== msg.id);
-  app.messages = { list: rest };
-  app.msgPick = rest[0]?.id ?? null;
-  app.msgValues = {};
-  app.drawn.page = "";
-  renderPage();
-  if (app.msgPick) $("#msgFields input")?.focus();
+  const gone = await deleteOffered("messages", msg, $("#pageErr"), () => invoke("message_delete", { id: msg.id }), (back) => invoke("message_restore", { gone: back }), async () => {
+    const list = (await invoke("messages")).messages;
+    app.messages = { list };
+    if (!pickedMessage()) {
+      app.msgPick = list[0]?.id ?? null;
+      app.msgValues = {};
+    }
+    app.drawn.page = "";
+    renderPage();
+  });
+  if (gone && app.msgPick) $("#msgFields input")?.focus();
 }
 
 async function showPage() {
@@ -7493,7 +7875,7 @@ function renderSoundCue() {
   $("#soundAll").disabled = !up || app.audio === undefined;
   $("#soundAll").textContent = `Play all ${all.length} in order`;
   const list = app.audio?.media ?? [];
-  $("#soundFade").disabled = !up || !playing || app.audio.fading_out;
+  $("#soundFade").disabled = !up || (app.audio !== undefined && (!playing || app.audio.fading_out));
   $("#soundNow").textContent = !playing ? "Not playing"
     : app.audio.fading_out ? "Fading out"
     : list.length > 1 ? `Track ${playing.index + 1} of ${list.length}: ${named("media", playing.media)?.name ?? playing.media}; the list starts again after the last`
@@ -7791,9 +8173,10 @@ function stageKey() {
   return JSON.stringify([liveKey(), app.timers[0]?.text ?? null, Math.floor(Date.now() / 60000), app.mode === "setup"]);
 }
 
-async function loadStage(key) {
+async function loadStage(key, shows) {
   let url;
   let two = null;
+  app.stageLoading = true;
   try {
     url = await pngFrame("stage_frame");
     if (app.mode === "setup") two = await pngFrame("stage_frame", { screen: "stage_two" });
@@ -7801,8 +8184,11 @@ async function loadStage(key) {
     if (url) dropFrame(url);
     if (app.stageFor === key) app.stageFor = "";
     return;
+  } finally {
+    app.stageLoading = false;
   }
-  if (app.stageFor !== key) {
+  if (liveKey() !== shows) {
+    if (app.stageFor === key) app.stageFor = "";
     dropFrame(url);
     if (two) dropFrame(two);
     return;
@@ -7921,11 +8307,11 @@ async function loadLiveSlides(cue, key) {
 
 function followLive() {
   if (app.link !== "up" || app.live === null) return;
-  if (app.stageFor !== stageKey()) {
+  if (app.stageFor !== stageKey() && !app.stageLoading) {
     app.stageFor = stageKey();
-    loadStage(app.stageFor);
+    loadStage(app.stageFor, liveKey());
   }
-  // A playing video asks for a new picture every poll, so each waits for the last; on a busy Mac
+  // A playing video or a running timer asks for a new picture every poll, so each waits for the last; on a busy Mac
   // a picture can take longer than a poll, and asking again would only queue more.
   const words = frameKey(app.wordsShow);
   if (app.wordsFor !== words && !app.wordsLoading) {
@@ -7938,11 +8324,11 @@ function followLive() {
     loadFrame(key, liveKey(), app.frame?.key === liveKey() && !app.frameMoving);
   }
   const cue = liveCue()?.cue;
-  if (app.liveSlidesFor !== cueKey(cue)) {
-    app.liveSlidesFor = cueKey(cue);
+  if (app.liveSlidesFor !== slidesKey(cue)) {
+    app.liveSlidesFor = slidesKey(cue);
     loadLiveSlides(cue, app.liveSlidesFor);
   }
-  if (app.liveSlidesOf === cueKey(cue)) noteLive(app.liveSlides);
+  if (app.liveSlidesOf === slidesKey(cue)) noteLive(app.liveSlides);
 }
 
 // Whether the video that was playing has just reached its end, still live, and is set to go on to
@@ -7971,11 +8357,11 @@ function fromPart(place) {
   return place ? { from: { playlist: place.playlist, at: place.at } } : {};
 }
 
-// A Stream Deck or the phone stepped into another playlist item, so the place the engine reached
-// becomes this Mac's too.
-function adoptLiveFrom() {
+// Next, a Stream Deck or the phone moved to another playlist item, which may hold the same song
+// again, so the place the engine reached becomes this Mac's too.
+function adoptLiveFrom(was) {
   const live = liveCue();
-  if (!live?.from || app.liveFrom?.key === cueKey(live.cue)) return;
+  if (!live?.from || (app.liveFrom?.key === cueKey(live.cue) && (!was || sameJson(was, live.from)))) return;
   keepLiveFrom({ ...live.from, key: cueKey(live.cue) });
 }
 
@@ -8023,7 +8409,7 @@ async function step(delta) {
   }
   const live = liveCue();
   keepTime(was, live, at);
-  if (live?.from && cueKey(live.cue) !== cueKey(was.cue) && app.pick.kind === "cue") pickCue(live.cue, live.from);
+  if (live?.from && (cueKey(live.cue) !== cueKey(was.cue) || !sameJson(live.from, was.from)) && app.pick.kind === "cue") pickCue(live.cue, live.from);
   if (live?.slide.kind === "video" && !app.video?.playing) send({ area: "live", type: "play" });
   const skipped = skippedBetween(was.from, live?.from);
   const said = (cues, one, more) => {
@@ -8121,7 +8507,7 @@ async function logoFromFile(file) {
 async function setLogo(media) {
   const up = logoLive() ? app.logo : null;
   try {
-    await saveSettings({ ...app.settings, logo: media });
+    await saveSettings({ logo: media });
     app.logo = media;
     if (up && up !== media) {
       if (media) await send({ area: "live", type: "show_prop", media });
@@ -8136,7 +8522,7 @@ async function setLogo(media) {
 
 // Fade out, and F5 as ProPresenter's Clear audio, fade the music out over two seconds.
 async function fadeSound() {
-  if (!app.audio?.playing || app.audio.fading_out) return;
+  if (app.audio && (!app.audio.playing || app.audio.fading_out)) return;
   await soundCommand("audio_stop", { stop: { fade_ms: 2000 } });
   setTimeout(() => soundCommand("audio_status"), 2300);
 }
@@ -8186,6 +8572,7 @@ function linkFrom(fault) {
     case "not_running": case "no_home": return "down";
     case "bad_token": return "badToken";
     case "refused": return fault.status === 401 || fault.status === 403 ? "refused" : "up";
+    case "other_version": return "otherVersion";
     default: return "lost";
   }
 }
@@ -8250,11 +8637,12 @@ function wentUpBeside(state) {
 function took(state) {
   // After a clear, Next goes on from the slide it took off, as Space does in ProPresenter.
   if (app.live?.type === "cue" && state?.live?.type === "nothing") app.resume = app.live;
-  else if (state?.live?.type !== "nothing") app.resume = null;
+  else if (state && state.live?.type !== "nothing") app.resume = null;
   const now = state?.live;
   if (now?.type === "cue" && !now.from && (now.cue.kind === "media" || now.cue.kind === "input")) app.setAside = app.live?.type === "cue" && app.live.from ? app.live : app.setAside;
   else if (now?.type === "cue" || now?.type === "text") app.setAside = null;
   if ((state?.live && state.live.type !== "nothing" && wentUp(state.live) !== wentUp(app.live)) || (state && wentUpBeside(state))) dropPlUndo();
+  const from = liveCue()?.from;
   app.live = state?.live ?? null;
   app.background = state?.background ?? null;
   app.message = state?.message ?? null;
@@ -8265,11 +8653,21 @@ function took(state) {
   app.video = state?.video ?? null;
   app.level = state?.sound ?? null;
   app.lostInput = state?.lost_input;
+  const lostSound = () => `${!!app.audio?.output_lost} ${!!app.audio?.video_output_lost}`;
+  const soundLost = lostSound();
   if (state && app.audio !== undefined) app.audio = state.audio ?? NO_AUDIO;
+  // The outputs are read again first, as one unplugged or chosen on another Mac changes which to name.
+  if (lostSound() !== soundLost) loadSound();
   app.videoAt = performance.now();
   app.screens = { ...PLAIN_SCREENS, ...state?.screens };
+  // A clicker or remote sets a slide's macro off too, so every answer is looked at, but not one from before the app opened.
+  const stop = state?.macro_stopped;
+  if (stop && app.macroStops !== undefined && stop.count !== app.macroStops) {
+    toast(`The macro ${app.macroNames?.get(stop.macro) ?? stop.macro} didn't finish: ${stop.detail}`, false, null, "Undo", 8000);
+  }
+  if (state) app.macroStops = stop?.count ?? 0;
   renderMoves();
-  adoptLiveFrom();
+  adoptLiveFrom(from);
   if (state) app.soundAt = state.landed && state.landed.playlist === app.liveFrom?.playlist ? state.landed.at : null;
   if (state) keepShown(screensNow(), state);
   renderEditLive();
@@ -8278,6 +8676,7 @@ function took(state) {
 async function poll() {
   if (app.polling) return;
   app.polling = true;
+  invoke("engine_notice").then((notice) => { app.notice = notice; }, () => {});
   const epoch = app.epoch;
   const was = app.link;
   try {
@@ -8292,7 +8691,7 @@ async function poll() {
       const live = liveCue();
       if (live?.from && app.pick.kind === "words") pickCue(live.cue, live.from);
     }
-    if (app.edit?.unsent && !app.edit.saving) saveEdit();
+    if (!locked()) for (const e of app.unsaved.values()) if (e.unsent && !e.saving) saveEdit(e);
   } catch (fault) {
     if (epoch !== app.epoch) return;
     app.link = linkFrom(fault);
@@ -8430,7 +8829,7 @@ async function send(command) {
   } catch (fault) {
     refused = fault;
     showError(faultText(fault));
-    if (fault?.kind && fault.kind !== "refused") app.link = linkFrom(fault);
+    if (fault?.kind && !["refused", "other_version"].includes(fault.kind)) app.link = linkFrom(fault);
   } finally {
     app.sending = false;
     renderLink();
@@ -8646,12 +9045,19 @@ function toast(text, undo, done, act = "Undo", ms) {
   settleToast();
   app.toastUndo = typeof undo === "function" ? undo : null;
   app.toastDone = done ?? null;
+  hostToast();
   $("#toastText").textContent = text;
   $("#toastUndo").hidden = !undo;
   $("#toastAct").textContent = act;
   $("#toastUndo kbd").hidden = !!app.toastUndo;
   $("#toast").classList.add("on");
   armToast(ms ?? (undo ? 8000 : 2600));
+}
+
+// An open sheet covers the page and takes its clicks, so the toast sits inside it.
+function hostToast() {
+  const host = $$("dialog[open]").at(-1) ?? document.body;
+  if ($("#toast").parentElement !== host) host.append($("#toast"));
 }
 
 // The toast's clock stops while the pointer or the focus is on it, so its Undo can't go while
@@ -8703,7 +9109,7 @@ function hideToast() {
 function settleToast() {
   const done = app.toastDone;
   app.toastDone = null;
-  done?.();
+  return done?.();
 }
 
 function setAppearance(mode) {
@@ -8749,6 +9155,7 @@ function setThumbs(size) {
 
 function setMode(mode) {
   if (locked() && mode !== "run") return;
+  if (app.mode === "edit" && mode !== "edit") tellUnsaved(app.edit);
   app.mode = mode;
   if (mode !== "edit") {
     app.reportBack = null;
@@ -8765,9 +9172,15 @@ function setMode(mode) {
   if (mode === "setup" && app.pane === "screens") { loadNeeds(); loadDisplays(); }
 }
 
-// The app keeps the lock in the engine home, so quitting the app doesn't unlock it.
+// The app keeps the lock in the engine home, so quitting the app doesn't unlock it. While it's on
+// the app's Rust side refuses every command that changes anything, and `invoke` says so.
 function locked() {
   return app.locked === true;
+}
+
+function heldByLock() {
+  if (locked()) toast("The app is locked. Unlock it to change this.");
+  return locked();
 }
 
 function renderLock() {
@@ -8775,6 +9188,12 @@ function renderLock() {
   if (on) document.documentElement.dataset.locked = "";
   else delete document.documentElement.dataset.locked;
   $("#lockChip").hidden = !on;
+  if (on) {
+    for (const sheet of $$("dialog[open]")) sheet.close();
+    closeMenu();
+    app.welcome = null;
+    $("#welcome").hidden = true;
+  }
   if (on && app.mode === "edit") closeEditor();
   else if (on && app.mode !== "run") setMode("run");
 }
@@ -8783,7 +9202,7 @@ async function loadLock() {
   try {
     app.locked = await invoke("lock_state");
   } catch {
-    app.locked = false;
+    app.locked = true;
   }
   renderLock();
 }
@@ -8799,6 +9218,13 @@ async function lockNow(event) {
   const why = !password ? "Type a password to unlock with." : password !== $("#lockAgain").value ? "The two passwords aren't the same." : "";
   lockSays("#lockErr", why);
   if (why) return;
+  // Words not saved yet and a delete still waiting on its Undo go through before the lock would refuse them.
+  const unsaved = await settleEdits();
+  if (unsaved) {
+    lockSays("#lockErr", `Lock the app once the words typed in ${unsaved.song.title} are saved: ${unsaved.saved}`);
+    return;
+  }
+  await settleToast();
   try {
     await invoke("lock_set", { password });
   } catch (fault) {
@@ -8819,14 +9245,14 @@ function openUnlock() {
 
 async function unlock(event) {
   event.preventDefault();
-  let opened = false;
+  let tried;
   try {
-    opened = await invoke("lock_open", { password: $("#unlockPass").value });
+    tried = await invoke("lock_open", { password: $("#unlockPass").value });
   } catch (fault) {
     lockSays("#unlockErr", fault.detail ?? "The lock couldn't be read.");
     return;
   }
-  if (!opened) {
+  if (tried === "wrong") {
     lockSays("#unlockErr", "That isn't the password.");
     $("#unlockPass").select();
     return;
@@ -8834,6 +9260,7 @@ async function unlock(event) {
   $("#sheetUnlock").close();
   app.locked = false;
   renderLock();
+  if (tried === "damaged") toast("The lock's file was damaged, so any password opened it. Set the lock again in Setup, under Volunteer lock.", undefined, undefined, undefined, 8000);
 }
 
 // The pairing code shows only while someone is looking at it.
@@ -8958,13 +9385,16 @@ async function loadDisplays() {
   }
   renderSetup();
   renderLost();
+  welcomeDisplays();
 }
 
 async function displayChoose(screen, placement) {
+  app.displayRefused = null;
+  renderSetup();
   try {
     app.displays = await invoke("screen_display_choose", { choice: { screen, placement } });
   } catch (fault) {
-    app.displays = { ...app.displays, fault };
+    app.displayRefused = { screen, fault };
   }
   renderSetup();
   renderLost();
@@ -8998,7 +9428,7 @@ function displayPicker(screen, up) {
   return el("div", { className: "shows-on" },
     el("div", { className: "pattern" }, el("span", { className: "k small" }, "Shows on"), select, full),
     ...(why ? [el("p", { className: "small", role: "status" }, why)] : []),
-    ...(displays.fault ? [el("p", { className: "fault", role: "status" }, faultText(displays.fault))] : []));
+    ...(app.displayRefused?.screen === screen ? [el("p", { className: "fault", role: "status" }, faultText(app.displayRefused.fault))] : []));
 }
 
 async function loadSound() {
@@ -9106,7 +9536,7 @@ async function loadHeard() {
 // The speech model's state in words, or none once it's ready.
 function speechText(speech) {
   switch (speech?.state) {
-    case "fetching": return `Getting the speech model, once: ${speech.percent}%`;
+    case "fetching": return `Getting the speech model, once: ${speech.percent}% of 574 MB`;
     case "loading": return "Loading the speech model…";
     case "failed": return `The speech model isn't ready: ${speech.why}`;
     default: return null;
@@ -9158,6 +9588,7 @@ async function singerChoose(event) {
   try {
     app.singer = await invoke("singer_choose", { choice: { device: input.value || null, channel } });
   } catch (fault) {
+    delete input.dataset.drawn;
     $("#singerErr").textContent = faultText(fault);
     $("#singerErr").hidden = false;
   }
@@ -9174,6 +9605,7 @@ async function soundChoose(event) {
   try {
     app.sound = await invoke("audio_output_choose", { choice: { device: output.value || null, video, pair } });
   } catch (fault) {
+    delete output.dataset.drawn;
     $("#soundErr").textContent = faultText(fault);
     $("#soundErr").hidden = false;
   }
@@ -9181,30 +9613,39 @@ async function soundChoose(event) {
   renderLost();
 }
 
-// A projector or sound output chosen for the service that is unplugged, named in the status bar in every mode,
-// so the operator in Run learns the room went dark or silent without opening Setup.
+// A projector or sound output chosen for the service that is unplugged, or a DeckLink or NDI output that
+// failed, named in the status bar in every mode, so the operator in Run learns the room went dark or silent without opening Setup.
 function lostOutputs() {
   if (app.link !== "up") return [];
   const screens = (app.displays?.screens ?? [])
     .filter((s) => s.chosen.to === "display" && !s.chosen.connected)
-    .map((s) => ({ name: s.chosen.name, gone: mirroring() ? "can't be used while macOS mirrors this Mac's screen" : "unplugged", what: `the ${SCREEN_NAMES[s.screen] ?? s.screen} screen shows nowhere`, pane: "screens" }));
+    .map((s) => ({ line: `${s.chosen.name} ${mirroring() ? "can't be used while macOS mirrors this Mac's screen" : "unplugged"}: the ${SCREEN_NAMES[s.screen] ?? s.screen} screen shows nowhere`, pane: "screens" }));
   const sound = [[app.sound?.chosen, "nothing plays"], [app.sound?.video, "video sound doesn't play"]]
     .filter(([chosen]) => chosen && !chosen.connected)
-    .map(([chosen, what]) => ({ name: chosen.name, gone: "unplugged", what, pane: "sound" }));
+    .map(([chosen, what]) => ({ line: `${chosen.name} unplugged: ${what}`, pane: "sound" }));
+  for (const [silent, output] of [[app.audio?.output_lost, app.sound?.chosen], [app.audio?.video_output_lost, app.sound?.video ?? app.sound?.chosen]]) {
+    const line = `${output?.name ?? "The sound output"} takes no sound: trying it again`;
+    if (silent && output?.connected !== false && !sound.some((s) => s.line === line)) sound.push({ line, pane: "sound" });
+  }
+  const sent = Object.keys(OUTPUT_SCREENS).flatMap((screen) => screenOutputs(screen) ?? [])
+    .filter((o) => o.problem && !o.starting)
+    .map((o) => ({ line: `${o.text} isn't sending: ${o.problem}`, pane: o.pane }));
   const input = app.lostInput;
-  const inputs = input ? [{ name: cueLabel(input.cue), gone: "stopped sending", what: "it goes back up when it sends again", pane: "screens" }] : [];
-  return [...inputs, ...screens, ...sound];
+  const inputs = input ? [{ line: `${cueLabel(input.cue)} stopped sending: it goes back up when it sends again`, pane: "screens" }] : [];
+  return [...inputs, ...screens, ...sent, ...sound];
 }
+
+const LOST_PANES = { screens: "Screens & outputs", sound: "Sound", decklink: "DeckLink", ndi: "NDI" };
 
 function renderLost() {
   const lost = lostOutputs();
   const button = $("#lostOut");
   button.hidden = !lost.length;
-  const lines = lost.map((l) => `${l.name} ${l.gone}: ${l.what}`);
-  if (app.link === "up") announce("lost", lines.length ? lines.join(". ") : "Every output is plugged in again");
+  const lines = lost.map((l) => l.line);
+  if (app.link === "up") announce("lost", lines.length ? lines.join(". ") : "Every output works again");
   if (!lost.length) return;
   put(button.querySelector("[data-text]"), lines.length === 1 ? lines[0] : `${lines[0]} (and ${lines.length - 1} more)`);
-  button.title = [...lines, `Opens Setup › ${lost[0].pane === "sound" ? "Sound" : "Screens & outputs"}`].join("\n");
+  button.title = [...lines, `Opens Setup › ${LOST_PANES[lost[0].pane]}`].join("\n");
   button.dataset.pane = lost[0].pane;
 }
 
@@ -9245,10 +9686,10 @@ function screenOutputs(screen) {
     if (!sent) continue;
     const name = dlOutputs().find((o) => o.persistent_id === sent.output)?.display_name ?? "DeckLink";
     const how = feed === "overlay" ? (sent.keying === "external" ? "fill + key" : "keyed over its input") : DL_CONNECTIONS[sent.connection] ?? sent.connection;
-    list.push({ text: `${name} ${how}`, problem: sent.running ? null : sent.problem ?? "Starting" });
+    list.push({ text: `${name} ${how}`, problem: sent.running ? null : sent.problem ?? "Starting", starting: !sent.problem, pane: "decklink" });
   }
   for (const sender of out.ndi.senders) {
-    if (ndi.includes(sender.feed)) list.push({ text: `NDI “${sender.name}”`, problem: sender.problem });
+    if (ndi.includes(sender.feed)) list.push({ text: `NDI “${sender.name}”`, problem: sender.problem, pane: "ndi" });
   }
   return list;
 }
@@ -9268,6 +9709,7 @@ function renderOutputs() {
     button.title = [...problems, "Opens Setup › Screens & outputs"].join("\n");
   }
   renderSetup();
+  renderLost();
 }
 
 const DL_FEEDS = ["audience", "overlay"];
@@ -9309,7 +9751,7 @@ function dlState(sent) {
   return [`Sending, ${count(health.frames_late)} late, ${count(health.frames_dropped)} dropped`, DL_REFERENCE[health.reference]].filter(Boolean).join(", ");
 }
 
-// fill puts the engine's choices in the pickers; a refresh leaves what the operator is picking alone.
+// fill puts the engine's choices in every row; a refresh leaves a row the operator is picking in alone.
 async function loadDecklink(fill) {
   try {
     app.decklink = await invoke("decklink");
@@ -9319,18 +9761,35 @@ async function loadDecklink(fill) {
   renderDecklink(fill);
 }
 
+// Listing the cards holds up the frames and sound going to them, so while one is sending only its state is read.
+async function refreshDecklink() {
+  if (app.mode !== "setup" || app.pane !== "decklink") return;
+  if (!DL_FEEDS.some((feed) => app.decklink?.status?.[feed]?.running)) return loadDecklink(false);
+  const read = await invoke("outputs").catch(() => null);
+  if (!read) return loadDecklink(false);
+  app.decklink.status = read.decklink;
+  renderDecklink(false);
+}
+
 function renderDecklink(fill) {
   const dl = app.decklink;
   if (!dl) return;
-  // A card added or gone, or the engine restarted without one, changes what each picker offers.
-  const outputs = dlOutputs().map((o) => o.persistent_id).join();
-  const changed = outputs !== app.decklinkOutputs;
-  app.decklinkOutputs = outputs;
+  // A card added or gone, or the engine restarted without one, changes what each picker offers. A read
+  // that failed says nothing about the cards, so the pickers stay as they are.
+  const outputs = dlOutputs();
+  const offered = dl.fault ? app.decklinkOutputs : outputs.map((o) => o.persistent_id).join();
+  const changed = offered !== app.decklinkOutputs;
+  app.decklinkOutputs = offered;
   const cards = dl.report?.cards ?? [];
   $("#dlCard").textContent = dl.fault ? faultText(dl.fault) : dlWords(dl.report.unavailable) ?? (cards.length ? cards.map((c) => c.model).join(", ") : "No DeckLink card found");
   for (const feed of DL_FEEDS) {
-    if (fill || changed) dlRow(feed, fill ? dl.status?.[feed] ?? { output: "" } : {});
-    $(`#dlForm [data-feed=${feed}] [data-state]`).textContent = dlState(dl.status?.[feed]);
+    const row = $(`#dlForm [data-feed=${feed}]`);
+    const at = row.querySelector("[data-field=output]").value;
+    if (!dl.fault && (fill || changed)) {
+      if (fill || (at && !outputs.some((o) => o.persistent_id === at))) delete row.dataset.picked;
+      dlRow(feed, row.dataset.picked ? {} : dl.status?.[feed] ?? { output: "" });
+    }
+    row.querySelector("[data-state]").textContent = dlState(dl.status?.[feed]);
   }
 }
 
@@ -9339,7 +9798,8 @@ async function dlSave(event) {
   $("#dlErr").hidden = true;
   const sent = app.decklink?.status ?? {};
   const chosen = {};
-  for (const feed of DL_FEEDS) {
+  const picked = DL_FEEDS.filter((feed) => $(`#dlForm [data-feed=${feed}]`).dataset.picked);
+  for (const feed of picked) {
     const row = $(`#dlForm [data-feed=${feed}]`);
     const value = (field) => row.querySelector(`[data-field=${field}]`)?.value;
     chosen[feed] = !value("output") ? null : feed === "overlay"
@@ -9353,7 +9813,7 @@ async function dlSave(event) {
     return Object.keys(now).every((key) => was[key] === now[key]);
   };
   // Stops go first, so an output freed by one screen is there for the other.
-  const steps = [...DL_FEEDS.filter((f) => !same(f) && !chosen[f]), ...DL_FEEDS.filter((f) => !same(f) && chosen[f])];
+  const steps = [...picked.filter((f) => !same(f) && !chosen[f]), ...picked.filter((f) => !same(f) && chosen[f])];
   try {
     for (const feed of steps) app.decklink.status = await invoke(`decklink_${feed}`, { choice: chosen[feed] });
   } catch (fault) {
@@ -9466,7 +9926,8 @@ async function pcoDo(work) {
   app.pco = { ...app.pco, busy: true, error: null, done: null };
   renderPco();
   try {
-    Object.assign(app.pco, await work());
+    const got = await work();
+    Object.assign(app.pco, got);
   } catch (fault) {
     app.pco.error = fault;
   }
@@ -9674,9 +10135,8 @@ async function saveLicence() {
     sheetError($("#licenceErr"), { detail: "A CCLI licence number is 1 to 99999999" });
     return;
   }
-  const { ccli_licence: _, ...rest } = app.settings ?? {};
   try {
-    await saveSettings({ ...rest, ...(typed ? { ccli_licence: number } : {}) });
+    await saveSettings({ ccli_licence: typed ? number : null });
     $("#licenceNote").textContent = "Saved";
   } catch (fault) {
     sheetError($("#licenceErr"), fault);
@@ -9876,9 +10336,10 @@ function marksShown(text) {
 
 async function loadRemotes() {
   try {
-    app.remote = { ...app.remote, ...(await invoke("remotes")), fault: null, error: null };
+    const got = await invoke("remotes");
+    app.remote = { ...app.remote, ...got, fault: null, error: null };
   } catch (fault) {
-    app.remote = { fault };
+    app.remote = { ...app.remote, fault };
   }
   renderRemotes();
 }
@@ -9889,7 +10350,8 @@ async function remoteDo(work) {
   app.remote = { ...app.remote, busy: true, error: null };
   renderRemotes();
   try {
-    Object.assign(app.remote, await work());
+    const got = await work();
+    Object.assign(app.remote, got);
   } catch (fault) {
     app.remote.error = fault;
   }
@@ -9904,7 +10366,7 @@ function remoteAdd(event) {
   remoteDo(async () => {
     const minted = await invoke("remote_add", { name, control });
     $("#remoteName").value = "";
-    return { minted, revoking: null, tokens: [...(app.remote.tokens ?? []), minted.info] };
+    return { minted, revoking: null, tokens: [...(app.remote.tokens ?? []).filter((t) => t.id !== minted.info.id), minted.info] };
   });
 }
 
@@ -9920,15 +10382,15 @@ function remoteRevoke(id) {
 // One request at a time, and its fault shows under the phone remote's own form.
 async function phoneDo(work) {
   if (app.remote?.phoneBusy) return;
-  const remote = app.remote;
-  Object.assign(remote, { phoneBusy: true, phoneError: null });
+  app.remote = { ...app.remote, phoneBusy: true, phoneError: null };
   renderRemotes();
   try {
-    remote.phone = await work();
+    const phone = await work();
+    app.remote.phone = phone;
   } catch (fault) {
-    remote.phoneError = fault;
+    app.remote.phoneError = fault;
   }
-  remote.phoneBusy = false;
+  app.remote.phoneBusy = false;
   renderRemotes();
 }
 
@@ -10037,7 +10499,7 @@ function grantText(grant) {
 function renderRemotes() {
   renderPhone();
   const remote = app.remote;
-  const loaded = !!remote?.address;
+  const loaded = !!remote?.address && !remote.fault;
   emptyInto("remote", remote?.fault ? ["Can't read the remotes", faultText(remote.fault)] : !loaded ? ["Reading the remotes", ""] : null);
   $("#remoteFacts").hidden = !loaded;
   $("#remoteAddress").textContent = remote?.address ?? "";
@@ -10076,7 +10538,7 @@ async function loadMidi() {
     const [status, list] = await Promise.all([invoke("midi"), invoke("macros")]);
     app.midi = { ...app.midi, status, macros: list.macros, fault: null };
   } catch (fault) {
-    app.midi = { fault };
+    app.midi = { ...app.midi, fault };
   }
   renderMidiMacros();
   renderMidi();
@@ -10084,11 +10546,12 @@ async function loadMidi() {
 
 // Read again while the pane is open, so a pad pressed now shows as heard.
 async function loadMidiStatus() {
-  if (!app.midi?.status || app.midi.busy) return;
+  if (!app.midi || app.midi.busy) return;
+  if (!app.midi.status) return loadMidi();
   try {
-    app.midi.status = await invoke("midi");
+    app.midi = { ...app.midi, status: await invoke("midi"), fault: null };
   } catch (fault) {
-    app.midi = { fault };
+    app.midi = { ...app.midi, fault };
   }
   renderMidi();
 }
@@ -10378,9 +10841,8 @@ async function identifyScreens() {
 
 // The stream's words in their own theme, such as a lower third while the room's fill the screen.
 async function setStreamTheme(theme) {
-  const { stream_theme: _, ...rest } = app.settings ?? {};
   try {
-    await saveSettings({ ...rest, ...(theme ? { stream_theme: theme } : {}) });
+    await saveSettings({ stream_theme: theme || null });
   } catch (fault) {
     toast(`The stream's theme wasn't changed: ${faultText(fault)}`);
   }
@@ -10410,7 +10872,7 @@ function renderScreenCards(up) {
   const streamTheme = app.settings?.stream_theme ?? "";
   const stageLayouts = (stl.stored?.list ?? []).map((layout) => [layout.id, layout.name]);
   const stageTwoLayout = app.screens.stage_two_layout ?? "";
-  if (sameInputs("setup", up, look, patterns, sends, app.displays, streamTheme, app.themes.map((t) => [t.id, t.name]), stageLayouts, stageTwoLayout)) return;
+  if (sameInputs("setup", up, look, patterns, sends, app.displays, app.displayRefused, streamTheme, app.themes.map((t) => [t.id, t.name]), stageLayouts, stageTwoLayout)) return;
   const sendsTo = (screen) => {
     if (!(screen in sends)) return "";
     const list = sends[screen];
@@ -10723,12 +11185,9 @@ function renderFits(up) {
 function saveFits() {
   clearTimeout(app.fitTimer);
   app.fitTimer = setTimeout(async () => {
-    const outputs = Object.fromEntries(Object.keys(FIT_OUTPUTS).map((o) => {
-      const fit = app.fitDraft[o] ?? keptFit(o);
-      return [o, { ...fit, mask: keptMask(fit.mask) }];
-    }));
+    const outputs = Object.fromEntries(Object.entries(app.fitDraft).map(([o, fit]) => [o, { ...fit, mask: keptMask(fit.mask) }]));
     try {
-      await saveSettings({ ...app.settings, outputs });
+      await saveSettings({ outputs });
       app.fitKept = JSON.stringify(app.settings.outputs ?? {});
       $("#fitNote").textContent = "";
       app.frameFor = "";
@@ -10764,11 +11223,10 @@ function renderBrightness() {
 function saveBrightness() {
   clearTimeout(app.brightTimer);
   app.brightTimer = setTimeout(async () => {
-    const outputs = Object.fromEntries(Object.keys(FIT_OUTPUTS).map((o) => [o, keptFit(o)]));
-    for (const [o, v] of Object.entries(app.brightDraft ?? {})) outputs[o].colour = { ...outputs[o].colour, brightness: v };
+    const sent = Object.entries(app.brightDraft ?? {});
     try {
-      await saveSettings({ ...app.settings, outputs });
-      app.brightDraft = {};
+      await saveSettings({ outputs: Object.fromEntries(sent.map(([o, brightness]) => [o, { colour: { brightness } }])) });
+      for (const [o, brightness] of sent) if (app.brightDraft[o] === brightness) delete app.brightDraft[o];
       $("#brightNote").textContent = "";
       app.frameFor = "";
       app.stageFor = "";
@@ -10838,20 +11296,21 @@ function fillSecond() {
 // The engine reads the reference, so the box takes every form the CLI does, such as "jn 3 16".
 async function pickPassage() {
   const ticket = ++app.refTicket;
+  const { pick } = app;
   const reference = $("#ref").value.trim();
   let passage = null;
   let fault = null;
   let hits = null;
   if (reference) {
     try {
-      passage = (await invoke("bible_lookup", { bible: app.pick.bible, lookup: { reference } })).passage;
+      passage = (await invoke("bible_lookup", { bible: pick.bible, lookup: { reference } })).passage;
     } catch (error) {
       fault = error;
     }
     // Words with no number aren't a reference, so they're looked for in the verses instead.
     if (!passage && fault?.status === 422 && !/\d/.test(reference)) {
       try {
-        const found = await invoke("bible_search", { bible: app.pick.bible, search: { words: reference } });
+        const found = await invoke("bible_search", { bible: pick.bible, search: { words: reference } });
         if (found.hits.length) {
           hits = found;
           fault = null;
@@ -10861,7 +11320,7 @@ async function pickPassage() {
       }
     }
   }
-  if (ticket !== app.refTicket) return;
+  if (ticket !== app.refTicket || app.pick !== pick) return;
   app.refFault = fault;
   showHits(hits);
   const per = $("#perSlide [aria-pressed=true]")?.dataset.per;
@@ -10875,8 +11334,11 @@ async function pickPassage() {
 $("#ref").addEventListener("input", pickPassage);
 
 async function passageLive() {
-  await pickPassage();
-  if (app.pick.cue && app.link === "up" && !app.sending) showSlide(app.pick.cue, 0, app.pick.from);
+  const { pick } = app;
+  const answered = pickPassage();
+  const ticket = app.refTicket;
+  await answered;
+  if (app.pick === pick && ticket === app.refTicket && pick.cue && app.link === "up" && !app.sending) showSlide(app.pick.cue, 0, app.pick.from);
 }
 
 function showHits(found) {
@@ -10895,10 +11357,8 @@ $("#bibleWith").addEventListener("change", () => { $("#bibleLayout").hidden = !$
 for (const group of ["#perSlide", "#bibleLook", "#bibleLayout"]) $$(`${group} button`).forEach((button) => button.addEventListener("click", () => {
   $$(`${group} button`).forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
   pickPassage();
-  if (group !== "#perSlide") return;
-  const { verses_per_slide: _, ...rest } = app.settings ?? {};
-  const settings = { ...rest, ...(button.dataset.per ? { verses_per_slide: Number(button.dataset.per) } : {}) };
-  saveSettings(settings).catch((fault) => console.warn("Per slide wasn't kept", fault));
+  if (group !== "#perSlide" || locked()) return;
+  saveSettings({ verses_per_slide: button.dataset.per ? Number(button.dataset.per) : null }).catch((fault) => console.warn("Per slide wasn't kept", fault));
 }));
 $("#clearAll").addEventListener("click", () => clearAll());
 $("#logoBtn").addEventListener("click", (event) => (logoReady() ? toggleLogo() : logoMenu(menuAt(event, $("#logoBtn")))));
@@ -11048,7 +11508,7 @@ const KEYS = [
   { group: "Slides", keys: ["ArrowLeft", "PageUp"], label: "Previous slide", run: () => step(-1), when: stepsSlides, repeats: true, live: ["PageUp"], button: "#backBtn" },
   // ProPresenter's slide number. In a song, 1–9 go to a verse first, below.
   { group: "Slides", caps: ["0–9 then ↩"], label: "Go to the slide with that number, counting from 1", match: (event) => slideKeysHere() && slideNumberKey(event), run: slideNumber },
-  { group: "Slides", keys: ["Enter"], label: "Show the slide picked with Jump to, or the picture picked with a click, which goes behind live words", when: () => !document.activeElement?.closest("button:not(.tile, .jump)") && ((slideKeysHere() && aimedSlide() >= 0) || tilePicked()), run: showPicked },
+  { group: "Slides", keys: ["Enter"], label: "Show the slide picked with Jump to, or the picture picked with a click, which goes behind live words", when: returnShows, run: showPicked },
   // A playlist add or move's ⌘Z comes before Put back's.
   { group: "Playlist", keys: ["Alt+ArrowUp"], label: "Move the open playlist item up", run: () => stepItem(-1), repeats: true, when: () => app.mode === "run" && !!app.pick.from },
   { group: "Playlist", keys: ["Alt+ArrowDown"], label: "Move the open playlist item down", run: () => stepItem(1), repeats: true, when: () => app.mode === "run" && !!app.pick.from },
@@ -11099,7 +11559,7 @@ const KEYS_WHILE_FOLLOWING = new Set(["Backup Mac", "Library", "Help", "Search b
 // app's own: it visits every control in page order, and stays inside an open sheet or popover, where Esc
 // is the way out. `keyed` shows the focus ring until the next click; `data-ring` marks the control moved to,
 // as :focus doesn't match while the window is in the background.
-const TAB_STOPS = "button, a[href], input, select, textarea, summary, [tabindex], [contenteditable=true]";
+const TAB_STOPS = "button, a[href], input, select, textarea, summary, [tabindex], [contenteditable]";
 function tabStops() {
   const pop = [...$$(".pop:not([hidden])")].find((p) => p.contains(document.activeElement));
   const scope = document.querySelector("dialog[open]") ?? pop ?? document.body;
@@ -11119,7 +11579,10 @@ function tabTo(delta) {
     at = after < 0 ? stops.length : after;
     if (delta > 0) at -= 1;
   }
-  keyFocus(stops[(at + delta + stops.length) % stops.length]);
+  const to = (at + delta + stops.length) % stops.length;
+  // Leaving a number saves it, which may draw the controls after it again.
+  now.blur();
+  keyFocus(stops[to].isConnected ? stops[to] : tabStops()[to] ?? stops[to]);
 }
 
 function keyFocus(target) {
@@ -11248,6 +11711,7 @@ document.addEventListener("keydown", (event) => {
   event.preventDefault();
   if (!event.repeat || k.repeats) k.run(event);
 });
+document.addEventListener("close", hostToast, true);
 $("#toast").addEventListener("pointerenter", () => holdToast("pointer"));
 $("#toast").addEventListener("pointerleave", () => releaseToast("pointer"));
 $("#toast").addEventListener("focusin", () => holdToast("focus"));
@@ -11277,9 +11741,13 @@ $("#quickText").addEventListener("keydown", (event) => {
 $("#quickCancel").addEventListener("click", () => closeQuick(true));
 $("#quickSave").addEventListener("click", () => saveQuick(true));
 $("#quickLater").addEventListener("click", () => saveQuick(false));
-$("#quickFull").addEventListener("click", () => {
+$("#quickFull").addEventListener("click", async () => {
   const q = app.quick;
-  closeQuick();
+  if (q && $("#quickText").value.trim() && $("#quickText").value !== q.words) {
+    await saveQuick(false);
+    if (app.quick) return;
+  }
+  closeQuick(true);
   if (q && slideEditable(q.cue)) openEditor(q.index);
 });
 $("#edUpdate").addEventListener("click", updateScreen);
@@ -11293,6 +11761,8 @@ $("#edFile").addEventListener("change", () => {
   if (file) importIntoSong(file);
 });
 $("#edDone").addEventListener("click", closeEditor);
+$("#edKeep").addEventListener("click", keepMine);
+$("#edTheirs").addEventListener("click", dropMine);
 $("#edScreens").addEventListener("click", (event) => {
   const button = event.target.closest("[data-ls]");
   if (!button || !app.edit) return;
@@ -11372,7 +11842,7 @@ $("#pageBtn").addEventListener("click", openPage);
 $("#lowerBtn").addEventListener("click", openLower);
 $("#lowerShow").addEventListener("click", showLower);
 $("#lowerSave").addEventListener("click", savePerson);
-$("#lowerTheme").addEventListener("change", () => keepSettings({ lower_third_theme: $("#lowerTheme").value || undefined }, "The lower thirds' theme"));
+$("#lowerTheme").addEventListener("change", () => keepSettings({ lower_third_theme: $("#lowerTheme").value || null }, "The lower thirds' theme"));
 for (const id of ["#lowerName", "#lowerSecond"]) $(id).addEventListener("input", renderLower);
 $("#lowerTheme").addEventListener("change", renderLowerPreview);
 $("#pageShow").addEventListener("click", showPage);
@@ -11402,6 +11872,7 @@ $("#itemOptsBtn").addEventListener("click", (event) => {
   else closeItemOpts();
 });
 $("#macrosBtn").addEventListener("click", openMacros);
+$("#sheetMacros").addEventListener("close", leaveMacDraft);
 $("#macNewName").addEventListener("input", () => {
   app.macDraft.name = $("#macNewName").value;
   $("#macSave").disabled = app.link !== "up" || !macroDraftReady();
@@ -11412,6 +11883,7 @@ $("#macNewName").addEventListener("keydown", (event) => {
 $("#macStepAdd").addEventListener("click", addMacroStep);
 $("#macSave").addEventListener("click", saveMacro);
 $("#macCancel").addEventListener("click", () => {
+  leaveMacDraft();
   resetMacDraft();
   app.drawn.macros = "";
   renderMacros();
@@ -11552,6 +12024,7 @@ document.addEventListener("drop", (event) => {
   const cues = app.binDrag ?? dockCues(event);
   if (!files && !cues) return;
   event.preventDefault();
+  if (files && heldByLock()) return endBinDrag();
   const target = binTarget(event, cues);
   endBinDrag();
   if (target) return binDropped(target.into, cues, files);
@@ -11619,8 +12092,7 @@ $("#batchCancel").addEventListener("click", cancelBring);
 $("#batchRest").addEventListener("click", () => retryBring(true));
 $("#shelfReport").addEventListener("click", reopenReport);
 $("#edReport").addEventListener("click", () => {
-  closeEditor();
-  reopenReport();
+  if (closeEditor()) reopenReport();
 });
 $("#sheetBatch").addEventListener("cancel", (event) => {
   if (!app.batch?.running && !app.batch?.retrying) return;
@@ -11724,7 +12196,7 @@ for (const id of ["#timNewName", "#timNewValue"]) {
 $("#timAdd").addEventListener("click", addTimer);
 $("#timCancel").addEventListener("click", clearTimerForm);
 $("#timStarter").addEventListener("click", addSermonTimer);
-for (const button of document.querySelectorAll("[data-close]")) button.addEventListener("click", () => button.closest("dialog").close());
+for (const button of document.querySelectorAll("[data-close]")) button.addEventListener("click", () => button.closest("dialog").close(button.dataset.close));
 $("#backBtn").addEventListener("click", () => step(-1));
 $("#putBackBtn").addEventListener("click", () => putBack());
 $("#runFromBtn").addEventListener("click", runFromPlaylist);
@@ -11740,7 +12212,7 @@ document.addEventListener("click", (event) => {
   if (link) openLink(link.dataset.link);
 });
 invoke("app_version").then((version) => { $("#aboutVersion").textContent = version; }, () => {});
-$("#ccliImport").addEventListener("click", () => { $("#importFile").accept = IMPORT_ACCEPT.songselect; $("#importFile").click(); });
+$("#ccliImport").addEventListener("click", () => chooseImport("songselect"));
 $("#ccliExport").addEventListener("click", exportUsage);
 
 setAppearance(localStorage.getItem("appearance"));
@@ -11753,6 +12225,7 @@ $("#plMacro").addEventListener("change", setItemMacro);
 app.props = storedNames(localStorage.getItem("props") ?? JSON.stringify([localStorage.getItem("prop")]));
 $("#propCorner").value = localStorage.getItem("propCorner") ?? "";
 loadLiveFrom();
+$("#troubleShow").addEventListener("click", () => invoke("engine_trouble_show"));
 invoke("engine_restarts").then((restarts) => { app.restarts = restarts; renderLink(); }, () => {});
 $("#restartEngine").addEventListener("click", async () => {
   $("#restartEngine").disabled = true;
@@ -11790,15 +12263,19 @@ $("#singerChannel").addEventListener("change", singerChoose);
 $("#singerSwitch").addEventListener("click", singerSwitch);
 setInterval(() => { if (app.link === "up" && app.mode === "setup" && app.pane === "sound" && !app.singerBusy) loadSinger(); }, 250);
 setInterval(() => { if (app.link === "up" && app.mode === "run") loadHeard(); else renderHeard(); }, 500);
-setInterval(() => { if (app.mode === "setup" && app.pane === "decklink") loadDecklink(false); }, 2000);
+setInterval(refreshDecklink, 2000);
 $("#dlForm").addEventListener("submit", dlSave);
 setInterval(loadOutputs, 3000);
 // Displays are cheap to read; sound outputs run FFmpeg and System Information, so they're read only while one is chosen.
 loadSound();
 setInterval(() => { if (app.link === "up") loadDisplays(); }, 2000);
-setInterval(() => { if (app.link === "up" && (!app.sound || app.sound.fault || app.sound.chosen || app.sound.video)) loadSound(); }, 10000);
+setInterval(() => { if (app.link === "up" && (!app.sound || app.sound.fault || app.sound.chosen || app.sound.video || (app.mode === "setup" && app.pane === "sound"))) loadSound(); }, 10000);
 $("#lostOut").addEventListener("click", (event) => { setMode("setup"); showPane(event.currentTarget.dataset.pane); });
-$$("#dlForm select").forEach((select) => select.addEventListener("change", () => dlRow(select.closest("[data-feed]").dataset.feed)));
+$$("#dlForm select").forEach((select) => select.addEventListener("change", () => {
+  const row = select.closest("[data-feed]");
+  row.dataset.picked = "true";
+  dlRow(row.dataset.feed);
+}));
 
 // The update chip offers a newer LivePresenter; one press installs it once nothing is live and every output is off, then reopens the app, and another puts it off.
 const UPDATE_TEXT = {

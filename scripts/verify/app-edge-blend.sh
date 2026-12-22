@@ -64,7 +64,7 @@ wait_for "a higher gamma to brighten the fade" 'read -r _ brighter _ < <(light g
 read -r _ brighter _ < <(light gamma)
 [ "$brighter" -gt $((mid + 8)) ] && ok "a gamma of 30 brightens the middle of the fade from $mid to $brighter" || fail "the gamma: $brighter against $mid"
 
-ask refused 'const tryIt=async(blend)=>{try{await invoke("settings_set",{settings:{...app.settings,outputs:{...app.settings.outputs,audience:{...app.settings.outputs.audience,blend}}}});return "kept"}catch(fault){return JSON.stringify(fault)}};const wide=await tryIt({left:961});const tall=await tryIt({top:541});const gamma=await tryIt({right:100,gamma:9});d.report({tag:"refusals",wide,tall,gamma})'
+ask refused 'const tryIt=async(blend)=>{try{await invoke("settings_change",{change:{outputs:{audience:{blend}}}});return "kept"}catch(fault){return JSON.stringify(fault)}};const wide=await tryIt({left:961});const tall=await tryIt({top:541});const gamma=await tryIt({right:100,gamma:9});d.report({tag:"refusals",wide,tall,gamma})'
 refusals=$(grep -m1 '"tag":"refusals"' "$report")
 [[ "$refusals" == *'"wide":'*422* && "$refusals" == *'"tall":'*422* && "$refusals" == *'"gamma":'*422* && "$refusals" != *'"kept"'* ]] && [ "$(outputs 'o["audience"]["blend"]["right"]')" = 480 ] \
   && ok "a blend wider or taller than half the output and a gamma under 10 are refused, and the blend stays" || fail "the refusals: $refusals, kept $(outputs 'o["audience"]')"

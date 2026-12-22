@@ -132,6 +132,9 @@ struct Store {
     away: BTreeMap<MediaId, Item>,
     /// Shared items deleted here, so a file imported under one's id takes its place on every Mac.
     deleted: BTreeMap<MediaId, Revised>,
+    /// What each item deleted while something still named it was, so a file of another kind with
+    /// its name isn't taken for it.
+    was: BTreeMap<MediaId, MediaKind>,
     on_disk: Option<String>,
 }
 
@@ -239,12 +242,14 @@ impl Stamp {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct IndexFile {
     media: Vec<Item>,
     #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
     deleted: BTreeMap<MediaId, Revised>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    was: BTreeMap<MediaId, MediaKind>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -349,9 +354,9 @@ impl Media {
         };
         create_private_dir(&dir)?;
         let on_disk = read_if_present(&index).with_context(move_aside)?;
-        let (mut items, deleted) = match &on_disk {
+        let (mut items, file) = match &on_disk {
             Some(bytes) => load(bytes).with_context(move_aside)?,
-            None => (BTreeMap::new(), BTreeMap::new()),
+            None => Default::default(),
         };
         let away: BTreeMap<_, _> = items
             .extract_if(.., |id, _| !dir.join(id.to_string()).is_dir())
@@ -380,7 +385,8 @@ impl Media {
             store: Mutex::new(Store {
                 items,
                 away,
-                deleted,
+                deleted: file.deleted,
+                was: file.was,
                 on_disk: on_disk.as_deref().map(digest_bytes),
             }),
             tools: OnceLock::new(),
@@ -864,7 +870,7 @@ impl Media {
                 tools,
                 media: id.clone(),
                 source,
-                device: None,
+                outlet: None,
                 levels: self.levels(),
                 looping: None,
                 bus: None,
@@ -1359,6 +1365,13 @@ impl Media {
         self.lock().items.contains_key(id)
     }
 
+    /// What an item the library no longer holds was, when it knows.
+    pub fn was(&self, id: &MediaId) -> Option<MediaKind> {
+        let store = self.lock();
+        let away = store.away.get(id).map(|item| item.kind);
+        away.or_else(|| store.was.get(id).copied())
+    }
+
     fn keep(&self, staging: &Staging, mut item: Item) -> Result<MediaSummary, ImportError> {
         // Asked again now the file has been checked, which takes a while, and before the lock,
         // which the screens may need to answer.
@@ -1415,6 +1428,7 @@ impl Media {
         let kept = summary(&item);
         let item_volume = item.volume;
         next.away.remove(&item.id);
+        next.was.remove(&item.id);
         next.items.insert(item.id.clone(), item);
         if let Err(error) = self.save(&mut next) {
             if !replaces {
@@ -1496,7 +1510,8 @@ impl Media {
         Ok(kept)
     }
 
-    pub fn delete(&self, id: &MediaId) -> Result<MediaSummary, DeleteError> {
+    /// Deletes an item; `named` says something still names it, so what it was is remembered.
+    pub fn delete(&self, id: &MediaId, named: bool) -> Result<MediaSummary, DeleteError> {
         let mut store = self.lock();
         let mut next = store.clone();
         let Some(deleted) = next.items.remove(id) else {
@@ -1504,6 +1519,9 @@ impl Media {
         };
         if !deleted.revised.own || deleted.revised.files.is_some() {
             next.deleted.insert(id.clone(), deleted.revised);
+        }
+        if named {
+            next.was.insert(id.clone(), deleted.kind);
         }
         let saved = match self.save(&mut next) {
             Err(error) if disk_full(&error) => {
@@ -1545,6 +1563,7 @@ impl Media {
                 .cloned()
                 .collect(),
             deleted: store.deleted.clone(),
+            was: store.was.clone(),
         })?;
         store.on_disk = Some(replace_own_file(
             &self.index,
@@ -1593,8 +1612,8 @@ fn kind_name(kind: MediaKind) -> &'static str {
     }
 }
 
-fn load(bytes: &[u8]) -> Result<(BTreeMap<MediaId, Item>, BTreeMap<MediaId, Revised>)> {
-    let file: IndexFile = parse_own_file(bytes)?;
+fn load(bytes: &[u8]) -> Result<(BTreeMap<MediaId, Item>, IndexFile)> {
+    let mut file: IndexFile = parse_own_file(bytes)?;
     if file.media.len() > MEDIA_ITEMS_MAX {
         bail!(
             "it holds {} items; an engine keeps at most {MEDIA_ITEMS_MAX}",
@@ -1602,7 +1621,7 @@ fn load(bytes: &[u8]) -> Result<(BTreeMap<MediaId, Item>, BTreeMap<MediaId, Revi
         );
     }
     let mut items = BTreeMap::new();
-    for item in file.media {
+    for item in std::mem::take(&mut file.media) {
         let id = item.id.clone();
         let pages_fit = match item.kind {
             MediaKind::Audio => item.pages == 0,
@@ -1625,7 +1644,7 @@ fn load(bytes: &[u8]) -> Result<(BTreeMap<MediaId, Item>, BTreeMap<MediaId, Revi
             bail!("the id {id} appears twice");
         }
     }
-    Ok((items, file.deleted))
+    Ok((items, file))
 }
 
 /// The probe kept beside `source`, or a new one, kept for next time, when that is missing, damaged

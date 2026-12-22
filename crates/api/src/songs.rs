@@ -3,9 +3,11 @@
 
 use std::borrow::Cow;
 use std::collections::BTreeSet;
+use std::fmt::Write as _;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 
 use crate::SlideText;
 use crate::layouts::Items;
@@ -21,6 +23,24 @@ pub const SECTION_ID_MAX_CHARS: usize = 24;
 pub const CCLI_MAX: u32 = 99_999_999;
 pub const CHORD_MAX_CHARS: usize = 16;
 pub const TRANSPOSE_MAX: i8 = 11;
+
+/// The same everywhere for the same item, so what was read can be told from what is held now.
+pub fn digest_of<T: Serialize>(item: &T) -> Result<String, serde_json::Error> {
+    let text = serde_json::to_value(item)?.to_string();
+    Ok(Sha256::digest(text.as_bytes())
+        .iter()
+        .fold(String::new(), |mut out, byte| {
+            let _ = write!(out, "{byte:02x}");
+            out
+        }))
+}
+
+/// What replacing a song can ask for beside the new one.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct SongReplace {
+    pub was: Option<String>,
+}
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum SongError {

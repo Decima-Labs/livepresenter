@@ -7,6 +7,10 @@
 # finds a restarted engine, that install revokes a token it couldn't print, and that no token reaches the evidence. It
 # checks that every operation in the API document an agent may reach has a tool, and none of the admin ones, and drives
 # the tools built from the document: a read, a JSON body, a path id, a file sent and an answer saved to a new file.
+# An assistant opened before LivePresenter still gets its tools. The list holds only what the token may use and stays
+# small, with outlined arguments whole in tool_schema and an outline taking what the whole takes, and refusals name
+# tools rather than commands. A frame asked for mid-dissolve is the settled one, and an engine that answers in another
+# version's words is never reported as down.
 # It also checks that file and save_to stay inside the engine home or the working folder, refuse a symlink or `..`
 # that leaves those folders, never open or create the engine's own secret files, refuse a hard link to api-token,
 # refuse a FIFO without hanging, and treat secret names without regard to case.
@@ -104,6 +108,61 @@ plain_token="$(field "$home/install-plain.json" mcpServers livepresenter env LIV
 "$cli" tokens me --token "$plain_token" > "$evidence/me-plain.json" 2>>"$log"
 [ "$(field "$evidence/me-plain.json" grant scopes 2>/dev/null)" = '["library:read", "library:write", "live:view", "live:cue"]' ] && ok "without --allow-live the assistant can't run the screens" || fail "plain install's token is $(cat "$evidence/me-plain.json")"
 
+"$cli" mcp install --name "Outputs assistant" --allow-live --allow-outputs > "$home/install-all.json" 2>>"$log"
+all_token="$(field "$home/install-all.json" mcpServers livepresenter env LIVEPRESENTER_TOKEN 2>/dev/null)"
+session all "$all_token" "$init" '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' "$(call 2 tool_schema '{"name":"macro_update"}')"
+session narrow "$plain_token" '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' "$(call 2 playlist_add '{"id":"sunday","cue":{"kind":"nonsense"}}')" \
+  "$(call 3 media_delete '{"id":"nowhere"}')" "$(call 4 stage '{"screen":"stage_two"}')" "$(call 5 playlist_create '{"id":"harvest","name":"Harvest"}')" "$(call 6 playlists)" "$(call 7 playlists '{"name":"easter"}')"
+check "the whole tools list is under 160 KB, and no description names a command or route instead of a tool" "$evidence/all.out" 1 'len(json.dumps(r["result"])) < 160000 and not any("livepresenter " in t["description"] or "GET /v1" in t["description"] for t in r["result"]["tools"])'
+check "tool_schema gives a long tool's arguments whole" "$evidence/all.out" 2 'len(r["result"]["content"][0]["text"]) > 20000 and json.loads(r["result"]["content"][0]["text"])["type"] == "object"'
+setup_to "$evidence/valid.json" python3 -I -c '
+import json
+cue, layout = {"kind": "song", "song": "amazing-grace"}, {"id": "card", "name": "Card", "items": [{"frame": {"x": 0, "y": 0, "width": 900, "height": 400}, "content": {"kind": "words"}}]}
+print(json.dumps({"live_show_cue": {"cue": cue}, "slides": {"cue": cue}, "playlist_add": {"id": "sunday", "cue": cue}, "playlist_replace": {"id": "sunday", "at": 0, "cue": cue, "was": cue},
+                  "layout_add": {"layout": layout}, "layout_update": {"layout": layout}, "layout_preview": {"layout": layout, "text": "Welcome"},
+                  "timer_update": {"id": "main", "body": {"id": "main", "name": "Main", "kind": {"type": "count_up"}}}}))'
+asked=()
+while read -r name; do asked+=("$(call "\"$name\"" tool_schema "{\"name\":\"$name\"}")"); done < <(python3 -I -c 'import json,sys; print(*json.load(open(sys.argv[1])), sep="\n")' "$evidence/valid.json")
+session whole "$all_token" "${asked[@]}"
+python3 -I -c '
+import json, sys
+KINDS = {"object": dict, "array": list, "string": str, "integer": int, "number": (int, float), "boolean": bool, "null": type(None)}
+def fits(schema, value):
+    if not isinstance(schema, dict): return schema
+    kinds, held, members = schema.get("type", list(KINDS)), schema.get("properties", {}), value if isinstance(value, dict) else {}
+    return (any(isinstance(value, KINDS[kind]) for kind in (kinds if isinstance(kinds, list) else [kinds])) and schema.get("const", value) == value
+            and all(fits(each, value) for each in schema.get("allOf", [])) and ("anyOf" not in schema or any(fits(each, value) for each in schema["anyOf"]))
+            and ("oneOf" not in schema or sum(fits(each, value) for each in schema["oneOf"]) == 1)
+            and all(fits(schema.get("items", True), each) for each in (value if isinstance(value, list) else []))
+            and (not members or set(schema.get("required", [])) <= set(members)) and all(fits(held.get(key, schema.get("additionalProperties", True)), each) for key, each in members.items()))
+replies = lambda path: {r["id"]: r["result"] for r in map(json.loads, open(path))}
+listed = {tool["name"]: tool for tool in replies(sys.argv[1])[1]["tools"]}
+whole = {name: json.loads(answer["content"][0]["text"]) for name, answer in replies(sys.argv[2]).items()}
+wrong = [name for name, valid in json.load(open(sys.argv[3])).items()
+         if "only outlined" not in listed[name]["description"] or not fits(whole[name], valid) or not fits(listed[name]["inputSchema"], valid)]
+print(*wrong); sys.exit(1 if wrong else 0)' "$evidence/all.out" "$evidence/whole.out" "$evidence/valid.json" > "$evidence/outlines.txt" 2>>"$log" \
+  && ok "an outlined tool's arguments take what its whole schema takes" || fail "valid arguments don't fit the outline of: $(cat "$evidence/outlines.txt")"
+check "a token that can't run the screens or outputs isn't offered those tools" "$evidence/narrow.out" 1 '(lambda n: {"live_status", "song_add", "playlist_add"} <= n and not n & {"live_show_text", "bible_show", "decklink_choose", "ndi_choose"})({t["name"] for t in r["result"]["tools"]})'
+check "tools that delete, replace or merge say they are destructive" "$evidence/all.out" 1 '{"song_delete", "song_update", "song_merge", "backup_restore", "theme_update"} <= {t["name"] for t in r["result"]["tools"] if t["annotations"].get("destructiveHint")}'
+check "a cue of the wrong kind is told the kinds there are" "$evidence/narrow.out" 2 '"`scripture`" in r["result"]["content"][0]["text"] and "nonsense" not in r["result"]["content"][0]["text"]'
+check "a refusal points to a tool, not a command" "$evidence/narrow.out" 3 '"the media tool" in r["result"]["content"][0]["text"] and "livepresenter " not in r["result"]["content"][0]["text"]'
+check "stage reads the second stage screen" "$evidence/narrow.out" 4 'r["result"].get("isError") is not True'
+check "playlists gives each one's name and how many items it holds, not the items" "$evidence/narrow.out" 6 'json.loads(r["result"]["content"][0]["text"])["playlists"] == [{"id": "harvest", "name": "Harvest", "folder": None, "items": 0}]'
+check "and finds them by name" "$evidence/narrow.out" 7 'json.loads(r["result"]["content"][0]["text"])["playlists"] == []'
+"$cli" playlist delete harvest > /dev/null 2>>"$log"
+for route in follow/take-over sync/now; do
+  curl -s --noproxy '*' -X POST -H "authorization: Bearer $(cat "$home/api-token")" "http://127.0.0.1:$(field "$home/engine.json" port)/v1/$route" > "$evidence/bare.json" 2>>"$log"
+  grep -qE '"code":"(follow_off|sync_off)"' "$evidence/bare.json" && ok "$route takes a request with no body" || fail "$route without a body answered $(head -c 300 "$evidence/bare.json")"
+done
+"$cli" output fit stage '{"scale":90,"y":-40}' > /dev/null 2>>"$log"
+"$cli" output fit stage '{"crop":{"left":20}}' > "$evidence/fit.json" 2>>"$log"
+python3 -I -c 'import json,sys; f=json.load(open(sys.argv[1]))["stage"]; sys.exit(0 if (f["scale"], f["y"], f["crop"]["left"]) == (90, -40, 20) else 1)' "$evidence/fit.json" 2>>"$log" && ok "output fit changes what is given and keeps the rest" || fail "output fit answered $(head -c 300 "$evidence/fit.json")"
+"$cli" output fit stage null > "$evidence/fit.json" 2>>"$log"
+[ "$(cat "$evidence/fit.json")" = '{}' ] && ok "output fit null fills the output again" || fail "output fit null answered $(head -c 300 "$evidence/fit.json")"
+"$cli" lower-third forget "Nobody" > /dev/null 2>>"$log"
+code=$?
+[ "$code" = 3 ] && ok "forgetting a name that isn't on the quick list exits 3, as any missing item does" || fail "lower-third forget of a missing name exited $code"
+
 session as-local "$(cat "$home/api-token")" "$init"
 code=$?
 [ "$code" = 5 ] && grep -q "runs only with an agent token" "$evidence/as-local.err" && [ ! -s "$evidence/as-local.out" ] && ok "mcp serve refuses the booth's own token, exit 5, before answering anything" || fail "mcp serve with the local token exited $code: $(head -c 300 "$evidence/as-local.err")"
@@ -140,13 +199,13 @@ sys.exit(1 if missing or bad or not commands else 0)' "$out" "$root/schema/opena
 python3 -I -c '
 import json, sys
 schema = json.load(open(sys.argv[2]))
-ops = {op["operationId"]: op.get("x-scope") for item in schema["paths"].values() for method, op in item.items() if method in ("get", "post", "put", "patch", "delete")}
+ops = {op["operationId"]: "admin" if op.get("x-people-only") else op.get("x-scope") for item in schema["paths"].values() for method, op in item.items() if method in ("get", "post", "put", "patch", "delete")}
 tools = {t["name"] for t in next(json.loads(l) for l in open(sys.argv[1]) if json.loads(l).get("id") == 1)["result"]["tools"]}
 served = tools | {"live", "ai_arm", "theme_import"}
 missing = sorted(op for op, scope in ops.items() if scope != "admin" and op not in ("command", "openapi", "settings_set", "media_settings") and op not in served)
 admin = sorted(op for op, scope in ops.items() if scope == "admin" and op in tools)
 print(f"{len(ops)} operations, {len(tools)} tools; no tool for {missing}; admin tools {admin}")
-sys.exit(1 if missing or admin else 0)' "$out" "$root/schema/openapi.json" > "$evidence/coverage.txt" 2>>"$log" && ok "every operation an agent may reach has a tool and no admin one does: $(cat "$evidence/coverage.txt")" || fail "tool coverage: $(cat "$evidence/coverage.txt")"
+sys.exit(1 if missing or admin else 0)' "$evidence/all.out" "$root/schema/openapi.json" > "$evidence/coverage.txt" 2>>"$log" && ok "every operation an agent may reach has a tool and no admin or people-only one does: $(cat "$evidence/coverage.txt")" || fail "tool coverage: $(cat "$evidence/coverage.txt")"
 check "a live tool's description says a person must let AI run the screens" "$out" 1 'all("let AI run the screens" in t["description"] for t in r["result"]["tools"] if t["name"] in ("live_show_text", "live_clear"))'
 check "an assistant can't change the screens until a person lets it" "$out" 2 'r["result"].get("isError") is True and "(ai_not_armed)" in r["result"]["content"][0]["text"]'
 check "the refused show changed nothing" "$out" 3 'json.loads(r["result"]["content"][0]["text"])["live"] == {"type": "nothing"}'
@@ -361,8 +420,36 @@ wait_for "the hung engine to start" '[ -f "$fake/engine.json" ]'
 "$cli" --home "$fake" --token lp_loop live clear > /dev/null 2> "$evidence/hung.err"
 code=$?
 stop_pid "$hung_pid"
-rm -rf "${fake:?}"
 [ "$code" = 6 ] && grep -q "may or may not have taken effect" "$evidence/hung.err" && ok "an engine that never answers is reported as an unknown outcome to check, exit 6" || fail "a hung engine gave exit $code: $(cat "$evidence/hung.err")"
+
+rm -f "${fake:?}/engine.json"
+python3 -I -c '
+import fcntl, http.server, json, os, sys
+home = sys.argv[1]
+lock = open(os.path.join(home, "engine.lock"), "w"); fcntl.flock(lock, fcntl.LOCK_EX)
+class Newer(http.server.BaseHTTPRequestHandler):
+    def do_GET(self):
+        refused = "nothing" in self.path
+        body = json.dumps({"type": "about:blank", "title": "Later", "status": 409, "code": "from_a_later_version", "detail": "a later version said why"} if refused else {"live": {"type": "hologram"}}).encode()
+        self.send_response(409 if refused else 200)
+        self.send_header("content-type", "application/problem+json" if refused else "application/json")
+        self.send_header("content-length", str(len(body)))
+        self.end_headers()
+        self.wfile.write(body)
+    def log_message(self, *_): pass
+s = http.server.HTTPServer(("127.0.0.1", 0), Newer)
+json.dump({"port": s.server_address[1], "pid": os.getpid()}, open(os.path.join(home, "engine.json.tmp"), "w"))
+os.rename(os.path.join(home, "engine.json.tmp"), os.path.join(home, "engine.json"))
+s.serve_forever()' "$fake" 2>/dev/null &
+newer_pid=$!
+wait_for "the newer engine to start" '[ -f "$fake/engine.json" ]'
+"$cli" --home "$fake" --token lp_loop live status > /dev/null 2> "$evidence/newer.err"
+code=$?
+[ "$code" = 7 ] && ! grep -q "may or may not" "$evidence/newer.err" && ok "an answer in another version's words exits 7 rather than saying the engine never answered" || fail "an answer this program can't read gave exit $code: $(cat "$evidence/newer.err")"
+"$cli" --home "$fake" --token lp_loop song show nothing > /dev/null 2> "$evidence/newer.err"
+grep -q "a later version said why" "$evidence/newer.err" && ok "a refusal with a code this version doesn't know keeps its words" || fail "an unknown refusal was reported as: $(cat "$evidence/newer.err")"
+stop_pid "$newer_pid"
+rm -rf "${fake:?}"
 
 rm -f "$home/restart.in"
 mkfifo "$home/restart.in"
@@ -377,12 +464,39 @@ old_port="$(field "$home/engine.json" port)"
 stop_pid "$engine_pid"
 call 2 live_status >&3; echo >&3
 await_replies 2
-"$engine" --home "$home" >> "$evidence/engine.log" 2>&1 3>&- &
+{
+  printf '%s\n' "$init" '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' "$(call 2 live_status)"
+  wait_for "the engine to start" '[ -e "$home/early.go" ]'
+  call 3 live_status
+  echo
+} 3>&- | "$cli" mcp serve --token "$live_token" > "$evidence/early.out" 2> "$evidence/early.err" 3>&- &
+early_pid=$!
+wait_for "an assistant opened first to be answered" '[ "$(grep -c . "$evidence/early.out")" -ge 3 ] || ! kill -0 "$early_pid" 2>/dev/null'
+LIVEPRESENTER_CUT=0 "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 3>&- &
 engine_pid=$!
 wait_engine "$engine_pid" "$home"
 call 3 live_status >&3; echo >&3
 exec 3>&-
 wait "$serve_pid"
+setup touch "$home/early.go"
+wait "$early_pid"
+check "an assistant opened before LivePresenter still gets its tools" "$evidence/early.out" 1 '"live_show_text" in {t["name"] for t in r["result"]["tools"]}'
+check "a call then says no engine is running" "$evidence/early.out" 2 '"no engine is running" in r["result"]["content"][0]["text"]'
+check "and works once LivePresenter opens" "$evidence/early.out" 3 'r["result"].get("isError") is not True'
+"$cli" mcp arm --seconds 60 > /dev/null 2>>"$log"
+"$cli" live transition audience dissolve --ms 1500 > /dev/null 2>>"$log" || fail "couldn't set a dissolve: $(tail -n 1 "$log")"
+session moving "$live_token" "$(call 1 live_show_text '{"text":"Settled words"}')" "$(call 2 audience_frame)"
+hold 2
+"$cli" frame --out "$evidence/settled.png" > /dev/null 2>>"$log"
+python3 -I -c '
+import base64, json, sys
+r = next(json.loads(l) for l in open(sys.argv[1]) if json.loads(l).get("id") == 2)
+sys.exit(0 if base64.b64decode(r["result"]["content"][0]["data"]) == open(sys.argv[2], "rb").read() else 1)' "$evidence/moving.out" "$evidence/settled.png" 2>>"$log" && ok "audience_frame right after a show waits for the dissolve and gives the settled screen" || fail "audience_frame right after a show isn't the settled screen"
+"$cli" live show "Later words" > /dev/null 2>>"$log"
+"$cli" frame --settled --out "$evidence/asked.png" > /dev/null 2>>"$log"
+hold 2
+"$cli" frame --out "$evidence/settled.png" > /dev/null 2>>"$log"
+cmp -s "$evidence/asked.png" "$evidence/settled.png" && ok "frame --settled waits for the dissolve too" || fail "frame --settled right after a show isn't the settled screen: $(tail -n 1 "$log")"
 note "the engine moved from port $old_port to $(field "$home/engine.json" port)"
 check "with the engine stopped, a call says no engine is running" "$evidence/restart.out" 2 'r["result"].get("isError") is True and "no engine is running" in r["result"]["content"][0]["text"]'
 check "after the engine restarts, the same session finds it where it now listens" "$evidence/restart.out" 3 'r["result"].get("isError") is not True and "live" in json.loads(r["result"]["content"][0]["text"])'
@@ -393,7 +507,7 @@ session revoked "$live_token" "$init"
 code=$?
 [ "$code" = 5 ] && grep -q "(unauthorized)" "$evidence/revoked.err" && ok "a revoked assistant's mcp serve exits 5" || fail "mcp serve with a revoked token exited $code: $(head -c 300 "$evidence/revoked.err")"
 
-if grep -rqF -e "$live_token" -e "$plain_token" "$evidence"; then fail "an assistant's token appears in the evidence"; else ok "no assistant token appears in any log or evidence file"; fi
+if grep -rqF -e "$live_token" -e "$plain_token" -e "$all_token" "$evidence"; then fail "an assistant's token appears in the evidence"; else ok "no assistant token appears in any log or evidence file"; fi
 
 if [ "$failures" = 0 ]; then
   note "mcp: passed; evidence in ${evidence#"$root"/}"

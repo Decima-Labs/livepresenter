@@ -22,7 +22,12 @@ pub enum SongAction {
     /// Add a song from a JSON file holding one; see components.schemas.Song in `livepresenter openapi`
     Add { file: PathBuf },
     /// Replace a song with the one in a JSON file, keeping its id
-    Update { file: PathBuf },
+    Update {
+        file: PathBuf,
+        /// The song as `song show` gave it before the change; refused when it has changed since
+        #[arg(long)]
+        was: Option<PathBuf>,
+    },
     /// Delete a song
     Delete { id: String },
     /// Move the song's chords on the stage screen by -11 to 11 semitones from how they're written;
@@ -89,16 +94,18 @@ pub fn run(action: SongAction, client: &Client) -> Result<String> {
         SongAction::List => serde_json::to_string(&client.songs()?)?,
         SongAction::Show { id } => serde_json::to_string(&client.song(&SongId::try_from(id)?)?)?,
         SongAction::Add { file } => serde_json::to_string(&client.song_add(&read_song(&file)?)?)?,
-        SongAction::Update { file } => {
-            serde_json::to_string(&client.song_update(&read_song(&file)?)?)?
+        SongAction::Update { file, was } => {
+            let was = was.map(|was| read_song(&was)).transpose()?;
+            serde_json::to_string(&client.song_update(&read_song(&file)?, was.as_ref())?)?
         }
         SongAction::Delete { id } => {
             serde_json::to_string(&client.song_delete(&SongId::try_from(id)?)?)?
         }
         SongAction::Transpose { id, steps } => {
-            let mut song = client.song(&SongId::try_from(id)?)?;
+            let was = client.song(&SongId::try_from(id)?)?;
+            let mut song = was.clone();
             song.transpose = steps;
-            serde_json::to_string(&client.song_update(&song)?)?
+            serde_json::to_string(&client.song_update(&song, Some(&was))?)?
         }
         SongAction::Arrangement {
             id,
@@ -167,7 +174,8 @@ fn arrange(
     groups: Vec<String>,
     remove: bool,
 ) -> Result<Song> {
-    let mut song = client.song(&SongId::try_from(id)?)?;
+    let was = client.song(&SongId::try_from(id)?)?;
+    let mut song = was.clone();
     let name = Label::try_from(name)?;
     let wanted = name.as_str().to_lowercase();
     let at = song
@@ -178,7 +186,7 @@ fn arrange(
         let at =
             at.with_context(|| format!("{} has no arrangement named {}", song.id, name.as_str()))?;
         song.arrangements.remove(at);
-        return Ok(client.song_update(&song)?);
+        return Ok(client.song_update(&song, Some(&was))?);
     }
     if groups.is_empty() {
         bail!("name the groups it sings, in order, or pass --remove to take it away");
@@ -203,7 +211,7 @@ fn arrange(
         Some(old) => *old = named,
         None => song.arrangements.push(named),
     }
-    Ok(client.song_update(&song)?)
+    Ok(client.song_update(&song, Some(&was))?)
 }
 
 /// A path as an error shows it, with control and bidi characters escaped so a file's name

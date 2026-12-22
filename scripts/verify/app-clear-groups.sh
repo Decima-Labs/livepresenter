@@ -6,7 +6,8 @@
 # refused. Each joins the live column as its own button, its whole name shown on up to two lines: with the logo, a message, a prop, a lower third and walk-in
 # music up, All but the logo leaves the logo alone and takes the rest off, the music fading out; Words and the prop takes
 # only the words and the prop. The buttons are there again when the app starts again, and `live clear --audio` fades
-# the music from the CLI.
+# the music from the CLI. A group moved while it's being changed is the one Save changes, a press keeps the focus, and
+# Undo puts a deleted group back in its place.
 # Paths: ^crates/engine/
 # Paths: ^crates/api/
 # Paths: ^crates/cli/
@@ -110,5 +111,17 @@ wait_for "the music to play" '"$cli" audio status 2>> "$log" | grep -q "\"media\
 "$cli" live clear --audio > /dev/null 2> "$evidence/cli-audio.err" || fail "live clear --audio: $(head -c 300 "$evidence/cli-audio.err")"
 wait_for "the music to fade out" '"$cli" audio status > "$evidence/audio-cli.json" 2>> "$log" && holds "$evidence/audio-cli.json" "r[\"playing\"] is None"' 'cat "$evidence/audio-cli.json"' \
   && ok "live clear --audio fades the music out from the CLI" || fail "the music after live clear --audio: $(cat "$evidence/audio-cli.json")"
+
+# A step ends by throwing what it found, which `ui <step> error` reads.
+group_names() { groups_now | python3 -I -c 'import json,sys; print([g[0] for g in json.load(sys.stdin)])'; }
+press='const press=(n,w)=>d.$$("#cgList > div").find(r=>r.textContent.includes(n)).querySelector(`[aria-label^="${w}"]`);'
+ask edit-moved "$press"'d.$("#clearGroupsBtn").click();await d.until(s=>s.sheet&&s.list.length===2);press("Words and the prop","Edit").click();press("Words and the prop","Up").click();await d.until(s=>s.list[0]==="Words and the prop"&&!press("All but the logo","Up").disabled);const n=d.$("#cgName");n.value="Words, prop";n.dispatchEvent(new Event("input"));d.$("#cgSave").click();await d.until(s=>s.list.includes("Words, prop")||s.formErr!=="")'
+[ "$(group_names)" = "['Words, prop', 'All but the logo']" ] \
+  && ok "a group moved while it's being changed is the one its Save changes" || fail "changing a group after moving it: $(groups_now) $(cat "$evidence/edit-moved.json")"
+ask focus-kept 'const b=()=>d.$("#cgLayers [data-layer=slide]");b().focus();b().click();const layer=document.activeElement===b()&&b().getAttribute("aria-pressed")==="true";const i=()=>d.$("#cgIcons [data-icon=star]");i().focus();i().click();throw "said: "+[layer,document.activeElement===i()&&i().getAttribute("aria-pressed")==="true"]'
+[ "$(ui focus-kept error)" = "said: true,true" ] && ok "a layer or icon pressed in the sheet keeps the keyboard's focus" || fail "the focus after a press: $(ui focus-kept error)"
+ask put-back "$press"'press("Words, prop","Delete").click();await d.until(s=>s.list.length===1&&s.toast!=="");const said=d.$("#toastText").textContent;d.$("#toastUndo").click();await d.until(s=>s.list.length===2);throw "said: "+said'
+[ "$(ui put-back error)" = "said: Deleted Words, prop" ] && [ "$(group_names)" = "['Words, prop', 'All but the logo']" ] \
+  && ok "Undo puts a deleted group back in its place" || fail "undoing a group's delete: $(groups_now) $(ui put-back error)"
 
 finish

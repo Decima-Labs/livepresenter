@@ -24,7 +24,7 @@ use livepresenter_api::{SlideText, ThemeId, home};
 
 use crate::places::{Followed, Places};
 use crate::planning_center::PlanningCenter;
-use crate::shelf::{Shelf, Shelved, StoreError};
+use crate::shelf::{Shelf, Shelved, StoreError, digest_of};
 use crate::words::Wanted;
 
 const LYRICS_THEME: &str = "lyrics";
@@ -268,8 +268,19 @@ impl Songs {
         self.library.add(song)
     }
 
-    pub fn update(&self, song: Song) -> Result<Song, StoreError> {
-        self.library.update(song)
+    /// Replaces the song, refusing when `was` is given and what the library holds is neither that
+    /// nor already `song`, so a change made meanwhile is never lost.
+    pub fn update(&self, song: Song, was: Option<&str>) -> Result<Song, StoreError> {
+        self.library.change(&song.id.clone(), |held| {
+            if was.is_some_and(|was| digest_of(held) != was) && *held != song {
+                return Err(StoreError::Exists(format!(
+                    "{} was changed since it was read; read it again and make the change to that",
+                    song.id
+                )));
+            }
+            *held = song;
+            Ok(())
+        })
     }
 
     pub fn delete(&self, id: &SongId) -> Result<Song, StoreError> {

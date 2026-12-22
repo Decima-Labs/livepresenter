@@ -148,7 +148,7 @@ viewer="$(field "$evidence/mint-viewer.out" token 2>/dev/null)"
 code=$?
 [ "$code" = 5 ] && grep -qF "(scope_missing)" "$evidence/viewer.err" && ok "a token without library:read can't list the themes (exit 5)" || fail "a live:view token listing themes: exit $code $(head -c 300 "$evidence/viewer.err")"
 
-"$cli" tokens new "Assistant" --kind agent --scope library:read > "$evidence/mint-agent.out" 2>&1
+"$cli" tokens new "Assistant" --kind agent --scope library:read --scope live:control > "$evidence/mint-agent.out" 2>&1
 agent="$(field "$evidence/mint-agent.out" token 2>/dev/null)"
 printf '%s\n' \
   '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"loop","version":"1"}}}' \

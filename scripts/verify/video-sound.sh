@@ -11,7 +11,7 @@
 # with the audience and stream screens as 48 kHz stereo and not with the words overlay, and with a fake DeckLink card
 # it is embedded in the audience screen's SDI output; walk-in music goes out over NDI too, mixed with a video
 # playing over it and alone under a looping video it hushes; a video without a soundtrack plays silent without a warning; with the chosen output unplugged the picture still plays, silent, and the
-# engine says why
+# engine says why, and its sound comes in once the output is plugged in
 # Owns: ^crates/engine/src/video\.rs$
 # Owns: ^crates/engine/src/(audio\.rs|sound_outputs\.rs)$
 # Paths: ^crates/engine/
@@ -297,7 +297,7 @@ read -r third_frames _ <<< "$(ndi_sound "Lower Third")"
   && ok "video sound goes out with the audience and stream screens over NDI as 48 kHz stereo, and not with the words overlay" \
   || fail "video sound over NDI: hall $hall_frames $hall_peak $hall_format, stream $stream_frames $stream_peak $stream_format, overlay $third_frames"
 wait_for "a second of video sound on SDI" '[ "$(cut -d" " -f1 "$sdi.frame.sound" 2>/dev/null || echo 0)" -ge 48000 ]' 'cat "$sdi.frame.sound" 2>/dev/null || echo 0 audio samples'
-read -r sdi_frames sdi_left sdi_right < "$sdi.frame.sound" 2>/dev/null
+read -r sdi_frames sdi_left sdi_right _ < "$sdi.frame.sound" 2>/dev/null
 [ "${sdi_frames:-0}" -ge 48000 ] && python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[1]) > 0.3 and float(sys.argv[2]) > 0.3 else 1)' "$sdi_left" "$sdi_right" \
   && ok "video sound is embedded in the DeckLink audience output ($sdi_frames frames, peaks $sdi_left $sdi_right)" \
   || fail "video sound on SDI: ${sdi_frames:-0} audio samples, peaks ${sdi_left:-none} ${sdi_right:-none}"
@@ -314,6 +314,9 @@ between() { python3 -I -c 'import sys; sys.exit(0 if float(sys.argv[2]) < float(
 read -r music_frames music_peak <<< "$(on_ndi "walk-in music")"
 [ "$music_frames" -ge 50 ] && between "$music_peak" 0.1 0.3 && ok "walk-in music goes out over NDI with the audience and stream screens (peak $music_peak)" \
   || fail "walk-in music over NDI: $music_frames frames, peak $music_peak"
+setup touch "$scratch/decklink/stall"
+wait_for "music on SDI after the card stalls for a second" '[ ! -e "$scratch/decklink/stall" ] && sdi_was="$(cut -d" " -f1 "$sdi.frame.sound")" && hold 1.5 && [ "$(cut -d" " -f1 "$sdi.frame.sound")" -gt "$((sdi_was + 24000))" ]' 'cat "$sdi.frame.sound"'
+read -r _ _ _ sdi_most < "$sdi.frame.sound" && [ "${sdi_most:-99999}" -le 5760 ] && ok "a card that stalled for a second plays on at the picture ($sdi_most frames at most at once)" || fail "after a stall the card was given $sdi_most frames of late sound at once"
 cue talk
 "$cli" live play > /dev/null 2>> "$log" || fail "playing over the music with NDI on: $(tail -n 2 "$log")"
 wait_for "the video over the music" 'status mixed; holds "$evidence/status-mixed.json" "r[\"video\"][\"position_ms\"] > 300"' 'cat "$evidence/status-mixed.json"'
@@ -351,6 +354,9 @@ wait_for "the picture to play" 'status unplugged; holds "$evidence/status-unplug
 [ "$(size)" = "$before" ] && [ "$(warnings)" -ge 1 ] && grep -q "Desk, isn't connected" "$evidence/engine.log" \
   && ok "with the desk unplugged the picture plays silent and the engine says why" \
   || fail "unplugged: $before then $(size) bytes, $(grep 'plays without its sound' "$evidence/engine.log" | tail -n 1)"
+devices yes
+wait_for --within 5 "the sound once the desk is plugged in" '[ "$(size)" -ge $((before + 192000)) ]' 'size' \
+  && ok "and the sound comes in mid-video once the desk is plugged in" || fail "plugged in mid-video: $(size) bytes after $before"
 "$cli" live stop > /dev/null 2>> "$log"
 
 [ "$failures" = 0 ] && note "video-sound: passed; evidence in ${evidence#"$root"/}" || { note "video-sound: $failures failed; evidence in ${evidence#"$root"/}"; exit 1; }

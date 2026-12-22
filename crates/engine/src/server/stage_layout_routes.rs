@@ -113,6 +113,7 @@ async fn update(
 async fn remove(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
+    _: super::in_use::Unused,
     id: Id,
 ) -> Response {
     let id = match layout_id(id) {

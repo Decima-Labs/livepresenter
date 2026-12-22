@@ -90,7 +90,7 @@ wait_for "the NDI and DeckLink fits to be kept" '[ "$(outputs "o[\"ndi\"][\"scal
 [ "$(outputs 'o["ndi"]["scale"], o["ndi"]["y"], o["decklink"]["scale"], o["audience"]["scale"]')" = "[80, -100, 90, 50]" ] \
   && ok "NDI and DeckLink keep fits of their own, and the audience keeps its" || fail "the NDI and DeckLink fits: $(outputs 'o')"
 
-ask refused 'const tryIt=async(outputs)=>{try{await invoke("settings_set",{settings:{...app.settings,outputs}});return "kept"}catch(fault){return JSON.stringify(fault)}};const big=await tryIt({audience:{scale:500}});const lost=await tryIt({audience:{wall:{kind:"media",media:"no-such-picture"}}});d.report({tag:"refusals",big,lost})'
+ask refused 'const tryIt=async(outputs)=>{try{await invoke("settings_change",{change:{outputs}});return "kept"}catch(fault){return JSON.stringify(fault)}};const big=await tryIt({audience:{scale:500}});const lost=await tryIt({audience:{wall:{kind:"media",media:"no-such-picture"}}});d.report({tag:"refusals",big,lost})'
 refusals=$(grep -m1 '"tag":"refusals"' "$report")
 [[ "$refusals" == *422* && "$refusals" != *'"big":"kept"'* && "$refusals" != *'"lost":"kept"'* ]] && [ "$(outputs 'o["audience"]["scale"]')" = 50 ] \
   && ok "a size out of range and a wall picture not in Media are refused, and the fits stay as set" || fail "the refusals: $refusals, kept $(outputs 'o')"

@@ -151,26 +151,21 @@ async fn take_over(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
     Extension(door): Extension<Door>,
-    body: Body,
 ) -> Response {
-    switched(shared, caller, door, body, Mode::TookOver).await
+    switched(shared, caller, door, Mode::TookOver).await
 }
 
 async fn resume(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
     Extension(door): Extension<Door>,
-    body: Body,
 ) -> Response {
-    switched(shared, caller, door, body, Mode::Following).await
+    switched(shared, caller, door, Mode::Following).await
 }
 
-async fn switched(shared: Shared, caller: Caller, door: Door, body: Body, mode: Mode) -> Response {
+async fn switched(shared: Shared, caller: Caller, door: Door, mode: Mode) -> Response {
     if let Some(response) = local_only(door) {
         return response;
-    }
-    if let Err(response) = object_body::<serde_json::Map<String, serde_json::Value>>(body) {
-        return *response;
     }
     let turn = shared.live.lock().await;
     match shared.follow.switch(mode) {

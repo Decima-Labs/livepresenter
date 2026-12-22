@@ -5,7 +5,7 @@
 # `/etc/passwd`, a text file, a repeated or climbing id, a missing name, an empty body and one declared over 4 GiB are
 # refused with nothing left behind. It checks that a picture's thumbnail is its page shrunk inside 640x360 with its
 # shape and colour kept, that a video's is its picture a second in past a black opening, that a missing item has none,
-# list, slides, delete, `library:read` reading thumbnails but refused import and delete, a restart, that `media
+# list, slides, delete, refused while something uses the item until told `--anyway`, `library:read` reading thumbnails but refused import and delete, a restart, that `media
 # missing` names a deleted item with the playlist cue, layout picture and macro step still naming it, and that `media
 # relink` points them all at another item while refusing an id the library holds, an item it lacks, a video for a
 # layout's picture and a `library:read` token, and that a GPL-configured or missing FFmpeg leaves the engine up and
@@ -228,13 +228,17 @@ echo '[{"area":"live","type":"clear"},{"area":"live","type":"show_cue","cue":{"k
 [ "$(field "$evidence/missing-none.json" missing)" = "[]" ] && ok "media missing lists nothing while the library holds every item a playlist, layout or macro names" \
   || fail "media missing before a delete: $(head -c 300 "$evidence/missing-none.json") $(head -c 300 "$evidence/missing-none.err")"
 
-"$cli" media delete red > "$evidence/delete.json" 2> "$evidence/delete.err" && [ "$(field "$evidence/delete.json" id)" = red ] && [ ! -e "$home/media/red" ] \
+"$cli" media delete red > /dev/null 2> "$evidence/delete-used.err"
+code=$?
+[ "$code" = 4 ] && grep -qF "Red card is used by the playlist Service, the layout Card and the macro Opener" "$evidence/delete-used.err" && [ -e "$home/media/red" ] \
+  && ok "deleting an item in use exits 4 and names the playlist, layout and macro that use it" || fail "deleting an item in use: exit $code $(head -c 300 "$evidence/delete-used.err")"
+"$cli" media delete red --anyway > "$evidence/delete.json" 2> "$evidence/delete.err" && [ "$(field "$evidence/delete.json" id)" = red ] && [ ! -e "$home/media/red" ] \
   && ok "media delete removes the item and its folder" || fail "delete: $(head -c 300 "$evidence/delete.json") $(head -c 300 "$evidence/delete.err")"
 "$cli" media delete red > /dev/null 2> "$evidence/delete-again.err"
 code=$?
 [ "$code" = 3 ] && grep -qF "(media_not_found)" "$evidence/delete-again.err" && ok "deleting it again exits 3, media_not_found" || fail "a second delete: exit $code $(head -c 300 "$evidence/delete-again.err")"
 
-missing='[{"media": "red", "uses": [{"kind": "playlist", "playlist": "service", "at": 1}, {"kind": "layout", "layout": "card", "item": 1}, {"kind": "macro", "macro": "opener", "step": 1}]}]'
+missing='[{"media": "red", "kinds": ["image", "presentation"], "was": "image", "uses": [{"kind": "playlist", "playlist": "service", "at": 1}, {"kind": "layout", "layout": "card", "item": 1}, {"kind": "macro", "macro": "opener", "step": 1}]}]'
 "$cli" media missing > "$evidence/missing.json" 2> "$evidence/missing.err"
 [ "$(field "$evidence/missing.json" missing)" = "$missing" ] && ok "media missing names the deleted red and the playlist cue, layout picture and macro step that still name it" \
   || fail "media missing: $(head -c 400 "$evidence/missing.json") $(head -c 300 "$evidence/missing.err")"
@@ -407,10 +411,15 @@ setup mv "$gone/media/a" "$scratch/a-away"
 ids() { "$cli" --home "$gone" media list 2>> "$log" | python3 -I -c 'import json,sys; print(",".join(sorted(m["id"] for m in json.load(sys.stdin)["media"])))' 2>> "$log"; }
 start_engine "$gone" "$ffmpeg_cache/bin" engine-gone
 without="$(ids)"
+"$cli" --home "$gone" playlist create service "Service" > /dev/null 2>> "$log"
+"$cli" --home "$gone" playlist add service '{"kind":"media","media":"a"}' > /dev/null 2>> "$log"
+"$cli" --home "$gone" media missing > "$evidence/missing-away.json" 2>> "$log"
 "$cli" --home "$gone" media delete c > /dev/null 2>> "$log"
 stop_engine
 setup mv "$scratch/a-away" "$gone/media/a"
 start_engine "$gone" "$ffmpeg_cache/bin" engine-back
+python3 -I -c 'import json,sys; sys.exit([(m["media"], m["was"]) for m in json.load(open(sys.argv[1]))["missing"]] != [("a", "image")])' "$evidence/missing-away.json" \
+  && ok "an item whose folder is gone is listed as missing with the kind it was" || fail "missing with a's folder gone: $(head -c 300 "$evidence/missing-away.json")"
 [ "$without" = b,c ] && [ "$(ids)" = a,b ] \
   && ok "an item whose folder is gone is left out, and is back once its folder is, even after a change in between" || fail "with a's folder gone the library held '$without', and '$(ids)' once it was back"
 stop_engine

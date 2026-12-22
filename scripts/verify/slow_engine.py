@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Stands in front of a running engine as a second engine home whose reads of the live state can be
-made slow, so a loop can check what a client does when an answer arrives late.
+made slow, or answered as another version of the engine might, so a loop can check what a client does.
 
 usage: slow_engine.py <engine home> <proxy home> <delay seconds>
 
 While <proxy home>/slow exists, each GET /v1/live, or each "METHOD /path" the file lists when it
-isn't empty, is fetched from the engine at once and answered after the delay, and <proxy home>/reading exists while one is held. Runs until killed.
+isn't empty, is fetched from the engine at once and answered after the delay, and
+<proxy home>/reading exists while one is held. While <proxy home>/newer exists, each GET /v1/live is
+answered with a live state no version yet knows. Runs until killed.
 """
 
 import fcntl
@@ -58,6 +60,8 @@ class Proxy(http.server.BaseHTTPRequestHandler):
         data = answer.read()
         if f"{self.command} {self.path}" in slow_routes():
             self.hold()
+        if self.path == "/v1/live" and os.path.exists(os.path.join(home, "newer")):
+            data = b'{"live":{"type":"hologram"}}'
         self.send_response(answer.status)
         kind = answer.getheader("Content-Type")
         if kind in TYPES:

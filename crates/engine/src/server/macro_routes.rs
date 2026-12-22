@@ -116,6 +116,15 @@ pub(super) fn steps<'a>(
     }))
 }
 
+/// Why a macro's answer says it stopped.
+pub(super) async fn refusal(response: Response) -> String {
+    let bytes = axum::body::to_bytes(response.into_body(), STEP_PROBLEM_BYTES).await;
+    bytes
+        .ok()
+        .and_then(|bytes| serde_json::from_slice::<Problem>(&bytes).ok())
+        .map_or_else(|| "see the engine log".to_owned(), |problem| problem.detail)
+}
+
 /// The refused step's own problem, its detail saying which step it was.
 async fn step_refused(response: Response, step: usize, steps: usize, operation: &str) -> Response {
     let status = response.status();
@@ -205,6 +214,7 @@ async fn update(
 async fn remove(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
+    _: super::in_use::Unused,
     id: Id,
 ) -> Response {
     match macro_id(id) {

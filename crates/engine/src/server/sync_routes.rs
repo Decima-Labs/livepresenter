@@ -34,10 +34,7 @@ pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
         )
 }
 
-async fn now(State(shared): State<Shared>, body: Body) -> Response {
-    if let Err(response) = object_body::<serde_json::Map<String, serde_json::Value>>(body) {
-        return *response;
-    }
+async fn now(State(shared): State<Shared>) -> Response {
     let (songs, themes, media) = (
         shared.songs.clone(),
         shared.themes.clone(),

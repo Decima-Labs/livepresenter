@@ -4,8 +4,8 @@ use std::time::Duration;
 use ureq::http::{Method, Response};
 use ureq::{Body, RequestBuilder};
 
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 use crate::bible::{BibleHits, BibleImport, BibleImported, BibleLookup, BibleSearch, BibleVerses};
 use crate::layouts::{Layout, LayoutList};
@@ -19,14 +19,14 @@ use crate::messages::{Message, MessageList};
 use crate::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistReplace, PlaylistTheme};
 use crate::propresenter::ProImport;
 use crate::screen_looks::{ScreenLook, ScreenLookList};
-use crate::songs::Song;
+use crate::songs::{Song, digest_of};
 use crate::songselect::SongImport;
 use crate::stage::{StageQuery, StageView};
 use crate::stage_layouts::{StageLayout, StageLayoutList};
 use crate::timers::{Timer, TimerList};
 use crate::{
-    AiArm, ArmRequest, Command, EngineFile, Health, Me, MintedToken, NewToken, Problem,
-    ProblemCode, State, TokenList, home, routes,
+    AiArm, ArmRequest, Command, EngineFile, Health, Me, MintedToken, NewToken, ProblemCode, State,
+    TokenList, home, routes,
 };
 
 const FRAME_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
@@ -101,6 +101,10 @@ pub enum ClientError {
         "the engine didn't answer in time, so the request may or may not have taken effect; before trying again, read what it would have changed, such as the live status, the playlist, or the sync or recording status"
     )]
     Unanswered,
+    #[error(
+        "the engine did what was asked, but its answer isn't one this version can read ({0}); don't send it again, read the live status, and update or restart whichever of LivePresenter and this program is older"
+    )]
+    Unreadable(serde_json::Error),
     #[error("couldn't reach the engine: {0}")]
     Transport(ureq::Error),
 }
@@ -109,6 +113,7 @@ impl From<ureq::Error> for ClientError {
     fn from(error: ureq::Error) -> Self {
         match error {
             ureq::Error::Timeout(_) => Self::Unanswered,
+            ureq::Error::Json(error) if !error.is_io() => Self::Unreadable(error),
             error => Self::Transport(error),
         }
     }
@@ -156,9 +161,21 @@ pub struct Client {
     base: String,
     authorization: String,
     agent: ureq::Agent,
+    anyway: bool,
 }
 
 impl Client {
+    /// Deletes stored items even while something names them, which the engine otherwise refuses.
+    #[must_use]
+    pub fn anyway(self, anyway: bool) -> Self {
+        Self { anyway, ..self }
+    }
+
+    pub fn uses(&self, kind: &str, id: &str) -> Result<crate::library::UsedBy, ClientError> {
+        let path = routes::USES.replace("{shelf}", &path_segment(kind));
+        self.get_json(&path.replace("{id}", &path_segment(id)))
+    }
+
     pub fn from_home(home_dir: &Path, token: Option<&str>) -> Result<Self, ClientError> {
         let engine_path = home_dir.join(home::ENGINE_FILE);
         if !engine_path.is_file() {
@@ -200,6 +217,7 @@ impl Client {
             base: format!("http://127.0.0.1:{port}"),
             authorization: format!("Bearer {token}"),
             agent,
+            anyway: false,
         }
     }
 
@@ -249,6 +267,17 @@ impl Client {
     /// The stream screen, as `audience_frame` reads the audience screen.
     pub fn stream_frame(&self, settled: bool) -> Result<Vec<u8>, ClientError> {
         self.png(&frame_path(routes::STREAM_FRAME, settled))
+    }
+
+    /// The audience screen once it has finished moving to the live slide, and whether it did before
+    /// the longest transition would have ended.
+    pub fn audience_frame_settled(&self) -> Result<(Vec<u8>, bool), ClientError> {
+        self.settled(routes::AUDIENCE_FRAME)
+    }
+
+    /// The stream screen, as `audience_frame_settled` reads the audience screen.
+    pub fn stream_frame_settled(&self) -> Result<(Vec<u8>, bool), ClientError> {
+        self.settled(routes::STREAM_FRAME)
     }
 
     /// Puts `pattern` on `screen` in place of what it draws, or takes it off with None.
@@ -369,6 +398,20 @@ impl Client {
         .with_config()
         .limit(FRAME_LIMIT_BYTES)
         .read_to_vec()?)
+    }
+
+    fn settled(&self, route: &str) -> Result<(Vec<u8>, bool), ClientError> {
+        const EVERY_MS: u16 = 200;
+        for _ in 0..=crate::screens::TRANSITION_MAX_MS / EVERY_MS {
+            match self.png(&frame_path(route, true)) {
+                Err(ClientError::Refused {
+                    code: Some(ProblemCode::StillMoving),
+                    ..
+                }) => std::thread::sleep(Duration::from_millis(EVERY_MS.into())),
+                outcome => return Ok((outcome?, true)),
+            }
+        }
+        Ok((self.png(route)?, false))
     }
 
     fn png(&self, path: &str) -> Result<Vec<u8>, ClientError> {
@@ -843,17 +886,17 @@ impl Client {
         .read_json()?)
     }
 
-    pub fn song_update(&self, song: &Song) -> Result<Song, ClientError> {
-        Ok(accept(
-            self.authorized(self.agent.put(format!(
-                "{}{}",
-                self.base,
-                routes::SONG.replace("{id}", &song.id.to_string())
-            )))
-            .send_json(song)?,
-        )?
-        .body_mut()
-        .read_json()?)
+    /// Replaces the song, refused when `was` is given and the library no longer holds that.
+    pub fn song_update(&self, song: &Song, was: Option<&Song>) -> Result<Song, ClientError> {
+        let mut request = self.authorized(self.agent.put(format!(
+            "{}{}",
+            self.base,
+            routes::SONG.replace("{id}", &song.id.to_string())
+        )));
+        if let Some(was) = was {
+            request = request.query("was", digest_of(was).map_err(ureq::Error::Json)?);
+        }
+        Ok(accept(request.send_json(song)?)?.body_mut().read_json()?)
     }
 
     pub fn song_delete(&self, id: &SongId) -> Result<Song, ClientError> {
@@ -1496,8 +1539,9 @@ impl Client {
     }
 
     fn delete_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
+        let anyway = if self.anyway { "?anyway=true" } else { "" };
         Ok(accept(
-            self.authorized(self.agent.delete(format!("{}{path}", self.base)))
+            self.authorized(self.agent.delete(format!("{}{path}{anyway}", self.base)))
                 .call()?,
         )?
         .body_mut()
@@ -1524,10 +1568,18 @@ fn accept(mut response: Response<Body>) -> Result<Response<Body>, ClientError> {
         return Ok(response);
     }
     let status = response.status().as_u16();
-    let (code, detail) = response.body_mut().read_json::<Problem>().map_or_else(
-        |_| (None, "no problem details".to_owned()),
-        |problem| (Some(problem.code), problem.detail),
-    );
+    let problem = response
+        .body_mut()
+        .read_json::<serde_json::Value>()
+        .unwrap_or_default();
+    let code = problem
+        .get("code")
+        .and_then(|code| ProblemCode::deserialize(code).ok());
+    let detail = problem
+        .get("detail")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("no problem details")
+        .to_owned();
     Err(ClientError::Refused {
         status,
         code,

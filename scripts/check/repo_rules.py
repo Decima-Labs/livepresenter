@@ -121,6 +121,15 @@ def clean_repo(files: list[pathlib.Path], problems: list[str]) -> None:
             problems.append(f"{name}: over 1 MiB; keep large binaries out of git and have scripts/release.sh fetch them")
 
 
+RELEASE_NAMED = re.compile(r"LivePresenter-\d[\w.-]*\.dmg|/releases/(tag|download)/v?\d")
+
+
+def readme_names_no_release(files: list[pathlib.Path], problems: list[str]) -> None:
+    for number, line in enumerate(read(ROOT / "README.md").splitlines(), 1):
+        if RELEASE_NAMED.search(line):
+            problems.append(f"README.md:{number}: a link to one release goes stale and leaves new churches on it; link the Releases page")
+
+
 def executables(files: list[pathlib.Path], problems: list[str]) -> None:
     for path in files:
         runnable = rel(path).startswith(".githooks/") or (rel(path).startswith("scripts/") and path.suffix in {".sh", ".py"})
@@ -384,6 +393,17 @@ def nothing_on_the_desktop(files: list[pathlib.Path], problems: list[str]) -> No
                                     "quarantine flag on an app it then runs, no Gatekeeper change; prove a download with "
                                     "scripts/notarized.sh (spctl and stapler) instead, and give a function of your own another name than open")
                     break
+
+
+STARTS_APP = re.compile(r'^(?!\s*\[)[^#\n]*(?<![\w"])"\$app"[^\n]*&\s*$', re.MULTILINE)
+
+
+def apps_get_a_scratch_home(files: list[pathlib.Path], problems: list[str]) -> None:
+    for path in files:
+        text = read(path) if path.suffix == ".sh" and rel(path).startswith("scripts/verify/") else ""
+        if STARTS_APP.search(text) and DRIVER not in text and "LIVEPRESENTER_HOME=" not in text:
+            problems.append(f"{rel(path)}: an app started with no LIVEPRESENTER_HOME opens the real library; use "
+                            f"start_app from {DRIVER}, or scratch folders for it, HOME and CFFIXED_USER_HOME")
 
 
 def loops_stop_on_setup(files: list[pathlib.Path], problems: list[str]) -> None:
@@ -690,7 +710,7 @@ def one_undo_owner(files: list[pathlib.Path], problems: list[str]) -> None:
 
 
 
-SETTINGS_SET = re.compile(r"""invoke\(\s*["'`]settings_set["'`]""")
+SETTINGS_SET = re.compile(r"""invoke\(\s*["'`]settings_change["'`]""")
 
 
 def one_settings_writer(files: list[pathlib.Path], problems: list[str]) -> None:
@@ -703,7 +723,7 @@ def one_settings_writer(files: list[pathlib.Path], problems: list[str]) -> None:
             if found := TOP_FUNCTION.match(line):
                 inside = found.group(1)
             if SETTINGS_SET.search(line) and inside != "saveSettings":
-                problems.append(f"{name}:{number}: write settings with saveSettings(settings), so a library read that crossed "
+                problems.append(f"{name}:{number}: write settings with saveSettings(change), so a library read that crossed "
                                 "the write is read again rather than putting back the settings from before it")
 
 APP_ICON = "crates/app/icons/icon.png"
@@ -881,10 +901,10 @@ def main() -> int:
     files = tracked()
     problems: list[str] = []
     for check in (unsafe_code, no_agent_files, one_way_to_merge, no_tests, no_workflows, clean_repo, executables, headless_loops, loops_hide_cameras, loops_play_no_sound, loops_name_their_build,
-                  no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, loops_stop_on_setup, loops_wait_for_conditions, loops_stop_with_stop_pid, loops_remove_their_temp_files,
+                  no_echoed_rejections, one_xml_parser, fakes_stay_in_loops, loops_stop_on_setup, apps_get_a_scratch_home, loops_wait_for_conditions, loops_stop_with_stop_pid, loops_remove_their_temp_files,
                   loops_hold_fixed_ports_serially,
                   loops_say_what_they_prove, nothing_on_the_desktop, no_keychain_dialogs, security_adds_name_their_keychain,
-                   page_clipboard_only, random_reads_end, counts_agree, one_undo_owner, one_settings_writer, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens,
+                   page_clipboard_only, random_reads_end, counts_agree, one_undo_owner, one_settings_writer, readme_names_no_release, every_path_mapped, from_decima_labs, app_icon_drawn, ui_names_once, ui_design_tokens,
                   relative_hooks_path, harness_state_is_private):
         check(files, problems)
     for problem in problems:

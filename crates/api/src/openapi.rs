@@ -7,7 +7,7 @@ use crate::command::Kind;
 use crate::library::SongId;
 use crate::library::{
     BibleList, Cue, MEDIA_FILE_MAX_BYTES, MediaList, MediaRelink, MediaRelinked, MediaSummary,
-    MissingMediaList, PlaylistList, SlideList, SongList,
+    MissingMediaList, PlaylistList, SlideList, SongList, UsedBy,
 };
 use crate::problem::Problem;
 use crate::songs::Song;
@@ -99,6 +99,7 @@ pub fn document() -> Value {
         }}),
     );
 
+    offer_anyway(&mut paths);
     json!({
         "openapi": "3.1.0",
         "info": {
@@ -114,6 +115,22 @@ pub fn document() -> Value {
             "schemas": generator.take_definitions(true),
         },
     })
+}
+
+/// Every stored item's delete says what still uses the item, unless it is told to go on.
+fn offer_anyway(paths: &mut Map<String, Value>) {
+    for (_, path) in paths
+        .iter_mut()
+        .filter(|(path, _)| path.starts_with("/v1/library/") && path.ends_with("/{id}"))
+    {
+        if let Some(Value::Array(parameters)) = path.pointer_mut("/delete/parameters") {
+            parameters.push(json!({
+                "name": "anyway", "in": "query", "required": false,
+                "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+                "schema": { "type": "boolean" },
+            }));
+        }
+    }
 }
 
 fn add_commands(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, state_ok: &Value) {
@@ -575,6 +592,20 @@ fn add_missing_media(
         })
     };
     paths.insert(
+        routes::USES.into(),
+        json!({ "get": {
+            "operationId": "library_uses",
+            "summary": "List what uses a stored item, such as the playlists a song is in, which deleting it would leave a gap in",
+            "x-scope": "library:read",
+            "x-cli": "uses",
+            "parameters": [
+                { "name": "shelf", "in": "path", "required": true, "schema": { "type": "string", "enum": ["songs", "playlists", "themes", "media", "layouts", "stage-layouts", "looks", "messages", "timers", "macros", "bibles"] } },
+                { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+            ],
+            "responses": ok("What uses the item", generator.subschema_for::<UsedBy>().to_value()),
+        }}),
+    );
+    paths.insert(
         routes::MISSING_MEDIA.into(),
         json!({ "get": {
             "operationId": "missing_media",
@@ -606,7 +637,8 @@ fn add_songs(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, pr
         })
     };
     let body = json!({ "required": true, "content": { "application/json": { "schema": song } } });
-    let id = json!([{ "name": "id", "in": "path", "required": true, "schema": generator.subschema_for::<SongId>().to_value() }]);
+    let song_id = json!({ "name": "id", "in": "path", "required": true, "schema": generator.subschema_for::<SongId>().to_value() });
+    let id = json!([song_id]);
     if let Some(Value::Object(songs)) = paths.get_mut(routes::SONGS) {
         songs.insert(
             "post".into(),
@@ -636,7 +668,7 @@ fn add_songs(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, pr
                 "summary": "Replace a song; the id in the body must be the one in the path",
                 "x-scope": "library:write",
                 "x-cli": "song update",
-                "parameters": id,
+                "parameters": [song_id, { "name": "was", "in": "query", "description": "The SHA-256, as lowercase hex, of the song as it was read, written as JSON with sorted keys and no spaces; the change is refused with song_changed when the library holds another", "schema": { "type": "string" } }],
                 "requestBody": body,
                 "responses": ok("The song as stored"),
             },

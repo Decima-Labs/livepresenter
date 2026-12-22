@@ -8,7 +8,7 @@
 # gives it a background picture and sees it behind the words, deletes the picture and sees the song still go live on
 # the theme's colour, gives it a background video and sees it play and loop behind the words, carry on to the next
 # slide and stop when other words go
-# live, updates its theme and arrangement, then checks that an unknown arrangement section, two named arrangements
+# live, updates its theme and arrangement, sees `song update --was` refuse a song changed since it was read, then checks that an unknown arrangement section, two named arrangements
 # with one name, an empty one or one naming a missing section, repeated or badly formed section ids, an empty section,
 # CCLI 0, too many sections, bidi characters in a title or words, unknown or repeated keys, an id differing from the
 # path and a body over 4 MiB are refused without quoting the input, that `library:read` alone can't add or delete,
@@ -173,7 +173,7 @@ expect update-backdrop 0 '"background":"backdrop"' "song update gives the song a
 backdrop_frame backdrop
 [ "$(field "$evidence/cue-backdrop.json" live slide background 2>/dev/null)" = backdrop ] && near "$(field "$evidence/frame-backdrop.json" background 2>/dev/null)" c03020 && [ "$(field "$evidence/frame-backdrop.json" ink_pixels 2>/dev/null)" -gt 4000 ] \
   && ok "the song's background picture shows behind its words: $(cat "$evidence/frame-backdrop.json")" || fail "the song's background: $(head -c 300 "$evidence/cue-backdrop.json") $(cat "$evidence/frame-backdrop.json")"
-expect delete-backdrop 0 "" "the background picture is deleted from the media library" media delete backdrop
+expect delete-backdrop 0 "" "the background picture is deleted from the media library" media delete backdrop --anyway
 backdrop_frame no-backdrop
 [ "$(field "$evidence/frame-no-backdrop.json" background 2>/dev/null)" = "#0b1d3a" ] && [ "$(field "$evidence/frame-no-backdrop.json" ink_pixels 2>/dev/null)" -gt 4000 ] \
   && ok "with its background picture deleted, the song still goes live, on the theme's colour" || fail "the song without its background: $(head -c 300 "$evidence/cue-no-backdrop.json") $(cat "$evidence/frame-no-backdrop.json")"
@@ -241,6 +241,12 @@ expect cue-past 3 "(slide_not_found)" "cueing past the last slide exits 3, slide
 expect update 0 '"theme":"announcements"' "song update replaces the song" song update "$files/song-updated.json"
 "$cli" library slides '{"kind":"song","song":"harbour-lights"}' > "$evidence/slides-updated.json" 2>> "$log"
 [ "$(python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1]))["slides"]; print(len(s), s[0]["theme"], s[0]["text"].split(chr(10))[0])' "$evidence/slides-updated.json")" = "2 announcements Bring us in, bring us in" ] && ok "the updated song opens in its new arrangement and theme" || fail "updated slides: $(head -c 300 "$evidence/slides-updated.json")"
+setup python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["title"]="Harbour Lights Again"; json.dump(s, open(sys.argv[2], "w"))' "$files/song-updated.json" "$files/song-again.json"
+expect update-stale 4 "(song_changed)" "song update --was refuses to replace a song changed since it was read" song update "$files/song-again.json" --was "$files/song.json"
+expect update-kept 0 '"title":"Harbour Lights"' "the refused update changed nothing" song show harbour-lights
+setup_to "$files/song-read.json" "$cli" song show harbour-lights
+expect update-was 0 '"title":"Harbour Lights Again"' "song update --was replaces a song still as it was read" song update "$files/song-again.json" --was "$files/song-read.json"
+expect update-back 0 '"title":"Harbour Lights"' "song update without --was replaces it whatever it holds" song update "$files/song-updated.json"
 expect update-missing 3 "(song_not_found)" "updating a song the library lacks exits 3" song update "$files/other.json"
 
 port="$(field "$home/engine.json" port)"
@@ -348,7 +354,7 @@ grep -qF "move it aside" "$evidence/engine-broken.log" && ! grep -qF "$marker" "
 setup cp "$files/real-songs.json" "$home/songs.json"
 start_engine third || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine-third.log")"; exit 1; }
 
-expect delete 0 '"id":"harbour-lights"' "song delete returns the deleted song" song delete harbour-lights
+expect delete 0 '"id":"harbour-lights"' "song delete returns the deleted song" song delete harbour-lights --anyway
 expect show-deleted 3 "(song_not_found)" "a deleted song is gone: exit 3" song show harbour-lights
 expect delete-again 3 "(song_not_found)" "deleting it again exits 3" song delete harbour-lights
 

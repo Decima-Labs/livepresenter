@@ -50,7 +50,8 @@ use serde_json::{Map, Value, json};
 #[command(
     name = "livepresenter",
     version,
-    about = "Drive a running engine from the command line"
+    about = "Drive a running engine from the command line",
+    after_help = "Exit codes: 0 done; 1 refused or failed; 2 wrong arguments; 3 no such item; 4 it clashes with what is there; 5 the token may not do it; 6 no engine answered, or not in time, so read the live status before trying again; 7 the engine did it, but its answer is from another version"
 )]
 struct Cli {
     #[arg(long, global = true, env = "LIVEPRESENTER_HOME")]
@@ -63,6 +64,9 @@ struct Cli {
         hide_env_values = true
     )]
     token: Option<String>,
+    /// Delete a stored item even while something, such as a playlist, uses it
+    #[arg(long, global = true)]
+    anyway: bool,
     #[command(subcommand)]
     action: Action,
 }
@@ -96,6 +100,8 @@ enum Action {
     /// The songs in the library
     #[command(subcommand)]
     Song(songs::SongAction),
+    /// List what uses a stored item, such as `uses songs amazing-grace`
+    Uses { shelf: String, id: String },
     /// Services' running orders
     #[command(subcommand)]
     Playlist(playlists::PlaylistAction),
@@ -184,6 +190,9 @@ enum Action {
         out: PathBuf,
         #[arg(long, value_enum, default_value_t)]
         screen: screens::Screen,
+        /// Wait until the screen has finished moving to the live slide
+        #[arg(long)]
+        settled: bool,
     },
     /// Print the `OpenAPI` 3.1 document for the engine's API
     Openapi,
@@ -543,9 +552,8 @@ fn main() -> ExitCode {
             },
         )
         .map(|()| None),
-        action => {
-            client(cli.home, cli.token.as_deref()).and_then(|client| run(action, &client).map(Some))
-        }
+        action => client(cli.home, cli.token.as_deref())
+            .and_then(|client| run(action, &client.anyway(cli.anyway)).map(Some)),
     };
     match printed {
         Ok(None) => ExitCode::SUCCESS,
@@ -582,10 +590,35 @@ impl std::fmt::Display for NotAnAgent {
 
 impl std::error::Error for NotAnAgent {}
 
+/// Something this program looked for itself and didn't find, as the engine's own 404s say.
+#[derive(Debug)]
+struct NotFound(String);
+
+impl std::fmt::Display for NotFound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NotFound {}
+
 fn mcp_serve(home: Option<PathBuf>, token: Option<&str>) -> Result<()> {
     let home = home_dir(home, token)?;
-    if Client::from_home(&home, token)?.me()?.grant.kind() != TokenKind::Agent {
+    if !token.is_some_and(|token| token.starts_with(livepresenter_api::AGENT_TOKEN)) {
         return Err(NotAnAgent.into());
+    }
+    // An assistant often opens before LivePresenter does and starts this only once, so an engine
+    // that isn't up yet is left for each call to find.
+    match Client::from_home(&home, token).and_then(|client| client.me()) {
+        Ok(me) if me.grant.kind() != TokenKind::Agent => return Err(NotAnAgent.into()),
+        Ok(_)
+        | Err(
+            ClientError::NotRunning { .. }
+            | ClientError::Stale { .. }
+            | ClientError::Unanswered
+            | ClientError::Transport(_),
+        ) => {}
+        Err(failure) => return Err(failure.into()),
     }
     livepresenter_mcp::serve(
         &home,
@@ -669,7 +702,11 @@ fn exit_code(error: &anyhow::Error) -> u8 {
     if error.is::<MalformedToken>() || error.is::<NotAnAgent>() {
         return 5;
     }
+    if error.is::<NotFound>() {
+        return 3;
+    }
     match error.downcast_ref::<ClientError>() {
+        Some(ClientError::Unreadable(_)) => 7,
         Some(ClientError::Refused { code, status, .. }) => match code {
             Some(
                 ProblemCode::Unauthorized
@@ -1126,6 +1163,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Theme(ThemeAction::Delete { id }) => {
             serde_json::to_string(&client.theme_delete(&ThemeId::try_from(id)?)?)?
         }
+        Action::Uses { shelf, id } => serde_json::to_string(&client.uses(&shelf, &id)?)?,
         Action::Output(action) => decklink::run(action, client)?,
         Action::Run { json } => {
             let json = json.map_or_else(read_stdin, Ok)?;
@@ -1134,7 +1172,11 @@ fn run(action: Action, client: &Client) -> Result<String> {
             )?;
             serde_json::to_string(&client.send(&command)?)?
         }
-        Action::Frame { out, screen } => saved(&out, &screens::frame(screen, client)?)?,
+        Action::Frame {
+            out,
+            screen,
+            settled,
+        } => saved(&out, &screens::frame(screen, settled, client)?)?,
         Action::Openapi => serde_json::to_string_pretty(&livepresenter_api::openapi::document())?,
         Action::Install { dir } => install::install(&dir)?,
         Action::Mcp(McpAction::Serve | McpAction::Install { .. }) => {
@@ -1178,7 +1220,6 @@ fn grant(kind: Kind, scopes: &[String]) -> Result<Grant> {
         Kind::Device => "device",
         Kind::Agent => "agent",
     };
-    serde_json::from_value(serde_json::json!({ "kind": kind, "scopes": scopes })).with_context(
-        || format!("a {kind} token can't hold one of those scopes; agents never hold outputs:admin or admin"),
-    )
+    serde_json::from_value(serde_json::json!({ "kind": kind, "scopes": scopes }))
+        .with_context(|| format!("a {kind} token can't hold one of those scopes"))
 }

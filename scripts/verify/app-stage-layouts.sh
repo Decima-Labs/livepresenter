@@ -4,7 +4,7 @@
 # from the Everything preset, takes the notes away, drags the clock and sizes it by its corner, saves it and reads it
 # back from the engine. Choosing it in the Live column's Stage layout list puts it on the stage screen, whose frame
 # draws the clock where it was dragged; the built-in arrangement takes it off; a layout put on the stage from the
-# CLI shows as chosen in the list; and deleting it in the sheet takes it off the stage and out of the list. The
+# CLI shows as chosen in the list; and deleting it in the sheet takes it off the stage and out of the list, Undo putting it back. The
 # list also offers each preset (Current and next, Words and clock, Clock and timer, Speaker notes, Everything), and
 # picking one there, two clicks, stores it under its name and puts it on the stage screen, which draws its clock.
 # Owns: ^crates/app/src/stage_layouts\.rs$
@@ -88,7 +88,11 @@ ask builtin 'const p=d.$("#stageLayoutPick");p.value="";p.dispatchEvent(new Even
 ask from-cli 'await d.until(s=>s.picked==="worship-band")'
 [ "$(ui from-cli picked)" = worship-band ] && ok "a layout put on the stage from the CLI shows as chosen in the Live column" || fail "the list after a CLI switch: $(cat "$evidence/from-cli.json")"
 
-ask deleted 'd.$("#stageLayoutsBtn").click();await d.until(s=>s.open&&s.ids==="worship-band"&&s.draft!=="");d.$("#stlDelete").click();await d.until(s=>s.ids===""&&s.pick===""&&s.picked==="")'
+ask preset-undone 'd.$("#stageLayoutsBtn").click();await d.until(s=>s.open&&s.ids==="worship-band"&&s.draft!=="");const was=d.snap("").draft;d.$("#stlPresets [data-preset=Everything]").click();await d.until(s=>s.draft!==was);d.$("#toastUndo").click();await d.until(s=>s.draft===was)'
+ask put-back 'd.$("#stlDelete").click();await d.until(s=>s.ids===""&&s.picked==="");d.$("#toastUndo").click();await d.until(s=>s.ids==="worship-band"&&s.picked==="worship-band")'
+[ -z "$(ui preset-undone error)$(ui put-back error)" ] && [ "$(in_use)" = worship-band ] \
+  && ok "Undo takes back a preset pressed over a layout, and puts a deleted layout back on the stage screen" || fail "undoing: $(cat "$evidence/preset-undone.json" "$evidence/put-back.json")"
+ask deleted 'await d.until(s=>s.open&&s.draft!=="");d.$("#stlList [data-layout]").click();d.$("#stlDelete").click();await d.until(s=>s.ids===""&&s.pick===""&&s.picked==="")'
 [ "$("$cli" stage-layout list 2>> "$log")" = '{"layouts":[]}' ] && [ -z "$(in_use)" ] && [ "$(ui deleted pick)" = "" ] \
   && ok "Delete in the sheet removes the layout, takes it off the stage screen and out of the Live column's list" || fail "deleting: in use '$(in_use)', app $(cat "$evidence/deleted.json"), engine $("$cli" stage-layout list 2>&1 | head -c 300)"
 

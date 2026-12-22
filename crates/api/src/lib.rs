@@ -59,8 +59,8 @@ pub mod xml;
 use std::borrow::Cow;
 
 pub use auth::{
-    AgentScope, AiArm, ArmRequest, Grant, Me, MintedToken, NewToken, TokenInfo, TokenKind,
-    TokenList, TokenName,
+    AGENT_TOKEN, AgentScope, AiArm, ArmRequest, Grant, Me, MintedToken, NewToken, TokenInfo,
+    TokenKind, TokenList, TokenName,
 };
 pub use command::{
     AllLayers, ArmedScope, Back, Clear, ClearLayer, ClearLayers, Command, Kind, LiveCmd, Next,
@@ -148,6 +148,7 @@ pub mod routes {
     pub const MEDIA_SWAP: &str = "/v1/library/media/{id}/swap";
     pub const MEDIA_SETTINGS: &str = "/v1/library/media/{id}/settings";
     pub const MEDIA_THUMBNAIL: &str = "/v1/library/media/{id}/thumbnail.png";
+    pub const USES: &str = "/v1/library/{shelf}/{id}/uses";
     pub const MISSING_MEDIA: &str = "/v1/library/missing-media";
     pub const MEDIA_RELINK: &str = "/v1/library/media-relink";
     pub const SLIDES: &str = "/v1/library/slides";
@@ -486,6 +487,9 @@ pub struct State {
     /// up once it sends again, unless something else goes live or the screens are cleared first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lost_input: Option<ShowCue>,
+    /// The last macro an item or slide set off that didn't finish; absent while all have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub macro_stopped: Option<macros::MacroStopped>,
 }
 
 impl State {

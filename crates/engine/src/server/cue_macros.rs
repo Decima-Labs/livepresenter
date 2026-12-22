@@ -56,8 +56,8 @@ pub(super) async fn due(shared: &Shared, live: &Live) -> Vec<MacroId> {
         .collect()
 }
 
-/// Runs each macro in turn, as a stored macro runs, logging one that is gone or stops at a step,
-/// and answers with what is live after them; nothing when there were none. `turn` is shared so a
+/// Runs each macro in turn, as a stored macro runs, telling the screens' state of one that is gone
+/// or stops at a step so the operator hears of it, and answers with what is live after them; nothing when there were none. `turn` is shared so a
 /// camera a macro shows can let the show go while it starts.
 pub(super) async fn fire(shared: &Shared, due: Vec<MacroId>, turn: Turn) -> Option<State> {
     if due.is_empty() {
@@ -66,6 +66,8 @@ pub(super) async fn fire(shared: &Shared, due: Vec<MacroId>, turn: Turn) -> Opti
     for id in due {
         let Some(stored) = shared.macros.find(&id) else {
             tracing::warn!(r#macro = %id, "a slide's macro is gone from the library");
+            let gone = UserEvent::MacroStopped(id, "it was deleted".to_owned());
+            let _ = shared.proxy.send_event(gone);
             continue;
         };
         tracing::info!(r#macro = %id, "a slide went live and runs its macro");
@@ -78,6 +80,8 @@ pub(super) async fn fire(shared: &Shared, due: Vec<MacroId>, turn: Turn) -> Opti
         .await;
         if !response.status().is_success() {
             tracing::warn!(r#macro = %id, status = %response.status(), "a slide's macro stopped at a step");
+            let detail = macro_routes::refusal(response).await;
+            let _ = shared.proxy.send_event(UserEvent::MacroStopped(id, detail));
         }
     }
     ask(&shared.proxy, None, UserEvent::State).await.ok()

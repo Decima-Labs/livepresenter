@@ -478,17 +478,21 @@ if start_engine audience "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards
     '{"jsonrpc":"2.0","id":2,"method":"tools/call","params":{"name":"decklink_status","arguments":{}}}' \
     > "$evidence/mcp-status.in"
   "$cli" mcp serve --token "$agent" < "$evidence/mcp-status.in" > "$evidence/mcp-status.out" 2> "$evidence/mcp-status.err"
-  mcp="$(python3 -I - "$evidence/mcp-status.out" "$running_4k" <<'PY'
+  "$cli" tokens new "Output helper" --kind agent --scope outputs:admin > "$evidence/mint-helper.out" 2>&1
+  helper="$(field "$evidence/mint-helper.out" token 2>/dev/null)"
+  "$cli" mcp serve --token "$helper" < "$evidence/mcp-status.in" > "$evidence/mcp-helper.out" 2>> "$evidence/mcp-status.err"
+  mcp="$(python3 -I - "$evidence/mcp-status.out" "$running_4k" "$evidence/mcp-helper.out" <<'PY'
 import json, sys
-replies = {r["id"]: r for r in map(json.loads, open(sys.argv[1]))}
+replies, helper = ({r["id"]: r for r in map(json.loads, open(path))} for path in (sys.argv[1], sys.argv[3]))
+changes = lambda listed: sorted(t["name"] for t in listed["result"]["tools"] if t["name"].startswith("decklink") and not t["annotations"]["readOnlyHint"])
 tools = replies[1]["result"]["tools"]
 tool = next(t for t in tools if t["name"] == "decklink_status")
 call = replies[2]["result"]
-ok = tool["annotations"]["readOnlyHint"] and not call.get("isError") and {k: v for k, v in json.loads(call["content"][0]["text"])["audience"].items() if k != "health"} == json.loads(sys.argv[2]) and sorted(t["name"] for t in tools if t["name"].startswith("decklink") and not t["annotations"]["readOnlyHint"]) == ["decklink_audience", "decklink_audience_off", "decklink_overlay", "decklink_overlay_off", "decklink_profile"]
+ok = tool["annotations"]["readOnlyHint"] and not call.get("isError") and {k: v for k, v in json.loads(call["content"][0]["text"])["audience"].items() if k != "health"} == json.loads(sys.argv[2]) and changes(replies[1]) == [] and changes(helper[1]) == ["decklink_audience", "decklink_audience_off", "decklink_overlay", "decklink_overlay_off", "decklink_profile"]
 print("same" if ok else json.dumps(replies))
 PY
 )"
-  [ "$mcp" = same ] && ok "an assistant reads the audience output through the read-only decklink_status tool, and only the profile, audience and overlay tools change anything" || fail "MCP decklink_status: $mcp $(head -c 300 "$evidence/mcp-status.err")"
+  [ "$mcp" = same ] && ok "an assistant reads the audience output through the read-only decklink_status tool, and only one that may change outputs is offered the profile, audience and overlay tools, the only ones that change anything" || fail "MCP decklink_status: $mcp $(head -c 300 "$evidence/mcp-status.err")"
   stop_engine
   rm -f "${frames:?}/$eight.frame"
 else
