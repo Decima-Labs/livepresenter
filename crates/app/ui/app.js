@@ -1030,30 +1030,77 @@ function songSpots(song, cue) {
   });
 }
 
-// A line's chords moved onto its changed words: the ones over the words that stayed, or none when most changed.
-function movedChords(chorded, now) {
-  const was = chorded.replace(/\[[^\]]*\]/g, "");
+// How many of `was` and `now` are the same from the start, and from the end of what is left.
+function sameEnds(was, now) {
   const most = Math.min(was.length, now.length);
   let head = 0;
   while (head < most && was[head] === now[head]) head += 1;
   let tail = 0;
-  while (tail < most - head && was.at(-1 - tail) === now.at(-1 - tail)) tail += 1;
-  if ((head + tail) * 2 < was.length) return now;
-  let at = 0;
-  let done = 0;
-  let out = "";
-  for (const part of chorded.split(/(\[[^\]]*\])/)) {
-    if (part.startsWith("[")) {
-      const to = at <= head ? at : at >= was.length - tail ? at + now.length - was.length : Math.min(at, now.length - tail);
-      out += now.slice(done, to) + part;
-      done = to;
-    } else at += part.length;
+  while (tail < most - head && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail += 1;
+  return [head, tail];
+}
+
+const withoutChords = (line) => line.replace(/\[[^\]]*\]/g, "");
+const chordCount = (sections) => sections.reduce((n, s) => n + (s.chords?.match(/\[/g)?.length ?? 0), 0);
+
+// Which changed lines `now` each of the lines `was` became, as [places in was, places in now]: the pairs that keep
+// the most of the words, where up to three lines may have become up to three. A line mostly changed has no pair.
+function pairedLines(was, now) {
+  const best = Array.from({ length: was.length + 1 }, () => Array(now.length + 1).fill({ kept: 0, pairs: [] }));
+  const places = (from, count) => Array.from({ length: count }, (_, n) => from + n);
+  for (let i = was.length - 1; i >= 0; i -= 1) for (let j = now.length - 1; j >= 0; j -= 1) {
+    let top = { kept: 0, pairs: [] };
+    for (let a = 1; a <= Math.min(3, was.length - i); a += 1) for (let b = 1; b <= Math.min(3, now.length - j); b += 1) {
+      const old = was.slice(i, i + a).join(" ");
+      const same = sameEnds(old, now.slice(j, j + b).join(" ")).reduce((x, y) => x + y);
+      const rest = best[i + a][j + b];
+      if (same * 2 >= old.length && same + rest.kept > top.kept) top = { kept: same + rest.kept, pairs: [[places(i, a), places(j, b)], ...rest.pairs] };
+    }
+    best[i][j] = [best[i + 1][j], best[i][j + 1]].reduce((x, y) => (y.kept > x.kept ? y : x), top);
   }
-  return out + now.slice(done);
+  return best[0][0].pairs;
+}
+
+// The lines `now`, which `was` became, with each chord on the word it was over. One whose word is gone goes with it.
+function movedChords(was, now) {
+  const wordsOf = (text) => [...text.matchAll(/\S+/g)].map(({ 0: word, index }) => ({ word, from: index }));
+  const chorded = was.join(" ");
+  const old = wordsOf(withoutChords(chorded));
+  const words = wordsOf(now.join(" "));
+  const [head, tail] = sameEnds(old.map((w) => w.word), words.map((w) => w.word));
+  const more = words.length - old.length;
+  const marks = [];
+  let at = 0;
+  for (const part of chorded.split(/(\[[^\]]*\])/)) {
+    if (!part.startsWith("[")) { at += part.length; continue; }
+    const n = old.findIndex((w) => w.from + w.word.length >= at);
+    const kept = n >= old.length - tail;
+    const to = kept ? n + more : n <= head || !more ? n : -1;
+    if (n < 0 || to < 0 || (!kept && to >= words.length - tail)) continue;
+    const [{ word, from }, next] = [old[n], words[to]];
+    const [first, last] = sameEnds(word, next.word);
+    const over = Math.max(0, at - from);
+    const moved = over >= word.length ? next.word.length : over <= first ? over : over >= word.length - last ? over + next.word.length - word.length : Math.min(over, next.word.length - last);
+    marks.push({ part, at: next.from + moved });
+  }
+  let start = 0;
+  return now.map((line) => {
+    let out = "";
+    let done = 0;
+    for (const mark of marks) {
+      const to = mark.at - start;
+      if (to < 0 || to > line.length) continue;
+      out += line.slice(done, to) + mark.part;
+      done = to;
+    }
+    start += line.length + 1;
+    return out + line.slice(done);
+  });
 }
 
 // The chords for `text`, the words the group `id` is to have. A line keeps its chords wherever in the song
-// it went, and a changed line keeps those of the line it was. The engine holds chords line for line.
+// it went, and a changed line keeps those of the line it was, or of the few it was split from or joined
+// with. The engine holds chords line for line.
 function keptChords(song, id, text) {
   const was = song.sections.find((s) => s.id === id);
   if (was?.text === text) return was.chords;
@@ -1062,21 +1109,43 @@ function keptChords(song, id, text) {
   const own = was ? paired(was) : [];
   const all = [...own, ...song.sections.flatMap(paired)];
   const lines = text.split("\n");
+  const chorded = [...lines];
   const times = (list, line) => list.filter((one) => one === line).length;
+  // The next lines with words, up to one that is somewhere else.
+  const run = (list, from, elsewhere) => {
+    const places = [];
+    for (let n = from; n < list.length && places.length < 24; n += 1) {
+      if (!list[n].trim()) continue;
+      if (elsewhere(list[n], n)) break;
+      places.push(n);
+    }
+    return places;
+  };
+  const owned = own.map(([words]) => words);
   let at = 0;
-  const chorded = lines.map((line, i) => {
-    if (!line.trim()) return line;
-    const next = own.findIndex(([words], n) => n >= at && words === line);
+  for (let i = 0; i < lines.length; i += 1) {
+    const line = lines[i];
+    if (!line.trim()) continue;
+    const next = owned.indexOf(line, at);
     if (next >= 0) at = next + 1;
     const same = own[next] ?? all.find(([words]) => words === line);
-    if (same) return same[1];
-    while (own[at] && !own[at][0].trim()) at += 1;
+    if (same) {
+      chorded[i] = same[1];
+      continue;
+    }
     // A line still to come lower down means this one was added, not changed.
-    if (!own[at] || times(lines.slice(i), own[at][0]) >= times(own.slice(at).map(([words]) => words), own[at][0])) return line;
-    at += 1;
-    return movedChords(own[at - 1][1], line);
-  }).join("\n");
-  return chorded.includes("[") ? chorded : undefined;
+    const olds = run(owned, at, (words, n) => times(lines.slice(i), words) >= times(owned.slice(n), words));
+    if (!olds.length) continue;
+    const news = run(lines, i, (words) => all.some(([one]) => one === words));
+    const bare = olds.map((n) => withoutChords(own[n][1]).replace(/\s+/g, " "));
+    for (const [from, to] of pairedLines(bare, news.map((n) => lines[n]))) {
+      const moved = movedChords(from.map((n) => own[olds[n]][1]), to.map((n) => lines[news[n]]));
+      to.forEach((n, k) => { chorded[news[n]] = moved[k]; });
+    }
+    at = olds.at(-1) + 1;
+    i = news.at(-1);
+  }
+  return chorded.some((line) => line.includes("[")) ? chorded.join("\n") : undefined;
 }
 
 const spotPlaces = (spots, { id, slide }) => spots.flatMap((spot, i) => (spot.id === id && spot.slide === slide ? [i] : []));
@@ -1199,7 +1268,7 @@ async function quickSong(q, words) {
   const picked = () => cueKey(app.pick.cue) === cueKey(q.cue);
   if (picked() && cueKey(liveCue()?.cue) === cueKey(q.cue)) noteLive(app.slides?.list);
   await invoke("song_replace", { song: next, opened: song });
-  if ((section.chords?.split("[").length ?? 0) > (chords?.split("[").length ?? 0)) toast(`Some chords in ${sectionLabel(id)} went with the words you changed`);
+  if (chordCount([section]) > chordCount([{ chords }])) toast(`Some chords in ${sectionLabel(id)} went with the words you changed`);
   q.index = spotPlaces(songSpots(next, q.cue), q.spot)[q.round] ?? q.index;
   if (picked()) await loadSlides(app.pick.cue);
   return q.cue;
@@ -2865,8 +2934,12 @@ async function freshSlides() {
   const [part, was] = pick.kind === "sheet" ? ["sheet", app.sheet] : ["slides", pick.kind === "cue" ? app.slides : null];
   const busy = () => app.mode === "edit" || app.quick;
   if (!was || busy()) return;
-  const now = await (part === "sheet" ? readSheet(was.map((item) => item.cue)) : readSlides(pick.cue));
-  if (ticket !== app.slidesTicket || app.pick !== pick || busy() || [now].flat().some((one) => one.fault) || JSON.stringify(now) === JSON.stringify(was)) return;
+  // What had slides and can't be read now keeps those it had; a sound or a placeholder in a sheet never has any.
+  const known = (one, old) => (one.fault && !old.fault ? old : one);
+  const now = part === "sheet"
+    ? (await readSheet(was.map((item) => item.cue))).map((one, i) => known(one, was[i]))
+    : known(await readSlides(pick.cue), was);
+  if (ticket !== app.slidesTicket || app.pick !== pick || busy() || JSON.stringify(now) === JSON.stringify(was)) return;
   if (part === "slides" && cueKey(liveCue()?.cue) === cueKey(pick.cue)) noteLive(was.list);
   app[part] = now;
   app.liveSlidesFor = "";
@@ -5391,8 +5464,10 @@ function saveEdit(e = app.edit) {
   if (e.saving) { e.again = true; return; }
   e.again = e.unsent = false;
   const kept = editKept(e);
-  e.saving = invoke("song_replace", { song: editedSong(e), opened: e.stored })
-    .then((stored) => { app.liveSlidesFor = ""; Object.assign(e, kept, { stored, fault: null }); editLive(e.sung, e); return "Saved"; },
+  const song = editedSong(e);
+  const saved = chordCount(e.song.sections) > chordCount(song.sections) ? "Saved. Some chords went with the words you changed" : "Saved";
+  e.saving = invoke("song_replace", { song, opened: e.stored })
+    .then((stored) => { app.liveSlidesFor = ""; Object.assign(e, kept, { stored, fault: null }); editLive(e.sung, e); return saved; },
       (fault) => { e.unsent = fault?.kind !== "refused"; e.fault = e.unsent ? null : fault; return faultText(fault); })
     .then((said) => { e.saving = null; if (e.again) saveEdit(e); else editSettled(e, said); });
 }
@@ -5546,12 +5621,8 @@ function noteLive(list) {
 // slides that are the same at either end, it's the one with its words if as many have them as did; with
 // fewer, its own words were changed, so it's still in its place if no slide came or went.
 function slideNow(was, at, now) {
-  const most = Math.min(was.length, now.length);
-  let head = 0;
-  while (head < most && was[head] === now[head]) head += 1;
+  const [head, tail] = sameEnds(was, now);
   if (at < head) return at;
-  let tail = 0;
-  while (tail < most - head && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail += 1;
   if (at >= was.length - tail) return at + now.length - was.length;
   const alike = (list) => list.flatMap((words, i) => (i >= head && i < list.length - tail && words === was[at] ? [i] : []));
   const had = alike(was);

@@ -5,10 +5,11 @@
 # engine as it was before them with the colour kept; redoes the drag and the typing with the Redo button and
 # Shift+Cmd+Z; gives the group its default colour back and undoes that; and checks the operator's slides show the
 # group's label in its colour beside another group's default. In a second song, the words are picked as the editor
-# opens; fixing a word keeps the chords; a group cut and pasted in As text keeps its translation, colour,
-# transition and place in the order; a new slide stays empty and out of the song; Undo takes back what was typed in
-# Words; a paste brings plain words; a change made elsewhere refuses the save with the typing kept until one is
-# chosen; and words typed during a save are saved after another song is opened
+# opens; fixing a word or splitting a line keeps the chords, and words taken out say their chords went; a group cut
+# and pasted in As text keeps its translation, colour, transition and place in the order; a new slide stays empty and
+# out of the song; Undo takes back what was typed in Words; a paste brings plain words; a change made elsewhere
+# refuses the save with the typing kept until one is chosen; and words typed during a save are saved after another
+# song is opened
 # Paths: ^crates/app/
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -99,6 +100,16 @@ grep -q '"tag":"picked","box":0,"size":true,"handles":8,"focus":true' "$report" 
 ask tide-word "$(type_words 'Low the tides')$saved"
 [ "$(tide '[v["text"], v.get("chords")]')" = '["Low the tides\n\nHigh the tide", "[G]Low the [C]tides\n\n[D]High the tide"]' ] \
   && ok "fixing a word in the editor keeps the group's chords" || fail "chords after a word is fixed: $(tide 'v')"
+
+ask tide-split "$(type_words 'Low the\ntides')$saved"
+[ "$(tide 'v.get("chords")')" = '"[G]Low the\n[C]tides\n\n[D]High the tide"' ] \
+  && ok "a line split in two in the editor keeps each chord over its own word" || fail "chords after a line is split: $(tide 'v')"
+ask tide-less "$(type_words 'Low the')"'await d.until(s=>s.saved.startsWith("Saved"));'
+[ "$(tide 'v.get("chords")')" = '"[G]Low the\n\n[D]High the tide"' ] && [ "$(ui tide-less saved)" = "Saved. Some chords went with the words you changed" ] \
+  && ok "words taken out in the editor take their chords, and it says so" || fail "chords after words are taken out: $(tide 'v') $(cat "$evidence/tide-less.json")"
+ask tide-back "$(type_words 'Low the tides')$saved"
+[ "$(tide 'v.get("chords")')" = '"[G]Low the [C]tides\n\n[D]High the tide"' ] \
+  && ok "typing the words back brings their chords back" || fail "chords after the words are back: $(tide 'v')"
 
 ask tide-text 'd.$("#edAsText").click();const bg=d.$("#edBgs button"),whole=d.$("#edText").value,cut=whole.replace(/\[Chorus\]\s+Sing out/,"").trim();'"$(text_as cut)$saved$(text_as 'whole')$saved"'d.report({tag:"kept-bg",same:bg===d.$("#edBgs button")});d.$("#edAsText").click()'
 [ "$(tide '[c.get("translation"), c.get("color"), c.get("transition"), s.get("arrangement")]')" = '["Canta", "#ff00aa", {"kind": "cut", "ms": 0}, ["verse-1", "chorus", "verse-1", "chorus"]]' ] \

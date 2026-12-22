@@ -8,8 +8,10 @@
 # or says the playlist wasn't changed when the passage has left it. Fixing a word keeps the group's chords; words
 # another person changes in the open song show on its cards, are kept by a save to another slide and refuse a save
 # to the same one; Next pressed during a save keeps its slide; words typed and left for another item are offered
-# back; a Bible answer that comes after a song was opened leaves the song open; a song is renamed on its shelf; and
-# a pasted line that starts with a section's name stays a line.
+# back; a Bible answer that comes after a song was opened leaves the song open; a song is renamed on its shelf;
+# a pasted line that starts with a section's name stays a line, while Verse One and Verse 2nd start groups; a line
+# split in two takes its chords along, and one cut short says some went; and a run sheet with a placeholder or an
+# item that can't be read shows a song's new slide.
 # Paths: ^crates/app/ui/(app\.js|app\.css|index\.html)$
 # Paths: ^scripts/verify/app-quick-edit\.sh$
 loop=app-quick-edit
@@ -133,5 +135,28 @@ ask pasted 'd.invoke=null;const r=await invoke("song_new",{song:{id:"gap",title:
 "$cli" song show gap > "$scratch/gap.json" 2>> "$log"
 [ "$(python3 -I -c 'import json,sys; print([s["text"] for s in json.load(open(sys.argv[1]))["sections"]])' "$scratch/gap.json")" = "['Over the water\\nBridge the gap\\nTag me in', 'Hold on', 'Sing']" ] \
   && ok "a pasted line that starts with a section's name stays a line, and real headings still start groups" || fail "a pasted song's groups: $(cat "$scratch/gap.json")"
+
+ask headed 'const r=await invoke("song_new",{song:{id:"counted",title:"Counted",words:"Verse One\nOver\n\nVerse Three\nUnder\n\nChorus Two\nSing\n\nVerse 2nd\nOn\n\nCoro bis\nCanta"}});d.report({tag:"counted",words:r.sections.map(s=>s.text).join()})'
+grep -q '"tag":"counted","words":"Over,Under,Sing,On,Canta"' "$report" \
+  && ok "Verse One, Verse Three, Chorus Two, Verse 2nd and Coro bis start groups and aren't sung" || fail "headings numbered in words: $(grep -m1 '"tag":"counted"' "$report") $(cat "$evidence/headed.json")"
+
+setup python3 -I -c '
+import json, sys
+json.dump({"id": "split", "title": "Split Song", "sections": [
+  {"id": "verse-1", "text": "Lower the sail turn for home\n\nHold fast", "chords": "[G]Lower the [C]sail [D]turn for [G]home\n\nHold [D]fast"}]}, open(sys.argv[1], "w"))' "$scratch/split.json"
+setup_to /dev/null "$cli" song add "$scratch/split.json"
+setup_to /dev/null "$cli" playlist add sunday '{"kind":"song","song":"split"}'
+split() { "$cli" song show split 2>> "$log" | python3 -I -c 'import json,sys; print(json.dumps(json.load(sys.stdin)["sections"][0].get("chords")))'; }
+ask split "$pen"'d.$("#shelves [data-shelf=playlists]").click();await d.until(()=>d.$$("#shelf .item[data-at]").length===4);'"$(row 3 2)"'d.$("#toast").classList.remove("on");pen(0);await d.until(s=>s.quick!=="");type("Lower the sail\nturn for home");d.$("#quickSave").click();await d.until(s=>s.quick==="")'
+[ "$(split)" = '"[G]Lower the [C]sail\n[D]turn for [G]home\n\nHold [D]fast"' ] && [ "$(ui split toast)" = "" ] \
+  && ok "a line split in two keeps each chord over its own word" || fail "chords after a line is split: $(split) $(cat "$evidence/split.json")"
+ask cut "$pen"'await d.until(s=>s.cards===2);pen(0);await d.until(s=>s.quick!=="");type("Lower the sail turn");d.$("#quickSave").click();await d.until(s=>s.quick==="")'
+[ "$(split)" = '"[G]Lower the [C]sail [D]turn\n\nHold [D]fast"' ] && [[ "$(ui cut toast)" == "Some chords in Verse 1 went"* ]] \
+  && ok "two lines made one keep the chords whose words stayed, and it says the others went" || fail "chords after words are cut: $(split) $(cat "$evidence/cut.json")"
+
+setup_to /dev/null "$cli" playlist add sunday '{"kind":"placeholder","title":"Sermon"}'
+ask sheet "$pen"'await d.until(()=>d.$$("#shelf .item[data-at]").length===5);d.$("#sheetBtn").click();const at=(n)=>d.$$(`#cueSlides .card[data-at="${n}"]`).length;await d.until(()=>app.sheet?.[4]?.fault&&at(3)===2);const had=at(0);d.invoke=async(c,a,o)=>{if(c==="slides"&&a.cue.song==="harbour")throw{kind:"refused",detail:"no"};return real(c,a,o)};await elsewhere("split",s=>{s.sections[0].text+="\n\nHome at last";s.sections[0].chords=undefined});try{await d.until(()=>at(3)===3)}finally{d.report({tag:"sheet-cards",split:at(3),kept:had>0&&at(0)===had});d.invoke=null}'
+grep -q '"tag":"sheet-cards","split":3,"kept":true' "$report" \
+  && ok "a slide added elsewhere shows in a run sheet with a placeholder, and an item that can't be read keeps its slides" || fail "a run sheet after a change elsewhere: $(grep -m1 sheet-cards "$report") $(cat "$evidence/sheet.json")"
 
 finish

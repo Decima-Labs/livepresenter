@@ -411,6 +411,13 @@ const LOCAL_SECTION_WORDS: [(&str, &str); 40] = [
     ("반복", "refrain"),
 ];
 
+/// The words that number or repeat a heading, as in "Verse Two" or "Coro bis".
+const NUMBER_WORDS: [&str; 30] = [
+    "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "uno", "dos",
+    "tres", "cuatro", "um", "dois", "três", "quatro", "due", "tre", "quattro", "un", "deux",
+    "trois", "quatre", "eins", "zwei", "drei", "vier", "bis",
+];
+
 /// A section's heading in English, such as "verse 1" for "Verso 1" or the Korean "1절"; None for
 /// a line that isn't one.
 fn heading(line: &str) -> Option<String> {
@@ -420,7 +427,8 @@ fn heading(line: &str) -> Option<String> {
     let rest: Vec<&str> = words.collect();
     let short = |word: &str| {
         let word = word.trim_start_matches('(').trim_end_matches(')');
-        word.len() <= 3 && word.chars().all(|c| c.is_ascii_alphanumeric())
+        NUMBER_WORDS.contains(&word)
+            || word.len() <= 3 && word.chars().all(|c| c.is_ascii_alphanumeric())
     };
     if !rest.iter().all(|word| short(word)) {
         return None;
@@ -448,14 +456,17 @@ fn heading(line: &str) -> Option<String> {
 }
 
 /// Whether what follows a heading's first word only numbers or repeats it, as in "Verse 2",
-/// "Chorus B" or "Chorus x2", so a lyric such as "Bridge the gap" stays a line of the song.
+/// "Verse Two", "Verse 2nd", "Chorus B" or "Chorus x2", so a lyric such as "Bridge the gap" stays a line of the song.
 fn only_numbered(line: &str) -> bool {
     line.to_lowercase().split_whitespace().skip(1).all(|word| {
         let word = word.trim_start_matches('(').trim_end_matches(')');
         let after = word
             .trim_start_matches('x')
             .trim_start_matches(|c: char| c.is_ascii_digit());
-        after.chars().count() <= 1 || word.chars().all(|c| matches!(c, 'i' | 'v' | 'x'))
+        after.chars().count() <= 1
+            || word.chars().all(|c| matches!(c, 'i' | 'v' | 'x'))
+            || after.len() < word.len() && matches!(after, "st" | "nd" | "rd" | "th")
+            || NUMBER_WORDS.contains(&word)
     })
 }
 
