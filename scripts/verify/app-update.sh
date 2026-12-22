@@ -11,7 +11,9 @@
 # moves; an app killed with the update downloaded reopens as the version it was; a check that answers after the update
 # started doesn't offer it again; a check that can't reach the feed says so, the window goes on answering and pressing
 # the chip checks again; a moment's gap between songs doesn't start the install, and neither do a recording, a stream or
-# frozen screens with nothing else live, nor the audience screen on a made-up projector, nor a second copy of the app;
+# frozen screens with nothing else live, nor the audience screen on a made-up projector, nor a screen on a fake DeckLink
+# card or sent over a fake NDI runtime, nor a second copy of the app; a DeckLink or NDI output that is kept but isn't
+# going out holds up neither the install nor the offer at quit;
 # and `update-sign.sh channels` never moves a feed back to an older version. One press puts a waiting update off, which
 # then doesn't install however long the screens are clear, and the next has it wait again without a second download.
 # Closing the window offers a downloaded update, refused while words are live, and installs it as the app quits.
@@ -45,12 +47,17 @@ cleanup() {
   stop_pid $(ours)
   stop "$server_pid"
   security delete-keychain "$keychain" 2> /dev/null
-  chmod 755 "$real/old" 2>/dev/null
+  chmod 755 "$real/old" "$frames" 2>/dev/null
   rm -rf "${scratch:?}"
 }
 
 # One layout, signed ad hoc as release.sh signs with Developer ID, nested code first
 built="$("$root/scripts/assemble-app.sh" --bin "$bin" --version 0.9.0-beta.1 --out "$real/assembly" 2>>"$log")" || { note "scripts/assemble-app.sh couldn't lay out the app: $(tail -c 400 "$log")"; exit 2; }
+# A hardened engine loads only the DeckLink shim beside it, so the fake one takes its place in these apps
+shim="$root/crates/decklink-sys/shim" frames="$scratch/frames" ndi="$scratch/libndi.dylib"
+setup cc -dynamiclib -Wall -Werror -I "$shim" -o "$built/Contents/Helpers/liblivepresenter_decklink.dylib" "$shim/fake.c"
+setup cc -dynamiclib -Wall -Werror -o "$ndi" "$shim/fake_ndi.c"
+setup mkdir "$frames"
 sign_app() {
   local binary entitlements
   for binary in "$1/Contents/MacOS/"* "$1/Contents/Helpers/"*; do
@@ -118,7 +125,16 @@ mac='{"id":"1","name":"Built-in Retina Display","width":3024,"height":1964,"x":0
 projector='{"id":"2","name":"EPSON PJ","width":1920,"height":1080,"x":3024,"y":0,"main":false}'
 plug "$mac"
 audience_on() { "$cli" screens displays 2>> "$log" | python3 -I -c 'import json,sys; sys.exit(0 if any(s["on"] for s in json.load(sys.stdin)["screens"]) else 1)'; }
-update_env=("LIVEPRESENTER_DISPLAYS=$scratch/displays.json" "LIVEPRESENTER_KEYCHAIN=$keychain" "LIVEPRESENTER_UPDATE_FEED=$url" "LIVEPRESENTER_UPDATE_PUBKEY=$pubkey" "LIVEPRESENTER_UPDATE_QUIET=5")
+# sending: each DeckLink and NDI output that is kept, and whether it is going out
+sending() {
+  python3 -I -c 'import json,sys
+cards, ndi = map(json.loads, sys.argv[1:])
+kept = [(k, cards[k]["running"]) for k in ("audience", "overlay") if cards[k]] + [("ndi", s["problem"] is None) for s in ndi["senders"]]
+print(*("%s=%s" % one for one in kept))' "$("$cli" output decklink audience show 2>> "$log")" "$("$cli" output ndi show 2>> "$log")" 2>> "$log"
+}
+card_audience() { setup_append "$log" "$cli" output decklink audience set --output 000000000000003c --connection sdi --mode Hp59; }
+card_overlay() { setup_append "$log" "$cli" output decklink overlay set --output 000000000000003d --connection sdi --mode Hp59 --keying external; }
+update_env=("LIVEPRESENTER_DISPLAYS=$scratch/displays.json" "LIVEPRESENTER_DECKLINK_FAKE=DeckLink Duo 2|3c|4|1|2" "LIVEPRESENTER_DECKLINK_FAKE_FRAMES=$frames" "LIVEPRESENTER_NDI_LIBRARY=$ndi" "LIVEPRESENTER_KEYCHAIN=$keychain" "LIVEPRESENTER_UPDATE_FEED=$url" "LIVEPRESENTER_UPDATE_PUBKEY=$pubkey" "LIVEPRESENTER_UPDATE_QUIET=5")
 plist() { plutil -extract "$2" raw "$1/Contents/Info.plist" 2>/dev/null; }
 unchanged() { [ "$(plist "$installed" LivePresenterVersion)" = 0.9.0-beta.1 ] && [ ! -e "$installed/Contents/Resources/update-marker.txt" ] && kill -0 "$app_pid" 2>/dev/null; }
 engine_now() { field "$home/engine.json" pid 2>/dev/null; }
@@ -306,6 +322,32 @@ still_waits projector "the audience screen on a projector"
 setup_append "$log" "$cli" live show "Last words"
 plug "$mac"
 wait_for "the audience screen to leave the unplugged projector" '! audience_on' || exit 1
+card_overlay
+wait_for "the words overlay to go out on the DeckLink card" '[ "$(sending)" = overlay=True ]' sending || exit 1
+setup_append "$log" "$cli" live clear
+still_waits card-overlay "the words overlay on a DeckLink card"
+card_audience
+setup_append "$log" "$cli" output decklink overlay off
+wait_for "the audience screen to go out on the DeckLink card" '[ "$(sending)" = audience=True ]' sending || exit 1
+still_waits card-audience "the audience screen on a DeckLink card"
+setup_append "$log" "$cli" output ndi set --audience "Main Hall"
+setup_append "$log" "$cli" output decklink audience off
+wait_for "the audience screen to go out over NDI" '[ "$(sending)" = ndi=True ]' sending || exit 1
+still_waits ndi "the audience screen going out over NDI"
+
+# The same outputs stay kept with the card gone and the NDI runtime removed by the time the engine next starts
+card_audience
+card_overlay
+ask dead-off 'd.$("#updateChip").click();await d.until(s=>s.state==="put_off")'
+setup chmod 555 "$frames"
+setup mv "$ndi" "$ndi.removed"
+stop_pid "$engine_before"
+wait_for --within 60 "the app to start its engine again" '[ -n "$(engine_now)" ] && [ "$(engine_now)" != "$engine_before" ] && "$cli" health > /dev/null 2>&1' || exit 1
+engine_before="$(engine_now)"
+dead="audience=False overlay=False ndi=False"
+wait_for "the kept outputs not to go out" '[ "$(sending)" = "$dead" ]' sending || exit 1
+setup_append "$log" "$cli" live show "Last words"
+ask dead-wait 'd.$("#updateChip").click();await d.until(s=>s.state==="waiting")'
 
 # A second copy of the app on the same library would start the old engine again, so the update waits for it to quit
 env -u LIVEPRESENTER_APP_DRIVE -u LIVEPRESENTER_APP_DRIVE_OUT "${update_env[@]}" "$installed_bin/livepresenter-app" > "$evidence/second.log" 2>&1 &
@@ -313,6 +355,9 @@ second_pid=$!
 wait_for --within 30 "the second copy to start" 'kill -0 "$second_pid" 2>/dev/null && [ "$(pgrep -f "^$installed_bin/livepresenter-app" | wc -l)" -ge 2 ]' || exit 1
 setup_append "$log" "$cli" live clear
 ask second 'await d.until(s=>s.state==="failed")'
+[ "$(ui second state)" = failed ] && [ "$(sending)" = "$dead" ] \
+  && ok "DeckLink and NDI outputs that are kept but aren't going out don't hold the install up" \
+  || { fail "the update waited on kept outputs that aren't going out ($(sending)): $(cat "$evidence/second.json")"; exit 1; }
 [[ "$(ui second text)" == *"Another LivePresenter"* ]] && unchanged && [ "$(engine_now)" = "$engine_before" ] \
   && ok "with a second copy of the app open, the update stops before the engine and says why: $(ui second text)" \
   || fail "an update with a second copy open: $(cat "$evidence/second.json"), installed version $(plist "$installed" LivePresenterVersion), engine $engine_before then $(engine_now)"
@@ -364,6 +409,8 @@ ask quit-ready "$check"'await d.until(s=>s.state==="available");d.$("#updateChip
 setup_append "$log" "$cli" live clear
 printf ':close\n' >&3
 ask quit-asks 'await d.until(()=>d.$("#sheetUpdate").open)'
+[ "$(sending)" = "$dead" ] && [ "$(ui quit-asks state)" = put_off ] && ok "closing the window offers the update with those outputs still kept" \
+  || fail "closing with kept outputs that aren't going out ($(sending)): $(cat "$evidence/quit-asks.json")"
 setup_append "$log" "$cli" live show "One more song"
 ask quit-live 'd.$("#updateInstallQuit").click();await d.until(()=>!d.$("#updateErr").hidden)'
 [ "$(ui quit-live state)" = put_off ] && kill -0 "$app_pid" 2>/dev/null && [ "$(plist "$installed" LivePresenterVersion)" = 0.9.0-beta.2 ] && [ "$(engine_now)" = "$engine_pid" ] \

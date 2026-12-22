@@ -530,7 +530,8 @@ async fn pause(time: Duration) {
 /// Whether nothing is on any screen, playing or going out: no slide, video, message, prop, lower
 /// third, started timer, stage note, test pattern, frozen screen, walk-in music, sound, recording
 /// or stream, and no screen on a display, `DeckLink` output or NDI feed, as the room sees one of
-/// those drop out for the new engine. An engine that isn't running shows nothing.
+/// those drop out for the new engine. A `DeckLink` or NDI choice that is kept but isn't going out,
+/// as with its card unplugged, is nothing to drop. An engine that isn't running shows nothing.
 fn clear(home: &Path) -> bool {
     let client = match Client::from_home(home, None) {
         Ok(client) => client,
@@ -566,10 +567,13 @@ fn clear(home: &Path) -> bool {
         && client
             .screen_displays()
             .is_ok_and(|displays| displays.screens.iter().all(|screen| screen.on.is_none()))
+        && client.decklink_status().is_ok_and(|cards| {
+            !cards.audience.is_some_and(|output| output.running)
+                && !cards.overlay.is_some_and(|output| output.running)
+        })
         && client
-            .decklink_status()
-            .is_ok_and(|cards| cards.audience.is_none() && cards.overlay.is_none())
-        && client.ndi().is_ok_and(|ndi| ndi.senders.is_empty())
+            .ndi()
+            .is_ok_and(|ndi| ndi.senders.iter().all(|sender| sender.problem.is_some()))
 }
 
 /// Stops the engine so the new app starts the new one; the app's watch is held off meanwhile.
