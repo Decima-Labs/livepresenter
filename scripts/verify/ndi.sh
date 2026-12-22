@@ -13,10 +13,13 @@
 # `outputs:admin`, an unarmed assistant, a hand-edited `ndi.json`, a malformed one at start and a choice made without
 # the runtime, and checks a runtime that takes 3 s a frame holds up neither the screens nor shutdown, that a source it
 # hasn't started yet says so, and that 640 PUTs changing nothing don't delay the words. The fake runtime writes its
-# log readable only by its owner.
+# log readable only by its owner. A runtime installed while the engine runs is taken up without a restart, one slow to
+# start gets the slide that went live meanwhile, and one that is slow to list sources or to close its finder holds up
+# neither the screens nor shutdown.
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/mcp/
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/ndi.sh [--bin <dir>]: builds a fake NDI runtime, launches the built engine with it on a scratch home and proves the runtime's version, the trademark notice and the links through the CLI and MCP, sends the audience and stream screens as opaque BGRX and the Words Overlay as straight-alpha BGRA under the names chosen, resent while still, with receiver counts, renames, drops and a choice kept across restarts, refuses duplicate, hostile and overlong names, tokens without outputs:admin, a hand-edited or malformed ndi.json and a choice made without the runtime, and keeps the screens and shutdown quick with a slow runtime, finds it in NDI's own runtime folder, and checks that a missing, writable, non-file, non-library, incomplete or failing runtime leaves the engine up, says why and points at the download, that a hostile version string is shown as printable text, and that a token without live:view can't read it"
@@ -36,6 +39,7 @@ cli="$bin/livepresenter"
 for binary in "$engine" "$cli"; do
   [ -x "$binary" ] || { echo "ndi: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 done
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { echo "ndi: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
 command -v cc > /dev/null || { echo "ndi: no C compiler; run xcode-select --install" >&2; exit 2; }
 
 evidence="$root/evidence/ndi/$(date +%Y%m%d-%H%M%S)-$$"
@@ -46,6 +50,7 @@ setup_into runtimes mktemp -d "${scratch%/}/ndi-runtimes.XXXXXX"
 chmod 755 "$runtimes"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_NDI_LIBRARY NDI_RUNTIME_DIR_V6 NDI_RUNTIME_DIR_V5
 unset LP_FAKE_NDI_LOG LP_FAKE_NDI_INIT_FAIL LP_FAKE_NDI_SLOW_MS LP_FAKE_NDI_CONNECTIONS LP_FAKE_NDI_VERSION
+unset LP_FAKE_NDI_START_SLOW_MS LP_FAKE_NDI_FIND_SLOW_MS
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
 failures=0
@@ -307,6 +312,56 @@ if start_engine slow LP_FAKE_NDI_LOG="$slow" LP_FAKE_NDI_SLOW_MS=3000 LIVEPRESEN
   python3 -I -c "import sys; sys.exit(0 if $took < 8 else 1)" && ok "the engine still stops in ${took}s with the runtime mid-frame" || fail "stopping with a slow runtime took ${took}s"
 else
   fail "the engine didn't start with a slow runtime; $(tail -c 300 "$evidence/engine-slow.log")"
+fi
+
+late="$evidence/runtime-late.log"
+if start_engine late LP_FAKE_NDI_LOG="$late" LIVEPRESENTER_NDI_LIBRARY="$runtimes/late.dylib"; then
+  show late-before
+  setup cp "$runtimes/libndi.dylib" "$runtimes/late.new"
+  setup mv "$runtimes/late.new" "$runtimes/late.dylib"
+  wait_for "the runtime installed while the engine runs to load" '"$cli" output ndi show > "$evidence/late.out"; [ "$(field "$evidence/late.out" runtime available)" = True ]' 'cat "$evidence/late.out"' 2> /dev/null
+  [[ "$(field "$evidence/late-before.out" runtime problem)" == *"isn't installed"* ]] && [ "$(field "$evidence/late.out" runtime available)" = True ] && [ "$(grep -c "NDI output is off" "$evidence/engine-late.log")" = 1 ] \
+    && ok "a runtime installed while the engine runs is taken up by itself, and the log says it was missing once" || fail "a runtime installed late: $(head -c 300 "$evidence/late.out")"
+  stop_engine
+else
+  fail "the engine didn't start before its runtime was installed; $(tail -c 300 "$evidence/engine-late.log")"
+fi
+
+starting="$evidence/runtime-starting.log"
+if start_engine starting LP_FAKE_NDI_LOG="$starting" LP_FAKE_NDI_START_SLOW_MS=6000 LIVEPRESENTER_NDI_LIBRARY="$runtimes/libndi.dylib"; then
+  "$cli" live show "While NDI starts" > /dev/null 2>> "$log"
+  "$cli" output ndi show > "$evidence/starting-before.out" 2>> "$log"
+  show starting
+  got="$(wait_frame Sanctuary "1920x1080 BGRX *" "$starting")"
+  shown=$?
+  [ "$(field "$evidence/starting-before.out" runtime available)" = False ] && [ "$shown" = 0 ] \
+    && ok "a slide put live before the runtime is ready goes out once it is, with no other change ($got)" || fail "a slide live before the runtime was ready: $got $(head -c 300 "$evidence/starting-before.out")"
+  stop_engine
+else
+  fail "the engine didn't start with a runtime slow to start; $(tail -c 300 "$evidence/engine-starting.log")"
+fi
+
+setup mkdir -p "$evidence/no-cameras"
+setup touch "$evidence/no-cameras/ffmpeg.txt"
+if start_engine finder LIVEPRESENTER_VIDEO_INPUTS="$evidence/no-cameras" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" LP_FAKE_NDI_LOG="$evidence/runtime-finder.log" LP_FAKE_NDI_FIND_SLOW_MS=10000 LIVEPRESENTER_NDI_LIBRARY="$runtimes/libndi.dylib"; then
+  show finder
+  "$cli" input list > "$evidence/finder-inputs.out" 2>&1 &
+  lister=$!
+  hold 2
+  start=$(python3 -I -c 'import time; print(time.monotonic())')
+  "$cli" live show "While NDI looks" > /dev/null 2>> "$log"
+  "$cli" frame --out "$evidence/finder.png" > /dev/null 2>> "$log"
+  "$cli" output ndi show > /dev/null 2>> "$log"
+  took=$(python3 -I -c "import time; print(round(time.monotonic() - $start, 1))")
+  kill -0 "$lister" 2>/dev/null && python3 -I -c "import sys; sys.exit(0 if $took < 5 else 1)" \
+    && ok "a runtime slow to list its sources doesn't hold up the screens: new words, their frame and the status took ${took}s" || fail "while the runtime listed its sources, new words, their frame and the status took ${took}s"
+  wait_for --within 30 "the inputs to be listed" '! kill -0 "$lister" 2> /dev/null'
+  start=$(python3 -I -c 'import time; print(time.monotonic())')
+  stop_engine
+  took=$(python3 -I -c "import time; print(round(time.monotonic() - $start, 1))")
+  python3 -I -c "import sys; sys.exit(0 if $took < 8 else 1)" && ok "the engine stops in ${took}s with the runtime slow to close its finder" || fail "stopping with the runtime slow to close its finder took ${took}s"
+else
+  fail "the engine didn't start with a slow finder; $(tail -c 300 "$evidence/engine-finder.log")"
 fi
 
 if start_engine hand-edit LP_FAKE_NDI_LOG="$evidence/runtime-hand-edit.log" LIVEPRESENTER_NDI_LIBRARY="$runtimes/libndi.dylib"; then

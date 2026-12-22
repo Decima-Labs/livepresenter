@@ -169,7 +169,10 @@ fn run() -> Result<()> {
         event_loop.create_proxy(),
     )?;
     let decklink_feed = decklink.feed();
-    let ndi = ndi::Ndi::start(home.dir().join(livepresenter_api::home::NDI_FILE))?;
+    let ndi = ndi::Ndi::start(
+        home.dir().join(livepresenter_api::home::NDI_FILE),
+        event_loop.create_proxy(),
+    )?;
     let taps = stream::Taps::open(home.dir())?;
     let media = media::Media::open(home.dir())?;
     let levels = media.levels();

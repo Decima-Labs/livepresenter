@@ -8,7 +8,7 @@
 # block a change, that an output refusing frames is stopped, reported and restarted on its own, that a card that won't
 # stop and a hand-edited decklink.json refuse a change without interrupting the output, that a switch to 4K and to a
 # YUV-only card (which gets its 10-bit YUV) follows, that the choice survives a restart and waits, saying why, while
-# its card is gone, and that off stops it. It sends the Words Overlay to a second output with external keying and
+# its card is gone, or while the shim itself is missing until it appears, and that off stops it. It sends the Words Overlay to a second output with external keying and
 # checks its frames are marked keyed, clear with nothing live and opaque lit words in the lower half with words live,
 # beside an unkeyed audience screen; that it follows the stream look and freezing; that it can't share the audience
 # screen's output (nor the audience its), that a card that can't key or can't key that way is refused, that it
@@ -516,6 +516,20 @@ if start_engine card-gone "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE='Other
   stop_engine
 else
   fail "the engine didn't start with its chosen card gone: $(tail -c 300 "$evidence/engine-card-gone.log")"
+fi
+
+late="$shims/late.dylib"
+if start_engine late "${with_frames[@]}" LIVEPRESENTER_DECKLINK_SHIM="$late" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
+  audience late show
+  was="$(field "$evidence/late.out" audience problem 2>/dev/null)"
+  setup cp "$shims/fake.dylib" "$late.new"
+  setup mv "$late.new" "$late"
+  wait_for "the kept output to start with the shim now there" 'audience late show; [ "$(field "$evidence/late.out" audience running)" = True ]' 'cat "$evidence/late.out"' 2> /dev/null
+  [[ "$was" == *"no DeckLink shim at"* ]] && [ "$(field "$evidence/late.out" audience running)" = True ] && [ "$(grep -c "DeckLink output is off" "$evidence/engine-late.log")" = 1 ] \
+    && ok "a shim that appears once the engine runs starts the kept output by itself, and the log says it was missing once" || fail "a late shim: first \"$was\", then $(head -c 300 "$evidence/late.out")"
+  stop_engine
+else
+  fail "the engine didn't start with its shim missing: $(tail -c 300 "$evidence/engine-late.log")"
 fi
 
 if start_engine audience-off "${with_frames[@]}" LIVEPRESENTER_DECKLINK_FAKE="$cards"; then
