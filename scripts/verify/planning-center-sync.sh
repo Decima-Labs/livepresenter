@@ -14,7 +14,9 @@
 # header the operator deleted, swapped or renamed stays that way through the plan's next change, a placeholder they
 # filled moves and goes with its plan item, and a second item of the same title arrives. A new order for the live song
 # waits until it's off the screens, so Next shows the slide it would have, and an item removed and put back goes when
-# the plan drops it
+# the plan drops it. A plan whose service type the connected account can't see either keeps its link, with the problem
+# named, and takes the plan's next change once it can. A read that hangs doesn't hold up pulling another plan, and a
+# plan that ended over a day ago is read when asked but not on the engine's own checks
 # Owns: ^crates/engine/src/server/planning_center_sync\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -81,10 +83,11 @@ live() { run live status | jq_ '"%s %s" % (v["live"].get("cue", {}).get("song"),
 scratch_keychain "$keychain"
 setup_to "$scratch/secret" printf '%s\n' "$secret"
 
-# The stand-in Planning Center: one plan, 9001, whose items are whatever items.json holds; mode "down" answers 500 and
-# mode "gone" answers 404 for the plan.
+# The stand-in Planning Center: a plan, 9001, whose items are whatever items.json holds and whose date is in the file
+# date; mode "down" answers 500, "gone" 404 for the plan, "elsewhere" 404 for its service type too, and "hang" nothing.
+# Plan 9002 always answers.
 setup_to "$scratch/pco.py" cat <<'PY'
-import base64, http.server, json, os, sys
+import base64, http.server, json, os, sys, time
 scratch, app_id, secret = sys.argv[1:4]
 good = "Basic " + base64.b64encode(f"{app_id}:{secret}".encode()).decode()
 
@@ -107,15 +110,24 @@ class Handler(http.server.BaseHTTPRequestHandler):
             return self.answer(401, {"errors": [{"status": "401"}]})
         if path == "/services/v2":
             return self.answer(200, {"data": {"type": "Organization", "id": "1", "attributes": {"name": "Grace Church"}}})
-        if path.startswith("/services/v2/service_types/111/plans/9001"):
+        with open(f"{scratch}/asked.log", "a") as log:
+            log.write(path + "\n")
+        if path == "/services/v2/service_types/111" and mode != "elsewhere":
+            return self.answer(200, {"data": {"type": "ServiceType", "id": "111", "attributes": {"name": "Sunday Morning"}}})
+        if path.startswith("/services/v2/service_types/111/plans/900"):
+            if "/9002" in path:
+                mode = ""
+            if mode == "hang":
+                time.sleep(20)
             if mode == "down":
                 return self.answer(500, {"errors": [{"status": "500"}]})
-            if mode == "gone":
+            if mode in ("gone", "elsewhere"):
                 return self.answer(404, {"errors": [{"status": "404"}]})
             if path.endswith("/items"):
                 with open(f"{scratch}/items.json") as items:
                     return self.answer(200, json.load(items))
-            return self.answer(200, {"data": {"type": "Plan", "id": "9001", "attributes": {"title": "Easter", "dates": "April 5, 2026", "sort_date": "2026-04-05T10:00:00Z"}}})
+            with open(f"{scratch}/date") as date:
+                return self.answer(200, {"data": {"type": "Plan", "id": "9001", "attributes": {"title": "Easter", "dates": "April 5", "sort_date": date.read().strip()}}})
         return self.answer(404, {"errors": [{"status": "404"}]})
 
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)
@@ -176,6 +188,7 @@ for id, title, ccli in [("lanterns", "Lanterns", 1234567), ("morning-sails", "Mo
     json.dump(s, open(f"{sys.argv[1]}/{id}.json", "w"))
 PY
 setup cp "$scratch/plan-1.json" "$scratch/items.json"
+setup_to "$scratch/date" echo 2099-04-05T10:00:00Z
 
 python3 -I "$scratch/pco.py" "$scratch" "$app_id" "$secret" 2>> "$log" &
 server_pid=$!
@@ -312,6 +325,14 @@ setup_to "$scratch/mode" echo down
 setup cp "$scratch/plan-2.json" "$scratch/items.json"
 wait_for "a check to name the problem" '[ "$(link "\"problem\" in v[\"links\"][0]")" = True ]' 'run planning-center links' \
   && [ "$(names)" = "$before" ] && ok "a plan Planning Center can't read leaves the playlist as it was and names the problem" || fail "a failed read: $(names); $(run planning-center links)"
+setup_to "$scratch/mode" echo elsewhere
+wait_for "a check to say the account can't see the plan" '[ "$(link "\"account can'"'"'t see\" in v[\"links\"][0].get(\"problem\", \"\")")" = True ]' 'run planning-center links' \
+  && ok "a plan the connected account can't see keeps its link and names the problem" || fail "seen from another account: $(run planning-center links)"
+setup cp "$scratch/plan-4.json" "$scratch/items.json"
+setup_to "$scratch/mode" true
+wait_for "the plan's next change to arrive" 'names | grep -q "Announcement 4"' 'names' \
+  && ok "and the plan's next change arrives once the account can" || fail "after the account could see the plan again: $(names)"
+plan_changes 2
 setup_to "$scratch/mode" echo gone
 wait_for "a plan gone from Planning Center to end the link" '[ "$(link "len(v[\"links\"])")" = 0 ]' 'run planning-center links' \
   && [ "$(names)" = "$before" ] && ok "a plan gone from Planning Center ends the link and leaves the playlist" || fail "after the plan went: $(names); $(run planning-center links)"
@@ -370,6 +391,25 @@ run playlist add planning-center-9001 "$sails" --at 2 > /dev/null
 [ "$(names)" = "Worship | lanterns | morning-sails" ] || fail "putting Morning Sails back: $(names)"
 plan_changes 15
 [ "$(names)" = "Worship | lanterns" ] && ok "a song removed and put back leaves when the plan drops it" || fail "the plan dropped a song put back: $(names)"
+
+setup_to "$scratch/mode" echo hang
+asked="$(wc -l < "$scratch/asked.log")"
+wait_for "a check to ask for the plan that hangs" '[ "$(wc -l < "$scratch/asked.log")" -gt "$asked" ]' 'tail -1 "$scratch/asked.log"'
+began="$(python3 -I -c 'import time; print(time.monotonic())')"
+run planning-center import --service-type 111 --plan 9002 > "$evidence/beside.out"
+took="$(python3 -I -c 'import sys,time; print(round(time.monotonic() - float(sys.argv[1])))' "$began")"
+[ "$(jq_ 'v["playlist"]["id"]' < "$evidence/beside.out")" = planning-center-9002 ] && [ "$took" -lt 4 ] \
+  && ok "while one plan's read hangs, pulling another doesn't wait for it" || fail "pulling beside a hung read took $took s: $(head -c 300 "$evidence/beside.out")"
+setup_to "$scratch/mode" true
+run playlist delete planning-center-9002 > /dev/null
+setup_to "$scratch/date" echo 2020-04-05T10:00:00Z
+run planning-center sync > /dev/null
+hold 1
+asked="$(wc -l < "$scratch/asked.log")"
+hold 5
+[ "$(wc -l < "$scratch/asked.log")" = "$asked" ] && ok "a plan long over isn't read on the engine's own checks" || fail "a plan long over was still read: $(tail -n "+$((asked + 1))" "$scratch/asked.log" | tr '\n' ' ')"
+run planning-center sync > /dev/null
+[ "$(wc -l < "$scratch/asked.log")" -gt "$asked" ] && ok "but is when someone asks" || fail "sync didn't read a plan long over"
 run playlist delete planning-center-9001 > /dev/null
 run planning-center sync > "$evidence/deleted.out"
 [ "$(jq_ 'len(v["links"])' < "$evidence/deleted.out")" = 0 ] && ok "a deleted playlist ends its link" || fail "after deleting the playlist: $(cat "$evidence/deleted.out")"

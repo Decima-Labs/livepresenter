@@ -87,7 +87,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             included = [{"type": "Song", "id": s, "attributes": {"title": t, "ccli_number": c}} for s, t, c in songs.values()]
             return self.answer(200, {"data": items, "included": included})
         if path == "/services/v2/service_types/111/plans/9001":
-            return self.answer(200, {"data": {"type": "Plan", "id": "9001", "attributes": {"title": "Easter", "dates": "April 5, 2026", "sort_date": "2026-04-05T10:00:00Z"}}})
+            return self.answer(200, {"data": {"type": "Plan", "id": "9001", "attributes": {"title": "Easter", "dates": "April 5, 2026", "sort_date": "2099-04-05T10:00:00Z"}}})
         if path == "/services/v2/service_types/111/plans/9001/live":
             if os.path.exists(f"{scratch}/flaky"):
                 os.remove(f"{scratch}/flaky")

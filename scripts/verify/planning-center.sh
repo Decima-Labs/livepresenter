@@ -16,7 +16,9 @@
 # a bad id or time is left out rather than failing the list, that a plan longer than a playlist is refused rather than
 # cut short, that a title of only symbols matches no song, that the token is kept under this home's own Keychain
 # account, that a token gone from the Keychain reads as off, and that a connect or disconnect in a home that can't be
-# written changes nothing
+# written changes nothing. With 31 service types, each half a second in answering, `plans` still lists the last one's and
+# names the one that failed in `missing`, over fewer connections than requests; and after a 429 with a Retry-After no
+# request goes out until that long has passed
 # Owns: ^crates/engine/src/(planning_center\.rs|server/planning_center_routes\.rs)$
 # Owns: ^crates/cli/src/planning_center\.rs$
 # Paths: ^crates/engine/
@@ -109,7 +111,11 @@ good = "Basic " + base64.b64encode(f"{app_id}:{secret}".encode()).decode()
 def res(kind, id, **attributes):
     return {"type": kind, "id": id, "attributes": attributes}
 
+TYPES = [("111", "Sunday Morning"), ("222", "Broken")] + [(str(n), f"Group {n}") for n in range(301, 329)] + [("330", "Evening")]
+
 class Handler(http.server.BaseHTTPRequestHandler):
+    protocol_version = "HTTP/1.1"
+
     def log_message(self, *args):
         pass
 
@@ -131,6 +137,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
                 "token": self.headers.get("Authorization") == good,
                 "agent": self.headers.get("User-Agent", ""),
                 "version": self.headers.get("X-PCO-API-Version", ""),
+                "port": self.client_address[1],
             }) + "\n")
         if self.headers.get("Authorization") != good:
             return self.answer(401, {"errors": [{"status": "401", "title": "Unauthorized"}]})
@@ -143,7 +150,22 @@ class Handler(http.server.BaseHTTPRequestHandler):
             self.send_header("Content-Length", str(len(data)))
             self.end_headers()
             return self.wfile.write(data)
+        if mode == "busy":
+            self.send_response(429)
+            self.send_header("Retry-After", "8")
+            self.send_header("Content-Length", "0")
+            return self.end_headers()
         path = url.path
+        if mode == "many" and path == "/services/v2/service_types":
+            many = TYPES[:int(urllib.parse.parse_qs(url.query)["per_page"][0])]
+            return self.answer(200, {"data": [res("ServiceType", id, name=name) for id, name in many]})
+        if mode == "many" and path.endswith("/plans"):
+            time.sleep(0.5)
+            if "/222/" in path:
+                return self.answer(500, {"errors": [{"status": "500"}]})
+            if "/111/" not in path:
+                evening = [res("Plan", "9030", title=None, dates="April 6, 2026", sort_date="2026-04-06T18:00:00Z")]
+                return self.answer(200, {"data": evening if "/330/" in path else []})
         if mode == "long" and path.endswith("/items"):
             offset = int(urllib.parse.parse_qs(url.query).get("offset", ["0"])[0])
             return self.answer(200, {"data": [
@@ -347,6 +369,23 @@ wait "$connect_pid"
 [ "$code" = 1 ] && grep -qF "took too long" "$evidence/slow.err" && ok "a slow Planning Center is given up on inside the CLI's 10 seconds" || fail "the slow call: exit $code, $(head -c 300 "$evidence/slow.err")"
 setup_to "$scratch/mode" true
 expect still-on 0 '"organization":"Grace Church"' "a connect Planning Center never answered leaves the connection as it was" planning-center status
+
+setup_to "$scratch/mode" echo many
+asked="$(wc -l < "$scratch/requests.log")"
+expect many 0 '"plan":"9030"' "with 31 service types slow to answer, plans lists the last one's" planning-center plans
+[ "$(jq_ '(sorted(p["plan"] for p in v["plans"]), v.get("missing"))' < "$evidence/many.out" 2>> "$log")" = "(['9001', '9002', '9030'], ['Broken'])" ] \
+  && ok "with every other's, and names the one that failed" || fail "plans of many: $(head -c 300 "$evidence/many.out")"
+sockets="$(tail -n "+$((asked + 1))" "$scratch/requests.log" | python3 -I -c 'import json,sys; r=[json.loads(l)["port"] for l in sys.stdin]; print(len(r), len(set(r)))')"
+[ "${sockets#* }" -le 8 ] && [ "${sockets% *}" = 32 ] && ok "asking for each once over a few connections kept open" || fail "requests and connections: $sockets"
+
+setup_to "$scratch/mode" echo busy
+expect busy 1 "try again in 8 seconds" "a 429 says how long to wait" planning-center plans
+setup_to "$scratch/mode" true
+asked="$(wc -l < "$scratch/requests.log")"
+expect busy-held 1 "asked the engine to slow down" "asked again sooner, the engine still says so" planning-center plans
+[ "$(wc -l < "$scratch/requests.log")" = "$asked" ] && ok "and sends Planning Center nothing" || fail "the engine asked again before the wait was over"
+wait_for "the wait Planning Center asked for to pass" '"$cli" planning-center plans > /dev/null 2>&1 < /dev/null' '"$cli" planning-center plans 2>&1 < /dev/null' \
+  && ok "until the wait is over" || fail "plans never came back after the wait"
 
 chmod 500 "$home"
 stdin="$scratch/secret" expect unwritable 1 "" "a connect in a home that can't be written fails" planning-center connect --app-id "$app_id"

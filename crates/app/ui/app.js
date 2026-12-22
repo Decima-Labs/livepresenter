@@ -2067,6 +2067,8 @@ function itemRow(playlist, cue, at) {
   if (app.rowHint?.playlist === playlist.id && app.rowHint.at === at) {
     item.append(el("span", { className: "row-hint", role: "status" }, "Nothing to show yet, so Next skips it. Fill it when nothing's live."));
   }
+  const missed = cue.kind === "placeholder" && app.pcoLinks?.find((link) => link.playlist === playlist.id)?.files.find((file) => file.title === cue.title);
+  if (missed) item.append(el("span", { className: "file-why" }, `The file attached in Planning Center didn't come in: ${missed.problem}`));
   item.addEventListener("dragstart", (event) => {
     if (locked() || app.link !== "up") return event.preventDefault();
     app.draggingItem = { playlist: playlist.id, at };
@@ -2942,9 +2944,9 @@ async function loadLibrary() {
   ]);
   const settings = await invoke("settings").catch(() => null);
   const timers = await invoke("timers").catch(() => null);
-  // Only what the line under a playlist shows is compared, so a check that found nothing new
+  // Only what a playlist shows of its plan is compared, so a check that found nothing new
   // doesn't draw every shelf again.
-  const links = await invoke("planning_center_links").then((body) => body.links.map(({ playlist, change, problem }) => ({ playlist, change, problem })), () => app.pcoLinks);
+  const links = await invoke("planning_center_links").then((body) => body.links.map(({ playlist, change, problem, files }) => ({ playlist, change, problem, files: files ?? [] })), () => app.pcoLinks);
   if (timers) app.timerNames = new Map(timers.timers.map((timer) => [timer.id, timer.name]));
   const macros = await invoke("macros").catch(() => null);
   if (macros) app.macroNames = new Map(macros.macros.map((made) => [made.id, made.name]));
@@ -9439,7 +9441,10 @@ async function loadPco() {
     const status = await invoke("planning_center");
     app.pco = { ...app.pco, status, fault: null, plans: status.state === "on" ? app.pco?.plans : null };
     renderPco();
-    if (status.state === "on") app.pco.plans = (await invoke("planning_center_plans")).plans;
+    if (status.state === "on") {
+      const { plans, missing } = await invoke("planning_center_plans");
+      Object.assign(app.pco, { plans, missing: missing ?? [] });
+    }
   } catch (fault) {
     app.pco = { ...app.pco, fault };
   }
@@ -9534,7 +9539,7 @@ function renderFillAll() {
   put($("#fillAllLyricsSaid"), `Make ${fromLyrics === 1 ? "the song" : "each song"} the library hasn't got from the plan's lyrics`);
   $("#fillAllGo").textContent = found ? `Fill ${found}` : "Fill";
   $("#fillAllGo").disabled = fill.busy || !found || app.link !== "up";
-  sheetError($("#fillAllErr"), fill.fault);
+  sheetError($("#fillAllErr"), fill.fault ?? fill.answer?.problem);
 }
 
 async function fillAllGo() {
@@ -9554,7 +9559,8 @@ async function fillAllGo() {
     $("#sheetFillAll").close();
     toast(`Filled ${done} of ${filled.placeholders.length}`
       + (coming ? ` (${coming} file${coming === 1 ? " is" : "s are"} still coming from Planning Center)` : "")
-      + (left ? `. ${left} still to fill from the playlist.` : "."));
+      + (left ? `. ${left} still to fill from the playlist.` : ".")
+      + (filled.problem ? ` ${filled.problem}` : ""));
     renderPco();
   } catch (fault) {
     fill.fault = fault;
@@ -9601,7 +9607,7 @@ function renderPco() {
   const status = pco?.status;
   const on = status?.state === "on";
   emptyInto("pco", pco?.fault ? ["Can't reach Planning Center", faultText(pco.fault)] : !status ? ["Reading Planning Center", ""]
-    : on && pco.plans?.length === 0 ? ["No plans coming up", "Planning Center has no future plans in any service type."] : null);
+    : on && pco.plans?.length === 0 && !pco.missing?.length ? ["No plans coming up", "Planning Center has no future plans in any service type."] : null);
   $("#pcoOn").hidden = !on;
   $("#pcoOrg").textContent = on ? status.organization : "";
   $("#pcoLive").checked = on && status.advance_live;
@@ -9626,6 +9632,9 @@ function renderPco() {
   $("#pcoFill").hidden = !named("playlists", pco?.pulled)?.items.some((cue) => cue.kind === "placeholder");
   $("#pcoDone").textContent = pco?.done ?? "";
   const plans = on ? pco.plans : null;
+  const missing = plans && pco.missing?.length ? pco.missing : null;
+  $("#pcoMissing").hidden = !missing;
+  $("#pcoMissing").textContent = missing ? `Planning Center didn't list the plans of ${missing.join(", ")}. Open this page again to ask once more.` : "";
   $("#pcoPlans").hidden = !plans?.length;
   $("#pcoPlans").replaceChildren(...(plans ?? []).map((plan) => {
     const row = el("div", {}, el("span", { className: "k grow" }, plan.name), el("span", { className: "v" }, plan.service_type_name),

@@ -52,7 +52,7 @@ class Handler(http.server.BaseHTTPRequestHandler):
             with open(f"{scratch}/items.json") as items:
                 return self.answer(200, json.load(items))
         if path == "/services/v2/service_types/111/plans/9001":
-            return self.answer(200, {"data": {"type": "Plan", "id": "9001", "attributes": {"title": "Easter", "dates": "April 5, 2026", "sort_date": "2026-04-05T10:00:00Z"}}})
+            return self.answer(200, {"data": {"type": "Plan", "id": "9001", "attributes": {"title": "Easter", "dates": "April 5, 2026", "sort_date": "2099-04-05T10:00:00Z"}}})
         return self.answer(404, {"errors": [{"status": "404"}]})
 
 server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Handler)

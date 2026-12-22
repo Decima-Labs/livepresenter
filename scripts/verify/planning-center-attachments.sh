@@ -8,7 +8,9 @@
 # time cap is refused, and a web page named as a picture is refused by its first bytes. A file on a regional S3 host,
 # bucket.s3.us-east-1.amazonaws.com, is brought in, while one on ec2.amazonaws.com is refused; with a stand-in every file
 # host name resolves to loopback. Two items of one title each get their own file. The signed address's secret
-# never reaches the engine's log
+# never reaches the engine's log. `planning-center links` names each file that didn't come in and why, until its
+# placeholder goes. With each item's files a second in listing and one item's never listed, `fill` answers inside the
+# CLI's 10 seconds with what it found and names that item
 # Owns: ^crates/engine/src/planning_center/files\.rs$
 # Owns: ^crates/engine/src/server/planning_center_files\.rs$
 # Paths: ^crates/engine/src/(planning_center\.rs|server/planning_center_fill\.rs)$
@@ -166,6 +168,8 @@ class Handler(http.server.BaseHTTPRequestHandler):
         parts = path.split("/")
         if path.startswith("/services/v2/service_types/111/plans/9200/items/") and parts[-1] == "attachments":
             n = int(parts[-2])
+            if os.path.exists(f"{scratch}/dawdle"):
+                time.sleep(30 if n == 4 else 1.1)
             title = TITLES[n - 1]
             attributes = {"filename": f"{title.lower()}.png", "file_size": 2000, "content_type": "image/png", "downloadable": True,
                           "linked_url": "https://example.com/elsewhere.png" if title == "Linked" else None}
@@ -216,6 +220,13 @@ expect offer 0 '"placeholders"' "fill without --apply answers" planning-center f
   && ok "it offers each placeholder its plan item's attached file, but not a linked one" \
   || fail "what fills each: $(jq_ "$fills" < "$evidence/offer.out" 2>&1)"
 
+setup touch "$scratch/dawdle"
+expect dawdle 0 '"placeholders"' "with each item's files slow to list and one's never listed, fill still answers in time" planning-center fill planning-center-9200
+[ "$(jq_ "$fills" < "$evidence/dawdle.out" 2>> "$log")" = "${offered/Huge=attachment:huge.png/Huge=-:-}" ] \
+  && [ "$(jq_ '"Huge" in v.get("problem", "")' < "$evidence/dawdle.out" 2>> "$log")" = True ] \
+  && ok "offering what it could list and naming the item it couldn't" || fail "a slow listing: $(tail -c 300 "$evidence/dawdle.out")"
+setup rm "$scratch/dawdle"
+
 expect apply 0 '"placeholders"' "fill --apply answers" planning-center fill planning-center-9200 --apply
 wait_for "both welcome pictures and the regional one to fill their placeholders" '[ "$(filled)" = "pco-501 - - - - - - pco-508 - pco-510" ]' 'filled' \
   && ok "the picture behind a redirect on the file host fills Welcome, the second Welcome gets its own, and one on a regional S3 host fills Regional" || fail "after --apply: $(filled)"
@@ -229,6 +240,13 @@ refused pco-505 "took too long" && ok "a file slower than the time cap is refuse
 refused pco-506 "isn't a picture" && ok "a web page named as a picture is refused by its first bytes" || fail "the fake picture: $(grep -F pco-506 "$evidence/engine.log")"
 refused pco-509 "isn't on Planning Center's file hosts (ec2.amazonaws.com)" \
   && ok "an Amazon host that isn't S3 is refused" || fail "the EC2 host: $(grep -F pco-509 "$evidence/engine.log")"
+said() { "$cli" planning-center links < /dev/null 2>> "$log" | jq_ '"; ".join(sorted(f["title"] + ": " + f["problem"] for f in v["links"][0].get("files", [])))'; }
+wait_for "links to name the six files that didn't come in" '[ "$(said | grep -o "; " | wc -l | tr -d " ")" = 5 ]' 'said'
+said > "$evidence/said.txt"
+[[ "$(cat "$evidence/said.txt")" == "Drip: "*"took too long"*"; Ec2: "*"file hosts"*"; Elsewhere: "*"file hosts"*"; Fake: "*"isn't a picture"*"; Huge: "*"larger than"*"; Metadata: "*"private address"* ]] \
+  && ! grep -qF "$signature" "$evidence/said.txt" && ok "links names each with its reason, and no signed address" || fail "files in links: $(cat "$evidence/said.txt")"
+"$cli" playlist remove planning-center-9200 8 > /dev/null 2>> "$log" < /dev/null
+said | grep -q "Ec2: " && fail "links still names a file whose placeholder is gone" || ok "and drops one whose placeholder is gone"
 [ "$("$cli" media list < /dev/null 2>> "$log" | jq_ 'sorted(m["id"] for m in v["media"])')" = "['pco-501', 'pco-508', 'pco-510']" ] \
   && ok "only the welcome and regional pictures are in the library" || fail "the library: $("$cli" media list < /dev/null 2>&1 | head -c 300)"
 ! grep -qF "$signature" "$evidence/engine.log" && ok "the signed address's secret isn't in the engine log" || fail "the engine logged the signed address"

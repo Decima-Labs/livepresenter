@@ -1,7 +1,7 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use ureq::http::Response;
+use ureq::http::{Method, Response};
 use ureq::{Body, RequestBuilder};
 
 use serde::Serialize;
@@ -54,6 +54,8 @@ fn frame_path(route: &str, settled: bool) -> String {
 
 /// Long enough to send a large file and for the engine to check and convert it.
 const IMPORT_WITHIN: Duration = Duration::from_secs(600);
+/// The engine takes up to 30 seconds to finish a recording's file before it answers.
+const RECORD_STOP_WITHIN: Duration = Duration::from_secs(45);
 
 /// An agent for sending a whole file to import, which the engine may take longer than a
 /// command's deadline to receive and parse.
@@ -96,7 +98,7 @@ pub enum ClientError {
         detail: String,
     },
     #[error(
-        "the engine didn't answer within 10 seconds, so the request may or may not have taken effect; read the live status before trying again"
+        "the engine didn't answer in time, so the request may or may not have taken effect; before trying again, read what it would have changed, such as the live status, the playlist, or the sync or recording status"
     )]
     Unanswered,
     #[error("couldn't reach the engine: {0}")]
@@ -1503,6 +1505,16 @@ impl Client {
     }
 
     fn authorized<B>(&self, request: RequestBuilder<B>) -> RequestBuilder<B> {
+        let path = request.uri_ref().map(ureq::http::Uri::path);
+        let within = match request.method_ref() {
+            Some(&Method::POST) if path == Some(routes::SYNC_NOW) => Some(IMPORT_WITHIN),
+            Some(&Method::DELETE) if path == Some(routes::RECORD) => Some(RECORD_STOP_WITHIN),
+            _ => None,
+        };
+        let request = match within {
+            Some(within) => request.config().timeout_global(Some(within)).build(),
+            None => request,
+        };
         request.header("Authorization", &self.authorization)
     }
 }

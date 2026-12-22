@@ -18,7 +18,8 @@
 # copies of a losing record under other names list its conflict once; 22,000 long-named copies of real records are
 # read once and leave the state file under 1 MiB; a pass that finds nothing leaves the state file untouched; an
 # engine whose state file is damaged starts, moves it aside and takes the other engine's newer edit rather than
-# writing its old copy over it; an unsent edit matching a record taken sends its next edit with no conflict; and two
+# writing its old copy over it; `sync now` and `record stop`, which may take the engine longer than the CLI's usual 10
+# seconds, wait for its answer; an unsent edit matching a record taken sends its next edit with no conflict; and two
 # engines started from one copied home settle on one edit
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -56,6 +57,7 @@ pid_a=""
 pid_b=""
 pid_d=""
 pid_c=""
+pid_slow=""
 home_c=""
 home_d=""
 
@@ -72,6 +74,7 @@ cleanup() {
   stop "$pid_b"
   stop "$pid_d"
   stop "$pid_c"
+  stop "$pid_slow"
   rm -rf "${home_a:?}" "${home_b:?}" "${shared:?}" "${files:?}"
   [ -z "$home_d" ] || rm -rf "${home_d:?}"
   [ -z "$home_c" ] || rm -rf "${home_c:?}"
@@ -125,6 +128,14 @@ start_engine pid_a a "$home_a" && ok "engine A ready" || { fail "engine A never 
 start_engine pid_b b "$home_b" && ok "engine B ready" || { fail "engine B never started; $(tail -c 300 "$evidence/engine-b.log")"; exit 1; }
 
 expect "$home_a" now-off 4 "(sync_off)" "sync now on an engine that shares nothing says so (exit 4)" sync now
+python3 -I "$root/scripts/verify/slow_engine.py" "$home_a" "$files/late" 11 2>> "$log" &
+pid_slow=$!
+wait_for "the slow stand-in for engine A to start" '[ -s "$files/late/engine.json" ]' 'ls "$files/late"'
+setup_to "$files/late/slow" printf 'POST /v1/sync/now\nDELETE /v1/record\n'
+(failures=0; expect "$files/late" record-late 4 "(not_recording)" "record stop waits for an engine that takes 11 seconds to answer" record stop; exit "$failures") &
+stop_late=$!
+expect "$files/late" now-late 4 "(sync_off)" "and so does sync now" sync now
+wait "$stop_late" || failures=$((failures + 1))
 LIVEPRESENTER_HOME="$home_a" "$cli" sync create --folder "$shared" > "$files/created.json" 2>> "$log"
 field "$files/created.json" code > "$files/code" 2>> "$log"
 LIVEPRESENTER_HOME="$home_b" "$cli" sync join --folder "$shared" < "$files/code" > "$evidence/join.out" 2>> "$log" \

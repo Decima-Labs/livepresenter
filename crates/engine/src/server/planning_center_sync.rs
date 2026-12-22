@@ -1,27 +1,30 @@
 //! Keeping a playlist pulled from Planning Center in step with its plan. Every 30 seconds while
-//! Planning Center is connected, the engine reads each linked plan; when one has changed, its
-//! playlist takes the change. Items still in the plan keep what the operator set on them, a song
-//! taking an arrangement only when the plan gives it a new one, items the operator added stay
-//! after the item they followed, and the live item stays exactly as it is: when the plan drops it,
-//! it's held until it's off the screens.
+//! Planning Center is connected, until a day after the plan ends, the engine reads each linked
+//! plan; when one has changed, its playlist takes the change. Items still in the plan keep what the
+//! operator set on them, a song taking an arrangement only when the plan gives it a new one, items
+//! the operator added stay after the item they followed, and the live item stays exactly as it is:
+//! when the plan drops it, it's held until it's off the screens.
 
 use std::sync::OnceLock;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use livepresenter_api::Live;
 use livepresenter_api::library::{Cue, Label, PlaylistId, SongId};
 use livepresenter_api::planning_center::{
-    PlanningCenterChange, PlanningCenterLink, PlanningCenterLinks,
+    PlanningCenterChange, PlanningCenterFileProblem, PlanningCenterLink, PlanningCenterLinks,
 };
 
 use super::{Shared, UserEvent, ask, placed};
-use crate::planning_center::{Item, LinkedPlan, Origin, Refusal, Row, Seen, key, label_or};
+use crate::planning_center::{
+    CALL_LIMIT, Item, LinkedPlan, Origin, Plan, Refusal, Row, Seen, at_once, key, label_or,
+};
 
 /// Lets a verify loop check more often than every 30 seconds.
 pub const EVERY_ENV: &str = "LIVEPRESENTER_PLANNING_CENTER_EVERY_S";
 const EVERY: Duration = Duration::from_secs(30);
 
-/// Reads every linked plan on the interval, while Planning Center is connected.
+/// Reads the linked plans on the interval, while Planning Center is connected. The first read since
+/// the engine started takes ended plans too, since one may have been given a new date meanwhile.
 pub(super) async fn every_check(shared: Shared) {
     let every = std::env::var(EVERY_ENV)
         .ok()
@@ -30,10 +33,12 @@ pub(super) async fn every_check(shared: Shared) {
         .map_or(EVERY, Duration::from_secs);
     let mut tick = tokio::time::interval(every);
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
+    let mut all = true;
     loop {
         tick.tick().await;
         if !shared.planning_center.linked().is_empty() {
-            check(&shared).await;
+            check(&shared, all).await;
+            all = false;
         }
     }
 }
@@ -47,11 +52,14 @@ pub(super) async fn one_at_a_time() -> tokio::sync::MutexGuard<'static, ()> {
 /// Records a plan just pulled into a playlist as linked to it, the latest first.
 pub(super) fn link(
     shared: &Shared,
-    link: PlanningCenterLink,
+    mut link: PlanningCenterLink,
     seen: Vec<Seen>,
     taken: Taken,
+    ends: Option<String>,
 ) -> anyhow::Result<()> {
     shared.planning_center.change_links(|links| {
+        let was = links.iter().find(|k| k.link.playlist == link.playlist);
+        link.files = was.map_or_else(Vec::new, |was| was.link.files.clone());
         links.retain(|kept| kept.link.playlist != link.playlist);
         links.insert(
             0,
@@ -63,38 +71,51 @@ pub(super) fn link(
                 removed: taken.removed,
                 waiting: taken.waiting,
                 holding: taken.held.is_some(),
+                ends,
             },
         );
     })
 }
 
-/// Reads every linked plan once and brings each changed one into its playlist.
-pub(super) async fn check(shared: &Shared) -> PlanningCenterLinks {
+/// Reads the linked plans once, `all` of them or those not over, and brings each changed one into
+/// its playlist. Pulls and fills wait only while the changes land, never on Planning Center.
+pub(super) async fn check(shared: &Shared, all: bool) -> PlanningCenterLinks {
+    let began = jiff::Timestamp::now();
+    let mut due = shared.planning_center.linked();
+    due.retain(|kept| all || kept.followed(began));
+    let read = super::planning_center_routes::off_thread(shared.clone(), move |shared| {
+        let deadline = Instant::now() + CALL_LIMIT;
+        Ok(at_once(due, |kept| {
+            let id = kept.link.playlist.clone();
+            let stands = shared.songs.playlist(&id).is_some();
+            let read = stands.then(|| shared.planning_center.linked_plan(&kept.link, deadline));
+            (id, read)
+        }))
+    })
+    .await
+    .unwrap_or_default();
     let _turn = one_at_a_time().await;
-    for linked in shared.planning_center.linked() {
-        let id = linked.link.playlist.clone();
-        let read = {
-            let (service_type, plan) = (linked.link.service_type.clone(), linked.link.plan.clone());
-            super::planning_center_routes::off_thread(shared.clone(), move |shared| {
-                shared.planning_center.plan(&service_type, &plan)
-            })
-            .await
+    for (id, read) in read {
+        // The link as pulls and edits made meanwhile left it.
+        let linked = shared.planning_center.link_of(&id);
+        let Some(linked) = linked.filter(|linked| !linked.read_since(began)) else {
+            continue;
         };
-        // The link as edits made meanwhile left it.
-        let linked = shared.planning_center.link_of(&id).unwrap_or(linked);
         let outcome = match read {
             _ if shared.songs.playlist(&id).is_none() => None,
-            Err(Refusal::NotFound(_)) => None,
-            Err(Refusal::Off) => break,
-            Err(refusal) => Some(LinkedPlan {
+            // Pulled again since it was found gone.
+            None => continue,
+            Some(Err(Refusal::NotFound(_))) => None,
+            Some(Err(Refusal::Off)) => break,
+            Some(Err(refusal)) => Some(LinkedPlan {
                 link: PlanningCenterLink {
-                    checked: now(),
+                    checked: began.to_string(),
                     problem: Some(refusal.to_string()),
                     ..linked.link.clone()
                 },
                 ..linked.clone()
             }),
-            Ok((_, items)) => Some(take(shared, linked.clone(), items).await),
+            Some(Ok(plan)) => Some(take(shared, linked.clone(), plan, began).await),
         };
         let kept = shared.planning_center.change_links(|links| {
             let at = links.iter().position(|kept| kept.link.playlist == id);
@@ -120,15 +141,44 @@ pub(super) async fn check(shared: &Shared) -> PlanningCenterLinks {
     links(shared)
 }
 
-/// The playlists kept in step with their plans, the latest pulled first.
+/// The playlists kept in step with their plans, the latest pulled first, each with the files that
+/// didn't come in for the placeholders it still has.
 pub(super) fn links(shared: &Shared) -> PlanningCenterLinks {
-    PlanningCenterLinks {
-        links: shared
-            .planning_center
-            .linked()
-            .into_iter()
-            .map(|kept| kept.link)
-            .collect(),
+    let mut links: Vec<PlanningCenterLink> = Vec::new();
+    for mut link in shared.planning_center.linked().into_iter().map(|k| k.link) {
+        if !link.files.is_empty() {
+            let items = shared.songs.playlist(&link.playlist).map(|p| p.items);
+            let items = items.unwrap_or_default();
+            link.files.retain(|file| {
+                let waits =
+                    |cue: &Cue| matches!(cue, Cue::Placeholder { title } if *title == file.title);
+                items.iter().any(waits)
+            });
+        }
+        links.push(link);
+    }
+    PlanningCenterLinks { links }
+}
+
+/// Keeps why the file attached to a plan's `item` didn't come in, or with none, that nothing is
+/// wrong with it. The caller holds the turn.
+pub(super) fn note_file(
+    shared: &Shared,
+    playlist: &PlaylistId,
+    item: &str,
+    problem: Option<PlanningCenterFileProblem>,
+) {
+    let kept = shared.planning_center.change_links(|links| {
+        if let Some(kept) = links.iter_mut().find(|k| k.link.playlist == *playlist) {
+            kept.link.files.retain(|file| file.item != item);
+            kept.link.files.extend(problem);
+        }
+    });
+    if let Err(error) = kept {
+        tracing::warn!(
+            error = format!("{error:#}"),
+            "couldn't keep why a plan item's file didn't come in"
+        );
     }
 }
 
@@ -185,15 +235,21 @@ pub(super) fn bring(
 
 /// Brings a plan just read into its playlist, when it changed since the last read or the playlist
 /// still holds a live item the plan dropped or a live song still waits for its new order.
-async fn take(shared: &Shared, linked: LinkedPlan, items: Vec<Item>) -> LinkedPlan {
+async fn take(
+    shared: &Shared,
+    linked: LinkedPlan,
+    Plan { items, ends, .. }: Plan,
+    began: jiff::Timestamp,
+) -> LinkedPlan {
     let id = linked.link.playlist.clone();
     let seen: Vec<Seen> = items.iter().map(Item::seen).collect();
     let fresh_check = LinkedPlan {
         link: PlanningCenterLink {
-            checked: now(),
+            checked: began.to_string(),
             problem: None,
             ..linked.link.clone()
         },
+        ends: ends.clone(),
         ..linked.clone()
     };
     // A file kept before ids were has none to compare.
@@ -262,6 +318,7 @@ async fn take(shared: &Shared, linked: LinkedPlan, items: Vec<Item>) -> LinkedPl
         rows: Some(taken.rows),
         removed: taken.removed,
         waiting: made.waiting,
+        ends,
     }
 }
 

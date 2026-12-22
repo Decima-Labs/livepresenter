@@ -5866,6 +5866,29 @@
         ],
         "type": "object"
       },
+      "PlanningCenterFileProblem": {
+        "additionalProperties": false,
+        "description": "A placeholder still waiting for the file attached to its plan item, and why it didn't come in.",
+        "properties": {
+          "item": {
+            "description": "The plan item's id in Planning Center.",
+            "type": "string"
+          },
+          "problem": {
+            "type": "string"
+          },
+          "title": {
+            "$ref": "#/components/schemas/Label",
+            "description": "The placeholder's title."
+          }
+        },
+        "required": [
+          "item",
+          "title",
+          "problem"
+        ],
+        "type": "object"
+      },
       "PlanningCenterFill": {
         "additionalProperties": false,
         "description": "Fills a playlist's placeholders from the library in one step, matching each as the plan it\nwas pulled from has it: a song by CCLI number, then by title; anything else by name.",
@@ -5936,6 +5959,13 @@
           },
           "playlist": {
             "$ref": "#/components/schemas/Playlist"
+          },
+          "problem": {
+            "description": "What Planning Center couldn't say this time, when that may have left a placeholder with\nnothing to fill it.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -6043,7 +6073,7 @@
       },
       "PlanningCenterLink": {
         "additionalProperties": false,
-        "description": "A playlist pulled from a plan, which the engine keeps in step with the plan: it reads the plan\nagain every 30 seconds while Planning Center is connected.",
+        "description": "A playlist pulled from a plan, which the engine keeps in step with the plan: it reads the plan\nagain every 30 seconds while Planning Center is connected, until a day after the plan ends.",
         "properties": {
           "change": {
             "anyOf": [
@@ -6057,8 +6087,15 @@
             "description": "The last change the plan brought to the playlist, if it has changed since it was pulled."
           },
           "checked": {
-            "description": "When the engine last read the plan, as an RFC 3339 time.",
+            "description": "When the engine began its last read of the plan, as an RFC 3339 time.",
             "type": "string"
+          },
+          "files": {
+            "description": "The placeholders whose attached file was asked for and didn't come in.",
+            "items": {
+              "$ref": "#/components/schemas/PlanningCenterFileProblem"
+            },
+            "type": "array"
           },
           "plan": {
             "type": "string"
@@ -6187,6 +6224,13 @@
       "PlanningCenterPlans": {
         "additionalProperties": false,
         "properties": {
+          "missing": {
+            "description": "The service types whose plans Planning Center didn't give this time, by name.",
+            "items": {
+              "$ref": "#/components/schemas/Label"
+            },
+            "type": "array"
+          },
           "plans": {
             "description": "Soonest first: the next few plans of each service type.",
             "items": {
@@ -16580,7 +16624,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Read every linked plan now rather than at the next 30-second check; a changed plan changes its playlist, keeping the live item in it as it is",
+        "summary": "Read every linked plan now, ended ones too, rather than at the next 30-second check; a changed plan changes its playlist, keeping the live item in it as it is",
         "x-cli": "planning-center sync",
         "x-scope": "library:write"
       }

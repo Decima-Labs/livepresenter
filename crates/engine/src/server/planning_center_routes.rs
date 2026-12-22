@@ -3,6 +3,7 @@
 //! reads the church's whole Planning Center; its secret is never logged or answered.
 
 use std::collections::HashMap;
+use std::time::Instant;
 
 use axum::extract::rejection::JsonRejection;
 use axum::extract::{Extension, State};
@@ -12,15 +13,16 @@ use axum::{Json, Router};
 use livepresenter_api::library::{Cue, Label, Playlist, PlaylistId, SongId};
 use livepresenter_api::planning_center::{
     PlanningCenterConnect, PlanningCenterImport, PlanningCenterImported, PlanningCenterLink,
-    PlanningCenterLinks, PlanningCenterLive, PlanningCenterMatch, PlanningCenterMatched,
-    PlanningCenterPlans, PlanningCenterStatus,
+    PlanningCenterLive, PlanningCenterMatch, PlanningCenterMatched, PlanningCenterStatus,
 };
 use livepresenter_api::songs::{ARRANGEMENT_MAX, NamedArrangement, SectionId, Song};
 use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::planning_center_sync::Taken;
 use super::{Access, Shared, guarded, object_body, problem};
-use crate::planning_center::{Item, PlanArrangement, Refusal, Seen, label_or, title_key};
+use crate::planning_center::{
+    CALL_LIMIT, Item, Plan, PlanArrangement, Refusal, Seen, label_or, title_key,
+};
 use crate::shelf::StoreError;
 use crate::tokens::Caller;
 
@@ -62,22 +64,14 @@ pub(super) fn routes() -> Router<Shared> {
 }
 
 async fn links(State(shared): State<Shared>) -> Response {
-    Json(PlanningCenterLinks {
-        links: shared
-            .planning_center
-            .linked()
-            .into_iter()
-            .map(|kept| kept.link)
-            .collect(),
-    })
-    .into_response()
+    Json(super::planning_center_sync::links(&shared)).into_response()
 }
 
 async fn sync(State(shared): State<Shared>) -> Response {
     if matches!(shared.planning_center.status(), PlanningCenterStatus::Off) {
         return refused(Refusal::Off);
     }
-    Json(super::planning_center_sync::check(&shared).await).into_response()
+    Json(super::planning_center_sync::check(&shared, true).await).into_response()
 }
 
 async fn status(State(shared): State<Shared>) -> Response {
@@ -138,15 +132,7 @@ async fn disconnect(
 }
 
 async fn plans(State(shared): State<Shared>) -> Response {
-    answer(
-        off_thread(shared, |shared| {
-            shared
-                .planning_center
-                .plans()
-                .map(|plans| PlanningCenterPlans { plans })
-        })
-        .await,
-    )
+    answer(off_thread(shared, |shared| shared.planning_center.plans()).await)
 }
 
 async fn import(
@@ -159,12 +145,16 @@ async fn import(
         Err(response) => return *response,
     };
     let service_type_kept = service_type.clone();
+    let checked = jiff::Timestamp::now().to_string();
     let fetched = off_thread(shared.clone(), move |shared| {
-        let (name, items) = shared.planning_center.plan(&service_type, &plan)?;
-        Ok((plan, name, items))
+        let deadline = Instant::now() + CALL_LIMIT;
+        let read = shared
+            .planning_center
+            .plan(&service_type, &plan, deadline)?;
+        Ok((plan, read))
     })
     .await;
-    let (plan, name, items) = match fetched {
+    let (plan, Plan { name, items, ends }) = match fetched {
         Ok(fetched) => fetched,
         Err(refusal) => return refused(refusal),
     };
@@ -179,9 +169,10 @@ async fn import(
         playlist: id.clone(),
         service_type: service_type_kept,
         plan,
-        checked: jiff::Timestamp::now().to_string(),
+        checked,
         change: None,
         problem: None,
+        files: Vec::new(),
     };
     let live = super::planning_center_sync::live_songs(&shared).await;
     let made = match_items(&shared, items, Some(&live));
@@ -192,7 +183,8 @@ async fn import(
     taken.waiting = made.waiting;
     match saved {
         Ok(playlist) => {
-            if let Err(error) = super::planning_center_sync::link(&shared, link, seen, taken) {
+            if let Err(error) = super::planning_center_sync::link(&shared, link, seen, taken, ends)
+            {
                 tracing::warn!(
                     error = format!("{error:#}"),
                     "couldn't keep the plan in step with its playlist"

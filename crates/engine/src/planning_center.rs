@@ -10,7 +10,7 @@ use anyhow::{Context, Result};
 use livepresenter_api::home::PLANNING_CENTER_LINKS_FILE;
 use livepresenter_api::library::{Label, PlaylistId};
 use livepresenter_api::planning_center::{
-    PlanningCenterLink, PlanningCenterPlan, PlanningCenterStatus,
+    PlanningCenterLink, PlanningCenterPlan, PlanningCenterPlans, PlanningCenterStatus,
 };
 use livepresenter_api::playlists::PLAYLIST_ITEMS_MAX;
 use serde::{Deserialize, Serialize};
@@ -35,13 +35,14 @@ pub const KEYCHAIN_ENV: &str = "LIVEPRESENTER_KEYCHAIN";
 const API_VERSION: &str = "2018-11-01";
 const BODY_MAX_BYTES: u64 = 4 * 1024 * 1024;
 const TOKEN_PART_MAX: usize = 200;
-const SERVICE_TYPES_MAX: usize = 25;
 const PLANS_PER_TYPE: usize = 5;
 const ITEM_PAGES_MAX: usize = 4;
 const PAGE: usize = 100;
 /// Each call to the engine ends within this, under the CLI's and the app's 10 seconds, so a slow
 /// Planning Center never outlives the request that asked for it.
 pub(crate) const CALL_LIMIT: Duration = Duration::from_secs(8);
+/// The most requests one job has with Planning Center at a time.
+const AT_ONCE: usize = 6;
 const RETRY_AFTER_MAX: u32 = 3600;
 /// The most plans kept in step at once, the latest pulled kept; each costs a read or two a check.
 const LINKS_MAX: usize = 20;
@@ -126,6 +127,38 @@ pub struct LinkedPlan {
     /// Whether the playlist still holds an item the plan dropped while it was live.
     #[serde(default)]
     pub holding: bool,
+    /// When the plan's last time ends, or it's sorted by when Planning Center gives none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub ends: Option<String>,
+}
+
+impl LinkedPlan {
+    /// Whether the regular check still reads the plan at `now`: until a day after it ends, and
+    /// while a change waits for the live item.
+    pub fn followed(&self, now: jiff::Timestamp) -> bool {
+        let ended = self.ends.as_deref().and_then(|ends| ends.parse().ok());
+        self.holding
+            || !self.waiting.is_empty()
+            || ended.is_none_or(|ends: jiff::Timestamp| {
+                now.duration_since(ends) < jiff::SignedDuration::from_hours(24)
+            })
+    }
+
+    /// Whether a read that began after `began` already landed. A time still to come was written
+    /// before the clock was set back, so it says nothing.
+    pub fn read_since(&self, began: jiff::Timestamp) -> bool {
+        let checked: Result<jiff::Timestamp, _> = self.link.checked.parse();
+        checked.is_ok_and(|checked| checked > began && checked <= jiff::Timestamp::now())
+    }
+}
+
+/// A plan as Planning Center has it now.
+#[derive(Debug)]
+pub struct Plan {
+    pub name: Label,
+    /// Its items, in order.
+    pub items: Vec<Item>,
+    pub ends: Option<String>,
 }
 
 /// One item of a plan, in its order.
@@ -210,6 +243,10 @@ pub struct PlanningCenter {
     live: Mutex<LiveSetting>,
     /// Held while the file and the Keychain item change together; never across a network call.
     changing: Mutex<()>,
+    /// Kept so its connections are used again.
+    agent: ureq::Agent,
+    /// Until when Planning Center asked the engine to leave it alone.
+    held_until: Mutex<Option<Instant>>,
 }
 
 impl PlanningCenter {
@@ -241,7 +278,27 @@ impl PlanningCenter {
             })?,
             None => Vec::new(),
         };
+        let agent = ureq::Agent::config_builder()
+            .tls_config(
+                ureq::tls::TlsConfig::builder()
+                    .provider(ureq::tls::TlsProvider::NativeTls)
+                    .root_certs(ureq::tls::RootCerts::PlatformVerifier)
+                    .build(),
+            )
+            .https_only(!is_loopback(&host))
+            .proxy(None)
+            .max_redirects(0)
+            .http_status_as_error(false)
+            .max_idle_connections_per_host(AT_ONCE)
+            .user_agent(format!(
+                "LivePresenter/{} (Decima Labs)",
+                env!("CARGO_PKG_VERSION")
+            ))
+            .build()
+            .into();
         Ok(Self {
+            agent,
+            held_until: Mutex::new(None),
             file,
             links_file,
             links: Mutex::new(links),
@@ -342,19 +399,20 @@ impl PlanningCenter {
         Ok(PlanningCenterStatus::Off)
     }
 
-    /// The next few plans of each service type, soonest first.
+    /// The next few plans of each service type, soonest first, and the service types whose plans
+    /// didn't come.
     ///
     /// # Errors
-    /// Not connected, the token was refused, or Planning Center can't be reached.
-    pub fn plans(&self) -> Result<Vec<PlanningCenterPlan>, Refusal> {
+    /// Not connected, the token was refused, or Planning Center gave no service type's plans.
+    pub fn plans(&self) -> Result<PlanningCenterPlans, Refusal> {
         let credential = self.credential()?;
         let deadline = Instant::now() + CALL_LIMIT;
         let types: List<Named> = self.get(
             &credential,
-            &format!("/services/v2/service_types?per_page={SERVICE_TYPES_MAX}&order=sequence"),
+            &format!("/services/v2/service_types?per_page={PAGE}&order=sequence"),
             deadline,
         )?;
-        let mut plans = Vec::new();
+        let mut asked = Vec::new();
         for service_type in types.data {
             let Ok(id) = numeric(&service_type.id) else {
                 tracing::warn!(
@@ -362,54 +420,103 @@ impl PlanningCenter {
                 );
                 continue;
             };
-            let Some(type_name) = label_or(&service_type.attributes.name, "Service") else {
-                continue;
-            };
-            let found: List<PlanAttributes> = self.get(
-                &credential,
-                &format!("/services/v2/service_types/{id}/plans?filter=future&order=sort_date&per_page={PLANS_PER_TYPE}"),
-                deadline,
-            )?;
-            for plan in found.data {
-                let a = plan.attributes;
-                let title = a.title.as_deref().map(str::trim).filter(|t| !t.is_empty());
-                let dates = a.dates.as_deref().unwrap_or("No date");
-                let name =
-                    title.map_or_else(|| dates.to_owned(), |title| format!("{dates} · {title}"));
-                let Some(name) = label_or(&name, "Untitled plan") else {
-                    continue;
-                };
-                let (Ok(plan), Some(sort_date)) =
-                    (numeric(&plan.id), a.sort_date.filter(|date| is_time(date)))
-                else {
-                    tracing::warn!(
-                        "Planning Center gave a plan without a digit id or a time; left out"
-                    );
-                    continue;
-                };
-                plans.push(PlanningCenterPlan {
-                    service_type: id.clone(),
-                    service_type_name: type_name.clone(),
-                    plan,
-                    name,
-                    sort_date,
-                });
+            asked.extend(label_or(&service_type.attributes.name, "Service").map(|name| (id, name)));
+        }
+        let read = at_once(asked, |(id, name)| {
+            let plans = self.plans_of(&credential, &id, &name, deadline);
+            (name, plans)
+        });
+        let answered = read.iter().any(|(_, plans)| plans.is_ok());
+        let mut listed = PlanningCenterPlans::default();
+        for (name, plans) in read {
+            match plans {
+                Ok(plans) => listed.plans.extend(plans),
+                Err(refusal) if !answered => return Err(refusal),
+                Err(refusal) => {
+                    tracing::warn!(service_type = name.as_str(), %refusal, "couldn't list a service type's plans");
+                    listed.missing.push(name);
+                }
             }
         }
-        plans.sort_by(|a, b| a.sort_date.cmp(&b.sort_date));
+        listed.plans.sort_by(|a, b| a.sort_date.cmp(&b.sort_date));
+        Ok(listed)
+    }
+
+    fn plans_of(
+        &self,
+        credential: &Credential,
+        id: &str,
+        type_name: &Label,
+        deadline: Instant,
+    ) -> Result<Vec<PlanningCenterPlan>, Refusal> {
+        let found: List<PlanAttributes> = self.get(
+            credential,
+            &format!("/services/v2/service_types/{id}/plans?filter=future&order=sort_date&per_page={PLANS_PER_TYPE}"),
+            deadline,
+        )?;
+        let mut plans = Vec::new();
+        for plan in found.data {
+            let a = plan.attributes;
+            let title = a.title.as_deref().map(str::trim).filter(|t| !t.is_empty());
+            let dates = a.dates.as_deref().unwrap_or("No date");
+            let name = title.map_or_else(|| dates.to_owned(), |title| format!("{dates} · {title}"));
+            let Some(name) = label_or(&name, "Untitled plan") else {
+                continue;
+            };
+            let (Ok(plan), Some(sort_date)) =
+                (numeric(&plan.id), a.sort_date.filter(|date| is_time(date)))
+            else {
+                tracing::warn!(
+                    "Planning Center gave a plan without a digit id or a time; left out"
+                );
+                continue;
+            };
+            plans.push(PlanningCenterPlan {
+                service_type: id.to_owned(),
+                service_type_name: type_name.clone(),
+                plan,
+                name,
+                sort_date,
+            });
+        }
         Ok(plans)
     }
 
-    /// A plan's title and its items in order.
+    /// The plan a playlist is linked to, as [`Self::plan`] reads it. Planning Center also says a
+    /// plan isn't there when the token's account can't see its service type, so only a plan
+    /// missing from a service type the account sees is gone.
     ///
     /// # Errors
+    /// As [`Self::plan`], with `NotFound` only when the plan is gone.
+    pub fn linked_plan(
+        &self,
+        link: &PlanningCenterLink,
+        deadline: Instant,
+    ) -> Result<Plan, Refusal> {
+        let read = self.plan(&link.service_type, &link.plan, deadline);
+        if !matches!(read, Err(Refusal::NotFound(_))) {
+            return read;
+        }
+        let path = format!(
+            "/services/v2/service_types/{}",
+            numeric(&link.service_type)?
+        );
+        match self.get::<serde::de::IgnoredAny>(&self.credential()?, &path, deadline) {
+            Ok(_) => read,
+            Err(Refusal::NotFound(_)) => Err(Refusal::Unreachable(
+                "the connected Planning Center account can't see this plan; connect one that can, or remove the playlist".into(),
+            )),
+            Err(refusal) => Err(refusal),
+        }
+    }
+
+    /// # Errors
     /// Not connected, the token was refused, the plan isn't there, or Planning Center can't be
-    /// reached.
-    pub fn plan(&self, service_type: &str, plan: &str) -> Result<(Label, Vec<Item>), Refusal> {
+    /// reached by the deadline.
+    pub fn plan(&self, service_type: &str, plan: &str, deadline: Instant) -> Result<Plan, Refusal> {
         let credential = self.credential()?;
         let (service_type, plan) = (numeric(service_type)?, numeric(plan)?);
         let base = format!("/services/v2/service_types/{service_type}/plans/{plan}");
-        let deadline = Instant::now() + CALL_LIMIT;
         let found: One<PlanAttributes> = self.get(&credential, &base, deadline)?;
         let a = found.data.attributes;
         let name = match (a.dates.as_deref(), a.title.as_deref().map(str::trim)) {
@@ -448,14 +555,15 @@ impl PlanningCenter {
             }
         }
         items.sort_by_key(|(sequence, _)| *sequence);
-        Ok((
-            label_or(&name, "Planning Center plan").ok_or_else(|| {
+        Ok(Plan {
+            name: label_or(&name, "Planning Center plan").ok_or_else(|| {
                 Refusal::Unreachable(
                     "Planning Center gave a plan name the engine can't show".into(),
                 )
             })?,
-            items.into_iter().map(|(_, item)| item).collect(),
-        ))
+            items: items.into_iter().map(|(_, item)| item).collect(),
+            ends: a.last_time_at.or(a.sort_date).filter(|time| is_time(time)),
+        })
     }
 
     /// The playlists kept in step with their plans, the latest pulled first.
@@ -551,24 +659,12 @@ impl PlanningCenter {
                 "Planning Center took too long to answer; try again".into(),
             ));
         }
-        let agent: ureq::Agent = ureq::Agent::config_builder()
-            .tls_config(
-                ureq::tls::TlsConfig::builder()
-                    .provider(ureq::tls::TlsProvider::NativeTls)
-                    .root_certs(ureq::tls::RootCerts::PlatformVerifier)
-                    .build(),
-            )
-            .https_only(!is_loopback(&self.host))
-            .proxy(None)
-            .max_redirects(0)
-            .http_status_as_error(false)
-            .timeout_global(Some(left))
-            .user_agent(format!(
-                "LivePresenter/{} (Decima Labs)",
-                env!("CARGO_PKG_VERSION")
-            ))
-            .build()
-            .into();
+        let held = self
+            .held()
+            .map(|until| until.saturating_duration_since(Instant::now()));
+        if let Some(held) = held.filter(|held| !held.is_zero()) {
+            return Err(slow_down(&held.as_secs().saturating_add(1).to_string()));
+        }
         let unreachable = |error: ureq::Error| {
             tracing::warn!(%error, path, "couldn't reach Planning Center");
             Refusal::Unreachable(if matches!(error, ureq::Error::Timeout(_)) {
@@ -579,15 +675,21 @@ impl PlanningCenter {
         };
         let url = format!("{}{path}", self.host);
         let sent = if post.is_some() {
-            agent
+            self.agent
                 .post(url)
+                .config()
+                .timeout_global(Some(left))
+                .build()
                 .header("Authorization", credential.basic())
                 .header("X-PCO-API-Version", API_VERSION)
                 .header("Accept", "application/json")
                 .send_empty()
         } else {
-            agent
+            self.agent
                 .get(url)
+                .config()
+                .timeout_global(Some(left))
+                .build()
                 .header("Authorization", credential.basic())
                 .header("X-PCO-API-Version", API_VERSION)
                 .header("Accept", "application/json")
@@ -616,11 +718,12 @@ impl PlanningCenter {
                     .get("Retry-After")
                     .and_then(|v| v.to_str().ok())
                     .and_then(|v| v.trim().parse::<u32>().ok())
-                    .filter(|seconds| *seconds <= RETRY_AFTER_MAX)
-                    .map_or_else(|| "a few".to_owned(), |seconds| seconds.to_string());
-                return Err(Refusal::Unreachable(format!(
-                    "Planning Center asked the engine to slow down; try again in {wait} seconds"
-                )));
+                    .filter(|seconds| *seconds <= RETRY_AFTER_MAX);
+                let Some(seconds) = wait else {
+                    return Err(slow_down("a few"));
+                };
+                *self.held() = Some(Instant::now() + Duration::from_secs(seconds.into()));
+                return Err(slow_down(&seconds.to_string()));
             }
             _ => {
                 tracing::warn!(
@@ -648,6 +751,12 @@ impl PlanningCenter {
         self.changing.lock().unwrap_or_else(PoisonError::into_inner)
     }
 
+    fn held(&self) -> MutexGuard<'_, Option<Instant>> {
+        self.held_until
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+    }
+
     fn live_setting(&self) -> MutexGuard<'_, LiveSetting> {
         self.live.lock().unwrap_or_else(PoisonError::into_inner)
     }
@@ -667,6 +776,36 @@ fn status(organization: Option<Label>, live: &LiveSetting) -> PlanningCenterStat
             live_problem: live.problem.clone(),
         }
     })
+}
+
+fn slow_down(seconds: &str) -> Refusal {
+    Refusal::Unreachable(format!(
+        "Planning Center asked the engine to slow down; try again in {seconds} seconds"
+    ))
+}
+
+/// Runs `work` on each of `asked`, a few at a time, answering in the order asked.
+pub fn at_once<T: Send, R: Send>(asked: Vec<T>, work: impl Fn(T) -> R + Sync) -> Vec<R> {
+    let threads = AT_ONCE.min(asked.len());
+    let left = Mutex::new(asked.into_iter().enumerate());
+    let next = || left.lock().unwrap_or_else(PoisonError::into_inner).next();
+    let worker = || {
+        std::iter::from_fn(next)
+            .map(|(at, one)| (at, work(one)))
+            .collect::<Vec<_>>()
+    };
+    let mut done = std::thread::scope(|scope| {
+        let running: Vec<_> = (0..threads).map(|_| scope.spawn(worker)).collect();
+        running
+            .into_iter()
+            .flat_map(|one| {
+                one.join()
+                    .unwrap_or_else(|panic| std::panic::resume_unwind(panic))
+            })
+            .collect::<Vec<_>>()
+    });
+    done.sort_by_key(|(at, _)| *at);
+    done.into_iter().map(|(_, made)| made).collect()
 }
 
 fn is_loopback(url: &str) -> bool {
@@ -787,6 +926,7 @@ struct PlanAttributes {
     title: Option<String>,
     dates: Option<String>,
     sort_date: Option<String>,
+    last_time_at: Option<String>,
 }
 
 #[derive(Deserialize)]
