@@ -513,6 +513,8 @@ pub struct Listed {
     /// The model number older versions called it by, `Monitor #1234`, which a made-up list gives
     /// as `was`.
     pub was: Option<String>,
+    /// Where the pointer is while it's on this display, which a made-up list gives as `pointer`.
+    pub pointer: Option<(f64, f64)>,
 }
 
 /// The Mac's displays.
@@ -550,6 +552,10 @@ pub fn list(event_loop: &ActiveEventLoop) -> Result<Vec<Listed>> {
             Listed {
                 display,
                 was: monitor.name(),
+                #[cfg(target_os = "macos")]
+                pointer: crate::pointer::on(&monitor),
+                #[cfg(not(target_os = "macos"))]
+                pointer: None,
                 monitor: Some(monitor),
             }
         })
@@ -623,8 +629,10 @@ fn fake(file: &Path) -> Result<Vec<Listed>> {
     }
     let read = |mut fields: serde_json::Map<String, serde_json::Value>| {
         let was = fields.remove("was").map(serde_json::from_value);
+        let pointer = fields.remove("pointer").map(serde_json::from_value);
         Ok(Listed {
             was: was.transpose()?,
+            pointer: pointer.transpose()?,
             display: serde_json::from_value(fields.into())?,
             monitor: None,
         })

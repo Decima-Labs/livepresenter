@@ -57,7 +57,7 @@ core-foundation = "0.10"
 coremidi = "0.9"
 objc2 = "0.6"
 objc2-app-kit = { version = "0.3", default-features = false, features = ["NSApplication", "NSGraphics", "NSResponder", "NSScreen", "NSWindow"] }
-objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGDirectDisplay", "CGDisplayConfiguration", "libc"] }
+objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGDirectDisplay", "CGDisplayConfiguration", "CGError", "CGEvent", "CGEventTypes", "CGRemoteOperation", "libc"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSDictionary", "NSString", "NSValue"] }
 security-framework = "3"
 

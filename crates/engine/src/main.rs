@@ -30,6 +30,7 @@ mod photo;
 mod pictures;
 mod places;
 mod planning_center;
+mod pointer;
 mod pptx;
 mod record;
 mod remote;

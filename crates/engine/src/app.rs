@@ -402,6 +402,7 @@ pub struct App {
     /// Set while a stage screen is in a window, so its view is sent here.
     staging: Arc<Staging>,
     next_look: Instant,
+    pointer: crate::pointer::Pointer,
     /// When a moving screen's next frame goes to the outputs that aren't windows.
     next_frame: Instant,
     /// Where a key pressed in an output's window goes.
@@ -476,6 +477,7 @@ impl App {
             stage_view: PerStage::default(),
             staging: Arc::default(),
             next_look: Instant::now(),
+            pointer: crate::pointer::Pointer::default(),
             next_frame: Instant::now(),
             presses: None,
             escaped: None,
@@ -598,19 +600,25 @@ impl App {
         }
     }
 
-    /// Puts back each window that isn't where its plan says any more.
-    fn settle(&self) {
+    /// Puts back each window that isn't where its plan says any more, and a pointer left on one.
+    fn settle(&mut self) {
         let Some(screen) = &self.screen else {
             return;
         };
         let stages = screen.stages.iter().zip(self.stage_placed.iter());
         let audience = (&screen.window, &self.placed);
         let stream = (&screen.stream, &self.stream_placed);
+        let mut covered = Vec::new();
         for (window, plan) in [audience, stream].into_iter().chain(stages) {
-            if let (Some(window), Some(plan)) = (window, plan) {
+            let Some(plan) = plan else {
+                continue;
+            };
+            if let Some(window) = window {
                 output_window::settle(window, plan, &self.listed);
             }
+            covered.extend(output_window::covers(window.as_deref(), plan, &self.listed));
         }
+        self.pointer.look(&covered, &self.listed);
     }
 
     /// Keeps the Mac awake for whatever goes out now, so an output that starts or stops anywhere is
