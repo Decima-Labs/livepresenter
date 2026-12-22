@@ -1112,6 +1112,12 @@ pub struct UsedBy {
 #[serde(deny_unknown_fields)]
 pub struct MissingMedia {
     pub media: MediaId,
+    /// The kinds of file that can fill every place naming it: a background is never sound, and a
+    /// backing track always is.
+    pub kinds: Vec<MediaKind>,
+    /// The kind it was while the library held it; absent when the library doesn't know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<MediaKind>,
     pub uses: Vec<MediaUse>,
 }
 

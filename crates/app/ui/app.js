@@ -1386,7 +1386,7 @@ async function turnOnce(id, how) {
 }
 
 const REPLACE_TAKES = { image: ".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff", video: ".mp4,.mov,.m4v", presentation: ".pptx,.pdf" };
-const KIND_WORDS = { image: "a picture", video: "a video", presentation: "a presentation" };
+const KIND_WORDS = { image: "a picture", video: "a video", presentation: "a presentation", audio: "a sound" };
 
 function fileKind(name) {
   const kind = importKind(name);
@@ -1476,8 +1476,11 @@ async function shownAgain(id) {
   if (app.pick.cue?.media === id) loadSlides(app.pick.cue);
 }
 
+// The file dialog offers only files that can fill every place naming the missing item.
 function pickRelink(cue) {
+  const kinds = app.missingMedia?.get(cueWarning(cue)?.relink)?.kinds ?? [];
   app.relinkFor = cue;
+  $("#relinkFile").accept = Object.keys(IMPORT_KINDS).map((ext) => `.${ext}`).filter((ext) => kinds.includes(fileKind(ext))).join(",");
   $("#relinkFile").value = "";
   $("#relinkFile").click();
 }
@@ -3135,7 +3138,7 @@ async function loadLibrary() {
   const edits = app.libraryEdits;
   const [answers, missing] = await Promise.all([
     Promise.all(SHELVES.map((shelf) => invoke(shelf).then((body) => ({ list: (shelf === "media" ? readableMedia : (list) => list)(body[shelf]?.filter((item) => !app.leaving.has(item.id))) }), (fault) => ({ fault })))),
-    invoke("missing_media").then((body) => new Set(body.missing.map((item) => item.media)), () => null),
+    invoke("missing_media").then((body) => new Map(body.missing.map((item) => [item.media, item])), () => null),
   ]);
   const settings = await invoke("settings").catch(() => null);
   const timers = await invoke("timers").catch(() => null);
@@ -4951,9 +4954,7 @@ const IMPORT_ACCEPT = {
   media: Object.keys(IMPORT_KINDS).filter((ext) => ["image", "video"].includes(IMPORT_KINDS[ext])).map((ext) => `.${ext}`).join(","),
   audio: Object.keys(IMPORT_KINDS).filter((ext) => IMPORT_KINDS[ext] === "audio").map((ext) => `.${ext}`).join(","),
 };
-const RELINK_TAKES = ["image", "video", "pptx", "pdf", "audio"];
 $("#edBgFile").accept = IMPORT_ACCEPT.media;
-$("#relinkFile").accept = Object.keys(IMPORT_KINDS).filter((ext) => RELINK_TAKES.includes(IMPORT_KINDS[ext])).map((ext) => `.${ext}`).join(",");
 $("#edBgs").addEventListener("click", (event) => { if (event.target.closest("#edBgPick")) $("#edBgFile").click(); });
 $("#edBgFile").addEventListener("change", async () => {
   const file = $("#edBgFile").files[0];
@@ -6219,7 +6220,12 @@ async function importPictureFile(file) {
 // naming it finds it again.
 async function relinkPicked(cue, file) {
   const id = cueWarning(cue)?.relink;
-  if (!file || !id) return;
+  const kinds = app.missingMedia?.get(id)?.kinds;
+  if (!file || !kinds) return;
+  if (!kinds.includes(fileKind(file.name))) {
+    const fits = new Intl.ListFormat("en", { type: "disjunction" }).format(kinds.map((kind) => KIND_WORDS[kind]));
+    return showError(`${file.name} can't go there${fits ? `; pick ${fits}` : ""}.`);
+  }
   const name = labelFor(file.name.replace(/\.[^.]*$/, ""));
   $("#relinkBtn").disabled = true;
   let item;
@@ -6239,24 +6245,31 @@ async function relinkPicked(cue, file) {
 
 // Every missing item a file in the picked folder, or a folder in it, is named for comes back under
 // its own id, as Relink… brings one back; after a move to another Mac or drive one folder usually
-// holds them all.
+// holds them all. Only a file of the kind the item was comes back; when the engine doesn't know that,
+// one of a kind that fits does, unless files of two kinds share the name.
 async function relinkFolder(files) {
   const arriving = new Set(sharedMedia().filter((item) => !item.problem).map((item) => item.id));
-  const missing = [...(app.missingMedia ?? [])].filter((id) => !arriving.has(id));
+  const missing = [...(app.missingMedia?.values() ?? [])].filter((item) => !arriving.has(item.media));
   if (!files.length || !missing.length) return;
   const byId = new Map();
   for (const file of files) {
-    if (!RELINK_TAKES.includes(importKind(file.name)) || file.name.startsWith(".")) continue;
+    if (!KIND_WORDS[fileKind(file.name)] || file.name.startsWith(".")) continue;
     const id = mediaSlug(file.name.replace(/\.[^.]*$/, ""));
-    if (!byId.has(id)) byId.set(id, file);
+    byId.set(id, [...(byId.get(id) ?? []), file]);
   }
   $("#relinkAllBtn").disabled = true;
   let found = 0;
   const refused = [];
   const came = [];
-  for (const id of missing) {
-    const file = byId.get(id);
+  for (const { media: id, kinds, was } of missing) {
+    const wanted = kinds.includes(was) ? [was] : kinds;
+    const fits = (byId.get(id) ?? []).filter((one) => wanted.includes(fileKind(one.name)));
+    const file = fits[0];
     if (!file) continue;
+    if (fits.some((one) => fileKind(one.name) !== fileKind(file.name))) {
+      refused.push(`${new Intl.ListFormat("en").format(fits.map((one) => one.name))} have the same name, so pick the right one with Relink….`);
+      continue;
+    }
     try {
       const upload = await sendPicked(file);
       came.push(await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": id, "x-name": encodeURIComponent(labelFor(file.name.replace(/\.[^.]*$/, ""))) } }));

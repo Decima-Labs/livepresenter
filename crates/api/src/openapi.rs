@@ -117,21 +117,6 @@ pub fn document() -> Value {
     })
 }
 
-/// The shelves whose items can be deleted, as their paths name them.
-const SHELVES: [&str; 11] = [
-    "songs",
-    "playlists",
-    "themes",
-    "media",
-    "layouts",
-    "stage-layouts",
-    "looks",
-    "messages",
-    "timers",
-    "macros",
-    "bibles",
-];
-
 /// Every stored item's delete says what still uses the item, unless it is told to go on.
 fn offer_anyway(paths: &mut Map<String, Value>) {
     for (_, path) in paths
@@ -614,7 +599,7 @@ fn add_missing_media(
             "x-scope": "library:read",
             "x-cli": "uses",
             "parameters": [
-                { "name": "shelf", "in": "path", "required": true, "schema": { "type": "string", "enum": SHELVES } },
+                { "name": "shelf", "in": "path", "required": true, "schema": { "type": "string", "enum": ["songs", "playlists", "themes", "media", "layouts", "stage-layouts", "looks", "messages", "timers", "macros", "bibles"] } },
                 { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
             ],
             "responses": ok("What uses the item", generator.subschema_for::<UsedBy>().to_value()),

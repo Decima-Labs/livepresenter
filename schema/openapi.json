@@ -5036,6 +5036,13 @@
         "additionalProperties": false,
         "description": "A media id the library doesn't hold, and everything that still names it.",
         "properties": {
+          "kinds": {
+            "description": "The kinds of file that can fill every place naming it: a background is never sound, and a\nbacking track always is.",
+            "items": {
+              "$ref": "#/components/schemas/MediaKind"
+            },
+            "type": "array"
+          },
           "media": {
             "$ref": "#/components/schemas/MediaId"
           },
@@ -5044,10 +5051,22 @@
               "$ref": "#/components/schemas/MediaUse"
             },
             "type": "array"
+          },
+          "was": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind it was while the library held it; absent when the library doesn't know."
           }
         },
         "required": [
           "media",
+          "kinds",
           "uses"
         ],
         "type": "object"

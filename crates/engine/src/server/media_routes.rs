@@ -14,8 +14,8 @@ use livepresenter_api::Live;
 use livepresenter_api::command::{Command, LiveCmd};
 use livepresenter_api::layouts::{Content, Items};
 use livepresenter_api::library::{
-    Cue, MediaFolder, MediaId, MediaName, MediaRelink, MediaRelinked, MediaSettings, MediaSwap,
-    MediaUse, MediaVolume, MissingMedia, MissingMediaList, Slide,
+    Cue, MediaFolder, MediaId, MediaKind, MediaName, MediaRelink, MediaRelinked, MediaSettings,
+    MediaSwap, MediaUse, MediaVolume, MissingMedia, MissingMediaList, Slide,
 };
 use livepresenter_api::macros::MacroSteps;
 use livepresenter_api::screens::{OutputName, Wall};
@@ -306,6 +306,18 @@ enum Takes {
     Sound,
 }
 
+impl Takes {
+    /// Whether an item of that kind can fill the place; a layout places no video.
+    fn fits(self, place: &MediaUse, kind: MediaKind) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Sound => kind == MediaKind::Audio,
+            Self::Slides if kind == MediaKind::Video => !matches!(place, MediaUse::Layout { .. }),
+            Self::Slides => kind != MediaKind::Audio,
+        }
+    }
+}
+
 fn cue_media(cue: &mut Cue, alone: Takes) -> Vec<(&mut MediaId, Takes)> {
     match cue {
         Cue::Media { media, .. } => vec![(media, alone)],
@@ -387,6 +399,10 @@ fn uses(shared: &Shared) -> Vec<(MediaId, Takes, MediaUse)> {
     found
 }
 
+pub(super) fn named(shared: &Shared, id: &MediaId) -> bool {
+    uses(shared).iter().any(|(media, ..)| media == id)
+}
+
 fn count(n: usize) -> u32 {
     u32::try_from(n).unwrap_or(u32::MAX)
 }
@@ -403,17 +419,29 @@ fn held(shared: &Shared) -> BTreeSet<MediaId> {
 
 async fn missing(State(shared): State<Shared>) -> Response {
     let held = held(&shared);
-    let mut missing: BTreeMap<MediaId, Vec<MediaUse>> = BTreeMap::new();
-    for (media, _, place) in uses(&shared) {
-        if !held.contains(&media) {
-            missing.entry(media).or_default().push(place);
+    let mut missing: BTreeMap<MediaId, MissingMedia> = BTreeMap::new();
+    for (media, takes, place) in uses(&shared) {
+        if held.contains(&media) {
+            continue;
         }
+        let gone = missing
+            .entry(media.clone())
+            .or_insert_with(|| MissingMedia {
+                was: shared.media.was(&media),
+                media,
+                kinds: vec![
+                    MediaKind::Video,
+                    MediaKind::Image,
+                    MediaKind::Presentation,
+                    MediaKind::Audio,
+                ],
+                uses: Vec::new(),
+            });
+        gone.kinds.retain(|kind| takes.fits(&place, *kind));
+        gone.uses.push(place);
     }
     Json(MissingMediaList {
-        missing: missing
-            .into_iter()
-            .map(|(media, uses)| MissingMedia { media, uses })
-            .collect(),
+        missing: missing.into_values().collect(),
     })
     .into_response()
 }

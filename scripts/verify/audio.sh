@@ -116,7 +116,7 @@ code=$?
 "$cli" playlist create service "Service" > /dev/null 2>> "$log"
 "$cli" playlist add service '{"kind":"media","media":"pic"}' > /dev/null 2>> "$log"
 "$cli" media import "$files/low.m4a" --id gone > /dev/null 2>> "$log" || fail "importing low.m4a as gone"
-echo '{"id":"hymn","title":"Hymn","sections":[{"id":"v1","text":"Sing"}]}' | "$cli" song add - > /dev/null 2>> "$log"
+setup_to "$files/hymn.json" echo '{"id":"hymn","title":"Hymn","sections":[{"id":"v1","text":"Sing"}]}'; setup_to /dev/null "$cli" song add "$files/hymn.json"
 "$cli" playlist add service '{"kind":"song","song":"hymn","background":"pic","track":{"media":"gone","slides_ms":[]}}' > /dev/null 2>> "$log"
 "$cli" media delete pic --anyway > /dev/null 2>> "$log"
 "$cli" media delete gone --anyway > /dev/null 2>> "$log"

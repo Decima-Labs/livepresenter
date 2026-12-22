@@ -863,7 +863,7 @@ async fn media_delete(
     if let Some(refusal) = media_routes::unarmed_on_screen(&shared, &caller, [&id]).await {
         return refusal;
     }
-    match shared.media.delete(&id) {
+    match shared.media.delete(&id, media_routes::named(&shared, &id)) {
         Ok(item) => {
             tracing::info!(by = caller.id, media = %id, "deleted media");
             Json(item).into_response()

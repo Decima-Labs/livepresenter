@@ -238,7 +238,7 @@ code=$?
 code=$?
 [ "$code" = 3 ] && grep -qF "(media_not_found)" "$evidence/delete-again.err" && ok "deleting it again exits 3, media_not_found" || fail "a second delete: exit $code $(head -c 300 "$evidence/delete-again.err")"
 
-missing='[{"media": "red", "uses": [{"kind": "playlist", "playlist": "service", "at": 1}, {"kind": "layout", "layout": "card", "item": 1}, {"kind": "macro", "macro": "opener", "step": 1}]}]'
+missing='[{"media": "red", "kinds": ["image", "presentation"], "was": "image", "uses": [{"kind": "playlist", "playlist": "service", "at": 1}, {"kind": "layout", "layout": "card", "item": 1}, {"kind": "macro", "macro": "opener", "step": 1}]}]'
 "$cli" media missing > "$evidence/missing.json" 2> "$evidence/missing.err"
 [ "$(field "$evidence/missing.json" missing)" = "$missing" ] && ok "media missing names the deleted red and the playlist cue, layout picture and macro step that still name it" \
   || fail "media missing: $(head -c 400 "$evidence/missing.json") $(head -c 300 "$evidence/missing.err")"
@@ -411,10 +411,15 @@ setup mv "$gone/media/a" "$scratch/a-away"
 ids() { "$cli" --home "$gone" media list 2>> "$log" | python3 -I -c 'import json,sys; print(",".join(sorted(m["id"] for m in json.load(sys.stdin)["media"])))' 2>> "$log"; }
 start_engine "$gone" "$ffmpeg_cache/bin" engine-gone
 without="$(ids)"
+"$cli" --home "$gone" playlist create service "Service" > /dev/null 2>> "$log"
+"$cli" --home "$gone" playlist add service '{"kind":"media","media":"a"}' > /dev/null 2>> "$log"
+"$cli" --home "$gone" media missing > "$evidence/missing-away.json" 2>> "$log"
 "$cli" --home "$gone" media delete c > /dev/null 2>> "$log"
 stop_engine
 setup mv "$scratch/a-away" "$gone/media/a"
 start_engine "$gone" "$ffmpeg_cache/bin" engine-back
+python3 -I -c 'import json,sys; sys.exit([(m["media"], m["was"]) for m in json.load(open(sys.argv[1]))["missing"]] != [("a", "image")])' "$evidence/missing-away.json" \
+  && ok "an item whose folder is gone is listed as missing with the kind it was" || fail "missing with a's folder gone: $(head -c 300 "$evidence/missing-away.json")"
 [ "$without" = b,c ] && [ "$(ids)" = a,b ] \
   && ok "an item whose folder is gone is left out, and is back once its folder is, even after a change in between" || fail "with a's folder gone the library held '$without', and '$(ids)' once it was back"
 stop_engine
