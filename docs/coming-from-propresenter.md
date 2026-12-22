@@ -71,7 +71,7 @@ Press **?** in the app to see these keys at any time. This list is the same one 
 | Next slide, or the picked item's first when nothing is up; after the last, the next item or the background | → or Space or Page Down |
 | Previous slide | ← or Page Up |
 | Go to the slide with that number, counting from 1 | 0–9 then ↩ |
-| Show the slide picked with Jump to, or the picture picked with a click | ↩ |
+| Show the slide picked with Jump to, or the picture picked with a click, which goes behind live words | ↩ |
 | **Playlist** | |
 | Move the open playlist item up | ⌥↑ |
 | Move the open playlist item down | ⌥↓ |

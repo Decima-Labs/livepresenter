@@ -5,7 +5,7 @@
 # its key and says so. A group's
 # letter pressed in a text box, or after a press outside the slides, changes nothing, and after a click on a slide it
 # jumps. A double-click on a slide only puts it live, and its pencil opens quick edit on it. With words live, one click
-# on a media bin tile puts it behind them. With none, a first click anywhere on a tile, its name too, only picks it and
+# on a media bin tile puts it behind them, as does Return on a tile picked in the Media shelf. With none, a first click anywhere on a tile, its name too, only picks it and
 # says to click again, and a second click there or Return puts it on the screens. With the volunteer lock on, Next after
 # a chip still shows its slide, a click on a tile puts it behind the words, and the tile's Show puts it up by itself.
 # Paths: ^crates/app/ui/(app\.js|app\.css|index\.html)$
@@ -87,6 +87,13 @@ ask tile-behind "$jump"'tile("Dawn").querySelector(".pic").click();await d.hold(
 wait_for "a click on a tile to put it behind the words" '[ "$(shown)" = harbour:3 ] && [ "$(backed)" = dawn ]' 'shown; backed' \
   && [ "$(ui tile-behind help)" = "Click a picture or video to put it behind the words." ] \
   && ok "with words live, one click on a bin tile puts it behind them, and they stay up" || fail "a click on a tile with words live: live $(shown) over $(backed), app $(cat "$evidence/tile-behind.json")"
+ask shelf-pick 'const t=()=>d.$$("#shelf .tile").find(b=>b.querySelector(".t").textContent==="Ember");d.$("#shelves [data-shelf=media]").click();await d.until(()=>!!t());t().querySelector(".pic").dispatchEvent(new PointerEvent("pointerdown",{bubbles:true}));t().querySelector(".pic").click();await d.until(()=>t().getAttribute("aria-current")==="true");await d.hold(800)'
+[ "$(shown)" = harbour:3 ] && [ "$(backed)" = dawn ] \
+  && ok "with words live, a first click on a Media shelf tile only picks it" || fail "a first click in the Media shelf with words live: live $(shown) over $(backed)"
+ask shelf-return "$(key Enter)"'await d.hold(800)'
+wait_for "Return to put the picked Media shelf tile behind the words" '[ "$(shown)" = harbour:3 ] && [ "$(backed)" = ember ]' 'shown; backed' \
+  && ok "and Return puts it behind them, and they stay up" || fail "Return on a picked Media shelf tile with words live: live $(shown) over $(backed)"
+ask shelf-back 'd.$("#shelves [data-shelf=playlists]").click();await d.until(()=>d.$$("#shelf .item[data-at]").length===1)'
 setup_to /dev/null "$cli" live clear
 ask tile-once "$jump"'await d.until(()=>d.$("#clearAll").dataset.up!=="true");tile("Dawn").querySelector(".t").click();await d.until(s=>s.again.length===1);await d.hold(800)'
 [ "$(shown)" = None ] && [ "$(ui tile-once help)" = "Click again to show Dawn on every screen." ] && [ "$(ui tile-once again)" = '["Dawn"]' ] \

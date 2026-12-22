@@ -1615,6 +1615,11 @@ function putBehind(media) {
   if (app.link === "up" && !app.sending && app.background !== media) send({ area: "live", type: "set_background", media });
 }
 
+function putUp(cue) {
+  if (goesBehind(cue)) putBehind(cue.media);
+  else showSlide(cue, 0, null);
+}
+
 // A first click anywhere on a picture, video or camera picks it and a second puts it live, so a pointer resting on
 // the bin never shows something by mistake. A second click on its name waits out a double-click, which renames it.
 function binTile(button, kind, cue) {
@@ -1625,8 +1630,7 @@ function binTile(button, kind, cue) {
   button.addEventListener("click", () => { button.armed = button.getAttribute("aria-current") === "true"; }, { capture: true });
   const show = () => {
     if (button.getAttribute("aria-current") !== "true" || app.link !== "up" || app.sending) return;
-    if (goesBehind(cue)) putBehind(cue.media);
-    else showSlide(app.pick.cue, 0, null);
+    putUp(app.pick.cue);
   };
   if (kind === "image" || kind === "video") {
     const live = button.marks;
@@ -5031,12 +5035,12 @@ function aimAt(index) {
   $(`#cueSlides .card[data-index="${index}"]`)?.scrollIntoView({ block: "nearest" });
 }
 
-// Return shows the slide picked with Jump to, or the picture or video tile picked with a click.
+// Return shows the slide picked with Jump to, or does what a second click on the picked tile does.
 function showPicked() {
   if (app.link !== "up" || app.sending) return;
   const at = aimedSlide();
   if (at >= 0) return showSlide(app.pick.cue, at, app.pick.from);
-  showSlide(app.pick.cue, 0, null);
+  putUp(app.pick.cue);
 }
 
 function tilePicked() {
@@ -10986,7 +10990,7 @@ const KEYS = [
   { group: "Slides", keys: ["ArrowLeft", "PageUp"], label: "Previous slide", run: () => step(-1), when: stepsSlides, repeats: true, live: ["PageUp"], button: "#backBtn" },
   // ProPresenter's slide number. In a song, 1–9 go to a verse first, below.
   { group: "Slides", caps: ["0–9 then ↩"], label: "Go to the slide with that number, counting from 1", match: (event) => slideKeysHere() && slideNumberKey(event), run: slideNumber },
-  { group: "Slides", keys: ["Enter"], label: "Show the slide picked with Jump to, or the picture picked with a click", when: () => !document.activeElement?.closest("button:not(.tile, .jump)") && ((slideKeysHere() && aimedSlide() >= 0) || tilePicked()), run: showPicked },
+  { group: "Slides", keys: ["Enter"], label: "Show the slide picked with Jump to, or the picture picked with a click, which goes behind live words", when: () => !document.activeElement?.closest("button:not(.tile, .jump)") && ((slideKeysHere() && aimedSlide() >= 0) || tilePicked()), run: showPicked },
   // A playlist add or move's ⌘Z comes before Put back's.
   { group: "Playlist", keys: ["Alt+ArrowUp"], label: "Move the open playlist item up", run: () => stepItem(-1), repeats: true, when: () => app.mode === "run" && !!app.pick.from },
   { group: "Playlist", keys: ["Alt+ArrowDown"], label: "Move the open playlist item down", run: () => stepItem(1), repeats: true, when: () => app.mode === "run" && !!app.pick.from },
