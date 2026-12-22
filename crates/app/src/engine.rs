@@ -1675,8 +1675,12 @@ pub fn engine_restart(engine: tauri::State<'_, Engine>) -> Result<(), String> {
 }
 
 #[tauri::command(async)]
-pub fn song_replace(engine: tauri::State<'_, Engine>, song: Song) -> Result<Song, Fault> {
-    Ok(engine.client()?.song_update(&song)?)
+pub fn song_replace(
+    engine: tauri::State<'_, Engine>,
+    song: Song,
+    opened: Option<Song>,
+) -> Result<Song, Fault> {
+    Ok(engine.client()?.song_update(&song, opened.as_ref())?)
 }
 
 /// Takes the next piece of the picked file the x-upload header names; the piece at offset 0

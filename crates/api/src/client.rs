@@ -19,7 +19,7 @@ use crate::messages::{Message, MessageList};
 use crate::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistReplace, PlaylistTheme};
 use crate::propresenter::ProImport;
 use crate::screen_looks::{ScreenLook, ScreenLookList};
-use crate::songs::Song;
+use crate::songs::{Song, digest_of};
 use crate::songselect::SongImport;
 use crate::stage::{StageQuery, StageView};
 use crate::stage_layouts::{StageLayout, StageLayoutList};
@@ -843,17 +843,17 @@ impl Client {
         .read_json()?)
     }
 
-    pub fn song_update(&self, song: &Song) -> Result<Song, ClientError> {
-        Ok(accept(
-            self.authorized(self.agent.put(format!(
-                "{}{}",
-                self.base,
-                routes::SONG.replace("{id}", &song.id.to_string())
-            )))
-            .send_json(song)?,
-        )?
-        .body_mut()
-        .read_json()?)
+    /// Replaces the song, refused when `was` is given and the library no longer holds that.
+    pub fn song_update(&self, song: &Song, was: Option<&Song>) -> Result<Song, ClientError> {
+        let mut request = self.authorized(self.agent.put(format!(
+            "{}{}",
+            self.base,
+            routes::SONG.replace("{id}", &song.id.to_string())
+        )));
+        if let Some(was) = was {
+            request = request.query("was", digest_of(was).map_err(ureq::Error::Json)?);
+        }
+        Ok(accept(request.send_json(song)?)?.body_mut().read_json()?)
     }
 
     pub fn song_delete(&self, id: &SongId) -> Result<Song, ClientError> {

@@ -6689,6 +6689,7 @@
           "slide_not_found",
           "last_slide",
           "song_exists",
+          "song_changed",
           "song_library_full",
           "song_store_failed",
           "playlist_not_found",
@@ -14230,6 +14231,14 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/SongId"
+            }
+          },
+          {
+            "description": "The SHA-256, as lowercase hex, of the song as it was read, written as JSON with sorted keys and no spaces; the change is refused with song_changed when the library holds another",
+            "in": "query",
+            "name": "was",
+            "schema": {
+              "type": "string"
             }
           }
         ],

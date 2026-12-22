@@ -35,6 +35,7 @@ pub enum ProblemCode {
     SlideNotFound,
     LastSlide,
     SongExists,
+    SongChanged,
     SongLibraryFull,
     SongStoreFailed,
     PlaylistNotFound,
@@ -178,6 +179,7 @@ impl ProblemCode {
             | Self::ThemeReadOnly
             | Self::LibraryFull
             | Self::SongExists
+            | Self::SongChanged
             | Self::SongLibraryFull
             | Self::PlaylistExists
             | Self::PlaylistLibraryFull
@@ -360,6 +362,7 @@ impl ProblemCode {
             Self::SlideNotFound => "The cue has no slide with that number",
             Self::LastSlide => "Nothing comes after the live slide",
             Self::SongExists => "A song already has that id; nothing was changed",
+            Self::SongChanged => "The song has changed since it was read; nothing was changed",
             Self::SongStoreFailed => "The song library couldn't be saved; nothing was changed",
             Self::PlaylistNotFound => "No playlist has that id",
             Self::PlaylistExists => "A playlist already has that id; nothing was changed",

@@ -33,6 +33,14 @@ struct WithSong {
     song: Song,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Replacing {
+    song: Song,
+    /// The song exactly as `song` last returned it, before your changes
+    was: Option<Song>,
+}
+
 impl SongTool {
     pub(crate) const ALL: [Self; 6] = [
         Self::List,
@@ -78,8 +86,8 @@ impl SongTool {
                 false,
             ),
             Self::Update => (
-                "Replace a song in the library, keeping its id",
-                generator.root_schema_for::<WithSong>().to_value(),
+                "Replace a song in the library, keeping its id. Read it first and pass it back unchanged as was: the change is then refused, rather than lost, when a person has edited the song meanwhile",
+                generator.root_schema_for::<Replacing>().to_value(),
                 false,
             ),
             Self::Delete => (
@@ -126,9 +134,12 @@ impl SongTool {
                 Ok(ById { id }) => as_text(client.song_delete(&id)),
                 Err(failure) => wrong(failure),
             },
-            Self::Add | Self::Update => match serde_json::from_str::<WithSong>(&text) {
-                Ok(WithSong { song }) if self == Self::Add => as_text(client.song_add(&song)),
-                Ok(WithSong { song }) => as_text(client.song_update(&song)),
+            Self::Add => match serde_json::from_str::<WithSong>(&text) {
+                Ok(WithSong { song }) => as_text(client.song_add(&song)),
+                Err(failure) => wrong(failure),
+            },
+            Self::Update => match serde_json::from_str::<Replacing>(&text) {
+                Ok(Replacing { song, was }) => as_text(client.song_update(&song, was.as_ref())),
                 Err(failure) => wrong(failure),
             },
             Self::Import => match serde_json::from_str::<SongImport>(&text) {
