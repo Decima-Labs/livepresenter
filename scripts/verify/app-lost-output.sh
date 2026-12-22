@@ -104,7 +104,8 @@ ask heard 'await d.until(s=>s.lost==="")'
 
 setup mv "$scratch/sound" "$scratch/gone"
 setup_to /dev/null "$cli" audio video-output "AppleUSBAudioEngine:Apple Inc.:Studio Display:0001:10,11"
-ask own 'await d.until(s=>s.lost!=="")'
+# The video still plays to the desk for a moment after the drivers go, so the desk may be named first.
+ask own 'await d.until(s=>s.lost.startsWith("Studio Display"))'
 setup mv "$scratch/gone" "$scratch/sound"
 ask own-heard 'await d.until(s=>s.lost==="")'
 [ "$(ui own lost)" = "Studio Display Speakers takes no sound: trying it again" ] && [ -z "$(ui own-heard lost)" ] \
