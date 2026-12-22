@@ -7,15 +7,17 @@ use axum::extract::{Extension, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
 use axum::{Json, Router};
-use livepresenter_api::auth::Grant;
 use livepresenter_api::command::{Command, LiveCmd, ShowCue};
 use livepresenter_api::library::Cue;
 use livepresenter_api::singer::SingerChoice;
 use livepresenter_api::{ArmedScope, Live, ProblemCode, Scope, routes};
 
-use super::{Access, Shared, UserEvent, ask, guarded, object_body, problem, unarmed_agent};
+use super::{
+    Access, Shared, UserEvent, ask, carry_out, guarded, holding, object_body, or_waiting, problem,
+    unarmed_agent,
+};
 use crate::singer::{self, KeptSinger, Listed};
-use crate::tokens::{Caller, LOCAL_ID};
+use crate::tokens::Caller;
 
 pub(super) fn routes() -> Router<Shared> {
     Router::new()
@@ -51,14 +53,26 @@ pub(super) fn listen(
         .start(move || media.tools().ok(), speech_dir, gpu);
 }
 
-/// The singer may move the live song's slide, as a remote that cues slides may, and no more.
-fn singer_caller() -> Caller {
-    Caller {
-        id: LOCAL_ID.to_owned(),
-        grant: Grant::Device {
-            scopes: std::collections::BTreeSet::from([Scope::LiveView, Scope::LiveControl]),
-        },
+/// Puts up the slide the singer's words call for while `was` is live, unless something else went up
+/// or a hand moved while it waited its turn. Whether it went up.
+pub(super) async fn put_up(shared: &Shared, was: &Live, show: ShowCue) -> bool {
+    let turn = std::sync::Arc::clone(&shared.live).lock_owned().await;
+    let Ok(state) = ask(&shared.proxy, None, UserEvent::State).await else {
+        return false;
+    };
+    if state.live != *was || shared.ear.speech.sung().is_none() {
+        return false;
     }
+    let own = shared.clone();
+    let response = or_waiting(&shared.live, async move {
+        let command = Command::Live(LiveCmd::ShowCue(show));
+        carry_out(&own, command, holding(turn)).await
+    })
+    .await;
+    if !response.status().is_success() {
+        tracing::warn!(status = %response.status(), "the singer's slide was refused");
+    }
+    response.status().is_success()
 }
 
 /// Each time the speech model hears new words, puts up the live song's slide that holds them, if
@@ -66,7 +80,7 @@ fn singer_caller() -> Caller {
 async fn follow(shared: Shared) {
     loop {
         shared.ear.speech.new_words().await;
-        let (_, Some(words)) = shared.ear.speech.heard() else {
+        let Some(words) = shared.ear.speech.sung() else {
             continue;
         };
         let Ok(screens) = ask(&shared.proxy, None, UserEvent::State).await else {
@@ -74,13 +88,13 @@ async fn follow(shared: Shared) {
         };
         let Live::Cue {
             cue, index, from, ..
-        } = screens.live
+        } = &screens.live
         else {
             continue;
         };
         let Cue::Song {
             song, arrangement, ..
-        } = &cue
+        } = cue
         else {
             continue;
         };
@@ -88,26 +102,22 @@ async fn follow(shared: Shared) {
             continue;
         };
         let heard = crate::words::folded(&words.text);
-        let Some(to) = crate::sung::sung_slide(&slides, index as usize, &heard) else {
+        let Some(to) = crate::sung::sung_slide(&slides, *index as usize, &heard) else {
             continue;
         };
         let slide = u32::try_from(to).unwrap_or(u32::MAX);
-        let command = Command::Live(LiveCmd::ShowCue(ShowCue {
-            cue,
+        let show = ShowCue {
+            cue: cue.clone(),
             slide,
-            from: from.map(|from| *from),
-        }));
-        let response =
-            super::run_on(State(shared.clone()), Extension(singer_caller()), command).await;
-        if response.status().is_success() {
+            from: from.as_deref().cloned(),
+        };
+        if put_up(&shared, &screens.live, show).await {
             tracing::info!(
                 from = index,
                 to = slide,
                 heard = words.text,
                 "the singer moved the live slide"
             );
-        } else {
-            tracing::warn!(status = %response.status(), "the singer's slide was refused");
         }
     }
 }

@@ -1715,16 +1715,24 @@ async fn run(
     }
 }
 
-/// Runs a command from a device whose messages come one after another, such as a MIDI pad, until
-/// it has run or only a camera of its own is still starting, so that camera holds up nothing the
-/// device sends next. One still starting answers as accepted and goes on.
+/// Runs a command from a device whose messages come one after another, such as a MIDI pad.
 async fn run_on(
     state: axum::extract::State<Shared>,
     caller: Extension<Caller>,
     command: Command,
 ) -> Response {
     let live = Arc::clone(&state.live);
-    let mut run = Box::pin(run(state, caller, command));
+    or_waiting(&live, run(state, caller, command)).await
+}
+
+/// Runs a command that takes or holds the turn on `live` until it has run or only a camera of its
+/// own is still starting, so that camera holds up nothing its sender sends next. One still
+/// starting answers as accepted and goes on.
+async fn or_waiting(
+    live: &tokio::sync::Mutex<()>,
+    run: impl Future<Output = Response> + Send + 'static,
+) -> Response {
+    let mut run = Box::pin(run);
     // Turns come in the order they are asked for, so this one comes once the command's is over.
     tokio::select! {
         biased;
@@ -2150,6 +2158,23 @@ fn remember_cleared(shared: &Shared, live: &Live) {
 /// Carries out one command with the turn held: alone, or shared across a macro's steps so a
 /// camera start can let it go once under way.
 async fn perform(shared: &Shared, command: Command, turn: Turn) -> Response {
+    if matches!(
+        command,
+        Command::Live(
+            LiveCmd::ShowText(_)
+                | LiveCmd::ShowCue(_)
+                | LiveCmd::Clear(_)
+                | LiveCmd::Next(_)
+                | LiveCmd::Back(_)
+        )
+    ) {
+        shared.ear.speech.moved_by_hand();
+    }
+    carry_out(shared, command, turn).await
+}
+
+/// Carries out one command as [`perform`] does, for the singer, who gives way to every other.
+async fn carry_out(shared: &Shared, command: Command, turn: Turn) -> Response {
     if let Some(response) = following(shared) {
         return response;
     }
