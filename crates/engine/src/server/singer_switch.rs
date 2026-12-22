@@ -1,17 +1,19 @@
 //! Switching the live playlist item, or jumping to another group of the live song, from the words
 //! the lead vocal sings. Conservative: only when Switch is on, the live cue came from a playlist,
-//! the model is sure enough, and another song or group clearly matches the heard words better than
-//! what is up now. Advances within a group are left to Follow.
+//! a song is live, the model is sure enough, and another song or group clearly matches the heard
+//! words better than what is up now. Advances within a group are left to Follow.
 
 use std::time::{Duration, Instant};
 
 use livepresenter_api::Live;
-use livepresenter_api::command::{Command, LiveCmd, ShowCue};
+use livepresenter_api::command::ShowCue;
 use livepresenter_api::library::{Cue, PlaylistPlace};
 use livepresenter_api::songs::SectionId;
 
-use super::{Shared, UserEvent, ask, holding, perform};
-use crate::words::Wanted;
+use super::singer_routes::put_up;
+use super::{Shared, UserEvent, ask};
+use crate::sung::{NEED, SMALL, in_a_row};
+use crate::words::{Wanted, folded};
 
 /// How often Switch looks at what was heard.
 const LOOK: Duration = Duration::from_millis(500);
@@ -23,20 +25,6 @@ const MATCH_MIN: usize = 2;
 const MARGIN: usize = 2;
 /// How long after a switch before another is considered, so one verse doesn't flip-flop.
 const COOLDOWN: Duration = Duration::from_secs(8);
-
-/// Small words that appear in too many songs to tell them apart.
-const SKIP: &[&str] = &[
-    "a", "an", "the", "and", "or", "but", "of", "to", "in", "on", "at", "for", "is", "am", "are",
-    "was", "were", "be", "been", "being", "i", "you", "he", "she", "we", "they", "it", "my",
-    "your", "our", "me", "him", "her", "us", "them", "this", "that", "with", "from", "as", "by",
-    "not", "so", "if", "oh", "o", "do", "does", "did", "have", "has", "had", "will", "would",
-    "can", "could", "shall", "should", "may", "might", "all", "no", "yes", "how", "like", "when",
-    "then", "than", "there", "here", "what", "which", "who", "whom", "whose", "these", "those",
-    "into", "over", "upon", "unto", "very", "just", "only", "also", "even", "much", "such", "each",
-    "more", "most", "some", "any", "own", "same", "other", "too", "out", "off", "down", "about",
-    "after", "before", "through", "between", "under", "again", "once", "lord", "god", "jesus",
-    "christ",
-];
 
 /// Looks at heard words while Switch is on and puts up a clearer match when one is found.
 pub(super) async fn run(shared: Shared) {
@@ -55,40 +43,30 @@ pub(super) async fn run(shared: Shared) {
         let Ok(state) = ask(&shared.proxy, None, UserEvent::State).await else {
             continue;
         };
-        let Some(show) = decide(&shared, state, &last_words) else {
+        let Some(show) = decide(&shared, &state.live, &last_words) else {
             continue;
         };
-        let turn = std::sync::Arc::clone(&shared.live).lock_owned().await;
-        let response = perform(
-            &shared,
-            Command::Live(LiveCmd::ShowCue(show)),
-            holding(turn),
-        )
-        .await;
-        if response.status().is_success() {
+        if put_up(&shared, &state.live, show).await {
             tracing::info!("switched from the singer's words");
             last = Instant::now();
-            if let Some(words) = shared.ear.speech.heard().1 {
+            if let Some(words) = shared.ear.speech.sung() {
                 last_words = words.text;
             }
-        } else {
-            tracing::warn!(
-                status = %response.status(),
-                "a singer switch didn't put the match up"
-            );
         }
     }
 }
 
 /// The `ShowCue` Switch would send now, if any.
-fn decide(shared: &Shared, state: livepresenter_api::State, last_words: &str) -> Option<ShowCue> {
-    let (_, words) = shared.ear.speech.heard();
-    let words = words?;
+fn decide(shared: &Shared, live: &Live, last_words: &str) -> Option<ShowCue> {
+    let words = shared.ear.speech.sung()?;
     if words.sure < SURE_MIN || words.text == last_words {
         return None;
     }
-    let heard = content_words(&words.text);
-    if heard.len() < MATCH_MIN {
+    let heard = Heard {
+        telling: content_words(&words.text),
+        all: folded(&words.text),
+    };
+    if heard.telling.len() < MATCH_MIN {
         return None;
     }
     let Live::Cue {
@@ -96,26 +74,21 @@ fn decide(shared: &Shared, state: livepresenter_api::State, last_words: &str) ->
         index,
         from: Some(from),
         ..
-    } = state.live
+    } = live
     else {
         return None;
     };
-    let from = *from;
-    let playlist = shared.songs.playlist(&from.playlist)?;
-    let current = match &cue {
-        Cue::Song {
-            song, arrangement, ..
-        } => Some((song.clone(), arrangement.clone())),
-        _ => None,
+    let Cue::Song {
+        song: current,
+        arrangement,
+        ..
+    } = cue
+    else {
+        return None;
     };
-    let current_score = current
-        .as_ref()
-        .map_or(Score::default(), |(song, arrangement)| {
-            best_score(
-                &heard,
-                &shared.songs.slide_words(song, arrangement.as_ref()),
-            )
-        });
+    let playlist = shared.songs.playlist(&from.playlist)?;
+    let up = shared.songs.slide_words(current, arrangement.as_ref());
+    let current_score = best_score(&heard, &up);
 
     let mut best_item: Option<(usize, ShowCue)> = None;
     for (at, item) in playlist.items.iter().enumerate() {
@@ -130,8 +103,7 @@ fn decide(shared: &Shared, state: livepresenter_api::State, last_words: &str) ->
         if score.hits < MATCH_MIN {
             continue;
         }
-        let same = current.as_ref().is_some_and(|(id, _)| id == song)
-            && u32::try_from(at).ok() == Some(from.at);
+        let same = current == song && u32::try_from(at).ok() == Some(from.at);
         if same || score.hits < current_score.hits.saturating_add(MARGIN) {
             continue;
         }
@@ -155,17 +127,15 @@ fn decide(shared: &Shared, state: livepresenter_api::State, last_words: &str) ->
         return Some(show);
     }
 
-    let (song, arrangement) = current?;
-    let slides = shared.songs.slide_words(&song, arrangement.as_ref());
-    other_group(&heard, &slides, index).map(|slide| ShowCue {
-        cue,
+    other_group(&heard, &up, *index).map(|slide| ShowCue {
+        cue: cue.clone(),
         slide,
-        from: Some(from),
+        from: Some((**from).clone()),
     })
 }
 
 /// The first slide of the section the heard words fit clearly better than the one on screen.
-fn other_group(heard: &[String], slides: &[(u32, SectionId, String)], index: u32) -> Option<u32> {
+fn other_group(heard: &Heard, slides: &[(u32, SectionId, String)], index: u32) -> Option<u32> {
     let here_section = slides
         .iter()
         .find(|(at, ..)| *at == index)
@@ -192,13 +162,18 @@ fn other_group(heard: &[String], slides: &[(u32, SectionId, String)], index: u32
     best_group.map(|(_, slide)| slide)
 }
 
+struct Heard {
+    telling: Vec<String>,
+    all: Vec<String>,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 struct Score {
     hits: usize,
     slide: u32,
 }
 
-fn best_score(heard: &[String], slides: &[(u32, SectionId, String)]) -> Score {
+fn best_score(heard: &Heard, slides: &[(u32, SectionId, String)]) -> Score {
     let mut best = Score::default();
     for (at, _, text) in slides {
         let hits = count_hits(heard, text);
@@ -210,7 +185,7 @@ fn best_score(heard: &[String], slides: &[(u32, SectionId, String)]) -> Score {
 }
 
 fn best_in_section(
-    heard: &[String],
+    heard: &Heard,
     slides: &[(u32, SectionId, String)],
     section: &SectionId,
 ) -> Score {
@@ -227,8 +202,14 @@ fn best_in_section(
     best
 }
 
-fn count_hits(heard: &[String], text: &str) -> usize {
+/// How many telling words heard are in `text`; none unless some were sung as it has them, since a
+/// prayer or a sermon shares a song's words but not its lines.
+fn count_hits(heard: &Heard, text: &str) -> usize {
+    if !in_a_row(&heard.all, &folded(text), NEED) {
+        return 0;
+    }
     heard
+        .telling
         .iter()
         .filter(|word| Wanted::parse(word).is_ok_and(|one| one.in_text(text)))
         .count()
@@ -243,7 +224,7 @@ fn content_words(text: &str) -> Vec<String> {
                 .filter(|&c| c != '\'' && c != '\u{2019}')
                 .flat_map(char::to_lowercase)
                 .collect();
-            if folded.len() < 3 || SKIP.contains(&folded.as_str()) {
+            if folded.len() < 3 || SMALL.contains(&folded.as_str()) {
                 return None;
             }
             Some(folded)

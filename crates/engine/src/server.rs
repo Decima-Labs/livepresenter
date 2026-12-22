@@ -170,13 +170,13 @@ pub struct Config {
 pub struct Server {
     shutdown: Option<oneshot::Sender<()>>,
     thread: Option<JoinHandle<()>>,
-    staging: crate::app::Staging,
+    staging: Arc<crate::app::Staging>,
     speech: Arc<crate::speech::Speech>,
 }
 
 impl Server {
     /// The flags the screens set while each stage screen is in a window.
-    pub fn staging(&self) -> crate::app::Staging {
+    pub fn staging(&self) -> Arc<crate::app::Staging> {
         Arc::clone(&self.staging)
     }
 
@@ -247,7 +247,7 @@ struct Shared {
     importing: Arc<tokio::sync::Semaphore>,
     uploads: Arc<tokio::sync::Semaphore>,
     /// Set while each stage screen is in a window, so its view is sent to be drawn there.
-    staging: crate::app::Staging,
+    staging: Arc<crate::app::Staging>,
     /// The shown message, while it has blanks that read a timer.
     ticking: Arc<Mutex<Option<message_routes::Ticking>>>,
     /// How many times a lower third has gone up or come down.
@@ -415,6 +415,7 @@ async fn serve(
     let resuming = tokio::spawn(record_routes::resume(shared.clone()));
     let streaming = tokio::spawn(stream_routes::resume(shared.clone()));
 
+    media_routes::watch_use(&shared);
     let media = Arc::clone(&shared.media);
     let passes = tokio::spawn(sync_routes::every_pass(shared.clone()));
     let plans = tokio::spawn(planning_center_sync::every_check(shared.clone()));
@@ -1080,7 +1081,15 @@ fn media_slides(
             format!("{media} is a picture; only a video plays"),
         ),
         Some(slides) => return Ok(slides),
-        None if let Some(arriving) = shared.sync.arriving(&media.to_string()) => (
+        None => not_held(shared, media),
+    };
+    Err(Box::new(problem(code, &detail)))
+}
+
+/// Why an item the library doesn't hold can't be played: it's still arriving, or never came.
+fn not_held(shared: &Shared, media: &MediaId) -> (ProblemCode, String) {
+    match shared.sync.arriving(&media.to_string()) {
+        Some(arriving) => (
             ProblemCode::MediaArriving,
             format!(
                 "{} is still arriving from the shared library, {}% here; it goes live once it has all arrived",
@@ -1095,8 +1104,7 @@ fn media_slides(
             ProblemCode::MediaNotFound,
             format!("nothing in the media library is called {media}; see livepresenter media list"),
         ),
-    };
-    Err(Box::new(problem(code, &detail)))
+    }
 }
 
 fn header_detail(title: &livepresenter_api::library::Label) -> String {
@@ -1707,16 +1715,24 @@ async fn run(
     }
 }
 
-/// Runs a command from a device whose messages come one after another, such as a MIDI pad, until
-/// it has run or only a camera of its own is still starting, so that camera holds up nothing the
-/// device sends next. One still starting answers as accepted and goes on.
+/// Runs a command from a device whose messages come one after another, such as a MIDI pad.
 async fn run_on(
     state: axum::extract::State<Shared>,
     caller: Extension<Caller>,
     command: Command,
 ) -> Response {
     let live = Arc::clone(&state.live);
-    let mut run = Box::pin(run(state, caller, command));
+    or_waiting(&live, run(state, caller, command)).await
+}
+
+/// Runs a command that takes or holds the turn on `live` until it has run or only a camera of its
+/// own is still starting, so that camera holds up nothing its sender sends next. One still
+/// starting answers as accepted and goes on.
+async fn or_waiting(
+    live: &tokio::sync::Mutex<()>,
+    run: impl Future<Output = Response> + Send + 'static,
+) -> Response {
+    let mut run = Box::pin(run);
     // Turns come in the order they are asked for, so this one comes once the command's is over.
     tokio::select! {
         biased;
@@ -2140,7 +2156,7 @@ fn remember_cleared(shared: &Shared, live: &Live) {
 }
 
 /// Carries out one command with the turn held: alone, or shared across a macro's steps so a
-/// camera start can let it go once under way.
+/// camera start can let it go once under way. The singer waits after one that changes the live slide.
 async fn perform(shared: &Shared, command: Command, turn: Turn) -> Response {
     if let Some(response) = following(shared) {
         return response;
@@ -2149,6 +2165,17 @@ async fn perform(shared: &Shared, command: Command, turn: Turn) -> Response {
         Ok(command) => command,
         Err(response) => return response,
     };
+    if matches!(
+        command,
+        Command::Live(LiveCmd::ShowText(_) | LiveCmd::ShowCue(_) | LiveCmd::Clear(_))
+    ) {
+        shared.ear.speech.moved_by_hand();
+    }
+    carry_out(shared, command, turn).await
+}
+
+/// Carries out a command [`resolved`] leaves as it is, for [`perform`] or for the singer.
+async fn carry_out(shared: &Shared, command: Command, turn: Turn) -> Response {
     let Command::Live(given) = &command;
     let given = given.clone();
     if matches!(given, LiveCmd::ShowText(_) | LiveCmd::ShowCue(_)) {

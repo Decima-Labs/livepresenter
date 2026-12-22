@@ -342,7 +342,7 @@ cli_layouts='^crates/cli/src/layouts\.rs$'
 render_rs='^crates/engine/src/render\.rs$'
 picks "a loop owning the CLI's layouts commands beside the others" "app-layouts.sh layout-draw.sh layouts.sh themes.sh " 'owns themes.sh "$cli_layouts" && echo "// planted" >> crates/cli/src/layouts.rs'
 picks "an engine file newly owned by one loop beside its change" "$render_loops" 'owns themes.sh "$render_rs" && echo "// planted" >> crates/engine/src/render.rs'
-picks "a helper the loops that read it" "app-import.sh app-library.sh media-pptx.sh sermon-notes.sh " 'echo "# planted" >> scripts/verify/make_pptx.py'
+picks "a helper the loops that read it" "app-import.sh app-library.sh media-pptx.sh playlist-bundle.sh sermon-notes.sh sync-media.sh " 'echo "# planted" >> scripts/verify/make_pptx.py'
 picks "an engine file renamed onto the layouts files" "$( { loops_for crates/engine/src/home.rs; tr ' ' '\n' <<<"$layouts_only"; } | grep . | LC_ALL=C sort -u | tr '\n' ' ')" 'git rm -q crates/engine/src/layouts.rs && git mv crates/engine/src/home.rs crates/engine/src/layouts.rs'
 # Every loop that opens the app runs for a change to the page's styles or markup whose reach the selector can't tell.
 app_loops="$(cd "$scratch" && grep -lF app_drive.sh scripts/verify/*.sh | sed 's#^scripts/verify/##' | grep -vxE 'app_drive.sh|repo-rules.sh' | tr '\n' ' ')"
@@ -390,7 +390,7 @@ head='import pathlib; p = pathlib.Path("crates/app/ui/index.html"); t = p.read_t
 picks "a tag added to the page's head" "$(page_loops crates/app/ui/index.html)" 'python3 -I -c "$head"'
 key='import pathlib; p = pathlib.Path("crates/app/ui/app.js"); lines = p.read_text().splitlines(keepends=True); at = next(i for i, l in enumerate(lines) if "presentation clicker sends Page Down" in l); lines.insert(at, "  { group: \"Playlist\", keys: [\"Alt+p\"], label: \"Planted playlist key\", run: () => {} },\n"); p.write_text("".join(lines))'
 picks "a key added between comments" "$(script_loops crates/app/ui/app.js app-keys.sh)" 'python3 -I -c "$key"'
-picks "a value a loop reads by its id swapped for fixed text" "$(script_loops crates/app/ui/app.js app-decklink.sh app-setup.sh decklink.sh ndi.sh phone-stage.sh)" 'sed -i.bak "s/ndi.runtime.version ?? \"Installed\"/\"Installed\"/" crates/app/ui/app.js && rm -f crates/app/ui/app.js.bak'
+picks "a value a loop reads by its id swapped for fixed text" "$(script_loops crates/app/ui/app.js app-decklink.sh app-setup.sh decklink.sh ndi.sh phone-stage.sh remote.sh)" 'sed -i.bak "s/ndi.runtime.version ?? \"Installed\"/\"Installed\"/" crates/app/ui/app.js && rm -f crates/app/ui/app.js.bak'
 picks "a symlink among the layouts files" every 'rm crates/cli/src/layouts.rs && ln -s ../../engine/src/server.rs crates/cli/src/layouts.rs'
 picks "a name ending in a line break" every 'echo planted > "crates/cli/src/layouts.rs"$'"'"'\n'"'"
 

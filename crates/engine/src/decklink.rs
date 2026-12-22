@@ -28,7 +28,8 @@ const ANSWER_WITHIN: Duration = Duration::from_secs(5);
 const RETRY_EVERY: Duration = Duration::from_secs(2);
 const MOST_READERS: usize = 64;
 /// A card's health is read at most this often, however many callers read the status, so readers
-/// can't keep the shim thread from sending frames.
+/// can't keep the shim thread from sending frames. It is read this often even when nobody asks, since
+/// under a held slide no frame goes out for a card that is gone to refuse.
 const HEALTH_EVERY: Duration = Duration::from_secs(1);
 const MOST_CHANGES: usize = 4;
 const BUSY: &str = "the engine is busy with other DeckLink requests; try again in a moment";
@@ -255,6 +256,7 @@ struct Running {
     output: u64,
     width: u32,
     height: u32,
+    since: Instant,
     /// The card refused sound, said once in the log; the picture carries on without it.
     silent: bool,
 }
@@ -264,7 +266,7 @@ struct Slot {
     chosen: Option<Chosen>,
     running: Option<Running>,
     problem: Option<String>,
-    tried: Instant,
+    retry_at: Instant,
     health: Option<Reading>,
 }
 
@@ -326,7 +328,7 @@ impl DeckLink {
             running: None,
             health: None,
             problem: None,
-            tried: Instant::now(),
+            retry_at: Instant::now(),
         };
         let worker = Worker {
             shim: Err(OFF.into()),
@@ -587,7 +589,7 @@ fn serve(mut worker: Worker, queue: &Queue, woken: &Receiver<()>) {
         worker.bring_up(role);
     }
     loop {
-        let wait = worker.retry_in();
+        let wait = worker.due_in();
         let woke = match wait {
             Some(wait) => woken.recv_timeout(wait),
             None => woken.recv().map_err(|_| RecvTimeoutError::Disconnected),
@@ -596,7 +598,12 @@ fn serve(mut worker: Worker, queue: &Queue, woken: &Receiver<()>) {
             return;
         }
         for role in Role::ALL {
-            if worker.retry_in_for(role) == Some(Duration::ZERO) {
+            if worker.due_in_for(role) != Some(Duration::ZERO) {
+                continue;
+            }
+            if worker.slot(role).running.is_some() {
+                worker.read_health(role);
+            } else {
                 worker.bring_up(role);
             }
         }
@@ -655,18 +662,23 @@ impl Worker {
         self.slots.get_mut(role)
     }
 
-    /// How long until the soonest kept choice that isn't running should be tried again.
-    fn retry_in(&self) -> Option<Duration> {
+    fn due_in(&self) -> Option<Duration> {
         Role::ALL
             .into_iter()
-            .filter_map(|role| self.retry_in_for(role))
+            .filter_map(|role| self.due_in_for(role))
             .min()
     }
 
-    fn retry_in_for(&self, role: Role) -> Option<Duration> {
+    /// How long until the role's running output should have its health read, or its kept choice that
+    /// isn't running should be tried again.
+    fn due_in_for(&self, role: Role) -> Option<Duration> {
         let slot = self.slot(role);
-        (slot.chosen.is_some() && slot.running.is_none() && self.shim.is_ok())
-            .then(|| RETRY_EVERY.saturating_sub(slot.tried.elapsed()))
+        if let Some(running) = &slot.running {
+            let last = slot.health.as_ref().map_or(running.since, |read| read.at);
+            return Some(HEALTH_EVERY.saturating_sub(last.elapsed()));
+        }
+        (slot.chosen.is_some() && self.shim.is_ok())
+            .then(|| slot.retry_at.saturating_duration_since(Instant::now()))
     }
 
     fn status(&self) -> DeckLinkStatus {
@@ -704,7 +716,8 @@ impl Worker {
     }
 
     /// Reads the running output's health again once the last reading is old enough, warning only
-    /// when the reason there is none changes, so a failing card can't flood the log.
+    /// when the reason there is none changes, so a failing card can't flood the log. An output that
+    /// gives no answer at all, rather than one that makes no sense, is lost.
     fn read_health(&mut self, role: Role) {
         let slot = self.slot(role);
         let Some(output) = slot.running.as_ref().map(|running| running.output) else {
@@ -727,7 +740,11 @@ impl Worker {
             Ok(health) if good.as_ref().is_some_and(|good| went_back(good, &health)) => {
                 Err("its frame counts went backwards".to_owned())
             }
-            read => read,
+            Err(error) if !matches!(error, OutputError::MalformedHealth(_)) => {
+                self.lose(role, &error);
+                return;
+            }
+            read => read.map_err(|error| error.to_string()),
         };
         let (shown, why) = match read {
             Ok(health) => (Some(health), None),
@@ -745,9 +762,9 @@ impl Worker {
     }
 
     /// Output `output`'s health from the shim, or why there is none.
-    fn health(&mut self, output: u64) -> Result<DeckLinkHealth, String> {
-        let shim = self.shim.as_mut().map_err(|why| why.clone())?;
-        let health = shim.health(output).map_err(|error| error.to_string())?;
+    fn health(&mut self, output: u64) -> Result<DeckLinkHealth, OutputError> {
+        let shim = self.shim.as_mut().map_err(|_| OutputError::Gone)?;
+        let health = shim.health(output)?;
         let (reference, reference_mode) = match health.reference {
             livepresenter_decklink_sys::Reference::Unsupported => (Reference::Unsupported, None),
             livepresenter_decklink_sys::Reference::None => (Reference::None, None),
@@ -765,7 +782,7 @@ impl Worker {
 
     /// Starts the role's kept choice, if there is one, noting why when it can't be.
     fn bring_up(&mut self, role: Role) {
-        self.slot_mut(role).tried = Instant::now();
+        self.slot_mut(role).retry_at = Instant::now() + RETRY_EVERY;
         let Some(chosen) = self.slot(role).chosen.clone() else {
             return;
         };
@@ -873,6 +890,11 @@ impl Worker {
             .into_iter()
             .find(|endpoint| endpoint.persistent_id == output)
             .ok_or_else(|| refused("no DeckLink output has that persistent id now"))?;
+        if endpoint.duplex == livepresenter_decklink_sys::Duplex::Inactive {
+            return Err(refused(
+                "its card's profile turns that output off; choose another output or change the card's profile",
+            ));
+        }
         let keying = wanted
             .keying
             .map(|asked| {
@@ -947,6 +969,7 @@ impl Worker {
             output: offered.output,
             width,
             height,
+            since: Instant::now(),
             silent: false,
         });
         slot.problem = None;
@@ -1028,11 +1051,9 @@ impl Worker {
             .filter(|endpoint| endpoint.group_id == group)
             .map(|endpoint| endpoint.persistent_id)
             .collect();
-        let outputs = endpoints
-            .iter()
-            .find(|endpoint| endpoint.group_id == group)
-            .map(|endpoint| endpoint.sub_device_count)
-            .ok_or_else(|| refused("no DeckLink card has that group id now"))?;
+        if on_card.is_empty() {
+            return Err(refused("no DeckLink card has that group id now"));
+        }
         for role in Role::ALL {
             let slot = self.slots.get(role);
             let chosen = slot
@@ -1066,39 +1087,31 @@ impl Worker {
             .as_mut()
             .map_err(|why| Refusal::Failed(why.clone()))?;
         let offered = shim
-            .profiles(group, outputs)
+            .profiles(group)
             .map_err(failed)?
             .into_iter()
             .find(|offered| profile(offered.profile) == choice.profile)
             .ok_or_else(|| refused("that card doesn't offer that profile"))?;
-        if !offered.active {
-            shim.activate(group, offered.profile)
-                .map_err(|error| Refusal::Failed(error.to_string()))?;
-            let taken = shim
-                .endpoints()
-                .ok()
-                .and_then(|now| {
-                    now.iter()
-                        .find(|endpoint| endpoint.group_id == group)
-                        .map(|endpoint| endpoint.sub_device_count)
-                })
-                .and_then(|now| shim.profiles(group, now).ok())
-                .is_some_and(|now| {
-                    now.iter()
-                        .any(|listed| listed.active && listed.profile == offered.profile)
-                });
-            if !taken {
-                tracing::warn!(card = choice.card, profile = ?choice.profile, "a DeckLink card didn't take a profile");
-                return Err(Refusal::Failed(
-                    "the card said yes but didn't change its profile; check it in Desktop Video Setup".into(),
-                ));
-            }
-            tracing::info!(
-                card = choice.card,
-                profile = ?choice.profile,
-                "changed a DeckLink card's profile"
-            );
+        // Activated even when it is listed as active, which speaks only for the card's first
+        // connectors: the others of a Duo 2 or Quad 2 can have been given another profile.
+        shim.activate(group, offered.profile)
+            .map_err(|error| Refusal::Failed(error.to_string()))?;
+        let taken = shim.profiles(group).is_ok_and(|now| {
+            now.iter()
+                .any(|listed| listed.active && listed.profile == offered.profile)
+        });
+        if !taken {
+            tracing::warn!(card = choice.card, profile = ?choice.profile, "a DeckLink card didn't take a profile");
+            return Err(Refusal::Failed(
+                "the card said yes but didn't change its profile; check it in Desktop Video Setup"
+                    .into(),
+            ));
         }
+        tracing::info!(
+            card = choice.card,
+            profile = ?choice.profile,
+            "set a DeckLink card's profile"
+        );
         Ok(report(&mut self.shim))
     }
 
@@ -1141,10 +1154,22 @@ impl Worker {
         }
     }
 
-    /// Stops an output that refused a frame and says why until it is started again.
+    /// Stops an output that refused a frame or died, and says why until it is started again. That is
+    /// at once, or as soon as a crashed driver may be, unless the output had only just started, so a
+    /// card that refuses every frame isn't started over and over.
     fn lose(&mut self, role: Role, error: &OutputError) {
         tracing::warn!(%error, role = role.name(), "a DeckLink output stopped taking frames");
-        if let (Some(running), Ok(shim)) = (self.slots.get_mut(role).running.take(), &mut self.shim)
+        let running = self.slot_mut(role).running.take();
+        let settled = running
+            .as_ref()
+            .is_some_and(|running| running.since.elapsed() >= RETRY_EVERY);
+        let retry_at = Instant::now()
+            + match error {
+                OutputError::Crashed(crash) if settled => crash.retry_in,
+                _ if settled => Duration::ZERO,
+                _ => RETRY_EVERY,
+            };
+        if let (Some(running), Ok(shim)) = (running, &mut self.shim)
             && let Err(error) = shim.stop(running.output)
         {
             tracing::warn!(%error, "couldn't stop the DeckLink output that stopped taking frames");
@@ -1153,7 +1178,8 @@ impl Worker {
         self.feed.take(role);
         let slot = self.slot_mut(role);
         slot.problem = Some(error.to_string());
-        slot.tried = Instant::now();
+        slot.health = None;
+        slot.retry_at = retry_at;
     }
 }
 
@@ -1199,11 +1225,18 @@ fn report(shim: &mut Result<Shim, String>) -> DeckLinkReport {
         let mut profiles = BTreeMap::new();
         let endpoints = endpoints
             .into_iter()
+            .filter(|endpoint| endpoint.duplex != livepresenter_decklink_sys::Duplex::Inactive)
             .map(|endpoint| {
                 if let std::collections::btree_map::Entry::Vacant(entry) =
                     profiles.entry(endpoint.group_id)
                 {
-                    entry.insert(shim.profiles(endpoint.group_id, endpoint.sub_device_count)?);
+                    entry.insert(match shim.profiles(endpoint.group_id) {
+                        Err(error) if !matches!(error, EnumerateError::Crashed(_)) => {
+                            tracing::warn!(%error, "couldn't read a DeckLink card's profiles");
+                            Vec::new()
+                        }
+                        read => read?,
+                    });
                 }
                 let modes = shim.modes(&endpoint)?;
                 Ok((endpoint, modes))
@@ -1229,18 +1262,26 @@ fn cards(
 ) -> Vec<DeckLinkCard> {
     let mut groups: BTreeMap<u64, DeckLinkCard> = BTreeMap::new();
     for (endpoint, modes) in endpoints {
+        let offered = profiles
+            .get(&endpoint.group_id)
+            .map_or(&[][..], Vec::as_slice);
+        // A Duo 2 or Quad 2 splits each pair of its connectors by the profile, not the whole card.
+        let sets = offered
+            .iter()
+            .map(|offered| offered.profile.outputs())
+            .max()
+            .and_then(|most| endpoint.sub_device_count.checked_div(most))
+            .map_or(1, |sets| sets.max(1));
         let card = groups
             .entry(endpoint.group_id)
             .or_insert_with(|| DeckLinkCard {
                 group_id: format!("{:016x}", endpoint.group_id),
                 model: endpoint.model.clone(),
-                profiles: profiles
-                    .get(&endpoint.group_id)
-                    .into_iter()
-                    .flatten()
+                profiles: offered
+                    .iter()
                     .map(|offered| DeckLinkProfile {
                         profile: profile(offered.profile),
-                        outputs: offered.profile.outputs(),
+                        outputs: offered.profile.outputs().saturating_mul(sets),
                         duplex: duplex(offered.profile.duplex()),
                         active: offered.active,
                     })

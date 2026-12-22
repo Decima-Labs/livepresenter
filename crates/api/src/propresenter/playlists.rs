@@ -20,10 +20,11 @@ pub struct ProPlaylist {
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum ProItem {
-    /// A presentation, named by its `.pro` file's name without the extension, and the file's id
-    /// for the arrangement it is sung in, if it picks one.
+    /// A presentation, named by its `.pro` file's name without the extension and the library
+    /// folder it's in, and the file's id for the arrangement it is sung in, if it picks one.
     Presentation {
         name: String,
+        library: String,
         file: String,
         arrangement: Option<String>,
     },
@@ -178,8 +179,9 @@ fn item_of(bytes: &[u8]) -> Result<ProItem, ProError> {
         Ok(())
     })?;
     Ok(match kind {
-        Some(Kind::Presentation(file, arrangement)) => ProItem::Presentation {
+        Some(Kind::Presentation((library, file), arrangement)) => ProItem::Presentation {
             name,
+            library,
             file,
             arrangement,
         },
@@ -191,7 +193,7 @@ fn item_of(bytes: &[u8]) -> Result<ProItem, ProError> {
 }
 
 enum Kind {
-    Presentation(String, Option<String>),
+    Presentation((String, String), Option<String>),
     Header(Option<crate::theme::Rgb>),
     Placeholder,
     Media(std::path::PathBuf),
@@ -267,9 +269,9 @@ fn arrangement_of(bytes: &[u8]) -> Result<Option<String>, ProError> {
     Ok(chosen)
 }
 
-/// The presentation's file name without `.pro`, from its URL's absolute string, or failing
-/// that its local path or relative path.
-fn file_of(bytes: &[u8]) -> Result<String, ProError> {
+/// The presentation's folder and its file name without `.pro`, from its URL's absolute string, or
+/// failing that its local path or relative path.
+fn file_of(bytes: &[u8]) -> Result<(String, String), ProError> {
     let mut paths: Vec<Vec<u8>> = Vec::new();
     each(bytes, |field, value| {
         match (field, value) {
@@ -295,17 +297,20 @@ fn file_of(bytes: &[u8]) -> Result<String, ProError> {
         Ok(())
     })?;
     let Some(path) = paths.into_iter().find(|path| !path.is_empty()) else {
-        return Ok(String::new());
+        return Ok(Default::default());
     };
-    let last = path.rsplit(|&byte| byte == b'/').next().unwrap_or_default();
+    let mut parts = path.rsplit(|&byte| byte == b'/');
+    let last = parts.next().unwrap_or_default();
+    let library = String::from_utf8_lossy(parts.next().unwrap_or_default());
     let name = String::from_utf8_lossy(last);
     let lower = name.to_lowercase();
-    Ok(match lower.strip_suffix(".pro") {
+    let file = match lower.strip_suffix(".pro") {
         Some(stem) if lower.len() == name.len() => {
             name.chars().take(stem.chars().count()).collect()
         }
         _ => name.into_owned(),
-    })
+    };
+    Ok((library.into_owned(), file))
 }
 
 /// A URL's path with its percent escapes undone.

@@ -1,15 +1,21 @@
-//! A playlist bundle: one file holding a playlist with the songs, imported themes and media it
-//! uses, to carry it to another Mac's library. It is a zip whose `bundle.json` part is a
+//! A playlist bundle: one file holding a playlist with the songs, imported themes, layouts and media
+//! it uses, to carry it to another Mac's library. It is a zip whose `bundle.json` part is a
 //! [`BundleManifest`] and whose `media/<id>/` parts are each media item's files as the engine
 //! keeps them.
+
+use std::collections::BTreeMap;
 
 use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::SetLoop;
-use crate::library::{Label, MediaId, MediaKind, Playlist, PlaylistId, SongId, Volume};
+use crate::layouts::Layout;
+use crate::library::{
+    Label, LayoutId, MediaId, MediaKind, Playlist, PlaylistId, Rotation, Scaling, SongId, Volume,
+};
 use crate::routes;
+use crate::screens::NoteText;
 use crate::songs::Song;
 use crate::theme::{Theme, ThemeId};
 
@@ -28,10 +34,13 @@ pub struct BundleManifest {
     pub playlist: Playlist,
     /// Every song the playlist names.
     pub songs: Vec<Song>,
-    /// Every imported theme those songs and the playlist's passages are set in; the starter
+    /// Every imported theme those songs, their sections and the passages are set in; the starter
     /// themes are in every library, so they're left out.
     pub themes: Vec<Theme>,
-    /// Every media item the playlist names, or the songs set behind their words.
+    /// Every layout the playlist shows; absent when it shows none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layouts: Vec<Layout>,
+    /// Every media item the playlist and its songs, themes and layouts show or play.
     pub media: Vec<BundledMedia>,
 }
 
@@ -53,6 +62,24 @@ pub struct BundledMedia {
     /// Whether a video loops when it ends; absent when it follows the last `live loop`.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub looping: Option<SetLoop>,
+    /// The speaker notes that came with a presentation, by page.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub notes: BTreeMap<u32, NoteText>,
+    /// The file names of a set of pictures, by page.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    pub titles: BTreeMap<u32, Label>,
+    #[serde(default, skip_serializing_if = "Scaling::is_fit")]
+    pub scaling: Scaling,
+    #[serde(default, skip_serializing_if = "Rotation::is_none")]
+    pub rotation: Rotation,
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub flip: bool,
+    /// Where a video starts playing; absent when it plays from its beginning.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub start_ms: Option<u64>,
+    /// Where a video stops playing; absent when it plays to its end.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub end_ms: Option<u64>,
 }
 
 /// What importing a bundle did: the playlist it made, and of the songs, themes and media the
@@ -71,6 +98,8 @@ pub struct BundleItems {
     pub songs: Vec<SongId>,
     pub themes: Vec<ThemeId>,
     pub media: Vec<MediaId>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub layouts: Vec<LayoutId>,
 }
 
 /// The bundle part holding one of a media item's files.
@@ -89,7 +118,7 @@ pub(crate) fn add_paths(
         routes::BUNDLES.into(),
         json!({ "post": {
             "operationId": "playlist_import",
-            "summary": "Imports a bundle another Mac exported: its playlist, and the songs, imported themes and media it carries that the library doesn't hold; what the library holds already is kept as it is. Refused whole, with nothing added, when any of it doesn't check out or the playlist's id is taken",
+            "summary": "Imports a bundle another Mac exported: its playlist, and the songs, imported themes, layouts and media it carries that the library doesn't hold; what the library holds already is kept as it is. Refused whole, with nothing added, when any of it doesn't check out or the playlist's id is taken",
             "x-scope": "library:write",
             "x-cli": "playlist import",
             "requestBody": { "required": true, "content": { "application/zip": { "schema": { "type": "string", "contentMediaType": "application/zip", "maxLength": BUNDLE_MAX_BYTES } } } },
@@ -103,7 +132,7 @@ pub(crate) fn add_paths(
         routes::PLAYLIST_BUNDLE.into(),
         json!({ "get": {
             "operationId": "playlist_export",
-            "summary": "A bundle of the playlist with the songs, imported themes and media it uses, to import on another Mac; refused while it names a song or media item the library doesn't hold",
+            "summary": "A bundle of the playlist with the songs, imported themes, layouts and media it uses, to import on another Mac; refused while it uses a song, layout or media item the library doesn't hold",
             "x-scope": "library:read",
             "x-cli": "playlist export",
             "parameters": [{

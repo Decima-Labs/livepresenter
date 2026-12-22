@@ -183,10 +183,10 @@ async fn import(
         change: None,
         problem: None,
     };
-    let (cues, matched, placeholders) = match_items(&shared, items);
+    let (cues, matched, placeholders) = match_items(&shared, items.clone());
     let _turn = super::planning_center_sync::one_at_a_time().await;
     let replaced = shared.songs.playlist(&id).is_some();
-    let (saved, taken) = pulled(&shared, id, name, cues).await;
+    let (saved, taken) = pulled(&shared, id, name, &items, cues).await;
     match saved {
         Ok(playlist) => {
             if let Err(error) = super::planning_center_sync::link(&shared, link, seen, taken) {
@@ -228,11 +228,12 @@ async fn pulled(
     shared: &Shared,
     id: PlaylistId,
     name: Label,
+    plan: &[Item],
     cues: Vec<Cue>,
 ) -> (Result<Playlist, StoreError>, Taken) {
-    use super::planning_center_sync::{bring, live_at, ours_in};
-    if shared.songs.playlist(&id).is_none() {
-        let (items, taken) = bring(shared, &[], cues, &[], None);
+    use super::planning_center_sync::{before, bring, live_at};
+    let Some(standing) = shared.songs.playlist(&id) else {
+        let (items, taken) = bring(shared, &[], cues, Taken::default(), None);
         let made = shared.songs.playlist_create(Playlist {
             id,
             name,
@@ -240,12 +241,12 @@ async fn pulled(
             folder: None,
         });
         return (made, taken);
-    }
+    };
+    let was = before(shared, &id, &standing.items, plan);
     let live = live_at(shared, &id).await;
     let mut taken = Taken::default();
     let saved = shared.songs.playlist_change(&id, |playlist| {
-        let ours = ours_in(shared, &id, &playlist.items);
-        let (items, made) = bring(shared, &playlist.items, cues, &ours, live);
+        let (items, made) = bring(shared, &playlist.items, cues, was, live);
         playlist.name = name;
         playlist.items = items;
         taken = made;

@@ -17,7 +17,7 @@
 # Paths: ^crates/app/
 # Paths: ^scripts/assemble-app\.sh$
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
-# Paths: ^scripts/(engine|ffmpeg)\.entitlements$
+# Paths: ^scripts/(app|engine|ffmpeg)\.entitlements$
 # Paths: ^Cargo\.lock$
 export LIVEPRESENTER_HEADLESS=1
 loop=app-update
@@ -57,7 +57,7 @@ sign_app() {
     [ "$(basename "$binary")" = ffmpeg ] && entitlements=(--entitlements "$root/scripts/ffmpeg.entitlements")
     setup codesign --force --sign - --options runtime ${entitlements[@]+"${entitlements[@]}"} "$binary"
   done
-  setup codesign --force --sign - --options runtime "$1"
+  setup codesign --force --sign - --options runtime --entitlements "$root/scripts/app.entitlements" "$1"
 }
 # made <name> <version>: a copy of the layout at $real/<name>/LivePresenter.app that says it is <version>
 made() {

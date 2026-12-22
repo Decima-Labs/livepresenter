@@ -355,6 +355,7 @@ pub(super) fn run(
     let items = subfolder(&library, ITEMS)?;
     let keys = Keys::new(&key);
     if memory.library != joined.library {
+        media.joined().map_err(Refusal::Store)?;
         *memory = Memory {
             library: joined.library.clone(),
             on_disk: memory.on_disk.take(),
@@ -411,7 +412,7 @@ pub(super) fn run(
             &keys,
             &library,
             path,
-            (songs, media),
+            (songs, themes, media),
             (
                 &mut memory.refused_media,
                 &mut memory.media_audit,

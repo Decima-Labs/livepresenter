@@ -3,7 +3,7 @@
 use livepresenter_api::screens::{ColourAdjust, OutputFit, OutputName, Wall};
 use livepresenter_api::theme::Rgb;
 
-use super::{Page, canvas_height, canvas_width, f32_from};
+use super::{Page, f32_from};
 
 /// The whole texture, as the page shader samples it.
 pub(super) const WHOLE: [f32; 4] = [0.0, 0.0, 1.0, 1.0];
@@ -30,22 +30,35 @@ impl Fitting {
 }
 
 /// Where the picture goes on the output, in clip space, and the part of it that shows, as the
-/// texture's left, top, right and bottom.
-pub(super) fn placed(fit: &OutputFit) -> ([f32; 4], [f32; 4]) {
+/// texture's left, top, right and bottom. The picture is `picture` pixels large at full size, and
+/// the fit's lengths are in pixels of the screen it shows, which is `shape`.
+pub(super) fn placed(
+    fit: &OutputFit,
+    shape: (u32, u32),
+    picture: (u32, u32),
+    output: (u32, u32),
+) -> ([f32; 4], [f32; 4]) {
     let scale = f32::from(fit.scale) / 100.0;
-    let shift_x = 2.0 * f32::from(fit.x) / canvas_width();
-    let shift_y = 2.0 * f32::from(fit.y) / canvas_height();
-    let left = f32::from(fit.crop.left) / canvas_width();
-    let right = f32::from(fit.crop.right) / canvas_width();
-    let top = f32::from(fit.crop.top) / canvas_height();
-    let bottom = f32::from(fit.crop.bottom) / canvas_height();
-    let place = [
-        shift_x - scale + 2.0 * scale * left,
-        -shift_y + scale - 2.0 * scale * top,
-        shift_x + scale - 2.0 * scale * right,
-        -shift_y - scale + 2.0 * scale * bottom,
-    ];
-    (place, [left, top, 1.0 - right, 1.0 - bottom])
+    let (across, down) = (1.0 / f32_from(shape.0), 1.0 / f32_from(shape.1));
+    let left = f32::from(fit.crop.left) * across;
+    let right = 1.0 - f32::from(fit.crop.right) * across;
+    let top = f32::from(fit.crop.top) * down;
+    let bottom = 1.0 - f32::from(fit.crop.bottom) * down;
+    let shift_x = f32::from(fit.x) * across;
+    let shift_y = f32::from(fit.y) * down;
+    let edge_x = |at: f32| on_output(shift_x + scale * (at - 0.5), picture.0, output.0);
+    let edge_y = |at: f32| -on_output(shift_y + scale * (at - 0.5), picture.1, output.1);
+    (
+        [edge_x(left), edge_y(top), edge_x(right), edge_y(bottom)],
+        [left, top, right, bottom],
+    )
+}
+
+/// A point `from_middle` of the picture's length from its middle, in the output's clip space. The
+/// picture at full size starts on a whole pixel, so it stays sharp.
+fn on_output(from_middle: f32, picture: u32, output: u32) -> f32 {
+    let start = f32_from((output - picture) / 2);
+    2.0 * (start + f32_from(picture) * (0.5 + from_middle)) / f32_from(output) - 1.0
 }
 
 /// The output's brightness, contrast and saturation as the page shader takes them: each change as

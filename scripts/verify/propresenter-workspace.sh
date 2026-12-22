@@ -5,8 +5,9 @@
 # playlist with its folder, its songs pointing at the songs just brought in the arrangement its item picks, its
 # header with its colour, its placeholder, its media cue as a media item from the workspace's Media folder, and a
 # song not on this Mac, a gone media file and a path that climbs out of the workspace as placeholders or left out.
+# A slide switched off in ProPresenter comes over switched off.
 # A presentation with no words, as a walk-in loop, sends the picture or video each cue puts up to Media, and a
-# playlist naming it plays them in its order, its gone video as a placeholder; one with no media either is refused.
+# playlist naming it plays them in its order, its gone video as a placeholder and a slide switched off left out; one with no media either is refused.
 # A presentation whose slides aren't on this Mac and a damaged one get a refusal that quotes nothing, while themes
 # and scope-1 rows are passed over. Naming the workspace's own folder brings the same. ProPresenter's database,
 # log and shared memory are byte for byte as they were, nothing is added beside them, and a second run leaves
@@ -142,6 +143,9 @@ if s.get("author") != "A. Example":
 names = sorted(a.get("name") for a in s.get("arrangements", []))
 if names != ["Main", "Twice"]:
     bad.append(f"arrangements {names}")
+off = {x["id"]: x["off"] for x in s["sections"] if x.get("off")}
+if off != {"chorus": [1]}:
+    bad.append(f"slides switched off {off}")
 verse = s["sections"][0]
 if verse.get("color") != "#cc1a1a":
     bad.append(f"verse colour {verse.get('color')!r}")
@@ -153,16 +157,16 @@ if [(x["color"], x["size"], x["bold"], x["align"], x["position"]) for x in style
     bad.append(f"the words' look {style}")
 print("ok" if not bad else "; ".join(bad))
 PY
-[ "$(cat "$evidence/lamplit-check.txt")" = ok ] && ok "Lamplit Shore holds its words, author, both arrangements, its group colour and its slides' background and words' look" || fail "Lamplit Shore: $(cat "$evidence/lamplit-check.txt"); $(head -c 400 "$evidence/lamplit.out")"
+[ "$(cat "$evidence/lamplit-check.txt")" = ok ] && ok "Lamplit Shore holds its words, author, both arrangements, its group colour, its slides' background and words' look, and the chorus slide switched off still off" || fail "Lamplit Shore: $(cat "$evidence/lamplit-check.txt"); $(head -c 400 "$evidence/lamplit.out")"
 
 "$cli" playlist show easter-morning > "$evidence/easter.out" 2>&1
-python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1])); sys.exit(0 if p.get("folder") == "Sundays" and p["items"] == [{"kind": "header", "title": "Welcome", "color": "#0080ff"}, {"kind": "song", "song": "lamplit-shore", "arrangement": "Twice"}, {"kind": "placeholder", "title": "Not Downloaded"}, {"kind": "placeholder", "title": "Sermon"}, {"kind": "media", "media": "walk-in"}, {"kind": "placeholder", "title": "Bumper"}] else 1)' "$evidence/easter.out" \
+python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1])); sys.exit(0 if p.get("folder") == "Sundays" and [i | {"media": i["media"][:-17]} if "media" in i else i for i in p["items"]] == [{"kind": "header", "title": "Welcome", "color": "#0080ff"}, {"kind": "song", "song": "lamplit-shore", "arrangement": "Twice"}, {"kind": "placeholder", "title": "Not Downloaded"}, {"kind": "placeholder", "title": "Sermon"}, {"kind": "media", "media": "walk-in"}, {"kind": "placeholder", "title": "Bumper"}] else 1)' "$evidence/easter.out" \
   && ok "Easter Morning sits in the Sundays folder with its blue header, the song in the arrangement its item picks, the song not on this Mac and the sermon as placeholders, the walk-in as a media item and the gone bumper as a placeholder" || fail "Easter Morning: $(head -c 400 "$evidence/easter.out")"
 "$cli" playlist show midweek > "$evidence/midweek.out" 2>&1
-python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1])); sys.exit(0 if "folder" not in p and p["items"] == [{"kind": "song", "song": "plain-order"}, {"kind": "media", "media": "deck-still"}, {"kind": "media", "media": "walk-in"}, {"kind": "placeholder", "title": "Gone Loop"}, {"kind": "placeholder", "title": "Blank Deck"}] else 1)' "$evidence/midweek.out" \
-  && ok "Midweek, outside any folder, plays Plain Order, then the walk-in loop's still and walk-in in its order with its gone video as a placeholder, and the empty deck as a placeholder" || fail "Midweek: $(head -c 400 "$evidence/midweek.out")"
+python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1])); sys.exit(0 if "folder" not in p and [i | {"media": i["media"][:-17]} if "media" in i else i for i in p["items"]] == [{"kind": "song", "song": "plain-order"}, {"kind": "media", "media": "deck-still"}, {"kind": "media", "media": "walk-in"}, {"kind": "placeholder", "title": "Gone Loop"}, {"kind": "placeholder", "title": "Blank Deck"}] else 1)' "$evidence/midweek.out" \
+  && ok "Midweek, outside any folder, plays Plain Order, then the walk-in loop's still and walk-in in its order with its gone video as a placeholder and its switched-off slide left out, and the empty deck as a placeholder" || fail "Midweek: $(head -c 400 "$evidence/midweek.out")"
 "$cli" media list > "$evidence/media.out" 2>&1
-python3 -I -c 'import json,sys; m=sorted((x["id"], x["name"]) for x in json.load(open(sys.argv[1]))["media"]); sys.exit(0 if m == [("deck-still", "Deck Still"), ("walk-in", "Walk In")] else 1)' "$evidence/media.out" \
+python3 -I -c 'import json,sys; m=sorted((x["id"][:-17], x["name"]) for x in json.load(open(sys.argv[1]))["media"]); sys.exit(0 if m == [("deck-still", "Deck Still"), ("walk-in", "Walk In")] else 1)' "$evidence/media.out" \
   && ok "Media holds the walk-in and the loop's still from the workspace's Media folder, each once, and nothing from outside it" || fail "Media: $(head -c 400 "$evidence/media.out")"
 
 HOME="$mac" "$cli" propresenter bring "$workspace" > "$evidence/again.out" 2> "$evidence/again.err"

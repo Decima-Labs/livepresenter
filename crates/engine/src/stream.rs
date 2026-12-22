@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use crate::ffmpeg::{Encode, Tools};
 use crate::keychain::Item;
-use crate::record::Recorder;
+use crate::record::{CUT_OFF, Recorder};
 use crate::rtmp::{Health, Target};
 use crate::settings::Store;
 
@@ -323,33 +323,46 @@ impl Streamer {
     }
 
     /// Streams on when a stream was live moments before the engine stopped without meaning to, as
-    /// in a crash. Says whether one started.
-    pub fn resume(&self, tools: &Tools, size: (u32, u32)) -> bool {
-        let Ok(kept) = std::fs::read(&self.crashed) else {
-            return false;
+    /// in a crash, and has the status say it was cut off when it can't. Says whether one started.
+    pub fn resume(&self, tools: Option<&Tools>, size: (u32, u32)) -> bool {
+        let kept = match crate::tokens::read_if_present(&self.crashed) {
+            Ok(Some(kept)) => kept,
+            Ok(None) => return false,
+            Err(error) => {
+                tracing::warn!(%error, "couldn't read what was streaming before the engine stopped");
+                return false;
+            }
         };
         let gone = std::fs::metadata(&self.crashed)
             .and_then(|meta| meta.modified())
             .ok()
             .and_then(|at| at.elapsed().ok());
-        forget_crashed(&self.crashed);
         let Some(gone) = gone.filter(|gone| *gone <= RESUME_WITHIN) else {
             tracing::warn!("the engine stopped mid-stream too long ago to stream on");
+            self.tap.cut_off(CUT_OFF.to_owned());
             return false;
         };
+        forget_crashed(&self.crashed);
         let started = serde_json::from_slice(&kept)
             .map_err(|error| Refusal::Failed(error.to_string()))
-            .and_then(|start| self.start(tools, start, size));
+            .and_then(|start| {
+                let tools = tools
+                    .ok_or_else(|| Refusal::Failed("there is no FFmpeg to stream with".into()))?;
+                self.start(tools, start, size)
+            });
         match started {
             Ok(_) => tracing::warn!(?gone, "the engine stopped mid-stream; streaming on"),
             Err(ref refusal) => {
                 tracing::warn!(%refusal, "the engine stopped mid-stream and couldn't stream on");
+                self.tap
+                    .cut_off(format!("{CUT_OFF} and couldn't stream on: {refusal}"));
             }
         }
         started.is_ok()
     }
 
-    /// Ends the publisher first, so nothing more goes to the server, then the recorder feeding it.
+    /// Ends the publisher first, so nothing more goes to the server, then the recorder feeding it,
+    /// and forgets any trouble the server gave, as a stream ended on purpose has none to report.
     fn end(&self) {
         let going = self
             .going
@@ -361,9 +374,11 @@ impl Streamer {
         {
             tracing::warn!("the stream's publisher didn't stop in time");
         }
-        let _ = self.tap.stop();
-        let _going = self.going.lock().unwrap_or_else(PoisonError::into_inner);
+        let mut going = self.going.lock().unwrap_or_else(PoisonError::into_inner);
+        *going = None;
         forget_crashed(&self.crashed);
+        drop(going);
+        let _ = self.tap.stop();
     }
 
     /// # Errors
@@ -408,12 +423,11 @@ impl Taps {
         [&self.record, self.stream.tap()]
     }
 
-    /// The screens to draw a frame of on each change.
-    pub fn wanted(&self) -> Vec<RecordFeed> {
-        let mut feeds: Vec<RecordFeed> =
-            self.each().iter().filter_map(|tap| tap.wanted()).collect();
-        feeds.dedup();
-        feeds
+    /// The screens to draw a frame of on each change, and each frame's size.
+    pub fn wanted(&self) -> Vec<(RecordFeed, (u32, u32))> {
+        let mut wanted: Vec<_> = self.each().iter().filter_map(|tap| tap.wanted()).collect();
+        wanted.dedup();
+        wanted
     }
 
     pub fn send(&self, feed: RecordFeed, bgra: Vec<u8>, size: (u32, u32)) {

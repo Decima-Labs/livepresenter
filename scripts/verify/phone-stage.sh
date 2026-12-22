@@ -112,7 +112,8 @@ nothing="$(band_reads idle '[v.get("chords"), v.get("message"), v.get("timer"), 
 [ "$nothing" = "[None, None, None, None]" ] && ok "with nothing up, /state has no chords, message, timer or item up next" \
   || fail "idle /state: $nothing"
 
-code="$(post go /go --data-binary '{"playlist":"sunday","at":0}' -H "$(with "$desk")")"
+lan list GET '/playlist?playlist=sunday' -H "$(with "$desk")" > /dev/null
+code="$(post go /go --data-binary "$(jq_ 'json.dumps({"playlist": "sunday", "at": 0, "item": v["items"][0]["item"]})' < "$evidence/list.body")" -H "$(with "$desk")")"
 [ "$code" = 200 ] && ok "the desk phone puts the chorded song live from the playlist" || fail "go: $code $(head -c 300 "$evidence/go.body")"
 quiet stage note "Two more songs" && quiet timer add main "Main" --countdown 5:00 && quiet timer start main \
   && ok "a stage message is set and a 5:00 countdown runs" || fail "the stage message or timer: $(tail -c 300 "$log")"

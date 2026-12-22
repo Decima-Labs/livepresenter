@@ -36,6 +36,10 @@ const SUNG_DB: f32 = -40.0;
 const NO_SPEECH: f32 = 0.6;
 /// How long words stay heard after the model last heard any.
 const WORDS_FOR: Duration = Duration::from_secs(6);
+/// How long what was put up by hand stays up whatever is sung. Only a read that starts this long
+/// after counts, and it holds the last four seconds, so the line sung as the hand moved is never
+/// matched against the new slide.
+const HAND_WINS: Duration = Duration::from_secs(8);
 /// How long the engine waits before fetching or loading the model again after it failed.
 const RETRY: Duration = Duration::from_secs(30);
 const WORDS_MAX_CHARS: usize = 300;
@@ -58,9 +62,26 @@ struct Inner {
     audio: VecDeque<f32>,
     new: usize,
     model: SpeechState,
-    words: Option<(Instant, HeardWords)>,
+    words: Option<Reading>,
+    /// When anything but the singer last changed what is live.
+    hand: Option<Instant>,
     /// Set as the engine stops, so the thread lets go of the model before the process exits.
     stopping: bool,
+}
+
+struct Reading {
+    started: Instant,
+    ended: Instant,
+    words: HeardWords,
+}
+
+impl Inner {
+    /// What the model last read, while its words stay heard.
+    fn last_read(&self) -> Option<&Reading> {
+        self.words
+            .as_ref()
+            .filter(|read| self.listening && read.ended.elapsed() < WORDS_FOR)
+    }
 }
 
 impl Default for Speech {
@@ -74,6 +95,7 @@ impl Default for Speech {
                 new: 0,
                 model: SpeechState::Off,
                 words: None,
+                hand: None,
                 stopping: false,
             }),
             changed: Condvar::new(),
@@ -136,12 +158,27 @@ impl Speech {
         if !inner.listening {
             return (SpeechState::Off, None);
         }
-        let words = inner
-            .words
-            .as_ref()
-            .filter(|(at, _)| at.elapsed() < WORDS_FOR)
-            .map(|(_, words)| words.clone());
+        let words = inner.last_read().map(|read| read.words.clone());
         (inner.model.clone(), words)
+    }
+
+    /// Notes that something other than the singer is changing what is live.
+    pub fn moved_by_hand(&self) {
+        self.lock().hand = Some(Instant::now());
+    }
+
+    /// The words the singer may move the live slide by: those heard, unless a hand moved it too
+    /// lately for them to be about what is up now.
+    pub fn sung(&self) -> Option<HeardWords> {
+        let inner = self.lock();
+        inner
+            .last_read()
+            .filter(|read| {
+                inner
+                    .hand
+                    .is_none_or(|hand| read.started.duration_since(hand) >= HAND_WINS)
+            })
+            .map(|read| read.words.clone())
     }
 
     /// Starts the thread that fetches and loads the model into `dir` once something is chosen,
@@ -229,6 +266,7 @@ impl Speech {
             }
             inner.new = 0;
             let choice = inner.choice;
+            let started = Instant::now();
             let window: Vec<f32> = inner.audio.iter().copied().collect();
             drop(inner);
             if peak_db(&window) < SUNG_DB {
@@ -238,7 +276,11 @@ impl Speech {
                 Ok(Some(words)) => {
                     let mut inner = self.lock();
                     if inner.choice == choice {
-                        inner.words = Some((Instant::now(), words));
+                        inner.words = Some(Reading {
+                            started,
+                            ended: Instant::now(),
+                            words,
+                        });
                         self.heard_new.notify_one();
                     }
                 }

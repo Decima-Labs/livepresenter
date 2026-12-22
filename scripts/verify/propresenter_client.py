@@ -5,13 +5,16 @@ every message has been acted on by the time it quits. It prints each message the
 per line, and `closed` once the engine closes. A refused handshake prints `refused <status>` and the
 body, and exits 3.
 
-  propresenter_client.py <port> [--host <ip>] [--origin <url>] [--ping] [--idle] [--stay] [--after <file>] <message>...
+  propresenter_client.py <port> [--host <ip>] [--origin <url>] [--ping] [--idle] [--stay] [--mute] [--after <file>] [--then <file> <message>] <message>...
 
 --host connects to that address of this Mac instead of 127.0.0.1, as a computer on the network does;
 --ping sends a WebSocket ping before the messages, as a keepalive can; --idle sends nothing, prints `open`
 once the WebSocket opens and waits for the engine to close it, as a computer without a key can;
 --stay sends the messages and then waits for the engine to close, as a connection left open does; --after
-prints `open` once the WebSocket opens and waits for <file> to exist before sending, as a slow sign-in does.
+prints `open` once the WebSocket opens and waits for <file> to exist before sending, as a slow sign-in does; --then
+sends the messages, waits for <file> to exist, sends its own message and closes, as a button pressed after a quiet
+stretch does. It answers the engine's pings, as Companion's WebSocket does by itself, unless --mute is given, as a
+computer that dropped off the network can't.
 """
 
 import base64
@@ -19,6 +22,7 @@ import os
 import socket
 import struct
 import sys
+import threading
 import time
 
 args = sys.argv[1:]
@@ -26,9 +30,9 @@ port = int(args.pop(0))
 host = "127.0.0.1"
 origin = None
 ping = idle = False
-stay = False
-after = None
-while args[:1] in (["--host"], ["--origin"], ["--ping"], ["--idle"], ["--stay"], ["--after"]):
+stay = mute = False
+after = then = None
+while args[:1] in (["--host"], ["--origin"], ["--ping"], ["--idle"], ["--stay"], ["--mute"], ["--after"], ["--then"]):
     flag = args.pop(0)
     if flag == "--host":
         host = args.pop(0)
@@ -40,10 +44,14 @@ while args[:1] in (["--host"], ["--origin"], ["--ping"], ["--idle"], ["--stay"],
         stay = True
     elif flag == "--after":
         after = args.pop(0)
+    elif flag == "--mute":
+        mute = True
+    elif flag == "--then":
+        then = (args.pop(0), args.pop(0))
     else:
         idle = True
 
-sock = socket.create_connection((host, port), timeout=None if stay or after else 15 if idle else 10)
+sock = socket.create_connection((host, port), timeout=None if stay or after or then else 15 if idle else 10)
 key = base64.b64encode(os.urandom(16)).decode()
 head = (
     f"GET /remote HTTP/1.1\r\nHost: {host}:{port}\r\nUpgrade: websocket\r\nConnection: Upgrade\r\n"
@@ -140,12 +148,25 @@ if ping:
     send(0x9, b"still there")
 for message in args:
     send(0x1, message.encode())
-if not stay:
+
+
+def press_later():
+    while not os.path.exists(then[0]):
+        time.sleep(0.05)
+    send(0x1, then[1].encode())
+    send(0x8, b"")
+
+
+if then:
+    threading.Thread(target=press_later, daemon=True).start()
+elif not stay:
     send(0x8, b"")
 try:
     for opcode, payload in frames():
         if opcode == 0x1:
             print(payload.decode(), flush=True)
+        elif opcode == 0x9 and not mute:
+            send(0xA, payload)
         elif opcode == 0x8:
             break
 except (EOFError, OSError):

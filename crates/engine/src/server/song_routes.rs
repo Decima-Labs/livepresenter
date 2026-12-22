@@ -12,7 +12,7 @@ use livepresenter_api::propresenter::{self, PRO_FILE_MAX_BYTES, ProImport};
 use livepresenter_api::song_find::{SONG_HITS_DEFAULT, SONG_HITS_MAX, SongFind};
 use livepresenter_api::songs::Song;
 use livepresenter_api::songselect::{self, SongImport};
-use livepresenter_api::{ProblemCode, Scope, routes};
+use livepresenter_api::{LIBRARY_BODY_MAX_BYTES, ProblemCode, Scope, routes};
 
 use super::{Access, Shared, guarded, object_body, problem};
 use crate::merge::MergeFault;
@@ -24,8 +24,9 @@ type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
 
 pub(super) fn routes() -> Router<Shared> {
     let write = |route| guarded(Access::Scope(Scope::LibraryWrite), route);
+    let whole = || DefaultBodyLimit::max(LIBRARY_BODY_MAX_BYTES);
     Router::new()
-        .route(routes::SONGS, write(post(add)))
+        .route(routes::SONGS, write(post(add).layer(whole())))
         .route(routes::SONGSELECT_IMPORT, write(post(import)))
         .route(
             routes::PROPRESENTER_IMPORT,
@@ -47,8 +48,9 @@ pub(super) fn routes() -> Router<Shared> {
         )
         .route(
             routes::SONG,
-            guarded(Access::Scope(Scope::LibraryRead), get(show))
-                .merge(write(axum::routing::put(update).delete(delete))),
+            guarded(Access::Scope(Scope::LibraryRead), get(show)).merge(write(
+                axum::routing::put(update).delete(delete).layer(whole()),
+            )),
         )
 }
 

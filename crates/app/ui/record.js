@@ -18,6 +18,37 @@ function recordBytes(bytes) {
   return `${Math.max(1, Math.round(bytes / 1e3))} KB`;
 }
 
+// A recording or stream that stopped by itself stays named by On Air and in the status bar, in every mode, until the
+// operator clicks it or another starts, so the loss is found during the service rather than after it.
+const stops = {
+  record: { name: "Recording", line: "", key: "", seen: "" },
+  stream: { name: "Stream", line: "", key: "", seen: "" },
+};
+
+// Takes what the engine last said of one, and says whether to warn that it stopped.
+function stoppedItself(stop, going, status) {
+  stop.key = `${status.problem} ${status.last_file}`;
+  if (going) stop.seen = "";
+  stop.line = !going && status.problem && stop.seen !== stop.key ? `${stop.name} stopped: ${status.problem}` : "";
+  const lines = Object.values(stops).map((each) => each.line).filter(Boolean);
+  const button = $("#stoppedOut");
+  button.hidden = !lines.length;
+  put(button.querySelector("[data-text]"), lines.join(" · "));
+  button.title = [...lines, "Opens Setup › Record & stream"].join("\n");
+  if (lines.length) announce("stopped", lines.join(". "), true);
+  else heard.delete("stopped");
+  return stop.line !== "";
+}
+
+$("#stoppedOut").addEventListener("click", () => {
+  if (locked()) return;
+  for (const stop of Object.values(stops)) stop.seen = stop.key;
+  setMode("setup");
+  showPane("record");
+  renderRecord();
+  renderStream();
+});
+
 async function loadRecord() {
   try {
     app.recorder = await invoke("record");
@@ -31,8 +62,10 @@ function renderRecord() {
   const rec = app.recorder;
   if (!rec) return;
   const going = rec.fault ? null : rec.recording;
-  $("#recPill").hidden = !going;
-  if (going) put($("#recPillTime"), `REC ${recordClock(going.seconds)}`);
+  const stopped = stoppedItself(stops.record, going, rec);
+  $("#recPill").hidden = !(going || stopped);
+  $("#recPill").dataset.state = stopped ? "stopped" : "";
+  if (going || stopped) put($("#recPillTime"), stopped ? "REC stopped" : `REC ${recordClock(going.seconds)}`);
   if (rec.fault) {
     put($("#recDisk"), faultText(rec.fault));
     return;

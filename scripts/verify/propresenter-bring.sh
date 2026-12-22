@@ -7,7 +7,9 @@
 # one whose file is still at its saved path, one whose file moved under the brought folder's Media, both cues of one
 # file sharing a single import, and one whose file is nowhere kept as a placeholder. Each file gets a row saying what happened and what it left out. A damaged song, an oversized one and a
 # damaged playlist file get a refusal that quotes nothing, while hidden files, links and FIFOs are passed over. A
-# second run leaves every song, playlist and media file as it is. A ProPresenter 6 `.pro6` that names no title is brought over
+# second run leaves every song, playlist and media file as it is. Songs, playlists and pictures that share a name, or
+# have one with no Latin letters, each come over apart, then and when more are added since, even one that sorts first
+# or takes the place of a file already brought. A ProPresenter 6 `.pro6` that names no title is brought over
 # under its file's name.
 # Paths: ^crates/cli/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
@@ -177,6 +179,52 @@ midweek = playlist("Midweek", 1, items=[item("Plain", presentation_local("Librar
 root = playlist("root", 4, children=[playlist("Sundays", 2, children=[easter]), midweek])
 put(os.path.join(lists, "Presentation"), ld(1, ld(1, "made-up app info")) + vi(2, 1) + ld(3, root))
 put(os.path.join(lists, "Stage"), ld(3, b"MARKER") + b"\xff" * 11 + b"\x01")
+
+# A second library, whose songs, playlists and pictures share names.
+d = os.path.join(sys.argv[1], "Clashes")
+
+def made(path, data):
+    os.makedirs(os.path.dirname(os.path.join(d, path)), exist_ok=True)
+    put(os.path.join(d, path), data)
+
+def worded(words, title=""):
+    return ld(3, title) + (ld(14, ld(3, title)) if title else b"") + group("G-1", "Verse 1", "C-1") + cue("C-1", words)
+
+made("Libraries/Default/Tide Song (Acoustic).pro", worded("Acoustic tide words", "Tide Song"))
+made("Libraries/Default/Tide Song.pro", worded("Full band tide words", "Tide Song"))
+for library in ("Evening", "Morning"):
+    made(f"Libraries/{library}/Quay.pro", worded(f"{library} quay words"))
+    made(f"Libraries/{library}/Shared.pro", worded("The same words in both"))
+for n, picture in enumerate(("A/Slide1", "B/Slide1", "C/Slide1", "A/환영", "A/광고")):
+    made(f"Media/{picture}.png", png(40 * n, 90, 200))
+there = "file:///Users/someone/Documents/ProPresenter/"
+song = lambda path: item(path, presentation_url(there + "Libraries/" + path.replace(" ", "%20") + ".pro"))
+picture = lambda path, kind="png": item(path, media_cue("Q-" + path, there + f"Media/{path}.{kind}"))
+january = playlist("January", 2, children=[playlist("Sunday Morning", 1, items=[
+    song("Default/Tide Song"), song("Default/Tide Song (Acoustic)"), song("Morning/Quay"), song("Evening/Quay"), song("Morning/Shared")])])
+february = playlist("February", 2, children=[playlist("Sunday Morning", 1, items=[
+    picture("B/Slide1"), picture("A/Slide1"), picture("A/환영"), picture("A/광고")])])
+march = playlist("March", 2, children=[playlist("Sunday Morning", 1, items=[picture("C/Slide1"), picture("A/Slide1")])])
+korean = [playlist("주일 예배", 1, items=[song("Default/Tide Song")]), playlist("수요 예배", 1, items=[song("Morning/Quay")])]
+made("Playlists/Presentation", ld(3, playlist("root", 4, children=[january, february, *korean])))
+put(os.path.join(sys.argv[1], "later"), ld(3, playlist("root", 4, children=[march, january, february, *korean])))
+
+# One church's library a week apart: a playlist is added that plays the other of two pictures with one name and a new
+# song with an old one's title, and another song and picture take the place of last week's.
+for week in (1, 2):
+    d = os.path.join(sys.argv[1], f"Week {week}")
+    made("Libraries/Default/Grace Original.pro", worded("Grace on the water\\line Grace on the shore\\line With the choir\\line Full band", "Harbour Grace"))
+    made("Libraries/Default/Hymn One.pro", worded("Sing low\\line Brass", "Evening Hymn"))
+    made("Libraries/Default/Dawn.pro", worded(("Old dawn words", "New daybreak lines")[week - 1]))
+    for path, red in (("Assets/Welcome.png", 10), ("Assets/Welcome.jpeg", 40), ("A/Slides/1.png", 20), ("B/Slides/1.png", 50), ("Wk/Slide1.png", 30 * week)):
+        made(f"Media/{path}", png(red, 90, 10))
+    weeks = [playlist("Week 1", 1, items=[song("Default/Grace Original"), song("Default/Hymn One"), picture("Assets/Welcome"), picture("A/Slides/1"), picture("Wk/Slide1")])]
+    if week == 2:
+        made("Libraries/Default/Grace Acoustic.pro", worded("Grace on the water\\line Grace on the shore\\line Softly", "Harbour Grace"))
+        made("Libraries/Default/Hymn Alto.pro", worded("Sing low\\line Strings", "Evening Hymn"))
+        weeks.append(playlist("Week 2", 1, items=[song("Default/Grace Acoustic"), song("Default/Grace Original"), song("Default/Dawn"), song("Default/Hymn Alto"), song("Default/Hymn One"),
+            picture("Assets/Welcome", "jpeg"), picture("B/Slides/1"), picture("Wk/Slide1"), picture("Assets/Welcome")]))
+    made("Playlists/Presentation", ld(3, playlist("root", 4, children=weeks)))
 PY
 
 LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
@@ -220,10 +268,10 @@ python3 -I -c 'import json,sys; ids=sorted(s["id"] for s in json.load(open(sys.a
 python3 -I -c '
 import json, sys
 p = json.load(open(sys.argv[1]))
-sys.exit(0 if p.get("folder") == "Sundays" and p["items"] == [{"kind": "header", "title": "Welcome"}, {"kind": "song", "song": "lamplit-shore", "arrangement": "Twice"}, {"kind": "song", "song": "lamplit-shore"}, {"kind": "placeholder", "title": "Gone Song"}, {"kind": "placeholder", "title": "Sermon"}, {"kind": "header", "title": "Response", "color": "#ff8000"}, {"kind": "media", "media": "countdown-loop"}, {"kind": "media", "media": "walk-in"}, {"kind": "media", "media": "countdown-loop"}, {"kind": "placeholder", "title": "Bumper"}] else 1)' "$evidence/easter.out" \
+sys.exit(0 if p.get("folder") == "Sundays" and [i | {"media": i["media"][:-17]} if "media" in i else i for i in p["items"]] == [{"kind": "header", "title": "Welcome"}, {"kind": "song", "song": "lamplit-shore", "arrangement": "Twice"}, {"kind": "song", "song": "lamplit-shore"}, {"kind": "placeholder", "title": "Gone Song"}, {"kind": "placeholder", "title": "Sermon"}, {"kind": "header", "title": "Response", "color": "#ff8000"}, {"kind": "media", "media": "countdown-loop"}, {"kind": "media", "media": "walk-in"}, {"kind": "media", "media": "countdown-loop"}, {"kind": "placeholder", "title": "Bumper"}] else 1)' "$evidence/easter.out" \
   && ok "Easter Morning sits in the Sundays folder with the song in the arrangement its item picks, again in its own order where the item names an arrangement the song lacks, the missing song and the sermon as placeholders, the media cues as media items, the gone bumper as a placeholder, and its headers in place, Response in its orange" || fail "Easter Morning: $(head -c 400 "$evidence/easter.out")"
 "$cli" media list > "$evidence/media.out" 2>&1
-python3 -I -c 'import json,sys; m=sorted((x["id"], x["name"]) for x in json.load(open(sys.argv[1]))["media"]); sys.exit(0 if m == [("countdown-loop", "Countdown Loop"), ("walk-in", "Walk In")] else 1)' "$evidence/media.out" \
+python3 -I -c 'import json,sys; m=sorted((x["id"][:-17], x["name"]) for x in json.load(open(sys.argv[1]))["media"]); sys.exit(0 if m == [("countdown-loop", "Countdown Loop"), ("walk-in", "Walk In")] else 1)' "$evidence/media.out" \
   && ok "Media holds the countdown from its saved path and the walk-in found under the moved folder's Media, each once" || fail "Media: $(head -c 400 "$evidence/media.out")"
 "$cli" playlist show midweek > "$evidence/midweek.out" 2>&1
 python3 -I -c 'import json,sys; p=json.load(open(sys.argv[1])); sys.exit(0 if "folder" not in p and p["items"] == [{"kind": "song", "song": "plain-order"}] else 1)' "$evidence/midweek.out" \
@@ -240,6 +288,82 @@ sys.exit(0 if rows.get("Libraries/Default/Lamplit Shore.pro") == "Lamplit Shore 
 "$cli" media list > "$evidence/media-again.out" 2>&1
 python3 -I -c 'import json,sys; sys.exit(0 if len(json.load(open(sys.argv[1]))["media"]) == 2 else 1)' "$evidence/media-again.out" \
   && ok "the second run brings no media file twice" || fail "Media after the second run: $(head -c 400 "$evidence/media-again.out")"
+
+# Brings a library and keeps what the engine then holds: every playlist, song and media item.
+brought() {
+  "$cli" propresenter bring "$files/$2" > "$evidence/$1.out" 2> "$evidence/$1.err"
+  "$cli" playlist list > "$evidence/$1-playlists.out" 2>&1
+  "$cli" media list > "$evidence/$1-media.out" 2>&1
+  for id in $("$cli" song list | python3 -I -c 'import json,sys; print(" ".join(s["id"] for s in json.load(sys.stdin)["songs"]))'); do "$cli" song show "$id"; done > "$evidence/$1-songs.out" 2>&1
+}
+# Every playlist of the clashing library, each song as its words and each picture as its name in Media.
+clashes() {
+  brought "$1" Clashes
+  python3 -I - "$evidence/$1" "$2" "$3" "$4" > "$evidence/$1-check.txt" <<'PY'
+import json, sys
+at, new, songs, pictures = sys.argv[1:]
+said = [r["said"] for r in json.load(open(at + ".out"))]
+playing = {s["id"]: s["sections"][0]["text"] for s in map(json.loads, open(at + "-songs.out"))}
+playing |= {m["id"]: m["name"] for m in json.load(open(at + "-media.out"))["media"]}
+lists = {}
+for p in json.load(open(at + "-playlists.out"))["playlists"]:
+    lists.setdefault((p.get("folder"), p["name"]), []).append([playing.get(i.get("song") or i.get("media")) for i in p["items"]])
+want = {
+    ("January", "Sunday Morning"): [["Full band tide words", "Acoustic tide words", "Morning quay words", "Evening quay words", "The same words in both"]],
+    ("February", "Sunday Morning"): [["Slide1", "Slide1 (A)", "환영", "광고"]],
+    (None, "주일 예배"): [["Full band tide words"]],
+    (None, "수요 예배"): [["Morning quay words"]],
+}
+if new == "March":
+    want["March", "Sunday Morning"] = [["Slide1 (C)", "Slide1 (A)"]]
+bad = [f"{k}: {lists.get(k)}" for k, v in want.items() if lists.get(k) != v]
+added = lambda what: sum(row.startswith("Added") and what in row for row in said)
+if (added("to Songs"), added("playlist")) != (int(songs), {"all": 4, "March": 1, "none": 0}[new]):
+    bad.append(f"rows {said}")
+if len(playing) != 3 + 2 + 5 + int(pictures):
+    bad.append(f"songs and media {sorted(playing)}")
+print("ok" if not bad else "; ".join(bad))
+PY
+  [ "$(cat "$evidence/$1-check.txt")" = ok ]
+}
+clashes clash all 5 4 \
+  && ok "songs with one title, songs, playlists and pictures of one name, and playlists and pictures named in Korean each come over apart, each playlist playing its own, while a song filed in two libraries comes once" || fail "names that clash: $(head -c 900 "$evidence/clash-check.txt" "$evidence/clash.err")"
+clashes clash-again none 0 4 \
+  && ok "bringing them again adds nothing" || fail "names that clash, again: $(head -c 900 "$evidence/clash-again-check.txt")"
+setup cp "$files/later" "$files/Clashes/Playlists/Presentation"
+clashes clash-later March 0 5 \
+  && ok "a playlist added since, ahead of those of its name and with a picture of a name already here, comes over with its own picture" || fail "a later playlist: $(head -c 900 "$evidence/clash-later-check.txt")"
+
+# Between the two weeks a volunteer mends a line of each of two songs and files the playlist. The hymn's was the only
+# line telling its two files apart, so the mended one is taken for neither.
+brought week-one "Week 1"
+for id in harbour-grace evening-hymn; do
+  "$cli" song show "$id" > "$evidence/unmended.out" 2>> "$evidence/mend.err"
+  setup_to "$files/mended.json" sed 's/With the choir/WITH THE CHOIR/; s/Full band/Whole band/; s/Brass/Horns/' "$evidence/unmended.out"
+  "$cli" song update "$files/mended.json" > "$evidence/mend.out" 2>> "$evidence/mend.err" || fail "mending $id: $(head -c 300 "$evidence/mend.err")"
+done
+"$cli" playlist folder week-1 Mine >> "$evidence/mend.out" 2>> "$evidence/mend.err" || fail "filing a playlist: $(head -c 300 "$evidence/mend.err")"
+brought week-two "Week 2"
+brought week-two-again "Week 2"
+python3 -I - "$evidence" > "$evidence/weeks-check.txt" <<'PY'
+import json, sys
+bad = []
+for bring in ("week-two", "week-two-again"):
+    at = f"{sys.argv[1]}/{bring}"
+    said = [r["said"] for r in json.load(open(at + ".out"))]
+    playing = {s["id"]: s["sections"][0]["text"].split("\n")[-1] for s in map(json.loads, open(at + "-songs.out"))}
+    playing |= {m["id"]: m["name"] for m in json.load(open(at + "-media.out"))["media"]}
+    lists = [(p["name"], p.get("folder", ""), [playing.get(i.get("song") or i.get("media")) for i in p["items"]])
+             for p in json.load(open(at + "-playlists.out"))["playlists"] if p["name"].startswith("Week")]
+    want = [("Week 1", "Mine", ["Whole band", "Horns", "Welcome", "1", "Slide1 (Wk)"]),
+            ("Week 2", "", ["Softly", "Whole band", "New daybreak lines", "Strings", "Brass", "Welcome (Assets)", "1 (Slides)", "Slide1 (Wk) (2)", "Welcome"])]
+    added = sorted(row.split(".")[0] for row in said if row.startswith("Added"))
+    if sorted(lists) != want or added != (["Added Dawn (Default) to Songs", "Added Grace Acoustic to Songs", "Added Hymn Alto to Songs", "Added Hymn One to Songs", "Added playlist Week 2 with 9 items, 4 media cues in Media"] if bring == "week-two" else []):
+        bad.append(f"{bring} plays {lists} and says {said}")
+print("ok" if not bad else "; ".join(bad))
+PY
+[ "$(cat "$evidence/weeks-check.txt")" = ok ] \
+  && ok "a week later a song and pictures sharing a name with last week's, or put in their place, come over and are what the new playlist plays, a song mended since and a playlist filed since stay as they are, a mended song that either of two files could be is taken for neither, and bringing it once more adds nothing" || fail "a week later: $(head -c 1500 "$evidence/weeks-check.txt")"
 
 "$cli" propresenter bring "$files/absent" > "$evidence/absent.out" 2> "$evidence/absent.err"
 code=$?

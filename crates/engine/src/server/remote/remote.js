@@ -3,6 +3,8 @@ const $ = (id) => document.getElementById(id);
 const PICKED = "livepresenter.playlist";
 let polling = null;
 let shown = null;
+let list = null;
+let tappable = [];
 let listed = null;
 let from = null;
 let looks = null;
@@ -65,6 +67,7 @@ function show(now) {
   else markProps();
   if (control && listed === null) loadPlaylists();
   else if (control && from && from.playlist !== shown) openPlaylist(from.playlist);
+  else if (control && shown && now.list && now.list !== list) openPlaylist(shown);
   else mark();
   if (!polling) polling = setInterval(refresh, 1500);
 }
@@ -105,7 +108,7 @@ async function answer(response) {
 
 async function refresh() {
   try {
-    const response = await call("/state");
+    const response = await call(shown ? `/state?playlist=${encodeURIComponent(shown)}` : "/state");
     if (response.status === 401) return signedOut();
     if (response.ok) show(await response.json());
   } catch {
@@ -130,9 +133,11 @@ async function openPlaylist(id) {
   $("playlistPick").value = id;
   const response = await call(`/playlist?playlist=${encodeURIComponent(id)}`);
   if (!response.ok || shown !== id) return;
-  const { items } = await response.json();
+  const { items, list: read } = await response.json();
+  list = read;
+  tappable = items;
   $("items").replaceChildren(
-    ...items.map((title, at) => {
+    ...items.map(({ title }, at) => {
       const item = document.createElement("li");
       const button = document.createElement("button");
       button.type = "button";
@@ -226,7 +231,8 @@ $("playlistPick").addEventListener("change", (event) => {
 $("items").addEventListener("click", async (event) => {
   const button = event.target.closest("button");
   if (!button || !shown) return;
-  answer(await call("/go", { playlist: shown, at: Number(button.dataset.at) }));
+  const at = Number(button.dataset.at);
+  answer(await call("/go", { playlist: shown, at, item: tappable[at].item }));
 });
 
 $("looks").addEventListener("click", async (event) => {

@@ -4,7 +4,9 @@
 # counts up there and in a REC pill by On Air that stays when the operator goes back to the show, the size line names
 # the FFmpeg encoder and frames held, and the feed and quality can't change while it records. Stop finishes the movie,
 # names it as the last recording and hides the pill, and the movie holds HEVC video and AAC sound. A recording started
-# from the CLI shows in the app too.
+# from the CLI shows in the app too. A recording whose encoder dies is named in the status bar and by On Air as
+# stopped, with why, in the show and in Setup, said to a screen reader without moving the focus; it stays until
+# clicked, which opens Setup › Record, or until the next recording starts, and an ordinary Stop warns of nothing.
 # Paths: ^crates/engine/
 # Paths: ^crates/api/
 # Paths: ^crates/cli/
@@ -13,7 +15,7 @@
 export LIVEPRESENTER_HEADLESS=1
 loop=app-record
 usage="usage: scripts/verify/app-record.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, records the audience screen from Setup › Record and checks the button, the time, the disk space, the REC pill and the finished movie"
-snap='const x=(s)=>($(s)||{}).textContent||"";const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",setupBtn:!!$(".modes [data-mode=setup]"),pane:v("#setup")&&v("#pane-record"),run:v("#run"),folder:x("#recFolder"),disk:x("#recDisk"),btn:x("#recBtn"),pressed:$("#recBtn").getAttribute("aria-pressed"),time:x("#recTime"),size:x("#recSize"),pill:v("#recPill")?x("#recPillTime"):"",last:v("#recLast")?x("#recLast"):"",err:v("#recErr")?x("#recErr"):"",locked:$("#recFeed").disabled&&$("#recFormat").disabled}'
+snap='const x=(s)=>($(s)||{}).textContent||"";const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",setupBtn:!!$(".modes [data-mode=setup]"),pane:v("#setup")&&v("#pane-record"),run:v("#run"),folder:x("#recFolder"),disk:x("#recDisk"),btn:x("#recBtn"),pressed:$("#recBtn").getAttribute("aria-pressed"),time:x("#recTime"),size:x("#recSize"),pill:v("#recPill")?x("#recPillTime"):"",last:v("#recLast")?x("#recLast"):"",err:v("#recErr")?x("#recErr"):"",locked:$("#recFeed").disabled&&$("#recFormat").disabled,pillState:$("#recPill").dataset.state||"",warned:v("#stoppedOut")?x("#stoppedOut"):"",said:x("#said"),focus:document.activeElement?.dataset.mode||document.activeElement?.id||""}'
 read -r _ _ ffmpeg_cache < <("$(git rev-parse --show-toplevel)/scripts/lgpl-ffmpeg.sh") || { echo "$loop: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
@@ -40,7 +42,7 @@ ask show 'd.$(".modes [data-mode=run]").click();await d.until(s=>s.run&&s.pill>=
 
 ask stopped 'd.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=record]").click();await d.until(s=>s.pane);d.$("#recBtn").click();await d.until(s=>s.btn==="Record"&&s.last!=="")'
 file="$(ui stopped last)"; file="${file#Last recording: }"
-[ "$(ui stopped pill)" = "" ] && [ "$(ui stopped time)" = 0:00:00 ] && [[ "$file" == "$movies/LivePresenter "*.mov ]] && [ -s "$file" ] \
+[ "$(ui stopped pill)" = "" ] && [ "$(ui stopped warned)" = "" ] && [ "$(ui stopped time)" = 0:00:00 ] && [[ "$file" == "$movies/LivePresenter "*.mov ]] && [ -s "$file" ] \
   && ok "Stop finishes $file and hides the pill" || fail "after Stop: $(cat "$evidence/stopped.json")"
 "$ffmpeg_cache/bin/ffprobe" -v error -show_entries stream=codec_type,codec_name -of json "$file" > "$evidence/probe.json" 2>> "$log"
 holds "$evidence/probe.json" '[(s["codec_type"],s["codec_name"]) for s in r["streams"]]==[("video","hevc"),("audio","aac")]' \
@@ -51,5 +53,32 @@ ask cli 'await d.until(s=>s.btn==="Stop"&&s.pill.startsWith("REC "))'
 [ "$(ui cli locked)" = True ] && ok "a recording started from the CLI shows in the app: $(ui cli pill)" || fail "a CLI recording in the app: $(cat "$evidence/cli.json")"
 setup_to /dev/null "$cli" record stop
 ask cli-stopped 'await d.until(s=>s.btn==="Record"&&s.pill==="")'
+
+# kill_encoder: kills the FFmpeg of this loop's own engine, as a full disk or a crash would end it
+kill_encoder() { stop_pid -KILL $(pgrep -P "$engine_pid" -f "f32le -ac 2 -ar 48000 -i unix:"); }
+setup_to /dev/null "$cli" record start
+ask dying 'd.$(".modes [data-mode=run]").click();d.$(".modes [data-mode=run]").focus();await d.until(s=>s.run&&s.pill>="REC 0:00:01"&&s.warned==="")'
+kill_encoder
+ask died 'await d.until(s=>s.warned!=="")'
+[ "$(ui died run)" = True ] && [[ "$(ui died warned)" == "Recording stopped: "?* ]] && [ "$(ui died pill)" = "REC stopped" ] && [ "$(ui died pillState)" = stopped ] \
+  && [ "$(ui died said)" = "$(ui died warned)" ] && [ "$(ui dying focus)" = run ] && [ "$(ui died focus)" = run ] \
+  && ok "a recording whose encoder dies is named in the show, by On Air and in the status bar, with the focus left alone: $(ui died warned)" \
+  || fail "a recording whose encoder died: $(cat "$evidence/dying.json" "$evidence/died.json")"
+ask kept 'd.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=sound]").click();await d.hold(6000)'
+[ -n "$(ui kept warned)" ] && [ "$(ui kept warned)" = "$(ui died warned)" ] && ok "the warning stays, in Setup too" || fail "the warning after a while: $(cat "$evidence/kept.json")"
+ask opened-warning 'd.$("#stoppedOut").click();await d.until(s=>s.pane&&s.warned===""&&s.pill==="");await d.hold(2000)'
+[ "$(ui opened-warning warned)" = "" ] && [[ "$(ui opened-warning last)" == "Stopped on its own: "* ]] \
+  && ok "clicking it opens Setup › Record, which says $(ui opened-warning last), and clears it" || fail "clicking the warning: $(cat "$evidence/opened-warning.json")"
+setup_to /dev/null "$cli" record start
+ask again 'await d.until(s=>s.btn==="Stop"&&s.pill.startsWith("REC 0:"))'
+kill_encoder
+ask died-again 'await d.until(s=>s.warned!=="")'
+setup_to /dev/null "$cli" record start
+ask restarted 'await d.until(s=>s.btn==="Stop"&&s.pill.startsWith("REC 0:"))'
+[ -n "$(ui died-again warned)" ] && [ "$(ui restarted warned)" = "" ] && [ "$(ui restarted pillState)" = "" ] \
+  && ok "the next one that dies warns again, and starting another clears it" || fail "a second death: $(cat "$evidence/died-again.json" "$evidence/restarted.json")"
+setup_to /dev/null "$cli" record stop
+ask ended 'await d.until(s=>s.btn==="Record"&&s.pill==="")'
+[ "$(ui ended warned)" = "" ] || fail "an ordinary stop warns: $(ui ended warned)"
 
 finish

@@ -3,7 +3,8 @@
 # signs, or takes a shipped one with `--dmg`, which must also pass Gatekeeper as notarized. It mounts the image,
 # copies the app to a scratch home as a user does, and checks the app starts the engine from Contents/Helpers with no window, the
 # API, CLI and MCP answer, the engine outlives the app and runs the bundled LGPL FFmpeg, the licences, FFmpeg source
-# offer, fonts and every bundled Bible are inside, the
+# offer, fonts and every bundled Bible are inside, the hardened app, engine and ffmpeg each hold the camera and sound
+# input entitlements as `release.sh` signs them, the
 # bundled engine lists each Bible and reads John 3:16 from it, the app says why it uses the local network, the hardened engine loads the DeckLink shim and says Desktop Video
 # is missing, refuses the shim once it is changed after signing and, when the engine is team-signed as a release is,
 # once it is re-signed ad hoc, and `livepresenter install` links the CLI onto a PATH, refusing a folder others can
@@ -24,7 +25,7 @@
 # Paths: ^scripts/release\.sh$
 # Paths: ^scripts/notarized\.sh$
 # Paths: ^scripts/(assemble-app|app-icon)\.sh$
-# Paths: ^scripts/(decklink-shim\.sh|(engine|ffmpeg)\.entitlements)$
+# Paths: ^scripts/(decklink-shim\.sh|(app|engine|ffmpeg)\.entitlements)$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/bundle.sh [--bin <dir> | --dmg <LivePresenter.dmg>]: on a scratch home, mounts a LivePresenter disk image and copies the app out of it as a user does, then opens the app headless and proves it starts the engine beside it with no window, that the API, CLI and MCP answer, that the engine outlives the app and runs the bundled LGPL FFmpeg, that the licences, source offer, fonts, Bibles and DeckLink shim are inside, that DeckLink says Desktop Video is missing, that install links the CLI and refuses unsafe folders and read-only volumes, and that the administrator install path's elevated retry refuses world-writable, ACL-open and symlink destinations while linking into a private folder, and that a same-user forged FFmpeg cache checksum is refused. --bin (target/debug by default) builds the image from that build with scripts/assemble-app.sh, signed ad hoc as release.sh signs; --dmg checks a shipped image and also needs Gatekeeper to accept it and its app as notarized via spctl -a -vv"
@@ -86,7 +87,7 @@ if [ -z "$dmg" ]; then
     [ "$(basename "$binary")" = ffmpeg ] && entitlements=(--entitlements "$root/scripts/ffmpeg.entitlements")
     setup codesign --force --sign - --options runtime ${entitlements[@]+"${entitlements[@]}"} "$binary"
   done
-  setup codesign --force --sign - --options runtime "$built"
+  setup codesign --force --sign - --options runtime --entitlements "$root/scripts/app.entitlements" "$built"
   setup mkdir -p "$scratch/image"
   setup ditto "$built" "$scratch/image/LivePresenter.app"
   setup ln -s /Applications "$scratch/image/Applications"
@@ -164,16 +165,21 @@ as_user "$cli" media import "$scratch/clip.mov" --id bundle-clip > "$evidence/me
   && ok "the bundled ffmpeg and ffprobe are LGPL 2.1 builds, and the engine probes an imported video with them" \
   || fail "bundled FFmpeg: lgpl=$lgpl, import $(head -c 300 "$evidence/media-import.json") $(head -c 300 "$evidence/media-import.err")"
 
-camera_grant="$(codesign -d --entitlements - --xml "$helpers/ffmpeg" 2>/dev/null)"
-camera_reason="$(plutil -extract NSCameraUsageDescription raw "$apps/LivePresenter.app/Contents/Info.plist" 2>/dev/null)"
-[[ "$camera_grant" == *com.apple.security.device.camera* ]] && [ -n "$camera_reason" ] \
-  && ok "the hardened ffmpeg may open a camera, and the app says why it asks" \
-  || fail "camera access: ffmpeg entitlements '$(head -c 300 <<<"$camera_grant")', NSCameraUsageDescription '$camera_reason'"
-
-mic_reason="$(plutil -extract NSMicrophoneUsageDescription raw "$apps/LivePresenter.app/Contents/Info.plist" 2>/dev/null)"
-[[ "$camera_grant" == *com.apple.security.device.audio-input* ]] && [ -n "$mic_reason" ] \
-  && ok "the hardened ffmpeg may open the singer's sound input, and the app says why it asks" \
-  || fail "sound input access: ffmpeg entitlements '$(head -c 300 <<<"$camera_grant")', NSMicrophoneUsageDescription '$mic_reason'"
+# macOS asks for a device on behalf of the app that started ffmpeg, or of the engine once the app has quit, and
+# refuses without asking when that program is hardened and lacks the entitlement itself.
+for device in camera:NSCameraUsageDescription audio-input:NSMicrophoneUsageDescription; do
+  reason="$(plutil -extract "${device#*:}" raw "$apps/LivePresenter.app/Contents/Info.plist" 2>/dev/null)"
+  lacking=""
+  for program in "$apps/LivePresenter.app" "$helpers/livepresenterd" "$helpers/ffmpeg"; do
+    granted="$(codesign -d --entitlements - --xml "$program" 2>/dev/null | plutil -extract "com\\.apple\\.security\\.device\\.${device%%:*}" raw - 2>/dev/null)"
+    [ "$granted" = true ] || lacking="$lacking $(basename "$program")"
+  done
+  [ -z "$lacking" ] && [ -n "$reason" ] \
+    && ok "the app, the engine and ffmpeg each hold the ${device%%:*} entitlement, and the app says why it asks" \
+    || fail "the ${device%%:*} entitlement is missing on:${lacking:- none}; ${device#*:} '$reason'"
+done
+grep '^codesign .*"\$app"$' "$root/scripts/release.sh" | grep -q -- "--entitlements scripts/app.entitlements" \
+  && ok "release.sh signs the app with those entitlements too" || fail "release.sh signs the app without scripts/app.entitlements"
 
 network_reason="$(plutil -extract NSLocalNetworkUsageDescription raw "$apps/LivePresenter.app/Contents/Info.plist" 2>/dev/null)"
 network_service="$(plutil -extract NSBonjourServices.0 raw "$apps/LivePresenter.app/Contents/Info.plist" 2>/dev/null)"

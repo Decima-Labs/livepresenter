@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use livepresenter_api::home::PLANNING_CENTER_LINKS_FILE;
-use livepresenter_api::library::Label;
+use livepresenter_api::library::{Label, SongId};
 use livepresenter_api::planning_center::{
     PlanningCenterLink, PlanningCenterPlan, PlanningCenterStatus,
 };
@@ -85,6 +85,14 @@ pub struct Seen {
     pub detail: String,
 }
 
+/// The arrangement a plan gives a song, none when it names none the library has.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Sung {
+    pub song: SongId,
+    pub arrangement: Option<Label>,
+}
+
 /// A playlist kept in step with its plan.
 #[derive(Debug, Clone, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -94,6 +102,10 @@ pub struct LinkedPlan {
     pub seen: Vec<Seen>,
     /// The playlist items the plan put there, each by its item key; any other is the operator's.
     pub ours: Vec<String>,
+    /// The arrangement the plan last gave each song, in the plan's order, so one it changes is
+    /// told from one the operator set. None in a file kept before arrangements were.
+    #[serde(default)]
+    pub sung: Option<Vec<Sung>>,
     /// Whether the playlist still holds an item the plan dropped while it was live.
     #[serde(default)]
     pub holding: bool,

@@ -41,7 +41,7 @@ def local(path, root=10):
     return {"RelativeFilePath": {"__tag": "local", "local": {"root": root, "path": path}}, "Storage": None, "platform": 1}
 
 
-def cue(cid, words):
+def cue(cid, words, on=True):
     element = {
         "bounds": {"origin": {"x": 100.0, "y": 600.0}, "size": {"width": 1720.0, "height": 380.0}},
         "opacity": 1.0,
@@ -62,20 +62,20 @@ def cue(cid, words):
     slide = {"base_slide": {"elements": [{"element": element}], "size": {"width": 1920.0, "height": 1080.0},
                             "draws_background_color": True, "background_color": color(0.1, 0.1, 0.3)}}
     action = {"ActionTypeData": {"__tag": "slide", "slide": {"Slide": {"__tag": "presentation", "presentation": slide}}}}
-    return {"uuid": cid, "name": "", "isEnabled": True, "actions": [action]}
+    return {"uuid": cid, "name": "", "isEnabled": on, "actions": [action]}
 
 
-def deck_cue(cid, label, path):
+def deck_cue(cid, label, path, on=True):
     """A cue with no words that puts up a picture or video, as a walk-in loop's do; path None puts up nothing."""
     slide = {"base_slide": {"elements": [], "size": {"width": 1920.0, "height": 1080.0}, "draws_background_color": False}}
     actions = [{"label": {"text": label}, "ActionTypeData": {"__tag": "slide", "slide": {"Slide": {"__tag": "presentation", "presentation": slide}}}}]
     if path:
         actions.append(media_action(path))
-    return {"uuid": cid, "name": "", "isEnabled": True, "actions": actions}
+    return {"uuid": cid, "name": "", "isEnabled": on, "actions": actions}
 
 
 def presentation(name, groups, arrangements=(), selected=None):
-    """groups: (uuid, name, colour or None, [(cue uuid, words, or a deck_cue)])"""
+    """groups: (uuid, name, colour or None, [(cue uuid, words, or a cue or deck_cue)])"""
     doc = loro.LoroDoc()
     doc.peer_id = 1
     root = doc.get_map("root")
@@ -176,7 +176,7 @@ db.execute(SCHEMA)
 lamplit = presentation(
     "Lamplit Shore",
     [("G-1", "Verse 1", color(0.8, 0.1, 0.1), [("C-1", "Lanterns low along the quay")]),
-     ("G-2", "Chorus", color(0.1, 0.1, 0.8), [("C-2", "Made-up harbour, made-up light"), ("C-3", "A second chorus slide")]),
+     ("G-2", "Chorus", color(0.1, 0.1, 0.8), [("C-2", "Made-up harbour, made-up light"), ("C-3", cue("C-3", "A second chorus slide", on=False))]),
      ("G-3", "Tag", None, [("C-4", "An unused tag")])],
     [("A-1", "Main", ["G-1", "G-2"]), ("A-2", "Twice", ["G-1", "G-2", "G-1", "G-2"])], "A-1")
 row(db, "Lamplit Shore", "Presentation", "All Songs/Lamplit Shore", lamplit)
@@ -187,7 +187,8 @@ row(db, "Walk-In Loop", "Presentation", "Events/Walk-In Loop",
         ("D-1", deck_cue("D-1", "Still", "Media/Assets/Deck Still.png")),
         ("D-2", deck_cue("D-2", "Title Card", None)),
         ("D-3", deck_cue("D-3", "", "Media/Assets/Walk In.png")),
-        ("D-4", deck_cue("D-4", "Gone Loop", "Media/Assets/Gone Loop.mp4"))])]))
+        ("D-4", deck_cue("D-4", "Gone Loop", "Media/Assets/Gone Loop.mp4")),
+        ("D-5", deck_cue("D-5", "Switched off", "Media/Assets/Deck Still.png", on=False))])]))
 row(db, "Blank Deck", "Presentation", "Events/Blank Deck",
     presentation("Blank Deck", [("G-1", "Empty", None, [("E-1", deck_cue("E-1", "Nothing", None))])]))
 row(db, "Not Downloaded", "Presentation", "Hymns/Not Downloaded", None, available=False)

@@ -2,8 +2,11 @@
 //! The one schema every client and the engine share. The Rust types here are the source of
 //! truth; `schema/openapi.json` is generated from them and checked for drift.
 
-/// The largest request body the engine takes.
+/// The largest request body the engine takes, where a route sets no larger one of its own.
 pub const BODY_MAX_BYTES: usize = 64 * 1024;
+
+/// The largest whole song or playlist the engine takes; a song holds the look of its every slide.
+pub const LIBRARY_BODY_MAX_BYTES: usize = 4 * 1024 * 1024;
 
 pub mod audio;
 pub mod auth;

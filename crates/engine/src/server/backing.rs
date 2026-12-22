@@ -10,7 +10,7 @@ use livepresenter_api::command::{Command, LiveCmd, ShowCue};
 use livepresenter_api::library::{BackingTrack, Cue, Label, MediaId, PlaylistPlace, SongId};
 use livepresenter_api::{Live, ProblemCode};
 
-use super::{Shared, UserEvent, ask, holding, perform, placed};
+use super::{Shared, UserEvent, ask, holding, not_held, perform, placed};
 
 /// How often a following song checks where its track is.
 const LOOK: Duration = Duration::from_millis(25);
@@ -64,10 +64,7 @@ pub(super) fn fault(
 
 fn unplayable(shared: &Shared, media: &MediaId) -> Option<(ProblemCode, String)> {
     match shared.media.slides(media) {
-        None => Some((
-            ProblemCode::MediaNotFound,
-            format!("nothing in the media library is called {media}; see livepresenter media list"),
-        )),
+        None => Some(not_held(shared, media)),
         Some(pictures) if !pictures.is_empty() => Some((
             ProblemCode::InvalidRequest,
             format!("{media} has pictures; a backing track is a sound item"),

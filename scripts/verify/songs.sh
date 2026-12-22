@@ -11,7 +11,7 @@
 # live, updates its theme and arrangement, then checks that an unknown arrangement section, two named arrangements
 # with one name, an empty one or one naming a missing section, repeated or badly formed section ids, an empty section,
 # CCLI 0, too many sections, bidi characters in a title or words, unknown or repeated keys, an id differing from the
-# path and a body over 64 KiB are refused without quoting the input, that `library:read` alone can't add or delete,
+# path and a body over 4 MiB are refused without quoting the input, that `library:read` alone can't add or delete,
 # that an assistant reads, adds and deletes songs over MCP and a bad song is an error, that songs survive a restart,
 # that a hand-edited songs file is never overwritten, that a broken or symlinked songs file stops the engine with a
 # fix that quotes nothing from it, and that delete returns the song and a second delete exits 3
@@ -276,9 +276,9 @@ code="$(api PUT /v1/library/songs/harbour-lights "$(cat "$files/other.json")" 12
 [ "$code" = 422 ] && grep -qF "must be the one in the path" "$evidence/api-12.json" && ok "an update whose body names another song is refused: 422" || fail "update with another id: $code $(head -c 300 "$evidence/api-12.json")"
 code="$(api GET "/v1/library/songs/..%2Fthemes" "" 13)"
 [ "$code" = 422 ] && ok "a song id that isn't one is refused: 422" || fail "odd id: $code $(head -c 300 "$evidence/api-13.json")"
-big="$(python3 -I -c 'print("x" * 70000)')"
-code="$(api POST /v1/library/songs "{\"id\":\"big\",\"title\":\"$big\"}" 14)"
-[ "$code" = 413 ] && ok "a body over 64 KiB is refused: 413" || fail "oversized body: $code"
+setup python3 -I -c 'import sys; open(sys.argv[1], "w").write("{\"id\":\"big\",\"title\":\"%s\"}" % ("x" * 4200000))' "$files/big.json"
+code="$(api POST /v1/library/songs "@$files/big.json" 14)"
+[ "$code" = 413 ] && ok "a body over 4 MiB is refused: 413" || fail "oversized body: $code"
 [ "$("$cli" song list | python3 -I -c 'import json,sys; print(" ".join(s["id"] for s in json.load(sys.stdin)["songs"]))')" = "harbour-lights" ] && ok "no refused request reached the library" || fail "the library changed after refusals"
 
 "$cli" tokens new "Lyrics laptop" --kind device --scope library:read > "$evidence/mint-reader.out" 2>&1

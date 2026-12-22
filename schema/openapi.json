@@ -858,6 +858,12 @@
       "BundleItems": {
         "additionalProperties": false,
         "properties": {
+          "layouts": {
+            "items": {
+              "$ref": "#/components/schemas/LayoutId"
+            },
+            "type": "array"
+          },
           "media": {
             "items": {
               "$ref": "#/components/schemas/MediaId"
@@ -893,8 +899,15 @@
             "minimum": 0,
             "type": "integer"
           },
+          "layouts": {
+            "description": "Every layout the playlist shows; absent when it shows none.",
+            "items": {
+              "$ref": "#/components/schemas/Layout"
+            },
+            "type": "array"
+          },
           "media": {
-            "description": "Every media item the playlist names, or the songs set behind their words.",
+            "description": "Every media item the playlist and its songs, themes and layouts show or play.",
             "items": {
               "$ref": "#/components/schemas/BundledMedia"
             },
@@ -911,7 +924,7 @@
             "type": "array"
           },
           "themes": {
-            "description": "Every imported theme those songs and the playlist's passages are set in; the starter\nthemes are in every library, so they're left out.",
+            "description": "Every imported theme those songs, their sections and the passages are set in; the starter\nthemes are in every library, so they're left out.",
             "items": {
               "$ref": "#/components/schemas/Theme"
             },
@@ -939,6 +952,18 @@
               "null"
             ]
           },
+          "end_ms": {
+            "description": "Where a video stops playing; absent when it plays to its end.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "flip": {
+            "type": "boolean"
+          },
           "height": {
             "format": "uint32",
             "minimum": 0,
@@ -964,10 +989,45 @@
           "name": {
             "$ref": "#/components/schemas/Label"
           },
+          "notes": {
+            "additionalProperties": false,
+            "description": "The speaker notes that came with a presentation, by page.",
+            "patternProperties": {
+              "^\\d+$": {
+                "$ref": "#/components/schemas/NoteText"
+              }
+            },
+            "type": "object"
+          },
           "pages": {
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
+          },
+          "rotation": {
+            "$ref": "#/components/schemas/Rotation"
+          },
+          "scaling": {
+            "$ref": "#/components/schemas/Scaling"
+          },
+          "start_ms": {
+            "description": "Where a video starts playing; absent when it plays from its beginning.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "titles": {
+            "additionalProperties": false,
+            "description": "The file names of a set of pictures, by page.",
+            "patternProperties": {
+              "^\\d+$": {
+                "$ref": "#/components/schemas/Label"
+              }
+            },
+            "type": "object"
           },
           "volume": {
             "$ref": "#/components/schemas/Volume",
@@ -11630,7 +11690,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Imports a bundle another Mac exported: its playlist, and the songs, imported themes and media it carries that the library doesn't hold; what the library holds already is kept as it is. Refused whole, with nothing added, when any of it doesn't check out or the playlist's id is taken",
+        "summary": "Imports a bundle another Mac exported: its playlist, and the songs, imported themes, layouts and media it carries that the library doesn't hold; what the library holds already is kept as it is. Refused whole, with nothing added, when any of it doesn't check out or the playlist's id is taken",
         "x-cli": "playlist import",
         "x-scope": "library:write"
       }
@@ -13189,7 +13249,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "A bundle of the playlist with the songs, imported themes and media it uses, to import on another Mac; refused while it names a song or media item the library doesn't hold",
+        "summary": "A bundle of the playlist with the songs, imported themes, layouts and media it uses, to import on another Mac; refused while it uses a song, layout or media item the library doesn't hold",
         "x-cli": "playlist export",
         "x-scope": "library:read"
       }

@@ -2,8 +2,10 @@
 # Proves: A pastor's slides keep their speaker notes: a PDF's comments (sticky notes, in PDFDocEncoding or UTF-16) and a
 # .pptx's notes pages, as Keynote's Export To PowerPoint writes them, become each page's notes, without a link's words or
 # the notes page's slide number; with a page that has notes live, `stage show` carries them and the stage frame draws a
-# small copy of the page with the notes under it, while a page without notes leaves the stage as before; and a Keynote file
-# is refused as `media_unreadable` with the words saying to export it to PowerPoint, keeping nothing
+# small copy of the page with the notes under it, while a page without notes leaves the stage as before; notes too long
+# for their place are drawn smaller until their last line shows; a 3840 by 2160 stage display draws the same screen twice
+# the size with its letters sharp, and a 1440 by 1080 one draws all of it between bars; and a Keynote file is refused as
+# `media_unreadable` with the words saying to export it to PowerPoint, keeping nothing
 # Owns: ^scripts/verify/make_pptx\.py$
 # Paths: ^crates/engine/
 # Paths: ^crates/api/src/(stage|library)\.rs$
@@ -86,6 +88,8 @@ pdf("sermon.pdf", [
         + sticky(b"<feff" + utf16.hex().encode() + b">") + b"]"),
     (fill("0 0 1"), b""),
 ])
+long = "Remind them that the harbour lights were lit by hand every evening, and that somebody had to climb the hill to do it. " * 6
+pdf("long.pdf", [(fill("1 0 0"), b"/Annots [" + sticky(f"({long}{end})".encode()) + b"]") for end in ("Pray", "Sing")])
 with zipfile.ZipFile(os.path.join(d, "sermon.key"), "w") as key:
     key.writestr("Index/Document.iwa", b"\0" * 64)
     key.writestr("Metadata/Properties.plist", b"<plist/>")
@@ -128,9 +132,13 @@ PY
 }
 pages() { find "$home/media/$1" -maxdepth 1 -name 'page-*.png' 2> /dev/null | wc -l | tr -d ' '; }
 
-"$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
-engine_pid=$!
-wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+# start_engine [stage display size]
+start_engine() {
+  LIVEPRESENTER_STAGE_FRAME="${1:-1920x1080}" "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
+  engine_pid=$!
+  wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+}
+start_engine
 
 "$cli" media import "$files/sermon.pdf" --id sermon > "$evidence/import-sermon.json" 2> "$evidence/import-sermon.err"
 [ "$(pages sermon)" = 3 ] && ok "the CLI imports the three-page PDF" || fail "importing the PDF: $(head -c 300 "$evidence/import-sermon.err")"
@@ -155,6 +163,21 @@ read -r colour under < <(look sermon 2)
 [ "$colour" = 000000 ] && [ "$under" = 0 ] \
   && ok "without notes the stage draws no page and no notes, as before" || fail "the stage frame for page 3: inside the page $colour, notes band $under"
 
+"$cli" media import "$files/long.pdf" --id long > /dev/null 2>> "$log" || fail "importing the PDF with long notes: $(tail -n 2 "$log")"
+for page in 0 1; do
+  show long "$page"
+  look long "$page" > /dev/null
+done
+python3 -I -B - "$root/scripts/verify" "$evidence/frame-long-0.png" "$evidence/frame-long-1.png" > "$evidence/long-notes.txt" 2>> "$log" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from png_stats import decode
+notes = [decode(open(path, "rb").read())[2][580:1020] for path in sys.argv[2:]]
+cut = any(max(row[0::4]) > 40 for box in notes for row in box[-3:])
+print("cut through" if cut else "whole" if notes[0] != notes[1] else "missing their end")
+PY
+[ "$(cat "$evidence/long-notes.txt")" = whole ] && ok "long notes are drawn small enough to show their last word" || fail "long notes on the stage: $(cat "$evidence/long-notes.txt")"
+
 "$cli" media import "$files/exported.pptx" --id exported > "$evidence/import-exported.json" 2> "$evidence/import-exported.err"
 [ "$(pages exported)" = 5 ] && ok "the CLI imports the Keynote-shaped .pptx" || fail "importing the .pptx: $(head -c 300 "$evidence/import-exported.err")"
 show exported 1
@@ -175,6 +198,42 @@ refusal="LivePresenter can't open Keynote files directly. In Keynote, choose Fil
 [ "$code" = 1 ] && grep -qF "(media_unreadable)" "$evidence/import-keynote.err" && grep -qF "$refusal" "$evidence/import-keynote.err" && [ ! -e "$home/media/keynote" ] \
   && ok "a Keynote file is refused as media_unreadable, saying to export it to PowerPoint, and nothing is kept" \
   || fail "the Keynote file: exit $code $(head -c 400 "$evidence/import-keynote.err")"
+
+# drawn_at <WxH> <scale> <down>: "yes" when the long notes' page on a display of that size is where the 1920 by 1080
+# frame has it, times the scale and that far down, with nothing above or below and no letter drawn small and stretched.
+drawn_at() {
+  python3 -I -B - "$root/scripts/verify" "$evidence/frame-long-1.png" "$evidence/frame-at-$1.png" "$@" 2>> "$log" <<'PY' || echo none
+import sys
+sys.path.insert(0, sys.argv[1])
+from png_stats import decode
+
+def boxes(rows, scale=1.0, down=0):
+    """The small page's and the notes' edges, in 1920 by 1080 pixels."""
+    edges = []
+    for top, bottom, inked in ((180, 560, lambda r, g, b: r > 200 and g < 60), (575, 1020, lambda r, g, b: min(r, g, b) > 128)):
+        lit = [(x / scale, (y - down) / scale) for y in range(int(top * scale + down), int(bottom * scale + down))
+               for x in range(len(rows[y]) // 4) if inked(*rows[y][x * 4:x * 4 + 3])]
+        edges += [round(pick(at)) for at in zip(*lit) for pick in (min, max)] or [0] * 4
+    return edges
+
+size, scale, down = sys.argv[4], float(sys.argv[5]), int(sys.argv[6])
+want = boxes(decode(open(sys.argv[2], "rb").read())[2])
+width, height, rows = decode(open(sys.argv[3], "rb").read())
+got = boxes(rows, scale, down)
+stray = any(any(row[at::4]) for row in rows[:down] + rows[height - down:] for at in range(3))
+stretched = scale == 2 and all(rows[y] == rows[y + 1] for y in range(1160, 2040, 2))
+right = f"{width}x{height}" == size and all(abs(a - b) <= 4 for a, b in zip(want, got)) and not stray and not stretched
+print("yes" if right else f"{width}x{height}, page and notes at {got} not {want}, ink in the bars {stray}, stretched {stretched}")
+PY
+}
+while read -r size scale down; do
+  stop_pid "$engine_pid" || fail "engine $engine_pid didn't stop"
+  start_engine "$size"
+  show long 1
+  "$cli" stage frame --out "$evidence/frame-at-$size.png" > /dev/null 2>> "$log"
+  got="$(drawn_at "$size" "$scale" "$down")"
+  [ "$got" = yes ] && ok "a $size stage display shows the page and its notes whole and sharp" || fail "the stage on a $size display: $got"
+done <<< $'3840x2160 2 0\n1440x1080 0.75 135'
 
 if [ "$failures" -eq 0 ]; then
   note "sermon-notes: passed; evidence in ${evidence#"$root/"}"

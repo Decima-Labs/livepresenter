@@ -4,6 +4,7 @@
 # from the folder, Cloud sync lists the video as still arriving with a bar and how much of it is here, says the rest
 # of the playlist goes live meanwhile, and leaves the picture that has arrived off the list; the header's sync popover
 # names it too, and the playlist on the shelf marks it arriving rather than missing. Once the rest arrives and a pass runs, the list goes away.
+# A picture replaced on the first while the second shows it is named there as waiting for the live one to go.
 # Paths: ^crates/engine/
 # Paths: ^crates/api/
 # Paths: ^crates/cli/
@@ -66,5 +67,9 @@ setup mv "$files/aside/1.lpchunk" "$video_blob/"
 b sync now
 ask arrived 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"Escape",bubbles:true}));loadSync();await d.until(s=>!s.row&&s.badges==="")'
 [ "$(ui arrived row)" = False ] && [ "$(ui arrived items)" = "[]" ] && [ -z "$(ui arrived badges)" ] && ok "once the video has all arrived Cloud sync lists nothing arriving and the shelf marks nothing" || fail "after the rest arrived: $(cat "$evidence/arrived.json")"
+a media import "$files/harbour.png" --id dusk && a media swap harbour dusk && a sync now
+b playlist go sunday 1 && b sync now
+ask replaced '$("#syncChip").click();loadSync();await d.until(s=>s.popConflicts!=="")'
+[[ "$(ui replaced popConflicts)" == *"it takes the old one's place once that's off the screens" ]] && ok "the popover says a replaced picture waits for the live one: $(ui replaced popConflicts)" || fail "the popover after a swap: $(cat "$evidence/replaced.json")"
 
 finish

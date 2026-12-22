@@ -17,7 +17,9 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::serve::ListenerExt;
 use axum::{Json, Router};
-use livepresenter_api::library::{Cue, MediaId, MediaKind, PlaylistId, PlaylistPlace, Slide};
+use livepresenter_api::library::{
+    Cue, MediaId, MediaKind, Playlist, PlaylistId, PlaylistPlace, Slide,
+};
 use livepresenter_api::props::{ClearProp, ShowProp};
 use livepresenter_api::remote::{
     DEFAULT_PORT, LABEL_MAX_CHARS, PAIRED_FOR_DAYS, PairPhone, PhoneRole, RemoteOn, RemoteStatus,
@@ -27,6 +29,7 @@ use livepresenter_api::stage::StageScreen;
 use livepresenter_api::timers::TimerReading;
 use livepresenter_api::{Clear, Command, Live, LiveCmd, ProblemCode, Scope, ShowCue, routes};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
@@ -34,11 +37,11 @@ use tokio::time::{Instant, Sleep};
 
 use super::{
     Access, Reached, Shared, Step, Stepless, ask, cue_slides, end_on, guarded, holding, landed_on,
-    look_routes, object_body, perform, problem, stage_routes, stepped,
+    look_routes, object_body, perform, placed, problem, stage_routes, stepped,
 };
 use crate::app::UserEvent;
 use crate::remote::Login;
-use crate::tokens::Caller;
+use crate::tokens::{Caller, hex};
 
 const COOKIE: &str = "lp_remote";
 const COOKIE_LASTS_S: u32 = PAIRED_FOR_DAYS * 24 * 60 * 60;
@@ -574,8 +577,9 @@ async fn logout(State(shared): State<Shared>, headers: HeaderMap) -> Response {
 }
 
 /// What the phone shows: what it may do, the live slide's words, the next slide's, where in the
-/// item it is, the playlist place it went up from, the slide's notes, the look the screens show
-/// and this Mac's clock, and the props up. For the band, it carries what the stage screen does
+/// item it is, where the item it went up from now is in its playlist, that playlist's
+/// [`list_mark`] or the one the phone asks about, the slide's notes, the look the screens show and
+/// this Mac's clock, and the props up. For the band, it carries what the stage screen does
 /// too: the words with their chords, the stage message, the timer, the item up next and the
 /// video's time left.
 #[derive(Debug, Default, Serialize)]
@@ -592,20 +596,48 @@ struct Showing {
     slide: Option<u32>,
     slides: Option<u32>,
     from: Option<PlaylistPlace>,
+    list: Option<String>,
     notes: Option<String>,
     look: Option<String>,
     clock: String,
 }
 
-async fn now(State(shared): State<Shared>, Extension(role): Extension<PhoneRole>) -> Response {
-    match showing(&shared).await {
-        Ok(showing) => Json(Showing {
-            role: Some(role),
-            ..showing
-        })
-        .into_response(),
-        Err(response) => response,
-    }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Listed {
+    playlist: Option<PlaylistId>,
+}
+
+async fn now(
+    State(shared): State<Shared>,
+    Extension(role): Extension<PhoneRole>,
+    listed: Result<Query<Listed>, QueryRejection>,
+) -> Response {
+    let Ok(Query(Listed { playlist })) = listed else {
+        return refused(
+            StatusCode::BAD_REQUEST,
+            "name the playlist shown as ?playlist=<id>",
+        );
+    };
+    shown_to(&shared, role, playlist).await
+}
+
+async fn shown_to(shared: &Shared, role: PhoneRole, listed: Option<PlaylistId>) -> Response {
+    let showing = match showing(shared).await {
+        Ok(showing) => showing,
+        Err(response) => return response,
+    };
+    let list = listed
+        .as_ref()
+        .or_else(|| showing.from.as_ref().map(|from| &from.playlist))
+        .and_then(|id| shared.songs.playlist(id))
+        .map(|playlist| list_mark(&playlist));
+    Json(Showing {
+        role: Some(role),
+        list,
+        ..showing
+    })
+    .into_response()
 }
 
 async fn showing(shared: &Shared) -> Result<Showing, Response> {
@@ -653,7 +685,7 @@ async fn showing(shared: &Shared) -> Result<Showing, Response> {
                     next,
                     slide: within.then_some(index),
                     slides: count.map(|count| u32::try_from(count).unwrap_or(u32::MAX)),
-                    from: from.map(|from| *from),
+                    from: from.and_then(|from| live_place(shared, &from, &cue)),
                     notes: match &slide {
                         Slide::Page { notes, .. } | Slide::Text { notes, .. } => {
                             notes.as_ref().map(|notes| notes.as_str().to_owned())
@@ -747,12 +779,121 @@ struct Which {
     playlist: PlaylistId,
 }
 
-/// One playlist's items, each by the name the operator sees.
+/// One playlist's items, and the mark that changes when they do.
 #[derive(Debug, Serialize)]
 struct PlaylistItems {
     id: PlaylistId,
     name: String,
-    items: Vec<String>,
+    list: String,
+    items: Vec<PlaylistItem>,
+}
+
+/// An item by the name the operator sees, and the one a tap on it sends back.
+#[derive(Debug, Serialize)]
+struct PlaylistItem {
+    title: String,
+    item: Tapped,
+}
+
+/// Which of a playlist's items a phone means, told apart from the others in the list it read.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Tapped {
+    /// The [`exactly`] of the item, and which of the list's copies of it this is.
+    same: String,
+    copy: usize,
+    copies: usize,
+    /// Its [`identity`], when nothing else in the list has it.
+    only: Option<String>,
+}
+
+/// What an item shows, whatever place, arrangement, look or timing the operator gives it, so a
+/// phone's list read before a change still names the item its finger is on.
+fn identity(cue: &Cue) -> String {
+    let named = match cue {
+        Cue::Song { song, .. } => format!("song {song}"),
+        Cue::Scripture { bible, passage, .. } => {
+            format!(
+                "scripture {bible} {}",
+                crate::bibles::write_passage(passage)
+            )
+        }
+        Cue::Media { media, .. } => format!("media {media}"),
+        Cue::Input { input, .. } => format!("input {input}"),
+        Cue::Layout { layout, .. } => format!("layout {layout}"),
+        Cue::Timer { timer, .. } => format!("timer {timer}"),
+        Cue::Placeholder { title } => format!("placeholder {}", title.as_str()),
+        Cue::Header { title, .. } => format!("header {}", title.as_str()),
+    };
+    hex(&Sha256::digest(named.as_bytes()))
+}
+
+/// An item with its arrangement and look, so a song and its reprise in another are told apart.
+fn exactly(cue: &Cue) -> String {
+    hex(&Sha256::digest(format!("{:?}", cue.bare()).as_bytes()))
+}
+
+/// Changes whenever the playlist's items or their order do, so a phone knows to read them again.
+fn list_mark(playlist: &Playlist) -> String {
+    let mut mark = Sha256::new_with_prefix(playlist.id.to_string());
+    for cue in &playlist.items {
+        mark.update(exactly(cue));
+    }
+    hex(&mark.finalize())
+}
+
+/// Each item as a phone names it.
+fn tappable(items: &[Cue]) -> Vec<Tapped> {
+    let same: Vec<String> = items.iter().map(exactly).collect();
+    let shows: Vec<String> = items.iter().map(identity).collect();
+    same.iter()
+        .zip(&shows)
+        .enumerate()
+        .map(|(at, (this, shown))| Tapped {
+            same: this.clone(),
+            copy: same.iter().take(at).filter(|other| *other == this).count(),
+            copies: same.iter().filter(|other| *other == this).count(),
+            only: (shows.iter().filter(|other| *other == shown).count() == 1)
+                .then(|| shown.clone()),
+        })
+        .collect()
+}
+
+/// The item a phone means, wherever it is now: the same copy of it, or the nearest when copies came
+/// or went, or else the one item that shows the same, if the phone's list had only one too.
+fn found(items: &[Cue], at: u32, item: &Tapped) -> Option<(u32, Cue)> {
+    let now = tappable(items);
+    let nearest = |means: &dyn Fn(&Tapped) -> bool| {
+        (0..)
+            .zip(&now)
+            .filter(|(_, one)| means(one))
+            .map(|(place, _)| place)
+            .min_by_key(|place| at.abs_diff(*place))
+    };
+    let place =
+        nearest(&|one| one.same == item.same && one.copy == item.copy && one.copies == item.copies)
+            .or_else(|| nearest(&|one| one.same == item.same))
+            .or_else(|| nearest(&|one| item.only.is_some() && one.only == item.only))?;
+    let cue = items.get(usize::try_from(place).ok()?)?;
+    Some((place, cue.clone()))
+}
+
+/// Where the live item now is in its playlist, still found when it has been given another
+/// arrangement or look since, as long as nothing else there shows the same.
+fn live_place(shared: &Shared, from: &PlaylistPlace, cue: &Cue) -> Option<PlaylistPlace> {
+    if let Some(place) = placed(shared, from.clone(), cue) {
+        return Some(place);
+    }
+    let items = shared.songs.playlist(&from.playlist)?.items;
+    let shown = identity(cue);
+    let mut alike = (0..)
+        .zip(&items)
+        .filter(|(_, item)| identity(item) == shown);
+    let (at, _) = alike.next()?;
+    alike
+        .next()
+        .is_none()
+        .then(|| PlaylistPlace { at, ..from.clone() })
 }
 
 async fn playlist(
@@ -768,8 +909,17 @@ async fn playlist(
     let Some(found) = shared.songs.playlist(&playlist) else {
         return refused(StatusCode::NOT_FOUND, "no playlist has that id");
     };
-    let items = found.items.iter().map(|cue| titled(&shared, cue)).collect();
+    let items = found
+        .items
+        .iter()
+        .zip(tappable(&found.items))
+        .map(|(cue, item)| PlaylistItem {
+            title: titled(&shared, cue),
+            item,
+        })
+        .collect();
     Json(PlaylistItems {
+        list: list_mark(&found),
         id: found.id,
         name: found.name.as_str().to_owned(),
         items,
@@ -807,6 +957,7 @@ pub(super) fn titled(shared: &Shared, cue: &Cue) -> String {
 struct Go {
     playlist: PlaylistId,
     at: u32,
+    item: Tapped,
 }
 
 /// Puts a playlist's item up from its first slide, as tapping it in the operator's playlist does,
@@ -816,14 +967,14 @@ async fn go(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     body: Body,
 ) -> Response {
-    let Go { playlist, at } = match object_body::<Go>(body) {
+    let Go { playlist, at, item } = match object_body::<Go>(body) {
         Ok(go) => go,
         Err(response) => return *response,
     };
-    let Some(cue) = shared
+    let Some((at, cue)) = shared
         .songs
         .playlist(&playlist)
-        .and_then(|found| found.items.into_iter().nth(usize::try_from(at).ok()?))
+        .and_then(|playlist| found(&playlist.items, at, &item))
     else {
         return refused(StatusCode::NOT_FOUND, "that playlist has no such item");
     };
@@ -932,7 +1083,7 @@ async fn answered(shared: &Shared, shown: Response) -> Response {
     if !shown.status().is_success() {
         return shown;
     }
-    now(State(shared.clone()), Extension(PhoneRole::Control)).await
+    shown_to(shared, PhoneRole::Control, None).await
 }
 
 pub(super) fn capped(listener: TcpListener) -> Capped {

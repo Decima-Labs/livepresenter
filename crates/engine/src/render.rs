@@ -161,7 +161,8 @@ pub struct Renderer {
     /// Each output whose picture is resized, moved or cut, or has a back wall.
     fits: Vec<fit::Fitting>,
     scaling: Scaling,
-    /// The offscreen target a fitted output draws into, kept while its size holds.
+    /// The offscreen target a screen is drawn into for an output of another shape or with a fit,
+    /// kept while its size holds.
     fitted: Option<LayerScratch>,
     /// The offscreen target a transition draws the next slide into, kept while its size holds.
     next_slide: Option<LayerScratch>,
@@ -245,6 +246,8 @@ struct PageDrawing {
     pipeline: wgpu::RenderPipeline,
     /// Draws a mask on a keyed output, clearing what it hides so the key hides it too.
     cut: wgpu::RenderPipeline,
+    /// Draws a page over whatever is there, its alpha too, so a keyed screen keeps its key.
+    over: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
 }
@@ -783,40 +786,24 @@ impl Renderer {
     /// A layer target of `width` by `height`, reusing `slot` while that size holds.
     fn reused_layer(
         &mut self,
-        fitted: bool,
+        slot: fn(&mut Self) -> &mut Option<LayerScratch>,
         width: u32,
         height: u32,
         label: &str,
     ) -> wgpu::Texture {
-        let held = if fitted {
-            &self.fitted
-        } else {
-            &self.next_slide
-        };
-        if held
-            .as_ref()
-            .is_none_or(|held| held.width != width || held.height != height)
-        {
-            let scratch = Some(LayerScratch {
-                width,
-                height,
-                texture: self.layer_texture(width, height, label),
-            });
-            if fitted {
-                self.fitted = scratch;
-            } else {
-                self.next_slide = scratch;
-            }
-        }
-        let held = if fitted {
-            &self.fitted
-        } else {
-            &self.next_slide
-        };
-        match held {
-            Some(held) => held.texture.clone(),
-            None => self.layer_texture(width, height, label),
-        }
+        let held = slot(self)
+            .take()
+            .filter(|held| held.width == width && held.height == height);
+        let texture = held.map_or_else(
+            || self.layer_texture(width, height, label),
+            |held| held.texture,
+        );
+        *slot(self) = Some(LayerScratch {
+            width,
+            height,
+            texture: texture.clone(),
+        });
+        texture
     }
 
     /// Makes or reuses the capture target and readback buffer for `width` by `height`.
@@ -1023,7 +1010,8 @@ impl Renderer {
         Ok(())
     }
 
-    fn draw_what(
+    /// Draws `what` over the whole of a target of its own shape.
+    fn draw_shaped(
         &mut self,
         view: &wgpu::TextureView,
         width: u32,
@@ -1032,7 +1020,7 @@ impl Renderer {
         name: Option<&str>,
     ) -> Result<()> {
         match what {
-            Draw::Stage(stage) => self.draw_stage(view, stage, name),
+            Draw::Stage(stage) => self.draw_stage(view, (width, height), stage, name),
             Draw::Feed(layers, screen) => self.draw(view, width, height, layers, screen, name),
             Draw::Keyed(layers) => {
                 let layers = Layers {
@@ -1100,7 +1088,7 @@ impl Renderer {
         name: Option<&str>,
     ) -> Result<Capture> {
         let size = match what {
-            Draw::Stage(_) => STAGE_SIZE,
+            Draw::Stage(_) => stage_frame(),
             Draw::Feed(..) | Draw::Keyed(_) => canvas(),
         };
         let moving = match what {
@@ -1224,7 +1212,8 @@ impl Renderer {
         Ok((pixels, bgra))
     }
 
-    /// Draws `what` as `output` shows it: sized, moved and cut over its back wall when it has a fit.
+    /// Draws `what` as `output` shows it: whole at its own shape and centred, then sized, moved and
+    /// cut by the output's fit when it has one, with its back wall, or black, around it.
     fn draw_fitted(
         &mut self,
         view: &wgpu::TextureView,
@@ -1233,25 +1222,34 @@ impl Renderer {
         output: Option<OutputName>,
         name: Option<&str>,
     ) -> Result<()> {
-        let Some(at) = output.and_then(|output| self.fits.iter().position(|f| f.output == output))
-        else {
-            return self.draw_what(view, width, height, what, name);
+        let at = output.and_then(|output| self.fits.iter().position(|f| f.output == output));
+        let shape = match what {
+            Draw::Stage(_) => STAGE_SIZE,
+            Draw::Feed(..) | Draw::Keyed(_) => canvas(),
         };
-        let texture = self.reused_layer(true, width, height, "fitted output");
+        let (wide, high) = inside(shape, width, height);
+        if at.is_none() && (wide, high) == (width, height) {
+            return self.draw_shaped(view, width, height, what, name);
+        }
+        let texture = self.reused_layer(|r| &mut r.fitted, wide, high, "fitted output");
         let inner = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        self.draw_what(&inner, width, height, what, name)?;
-        self.mask_for(at, width, height);
-        let Some(fitting) = self.fits.get(at) else {
-            return Ok(());
-        };
-        let (place, shown) = fit::placed(&fitting.fit);
+        self.draw_shaped(&inner, wide, high, what, name)?;
+        if let Some(at) = at {
+            self.mask_for(at, width, height);
+        }
+        let fitting = at.and_then(|at| self.fits.get(at));
+        let plain = OutputFit::default();
+        let fit = fitting.map_or(&plain, |fitting| &fitting.fit);
+        let (place, shown) = fit::placed(fit, shape, (wide, high), (width, height));
         let page = self.pages.page(&self.device, &self.queue, texture, place);
-        let adjust = fit::adjust(fitting.fit.colour);
+        let adjust = fit::adjust(fit.colour);
         self.queue
             .write_buffer(&page.place, 0, &adjusted_bytes(place, shown, adjust));
         // A keyed output's clear is its key, so it keeps no wall.
         let keyed = matches!(what, Draw::Keyed(_));
-        let wall = fitting.picture.as_ref().filter(|_| !keyed);
+        let wall = fitting
+            .and_then(|fitting| fitting.picture.as_ref())
+            .filter(|_| !keyed);
         if let Some(wall) = wall {
             let size = wall.texture.size();
             let cover = fit::covering(size.width, size.height, width, height);
@@ -1261,7 +1259,7 @@ impl Renderer {
         let clear = if keyed {
             wgpu::Color::TRANSPARENT
         } else {
-            clear_color(fitting.colour(), self.format)
+            clear_color(fitting.map_or(BLANK, fit::Fitting::colour), self.format)
         };
         let mut encoder = self
             .device
@@ -1281,11 +1279,14 @@ impl Renderer {
                 ..Default::default()
             });
             pass.set_pipeline(&self.pages.pipeline);
-            for page in [wall, Some(&page)].into_iter().flatten() {
-                pass.set_bind_group(0, &page.bind, &[]);
+            if let Some(wall) = wall {
+                pass.set_bind_group(0, &wall.bind, &[]);
                 pass.draw(0..4, 0..1);
             }
-            if let Some(mask) = &fitting.mask {
+            pass.set_pipeline(&self.pages.over);
+            pass.set_bind_group(0, &page.bind, &[]);
+            pass.draw(0..4, 0..1);
+            if let Some(mask) = fitting.and_then(|fitting| fitting.mask.as_ref()) {
                 pass.set_pipeline(if keyed {
                     &self.pages.cut
                 } else {
@@ -1348,7 +1349,7 @@ impl Renderer {
             return self.draw_layers(view, width, height, layers, words, name);
         };
         let whole = self.fades.get(at).is_some_and(|fade| fade.whole);
-        let next = self.reused_layer(false, width, height, "next slide");
+        let next = self.reused_layer(|r| &mut r.next_slide, width, height, "next slide");
         let next_view = next.create_view(&wgpu::TextureViewDescriptor::default());
         self.draw_layers(
             &next_view,
@@ -1647,10 +1648,12 @@ impl Renderer {
     fn draw_stage(
         &mut self,
         target: &wgpu::TextureView,
+        size: (u32, u32),
         stage: &StageView,
         name: Option<&str>,
     ) -> Result<()> {
         let (stage_width, stage_height) = STAGE_SIZE;
+        let scale = f32_from(size.0) / f32_from(stage_width);
         let width = f32_from(stage_width) - 2.0 * STAGE_MARGIN;
         let fs = &mut self.font_system;
         let laid = match &stage.boxes {
@@ -1660,8 +1663,8 @@ impl Renderer {
         self.viewport.update(
             &self.queue,
             Resolution {
-                width: stage_width,
-                height: stage_height,
+                width: size.0,
+                height: size.1,
             },
         );
         self.glyphs
@@ -1674,14 +1677,14 @@ impl Renderer {
                 laid.iter()
                     .map(|(buffer, left, top, bottom, [red, green, blue])| TextArea {
                         buffer,
-                        left: *left,
-                        top: *top,
-                        scale: 1.0,
+                        left: left * scale,
+                        top: top * scale,
+                        scale,
                         bounds: TextBounds {
                             left: 0,
-                            top: pixel(*top),
-                            right: i32::try_from(stage_width).unwrap_or(i32::MAX),
-                            bottom: pixel(*bottom),
+                            top: pixel(top * scale),
+                            right: i32::try_from(size.0).unwrap_or(i32::MAX),
+                            bottom: pixel(bottom * scale),
                         },
                         default_color: Color::rgb(*red, *green, *blue),
                         custom_glyphs: &[],
@@ -1690,7 +1693,7 @@ impl Renderer {
             )
             .context("preparing the stage text")?;
         if let Some(name) = name {
-            self.prepare_name(name, 1.0, stage_width, stage_height)?;
+            self.prepare_name(name, scale, size.0, size.1)?;
         }
         let mut encoder = self
             .device
@@ -1710,7 +1713,7 @@ impl Renderer {
                 ..Default::default()
             });
             if stage.boxes.is_none() && stage_notes(stage).is_some() {
-                self.draw_stage_page(&mut pass);
+                self.draw_stage_page(&mut pass, size);
             }
             self.glyphs
                 .render(&self.atlas, &self.viewport, &mut pass)
@@ -1727,17 +1730,17 @@ impl Renderer {
 
 impl Renderer {
     /// The live page, small in the stage screen's corner above its notes.
-    fn draw_stage_page(&self, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw_stage_page(&self, pass: &mut wgpu::RenderPass<'_>, size: (u32, u32)) {
         let Some(page) = &self.page else {
             return;
         };
-        let [left, top, width, height] = STAGE_PAGE;
+        let scale = f32_from(size.0) / f32_from(STAGE_SIZE.0);
+        let [left, top, width, height] = STAGE_PAGE.map(|edge| edge * scale);
         pass.set_viewport(left, top, width, height, 0.0, 1.0);
         pass.set_pipeline(&self.pages.pipeline);
         pass.set_bind_group(0, &page.bind, &[]);
         pass.draw(0..4, 0..1);
-        let (width, height) = STAGE_SIZE;
-        pass.set_viewport(0.0, 0.0, f32_from(width), f32_from(height), 0.0, 1.0);
+        pass.set_viewport(0.0, 0.0, f32_from(size.0), f32_from(size.1), 0.0, 1.0);
     }
 }
 
@@ -1745,7 +1748,7 @@ impl Renderer {
 type Laid = (Buffer, f32, f32, f32, [u8; 3]);
 
 /// The stage screen's own arrangement: the clock and timer along the top, the words under them
-/// and the next slide's along the foot.
+/// and the next slide's along the foot, each shrunk until it fits its place.
 fn stage_arranged(fs: &mut FontSystem, stage: &StageView, width: f32, height: u32) -> Vec<Laid> {
     let mut laid: Vec<Laid> = stage_parts(stage)
         .into_iter()
@@ -1756,15 +1759,7 @@ fn stage_arranged(fs: &mut FontSystem, stage: &StageView, width: f32, height: u3
             f32_from(height) - STAGE_MARGIN,
         ])
         .map(|((text, size, font, align, top, color), bottom)| {
-            let mut buffer = Buffer::new(fs, Metrics::new(size, size * LINE_SPACING));
-            buffer.set_size(Some(width), Some(bottom - top));
-            buffer.set_text(
-                text,
-                &Attrs::new().family(Family::Name(font)),
-                Shaping::Advanced,
-                Some(align),
-            );
-            buffer.shape_until_scroll(fs, false);
+            let buffer = fit_box(fs, text, font, Some(align), size, [width, bottom - top]);
             (buffer, STAGE_MARGIN, top, bottom, color)
         })
         .collect();
@@ -1858,20 +1853,20 @@ fn stage_boxed(
                 STAGE_TIMER,
             ),
         };
-        let buffer = fit_box(fs, text, font, most, width, height);
+        let buffer = fit_box(fs, text, font, None, most, [width, height]);
         laid.push((buffer, left, top, top + height, color));
     }
     laid
 }
 
-/// `text` wrapped to `width` at the largest size up to `most` whose lines fit in `height`.
+/// `text` wrapped to its room's width at the largest size up to `most` whose lines fit its height.
 fn fit_box(
     fs: &mut FontSystem,
     text: &str,
     font: &str,
+    align: Option<glyphon::cosmic_text::Align>,
     most: f32,
-    width: f32,
-    height: f32,
+    [width, height]: [f32; 2],
 ) -> Buffer {
     let mut size = most;
     loop {
@@ -1881,7 +1876,7 @@ fn fit_box(
             text,
             &Attrs::new().family(Family::Name(font)),
             Shaping::Advanced,
-            None,
+            align,
         );
         buffer.shape_until_scroll(fs, false);
         let lines = buffer.layout_runs().count();
@@ -1913,18 +1908,14 @@ fn stage_message(stage: &StageView) -> Option<&str> {
 
 /// Lays the stage message out centred between the clock and the timer, in its own colour.
 fn stage_message_laid(fs: &mut FontSystem, message: &str, width: f32) -> Laid {
-    let mut buffer = Buffer::new(
+    let buffer = fit_box(
         fs,
-        Metrics::new(STAGE_MESSAGE_SIZE, STAGE_MESSAGE_SIZE * LINE_SPACING),
-    );
-    buffer.set_size(Some(width / 2.0), Some(STAGE_WORDS_TOP - STAGE_MARGIN));
-    buffer.set_text(
         message,
-        &Attrs::new().family(Family::Name(SANS)),
-        Shaping::Advanced,
+        SANS,
         Some(glyphon::cosmic_text::Align::Center),
+        STAGE_MESSAGE_SIZE,
+        [width / 2.0, STAGE_WORDS_TOP - STAGE_MARGIN],
     );
-    buffer.shape_until_scroll(fs, false);
     (
         buffer,
         STAGE_MARGIN + width / 4.0,
@@ -2216,6 +2207,7 @@ impl PageDrawing {
         Self {
             pipeline,
             cut,
+            over: make("page copy pipeline", wgpu::BlendState::REPLACE),
             layout,
             sampler,
         }
@@ -2469,6 +2461,19 @@ pub fn canvas() -> (u32, u32) {
     (CANVAS_WIDE.load(Ordering::Relaxed), CANVAS_HEIGHT)
 }
 
+/// The largest size of the canvas's shape that fits in `width` by `height`. The canvas's width is
+/// rounded to whole pixels, so a target within two of them has the canvas's own shape.
+fn inside((wide, high): (u32, u32), width: u32, height: u32) -> (u32, u32) {
+    let (across, down) = (width * high, wide * height);
+    if across.abs_diff(down) <= 2 * height {
+        (width, height)
+    } else if across > down {
+        ((down / high).max(1), height)
+    } else {
+        (width, (across / wide).max(1))
+    }
+}
+
 /// Gives the audience canvas the shape of a `width` by `height` display, or 16:9 with None,
 /// saying whether its width changed.
 pub fn shape_canvas(display: Option<(u32, u32)>) -> bool {
@@ -2476,6 +2481,20 @@ pub fn shape_canvas(display: Option<(u32, u32)>) -> bool {
         canvas_width_for(width, height)
     });
     CANVAS_WIDE.swap(wide, Ordering::Relaxed) != wide
+}
+
+/// The verify loops capture the stage at this size, such as `3840x2160`, to see it as a display of
+/// that size shows it; `STAGE_SIZE` otherwise.
+const STAGE_FRAME_ENV: &str = "LIVEPRESENTER_STAGE_FRAME";
+
+fn stage_frame() -> (u32, u32) {
+    std::env::var(STAGE_FRAME_ENV)
+        .ok()
+        .and_then(|size| {
+            let (width, height) = size.split_once('x')?;
+            Some((width.parse().ok()?, height.parse().ok()?))
+        })
+        .unwrap_or(STAGE_SIZE)
 }
 
 fn canvas_width() -> f32 {

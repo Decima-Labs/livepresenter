@@ -15,7 +15,7 @@ use livepresenter_decklink_sys::ndi::{Picture, Receiver};
 
 use crate::ffmpeg::{Tools, VIDEO_DEVICES};
 use crate::ndi::Ndi;
-use crate::video::Stream;
+use crate::video::{Decoder, Stream};
 
 /// A folder holding `ffmpeg.txt`, read in place of asking the Mac, and `<index>.mp4` for each
 /// input listed there, played in place of opening it: the loops never open a real camera.
@@ -105,14 +105,14 @@ pub fn start(tools: &Tools, ndi: &Ndi, input: &InputId, wanted: &Wanted) -> Resu
     let (width, height) = (CANVAS_WIDTH, CANVAS_HEIGHT);
     if let Some(dir) = seam()? {
         let child = tools.feed(&dir.join(format!("{}.mp4", found.index)), width, height)?;
-        return first_frame(child, 30.0, width, height, wanted);
+        return first_frame(child, width, height, wanted);
     }
     for rate in RATES {
         if !wanted() {
             bail!(REPLACED);
         }
         let child = tools.camera(input.as_str(), rate, width, height)?;
-        match first_frame(child, rate.parse()?, width, height, wanted) {
+        match first_frame(child, width, height, wanted) {
             Ok(stream) => {
                 tracing::info!(name = %found.input.name, rate, "the input is live");
                 return Ok(stream);
@@ -164,7 +164,7 @@ fn start_ndi(tools: &Tools, ndi: &Ndi, name: &str, wanted: &Wanted) -> Result<St
         let _ = child.wait();
         return Err(error).context("starting the NDI input");
     }
-    let stream = first_frame(child, rate, width, height, &**wanted)?;
+    let stream = first_frame(child, width, height, &**wanted)?;
     tracing::info!(name, rate, "the NDI source is live");
     Ok(stream)
 }
@@ -209,7 +209,6 @@ fn wanted_ms() -> u32 {
 
 fn first_frame(
     mut child: Child,
-    rate: f64,
     width: u32,
     height: u32,
     wanted: &dyn Fn() -> bool,
@@ -249,14 +248,14 @@ fn first_frame(
     };
     child.stdout = Some(stdout);
     Ok(Stream {
-        child,
+        child: Decoder(child),
         width,
         height,
         from: Duration::ZERO,
-        period: Duration::from_secs_f64(1.0 / rate),
+        start: Duration::ZERO,
+        end: None,
         sound: None,
         first: Some(frame),
-        live: true,
     })
 }
 

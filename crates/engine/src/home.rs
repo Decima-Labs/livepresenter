@@ -48,7 +48,8 @@ impl Home {
 
     /// Tidies up as the engine stops with `result`. Stopped on purpose, it also forgets what was
     /// live and the recording and stream that were going, so its next start begins with clear
-    /// screens and neither records nor streams; a crashed engine's next start puts them back.
+    /// screens and neither records nor streams; a crashed engine's next start puts them back, or
+    /// says it couldn't.
     pub fn stopped(&self, result: Result<()>) -> Result<()> {
         self.remove_engine_file();
         if result.is_ok() {

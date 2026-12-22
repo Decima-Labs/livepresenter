@@ -34,7 +34,7 @@ const AHEAD: Duration = Duration::from_millis(100);
 const WAITING: usize = 50;
 /// How long before its crossfade the next track's decoder starts, so its sound is waiting when the crossfade begins
 /// even when FFmpeg is slow to start on a busy Mac.
-const LEAD: Duration = Duration::from_secs(2);
+pub const LEAD: Duration = Duration::from_secs(2);
 /// How long a new track may take to decode its first chunk before play gives up; longer than a
 /// busy Mac needs to start FFmpeg, shorter than an operator waits for Next.
 const READY: Duration = Duration::from_secs(5);
@@ -55,8 +55,8 @@ pub struct Track {
     pub until: Option<Duration>,
     /// The file is a video, whose soundtrack plays.
     pub video: bool,
-    /// The video's loop: while it is on, the soundtrack falls silent under walk-in music, so a
-    /// pre-service loop and the music don't play over each other.
+    /// The video's loop: while it is on, the soundtrack comes round again, and falls silent under
+    /// walk-in music, so a pre-service loop and the music don't play over each other.
     pub hush: Option<Arc<Looping>>,
 }
 
@@ -492,6 +492,7 @@ impl Mixer {
     fn after_current(&mut self) -> Option<Voice> {
         self.queued
             .take()
+            .filter(|next| self.place(next.index).is_some())
             .or_else(|| self.start_after(self.current.index))
     }
 
@@ -542,15 +543,22 @@ impl Mixer {
         })
     }
 
+    /// Which track plays at `at`, counting on past the list's end, or None for none. A video's list
+    /// is what was left of the pass it started in and then the whole pass, which comes round for as
+    /// long as the video loops.
+    fn place(&self, at: usize) -> Option<usize> {
+        let count = self.tracks.len();
+        match &self.tracks.last()?.hush {
+            Some(looping) => (self.repeat && looping.on.load(Ordering::Acquire))
+                .then(|| at.min(count.saturating_sub(1))),
+            None => (at < count || self.repeat).then(|| at % count),
+        }
+    }
+
     /// Starts the first track after `index` that opens, or None at the list's end.
     fn start_after(&self, index: usize) -> Option<Voice> {
-        let count = self.tracks.len();
-        for step in 1..=count {
-            let at = index + step;
-            if at >= count && !self.repeat {
-                return None;
-            }
-            let at = at % count;
+        for step in 1..=self.tracks.len() {
+            let at = self.place(index + step)?;
             let track = self.tracks.get(at)?;
             match Voice::start(&self.tools, track, at) {
                 Ok(voice) => return Some(voice),
@@ -582,6 +590,11 @@ struct Voice {
     primed: Option<[f32; SAMPLES]>,
     played: u64,
     length: Option<u64>,
+    /// A video's soundtrack, which keeps to the picture's clock for exactly its length: silent where
+    /// its decoder is late or the file's sound is shorter.
+    keeps_time: bool,
+    /// Chunks the clock passed before the decoder made them, dropped as they come.
+    late: usize,
     ended: bool,
     /// The level its last chunk ended at.
     level: Option<f32>,
@@ -601,6 +614,8 @@ impl Voice {
             primed: None,
             played: 0,
             length: track.length.map(frames),
+            keeps_time: track.video && track.length.is_some(),
+            late: 0,
             ended: false,
             level: None,
         };
@@ -643,32 +658,48 @@ impl Voice {
         if self.primed.is_some() || self.ended {
             return;
         }
-        let Some(wait) = heard.checked_duration_since(Instant::now()) else {
-            return;
-        };
-        match self.chunks.recv_timeout(wait) {
+        match self.chunk(heard) {
             Ok(chunk) => self.primed = Some(chunk),
             Err(mpsc::RecvTimeoutError::Timeout) => {}
-            Err(mpsc::RecvTimeoutError::Disconnected) => self.ended = true,
+            Err(mpsc::RecvTimeoutError::Disconnected) => self.ended = !self.keeps_time,
+        }
+    }
+
+    /// The decoder's next chunk still to be heard, waiting for it until `by`.
+    fn chunk(&mut self, by: Instant) -> Result<[f32; SAMPLES], mpsc::RecvTimeoutError> {
+        loop {
+            let wait = by.saturating_duration_since(Instant::now());
+            let chunk = self.chunks.recv_timeout(wait)?;
+            let Some(late) = self.late.checked_sub(1) else {
+                return Ok(chunk);
+            };
+            self.late = late;
         }
     }
 
     /// Adds the next chunk into `mix` at `level`, each frame scaled by `gain`; nothing while the
     /// decoder is still starting. Whether the track has ended.
     fn add(&mut self, mix: &mut [f32; SAMPLES], level: f32, gain: impl Fn(usize) -> f32) -> bool {
+        self.ended |= self.keeps_time && self.length.is_some_and(|length| self.played >= length);
         if self.ended {
             return true;
         }
-        let chunk = match self.primed.take() {
-            Some(chunk) => chunk,
-            None => match self.chunks.try_recv() {
-                Ok(chunk) => chunk,
-                Err(TryRecvError::Empty) => return false,
-                Err(TryRecvError::Disconnected) => {
-                    self.ended = true;
-                    return true;
-                }
-            },
+        let made = match self.primed.take() {
+            Some(chunk) => Ok(chunk),
+            None => self.chunk(Instant::now()),
+        };
+        let chunk = match made {
+            Ok(chunk) => chunk,
+            Err(gone) if self.keeps_time => {
+                self.late += usize::from(gone == mpsc::RecvTimeoutError::Timeout);
+                self.played += CHUNK as u64;
+                return false;
+            }
+            Err(mpsc::RecvTimeoutError::Timeout) => return false,
+            Err(mpsc::RecvTimeoutError::Disconnected) => {
+                self.ended = true;
+                return true;
+            }
         };
         // A new level is reached across the chunk, as a jump would click.
         let from = self.level.unwrap_or(level);

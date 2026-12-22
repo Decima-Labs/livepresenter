@@ -11,6 +11,7 @@ use std::path::{Component, Path, PathBuf};
 use loro::{LoroDoc, LoroValue};
 use rusqlite::{Connection, OpenFlags, OptionalExtension};
 
+use super::bring::library_of;
 use super::design::rgb;
 use super::playlists::{ProItem, ProPlaylist, decoded, is_media};
 use crate::playlists::{PLAYLIST_ITEMS_MAX, PLAYLISTS_MAX};
@@ -177,6 +178,7 @@ impl Workspace {
         let root = self.root(presentation)?;
         Ok(cues(&root)
             .into_iter()
+            .filter(|cue| !matches!(at(cue, "isEnabled"), Some(LoroValue::Bool(false))))
             .filter_map(|cue| {
                 let actions = list(at(cue, "actions"));
                 let file = actions.iter().find_map(|action| {
@@ -303,6 +305,9 @@ impl Workspace {
             },
             Some(("presentation", presentation)) => ProItem::Presentation {
                 name,
+                library: at(presentation, "document_path")
+                    .and_then(|path| Some(library_of(urls(path).first()?.text()).to_owned()))
+                    .unwrap_or_default(),
                 file: at(presentation, "document_path")
                     .and_then(|path| urls(path).first().map(|url| stem(url.text()).to_owned()))
                     .unwrap_or_default(),
@@ -560,7 +565,11 @@ const ACTION: Schema = &[
         Message(&[("presentation", 2, Message(PRESENTATION_SLIDE))]),
     ),
 ];
-const CUE: Schema = &[("uuid", 1, Id), ("actions", 10, Message(ACTION))];
+const CUE: Schema = &[
+    ("uuid", 1, Id),
+    ("actions", 10, Message(ACTION)),
+    ("isEnabled", 12, Whole),
+];
 const GROUP: Schema = &[("name", 2, Text), ("color", 3, Message(COLOR))];
 const PRESENTATION: Schema = &[
     ("name", 3, Text),

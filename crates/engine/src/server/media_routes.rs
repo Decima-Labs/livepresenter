@@ -31,6 +31,7 @@ use crate::media::{SettingsError, SwapError, VolumeError};
 use crate::render::{Picture, Placed};
 use crate::shelf::StoreError;
 use crate::tokens::Caller;
+use crate::uses::Uses;
 
 type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
 
@@ -572,6 +573,30 @@ async fn turn_playing(shared: &Shared, media: &MediaId) {
             tracing::warn!(%media, status = %moved.status(), "the playing video didn't take its new turn");
         }
     }
+}
+
+/// Has a change from another Mac wait while a screen shows the item or it plays, in the live item,
+/// behind its words, in a box, as a prop or as walk-in music. An engine that doesn't answer waits.
+pub(super) fn watch_use(shared: &Shared) {
+    let runtime = tokio::runtime::Handle::current();
+    let (proxy, audio) = (shared.proxy.clone(), Arc::clone(&shared.audio));
+    let (player, walls) = (Arc::clone(&shared.player), Arc::clone(&shared.walls));
+    shared.media.wait_while(move |media| {
+        let asked = ask(&proxy, None, |reply| {
+            UserEvent::Showing(media.clone(), reply)
+        });
+        let shown = runtime.block_on(asked).map_or(true, |showing| {
+            let mut live = Uses::default();
+            if let Live::Cue { cue, .. } = &showing.live {
+                live.cue(cue);
+            }
+            live.media.contains(media)
+                || showing.background
+                || showing.layout.is_some()
+                || showing.prop
+        });
+        shown || player.runs(media) || walls.runs(media) || audio.status().media.contains(media)
+    });
 }
 
 /// Reads a turned item again wherever else the screens show it: behind the live words, in a box
