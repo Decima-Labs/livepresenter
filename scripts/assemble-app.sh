@@ -53,6 +53,8 @@ cp LICENSE NOTICE "$licenses/"
 cp "$bibles"/*.lpb "$bibles"/*.txt "$app/Contents/Resources/bibles/"
 for ofl in crates/engine/fonts/OFL-*.txt; do cp "$ofl" "$licenses/engine-$(basename "$ofl")"; done
 tar -xOf "$cache/ffmpeg-$ffmpeg_version.tar.xz" "ffmpeg-$ffmpeg_version/COPYING.LGPLv2.1" > "$licenses/FFmpeg-COPYING.LGPLv2.1"
+tar -xOf "$cache"/openh264-*.tar.gz 'openh264-*/LICENSE' > "$licenses/OpenH264-LICENSE"
+tar -xOf "$cache"/kvazaar-*.tar.gz 'kvazaar-*/LICENSE' > "$licenses/Kvazaar-LICENSE"
 cat > "$licenses/FFmpeg-SOURCE.txt" <<SOURCE
 LivePresenter runs FFmpeg $ffmpeg_version (ffmpeg and ffprobe in LivePresenter.app/Contents/Helpers) under the GNU Lesser General Public License 2.1, in FFmpeg-COPYING.LGPLv2.1 beside this file.
 
