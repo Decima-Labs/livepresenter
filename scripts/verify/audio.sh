@@ -9,7 +9,9 @@
 # a one-track list starts again after its end with no gap; a stop with no fade ends it at once; `media volume 50` turns
 # a playing track to a quarter of its level at once, the meter in `live status` reads the level and reads nothing in
 # silence, and the volume shows in `media list` and survives a restart; the sound items survive a restart; a sound item
-# is refused as a cue, a thumbnail, a layout picture and a relink target; play refuses an empty list, a fade over
+# is refused as a cue, a thumbnail, a layout picture and in place of a song's missing background; a song's missing
+# background and backing track are listed as missing, the track is relinked to sound, and a playlist's own item may be
+# relinked to sound too; play refuses an empty list, a fade over
 # 10000 ms, a picture, an unknown id, a body that isn't a JSON object, a `live:view` token and an unarmed assistant,
 # while `live:view` may read what is playing
 # Owns: ^crates/engine/src/server/media_routes\.rs$
@@ -113,12 +115,23 @@ code=$?
 [ "$code" = 1 ] && grep -qF "is sound" "$evidence/layout.err" && ok "a layout can't place a sound item (exit 1)" || fail "a layout with a sound item: exit $code $(head -c 300 "$evidence/layout.err")"
 "$cli" playlist create service "Service" > /dev/null 2>> "$log"
 "$cli" playlist add service '{"kind":"media","media":"pic"}' > /dev/null 2>> "$log"
-"$cli" media delete pic > /dev/null 2>> "$log"
+"$cli" media import "$files/low.m4a" --id gone > /dev/null 2>> "$log" || fail "importing low.m4a as gone"
+echo '{"id":"hymn","title":"Hymn","sections":[{"id":"v1","text":"Sing"}]}' | "$cli" song add - > /dev/null 2>> "$log"
+"$cli" playlist add service '{"kind":"song","song":"hymn","background":"pic","track":{"media":"gone","slides_ms":[]}}' > /dev/null 2>> "$log"
+"$cli" media delete pic --anyway > /dev/null 2>> "$log"
+"$cli" media delete gone --anyway > /dev/null 2>> "$log"
 "$cli" media relink pic low > /dev/null 2> "$evidence/relink.err"
 code=$?
 "$cli" media missing > "$evidence/missing.json" 2>> "$log"
-[ "$code" = 1 ] && grep -qF "is sound" "$evidence/relink.err" && holds "$evidence/missing.json" "[m['media'] for m in r['missing']] == ['pic']" \
-  && ok "a missing picture can't be relinked to a sound item (exit 1) and stays missing" || fail "relinking to a sound item: exit $code $(head -c 300 "$evidence/relink.err") $(head -c 300 "$evidence/missing.json")"
+[ "$code" = 1 ] && grep -qF "is sound" "$evidence/relink.err" && holds "$evidence/missing.json" "[(m['media'], [u['at'] for u in m['uses']]) for m in r['missing']] == [('gone', [1]), ('pic', [0, 1])]" \
+  && ok "a song's missing background and backing track are listed, and the background can't be relinked to a sound item (exit 1)" || fail "relinking to a sound item: exit $code $(head -c 300 "$evidence/relink.err") $(head -c 300 "$evidence/missing.json")"
+"$cli" media relink gone high > /dev/null 2>> "$log"
+"$cli" playlist show service > "$evidence/track.json" 2>> "$log"
+"$cli" playlist remove service 1 > /dev/null 2>> "$log"
+"$cli" media relink pic low > /dev/null 2>> "$log"
+"$cli" playlist show service > "$evidence/item.json" 2>> "$log"
+holds "$evidence/track.json" "r['items'][1]['track']['media'] == 'high'" && holds "$evidence/item.json" "[i['media'] for i in r['items']] == ['low']" \
+  && ok "a missing backing track and a playlist's own missing item are each relinked to sound" || fail "relinking to sound: $(head -c 500 "$evidence/track.json") $(head -c 300 "$evidence/item.json")"
 "$cli" media import "$files/pic.png" --id pic > /dev/null 2>> "$log" || fail "importing pic.png again"
 
 playing idle "r == {'playing': None, 'media': [], 'crossfade_ms': 0, 'repeat': False, 'fading_out': False, 'paused': False}" \

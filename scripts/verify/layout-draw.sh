@@ -229,7 +229,7 @@ code="$(preview '{"layout":'"$card"'}' 8 "$viewer")"
 code="$(preview '{"layout":'"$(layout x X "$(item 0 0 1 1080 '{"kind":"media","media":"banner","fit":"fit"}')")"'}' 9 "$reader")"
 [ "$code" = 200 ] && kill -0 "$engine_pid" 2>/dev/null && ok "a library:read preview fitting a long thin picture into a one-pixel frame draws, and the engine stays up" || fail "a thin fitted picture: $code, the engine $(kill -0 "$engine_pid" 2>/dev/null && echo is up || echo exited); $(grep -m1 -A4 panicked "$evidence/engine-first.log")"
 
-expect delete-red 0 "" "the layout's picture is deleted from the media library" media delete red
+expect delete-red 0 "" "the layout's picture is deleted from the media library" media delete red --anyway
 expect live-deleted 0 '"layout":"card"' "words still go live in a layout whose picture was deleted" live show "Grace upon grace" --layout card
 "$cli" frame --out "$evidence/frame-deleted.png" > /dev/null 2>> "$log"
 read -r -a seen <<< "$(colours "$evidence/frame-deleted.png" 300,200 1500,200)"

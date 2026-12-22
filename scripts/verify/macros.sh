@@ -5,9 +5,12 @@
 # exits 3. A macro that runs a macro, has no commands or more than 32, a bidi or invisible name, a repeated key, an
 # unknown field or command, or another id in an update is refused with 422, quoting nothing it was sent.
 # A token that may not run a macro's steps can't store that macro, or point a song's slide, a playlist item, a bundle or a
-# MIDI trigger at one, while its edits that keep what a person attached still land. `library:read` lists but can't add, `live:cue` can't run, an unarmed assistant runs no step, and an armed one lists
-# and runs macros over MCP. Macros survive a restart, a hand edit to the file makes a change fail rather than lose it,
-# and a hand-written macro that runs a macro keeps the engine from starting
+# MIDI trigger at one, while its edits that keep what a person attached still land. `library:read` lists but can't add,
+# `live:cue` can't run, an unarmed assistant runs no step, and an armed one lists and runs macros over MCP. Deleting a
+# song, playlist, theme, layout, message, timer or macro something still uses is refused as in_use and names what does,
+# through the CLI, API and MCP, `uses` lists the same, and `--anyway` deletes it. Macros survive a restart, a hand edit
+# to the file makes a change fail rather than lose it, and a hand-written macro that runs a macro keeps the engine from
+# starting
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/mcp/
@@ -245,6 +248,44 @@ expect agent-plants 5 "(ai_not_armed)" "nor store one that would run later (exit
 : > "$files/stdin"
 seen="$(live after-unarmed)"
 [ "$seen" = "-|-|-" ] && ok "no step of an unarmed assistant's macro ran ($seen)" || fail "after an unarmed run the live state is $seen"
+# Everything the library stores, each named used, and what names each of them.
+theme="$("$cli" theme show lyrics 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print(json.dumps(dict(json.load(sys.stdin), id="used", name="Used")))')"
+sung() { printf '{"id":"%s","title":"%s","theme":"%s","sections":[{"id":"v","text":"Words"}],"arrangement":["v"]}' "$1" "$2" "$3"; }
+posted=""
+while IFS='|' read -r method path body; do posted+="$(api "$method" "$path" "$body" used) "; done <<USED
+POST|/v1/library/themes|$theme
+POST|/v1/library/songs|$(sung used Used lyrics)
+POST|/v1/library/songs|$(sung themed "Themed song" used)
+POST|/v1/library/layouts|{"id":"used","name":"Used","items":[{"frame":{"x":0,"y":0,"width":960,"height":540},"content":{"kind":"words"}}]}
+POST|/v1/library/timers|{"id":"used","name":"Used","kind":{"type":"countdown","seconds":60}}
+POST|/v1/library/messages|{"id":"used","name":"Used","text":"Back in {used}"}
+POST|/v1/library/playlists|{"id":"used","name":"Used","items":[{"kind":"song","song":"used","macro":"used"},{"kind":"layout","layout":"used"},{"kind":"timer","timer":"used"}]}
+POST|/v1/library/timers|{"id":"after","name":"After","kind":{"type":"countdown","seconds":60},"at_zero":{"go":{"playlist":"used","at":0}}}
+POST|/v1/library/macros|{"id":"used","name":"Used","commands":[{"area":"live","type":"show_message","message":"used","values":{}},$clear]}
+USED
+note "stored what uses what: $posted"
+setup_to "$files/stdin" printf '%s' '{"triggers":[{"on":{"kind":"note","channel":1,"number":60},"macro":"used"}]}'
+expect midi 0 "" "a MIDI trigger runs the macro" midi set
+: > "$files/stdin"
+while IFS='|' read -r kind places; do
+  expect "used-$kind" 4 "Used is used by $places" "deleting a $kind in use is refused and says where: $places" "$kind" delete used
+  grep -qF "(in_use)" "$evidence/used-$kind.err" && "$cli" "$kind" list 2>> "$log" < /dev/null | grep -qF '"used"' \
+    && ok "the $kind is still there" || fail "a refused $kind delete: $(head -c 300 "$evidence/used-$kind.err")"
+done <<'PLACES'
+song|the playlist Used
+theme|the song Themed song
+layout|the playlist Used
+message|the macro Used
+playlist|the timer After
+macro|the playlist Used and a MIDI trigger
+timer|the playlist Used and the message Used
+PLACES
+expect uses 0 '"used_by":["the playlist Used"]' "uses lists the same places" uses songs used
+code="$(api DELETE /v1/library/songs/used "" 17)"
+[ "$code" = 409 ] && grep -qF '"code":"in_use"' "$evidence/api-17.json" && ok "the API answers 409 in_use" || fail "an API delete of a used song: $code $(head -c 300 "$evidence/api-17.json")"
+for kind in song theme layout message playlist; do
+  expect "anyway-$kind" 0 '"id":"used"' "$kind delete --anyway deletes it" "$kind" delete used --anyway
+done
 "$cli" mcp arm --seconds 120 > /dev/null 2>> "$log" < /dev/null
 python3 -I - > "$evidence/mcp.in" <<'PY'
 import json
@@ -256,6 +297,8 @@ for message in [
     call(3, "live_run_macro", {"macro": "speaking"}),
     call(4, "live_run_macro", {"macro": "nowhere"}),
     call(5, "live_run_macro", {"macro": "worship"}),
+    call(6, "macro_delete", {"id": "used"}),
+    call(7, "timer_delete", {"id": "used", "anyway": True}),
 ]:
     print(json.dumps(message))
 PY
@@ -268,10 +311,12 @@ text = lambda i: r[i]["result"]["content"][0]["text"]
 error = lambda i: r[i]["result"].get("isError") is True
 checks = [
     {"macros", "live_run_macro"} <= tools,
-    [m["id"] for m in json.loads(text(2))["macros"]] == ["plays", "speaking", "stops", "worship"],
+    [m["id"] for m in json.loads(text(2))["macros"]] == ["plays", "speaking", "stops", "used", "worship"],
     [t["timer"] for t in json.loads(text(3)).get("timers", [])] == ["speaking"],
     error(4) and "macro_not_found" in text(4),
     not json.loads(text(5)).get("timers"),
+    error(6) and "is used by a MIDI trigger" in text(6),
+    json.loads(text(7)).get("id") == "used",
 ]
 print("ok" if all(checks) else json.dumps(checks))
 PY

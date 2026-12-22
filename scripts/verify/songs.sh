@@ -173,7 +173,7 @@ expect update-backdrop 0 '"background":"backdrop"' "song update gives the song a
 backdrop_frame backdrop
 [ "$(field "$evidence/cue-backdrop.json" live slide background 2>/dev/null)" = backdrop ] && near "$(field "$evidence/frame-backdrop.json" background 2>/dev/null)" c03020 && [ "$(field "$evidence/frame-backdrop.json" ink_pixels 2>/dev/null)" -gt 4000 ] \
   && ok "the song's background picture shows behind its words: $(cat "$evidence/frame-backdrop.json")" || fail "the song's background: $(head -c 300 "$evidence/cue-backdrop.json") $(cat "$evidence/frame-backdrop.json")"
-expect delete-backdrop 0 "" "the background picture is deleted from the media library" media delete backdrop
+expect delete-backdrop 0 "" "the background picture is deleted from the media library" media delete backdrop --anyway
 backdrop_frame no-backdrop
 [ "$(field "$evidence/frame-no-backdrop.json" background 2>/dev/null)" = "#0b1d3a" ] && [ "$(field "$evidence/frame-no-backdrop.json" ink_pixels 2>/dev/null)" -gt 4000 ] \
   && ok "with its background picture deleted, the song still goes live, on the theme's colour" || fail "the song without its background: $(head -c 300 "$evidence/cue-no-backdrop.json") $(cat "$evidence/frame-no-backdrop.json")"
@@ -354,7 +354,7 @@ grep -qF "move it aside" "$evidence/engine-broken.log" && ! grep -qF "$marker" "
 setup cp "$files/real-songs.json" "$home/songs.json"
 start_engine third || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine-third.log")"; exit 1; }
 
-expect delete 0 '"id":"harbour-lights"' "song delete returns the deleted song" song delete harbour-lights
+expect delete 0 '"id":"harbour-lights"' "song delete returns the deleted song" song delete harbour-lights --anyway
 expect show-deleted 3 "(song_not_found)" "a deleted song is gone: exit 3" song show harbour-lights
 expect delete-again 3 "(song_not_found)" "deleting it again exits 3" song delete harbour-lights
 

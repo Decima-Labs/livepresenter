@@ -17,7 +17,6 @@ pub(crate) enum SongTool {
     Show,
     Add,
     Update,
-    Delete,
     Import,
 }
 
@@ -42,12 +41,11 @@ struct Replacing {
 }
 
 impl SongTool {
-    pub(crate) const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 5] = [
         Self::List,
         Self::Show,
         Self::Add,
         Self::Update,
-        Self::Delete,
         Self::Import,
     ];
 
@@ -57,7 +55,6 @@ impl SongTool {
             Self::Show => "song",
             Self::Add => "song_add",
             Self::Update => "song_update",
-            Self::Delete => "song_delete",
             Self::Import => "song_import",
         }
     }
@@ -90,11 +87,6 @@ impl SongTool {
                 generator.root_schema_for::<Replacing>().to_value(),
                 false,
             ),
-            Self::Delete => (
-                "Delete a song from the library",
-                generator.root_schema_for::<ById>().to_value(),
-                false,
-            ),
             Self::Import => (
                 "Add a song from the text of a CCLI SongSelect lyrics .txt or .usr file",
                 generator.root_schema_for::<SongImport>().to_value(),
@@ -107,7 +99,7 @@ impl SongTool {
             "inputSchema": schema,
             "annotations": {
                 "readOnlyHint": read_only,
-                "destructiveHint": self == Self::Delete,
+                "destructiveHint": false,
                 "openWorldHint": false,
             },
         })
@@ -129,9 +121,8 @@ impl SongTool {
                 }
                 as_text(client.songs())
             }
-            Self::Show | Self::Delete => match serde_json::from_str::<ById>(&text) {
-                Ok(ById { id }) if self == Self::Show => as_text(client.song(&id)),
-                Ok(ById { id }) => as_text(client.song_delete(&id)),
+            Self::Show => match serde_json::from_str::<ById>(&text) {
+                Ok(ById { id }) => as_text(client.song(&id)),
                 Err(failure) => wrong(failure),
             },
             Self::Add => match serde_json::from_str::<WithSong>(&text) {

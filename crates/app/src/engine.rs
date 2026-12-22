@@ -27,7 +27,7 @@ use livepresenter_api::follow::{FollowSet, FollowStatus};
 use livepresenter_api::library::{
     BibleId, BibleList, Cue, LIBRARY_ID_MAX_CHARS, Label, MEDIA_FILE_MAX_BYTES,
     MEDIA_PDF_MAX_BYTES, MacroId, MediaId, MediaList, MediaSummary, MessageId, Playlist,
-    PlaylistId, PlaylistList, SlideList, SongId, SongList, TimerId,
+    PlaylistId, PlaylistList, SlideList, SongId, SongList, TimerId, UsedBy,
 };
 use livepresenter_api::looks::looks;
 use livepresenter_api::macros::{Macro, MacroList, MacroSteps};
@@ -220,7 +220,8 @@ impl Engine {
         self.home.clone()
     }
 
-    /// A fresh client each call, so the app finds an engine that started or restarted after it.
+    /// A fresh client each call, so the app finds an engine that started or restarted after it. Its
+    /// deletes go through, as the app asks what uses an item first.
     pub(crate) fn client(&self) -> Result<Client, Fault> {
         let home = self.home.as_deref().ok_or(Fault::NoHome)?;
         let token = match &self.token {
@@ -228,7 +229,7 @@ impl Engine {
             Token::Given(token) => Some(token.as_str()),
             Token::Unusable => return Err(Fault::BadToken),
         };
-        Ok(Client::from_home(home, token)?)
+        Ok(Client::from_home(home, token)?.anyway(true))
     }
 }
 
@@ -731,6 +732,15 @@ pub fn macro_update(
     Ok(engine
         .client()?
         .macro_update(&Macro { id, name, commands })?)
+}
+
+#[tauri::command(async)]
+pub fn library_uses(
+    engine: tauri::State<'_, Engine>,
+    shelf: String,
+    id: String,
+) -> Result<UsedBy, Fault> {
+    Ok(engine.client()?.uses(&shelf, &id)?)
 }
 
 /// Deletes a stored macro.

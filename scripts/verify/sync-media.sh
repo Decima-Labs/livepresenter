@@ -224,7 +224,7 @@ on "$home_c" sync now
 same "$home_c" harbour-copy && same "$home_c" walk-in && [ "$(notes "$home_c")" = "$(cat "$evidence/notes.txt")" ] \
   && ok "a Mac that joins later gets the new picture, the settings and the notes" || fail "engine C holds $(held "$home_c"): $(shown "$home_c" walk-in) $(shown "$home_c" harbour-copy)"
 
-on "$home_a" media delete harbour-copy
+on "$home_a" media delete harbour-copy --anyway
 on "$home_a" media import "$files/boat.png" --id harbour-copy
 for home in "$home_a" "$home_a" "$home_b"; do on "$home" sync now; done
 [ "$(page "$home_a" harbour-copy)" = "$(page "$home_a" boat)" ] && same "$home_b" harbour-copy \

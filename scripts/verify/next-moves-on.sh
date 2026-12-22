@@ -143,7 +143,7 @@ setup_to /dev/null "$cli" media import "$files/carol.flac" --id carol
 playlist track "$one" "$tracked" "$last"
 go track 1
 setup_to /dev/null "$cli" audio stop --fade-ms 0
-setup_to /dev/null "$cli" media delete carol
+setup_to /dev/null "$cli" media delete carol --anyway
 press next
 lands "tracked 1 1" "Next goes on through the live song after its backing track is deleted"
 go track 0; go track 1
@@ -167,7 +167,7 @@ setup_to /dev/null "$cli" audio stop --fade-ms 0
 playlist themes "$one" "$themed" '{"kind":"song","song":"own"}' '{"kind":"song","song":"section"}' "$psalm" "$last"
 go themes 1
 lands "last 1 0 autumn" "a song goes up in the theme its playlist item names"
-setup_to /dev/null "$cli" theme delete autumn
+setup_to /dev/null "$cli" theme delete autumn --anyway
 go themes 0; press next
 lands "last 1 0 lyrics" "Next puts up a song whose item names a deleted theme, in the starter lyrics theme"
 go themes 2
@@ -261,14 +261,14 @@ song dropped 2; song copied 3
 for name in dropped copied; do setup_to /dev/null "$cli" song add "$files/$name.json"; done
 playlist deleted "$one" '{"kind":"timer","timer":"doors"}' '{"kind":"layout","layout":"welcome"}' '{"kind":"song","song":"dropped"}' '{"kind":"song","song":"copied"}' "$last"
 go deleted 1
-setup_to /dev/null "$cli" timer delete doors
+setup_to /dev/null "$cli" timer delete doors --anyway
 press next
 lands "layout 2 0" "Next goes on from a live countdown whose timer is deleted"
-setup_to /dev/null "$cli" layout delete welcome
+setup_to /dev/null "$cli" layout delete welcome --anyway
 press back
 lands "one 0 0" "Back goes on from a live slide whose layout is deleted, past the countdown that is gone"
 go deleted 3
-setup_to /dev/null "$cli" song delete dropped
+setup_to /dev/null "$cli" song delete dropped --anyway
 press next
 lands "copied 4 0" "Next goes on from a live song that is deleted"
 press next

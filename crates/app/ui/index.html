@@ -112,7 +112,7 @@
             <div class="seg-ctl" role="group" aria-label="When it ends"><button type="button" data-loop="1" aria-pressed="false">Loop</button><button type="button" data-loop="0" aria-pressed="true">Stop at end</button><button type="button" data-loop="next" aria-pressed="false" title="Plays as it goes up, and when it ends the playlist's next item goes up, kept with this playlist item">Next</button></div>
           </div>
         </div>
-        <div class="empty-state" id="cueEmpty" hidden><b id="cueEmptyHead"></b><span id="cueEmptyWhy"></span><button class="btn sm primary" type="button" id="relinkBtn" hidden>Relink…</button><button class="btn sm" type="button" id="relinkAllBtn" hidden>Find missing files…</button><button class="btn sm primary" type="button" id="fillBtn" hidden>Fill with…</button><div id="fillPick" hidden><input class="input" id="fillFind" type="search" placeholder="Find in the library" aria-label="Find a song, presentation or picture to fill it with" autocomplete="off" spellcheck="false"><div id="fillList" role="list"></div></div><input type="file" id="relinkFile" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.mp4,.mov,.m4v,.pptx,.pdf" hidden><input type="file" id="relinkFolder" webkitdirectory multiple hidden><input type="file" id="replaceFile" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.mp4,.mov,.m4v,.pptx,.pdf" hidden></div>
+        <div class="empty-state" id="cueEmpty" hidden><b id="cueEmptyHead"></b><span id="cueEmptyWhy"></span><button class="btn sm primary" type="button" id="relinkBtn" hidden>Relink…</button><button class="btn sm" type="button" id="relinkAllBtn" hidden>Find missing files…</button><button class="btn sm primary" type="button" id="fillBtn" hidden>Fill with…</button><div id="fillPick" hidden><input class="input" id="fillFind" type="search" placeholder="Find in the library" aria-label="Find a song, presentation or picture to fill it with" autocomplete="off" spellcheck="false"><div id="fillList" role="list"></div></div><input type="file" id="relinkFile" hidden><input type="file" id="relinkFolder" webkitdirectory multiple hidden><input type="file" id="replaceFile" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.mp4,.mov,.m4v,.pptx,.pdf" hidden></div>
         <div class="player" id="soundCue" hidden>
           <div class="ploptions"><button class="btn primary" type="button" id="soundPlay">Play</button><button class="btn" type="button" id="soundAll" hidden title="Plays every sound in this playlist from this one, each dissolving into the next, round and round"></button><button class="btn" type="button" id="soundFade">Fade out</button><span class="grow small" id="soundNow"></span></div>
         </div>
@@ -939,6 +939,12 @@
       <p class="small" id="pptxWhy">Each slide comes in as a picture. It goes in Media, ready to add to a playlist.</p>
     </div>
     <footer><span class="err" id="pptxErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="pptxImport">Add to Media</button></footer>
+  </dialog>
+
+  <dialog class="sheet" autofocus id="sheetInUse" aria-labelledby="inUseH">
+    <header><h2 id="inUseH">Still in use</h2><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+    <div class="body"><p id="inUseWhere"></p></div>
+    <footer><span class="spacer"></span><button class="btn" type="button" data-close>Keep it</button><button class="btn danger" type="button" id="inUseGo" data-close="go">Delete anyway</button></footer>
   </dialog>
 
   <dialog class="sheet" autofocus id="sheetUnlock" aria-labelledby="unlockH">

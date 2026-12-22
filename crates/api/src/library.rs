@@ -1095,8 +1095,16 @@ pub enum MediaUse {
     Playlist { playlist: PlaylistId, at: u32 },
     /// A picture a layout places, counting its items from 0.
     Layout { layout: LayoutId, item: u32 },
-    /// A macro's step that shows a cue, counting from 0.
+    /// A macro's step that shows it, counting from 0.
     Macro { r#macro: MacroId, step: u32 },
+}
+
+/// What a stored item is called, and everything that names it, such as "the playlist Sunday".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UsedBy {
+    pub name: String,
+    pub used_by: Vec<String>,
 }
 
 /// A media id the library doesn't hold, and everything that still names it.

@@ -55,6 +55,7 @@ const app = {
   library: { playlists: null, songs: null, bibles: null, media: null },
   // The media ids the library lacks that something still names, or null until the engine answers.
   missingMedia: null,
+  timersDrawn: null,
   // The playlist the operator was last told has missing media, so opening it again doesn't repeat it.
   warnedPlaylist: null,
   // The slide a clear took off, which Next goes on from while nothing is live.
@@ -492,6 +493,11 @@ function cueKey(cue) {
   return [cue.kind, cue.song ?? cue.media ?? cue.input ?? cue.bible ?? cue.title ?? cue.layout ?? cue.timer, cue.passage?.book, cue.passage?.chapter, v?.first, v?.last, JSON.stringify(cue.passage?.more ?? []), cue.verses_per_slide, cue.theme, cue.parallel?.bible, cue.parallel?.layout, cue.color].join("|");
 }
 
+// Which slides a cue shows: one song sings other slides in each of its arrangements.
+function slidesKey(cue) {
+  return cue ? `${cueKey(cue)}|${cue.arrangement ?? ""}` : "";
+}
+
 function liveCue() {
   return app.live?.type === "cue" ? app.live : null;
 }
@@ -521,16 +527,22 @@ function slideFace(s) {
 
 // What's wrong with a cue before it goes live, as { label, head, why, relink }, or null when nothing is.
 function cueWarning(cue) {
-  const shared = cue?.kind === "media" && app.missingMedia?.has(cue.media) ? sharedMedia().find((item) => item.id === cue.media) : null;
+  const media = [cue?.media, cue?.background, cue?.track?.media].find((id) => id && app.missingMedia?.has(id));
+  const what = media === cue?.media ? "file" : media === cue?.background ? "background" : "backing track";
+  const shared = media && sharedMedia().find((item) => item.id === media);
   if (shared?.problem) {
-    return { label: "Missing", head: "Not on this Mac", why: `It's in the shared library but isn't here: ${shared.problem}. Choose Relink… to pick a copy of it yourself, or Find missing files… to pick a folder that holds one.`, relink: true };
+    return { label: "Missing", head: "Not on this Mac", why: `Its ${what} is in the shared library but isn't here: ${shared.problem}. Choose Relink… to pick a copy of it yourself, or Find missing files… to pick a folder that holds one.`, relink: media };
   }
   if (shared) {
     return { label: "Arriving", head: "Still arriving", why: "Its file is on its way from the shared library and goes live once it's all here; the rest of the playlist goes live now.", relink: false, arriving: true };
   }
-  if (cue?.kind === "media" && app.missingMedia?.has(cue.media)) {
-    return { label: "Missing", head: "File missing", why: "Its file isn't in the library any more. Choose Relink… to pick the file again, or Find missing files… to pick the folder that holds it and every other missing file.", relink: true };
+  if (media) {
+    return { label: "Missing", head: "File missing", why: `Its ${what} isn't in the library any more. Choose Relink… to pick the file again, or Find missing files… to pick the folder that holds it and every other missing file.`, relink: media };
   }
+  const gone = cue?.kind === "song" && app.library.songs?.list && !named("songs", cue.song) ? "song"
+    : cue?.kind === "scripture" && app.library.bibles?.list && !named("bibles", cue.bible) ? "Bible"
+    : cue?.kind === "timer" && app.timerNames && !app.timerNames.has(cue.timer) ? "timer" : null;
+  if (gone) return { label: "Missing", head: `The ${gone} is gone`, why: `This ${gone} isn't in the library any more, so Next passes over it. Remove the item, or put another in its place.`, relink: null };
   if (cue?.kind === "placeholder") {
     return { label: "Not in library", head: "Not in the library", why: "It keeps its place in the playlist, but nothing in the library goes with it yet. Choose Fill with… to put a song, presentation, video or music in its place.", relink: false };
   }
@@ -553,11 +565,11 @@ function playlistWarnings(playlist) {
 // A playlist's badges: files gone from the library apart from placeholders still to fill.
 function playlistBadges(playlist) {
   const warnings = playlist.items.map(cueWarning).filter(Boolean);
-  const missing = warnings.filter((w) => w.relink).length;
+  const missing = warnings.filter((w) => w.label === "Missing").length;
   const arriving = warnings.filter((w) => w.arriving).length;
   const unfilled = warnings.length - missing - arriving;
   return [
-    ...(missing ? [warnBadge({ label: `${missing} missing`, why: "Some of its media isn't in this Mac's library." })] : []),
+    ...(missing ? [warnBadge({ label: `${missing} missing`, why: "Some of what it needs isn't in this Mac's library." })] : []),
     ...(arriving ? [warnBadge({ label: `${arriving} arriving`, why: "Some of its media is still on its way from the shared library; the rest goes live now." })] : []),
     ...(unfilled ? [warnBadge({ label: `${unfilled} to fill`, why: "Some of its items have nothing from the library yet. Open each and choose Fill with…" })] : []),
   ];
@@ -1437,6 +1449,17 @@ function offerReplaceUndo(id, old, name, turned, text) {
   }, () => forgetMedia(old));
 }
 
+// Whether to delete a stored item: asked when something still uses it, saying where, yes when nothing does.
+async function mayDelete(shelf, id) {
+  const { name, used_by: places } = await invoke("library_uses", { shelf, id });
+  if (!places.length) return true;
+  const sheet = $("#sheetInUse");
+  put($("#inUseWhere"), `${name} is used by ${new Intl.ListFormat("en").format(places)}. Deleting it leaves a gap there.`);
+  sheet.returnValue = "";
+  sheet.showModal();
+  return new Promise((answer) => sheet.addEventListener("close", () => answer(sheet.returnValue === "go"), { once: true }));
+}
+
 async function forgetMedia(id) {
   try {
     await invoke("media_delete", { id });
@@ -1572,9 +1595,10 @@ async function deleteFromLibrary(shelf, id) {
   if (!item || !libraryReady()) return;
   const held = heldBy(shelf, id, kind.name(item));
   if (held) return toast(held);
-  if (!kind.restore) return deleteLater(shelf, id, kind.name(item));
   let gone;
   try {
+    if (!(await mayDelete(shelf, id))) return;
+    if (!kind.restore) return deleteLater(shelf, id, kind.name(item));
     gone = await invoke(kind.remove, { id });
   } catch (fault) {
     showError(faultText(fault));
@@ -1626,6 +1650,7 @@ async function deleteTheme(theme) {
   if (onScreen("themes").includes(theme.id)) return toast(`${theme.name} is on screen now, so it can't be deleted.`);
   let gone;
   try {
+    if (!(await mayDelete("themes", theme.id))) return;
     gone = await invoke("theme_delete", { id: theme.id });
   } catch (fault) {
     showError(faultText(fault));
@@ -2695,7 +2720,7 @@ function markPick() {
     const i = Number(card.dataset.index);
     const at = sheet ? Number(card.dataset.at) : null;
     const item = sheet ? app.sheet?.[at] : { cue: app.pick.cue, off: app.slides?.off };
-    const here = !!live && !!item?.cue && cueKey(live.cue) === cueKey(item.cue)
+    const here = !!live && !!item?.cue && slidesKey(live.cue) === slidesKey(item.cue)
       && (!sheet || !app.liveFrom || (app.liveFrom.playlist === app.pick.playlist && app.liveFrom.at === at));
     card.classList.toggle("is-live", here && i === live.index);
     card.classList.toggle("is-next", aimed >= 0 ? i === aimed : here && i !== live.index && i === nextOn(item.off ?? [], live.index));
@@ -3123,7 +3148,9 @@ async function loadLibrary() {
   // The library is read again every 15 polls; drawing every shelf afresh each time when nothing
   // changed grew the web view by about 300 MB an hour with 200 songs.
   const held = (list, gone, kept) => JSON.stringify([list, gone && [...gone], kept]);
-  const same = held(answers, missing, [settings ?? app.settings, links]) === held(SHELVES.map((shelf) => app.library[shelf]), app.missingMedia, [app.settings, app.pcoLinks]);
+  const timersNow = JSON.stringify([...(app.timerNames ?? [])]);
+  const same = held(answers, missing, [settings ?? app.settings, links]) === held(SHELVES.map((shelf) => app.library[shelf]), app.missingMedia, [app.settings, app.pcoLinks])
+    && app.timersDrawn === timersNow;
   app.libraryLoading = false;
   // A rename or delete that landed while the shelves were being read is newer than what they said,
   // so that answer is dropped and the shelves read again.
@@ -3143,6 +3170,7 @@ async function loadLibrary() {
   if (wasEmpty && !firstRun() && app.welcome?.step === "start") welcomeScreens();
   app.findWords = "";
   app.missingMedia = missing;
+  app.timersDrawn = timersNow;
   if (settings) {
     app.settings = settings;
     app.logo = settings.logo ?? null;
@@ -4354,6 +4382,7 @@ async function deleteTimer(id) {
   if (locked() || app.link !== "up") return;
   sheetError($("#timerErr"), null);
   try {
+    if (!(await mayDelete("timers", id))) return;
     await invoke("timer_delete", { id });
   } catch (fault) {
     sheetError($("#timerErr"), fault);
@@ -4843,6 +4872,7 @@ async function saveMacro() {
 async function deleteMacro(id) {
   sheetError($("#macroErr"), null);
   try {
+    if (!(await mayDelete("macros", id))) return;
     await invoke("macro_delete", { id });
   } catch (fault) {
     sheetError($("#macroErr"), fault);
@@ -4921,7 +4951,9 @@ const IMPORT_ACCEPT = {
   media: Object.keys(IMPORT_KINDS).filter((ext) => ["image", "video"].includes(IMPORT_KINDS[ext])).map((ext) => `.${ext}`).join(","),
   audio: Object.keys(IMPORT_KINDS).filter((ext) => IMPORT_KINDS[ext] === "audio").map((ext) => `.${ext}`).join(","),
 };
+const RELINK_TAKES = ["image", "video", "pptx", "pdf", "audio"];
 $("#edBgFile").accept = IMPORT_ACCEPT.media;
+$("#relinkFile").accept = Object.keys(IMPORT_KINDS).filter((ext) => RELINK_TAKES.includes(IMPORT_KINDS[ext])).map((ext) => `.${ext}`).join(",");
 $("#edBgs").addEventListener("click", (event) => { if (event.target.closest("#edBgPick")) $("#edBgFile").click(); });
 $("#edBgFile").addEventListener("change", async () => {
   const file = $("#edBgFile").files[0];
@@ -5252,6 +5284,14 @@ function tilePicked() {
   const cue = app.pick.kind === "cue" ? app.pick.cue : null;
   const kind = cue?.kind === "media" ? named("media", cue.media)?.kind : cue?.kind === "input" ? "input" : null;
   return app.pressedTile && !!kind && kind !== "audio" && cueKey(liveCue()?.cue) !== cueKey(cue);
+}
+
+// On a focused chip or tile that isn't the pick, Return is its own click, which picks it.
+function returnShows() {
+  const button = document.activeElement?.closest("button");
+  const aimed = slideKeysHere() && aimedSlide() >= 0;
+  if (button?.matches(".jump")) return aimed && button.nextElementSibling.dataset.first === String(aimedSlide());
+  return button ? button.matches(".tile[aria-current=true]") && tilePicked() : aimed || tilePicked();
 }
 
 function editPencil(index) {
@@ -6178,13 +6218,14 @@ async function importPictureFile(file) {
 // Imports the picked file under the missing item's own id, so every playlist, layout and macro
 // naming it finds it again.
 async function relinkPicked(cue, file) {
-  if (!file || !cueWarning(cue)?.relink) return;
+  const id = cueWarning(cue)?.relink;
+  if (!file || !id) return;
   const name = labelFor(file.name.replace(/\.[^.]*$/, ""));
   $("#relinkBtn").disabled = true;
   let item;
   try {
     const upload = await sendPicked(file);
-    item = await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": cue.media, "x-name": encodeURIComponent(name) } });
+    item = await invoke("media_file_import", new Uint8Array(), { headers: { "x-upload": upload, "x-id": id, "x-name": encodeURIComponent(name) } });
   } catch (fault) {
     showError(faultText(fault));
     $("#relinkBtn").disabled = false;
@@ -6200,13 +6241,12 @@ async function relinkPicked(cue, file) {
 // its own id, as Relink… brings one back; after a move to another Mac or drive one folder usually
 // holds them all.
 async function relinkFolder(files) {
-  const takes = /\.(png|jpe?g|webp|bmp|tiff?|mp4|mov|m4v|pptx|pdf)$/i;
   const arriving = new Set(sharedMedia().filter((item) => !item.problem).map((item) => item.id));
   const missing = [...(app.missingMedia ?? [])].filter((id) => !arriving.has(id));
   if (!files.length || !missing.length) return;
   const byId = new Map();
   for (const file of files) {
-    if (!takes.test(file.name) || file.name.startsWith(".")) continue;
+    if (!RELINK_TAKES.includes(importKind(file.name)) || file.name.startsWith(".")) continue;
     const id = mediaSlug(file.name.replace(/\.[^.]*$/, ""));
     if (!byId.has(id)) byId.set(id, file);
   }
@@ -7534,6 +7574,7 @@ async function deleteMessage() {
   if (!msg || locked() || app.link !== "up") return;
   sheetError($("#pageErr"), null);
   try {
+    if (!(await mayDelete("messages", msg.id))) return;
     await invoke("message_delete", { id: msg.id });
   } catch (fault) {
     sheetError($("#pageErr"), fault);
@@ -8204,11 +8245,11 @@ function followLive() {
     loadFrame(key, liveKey(), app.frame?.key === liveKey() && !app.frameMoving);
   }
   const cue = liveCue()?.cue;
-  if (app.liveSlidesFor !== cueKey(cue)) {
-    app.liveSlidesFor = cueKey(cue);
+  if (app.liveSlidesFor !== slidesKey(cue)) {
+    app.liveSlidesFor = slidesKey(cue);
     loadLiveSlides(cue, app.liveSlidesFor);
   }
-  if (app.liveSlidesOf === cueKey(cue)) noteLive(app.liveSlides);
+  if (app.liveSlidesOf === slidesKey(cue)) noteLive(app.liveSlides);
 }
 
 // Whether the video that was playing has just reached its end, still live, and is set to go on to
@@ -8237,11 +8278,11 @@ function fromPart(place) {
   return place ? { from: { playlist: place.playlist, at: place.at } } : {};
 }
 
-// A Stream Deck or the phone stepped into another playlist item, so the place the engine reached
-// becomes this Mac's too.
-function adoptLiveFrom() {
+// Next, a Stream Deck or the phone moved to another playlist item, which may hold the same song
+// again, so the place the engine reached becomes this Mac's too.
+function adoptLiveFrom(was) {
   const live = liveCue();
-  if (!live?.from || app.liveFrom?.key === cueKey(live.cue)) return;
+  if (!live?.from || (app.liveFrom?.key === cueKey(live.cue) && (!was || sameJson(was, live.from)))) return;
   keepLiveFrom({ ...live.from, key: cueKey(live.cue) });
 }
 
@@ -8289,7 +8330,7 @@ async function step(delta) {
   }
   const live = liveCue();
   keepTime(was, live, at);
-  if (live?.from && cueKey(live.cue) !== cueKey(was.cue) && app.pick.kind === "cue") pickCue(live.cue, live.from);
+  if (live?.from && (cueKey(live.cue) !== cueKey(was.cue) || !sameJson(live.from, was.from)) && app.pick.kind === "cue") pickCue(live.cue, live.from);
   if (live?.slide.kind === "video" && !app.video?.playing) send({ area: "live", type: "play" });
   const skipped = skippedBetween(was.from, live?.from);
   const said = (cues, one, more) => {
@@ -8521,6 +8562,7 @@ function took(state) {
   if (now?.type === "cue" && !now.from && (now.cue.kind === "media" || now.cue.kind === "input")) app.setAside = app.live?.type === "cue" && app.live.from ? app.live : app.setAside;
   else if (now?.type === "cue" || now?.type === "text") app.setAside = null;
   if ((state?.live && state.live.type !== "nothing" && wentUp(state.live) !== wentUp(app.live)) || (state && wentUpBeside(state))) dropPlUndo();
+  const from = liveCue()?.from;
   app.live = state?.live ?? null;
   app.background = state?.background ?? null;
   app.message = state?.message ?? null;
@@ -8535,7 +8577,7 @@ function took(state) {
   app.videoAt = performance.now();
   app.screens = { ...PLAIN_SCREENS, ...state?.screens };
   renderMoves();
-  adoptLiveFrom();
+  adoptLiveFrom(from);
   if (state) app.soundAt = state.landed && state.landed.playlist === app.liveFrom?.playlist ? state.landed.at : null;
   if (state) keepShown(screensNow(), state);
   renderEditLive();
@@ -11335,7 +11377,7 @@ const KEYS = [
   { group: "Slides", keys: ["ArrowLeft", "PageUp"], label: "Previous slide", run: () => step(-1), when: stepsSlides, repeats: true, live: ["PageUp"], button: "#backBtn" },
   // ProPresenter's slide number. In a song, 1–9 go to a verse first, below.
   { group: "Slides", caps: ["0–9 then ↩"], label: "Go to the slide with that number, counting from 1", match: (event) => slideKeysHere() && slideNumberKey(event), run: slideNumber },
-  { group: "Slides", keys: ["Enter"], label: "Show the slide picked with Jump to, or the picture picked with a click, which goes behind live words", when: () => !document.activeElement?.closest("button:not(.tile, .jump)") && ((slideKeysHere() && aimedSlide() >= 0) || tilePicked()), run: showPicked },
+  { group: "Slides", keys: ["Enter"], label: "Show the slide picked with Jump to, or the picture picked with a click, which goes behind live words", when: returnShows, run: showPicked },
   // A playlist add or move's ⌘Z comes before Put back's.
   { group: "Playlist", keys: ["Alt+ArrowUp"], label: "Move the open playlist item up", run: () => stepItem(-1), repeats: true, when: () => app.mode === "run" && !!app.pick.from },
   { group: "Playlist", keys: ["Alt+ArrowDown"], label: "Move the open playlist item down", run: () => stepItem(1), repeats: true, when: () => app.mode === "run" && !!app.pick.from },
@@ -12019,7 +12061,7 @@ for (const id of ["#timNewName", "#timNewValue"]) {
 $("#timAdd").addEventListener("click", addTimer);
 $("#timCancel").addEventListener("click", clearTimerForm);
 $("#timStarter").addEventListener("click", addSermonTimer);
-for (const button of document.querySelectorAll("[data-close]")) button.addEventListener("click", () => button.closest("dialog").close());
+for (const button of document.querySelectorAll("[data-close]")) button.addEventListener("click", () => button.closest("dialog").close(button.dataset.close));
 $("#backBtn").addEventListener("click", () => step(-1));
 $("#putBackBtn").addEventListener("click", () => putBack());
 $("#runFromBtn").addEventListener("click", runFromPlaylist);

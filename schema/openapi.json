@@ -4666,7 +4666,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "A macro's step that shows a cue, counting from 0.",
+            "description": "A macro's step that shows it, counting from 0.",
             "properties": {
               "kind": {
                 "const": "macro",
@@ -6671,6 +6671,7 @@
           "unsupported_media_type",
           "body_too_large",
           "not_found",
+          "in_use",
           "method_not_allowed",
           "renderer_timeout",
           "shutting_down",
@@ -10508,6 +10509,26 @@
         ],
         "type": "object"
       },
+      "UsedBy": {
+        "additionalProperties": false,
+        "description": "What a stored item is called, and everything that names it, such as \"the playlist Sunday\".",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "used_by": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "used_by"
+        ],
+        "type": "object"
+      },
       "Verses": {
         "additionalProperties": false,
         "properties": {
@@ -11775,6 +11796,15 @@
             "schema": {
               "$ref": "#/components/schemas/BibleId"
             }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -12189,6 +12219,15 @@
             "schema": {
               "$ref": "#/components/schemas/LayoutId"
             }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -12383,6 +12422,15 @@
             "schema": {
               "$ref": "#/components/schemas/LookId"
             }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -12538,6 +12586,15 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/MacroId"
+            }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -12697,6 +12754,15 @@
             "schema": {
               "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
               "type": "string"
+            }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -13211,6 +13277,15 @@
             "schema": {
               "$ref": "#/components/schemas/MessageId"
             }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -13396,6 +13471,15 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/PlaylistId"
+            }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -14156,6 +14240,15 @@
             "schema": {
               "$ref": "#/components/schemas/SongId"
             }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -14358,6 +14451,15 @@
             "schema": {
               "$ref": "#/components/schemas/StageLayoutId"
             }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -14551,6 +14653,15 @@
             "required": true,
             "schema": {
               "type": "string"
+            }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -14746,6 +14857,15 @@
             "schema": {
               "$ref": "#/components/schemas/TimerId"
             }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -14850,6 +14970,67 @@
         },
         "summary": "The CCLI usage log: each song shown live, once for each day it was shown",
         "x-cli": "usage list",
+        "x-scope": "library:read"
+      }
+    },
+    "/v1/library/{shelf}/{id}/uses": {
+      "get": {
+        "operationId": "library_uses",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "shelf",
+            "required": true,
+            "schema": {
+              "enum": [
+                "songs",
+                "playlists",
+                "themes",
+                "media",
+                "layouts",
+                "stage-layouts",
+                "looks",
+                "messages",
+                "timers",
+                "macros",
+                "bibles"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsedBy"
+                }
+              }
+            },
+            "description": "What uses the item"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List what uses a stored item, such as the playlists a song is in, which deleting it would leave a gap in",
+        "x-cli": "uses",
         "x-scope": "library:read"
       }
     },

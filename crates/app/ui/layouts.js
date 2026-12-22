@@ -317,6 +317,7 @@ async function saveLayout() {
 async function deleteLayout() {
   if (!lay.draft || !lay.saved) return;
   try {
+    if (!(await mayDelete("layouts", lay.draft.id))) return;
     await invoke("layout_delete", { id: lay.draft.id });
     await loadLayouts();
     editLayout(lay.stored?.list?.[0] ?? null);

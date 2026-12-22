@@ -5,7 +5,7 @@
 # `/etc/passwd`, a text file, a repeated or climbing id, a missing name, an empty body and one declared over 4 GiB are
 # refused with nothing left behind. It checks that a picture's thumbnail is its page shrunk inside 640x360 with its
 # shape and colour kept, that a video's is its picture a second in past a black opening, that a missing item has none,
-# list, slides, delete, `library:read` reading thumbnails but refused import and delete, a restart, that `media
+# list, slides, delete, refused while something uses the item until told `--anyway`, `library:read` reading thumbnails but refused import and delete, a restart, that `media
 # missing` names a deleted item with the playlist cue, layout picture and macro step still naming it, and that `media
 # relink` points them all at another item while refusing an id the library holds, an item it lacks, a video for a
 # layout's picture and a `library:read` token, and that a GPL-configured or missing FFmpeg leaves the engine up and
@@ -228,7 +228,11 @@ echo '[{"area":"live","type":"clear"},{"area":"live","type":"show_cue","cue":{"k
 [ "$(field "$evidence/missing-none.json" missing)" = "[]" ] && ok "media missing lists nothing while the library holds every item a playlist, layout or macro names" \
   || fail "media missing before a delete: $(head -c 300 "$evidence/missing-none.json") $(head -c 300 "$evidence/missing-none.err")"
 
-"$cli" media delete red > "$evidence/delete.json" 2> "$evidence/delete.err" && [ "$(field "$evidence/delete.json" id)" = red ] && [ ! -e "$home/media/red" ] \
+"$cli" media delete red > /dev/null 2> "$evidence/delete-used.err"
+code=$?
+[ "$code" = 4 ] && grep -qF "Red card is used by the playlist Service, the layout Card and the macro Opener" "$evidence/delete-used.err" && [ -e "$home/media/red" ] \
+  && ok "deleting an item in use exits 4 and names the playlist, layout and macro that use it" || fail "deleting an item in use: exit $code $(head -c 300 "$evidence/delete-used.err")"
+"$cli" media delete red --anyway > "$evidence/delete.json" 2> "$evidence/delete.err" && [ "$(field "$evidence/delete.json" id)" = red ] && [ ! -e "$home/media/red" ] \
   && ok "media delete removes the item and its folder" || fail "delete: $(head -c 300 "$evidence/delete.json") $(head -c 300 "$evidence/delete.err")"
 "$cli" media delete red > /dev/null 2> "$evidence/delete-again.err"
 code=$?

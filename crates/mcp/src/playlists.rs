@@ -21,7 +21,6 @@ pub(crate) enum PlaylistTool {
     Remove,
     Move,
     Folder,
-    Delete,
 }
 
 #[derive(Deserialize, JsonSchema)]
@@ -82,7 +81,7 @@ struct Folder {
 }
 
 impl PlaylistTool {
-    pub(crate) const ALL: [Self; 9] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::List,
         Self::Show,
         Self::Create,
@@ -91,7 +90,6 @@ impl PlaylistTool {
         Self::Remove,
         Self::Move,
         Self::Folder,
-        Self::Delete,
     ];
 
     pub(crate) fn name(self) -> &'static str {
@@ -104,7 +102,6 @@ impl PlaylistTool {
             Self::Remove => "playlist_remove",
             Self::Move => "playlist_move",
             Self::Folder => "playlist_folder",
-            Self::Delete => "playlist_delete",
         }
     }
 
@@ -148,10 +145,6 @@ impl PlaylistTool {
                 "Put a playlist in a folder on the Playlists shelf, or take it out of one",
                 generator.root_schema_for::<Folder>().to_value(),
             ),
-            Self::Delete => (
-                "Delete a playlist; the songs and media it names stay in the library",
-                generator.root_schema_for::<ById>().to_value(),
-            ),
         };
         json!({
             "name": self.name(),
@@ -159,7 +152,7 @@ impl PlaylistTool {
             "inputSchema": schema,
             "annotations": {
                 "readOnlyHint": matches!(self, Self::List | Self::Show),
-                "destructiveHint": matches!(self, Self::Replace | Self::Remove | Self::Delete),
+                "destructiveHint": matches!(self, Self::Replace | Self::Remove),
                 "openWorldHint": false,
             },
         })
@@ -174,9 +167,6 @@ impl PlaylistTool {
                 as_text(client.playlists())
             }
             Self::Show => self.with(arguments, |ById { id }| as_text(client.playlist(&id))),
-            Self::Delete => self.with(arguments, |ById { id }| {
-                as_text(client.playlist_delete(&id))
-            }),
             Self::Create => self.with(arguments, |Create { id, name }| {
                 as_text(client.playlist_create(&Playlist {
                     id,

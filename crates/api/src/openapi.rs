@@ -7,7 +7,7 @@ use crate::command::Kind;
 use crate::library::SongId;
 use crate::library::{
     BibleList, Cue, MEDIA_FILE_MAX_BYTES, MediaList, MediaRelink, MediaRelinked, MediaSummary,
-    MissingMediaList, PlaylistList, SlideList, SongList,
+    MissingMediaList, PlaylistList, SlideList, SongList, UsedBy,
 };
 use crate::problem::Problem;
 use crate::songs::Song;
@@ -99,6 +99,7 @@ pub fn document() -> Value {
         }}),
     );
 
+    offer_anyway(&mut paths);
     json!({
         "openapi": "3.1.0",
         "info": {
@@ -114,6 +115,37 @@ pub fn document() -> Value {
             "schemas": generator.take_definitions(true),
         },
     })
+}
+
+/// The shelves whose items can be deleted, as their paths name them.
+const SHELVES: [&str; 11] = [
+    "songs",
+    "playlists",
+    "themes",
+    "media",
+    "layouts",
+    "stage-layouts",
+    "looks",
+    "messages",
+    "timers",
+    "macros",
+    "bibles",
+];
+
+/// Every stored item's delete says what still uses the item, unless it is told to go on.
+fn offer_anyway(paths: &mut Map<String, Value>) {
+    for (_, path) in paths
+        .iter_mut()
+        .filter(|(path, _)| path.starts_with("/v1/library/") && path.ends_with("/{id}"))
+    {
+        if let Some(Value::Array(parameters)) = path.pointer_mut("/delete/parameters") {
+            parameters.push(json!({
+                "name": "anyway", "in": "query", "required": false,
+                "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+                "schema": { "type": "boolean" },
+            }));
+        }
+    }
 }
 
 fn add_commands(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, state_ok: &Value) {
@@ -574,6 +606,20 @@ fn add_missing_media(
             "default": problems,
         })
     };
+    paths.insert(
+        routes::USES.into(),
+        json!({ "get": {
+            "operationId": "library_uses",
+            "summary": "List what uses a stored item, such as the playlists a song is in, which deleting it would leave a gap in",
+            "x-scope": "library:read",
+            "x-cli": "uses",
+            "parameters": [
+                { "name": "shelf", "in": "path", "required": true, "schema": { "type": "string", "enum": SHELVES } },
+                { "name": "id", "in": "path", "required": true, "schema": { "type": "string" } },
+            ],
+            "responses": ok("What uses the item", generator.subschema_for::<UsedBy>().to_value()),
+        }}),
+    );
     paths.insert(
         routes::MISSING_MEDIA.into(),
         json!({ "get": {

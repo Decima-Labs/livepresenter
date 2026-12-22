@@ -8,13 +8,15 @@
 # Undo, and leaves the engine only once the toast has gone, its copy in the library's media folder going with it while
 # the file it was imported from stays where it was; a theme on screen isn't deleted and the toast says so, nor is a
 # sound that a playlist's song has as its backing track; and a theme
-# the operator added deletes from the Themes shelf and comes back on Undo, while a starter offers no Delete
+# the operator added deletes from the Themes shelf and comes back on Undo, while a starter offers no Delete. A theme a
+# song uses and a picture a layout places each ask first, naming the song or layout: Keep it keeps it, and Delete
+# anyway deletes it
 # Paths: ^crates/app/
-# Paths: ^crates/engine/src/(songs\.rs|media\.rs|server/media_routes\.rs)$
+# Paths: ^crates/engine/src/(songs\.rs|media\.rs|uses\.rs|server/(media_routes|in_use)\.rs)$
 # Paths: ^crates/api/src/(library|playlists|client|openapi)\.rs$
 loop=app-library-delete
 usage="usage: scripts/verify/app-library-delete.sh [--bin <dir>]: starts the engine with a song in a playlist, two pictures and an added theme, and the operator app headless against it, then renames and deletes each from its shelf's context menu, checking the engine and the shelf after each and that Undo puts back what Delete took"
-snap='const t=(s)=>($(s)||{}).textContent||"";return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item:not(.tile) .t").map(e=>e.textContent),heads:$$("#shelf button.seg .grow").map(e=>e.textContent),tiles:$$("#shelf .tile .t").map(e=>e.textContent),themes:$$("#shelf .theme").map(b=>b.dataset.theme),renaming:!!$("#shelf .renamer"),menu:$("#themeMenu").hidden?[]:$$("#themeMenu .menu-item").map(b=>b.textContent),menuHead:$("#themeMenu").hidden?"":$$("#themeMenu .menu-head").map(e=>e.textContent).join(" | "),missing:$$("#shelf .warn").length,toast:$("#toast").classList.contains("on")?t("#toastText")+($("#toastUndo").hidden?"":" +undo"):"",error:$("#sendErr").hidden?"":t("#sendErr"),onair:t("#whatson")}'
+snap='const t=(s)=>($(s)||{}).textContent||"";return {tag,link:$("#link").dataset.state||"",rows:$$("#shelf .item:not(.tile) .t").map(e=>e.textContent),heads:$$("#shelf button.seg .grow").map(e=>e.textContent),tiles:$$("#shelf .tile .t").map(e=>e.textContent),themes:$$("#shelf .theme").map(b=>b.dataset.theme),renaming:!!$("#shelf .renamer"),menu:$("#themeMenu").hidden?[]:$$("#themeMenu .menu-item").map(b=>b.textContent),menuHead:$("#themeMenu").hidden?"":$$("#themeMenu .menu-head").map(e=>e.textContent).join(" | "),missing:$$("#shelf .warn").length,toast:$("#toast").classList.contains("on")?t("#toastText")+($("#toastUndo").hidden?"":" +undo"):"",error:$("#sendErr").hidden?"":t("#sendErr"),onair:t("#whatson"),asked:$("#sheetInUse")?.open?t("#inUseWhere"):""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why"; exit 2; }
@@ -122,5 +124,22 @@ setup_to /dev/null "$cli" playlist add evening '{"kind":"song","song":"harbour",
 ask track-held 'd.$("#shelves [data-shelf=audio]").click();await d.until(s=>s.rows.includes("Band track")&&shelfList("playlists").some(p=>p.id==="evening"));'"$(menu_on "$song_row" 0)$(pick Delete)"'await d.until(s=>s.toast.includes("Band track"))'
 [ "$(ui track-held toast)" = "Band track is in Evening, so it can't be deleted. Take it out of Evening first." ] && [ "$(has media band)" = True ] \
   && ok "Delete on a sound that is a playlist's song's backing track keeps it, and the toast says which playlist" || fail "deleting a backing track: engine has it $(has media band), app $(cat "$evidence/track-held.json")"
+
+setup python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["theme"]="added"; json.dump(v, open(sys.argv[1],"w"))' "$scratch/loose.json"
+setup_to /dev/null "$cli" song update "$scratch/loose.json"
+setup_to /dev/null "$cli" media import "$files/sunrise.png" --id dawn --name Dawn
+setup_to "$scratch/card.json" echo '{"id":"card","name":"Card","items":[{"frame":{"x":0,"y":0,"width":960,"height":540},"content":{"kind":"media","media":"dawn","fit":"fit"}}]}'
+setup_to /dev/null "$cli" layout add < "$scratch/card.json"
+delete_added='d.$("#shelf .theme[data-theme=added]").click();await d.until(s=>s.menu.includes("Delete"));'"$(pick Delete)"'await d.until(s=>s.asked);'
+ask theme-asked 'd.$("#shelves [data-shelf=themes]").click();await d.until(s=>s.themes.includes("added"));'"$delete_added"
+ask theme-kept 'd.$("#sheetInUse footer [data-close]").click();await d.until(s=>!s.asked);await d.hold(500)'
+theme_kept="$(has theme added)"
+ask theme-anyway "$delete_added"'d.$("#inUseGo").click();await d.until(s=>!s.themes.includes("added"))'
+[ "$(ui theme-asked asked)" = "Added Theme is used by the song Loose Song. Deleting it leaves a gap there." ] && [ "$theme_kept" = True ] && [ "$(has theme added)" = False ] \
+  && ok "deleting a theme a song uses names the song first; Keep it keeps the theme and Delete anyway deletes it" || fail "deleting a used theme: kept $theme_kept then $(has theme added), app $(cat "$evidence/theme-asked.json") $(cat "$evidence/theme-kept.json")"
+ask pic-asked 'd.$("#shelves [data-shelf=media]").click();await d.until(s=>s.tiles.includes("Dawn"));'"$(menu_on '#shelf .tile[data-media=dawn]' 0)$(pick Delete)"'await d.until(s=>s.asked)'
+ask pic-anyway 'd.$("#inUseGo").click();await d.until(s=>!s.tiles.includes("Dawn")&&s.toast)'
+[ "$(ui pic-asked asked)" = "Dawn is used by the layout Card. Deleting it leaves a gap there." ] && [ "$(ui pic-anyway toast)" = "Deleted Dawn +undo" ] \
+  && ok "deleting a picture a layout places names the layout before it leaves its shelf" || fail "deleting a picture in a layout: $(cat "$evidence/pic-asked.json") $(cat "$evidence/pic-anyway.json")"
 
 finish

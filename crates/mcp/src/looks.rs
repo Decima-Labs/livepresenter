@@ -18,11 +18,9 @@ pub(crate) enum LookTool {
     Theme,
     ThemeAdd,
     ThemeUpdate,
-    ThemeDelete,
     Layout,
     LayoutAdd,
     LayoutUpdate,
-    LayoutDelete,
     LayoutPreview,
     ScreenPattern,
     ScreenPatternOff,
@@ -66,15 +64,13 @@ struct WithLayout {
 }
 
 impl LookTool {
-    pub(crate) const ALL: [Self; 11] = [
+    pub(crate) const ALL: [Self; 9] = [
         Self::Theme,
         Self::ThemeAdd,
         Self::ThemeUpdate,
-        Self::ThemeDelete,
         Self::Layout,
         Self::LayoutAdd,
         Self::LayoutUpdate,
-        Self::LayoutDelete,
         Self::LayoutPreview,
         Self::ScreenPattern,
         Self::ScreenPatternOff,
@@ -85,11 +81,9 @@ impl LookTool {
             Self::Theme => "theme",
             Self::ThemeAdd => "theme_add",
             Self::ThemeUpdate => "theme_update",
-            Self::ThemeDelete => "theme_delete",
             Self::Layout => "layout",
             Self::LayoutAdd => "layout_add",
             Self::LayoutUpdate => "layout_update",
-            Self::LayoutDelete => "layout_delete",
             Self::LayoutPreview => "layout_preview",
             Self::ScreenPattern => "screen_pattern",
             Self::ScreenPatternOff => "screen_pattern_off",
@@ -111,10 +105,6 @@ impl LookTool {
                 "Replace a theme, keeping its id; a starter theme can't be changed",
                 generator.root_schema_for::<WithTheme>(),
             ),
-            Self::ThemeDelete => (
-                "Delete a theme; a starter theme can't be deleted",
-                generator.root_schema_for::<ByTheme>(),
-            ),
             Self::Layout => (
                 "Read one layout: the words box, fixed text, shapes and pictures on its slides",
                 generator.root_schema_for::<ByLayout>(),
@@ -127,7 +117,6 @@ impl LookTool {
                 "Replace a layout, keeping its id",
                 generator.root_schema_for::<WithLayout>(),
             ),
-            Self::LayoutDelete => ("Delete a layout", generator.root_schema_for::<ByLayout>()),
             Self::LayoutPreview => (
                 "See a layout drawn as the audience would see it, as a PNG image, without saving it or changing what is live",
                 generator.root_schema_for::<LayoutPreview>(),
@@ -148,7 +137,7 @@ impl LookTool {
             "inputSchema": schema.to_value(),
             "annotations": {
                 "readOnlyHint": read_only,
-                "destructiveHint": matches!(self, Self::ThemeDelete | Self::LayoutDelete),
+                "destructiveHint": false,
                 "openWorldHint": false,
             },
         })
@@ -159,9 +148,6 @@ impl LookTool {
         let text = arguments.to_string();
         match self {
             Self::Theme => given::<ByTheme>(name, &text, |by| as_text(client.theme(&by.id))),
-            Self::ThemeDelete => {
-                given::<ByTheme>(name, &text, |by| as_text(client.theme_delete(&by.id)))
-            }
             Self::ThemeAdd => given::<WithTheme>(name, &text, |with| {
                 as_text(client.theme_import(&with.theme))
             }),
@@ -169,9 +155,6 @@ impl LookTool {
                 as_text(client.theme_update(&with.theme))
             }),
             Self::Layout => given::<ByLayout>(name, &text, |by| as_text(client.layout(&by.id))),
-            Self::LayoutDelete => {
-                given::<ByLayout>(name, &text, |by| as_text(client.layout_delete(&by.id)))
-            }
             Self::LayoutAdd => {
                 given::<WithLayout>(name, &text, |with| as_text(client.layout_add(&with.layout)))
             }

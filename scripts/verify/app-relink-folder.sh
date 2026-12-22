@@ -4,7 +4,8 @@
 # Find missing files… beside Relink…, and a playlist with several missing items says to open one to find them all in
 # a folder. Picking a folder that holds two of the files, among a text file and a hidden copy, brings both back
 # under their own ids in one go, says "Relinked 2 of 3 missing files; 1 still missing.", and leaves only the third
-# missing in the engine.
+# missing in the engine. A playlist whose song lost its background, whose countdown's timer is deleted and whose
+# walk-in sound is gone badges all three, and Find missing files… brings the sound back as well.
 # Paths: ^crates/app/ui/(app\.js|index\.html)$
 # Paths: ^scripts/verify/app-relink-folder\.sh$
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
@@ -24,7 +25,7 @@ setup_to /dev/null "$cli" playlist create sunday "Sunday Morning"
 for id in red walk-in bumper; do
   setup_to /dev/null "$cli" media import "$files/$id.png" --id "$id" --name "$id"
   setup_to /dev/null "$cli" playlist add sunday "{\"kind\":\"media\",\"media\":\"$id\"}"
-  setup_to /dev/null "$cli" media delete "$id"
+  setup_to /dev/null "$cli" media delete "$id" --anyway
 done
 
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
@@ -52,5 +53,23 @@ media = sorted((m["id"], m["name"]) for m in json.load(open(sys.argv[2]))["media
 sys.exit(0 if missing == ["bumper"] and media == [("red", "Red"), ("walk-in", "Walk In")] else 1)' "$evidence/missing.json" "$evidence/media.json" \
   && ok "the engine holds red and walk-in again under their own ids, named for the files, and only bumper is missing" \
   || fail "after the folder pick: missing $(cat "$evidence/missing.json") media $(cat "$evidence/media.json")"
+
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i sine=d=1 "$files/prelude.wav"
+setup_to /dev/null "$cli" media import "$files/red.png" --id wash
+setup_to /dev/null "$cli" media import "$files/prelude.wav" --id prelude
+echo '{"id":"hymn","title":"Hymn","sections":[{"id":"v1","text":"Sing"}]}' | "$cli" song add - > /dev/null 2>> "$log"
+setup_to /dev/null "$cli" timer add start "Start" --countdown 1:00
+setup_to /dev/null "$cli" playlist create evening "Evening"
+for cue in '{"kind":"song","song":"hymn","background":"wash"}' '{"kind":"timer","timer":"start"}' '{"kind":"media","media":"prelude"}'; do setup_to /dev/null "$cli" playlist add evening "$cue"; done
+setup_to /dev/null "$cli" media delete wash --anyway
+setup_to /dev/null "$cli" media delete prelude --anyway
+setup_to /dev/null "$cli" timer delete start --anyway
+ask gaps 'await d.until(s=>s.badges.split(";").filter(b=>b==="Missing").length===4)'
+[ "$(ui gaps badges)" = "Missing;Missing;Missing;;;Missing" ] \
+  && ok "a song whose background is gone, a countdown whose timer is deleted and a missing sound are each badged Missing" || fail "the evening's badges: $(cat "$evidence/gaps.json")"
+wav64="$(base64 < "$files/prelude.wav" | tr -d '\n')"
+ask sound 'const t=new DataTransfer();t.items.add(new File([Uint8Array.from(atob("'"$wav64"'"),c=>c.charCodeAt(0))],"Prelude.wav"));const i=d.$("#relinkFolder");i.files=t.files;i.dispatchEvent(new Event("change"));await d.until(s=>s.toast.startsWith("Relinked 1 of"));d.report({tag:"relink-accept",accept:d.$("#relinkFile").accept})'
+[ "$(ui sound toast)" = "Relinked 1 of 3 missing files; 2 still missing." ] && grep -F '"tag":"relink-accept"' "$report" | grep -qF ".wav" \
+  && ok "Find missing files… brings a missing sound back, and Relink… takes one too" || fail "relinking a sound: $(cat "$evidence/sound.json")"
 
 finish

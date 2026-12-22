@@ -63,6 +63,9 @@ struct Cli {
         hide_env_values = true
     )]
     token: Option<String>,
+    /// Delete a stored item even while something, such as a playlist, uses it
+    #[arg(long, global = true)]
+    anyway: bool,
     #[command(subcommand)]
     action: Action,
 }
@@ -96,6 +99,8 @@ enum Action {
     /// The songs in the library
     #[command(subcommand)]
     Song(songs::SongAction),
+    /// List what uses a stored item, such as `uses songs amazing-grace`
+    Uses { shelf: String, id: String },
     /// Services' running orders
     #[command(subcommand)]
     Playlist(playlists::PlaylistAction),
@@ -543,9 +548,8 @@ fn main() -> ExitCode {
             },
         )
         .map(|()| None),
-        action => {
-            client(cli.home, cli.token.as_deref()).and_then(|client| run(action, &client).map(Some))
-        }
+        action => client(cli.home, cli.token.as_deref())
+            .and_then(|client| run(action, &client.anyway(cli.anyway)).map(Some)),
     };
     match printed {
         Ok(None) => ExitCode::SUCCESS,
@@ -1126,6 +1130,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Theme(ThemeAction::Delete { id }) => {
             serde_json::to_string(&client.theme_delete(&ThemeId::try_from(id)?)?)?
         }
+        Action::Uses { shelf, id } => serde_json::to_string(&client.uses(&shelf, &id)?)?,
         Action::Output(action) => decklink::run(action, client)?,
         Action::Run { json } => {
             let json = json.map_or_else(read_stdin, Ok)?;

@@ -267,6 +267,7 @@ async function saveStageLayout() {
 async function deleteStageLayout() {
   if (!stl.opened) return;
   try {
+    if (!(await mayDelete("stage-layouts", stl.opened.id))) return;
     await invoke("stage_layout_delete", { id: stl.opened.id });
     await loadStageLayouts();
     editStageLayout(stl.stored?.list?.[0] ?? null);

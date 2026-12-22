@@ -297,15 +297,55 @@ async fn rename(
     }
 }
 
+/// What can take the place of a media item a cue names: a playlist plays sound as well as slides,
+/// a background is only ever seen and a backing track only ever heard.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Takes {
+    Any,
+    Slides,
+    Sound,
+}
+
+fn cue_media(cue: &mut Cue, alone: Takes) -> Vec<(&mut MediaId, Takes)> {
+    match cue {
+        Cue::Media { media, .. } => vec![(media, alone)],
+        Cue::Song {
+            background, track, ..
+        } => {
+            let heard = track.iter_mut().map(|t| (&mut t.media, Takes::Sound));
+            let shown = background.iter_mut().map(|media| (media, Takes::Slides));
+            shown.chain(heard).collect()
+        }
+        Cue::Scripture { background, .. } | Cue::Timer { background, .. } => {
+            let shown = background.iter_mut();
+            shown.map(|media| (media, Takes::Slides)).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn step_media(command: &mut Command) -> Vec<(&mut MediaId, Takes)> {
+    let Command::Live(command) = command;
+    match command {
+        LiveCmd::ShowCue(show) => cue_media(&mut show.cue, Takes::Slides),
+        LiveCmd::SetBackground(set) => {
+            let shown = set.media.iter_mut();
+            shown.map(|media| (media, Takes::Slides)).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
 /// Every place a playlist, layout or macro names media, with the id it names.
-fn uses(shared: &Shared) -> Vec<(MediaId, MediaUse)> {
+fn uses(shared: &Shared) -> Vec<(MediaId, Takes, MediaUse)> {
     let mut found = Vec::new();
     for playlist in shared.songs.playlists().playlists {
-        for (at, cue) in playlist.items.iter().enumerate() {
-            if let Cue::Media { media, .. } = cue {
+        for (at, mut cue) in playlist.items.into_iter().enumerate() {
+            for (media, takes) in cue_media(&mut cue, Takes::Any) {
                 let at = count(at);
                 found.push((
                     media.clone(),
+                    takes,
                     MediaUse::Playlist {
                         playlist: playlist.id.clone(),
                         at,
@@ -320,6 +360,7 @@ fn uses(shared: &Shared) -> Vec<(MediaId, MediaUse)> {
                 let item = count(item);
                 found.push((
                     media.clone(),
+                    Takes::Slides,
                     MediaUse::Layout {
                         layout: layout.id.clone(),
                         item,
@@ -330,12 +371,11 @@ fn uses(shared: &Shared) -> Vec<(MediaId, MediaUse)> {
     }
     for stored in shared.macros.all() {
         for (step, command) in stored.commands.commands().iter().enumerate() {
-            if let Command::Live(LiveCmd::ShowCue(show)) = command
-                && let Cue::Media { media, .. } = &show.cue
-            {
+            for (media, takes) in step_media(&mut command.clone()) {
                 let step = count(step);
                 found.push((
                     media.clone(),
+                    takes,
                     MediaUse::Macro {
                         r#macro: stored.id.clone(),
                         step,
@@ -364,7 +404,7 @@ fn held(shared: &Shared) -> BTreeSet<MediaId> {
 async fn missing(State(shared): State<Shared>) -> Response {
     let held = held(&shared);
     let mut missing: BTreeMap<MediaId, Vec<MediaUse>> = BTreeMap::new();
-    for (media, place) in uses(&shared) {
+    for (media, _, place) in uses(&shared) {
         if !held.contains(&media) {
             missing.entry(media).or_default().push(place);
         }
@@ -399,20 +439,26 @@ async fn relink(
             &format!("no media is called {to}; see livepresenter media list"),
         );
     };
-    let places: Vec<MediaUse> = uses(&shared)
+    let (takes, places): (Vec<Takes>, Vec<MediaUse>) = uses(&shared)
         .into_iter()
-        .filter_map(|(media, place)| (media == from).then_some(place))
-        .collect();
+        .filter_map(|(media, takes, place)| (media == from).then_some((takes, place)))
+        .unzip();
     if places.is_empty() {
         return problem(
             ProblemCode::MediaNotFound,
             &format!("nothing names {from}; see livepresenter media missing"),
         );
     }
-    if slides.is_empty() {
+    if slides.is_empty() && takes.contains(&Takes::Slides) {
         return problem(
             ProblemCode::InvalidRequest,
-            &format!("{to} is sound, which plays as walk-in music rather than on a slide"),
+            &format!("{to} is sound, and {from} is shown on a slide"),
+        );
+    }
+    if !slides.is_empty() && takes.contains(&Takes::Sound) {
+        return problem(
+            ProblemCode::InvalidRequest,
+            &format!("{to} isn't sound, and {from} is a song's backing track"),
         );
     }
     let still = matches!(slides.as_slice(), [Slide::Page { .. }, ..]);
@@ -467,7 +513,7 @@ fn repoint(
             .songs
             .playlist_change(playlist, |playlist| {
                 for cue in &mut playlist.items {
-                    if let Cue::Media { media, .. } = cue {
+                    for (media, _) in cue_media(cue, Takes::Any) {
                         swap(media);
                     }
                 }
@@ -495,9 +541,7 @@ fn repoint(
             .change(r#macro, |stored| {
                 let mut commands = stored.commands.commands().to_vec();
                 for command in &mut commands {
-                    if let Command::Live(LiveCmd::ShowCue(show)) = command
-                        && let Cue::Media { media, .. } = &mut show.cue
-                    {
+                    for (media, _) in step_media(command) {
                         swap(media);
                     }
                 }

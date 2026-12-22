@@ -90,6 +90,7 @@ async fn create(
 async fn remove(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
+    _: super::in_use::Unused,
     id: Id,
 ) -> Response {
     match playlist_id(id.map(|Path(id)| id)) {

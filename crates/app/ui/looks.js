@@ -235,8 +235,10 @@ async function deleteLook(look) {
   own.busy = true;
   sheetError($("#lookErr"), null);
   try {
-    await invoke("look_delete", { id: look.id });
-    if (own.opened?.id === look.id) newLook();
+    if (await mayDelete("looks", look.id)) {
+      await invoke("look_delete", { id: look.id });
+      if (own.opened?.id === look.id) newLook();
+    }
   } catch (fault) {
     sheetError($("#lookErr"), fault);
   }

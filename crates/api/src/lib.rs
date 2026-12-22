@@ -148,6 +148,7 @@ pub mod routes {
     pub const MEDIA_SWAP: &str = "/v1/library/media/{id}/swap";
     pub const MEDIA_SETTINGS: &str = "/v1/library/media/{id}/settings";
     pub const MEDIA_THUMBNAIL: &str = "/v1/library/media/{id}/thumbnail.png";
+    pub const USES: &str = "/v1/library/{shelf}/{id}/uses";
     pub const MISSING_MEDIA: &str = "/v1/library/missing-media";
     pub const MEDIA_RELINK: &str = "/v1/library/media-relink";
     pub const SLIDES: &str = "/v1/library/slides";

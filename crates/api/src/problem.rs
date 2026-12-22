@@ -17,6 +17,7 @@ pub enum ProblemCode {
     UnsupportedMediaType,
     BodyTooLarge,
     NotFound,
+    InUse,
     MethodNotAllowed,
     RendererTimeout,
     ShuttingDown,
@@ -175,7 +176,8 @@ impl ProblemCode {
             | Self::PhoneNotFound
             | Self::DisplayNotFound => 404,
             Self::MethodNotAllowed => 405,
-            Self::ThemeExists
+            Self::InUse
+            | Self::ThemeExists
             | Self::ThemeReadOnly
             | Self::LibraryFull
             | Self::SongExists
@@ -344,6 +346,7 @@ impl ProblemCode {
             Self::UnsupportedMediaType => "The body must be application/json",
             Self::BodyTooLarge => "The body is larger than the engine accepts",
             Self::NotFound => "No such route",
+            Self::InUse => "Something still uses that; pass anyway to delete it regardless",
             Self::MethodNotAllowed => "This route doesn't take that method",
             Self::RendererTimeout => "The renderer didn't answer in time; nothing was changed",
             Self::ShuttingDown => "The engine is shutting down",

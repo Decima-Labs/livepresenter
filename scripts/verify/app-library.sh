@@ -578,7 +578,7 @@ ask edit-done 'd.$("#edDone").click();await d.until(s=>!s.edit&&s.slides.length=
 
 # A volunteer finds a deleted picture before the service does: the shelf badges it and its playlist,
 # opening it says the file is missing, and Relink… brings the picked file back under its own id.
-"$cli" media delete red > /dev/null 2>> "$log"
+"$cli" media delete red --anyway > /dev/null 2>> "$log"
 start_app missing -- -AppleLanguages "(en-US)" -AppleLocale en_US
 ask missing "$(shelf playlists)await d.until(s=>s.rows.length>0&&s.segBadges.length>0);"
 [ "$(ui missing segBadges)" = '["1 missing"]' ] && [ "$(ui missing badges)" = '["", "", "Missing", ""]' ] \

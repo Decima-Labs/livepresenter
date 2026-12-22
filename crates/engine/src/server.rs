@@ -67,6 +67,7 @@ mod cue_macros;
 mod display_routes;
 mod follow_routes;
 mod identify_routes;
+mod in_use;
 mod input_routes;
 mod kept;
 mod layout_routes;
@@ -567,7 +568,7 @@ fn router(shared: Shared, door: Door) -> Router {
         );
     router = playlist_routes::routes(library_routes(router).merge(song_routes::routes()));
     router = router.merge(media_routes::routes());
-    router = router.merge(pattern_routes::routes());
+    router = router.merge(pattern_routes::routes().merge(in_use::routes()));
     router = timer_routes::routes(message_routes::routes(bible_routes::routes(router)));
     router = macro_routes::routes(router)
         .merge(layout_routes::routes())
@@ -851,6 +852,7 @@ async fn media_thumbnail(
 async fn media_delete(
     axum::extract::State(shared): axum::extract::State<Shared>,
     Extension(caller): Extension<Caller>,
+    _: in_use::Unused,
     id: Result<Path<String>, PathRejection>,
 ) -> Response {
     let id = match media_id(id) {
@@ -995,6 +997,7 @@ fn theme_saved(caller: &Caller, what: &str, outcome: Result<Theme, ImportError>)
 async fn theme_delete(
     axum::extract::State(shared): axum::extract::State<Shared>,
     Extension(caller): Extension<Caller>,
+    _: in_use::Unused,
     id: Result<Path<String>, PathRejection>,
 ) -> Response {
     let Ok(Path(id)) = id else {
@@ -2012,14 +2015,19 @@ enum Reached {
 /// be shown now. Either way lands on a sound item, as ProPresenter plays a playlist's audio cue when
 /// the cue reaches it. With only such inputs left it is the first of them, whose refusal says why.
 async fn beyond(shared: &Shared, place: &PlaylistPlace, step: Step) -> Option<Reached> {
+    let mut place = place.clone();
     let items = shared.songs.playlist(&place.playlist)?.items;
-    let mut at = place.at;
+    place.at = shown_after(&items, place.at, step)?;
+    first_from(shared, &place, step).await
+}
+
+/// What `beyond` finds, looking at the item in the place too.
+async fn first_from(shared: &Shared, place: &PlaylistPlace, step: Step) -> Option<Reached> {
+    let items = shared.songs.playlist(&place.playlist)?.items;
+    let mut next = Some(place.at);
     let mut passed = None;
-    loop {
-        let Some(next) = shown_after(&items, at, step) else {
-            return passed;
-        };
-        at = next;
+    while let Some(at) = next {
+        next = shown_after(&items, at, step);
         let cue = items.get(usize::try_from(at).ok()?)?.clone();
         let from = PlaylistPlace {
             at,
@@ -2041,6 +2049,7 @@ async fn beyond(shared: &Shared, place: &PlaylistPlace, step: Step) -> Option<Re
             passed.get_or_insert(reached);
         }
     }
+    passed
 }
 
 /// The sound the cue plays, when it is one.

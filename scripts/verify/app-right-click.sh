@@ -42,7 +42,7 @@ for item in '{"kind":"song","song":"harbour"}' \
   '{"kind":"timer","timer":"sermon"}' '{"kind":"media","media":"gone"}'; do
   setup_to /dev/null "$cli" playlist add sunday "$item"
 done
-setup_to /dev/null "$cli" media delete gone
+setup_to /dev/null "$cli" media delete gone --anyway
 
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
 

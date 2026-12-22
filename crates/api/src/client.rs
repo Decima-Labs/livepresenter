@@ -156,9 +156,21 @@ pub struct Client {
     base: String,
     authorization: String,
     agent: ureq::Agent,
+    anyway: bool,
 }
 
 impl Client {
+    /// Deletes stored items even while something names them, which the engine otherwise refuses.
+    #[must_use]
+    pub fn anyway(self, anyway: bool) -> Self {
+        Self { anyway, ..self }
+    }
+
+    pub fn uses(&self, kind: &str, id: &str) -> Result<crate::library::UsedBy, ClientError> {
+        let path = routes::USES.replace("{shelf}", &path_segment(kind));
+        self.get_json(&path.replace("{id}", &path_segment(id)))
+    }
+
     pub fn from_home(home_dir: &Path, token: Option<&str>) -> Result<Self, ClientError> {
         let engine_path = home_dir.join(home::ENGINE_FILE);
         if !engine_path.is_file() {
@@ -200,6 +212,7 @@ impl Client {
             base: format!("http://127.0.0.1:{port}"),
             authorization: format!("Bearer {token}"),
             agent,
+            anyway: false,
         }
     }
 
@@ -1496,8 +1509,9 @@ impl Client {
     }
 
     fn delete_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
+        let anyway = if self.anyway { "?anyway=true" } else { "" };
         Ok(accept(
-            self.authorized(self.agent.delete(format!("{}{path}", self.base)))
+            self.authorized(self.agent.delete(format!("{}{path}{anyway}", self.base)))
                 .call()?,
         )?
         .body_mut()

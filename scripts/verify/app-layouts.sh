@@ -115,9 +115,9 @@ ask hostile 'd.$("#layNew").click();d.type("#layName","Bad‮SENTINEL");await d.
 [ -n "$(ui hostile err)" ] && [[ "$(ui hostile err)" != *SENTINEL* ]] && [[ "$(ui hostile err)" != *"invalid args"* ]] && [ "$(ui hostile ids)" = welcome-card ] \
   && ok "a name with a right-to-left override is refused in the sheet without quoting it: $(ui hostile err)" || fail "the hostile name: $(cat "$evidence/hostile.json")"
 
-ask deleted 'd.$$("#layList [data-layout]")[0].click();await d.until(s=>!d.$("#layDelete").hidden);d.$("#layDelete").click();await d.until(s=>s.ids==="")'
+ask deleted 'd.$$("#layList [data-layout]")[0].click();await d.until(s=>!d.$("#layDelete").hidden);d.$("#layDelete").click();await d.until(()=>d.$("#sheetInUse").open&&d.$("#inUseWhere").textContent.startsWith("Welcome card is used by the playlist"));d.$("#inUseGo").click();await d.until(s=>s.ids==="")'
 [ "$("$cli" layout list 2>> "$log")" = '{"layouts":[]}' ] && [ "$(ui deleted pick)" = "" ] \
-  && ok "Delete removes the layout from the engine and from the words pane's list" || fail "deleting: app $(cat "$evidence/deleted.json"), engine $("$cli" layout list 2>&1 | head -c 300)"
+  && ok "Delete names the playlist using the layout, then removes it from the engine and from the words pane's list" || fail "deleting: app $(cat "$evidence/deleted.json"), engine $("$cli" layout list 2>&1 | head -c 300)"
 
 words_card='{"id":"welcome-card","name":"Welcome card","items":[{"frame":{"x":0,"y":0,"width":960,"height":540},"content":{"kind":"words"}}]}'
 echo "$words_card" | "$cli" layout add > /dev/null 2>> "$log" || fail "adding a layout from the command line"

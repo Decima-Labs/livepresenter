@@ -321,6 +321,7 @@ async fn update(
 async fn delete(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
+    _: super::in_use::Unused,
     id: Result<Path<String>, PathRejection>,
 ) -> Response {
     let id = match song_id(id) {
