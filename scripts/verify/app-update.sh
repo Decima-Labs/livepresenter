@@ -10,7 +10,8 @@
 # A signed archive that won't unpack, or that holds anything beside one LivePresenter.app, is refused before anything
 # moves; an app killed with the update downloaded reopens as the version it was; a check that answers after the update
 # started doesn't offer it again; a check that can't reach the feed says so, the window goes on answering and pressing
-# the chip checks again; a moment's gap between songs doesn't start the install, and neither do a recording, a stream or
+# the chip checks again; a check at launch that misses the feed is made again until one gets through; a slow download
+# finishes, and one that stops says so without calling the update unsigned; a moment's gap between songs doesn't start the install, and neither do a recording, a stream or
 # frozen screens with nothing else live, nor the audience screen on a made-up projector, nor a screen on a fake DeckLink
 # card or sent over a fake NDI runtime, nor a second copy of the app; a DeckLink or NDI output that is kept but isn't
 # going out holds up neither the install nor the offer at quit;
@@ -94,7 +95,8 @@ feed="$scratch/feed"
 setup mkdir -p "$feed/packs"
 server_log="$evidence/server.log"
 # A feed that answers the next check late when $feed/delay holds the seconds, as a slow network does, and hangs up on
-# every check while $feed/offline is there, as a lost one does
+# every check while $feed/offline is there, as a lost one does. While $feed/slow is there an archive comes in five pieces
+# two seconds apart, and while $feed/stuck is there it stops after the first
 setup_to "$scratch/serve.py" printf '%s\n' \
   'import functools, http.server, os, sys, time' \
   'root = sys.argv[1]' \
@@ -107,6 +109,20 @@ setup_to "$scratch/serve.py" printf '%s\n' \
   '            time.sleep(seconds)' \
   '        if self.path.endswith(".json") and os.path.exists(os.path.join(root, "offline")):' \
   '            self.close_connection = True' \
+  '            print("missed a check", flush=True)' \
+  '            return' \
+  '        slow, stuck = (os.path.join(root, name) for name in ("slow", "stuck"))' \
+  '        if self.path.endswith(".tar.gz") and (os.path.exists(slow) or os.path.exists(stuck)):' \
+  '            whole = open(self.translate_path(self.path), "rb").read()' \
+  '            self.send_response(200)' \
+  '            self.send_header("Content-Length", str(len(whole)))' \
+  '            self.end_headers()' \
+  '            piece = len(whole) // 5 + 1' \
+  '            for start in range(0, len(whole), piece):' \
+  '                while start and os.path.exists(stuck):' \
+  '                    time.sleep(0.2)' \
+  '                self.wfile.write(whole[start : start + piece])' \
+  '                time.sleep(2)' \
   '            return' \
   '        super().do_GET()' \
   'server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), functools.partial(Feed, directory=root))' \
@@ -135,7 +151,7 @@ print(*("%s=%s" % one for one in kept))' "$("$cli" output decklink audience show
 }
 card_audience() { setup_append "$log" "$cli" output decklink audience set --output 000000000000003c --connection sdi --mode Hp59; }
 card_overlay() { setup_append "$log" "$cli" output decklink overlay set --output 000000000000003d --connection sdi --mode Hp59 --keying external; }
-update_env=("LIVEPRESENTER_DISPLAYS=$scratch/displays.json" "LIVEPRESENTER_DECKLINK_FAKE=DeckLink Duo 2|3c|4|1|2" "LIVEPRESENTER_DECKLINK_FAKE_FRAMES=$frames" "LIVEPRESENTER_NDI_LIBRARY=$ndi" "LIVEPRESENTER_KEYCHAIN=$keychain" "LIVEPRESENTER_UPDATE_FEED=$url" "LIVEPRESENTER_UPDATE_PUBKEY=$pubkey" "LIVEPRESENTER_UPDATE_QUIET=5")
+update_env=("LIVEPRESENTER_DISPLAYS=$scratch/displays.json" "LIVEPRESENTER_DECKLINK_FAKE=DeckLink Duo 2|3c|4|1|2" "LIVEPRESENTER_DECKLINK_FAKE_FRAMES=$frames" "LIVEPRESENTER_NDI_LIBRARY=$ndi" "LIVEPRESENTER_KEYCHAIN=$keychain" "LIVEPRESENTER_UPDATE_FEED=$url" "LIVEPRESENTER_UPDATE_PUBKEY=$pubkey" "LIVEPRESENTER_UPDATE_QUIET=5" "LIVEPRESENTER_UPDATE_WAKE=2" "LIVEPRESENTER_UPDATE_STALL=8")
 plist() { plutil -extract "$2" raw "$1/Contents/Info.plist" 2>/dev/null; }
 unchanged() { [ "$(plist "$installed" LivePresenterVersion)" = 0.9.0-beta.1 ] && [ ! -e "$installed/Contents/Resources/update-marker.txt" ] && kill -0 "$app_pid" 2>/dev/null; }
 engine_now() { field "$home/engine.json" pid 2>/dev/null; }
@@ -196,7 +212,12 @@ json.dump(manifest, open(feed.replace("beta.json", "changed.json"), "w"))
 PY
 setup mv "$feed/beta.json" "$feed/good.json"
 setup mv "$feed/changed.json" "$feed/beta.json"
+setup_to "$feed/offline" printf ''
 start_app trusted "${update_env[@]}" && ok "0.9.0-beta.1 opened again" || { fail "the beta never ran the loop's script again: $(tail -3 "$evidence/app.log")"; exit 1; }
+wait_for "the check at launch to miss the feed" 'grep -q "missed a check" "$server_log"' 'cat "$server_log"'
+setup rm "$feed/offline"
+ask caught 'await d.until(s=>s.state==="available")'
+[ "$(ui caught state)" = available ] && ok "a check at launch with the network down is made again, and offers the update nobody asked about" || fail "after a missed launch check: $(cat "$evidence/caught.json")"
 ask changed "$check"'await d.until(s=>s.state==="available");'"$refuse"
 [[ "$(ui changed text)" == *"isn't signed by LivePresenter"* ]] && unchanged \
   && ok "an update whose archive changed after it was signed is refused, and the app is as it was: $(ui changed text)" \
@@ -250,10 +271,19 @@ setup_append "$log" "$cli" settings set --verses-per-slide 2
 setup_to "$evidence/songs-before.json" "$cli" song list
 setup_to "$evidence/settings-before.json" "$cli" settings show
 setup_append "$log" "$cli" live show "Update words"
+setup_to "$feed/stuck" printf ''
+ask stuck "$check"'await d.until(s=>s.state==="available");'"$refuse"
+[[ "$(ui stuck text)" == *"didn't finish downloading"* ]] && [[ "$(ui stuck text)" != *signed* ]] && unchanged \
+  && ok "a download that stops partway says so, and nothing about its signature: $(ui stuck text)" \
+  || fail "a download that stopped: $(cat "$evidence/stuck.json")"
+setup rm "$feed/stuck"
+# Longer in all than the app waits without hearing anything
+setup_to "$feed/slow" printf ''
 # Killed outright with the update downloaded and waiting, the app reopens as it was
 ask killed "$check"'await d.until(s=>s.state==="available");d.$("#updateChip").click();await d.until(s=>s.state==="waiting")'
 stop_pid -KILL "$app_pid"
-start_app reopened "${update_env[@]}" && [ "$(plist "$installed" LivePresenterVersion)" = 0.9.0-beta.1 ] && [ ! -e "$installed/Contents/Resources/update-marker.txt" ] && codesign --verify --deep --strict "$installed" 2>>"$log" \
+setup rm "$feed/slow"
+start_app reopened "${update_env[@]}" && [ "$(ui killed state)" = waiting ] && [ "$(plist "$installed" LivePresenterVersion)" = 0.9.0-beta.1 ] && [ ! -e "$installed/Contents/Resources/update-marker.txt" ] && codesign --verify --deep --strict "$installed" 2>>"$log" \
   && ok "killed with the update downloaded and waiting ($(ui killed text)), the app reopens as 0.9.0-beta.1, whole" \
   || fail "after the app was killed mid-update: $(cat "$evidence/killed.json"), installed version $(plist "$installed" LivePresenterVersion), $(tail -3 "$evidence/app.log")"
 
