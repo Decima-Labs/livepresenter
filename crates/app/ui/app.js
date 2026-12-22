@@ -122,6 +122,9 @@ const app = {
   liveSlidesRead: 0,
   liveSlidesSaid: "",
   liveSlides: null,
+  // Where the live slide is in its song and every slide's words as last known, so it's found again once
+  // the song has changed, even when another slide has the words it went up with.
+  liveAt: null,
   liveOff: [],
   liveSong: null,
   // What the Next monitor shows Next will reach from the live slide. Only the engine decides where
@@ -1104,6 +1107,7 @@ async function quickSong(q, words) {
     // Chords stay only on words left as they were; changed words would no longer match them.
     return text === section.text ? section : { ...section, text, chords: undefined };
   });
+  if (cueKey(liveCue()?.cue) === cueKey(q.cue)) noteLive(app.slides.list);
   await invoke("song_replace", { song: { ...song, sections } });
   await loadSlides(app.pick.cue);
   return q.cue;
@@ -2910,6 +2914,7 @@ async function loadLibrary() {
   app.loaded += 1;
   renderShelf();
   renderPick();
+  renderPlaylistSheet();
   renderLive();
   renderBiblePane();
   if (settings) offerWelcome();
@@ -3642,6 +3647,7 @@ function openPlaylistSheet(cue) {
   if (app.link !== "up") return;
   app.plFor = cue;
   app.plSwapOpen = false;
+  app.drawn.plBgs = null;
   $("#plFind").value = "";
   $("#plH").textContent = cue ? `Add ${cueLabel(cue)} to a playlist` : "New playlist";
   $("#plNameLab").textContent = cue ? "Or make a new playlist with it" : "Name";
@@ -3664,6 +3670,8 @@ function renderPlaylistSheet() {
   const swappable = (playlist) => heldAt(playlist) >= 0 && playlist.items[heldAt(playlist)].kind !== "header";
   $("#plFind").hidden = !cue || !shelfList("playlists").length;
   $("#plList").hidden = !lists.length;
+  const focus = document.activeElement?.closest("#plList button");
+  const at = focus?.closest("[data-playlist]").dataset.playlist;
   $("#plSwapRow").hidden = !lists.some(swappable);
   $("#plSwapShow").setAttribute("aria-expanded", String(app.plSwapOpen));
   $("#plList").replaceChildren(...lists.map((playlist) => {
@@ -3680,6 +3688,7 @@ function renderPlaylistSheet() {
     line.dataset.playlist = playlist.id;
     return line;
   }));
+  if (focus) $(`#plList [data-playlist="${at}"] ${"replace" in focus.dataset ? "[data-replace]" : "button:last-child"}`)?.focus();
   $("#plCreate").textContent = "Make and add";
   $("#plCreate").disabled = !up || !$("#plName").value.trim();
   $("#plCreate").hidden = !cue;
@@ -3701,6 +3710,7 @@ function renderPlaylistBackground(cue) {
   $("#plBgField").hidden = !timer;
   if (!timer) return;
   const pictures = shelfList("media").filter((item) => item.kind === "image" || item.kind === "video");
+  if (sameInputs("plBgs", cue, pictures.map((item) => [item.id, item.name]))) return;
   $("#plBgs").replaceChildren(...[{ id: null, name: "None" }, ...pictures].map((item) => {
     const button = el("button", { className: "gbtn", type: "button", "aria-pressed": String(item.id === (cue.background ?? null)) }, item.name);
     if (item.id) {
@@ -5049,7 +5059,7 @@ function openEditor(shown) {
     e.svc = { playlist: from.playlist, at: from.at, on: Boolean(cue.theme || cue.background) };
     if (e.svc.on) Object.assign(e, { theme: cue.theme ?? e.theme, background: cue.background ?? e.background });
   }
-  app.edit.sung = editSung();
+  Object.assign(app.edit, editKept());
   const picked = (app.edit.sung[cue?.arrangement] ?? app.edit.sung[""])[shown] ?? editLive()?.key;
   app.edit.at = editRows().find((r) => r.key === picked)?.at ?? app.edit.at;
   editAsText(false);
@@ -5164,9 +5174,9 @@ function saveEdit() {
   if (e.saving) { e.again = true; return; }
   e.again = false;
   e.unsent = false;
-  const sung = editSung();
+  const kept = editKept();
   e.saving = invoke("song_replace", { song: editedSong() })
-    .then(() => { app.liveSlidesFor = ""; e.sung = sung; return "Saved"; }, (fault) => { e.unsent = fault?.kind !== "refused"; return faultText(fault); })
+    .then(() => { app.liveSlidesFor = ""; Object.assign(e, kept); editLive(e.sung, e); return "Saved"; }, (fault) => { e.unsent = fault?.kind !== "refused"; return faultText(fault); })
     .then((said) => { e.saving = null; if (e.again) saveEdit(); else e.saved = said; if (app.edit === e) $("#edSaved").textContent = e.saved; });
 }
 
@@ -5181,6 +5191,12 @@ function editSung() {
   })]));
   const laid = (order) => order.flatMap((id) => keys.get(id) ?? []);
   return Object.fromEntries([["", laid(own)], ...e.arrangements.map((named) => [named.name, laid(named.order)])]);
+}
+
+// The song's sung order and each slide's words by its key, as they are when it's saved.
+function editKept() {
+  const sung = editSung();
+  return { sung, said: new Map(editRows().map((r) => [r.key, r.text.trim().replace(/\n\s*\n/g, "\n")])) };
 }
 
 // The order the editor's chips show and change: the picked named arrangement, else the song's own.
@@ -5251,24 +5267,56 @@ function newArrangement() {
   saveEdit();
 }
 
+const liveShown = (live) => [cueKey(live.cue), live.cue.arrangement, live.index].join("#");
+const liveKnown = (live) => app.liveAt?.shown === liveShown(live) && app.liveAt.text === live.slide.text;
+
+// Keeps the live slide's place among `list`, its song's slides, as it goes up. The editor keeps it while open.
+function noteLive(list) {
+  const live = liveCue();
+  if (live?.cue.kind !== "song" || (app.mode === "edit" && app.edit.song.id === live.cue.song) || liveKnown(live)) return;
+  if (list?.[live.index]?.text === live.slide.text) app.liveAt = { shown: liveShown(live), text: live.slide.text, at: live.index, words: list.map((s) => s.text) };
+}
+
+// Where the slide at `at` in the words `was` is in the words `now`, or -1 if it can't be told. Between the
+// slides that are the same at either end, it's the one with its words if as many have them as did; with
+// fewer, its own words were changed, so it's still in its place if no slide came or went.
+function slideNow(was, at, now) {
+  const most = Math.min(was.length, now.length);
+  let head = 0;
+  while (head < most && was[head] === now[head]) head += 1;
+  if (at < head) return at;
+  let tail = 0;
+  while (tail < most - head && was[was.length - 1 - tail] === now[now.length - 1 - tail]) tail += 1;
+  if (at >= was.length - tail) return at + now.length - was.length;
+  const alike = (list) => list.flatMap((words, i) => (i >= head && i < list.length - tail && words === was[at] ? [i] : []));
+  const had = alike(was);
+  const has = alike(now);
+  if (has.length >= had.length) return has[had.indexOf(at)];
+  return was.length === now.length ? at : -1;
+}
+
 // The edited slide that is on screen, and its place in `sung`, or null there once it's gone. It's
-// found once each time what's live changes: by its place in the song as the engine last had it, or by
-// its words where a save has moved it since it went up. Its key and which time round it is then hold it.
-function editLive(sung) {
-  const e = app.edit;
+// found once each time what's live changes: from where it was last known to be or, if that isn't known, by
+// its place in the song as the engine last had it, or by its words where a save has moved it since it went
+// up. Its key and which time round it is then hold it.
+function editLive(sung, e = app.edit) {
   const live = liveCue();
   if (!e || live?.cue.kind !== "song" || live.cue.song !== e.song.id) return null;
   const order = (by) => by[live.cue.arrangement] ?? by[""];
-  const shown = [cueKey(live.cue), live.cue.arrangement, live.index].join("#");
+  const shown = liveShown(live);
+  const had = order(e.sung);
+  const words = had.map((key) => e.said.get(key));
   if (e.liveShown !== shown) {
-    const had = order(e.sung);
-    const words = new Map(editRows().map((r) => [r.key, r.text.trim()]));
-    const same = had.flatMap((key, i) => (words.get(key) === live.slide.text ? [i] : [])).sort((x, y) => Math.abs(x - live.index) - Math.abs(y - live.index));
-    const at = same[0] ?? live.index;
-    Object.assign(e, { liveShown: shown, liveSlide: had[at], liveRound: had.slice(0, at).filter((key) => key === had[at]).length });
+    const same = words.flatMap((text, i) => (text === live.slide.text ? [i] : [])).sort((x, y) => Math.abs(x - live.index) - Math.abs(y - live.index));
+    const at = liveKnown(live) ? slideNow(app.liveAt.words, app.liveAt.at, words) : same[0] ?? live.index;
+    Object.assign(e, { liveShown: shown, liveSlide: had[at], liveRound: had.slice(0, Math.max(at, 0)).filter((key) => key === had[at]).length });
   }
-  const places = order(sung ?? editSung()).flatMap((key, i) => (key === e.liveSlide ? [i] : []));
-  return { key: e.liveSlide, slide: places[Math.min(e.liveRound, places.length - 1)] ?? null };
+  const place = (keys) => {
+    const places = keys.flatMap((key, i) => (key === e.liveSlide ? [i] : []));
+    return places[Math.min(e.liveRound, places.length - 1)] ?? null;
+  };
+  app.liveAt = { shown, text: live.slide.text, at: place(had) ?? -1, words };
+  return { key: e.liveSlide, slide: place(order(sung ?? editSung())) };
 }
 
 // The engine keeps showing a slide as it was put live, so saved words reach the screens only when
@@ -5309,7 +5357,7 @@ function stageView(here, next) {
 
 function renderEditLive() {
   const e = app.edit;
-  if (!e) return;
+  if (!e || app.mode !== "edit") return;
   const shown = describeLive(app.live);
   const frame = shown && app.frame?.key === liveKey() ? app.frame.url : null;
   const held = shown && !frame && $("#edProgram canvas.frame");
@@ -7806,6 +7854,7 @@ function followLive() {
     app.liveSlidesFor = cueKey(cue);
     loadLiveSlides(cue, app.liveSlidesFor);
   }
+  if (app.liveSlidesOf === cueKey(cue)) noteLive(app.liveSlides);
 }
 
 // Whether the video that was playing has just reached its end, still live, and is set to go on to

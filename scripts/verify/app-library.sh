@@ -13,7 +13,7 @@
 # song as text with [Label] lines (keeping the chords of a group whose words didn't change), and importing a song file
 # into it each save the song to the engine, typing on the slide that's live says so and reaches the screen only on Update screen, which
 # keeps cleared words off, and finds that slide again with a slide added before it, undone, moved in the song as text, or sung a second time, and is
-# off while it's deleted; Words
+# off while it's deleted, and once its words are fixed there or by Quick edit and the editor is opened again, keeps to it and not a twin with its old words; Words
 # overlay shows the words in the stream's lower-third look, Stage shows the engine's stage screen for the slide being
 # edited and redraws for another, a PowerPoint is turned away there, and Done reopens it with the edits; that clicking a
 # slide sends live cue and the engine shows it, marked LIVE in the app with the slide after it marked NEXT and drawn on the Next monitor, whose button names its group, Back and Next not moving as that fills; that a
@@ -673,5 +673,21 @@ song = json.load(open(sys.argv[1]))
 assert song["title"] == "Morning Lantern", song
 assert song["sections"] == [{"id": "verse-1", "text": "Light the morning\nLead us home\n\nSecond made-up slide"}], song
 PY
+
+# The same chorus typed twice as two groups: once the live one is fixed, only the other has the words on screen.
+setup python3 -I -c 'import json,sys; json.dump({"id":"twice","title":"Twice Song","sections":[{"id":"chorus-1","text":"Bring us inn"},{"id":"verse-1","text":"Verse words"},{"id":"chorus-2","text":"Bring us inn"}]},open(sys.argv[1],"w"))' "$files/twice.json"
+setup_to /dev/null "$cli" song add "$files/twice.json"
+typed="'Bring us in'"
+fix='const t=d.$("#canvas .txt");t.focus();t.textContent="Bring us in";t.dispatchEvent(new Event("input",{bubbles:true}));await d.until(s=>s.saved==="Saved");'
+reopen='d.$("#edDone").click();await d.until(s=>!s.edit&&s.slides.length>2);d.$("#editBtn").click();await d.until(s=>s.edit&&s.edRows.length>2);'
+ask twin-edit "$(shelf songs)"'await d.until(s=>s.rows.some(r=>r.startsWith("Twice Song")));'"$(pick "Twice Song")"'await d.until(s=>s.slides.length===3);d.$$("#cueSlides .card")[0].click();await d.until(s=>s.live===0);d.$("#editBtn").click();await d.until(s=>s.edRows.length===3);'"$fix$reopen"'d.$("#edUpdate").click();await d.hold(300)'
+update_to 0 "the fixed chorus after reopening the editor" && [ "$(ui twin-edit liveSay)" = True ] \
+  && ok "with the live chorus fixed and the editor opened again, Update screen shows it, not its twin" || fail "Update screen on a reopened song: the engine shows $(live_words) at $(live_at), the app $(cat "$evidence/twin-edit.json")"
+ask twin-quick 'd.$("#edDone").click();const song=await invoke("song",{id:"twice"});song.sections[0].text="Bring us inn";await invoke("song_replace",{song});loadSlides(app.pick.cue);await d.until(s=>!s.edit&&s.slides[0]==="1Bring us inn");d.$$("#cueSlides .card")[0].click();await d.until(s=>s.live===0&&liveCue().slide.text==="Bring us inn");quickEdit(0);d.type("#quickText","Bring us in");d.$("#quickLater").click();await d.until(s=>s.slides[0]==="1Bring us in");d.$("#editBtn").click();await d.until(s=>s.edit&&s.edRows.length===3);d.$$("#elist .erow")[0].click();d.$("#addSlide").click();await d.until(s=>s.edRows.length===4&&s.saved==="Saved");'"$reopen"'d.$("#edUpdate").click();await d.hold(300)'
+update_to 0 "the chorus fixed by Quick edit" \
+  && ok "with it fixed by Quick edit and a slide added after it in the editor, Update screen still shows it, not its twin" || fail "Update screen after a Quick edit: the engine shows $(live_words) at $(live_at), the app $(cat "$evidence/twin-quick.json")"
+ask twin-gone 'd.$$("#elist .erow")[0].click();document.activeElement?.blur();document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Delete",bubbles:true}));await d.until(s=>s.edRows.length===3&&s.saved==="Saved");'"$reopen"
+[ "$(ui twin-gone edUpdate)" = True ] && [ "$(ui twin-gone liveSay)" = False ] \
+  && ok "with the live chorus deleted and the editor opened again, Update screen is off rather than aimed at another slide" || fail "reopening after the live slide was deleted: $(cat "$evidence/twin-gone.json")"
 
 finish
