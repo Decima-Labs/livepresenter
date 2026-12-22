@@ -1182,9 +1182,17 @@ pub fn message_add(
         detail: format!("the message: {error}"),
     })?;
     let client = engine.client()?;
-    let taken = client
-        .messages()?
-        .messages
+    let stored = client.messages()?.messages;
+    store_message(&client, stored, name, text)
+}
+
+fn store_message(
+    client: &Client,
+    stored: Vec<Message>,
+    name: Label,
+    text: MessageText,
+) -> Result<Message, Fault> {
+    let taken = stored
         .into_iter()
         .map(|message| message.id.into())
         .collect();
@@ -1254,6 +1262,39 @@ pub fn timer_add(
         at_zero,
         overrun: overrun.unwrap_or_default(),
     })?)
+}
+
+/// The message that shows only this timer's count, stored the first time it's asked for. It takes no
+/// words from the caller, so a locked app may ask for it.
+#[tauri::command(async)]
+pub fn timer_message(engine: tauri::State<'_, Engine>, timer: TimerId) -> Result<Message, Fault> {
+    let client = engine.client()?;
+    let refused = |detail: &str| Fault::BadName {
+        detail: detail.to_owned(),
+    };
+    let timer = client
+        .timers()?
+        .timers
+        .into_iter()
+        .find(|stored| stored.id == timer)
+        .ok_or_else(|| refused("this timer was deleted"))?;
+    let text = [timer.name.as_str().to_owned(), timer.id.into()]
+        .into_iter()
+        .find_map(|blank: String| {
+            MessageText::try_from(format!("{{{blank}}}"))
+                .ok()
+                .filter(|text| text.blanks() == [blank.as_str()])
+        })
+        .ok_or_else(|| refused("rename this timer with letters, digits and spaces to show it"))?;
+    let stored = client.messages()?.messages;
+    if let Some(message) = stored.iter().find(|message| message.text == text) {
+        return Ok(message.clone());
+    }
+    let name = label(
+        format!("{} countdown", timer.name.as_str()),
+        "a message's name",
+    )?;
+    store_message(&client, stored, name, text)
 }
 
 /// Deletes a stored timer, taking it off the stage.

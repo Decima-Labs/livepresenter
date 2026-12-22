@@ -142,6 +142,7 @@ macro_rules! handler {
             engine::message_restore,
             engine::message_update,
             engine::timer_add,
+            engine::timer_message,
             engine::timer_delete,
             engine::timer_restore,
             engine::timer_update,

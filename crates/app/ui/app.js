@@ -4199,10 +4199,8 @@ function timerBlank(timer) {
 }
 
 async function showTimer(timer) {
-  const text = `{${timerBlank(timer)}}`;
   try {
-    const messages = (await invoke("messages")).messages ?? [];
-    const message = messages.find((m) => m.text === text) ?? await invoke("message_add", { name: `${timer.name} countdown`, text });
+    const message = await invoke("timer_message", { timer: timer.id });
     sheetError($("#timerErr"), await send({ area: "live", type: "show_message", message: message.id, values: {} }));
   } catch (fault) {
     sheetError($("#timerErr"), fault);
@@ -4484,14 +4482,14 @@ function layersCleared(layers) {
 function stepGone(step) {
   const lists = {
     timer: app.macTimers, message: app.macMessages, look: own.stored?.list && everyLook(),
-    layout: stl.stored?.list, media: app.library.media?.list,
+    layout: (step.type === "show_text" ? lay : stl).stored?.list, media: app.library.media?.list,
   };
   return Object.entries(lists).find(([field, list]) => step[field] && list && !list.some(({ id }) => id === step[field]))?.[0] ?? null;
 }
 
 // What a step holds that its picker doesn't list, as an option of its own, so opening a macro never changes it.
 function stepHeld(step, picked) {
-  if (step.item === "stored") return `${cueLabel(step.stored.cue)}${step.stored.from ? " (not in the playlist now)" : ""}`;
+  if (step.show) return `${cueLabel(step.show.cue)}${step.show.from ? " (not in the playlist now)" : ""}`;
   if (step.layers === "stored") return layersCleared(step.stored.layers);
   return stepGone(step) ? `${picked} (deleted)` : named("media", picked)?.name ?? picked;
 }
@@ -4553,10 +4551,18 @@ function macroStepKind(type) {
   return MACRO_STEP_KINDS.find((kind) => kind.type === type) ?? { type, label: type.replaceAll("_", " ") };
 }
 
-// Where a stored show_cue's item is in its playlist now, as the step picker's option value.
+// Where a show_cue's item is in its playlist now, as the step picker's option value.
 function cuePlaceId(command) {
   const same = macroPicks("playlist item").filter((one) => one.playlist === command?.from?.playlist && cueKey(one.cue) === cueKey(command.cue));
   return (same.find((one) => one.at === command.from.at) ?? same[0])?.id ?? "stored";
+}
+
+// What a pick in a Show cue step puts up. The step holds the cue, not its place, so a playlist put in a new
+// order never swaps it, and the item it already shows keeps its slide.
+function cuePicked(step, place) {
+  const kept = [step.show, step.stored].find((one) => one && cuePlaceId(one) === place);
+  const pick = macroPicks("playlist item").find((one) => one.id === place);
+  return kept ?? (pick && { cue: pick.cue, slide: 0, from: { playlist: pick.playlist, at: pick.at } });
 }
 
 function stepCommand(step) {
@@ -4607,11 +4613,8 @@ function stepCommand(step) {
   else if (kind.may === "prop" && step.media) command.media = step.media;
   else if (kind.may === "prop") delete command.media;
   else if (kind.needs === "playlist item") {
-    const pick = macroPicks("playlist item").find((one) => one.id === step.item);
-    if (pick) {
-      if (step.item !== cuePlaceId(step.stored)) Object.assign(command, { cue: pick.cue, slide: 0 });
-      command.from = { playlist: pick.playlist, at: pick.at };
-    }
+    const now = macroPicks("playlist item").find((one) => one.id === cuePlaceId(step.show));
+    Object.assign(command, step.show, now && { from: { playlist: now.playlist, at: now.at } });
   }
   return command;
 }
@@ -4636,7 +4639,8 @@ function macroDraftReady() {
   const draft = app.macDraft;
   return !!draft.name.trim() && draft.steps.length > 0
     && draft.steps.every((step) => {
-      if (stepGone(step)) return false;
+      // Show words has no menu to pick another layout from, so a deleted one doesn't hold Save.
+      if (stepGone(step) && step.type !== "show_text") return false;
       const needs = macroStepKind(step.type).needs;
       if (needs === "timer") return !!step.timer;
       if (needs === "message") return !!step.message;
@@ -4644,7 +4648,7 @@ function macroDraftReady() {
       if (needs === "layout") return !!step.layout;
       if (needs === "prop") return !!step.media;
       if (needs === "text") return !!(step.text && step.text.trim());
-      if (needs === "playlist item") return !!step.item;
+      if (needs === "playlist item") return !!step.show;
       if (needs === "name") return !!(step.name && step.name.trim());
       if (needs === "loop") return !!step.loop;
       if (needs === "position") return Number.isFinite(step.position_ms) && step.position_ms >= 0;
@@ -4710,7 +4714,7 @@ function renderMacroDraft() {
         el("div", { className: "grow" }, el("div", { className: "small" }, "Audience"), layersFor("audience")),
         el("div", { className: "grow" }, el("div", { className: "small" }, "Stream"), layersFor("stream")));
     } else if (picks) {
-      const picked = step.timer ?? step.message ?? step.look ?? step.layout ?? step.media ?? step.item ?? step.loop ?? step.screen ?? step.layers;
+      const picked = step.timer ?? step.message ?? step.look ?? step.layout ?? step.media ?? (step.show && cuePlaceId(step.show)) ?? step.loop ?? step.screen ?? step.layers;
       const listed = macroPicks(picks);
       if (picked && !listed.some(({ id }) => id === picked)) listed.push({ id: picked, name: stepHeld(step, picked) });
       const field = picks === "text" || picks === "name"
@@ -4731,7 +4735,7 @@ function renderMacroDraft() {
         else if (picks === "look") step.look = field.value || undefined;
         else if (picks === "layout") step.layout = field.value || undefined;
         else if (picks === "prop") step.media = field.value || undefined;
-        else if (picks === "playlist item") step.item = field.value || undefined;
+        else if (picks === "playlist item") step.show = cuePicked(step, field.value);
         else if (picks === "loop") step.loop = field.value || undefined;
         else if (picks === "screen") {
           step.screen = field.value || undefined;
@@ -4860,7 +4864,7 @@ function editMacro(stored) {
       if (command.layout) step.layout = command.layout;
       if (command.media) step.media = command.media;
       if (command.text != null) step.text = command.text;
-      if (command.type === "show_cue") step.item = cuePlaceId(command);
+      if (command.type === "show_cue") step.show = command;
       if (command.name != null) step.name = command.name;
       if (command.second != null) step.second = command.second;
       if (command.type === "set_loop") step.loop = !command.on ? "off" : command.soft ? "soft" : "on";
@@ -4897,7 +4901,7 @@ async function addMacroStep() {
   if (kind.needs === "look") step.look = macroPicks("look")[0]?.id;
   if (kind.needs === "layout") step.layout = macroPicks("layout")[0]?.id;
   if (kind.needs === "prop") step.media = macroPicks("prop")[0]?.id;
-  if (kind.needs === "playlist item") step.item = macroPicks("playlist item")[0]?.id;
+  if (kind.needs === "playlist item") step.show = cuePicked(step, macroPicks("playlist item")[0]?.id);
   if (kind.needs === "layer") step.layers = "all";
   if (kind.needs === "text") step.text = "";
   if (kind.needs === "name") step.name = "";
@@ -4987,7 +4991,7 @@ async function openMacros() {
   await readMacroList();
   app.macTimers = await invoke("timers").then((read) => read.timers, () => null);
   app.macMessages = await invoke("messages").then((read) => read.messages, () => null);
-  await loadStageLayouts();
+  await Promise.all([loadStageLayouts(), loadLayouts()]);
   renderMacros();
 }
 
@@ -5606,6 +5610,16 @@ async function dropMine() {
   setMode("run");
   if (app.pick.kind === "cue") await loadSlides(app.pick.cue);
   if (e.fault?.code === "song_changed" && app.slides?.song?.id === e.song.id) openEditor();
+}
+
+// Waits until the words typed last are saved, trying once more any the engine never got; the first song whose
+// words still aren't, or undefined.
+async function settleEdits() {
+  for (const e of [...app.unsaved.values()]) {
+    if (e.unsent && !e.saving) saveEdit(e);
+    while (e.saving) await e.saving;
+  }
+  return app.unsaved.values().next().value;
 }
 
 // The key of each slide the engine shows for the song, in sung order, for its own order under "" and
@@ -8671,7 +8685,7 @@ async function poll() {
       const live = liveCue();
       if (live?.from && app.pick.kind === "words") pickCue(live.cue, live.from);
     }
-    for (const e of app.unsaved.values()) if (e.unsent && !e.saving) saveEdit(e);
+    if (!locked()) for (const e of app.unsaved.values()) if (e.unsent && !e.saving) saveEdit(e);
   } catch (fault) {
     if (epoch !== app.epoch) return;
     app.link = linkFrom(fault);
@@ -9198,7 +9212,12 @@ async function lockNow(event) {
   const why = !password ? "Type a password to unlock with." : password !== $("#lockAgain").value ? "The two passwords aren't the same." : "";
   lockSays("#lockErr", why);
   if (why) return;
-  // A delete still waiting on its Undo goes through before the lock would refuse it.
+  // Words not saved yet and a delete still waiting on its Undo go through before the lock would refuse them.
+  const unsaved = await settleEdits();
+  if (unsaved) {
+    lockSays("#lockErr", `Lock the app once the words typed in ${unsaved.song.title} are saved: ${unsaved.saved}`);
+    return;
+  }
   await settleToast();
   try {
     await invoke("lock_set", { password });

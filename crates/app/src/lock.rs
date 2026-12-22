@@ -25,17 +25,17 @@ const ROUNDS: u32 = 200_000;
 /// What a locked app may still ask for: reading, running the service, and unlocking. Anything else,
 /// a command added later included, is refused, so a menu or key the UI forgets to hide does no harm.
 const RUNS_LOCKED: &str = "\
-    live send engine_restarts engine_restart engine_notice engine_trouble_show lock_state lock_open place_get place_set open_link \
-    ndi record stream inputs audio_outputs screen_displays audio_play audio_status audio_stop \
-    audio_pause media_volume outputs decklink app_version remotes phone_status midi singer \
-    singer_heard singer_switch follow follow_take_over follow_resume stage_preview themes \
-    theme_starters fonts messages timers macros settings usage backups planning_center \
-    planning_center_plans planning_center_live planning_center_links sync_status \
-    propresenter_folders propresenter_bring_progress propresenter_bring_cancel songs song \
-    song_find song_duplicates playlists bibles bible_lookup bible_search media missing_media \
-    media_thumbnail slides frame stage_frame stream_frame import_limits layouts layout_preview \
-    stage_layouts looks update_status update_check update_install \
-    update_put_off update_quit drive_report";
+    live send engine_restarts engine_restart engine_notice engine_trouble_show lock_state \
+    lock_open place_get place_set open_link ndi record stream inputs audio_outputs screen_displays \
+    audio_play audio_status audio_stop audio_pause media_volume outputs decklink app_version \
+    remotes phone_status midi singer singer_heard singer_switch follow follow_take_over \
+    follow_resume stage_preview themes theme_starters fonts messages timers timer_message macros \
+    settings usage backups planning_center planning_center_plans planning_center_live \
+    planning_center_links sync_status propresenter_folders propresenter_bring_progress \
+    propresenter_bring_cancel songs song song_find song_duplicates playlists bibles bible_lookup \
+    bible_search media missing_media media_thumbnail slides frame stage_frame stream_frame \
+    import_limits layouts layout_preview stage_layouts looks update_status update_check \
+    update_install update_put_off update_quit drive_report";
 
 /// `handler` with the lock in front of it: the one place that keeps the lock's promise.
 pub fn guarded(

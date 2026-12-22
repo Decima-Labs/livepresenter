@@ -11,8 +11,9 @@
 # third, Stage note / Set stage layout / Clear stage note, Set loop, Set look / Seek, Set transition and Clear layers
 # are stored as the engine's commands and do what they say when run. A step naming a deleted timer says so and holds
 # Save; an edit left unsaved, or a macro deleted, comes back from the notice; typing in a step keeps the cursor;
-# renaming keeps a clear's own layers and a cue's song after its playlist is reordered; Show cue plays a sound; and a
-# macro an item sets off that stops partway is named in the app.
+# renaming keeps a clear's own layers, a words layout, deleted or not, and a cue's song and slide when its playlist is
+# reordered, while the macro is open too; Show cue plays a sound; and a macro an item sets off that stops partway is
+# named in the app.
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -365,7 +366,26 @@ ask reordered "$picked"'const row=d.$("#macroList > [data-macro=opener]").textCo
 [ "$(ui reordered error)" = "said: true,true" ] && [[ "$(commands opener)" == *'{"kind": "song", "song": "harbour"}'*'"at": 1'* ]] \
   && ok "a Show cue step goes on naming its song once the playlist is put in a new order" || fail "a reordered playlist: app $(ui reordered error), engine $(commands opener)"
 
-ask undone 'd.$("#macroList > [data-macro=quiet] [data-act=delete]").click();await d.until(s=>!s.ids.includes("quiet"));const said=d.$("#toastText").textContent;d.$("#toastUndo").click();await d.until(s=>s.ids.includes("quiet"));throw "said: "+said'
+printf '%s' '{"id":"left-third","name":"Left third","items":[{"frame":{"x":0,"y":0,"width":640,"height":1080},"content":{"kind":"words"}}]}' | setup_to /dev/null "$cli" layout add
+printf '%s' '[{"area":"live","type":"show_text","text":"Welcome","layout":"left-third"}]' | "$cli" macro add greet "Greet" > /dev/null 2>> "$log"
+printf '%s' '[{"area":"live","type":"show_text","text":"Goodbye","layout":"right-third"}]' | "$cli" macro add part "Part" > /dev/null 2>> "$log"
+printf '%s' '[{"area":"live","type":"show_cue","cue":{"kind":"song","song":"harbour"},"slide":1,"from":{"playlist":"sunday","at":1}}]' | "$cli" macro add closer "Closer" > /dev/null 2>> "$log"
+greet="$(commands greet)" part="$(commands part)"
+# renamed <id> <old name> <new name>: opens that macro, changes its name only and saves it.
+renamed() { edit "$1"; saved "$2" "$3"; }
+saved() { printf 'await d.until(s=>s.name==="%s");d.type("#macNewName","%s");await d.until(s=>!s.saveDisabled);d.$("#macSave").click();await d.until(s=>s.rows.includes("%s")&&s.name==="");' "$1" "$2" "$2"; }
+ask words-layouts 'd.$("#sheetMacros").close();await loadLayouts();d.$("#macrosBtn").click();await d.until(s=>s.open&&s.ids.includes("closer")&&app.macMessages);await d.hold(500);const says=["greet","part"].map(id=>d.$(`#macroList > [data-macro=${id}]`).textContent.includes("(deleted)"));'"$(renamed greet Greet Greeting)$(renamed part Part Parting)"'throw "said: "+says'
+[ "$(ui words-layouts error)" = "said: false,true" ] && [ "$(commands greet)" = "$greet" ] && [ "$(commands part)" = "$part" ] \
+  && ok "Show words names its layout as deleted only when it is, and its macro can be renamed either way" || fail "a words layout in a macro: app $(ui words-layouts error), engine $(commands greet) $(commands part)"
+
+ask open-order 'd.$("#sheetMacros").close();d.$("#macrosBtn").click();await d.until(s=>s.open&&s.ids.includes("closer")&&app.macMessages);'"$(edit closer)"'await d.until(s=>s.name==="Closer");d.$("#macStepKind").value="show_cue";d.$("#macStepAdd").click();const pick=d.$$("#macSteps select")[1];pick.value="sunday@1";pick.dispatchEvent(new Event("change"))'
+setup_to /dev/null "$cli" playlist move sunday 1 0
+ask open-reordered "$picked"'await d.until(()=>app.library.playlists.list[0].items[0].song==="harbour");await d.hold(1500);const was=picked();'"$(saved Closer Closing)"'throw "said: "+was'
+setup_to /dev/null "$cli" playlist move sunday 1 0
+[ "$(ui open-reordered error)" = "said: Sunday · Harbour Song|Sunday · Harbour Song" ] && [ "$(commands closer | python3 -I -c 'import json,sys; print([(c["cue"].get("song"), c.get("slide", 0), c["from"]["at"]) for c in json.load(sys.stdin)])')" = "[('harbour', 1, 0), ('harbour', 0, 0)]" ] \
+  && ok "a playlist put in a new order while a macro is open leaves its Show cue steps on their own song and slide" || fail "a playlist reordered under an open macro: app $(ui open-reordered error), engine $(commands closer)"
+
+ask undone 'd.$("#macroList> [data-macro=quiet] [data-act=delete]").click();await d.until(s=>!s.ids.includes("quiet"));const said=d.$("#toastText").textContent;d.$("#toastUndo").click();await d.until(s=>s.ids.includes("quiet"));throw "said: "+said'
 [ "$(ui undone error)" = "said: Deleted Quieter" ] && [ "$(commands quiet)" = "$quiet" ] \
   && ok "Undo puts back a macro just deleted, steps and all" || fail "undoing a delete: $(ui undone error), engine $(commands quiet)"
 
