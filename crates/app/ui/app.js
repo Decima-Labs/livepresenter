@@ -9489,7 +9489,7 @@ function renderNdi(fill) {
   if (!ndi) return;
   if (ndi.fault) {
     $("#ndiRuntime").textContent = faultText(ndi.fault);
-    $("#ndiGet").hidden = $("#ndiUnseen").hidden = true;
+    $("#ndiGet").hidden = true;
     return;
   }
   const problem = ndi.runtime.problem?.includes("isn't installed") ? null : ndi.runtime.problem;
@@ -9502,7 +9502,6 @@ function renderNdi(fill) {
     if (fill) row.querySelector("input").value = sender?.name ?? "";
     row.querySelector("[data-state]").textContent = !sender ? "" : sender.problem ?? (sender.receivers === 1 ? "1 receiver" : `${sender.receivers} receivers`);
   }
-  $("#ndiUnseen").hidden = !ndi.senders.some((s) => !s.problem && !s.receivers);
 }
 
 async function ndiSave(event) {
@@ -10488,7 +10487,7 @@ async function loadRemotes() {
     const got = await invoke("remotes");
     app.remote = { ...app.remote, ...got, fault: null, error: null };
   } catch (fault) {
-    app.remote = { ...app.remote, fault };
+    app.remote = { ...app.remote, address: null, tokens: [], fault };
   }
   renderRemotes();
 }

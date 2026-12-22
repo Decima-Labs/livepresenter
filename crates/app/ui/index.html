@@ -391,6 +391,7 @@
         <p class="lead">Send screens over the network to a vision mixer or streaming software. The words overlay goes with a clear background, ready to key over the stream.</p>
         <div class="kvlist boxed">
           <div><span class="k grow">NDI runtime</span><span class="v" id="ndiRuntime"></span><button class="btn sm" type="button" data-link="ndi-runtime" id="ndiGet" hidden>Get the NDI runtime</button></div>
+          <div><span class="grow"><span class="k">Local network</span><br><span class="v">If no NDI sources show up, or a mixer can't find these screens, macOS may be blocking the network. Open Privacy &amp; Security, choose Local Network and turn on LivePresenter.</span></span><button class="btn sm" type="button" data-link="local-network-privacy">Open System Settings</button></div>
         </div>
         <form class="kvlist boxed" id="ndiForm">
           <div data-feed="audience"><span class="k grow">Audience</span><span class="v small" data-state></span><input class="input" autocomplete="off" spellcheck="false" maxlength="64" placeholder="Not sent" aria-label="The audience screen's NDI name"></div>
@@ -398,7 +399,6 @@
           <div data-feed="overlay"><span class="k grow">Words overlay</span><span class="v small" data-state></span><input class="input" autocomplete="off" spellcheck="false" maxlength="64" placeholder="Not sent" aria-label="The words overlay's NDI name"></div>
           <div><span class="v grow small">Name a screen to send it; clear the name to stop.</span><button class="btn sm primary" type="submit" id="ndiSave">Save</button></div>
         </form>
-        <p class="small" id="ndiUnseen" hidden>If a receiver on the network can't find it, check that LivePresenter is on in System Settings › Privacy &amp; Security › Local Network.</p>
         <span class="err" id="ndiErr" role="alert" hidden></span>
         <p class="small" id="ndiCredit"><span id="ndiNotice">NDI® is a registered trademark of Vizrt NDI AB</span> <button class="btn sm" type="button" data-link="ndi">Visit ndi.video</button></p>
       </section>
@@ -537,6 +537,9 @@
             <button class="btn primary" type="submit" id="followGo">Follow</button></div>
         </form>
         <span class="err" id="followErr" role="alert" hidden></span>
+        <div class="kvlist boxed">
+          <div><span class="grow"><span class="k">Local network</span><br><span class="v">If this Mac can't reach the main Mac, macOS may be blocking the network. Open Privacy &amp; Security, choose Local Network and turn on LivePresenter.</span></span><button class="btn sm" type="button" data-link="local-network-privacy">Open System Settings</button></div>
+        </div>
       </section>
       <section class="spane" id="pane-remote" hidden>
         <h1>Remote &amp; Companion</h1>

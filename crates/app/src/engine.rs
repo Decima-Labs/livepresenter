@@ -987,6 +987,7 @@ pub enum Link {
     Propresenter,
     CameraPrivacy,
     MicrophonePrivacy,
+    LocalNetworkPrivacy,
 }
 
 impl Link {
@@ -1003,6 +1004,10 @@ impl Link {
             }
             Self::MicrophonePrivacy => {
                 "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Microphone"
+            }
+            // macOS has no link to the Local Network list itself, so this opens the page above it.
+            Self::LocalNetworkPrivacy => {
+                "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension"
             }
         }
     }
