@@ -1606,6 +1606,17 @@
               {
                 "description": "Puts a stored message over whatever the audience screens show, with its blanks filled in.",
                 "properties": {
+                  "hide_after_s": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/HideAfter"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Left out, it stays up until cleared."
+                  },
                   "message": {
                     "$ref": "#/components/schemas/MessageId"
                   },
@@ -3713,7 +3724,7 @@
         "type": "object"
       },
       "HideAfter": {
-        "description": "Seconds the lower third stays up before it hides itself",
+        "description": "Seconds it stays up before it hides itself",
         "maximum": 300,
         "minimum": 1,
         "type": "integer"
@@ -7893,6 +7904,17 @@
         "additionalProperties": false,
         "description": "Puts a stored message over whatever the audience screens show, with its blanks filled in.",
         "properties": {
+          "hide_after_s": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HideAfter"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Left out, it stays up until cleared."
+          },
           "message": {
             "$ref": "#/components/schemas/MessageId"
           },

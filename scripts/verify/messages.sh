@@ -9,7 +9,8 @@
 # lists, shows and clears one over MCP, that a deleted message on the screens stays up until cleared, that messages
 # survive a restart with none up, that a hand-edited messages file is never overwritten, and that a broken, symlinked
 # or bad-blank messages file stops the engine quoting nothing from it; and that a name over a title is stored as a
-# two-line message, shows as two runs of words with the title smaller, and a third line is refused
+# two-line message, shows as two runs of words with the title smaller, and a third line is refused; and that
+# `message show --hide-after` takes a message down by itself but never a newer one put up in its place
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/mcp/
@@ -116,6 +117,15 @@ expect clear-message 0 "" "message clear takes it down" message clear
 grep -qF '"message"' "$evidence/status-cleared.out" && fail "the message is still in the live state: $(head -c 300 "$evidence/status-cleared.out")" || ok "the live state has no message once cleared"
 expect live-again 0 "" "the words go live again" live show "Amazing grace"
 [ "$(frame_bottom cleared)" = "$under" ] && ok "the cleared frame matches the one before the message" || fail "the cleared frame: $(cat "$evidence/frame-cleared.json")"
+
+showing() { "$cli" live status 2>> "$log" | grep -qF "\"message\":\"$1\""; }
+expect timed 0 '"message":"car-lights"' "message show --hide-after 2 puts it up" message show car-lights --hide-after 2
+wait_for --within 10 "the timed message to hide itself" '! showing car-lights' '"$cli" live status' && ok "it hides itself" || fail "it stayed up past its seconds"
+expect timed-again 0 "" "a timed message goes up" message show car-lights --hide-after 2
+expect timed-newer 0 "" "it goes up again in its place with no timer" message show car-lights
+hold 4
+showing car-lights && ok "the newer message outlives the old one's timer" || fail "the old timer took the newer message down"
+expect timed-clear 0 "" "it clears" message clear
 
 # lines <step>: the heights of the runs of rows holding white words in the frame's bottom quarter, top first.
 lines() {

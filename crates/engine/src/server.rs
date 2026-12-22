@@ -21,8 +21,8 @@ use livepresenter_api::library::{
     Cue, MEDIA_FILE_MAX_BYTES, MediaId, MediaImport, MediaKind, PlaylistPlace, Scaling, Slide,
     SlideList,
 };
-use livepresenter_api::lower_thirds::ShowLowerThird;
-use livepresenter_api::messages::{ShowMessage, ShownMessage};
+use livepresenter_api::lower_thirds::{HideAfter, ShowLowerThird};
+use livepresenter_api::messages::{ClearMessage, ShowMessage, ShownMessage};
 use livepresenter_api::props::{ClearProp, PROPS_MAX, ShowProp, ShownProp};
 use livepresenter_api::screens::{FrameQuery, SetLook};
 use livepresenter_api::sync::SyncMedia;
@@ -262,6 +262,8 @@ struct Shared {
     ticking: Arc<Mutex<Option<message_routes::Ticking>>>,
     /// How many times a lower third has gone up or come down.
     lower_thirds: Arc<AtomicU64>,
+    /// Counts each message put up or taken down.
+    message_changes: Arc<AtomicU64>,
     /// What is on the screens, kept for a crashed engine to put back.
     kept: Arc<kept::Keeper>,
 }
@@ -334,6 +336,7 @@ pub fn spawn(
         staging: Arc::default(),
         ticking: Arc::default(),
         lower_thirds: Arc::default(),
+        message_changes: Arc::default(),
         kept: Arc::new(kept::Keeper::new(beside(
             livepresenter_api::home::LIVE_FILE,
         ))),
@@ -940,7 +943,7 @@ async fn theme_import(
         Ok(theme) => theme,
         Err(response) => return *response,
     };
-    theme_saved(&caller, "imported", shared.themes.import(theme))
+    theme_saved(&shared, &caller, "imported", shared.themes.import(theme))
 }
 
 async fn theme_update(
@@ -966,13 +969,29 @@ async fn theme_update(
             "the id in the body must be the one in the path",
         );
     }
-    theme_saved(&caller, "updated", shared.themes.update(theme))
+    theme_saved(&shared, &caller, "updated", shared.themes.update(theme))
 }
 
-fn theme_saved(caller: &Caller, what: &str, outcome: Result<Theme, ImportError>) -> Response {
+/// Draws the stream with its theme as it is now kept, when that is the one just changed and the
+/// caller may change what is live.
+fn restyle_stream(shared: &Shared, caller: &Caller, theme: &ThemeId) {
+    if shared.settings.get().stream_theme.as_ref() == Some(theme)
+        && trusted(shared, caller, ArmedScope::LiveControl)
+    {
+        settings_routes::send_stream_theme(shared);
+    }
+}
+
+fn theme_saved(
+    shared: &Shared,
+    caller: &Caller,
+    what: &str,
+    outcome: Result<Theme, ImportError>,
+) -> Response {
     match outcome {
         Ok(theme) => {
             tracing::info!(by = caller.id, theme = theme.id.as_str(), "{what} a theme");
+            restyle_stream(shared, caller, &theme.id);
             Json(theme).into_response()
         }
         Err(error @ ImportError::Unknown(_)) => {
@@ -1011,6 +1030,7 @@ async fn theme_delete(
     match shared.themes.delete(&id) {
         Ok(theme) => {
             tracing::info!(by = caller.id, theme = id.as_str(), "deleted a theme");
+            restyle_stream(&shared, &caller, &id);
             Json(theme).into_response()
         }
         Err(error @ DeleteError::Starter(_)) => {
@@ -2703,7 +2723,13 @@ async fn show_message(shared: &Shared, show: ShowMessage) -> Response {
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner) =
                 Some(ticking).filter(|ticking| !ticking.timers.is_empty());
-            message(shared, Some(shown)).await
+            let response = message(shared, Some(shown)).await;
+            if let Some(after) = show.hide_after_s
+                && response.status().is_success()
+            {
+                hide_message(shared, after);
+            }
+            response
         }
         Some(Err(error)) => problem(ProblemCode::InvalidRequest, &error.to_string()),
         None => problem(
@@ -2711,6 +2737,21 @@ async fn show_message(shared: &Shared, show: ShowMessage) -> Response {
             "a timer the message reads didn't start",
         ),
     }
+}
+
+/// Takes the message now up down after the seconds asked, unless another has gone up or it was
+/// cleared first.
+fn hide_message(shared: &Shared, after: HideAfter) {
+    let up = shared.message_changes.load(Ordering::SeqCst);
+    let shared = shared.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(u64::from(after.seconds()))).await;
+        let turn = Arc::clone(&shared.live).lock_owned().await;
+        if shared.message_changes.load(Ordering::SeqCst) == up {
+            let clear = Command::Live(LiveCmd::ClearMessage(ClearMessage {}));
+            let _ = carry_out(&shared, clear, holding(turn)).await;
+        }
+    });
 }
 
 /// Takes one prop down, refusing one that isn't up, or all of them.
@@ -2854,7 +2895,9 @@ async fn lower_third(shared: &Shared, shown: Option<Box<(ShowLowerThird, Theme)>
 async fn message(shared: &Shared, shown: Option<ShownMessage>) -> Response {
     let ticket = Ticket::default();
     let event = |reply| UserEvent::Message(shown, ticket.clone(), reply);
-    match ask(&shared.proxy, Some(&ticket), event).await {
+    let state = ask(&shared.proxy, Some(&ticket), event).await;
+    shared.message_changes.fetch_add(1, Ordering::SeqCst);
+    match state {
         Ok(state) => Json::<State>(state).into_response(),
         Err(response) => response,
     }

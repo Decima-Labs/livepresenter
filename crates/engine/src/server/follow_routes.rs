@@ -415,18 +415,16 @@ fn steps(have: &LiveState, want: &LiveState) -> Vec<(&'static str, LiveCmd)> {
         steps.push(("clear words", clear_words(words_cleared)));
     }
     let message = |shown: &Option<livepresenter_api::messages::ShownMessage>| {
-        shown
-            .as_ref()
-            .map(|shown| (shown.message.clone(), shown.values.clone()))
+        shown.as_ref().map(|shown| ShowMessage {
+            message: shown.message.clone(),
+            values: shown.values.clone(),
+            hide_after_s: None,
+        })
     };
-    if message(&have.message) != message(&want.message) {
-        steps.push((
-            "message",
-            match message(&want.message) {
-                Some((message, values)) => LiveCmd::ShowMessage(ShowMessage { message, values }),
-                None => LiveCmd::ClearMessage(ClearMessage {}),
-            },
-        ));
+    let wanted = message(&want.message);
+    if message(&have.message) != wanted {
+        let clear = LiveCmd::ClearMessage(ClearMessage {});
+        steps.push(("message", wanted.map_or(clear, LiveCmd::ShowMessage)));
     }
     steps.extend(prop_steps(&have.props, &want.props).map(|step| ("prop", step)));
     steps.extend(lower_third_step(have, want).map(|step| ("lower third", step)));

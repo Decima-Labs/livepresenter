@@ -7678,7 +7678,8 @@ async function showPage() {
   const msg = pickedMessage();
   if (!msg || $("#pageShow").disabled) return;
   const values = Object.fromEntries(typedBlanks(msg.text).map((name) => [name, app.msgValues[name].trim()]));
-  const fault = await send({ area: "live", type: "show_message", message: msg.id, values });
+  const hide = Number($("#msgHide").value);
+  const fault = await send({ area: "live", type: "show_message", message: msg.id, values, ...(hide ? { hide_after_s: hide } : {}) });
   sheetError($("#pageErr"), fault);
   if (fault) return;
   app.msgValues = {};

@@ -43,13 +43,13 @@ impl LowerThirdOn {
     }
 }
 
-/// Seconds a lower third stays up before it hides itself, 1 to 300.
+/// Seconds a message or lower third stays up before it hides itself, 1 to 300.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "u16", into = "u16")]
 pub struct HideAfter(u16);
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
-#[error("a lower third hides itself after 1 to {HIDE_AFTER_MAX_S} seconds")]
+#[error("it hides itself after 1 to {HIDE_AFTER_MAX_S} seconds")]
 pub struct HideAfterError;
 
 impl HideAfter {
@@ -87,7 +87,7 @@ impl JsonSchema for HideAfter {
             "type": "integer",
             "minimum": 1,
             "maximum": HIDE_AFTER_MAX_S,
-            "description": "Seconds the lower third stays up before it hides itself",
+            "description": "Seconds it stays up before it hides itself",
         })
     }
 }
