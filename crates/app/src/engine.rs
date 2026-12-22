@@ -150,6 +150,10 @@ pub enum Fault {
     NoPicker {
         detail: &'static str,
     },
+    /// The volunteer lock is on, and the command isn't one a locked app runs.
+    Locked {
+        detail: &'static str,
+    },
     /// The volunteer lock's file couldn't be read or written, or the password was empty.
     LockStore {
         detail: String,
@@ -749,6 +753,12 @@ pub fn macro_delete(engine: tauri::State<'_, Engine>, id: MacroId) -> Result<Mac
     Ok(engine.client()?.macro_delete(&id)?)
 }
 
+/// Puts back the macro a delete took, under its own id.
+#[tauri::command(async)]
+pub fn macro_restore(engine: tauri::State<'_, Engine>, gone: Macro) -> Result<Macro, Fault> {
+    Ok(engine.client()?.macro_add(&gone)?)
+}
+
 #[tauri::command(async)]
 pub fn settings(engine: tauri::State<'_, Engine>) -> Result<Settings, Fault> {
     Ok(engine.client()?.settings()?)
@@ -1192,6 +1202,12 @@ pub fn message_delete(engine: tauri::State<'_, Engine>, id: MessageId) -> Result
     Ok(engine.client()?.message_delete(&id)?)
 }
 
+/// Puts back the message a delete took, under its own id.
+#[tauri::command(async)]
+pub fn message_restore(engine: tauri::State<'_, Engine>, gone: Message) -> Result<Message, Fault> {
+    Ok(engine.client()?.message_add(&gone)?)
+}
+
 /// Replaces a stored message's name and words.
 #[tauri::command(async)]
 pub fn message_update(
@@ -1244,6 +1260,12 @@ pub fn timer_add(
 #[tauri::command(async)]
 pub fn timer_delete(engine: tauri::State<'_, Engine>, id: TimerId) -> Result<Timer, Fault> {
     Ok(engine.client()?.timer_delete(&id)?)
+}
+
+/// Puts back the timer a delete took, under its own id.
+#[tauri::command(async)]
+pub fn timer_restore(engine: tauri::State<'_, Engine>, gone: Timer) -> Result<Timer, Fault> {
+    Ok(engine.client()?.timer_add(&gone)?)
 }
 
 /// Replaces a stored timer's name and setting; a started one keeps its old setting until reset.

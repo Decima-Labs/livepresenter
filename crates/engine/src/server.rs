@@ -2109,18 +2109,20 @@ fn shown_after(items: &[Cue], at: u32, step: Step) -> Option<u32> {
     }
 }
 
-/// Plays the sound item a step landed on, through the music player as Play on the Audio shelf does,
+/// Plays the sound item a step or a cue landed on, through the music player as Play on the Audio shelf does,
 /// and answers with what is live, which stays up. One that won't play is landed on all the same, so
 /// the next step goes on past it.
-async fn landed_on(shared: &Shared, place: PlaylistPlace, media: MediaId) -> Response {
+async fn landed_on(shared: &Shared, place: Option<PlaylistPlace>, media: MediaId) -> Response {
     if let Some(response) = following(shared) {
         return response;
     }
     let played = audio_routes::start(shared, vec![media], Duration::ZERO, false).await;
-    if let Some(sound) = item_at(shared, &place) {
-        shared.songs.went_up(&place, &sound);
+    if let Some(place) = place {
+        if let Some(sound) = item_at(shared, &place) {
+            shared.songs.went_up(&place, &sound);
+        }
+        let _ = shared.proxy.send_event(UserEvent::Landed(place));
     }
-    let _ = shared.proxy.send_event(UserEvent::Landed(place));
     if let Err(response) = played {
         return *response;
     }
@@ -2132,7 +2134,7 @@ async fn landed_on(shared: &Shared, place: PlaylistPlace, media: MediaId) -> Res
 
 /// Turns Next and Back into the slide they reach, so what is kept live is that slide, and a clear
 /// of chosen layers into the plain clear of the live slide it comes to, if any. Next that lands on
-/// a sound item plays it and is answered at once. Next with the logo up over the whole screen
+/// a sound item, or a sound item shown as a cue, plays it and is answered at once. Next with the logo up over the whole screen
 /// takes the logo down, showing the slide under it again, and steps on only from the press after.
 async fn resolved(shared: &Shared, command: Command) -> Result<Command, Response> {
     let step = match command {
@@ -2157,13 +2159,22 @@ async fn resolved(shared: &Shared, command: Command) -> Result<Command, Response
             if show.from.is_none() {
                 check_named(shared, &show.cue).map_err(|response| *response)?;
             }
+            if let Cue::Media { media, .. } = &show.cue
+                && shared
+                    .media
+                    .slides(media)
+                    .is_some_and(|slides| slides.is_empty())
+            {
+                let place = show.from.and_then(|place| placed(shared, place, &show.cue));
+                return Err(landed_on(shared, place, media.clone()).await);
+            }
             return Ok(Command::Live(LiveCmd::ShowCue(show)));
         }
         command @ Command::Live(_) => return Ok(command),
     };
     match stepped(shared, step).await {
         Ok(Reached::Slide(show)) => Ok(Command::Live(LiveCmd::ShowCue(show))),
-        Ok(Reached::Sound(place, media)) => Err(landed_on(shared, place, media).await),
+        Ok(Reached::Sound(place, media)) => Err(landed_on(shared, Some(place), media).await),
         Err(Stepless::Unanswered(response)) => Err(response),
         Err(stepless @ (Stepless::Edge(Step::Next) | Stepless::PlaylistEdge(Step::Next))) => {
             Err(problem(ProblemCode::LastSlide, stepless.why()))

@@ -487,6 +487,9 @@ pub struct State {
     /// up once it sends again, unless something else goes live or the screens are cleared first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub lost_input: Option<ShowCue>,
+    /// The last macro an item or slide set off that didn't finish; absent while all have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub macro_stopped: Option<macros::MacroStopped>,
 }
 
 impl State {

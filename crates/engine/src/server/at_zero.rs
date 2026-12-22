@@ -104,7 +104,7 @@ async fn reached(shared: &Shared, timer: &TimerId, at_zero: AtZero) {
         Some(Reached::Slide(show)) => {
             perform(shared, Command::Live(LiveCmd::ShowCue(show)), holding(turn)).await
         }
-        Some(Reached::Sound(place, media)) => landed_on(shared, place, media).await,
+        Some(Reached::Sound(place, media)) => landed_on(shared, Some(place), media).await,
         None => {
             tracing::warn!(playlist = %place.playlist, at = place.at, "nothing to put up at zero");
             return;

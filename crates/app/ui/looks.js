@@ -38,8 +38,16 @@ function layerWords(layers) {
   return on.length === Object.keys(LAYER_NAMES).length ? "everything" : on.length ? on.join(", ") : "nothing";
 }
 
+// The stage layouts to pick from, with `chosen` among them once it's deleted.
+function layoutNames(chosen) {
+  const list = stl.stored?.list;
+  const names = (list ?? []).map(({ id, name }) => [id, name]);
+  if (chosen && !names.some(([id]) => id === chosen)) names.push([chosen, list ? `${chosen} (deleted)` : chosen]);
+  return names;
+}
+
 function lookWhat(look) {
-  const layout = (id) => stl.stored?.list?.find((one) => one.id === id)?.name ?? id;
+  const layout = (id) => layoutNames(id).find(([known]) => known === id)?.[1];
   return [`Audience: ${layerWords(look.audience)}`, `stream: ${layerWords(look.stream)}`, `stage: ${STAGE_WORDS[look.stage] ?? look.stage}`,
     ...(look.stage_layout ? [`stage layout: ${layout(look.stage_layout)}`] : []),
     ...(look.stage_two_layout ? [`Stage 2 layout: ${layout(look.stage_two_layout)}`] : [])].join("; ");
@@ -130,7 +138,7 @@ async function openLooks() {
 }
 
 function layerChecks(box, layers) {
-  box.replaceChildren(...Object.entries(LAYER_NAMES).map(([layer, name]) => {
+  redraw(box, ...Object.entries(LAYER_NAMES).map(([layer, name]) => {
     const button = el("button", { className: "check", type: "button" }, name);
     button.dataset.layer = layer;
     button.setAttribute("aria-pressed", String(!!layers[layer]));
@@ -142,9 +150,9 @@ function layerChecks(box, layers) {
   }));
 }
 
-function layoutPick(pick, chosen, layouts) {
+function layoutPick(pick, chosen) {
   pick.replaceChildren(el("option", { value: "" }, "Its own arrangement"),
-    ...layouts.map((layout) => el("option", { value: layout.id }, layout.name)));
+    ...layoutNames(chosen).map(([value, name]) => el("option", { value }, name)));
   pick.value = chosen ?? "";
 }
 
@@ -185,9 +193,8 @@ function renderLooks() {
     stage.replaceChildren(...Object.entries(STAGE_SHOWS).map(([value, words]) => el("option", { value }, words)));
   }
   stage.value = draft.stage;
-  const layouts = stl.stored?.list ?? [];
-  layoutPick($("#lookStageLayout"), draft.stage_layout, layouts);
-  layoutPick($("#lookStageTwo"), draft.stage_two_layout, layouts);
+  layoutPick($("#lookStageLayout"), draft.stage_layout);
+  layoutPick($("#lookStageTwo"), draft.stage_two_layout);
   $("#lookCancel").hidden = !own.opened;
   $("#lookSave").textContent = own.opened ? "Save changes" : "Save look";
   $("#lookSave").disabled = !up || !$("#lookName").value.trim();
@@ -222,7 +229,11 @@ async function moveLook(at, by) {
   renderLooks();
   try {
     for (const [place, look] of order.entries()) {
-      if (look.place !== place) await invoke("look_save", { look: { ...look, place }, opened: look });
+      if (look.place === place) continue;
+      await invoke("look_save", { look: { ...look, place }, opened: look });
+      if (own.opened?.id !== look.id) continue;
+      own.opened = { ...own.opened, place };
+      own.draft.place = place;
     }
   } catch (fault) {
     sheetError($("#lookErr"), fault);
@@ -233,17 +244,14 @@ async function moveLook(at, by) {
 
 async function deleteLook(look) {
   own.busy = true;
-  sheetError($("#lookErr"), null);
-  try {
-    if (await mayDelete("looks", look.id)) {
-      await invoke("look_delete", { id: look.id });
-      if (own.opened?.id === look.id) newLook();
-    }
-  } catch (fault) {
-    sheetError($("#lookErr"), fault);
-  }
+  const gone = await deleteOffered("looks", look, $("#lookErr"), () => invoke("look_delete", { id: look.id }), (back) => {
+    // The engine refuses a new look that names a deleted stage layout, so this one comes back without it.
+    const kept = Object.entries(back).filter(([key, id]) => !key.endsWith("_layout") || (stl.stored?.list?.some((one) => one.id === id) ?? true));
+    return invoke("look_save", { look: Object.fromEntries(kept), opened: null });
+  }, loadLooks);
   own.busy = false;
-  await loadLooks();
+  if (gone && own.opened?.id === look.id) newLook();
+  renderLooks();
 }
 
 $("#looksBtn").addEventListener("click", openLooks);

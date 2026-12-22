@@ -25,7 +25,7 @@
 # first, then puts the library back as it was and offers Undo restore, which brings it back, and a restore while Cloud
 # sync is on says to leave it first, that Volunteer lock refuses differing passwords, hides Setup and importing while
 # playlist items, slides, Clear all, stored messages and timers still work, keeps only a salted hash in a 0600 file in
-# the home, stays locked across a restart, and opens only for the right password, and that Run comes back; and that
+# the home, refuses any other command, stays locked across a restart, and opens only for the right password; and that
 # Remote & Companion's phone remote turns on at the address it shows, Pair a phone shows a six-digit PIN that pairs one
 # phone to only watch, the pane then lists that phone and says it paired, Unpair unpairs it at once, and Turn off closes it.
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
@@ -315,6 +315,9 @@ wait_for "the slide to go live" '[ "$(status '"'"'s["live"]["type"]+" "+s["live"
 ask lockedmsg 'd.$("#pageBtn").click();await d.until(()=>d.$("#sheetPage").open&&!d.$("#pageShow").disabled);d.$("#pageShow").click();await d.until(()=>!d.$("#sheetPage").open);d.$("#timersBtn").click();const row=()=>d.$("#timerList > div[data-timer=main] [data-act=start_timer]");await d.until(()=>row());row().click();for(const x of d.$$("dialog[open]"))x.close()'
 wait_for "the message and timer to start" '[ "$(status '"'"'s.get("message",{}).get("text")'"'"')" = '"'"'"A fire drill starts soon"'"'"' ] && [ "$(status '"'"'[t["timer"] for t in s.get("timers",[]) if t["running"]]'"'"')" = '"'"'["main"]'"'"' ]' \
   && ok "a locked volunteer shows a stored message and starts a stored timer" || fail "messages and timers locked: engine $(status 's.get("message")') $(status 's.get("timers")'), app $(cat "$evidence/lockedmsg.json")"
+ask lockedcalls 'const said=[];for(const [c,a] of [["timer_delete",{id:"main"}],["song_delete",{id:"harbour-lights"}],["settings_set",{}],["a_later_command",{}]])said.push(await window.__TAURI_INTERNALS__.invoke(c,a).then(()=>"ran",f=>f.kind??"let through"));openWelcome();openDuplicates();await d.hold(500);throw "said: "+[...said,d.$("#sheetDupes").open,d.$("#toastText").textContent]'
+[ "$(ui lockedcalls error)" = "said: locked,locked,locked,locked,false,The app is locked. Unlock it to change this." ] && [ "$(status '[t["timer"] for t in s.get("timers",[])]')" = '["main"]' ] \
+  && ok "a locked app refuses every command that isn't for running, one it has never heard of too, and says why" || fail "commands sent while locked: $(ui lockedcalls error)"
 start_app relocked || fail "the app never came back: $(tail -3 "$evidence/app.log")"
 ask relocked 'await d.until(s=>s.link==="up"&&s.locked)'
 [ "$(ui relocked locked)" = True ] && [ "$(ui relocked lockView)" = 0001111 ] \
@@ -325,6 +328,10 @@ ask wrongpw 'd.$("#lockChip").click();d.$("#unlockPass").value="psalm 24";d.$("#
 ask unlocked 'd.$("#unlockPass").value="psalm 23";d.$("#unlockForm").requestSubmit();await d.until(s=>!s.locked)'
 [ "$(ui unlocked lockView)" = 1111110 ] && [ ! -e "$lockfile" ] \
   && ok "the right password unlocks Setup and importing again" || fail "unlocking: $(cat "$evidence/unlocked.json")"
+setup_to "$lockfile" printf '{'
+ask damaged 'await loadLock();const was=app.locked;d.$("#lockChip").click();d.$("#unlockPass").value="any";d.$("#unlockForm").requestSubmit();await d.until(s=>!s.locked);throw "said: "+[was,d.$("#toastText").textContent.includes("damaged")]'
+[ "$(ui damaged error)" = "said: true,true" ] && [ ! -e "$lockfile" ] \
+  && ok "a damaged lock file keeps the app locked, and unlocking it says the lock has to be set again" || fail "a damaged lock file: $(cat "$evidence/damaged.json")"
 
 d_setup='d.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=remote]").click();await d.until(s=>s.remote!=="")'
 ask beforegone "$d_setup"

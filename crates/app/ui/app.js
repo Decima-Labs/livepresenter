@@ -1,8 +1,14 @@
 "use strict";
 
 // A loop drives the app headless, so the debug-only drive harness may stand in for the engine.
-const invoke = (command, args, options) =>
-  (window.__drive?.invoke ?? window.__TAURI_INTERNALS__.invoke)(command, args, options);
+async function invoke(command, args, options) {
+  try {
+    return await (window.__drive?.invoke ?? window.__TAURI_INTERNALS__.invoke)(command, args, options);
+  } catch (fault) {
+    if (fault?.kind === "locked") toast(fault.detail);
+    throw fault;
+  }
+}
 const $ = (selector) => document.querySelector(selector);
 const $$ = (selector) => [...document.querySelectorAll(selector)];
 const POLL_MS = 1000;
@@ -182,8 +188,8 @@ const app = {
   // The Macros sheet's draft: name, steps, and the id being edited (null when adding).
   macDraft: { name: "", steps: [], edit: null },
   // Timers and messages for the draft's step pickers, loaded with the macros list.
-  macTimers: [],
-  macMessages: [],
+  macTimers: null,
+  macMessages: null,
   // Bumped by every send, so a poll that started before it can't overwrite its answer.
   epoch: 0,
 };
@@ -2807,7 +2813,7 @@ function buildPick() {
   $("#arrPick").hidden = !arrs.length;
   $("#plArr").replaceChildren(el("option", { value: "" }, "Song's order"), ...arrs.map((named) => el("option", { value: named.name }, named.name)));
   $("#plArr").value = arrs.some((named) => named.name === sung.arrangement) ? sung.arrangement : "";
-  $("#plArr").disabled = !up;
+  $("#plArr").disabled = !up || (!!from && locked());
   $("#plArr").title = from ? "The song's arrangement this playlist item is sung in" : "The arrangement to show the song in and add it to a playlist in";
   $("#cueArr").replaceChildren(...(groups ? arrangement(app.slides.song, cue) : []).map((id) => {
     const at = next;
@@ -3204,6 +3210,7 @@ function offerWelcome() {
 }
 
 async function openWelcome() {
+  if (heldByLock()) return;
   if ($("#sheetKeys").open) $("#sheetKeys").close();
   const welcome = { step: "start", folders: null, then: null, picks: null, picked: {}, busy: false };
   app.welcome = welcome;
@@ -4236,7 +4243,7 @@ function renderTimers() {
       add.addEventListener("click", () => { $("#sheetTimers").close(); openPlaylistSheet({ kind: "timer", timer: timer.id }); });
       const del = el("button", { className: "btn sm danger", type: "button", disabled: busy || locked(), title: "Take this timer out of the Timers list" }, "Delete");
       del.dataset.act = "delete";
-      del.addEventListener("click", () => deleteTimer(timer.id));
+      del.addEventListener("click", () => deleteTimer(timer));
       const edit = el("button", { className: "btn sm", type: "button", disabled: busy || locked(), title: "Change this timer's name or setting" }, "Edit");
       edit.dataset.act = "edit";
       edit.addEventListener("click", () => editTimer(timer));
@@ -4314,7 +4321,10 @@ async function addTimer() {
     return;
   }
   const go = kind.type === "count_up" ? "" : $("#timNewThen").value;
-  const atZero = go === NEXT_ITEM ? { next: true } : go ? { go: { playlist: go, at: 0 }, fade_music_ms: 3000 } : null;
+  // The form shows only which playlist, so one left as it was keeps its item and its fade.
+  const stored = app.timerList?.list?.find((timer) => timer.id === app.timEdit);
+  const atZero = stored && kind.type !== "count_up" && go === app.timThen ? stored.at_zero ?? null
+    : go === NEXT_ITEM ? { next: true } : go ? { go: { playlist: go, at: 0 }, fade_music_ms: 3000 } : null;
   const overrun = kind.type === "count_up" ? null : $("#timNewOverrun").value;
   await storeTimer($("#timNewName").value.trim(), kind, atZero, overrun);
 }
@@ -4349,6 +4359,7 @@ function editTimer(timer) {
   app.drawn.timers = "";
   renderTimers();
   $("#timNewThen").value = then === NEXT_ITEM || shelfList("playlists").some((p) => p.id === then) ? then : "";
+  app.timThen = $("#timNewThen").value;
   $("#timNewName").focus();
 }
 
@@ -4381,20 +4392,50 @@ async function timerSend(type, timer) {
   sheetError($("#timerErr"), await send({ area: "live", type, timer }));
 }
 
-async function deleteTimer(id) {
+async function deleteTimer(timer) {
   if (locked() || app.link !== "up") return;
-  sheetError($("#timerErr"), null);
+  await deleteOffered("timers", timer, $("#timerErr"), () => invoke("timer_delete", { id: timer.id }), (gone) => invoke("timer_restore", { gone }), async () => {
+    const list = (await invoke("timers")).timers;
+    app.timerList = { list };
+    app.timerNames = new Map(list.map((one) => [one.id, one.name]));
+    app.drawn.timers = "";
+    renderTimers();
+  });
+}
+
+// Deletes an item, once asked when something still uses it, then offers it back with Undo. `reload` reads its
+// list again after either; a delete that's refused says why in `box`, and one that didn't happen answers false.
+async function deleteOffered(shelf, { id, name }, box, remove, restore, reload) {
+  sheetError(box, null);
+  let gone;
   try {
-    if (!(await mayDelete("timers", id))) return;
-    await invoke("timer_delete", { id });
+    if (!(await mayDelete(shelf, id))) return false;
+    gone = await remove();
+    await reload();
   } catch (fault) {
-    sheetError($("#timerErr"), fault);
-    return;
+    sheetError(box, fault);
+    return false;
   }
-  app.timerList = { list: (app.timerList?.list ?? []).filter((timer) => timer.id !== id) };
-  app.timerNames = new Map([...(app.timerNames ?? [])].filter(([kept]) => kept !== id));
-  app.drawn.timers = "";
-  renderTimers();
+  toast(`Deleted ${name}`, async () => {
+    try {
+      await restore(gone);
+      await reload();
+    } catch (fault) {
+      return toast(faultText(fault));
+    }
+    toast(`Put back ${name}`);
+  });
+  return true;
+}
+
+// Keeps an edit that's replaced or closed unsaved a click away; `from` is the draft as it began, as JSON.
+function offerDraft(draft, from, sheet, again) {
+  if (!draft || JSON.stringify(draft) === from) return;
+  toast(`${draft.name.trim() || "What you were making"} wasn't saved`, () => {
+    if (heldByLock()) return;
+    if (!sheet.open) sheet.showModal();
+    again();
+  }, null, "Keep editing");
 }
 
 async function openTimers() {
@@ -4422,22 +4463,37 @@ function stepWords(command) {
   const words = macroStepKind(String(command?.type ?? "step")).label.toLowerCase();
   let what = command?.timer ?? command?.message ?? command?.look ?? command?.layout ?? command?.media
     ?? command?.text ?? command?.name;
-  if (what == null && command?.type === "show_cue") {
-    const pick = macroPicks("playlist item").find((one) => one.id === cuePlaceId(command));
-    what = pick?.name ?? (command.cue ? cueLabel(command.cue) : null);
+  if (command?.type === "show_cue" && command.cue) {
+    what = [named("playlists", command.from?.playlist)?.name, cueLabel(command.cue)].filter(Boolean).join(" · ");
   }
   if (what == null && command?.type === "seek" && command.position_ms != null) what = `${command.position_ms} ms`;
   if (what == null && command?.type === "set_transition" && command.screen) {
     const move = command.kind ? { kind: command.kind, ms: command.ms ?? 500 } : null;
     what = move ? `${command.screen} ${moveText(move)}` : command.screen;
   }
-  // Clear names its layers the way LiveCmd ClearLayers does: "all", or slide / media / audio.
-  if (what == null && command?.type === "clear") {
-    const layers = command.layers;
-    what = layers === "all" || layers == null ? "all"
-      : Array.isArray(layers) ? layers.join(", ") : null;
-  }
-  return typeof what === "string" ? `${words} ${what.length > 24 ? `${what.slice(0, 24)}…` : what}` : words;
+  if (command?.type === "clear") what = layersCleared(command.layers);
+  return typeof what === "string" ? `${words} ${what.length > 24 ? `${what.slice(0, 24)}…` : what}${stepGone(command) ? " (deleted)" : ""}` : words;
+}
+
+// What a clear takes off; one that names no layers leaves messages, props and lower thirds up.
+function layersCleared(layers) {
+  return layers == null ? "slide and media" : Array.isArray(layers) ? layers.join(", ").replaceAll("_", " ") : layers;
+}
+
+// The id a macro's step names that's no longer stored; none while its list still loads.
+function stepGone(step) {
+  const lists = {
+    timer: app.macTimers, message: app.macMessages, look: own.stored?.list && everyLook(),
+    layout: stl.stored?.list, media: app.library.media?.list,
+  };
+  return Object.entries(lists).find(([field, list]) => step[field] && list && !list.some(({ id }) => id === step[field]))?.[0] ?? null;
+}
+
+// What a step holds that its picker doesn't list, as an option of its own, so opening a macro never changes it.
+function stepHeld(step, picked) {
+  if (step.item === "stored") return `${cueLabel(step.stored.cue)}${step.stored.from ? " (not in the playlist now)" : ""}`;
+  if (step.layers === "stored") return layersCleared(step.stored.layers);
+  return stepGone(step) ? `${picked} (deleted)` : named("media", picked)?.name ?? picked;
 }
 
 // Freeze and All screens are pinned at the top: they are the switches in the live column.
@@ -4497,10 +4553,10 @@ function macroStepKind(type) {
   return MACRO_STEP_KINDS.find((kind) => kind.type === type) ?? { type, label: type.replaceAll("_", " ") };
 }
 
-// A show_cue step's playlist place, as the step picker's option value.
+// Where a stored show_cue's item is in its playlist now, as the step picker's option value.
 function cuePlaceId(command) {
-  const from = command?.from;
-  return from ? `${from.playlist}@${from.at}` : "";
+  const same = macroPicks("playlist item").filter((one) => one.playlist === command?.from?.playlist && cueKey(one.cue) === cueKey(command.cue));
+  return (same.find((one) => one.at === command.from.at) ?? same[0])?.id ?? "stored";
 }
 
 function stepCommand(step) {
@@ -4545,18 +4601,15 @@ function stepCommand(step) {
   }
   if (kind.needs === "layer") {
     // Match LiveCmd ClearLayers: `"all"`, or a one-layer list for slide / media / audio.
-    if (step.layers === "all") command.layers = "all";
-    else if (step.layers) command.layers = [step.layers];
-    else delete command.layers;
+    if (step.layers !== "stored") command.layers = step.layers === "all" ? "all" : [step.layers];
   }
   if (kind.needs === "prop" && step.media !== step.stored?.media) Object.assign(command, propShow(step.media));
   else if (kind.may === "prop" && step.media) command.media = step.media;
   else if (kind.may === "prop") delete command.media;
   else if (kind.needs === "playlist item") {
     const pick = macroPicks("playlist item").find((one) => one.id === step.item);
-    if (pick && step.item !== cuePlaceId(step.stored)) {
-      command.cue = pick.cue;
-      command.slide = 0;
+    if (pick) {
+      if (step.item !== cuePlaceId(step.stored)) Object.assign(command, { cue: pick.cue, slide: 0 });
       command.from = { playlist: pick.playlist, at: pick.at };
     }
   }
@@ -4565,14 +4618,25 @@ function stepCommand(step) {
 
 function resetMacDraft() {
   app.macDraft = { name: "", steps: [], edit: null };
+  app.macFrom = JSON.stringify(app.macDraft);
   $("#macNewName").value = "";
   sheetError($("#macNewErr"), null);
+}
+
+function leaveMacDraft() {
+  const { macDraft, macFrom } = app;
+  offerDraft(macDraft, macFrom, $("#sheetMacros"), () => {
+    Object.assign(app, { macDraft, macFrom });
+    app.drawn.macros = "";
+    renderMacros();
+  });
 }
 
 function macroDraftReady() {
   const draft = app.macDraft;
   return !!draft.name.trim() && draft.steps.length > 0
     && draft.steps.every((step) => {
+      if (stepGone(step)) return false;
       const needs = macroStepKind(step.type).needs;
       if (needs === "timer") return !!step.timer;
       if (needs === "message") return !!step.message;
@@ -4646,16 +4710,18 @@ function renderMacroDraft() {
         el("div", { className: "grow" }, el("div", { className: "small" }, "Audience"), layersFor("audience")),
         el("div", { className: "grow" }, el("div", { className: "small" }, "Stream"), layersFor("stream")));
     } else if (picks) {
+      const picked = step.timer ?? step.message ?? step.look ?? step.layout ?? step.media ?? step.item ?? step.loop ?? step.screen ?? step.layers;
+      const listed = macroPicks(picks);
+      if (picked && !listed.some(({ id }) => id === picked)) listed.push({ id: picked, name: stepHeld(step, picked) });
       const field = picks === "text" || picks === "name"
         ? el("input", { className: "input", type: "text", value: picks === "name" ? (step.name ?? "") : (step.text ?? ""),
           placeholder: picks === "name" ? "Name" : step.type === "stage_note" ? "Wrap up in 5" : "The words to show",
           autocomplete: "off", spellcheck: "false" })
         : el("select", { className: "input" },
           el("option", { value: "" }, kindInfo.may ? `Every ${picks}` : `Pick a ${picks}`),
-          ...macroPicks(picks).map((item) => {
+          ...listed.map((item) => {
             const option = el("option", { value: item.id }, item.name);
-            if (item.id === (step.timer ?? step.message ?? step.look ?? step.layout ?? step.media ?? step.item
-              ?? step.loop ?? step.screen ?? step.layers)) option.selected = true;
+            if (item.id === picked) option.selected = true;
             return option;
           }));
       field.addEventListener("input", () => {
@@ -4714,9 +4780,9 @@ function renderMacroDraft() {
 // What a step that needs a timer, a message, a look, a stage layout, a playlist item, a loop mode,
 // a screen or a clear layer can pick from.
 function macroPicks(needs) {
-  if (needs === "timer") return app.macTimers;
-  if (needs === "look") return typeof everyLook === "function" ? everyLook() : LOOKS;
-  if (needs === "layout") return (typeof stl !== "undefined" && stl.stored?.list ? stl.stored.list : []).map(({ id, name }) => ({ id, name }));
+  if (needs === "timer") return [...app.macTimers ?? []];
+  if (needs === "look") return everyLook();
+  if (needs === "layout") return (stl.stored?.list ?? []).map(({ id, name }) => ({ id, name }));
   if (needs === "prop") return [...new Set([...app.props, ...app.upProps.map((prop) => prop.media)])].map((id) => named("media", id)).filter(Boolean);
   if (needs === "playlist item") {
     return shelfList("playlists").flatMap((playlist) => playlist.items
@@ -4730,10 +4796,10 @@ function macroPicks(needs) {
         cue,
       })));
   }
-  if (needs === "loop") return LOOP_PICKS;
+  if (needs === "loop") return [...LOOP_PICKS];
   if (needs === "screen") return Object.entries(MOVE_SCREENS).map(([id, name]) => ({ id, name }));
-  if (needs === "layer") return MACRO_CLEAR_LAYERS;
-  return app.macMessages;
+  if (needs === "layer") return [...MACRO_CLEAR_LAYERS];
+  return [...app.macMessages ?? []];
 }
 
 function renderMacros() {
@@ -4743,9 +4809,11 @@ function renderMacros() {
   emptyInto("macro", !list ? ["Loading", ""] : list.fault ? ["Can't read the macros", faultText(list.fault)]
     : !macros.length ? ["No macros of your own yet", "Make one below, like Clear all then start the sermon timer."] : null);
   const busy = app.link !== "up" || app.sending || app.live === null;
-  const draftKey = JSON.stringify([app.macDraft, ...["timer", "message", "look", "layout", "prop", "playlist item", "loop", "layer"]
-    .map((needs) => macroPicks(needs).map((one) => one.id))]);
-  const key = JSON.stringify([macros, PINNED_MACROS.map((m) => m.on()), busy, draftKey]);
+  // What's typed or picked in a step stays out of the key: drawing the steps again would take the focus out of them.
+  const { edit, steps } = app.macDraft;
+  const draftKey = JSON.stringify([edit, steps.length, steps.map(stepGone), ...["timer", "message", "look", "layout", "prop", "playlist item"]
+    .map((needs) => macroPicks(needs).map((one) => [one.id, one.name]))]);
+  const key = JSON.stringify([macros, macros.map((m) => m.commands.map(stepWords)), PINNED_MACROS.map((m) => m.on()), busy, draftKey]);
   if (app.drawn.macros === key) return;
   app.drawn.macros = key;
   const line = (id, name, what, run, note, stored) => {
@@ -4760,10 +4828,13 @@ function renderMacros() {
     if (stored) {
       const edit = el("button", { className: "btn sm", type: "button", disabled: app.link !== "up" }, "Edit");
       edit.dataset.act = "edit";
-      edit.addEventListener("click", () => editMacro(stored));
+      edit.addEventListener("click", () => {
+        leaveMacDraft();
+        editMacro(stored);
+      });
       const del = el("button", { className: "btn sm", type: "button", disabled: app.link !== "up" }, "Delete");
       del.dataset.act = "delete";
-      del.addEventListener("click", () => deleteMacro(stored.id));
+      del.addEventListener("click", () => deleteMacro(stored));
       kids.push(edit, del);
     }
     const row = el("div", {}, ...kids);
@@ -4789,7 +4860,7 @@ function editMacro(stored) {
       if (command.layout) step.layout = command.layout;
       if (command.media) step.media = command.media;
       if (command.text != null) step.text = command.text;
-      if (command.type === "show_cue" && command.from) step.item = cuePlaceId(command);
+      if (command.type === "show_cue") step.item = cuePlaceId(command);
       if (command.name != null) step.name = command.name;
       if (command.second != null) step.second = command.second;
       if (command.type === "set_loop") step.loop = !command.on ? "off" : command.soft ? "soft" : "on";
@@ -4803,14 +4874,13 @@ function editMacro(stored) {
         step.move = moveValue({ kind: command.kind, ms: command.ms ?? 500 });
       }
       if (command.type === "clear") {
-        const layers = command.layers;
-        step.layers = layers === "all" || layers == null ? "all"
-          : Array.isArray(layers) && layers.length === 1 && MACRO_CLEAR_LAYERS.some((one) => one.id === layers[0])
-            ? layers[0] : "all";
+        const layers = [command.layers].flat();
+        step.layers = layers.length === 1 && MACRO_CLEAR_LAYERS.some((one) => one.id === layers[0]) ? layers[0] : "stored";
       }
       return step;
     }),
   };
+  app.macFrom = JSON.stringify(app.macDraft);
   $("#macNewName").value = stored.name;
   sheetError($("#macNewErr"), null);
   app.drawn.macros = "";
@@ -4822,8 +4892,8 @@ async function addMacroStep() {
   const type = $("#macStepKind").value;
   const kind = macroStepKind(type);
   const step = { type };
-  if (kind.needs === "timer") step.timer = app.macTimers[0]?.id;
-  if (kind.needs === "message") step.message = app.macMessages[0]?.id;
+  if (kind.needs === "timer") step.timer = app.macTimers?.[0]?.id;
+  if (kind.needs === "message") step.message = app.macMessages?.[0]?.id;
   if (kind.needs === "look") step.look = macroPicks("look")[0]?.id;
   if (kind.needs === "layout") step.layout = macroPicks("layout")[0]?.id;
   if (kind.needs === "prop") step.media = macroPicks("prop")[0]?.id;
@@ -4872,23 +4942,16 @@ async function saveMacro() {
   renderMacros();
 }
 
-async function deleteMacro(id) {
-  sheetError($("#macroErr"), null);
-  try {
-    if (!(await mayDelete("macros", id))) return;
-    await invoke("macro_delete", { id });
-  } catch (fault) {
-    sheetError($("#macroErr"), fault);
-    return;
-  }
-  app.macroWrites += 1;
-  if (app.macroList?.list) {
-    app.macroList = { list: app.macroList.list.filter((m) => m.id !== id) };
-    app.macroNames = new Map(app.macroList.list.map((one) => [one.id, one.name]));
-  }
-  if (app.macDraft.edit === id) resetMacDraft();
-  app.drawn.macros = "";
-  renderMacros();
+async function deleteMacro({ id, name }) {
+  await deleteOffered("macros", { id, name }, $("#macroErr"), () => invoke("macro_delete", { id }), (gone) => invoke("macro_restore", { gone }), async () => {
+    app.macroWrites += 1;
+    await readMacroList();
+    const list = app.macroList.list ?? [];
+    app.macroNames = new Map(list.map((one) => [one.id, one.name]));
+    if (app.macDraft.edit === id && !list.some((one) => one.id === id)) resetMacDraft();
+    app.drawn.macros = "";
+    renderMacros();
+  });
 }
 
 async function runMacro(id) {
@@ -4914,25 +4977,17 @@ async function readMacroList() {
 async function openMacros() {
   if (app.link !== "up") return;
   app.macroList = null;
-  app.macTimers = [];
-  app.macMessages = [];
+  app.macTimers = null;
+  app.macMessages = null;
   app.drawn.macros = "";
   resetMacDraft();
   sheetError($("#macroErr"), null);
   $("#sheetMacros").showModal();
   renderMacros();
   await readMacroList();
-  try {
-    app.macTimers = (await invoke("timers")).timers ?? [];
-  } catch {
-    app.macTimers = [];
-  }
-  try {
-    app.macMessages = (await invoke("messages")).messages ?? [];
-  } catch {
-    app.macMessages = [];
-  }
-  if (typeof loadStageLayouts === "function") await loadStageLayouts();
+  app.macTimers = await invoke("timers").then((read) => read.timers, () => null);
+  app.macMessages = await invoke("messages").then((read) => read.messages, () => null);
+  await loadStageLayouts();
   renderMacros();
 }
 
@@ -6738,6 +6793,7 @@ async function findBatchDupes(songsCame) {
 }
 
 async function openDuplicates() {
+  if (heldByLock()) return;
   if (!$("#sheetDupes").open) $("#sheetDupes").showModal();
   $("#dupesSaid").textContent = "Looking for songs that came in more than once…";
   $("#dupesList").replaceChildren();
@@ -6761,7 +6817,7 @@ function renderDupes() {
   $("#dupesList").replaceChildren(...groups.map((group, g) => {
     const rows = group.songs.map((song, n) => {
       const said = [song.ccli ? `CCLI ${song.ccli}` : null, song.cued ? `in ${many(song.cued, "playlist item")}` : "in no playlist", n ? `${song.alike}% alike` : null];
-      return el("label", {}, el("input", { type: "radio", name: `dupe-${g}`, value: song.song, checked: n === 0 }),
+      return el("label", {}, el("input", { type: "radio", name: `dupe-${g}`, value: song.song, checked: song.song === (group.keep ?? group.songs[0].song), onchange: () => { group.keep = song.song; } }),
         el("span", { className: "grow" }, el("span", { className: "k" }, song.title), el("br"), el("span", { className: "v" }, said.filter(Boolean).join(" · "))));
     });
     const merge = el("button", { className: "btn", type: "button" }, "Merge");
@@ -6771,9 +6827,8 @@ function renderDupes() {
 }
 
 async function mergeDupes(group, button) {
-  const at = (app.dupes ?? []).indexOf(group);
-  if (at < 0) return;
-  const keep = $(`#dupesList input[name="dupe-${at}"]:checked`)?.value ?? group.songs[0].song;
+  if (!app.dupes?.includes(group)) return;
+  const keep = group.keep ?? group.songs[0].song;
   const merge = group.songs.map((song) => song.song).filter((id) => id !== keep);
   button.disabled = true;
   let merged;
@@ -6979,7 +7034,7 @@ function themeShelf() {
     const open = async (event) => {
       event.preventDefault();
       app.starters ??= await invoke("theme_starters").catch(() => undefined);
-      const { song, playlist } = themeTargets();
+      const { song, playlist } = libraryReady() ? themeTargets() : {};
       const targets = [
         ...(song ? song.sections.map((s) => sectionTarget(song, s.id)) : []),
         ...(song ? [{ where: "song", song: song.id, label: song.title }] : []),
@@ -6988,7 +7043,7 @@ function themeShelf() {
       openMenu(menuAt(event, button), [
         { head: targets.length ? `Use ${theme.name} for` : "Open a song or a playlist to use this theme for it" },
         ...targets.map((target) => ({ label: target.label, run: () => applyTheme(theme, target) })),
-        { label: "Edit theme…", run: () => editTheme(theme) },
+        ...(libraryReady() ? [{ label: "Edit theme…", run: () => editTheme(theme) }] : []),
         ...(app.starters?.includes(theme.id) || !libraryReady() ? [] : [{ label: "Delete", run: () => deleteTheme(theme) }]),
       ]);
     };
@@ -7004,7 +7059,7 @@ function targetMenu(at, targets, lead = []) {
 }
 
 function themeItems(at, targets) {
-  return targets.length && app.themes.length ? [
+  return targets.length && app.themes.length && libraryReady() ? [
     { head: "Apply theme to" },
     ...targets.map((target) => ({ label: `${target.label}…`, run: () => openMenu(at, [
       { head: `Apply to ${target.label}` },
@@ -7585,21 +7640,17 @@ async function storeMessage(name, text) {
 async function deleteMessage() {
   const msg = pickedMessage();
   if (!msg || locked() || app.link !== "up") return;
-  sheetError($("#pageErr"), null);
-  try {
-    if (!(await mayDelete("messages", msg.id))) return;
-    await invoke("message_delete", { id: msg.id });
-  } catch (fault) {
-    sheetError($("#pageErr"), fault);
-    return;
-  }
-  const rest = (app.messages?.list ?? []).filter((kept) => kept.id !== msg.id);
-  app.messages = { list: rest };
-  app.msgPick = rest[0]?.id ?? null;
-  app.msgValues = {};
-  app.drawn.page = "";
-  renderPage();
-  if (app.msgPick) $("#msgFields input")?.focus();
+  const gone = await deleteOffered("messages", msg, $("#pageErr"), () => invoke("message_delete", { id: msg.id }), (back) => invoke("message_restore", { gone: back }), async () => {
+    const list = (await invoke("messages")).messages;
+    app.messages = { list };
+    if (!pickedMessage()) {
+      app.msgPick = list[0]?.id ?? null;
+      app.msgValues = {};
+    }
+    app.drawn.page = "";
+    renderPage();
+  });
+  if (gone && app.msgPick) $("#msgFields input")?.focus();
 }
 
 async function showPage() {
@@ -8589,6 +8640,12 @@ function took(state) {
   if (state && app.audio !== undefined) app.audio = state.audio ?? NO_AUDIO;
   app.videoAt = performance.now();
   app.screens = { ...PLAIN_SCREENS, ...state?.screens };
+  // A clicker or remote sets a slide's macro off too, so every answer is looked at, but not one from before the app opened.
+  const stop = state?.macro_stopped;
+  if (stop && app.macroStops !== undefined && stop.count !== app.macroStops) {
+    toast(`The macro ${app.macroNames?.get(stop.macro) ?? stop.macro} didn't finish: ${stop.detail}`, false, null, "Undo", 8000);
+  }
+  if (state) app.macroStops = stop?.count ?? 0;
   renderMoves();
   adoptLiveFrom(from);
   if (state) app.soundAt = state.landed && state.landed.playlist === app.liveFrom?.playlist ? state.landed.at : null;
@@ -8968,12 +9025,19 @@ function toast(text, undo, done, act = "Undo", ms) {
   settleToast();
   app.toastUndo = typeof undo === "function" ? undo : null;
   app.toastDone = done ?? null;
+  hostToast();
   $("#toastText").textContent = text;
   $("#toastUndo").hidden = !undo;
   $("#toastAct").textContent = act;
   $("#toastUndo kbd").hidden = !!app.toastUndo;
   $("#toast").classList.add("on");
   armToast(ms ?? (undo ? 8000 : 2600));
+}
+
+// An open sheet covers the page and takes its clicks, so the toast sits inside it.
+function hostToast() {
+  const host = $$("dialog[open]").at(-1) ?? document.body;
+  if ($("#toast").parentElement !== host) host.append($("#toast"));
 }
 
 // The toast's clock stops while the pointer or the focus is on it, so its Undo can't go while
@@ -9025,7 +9089,7 @@ function hideToast() {
 function settleToast() {
   const done = app.toastDone;
   app.toastDone = null;
-  done?.();
+  return done?.();
 }
 
 function setAppearance(mode) {
@@ -9088,9 +9152,15 @@ function setMode(mode) {
   if (mode === "setup" && app.pane === "screens") { loadNeeds(); loadDisplays(); }
 }
 
-// The app keeps the lock in the engine home, so quitting the app doesn't unlock it.
+// The app keeps the lock in the engine home, so quitting the app doesn't unlock it. While it's on
+// the app's Rust side refuses every command that changes anything, and `invoke` says so.
 function locked() {
   return app.locked === true;
+}
+
+function heldByLock() {
+  if (locked()) toast("The app is locked. Unlock it to change this.");
+  return locked();
 }
 
 function renderLock() {
@@ -9098,6 +9168,12 @@ function renderLock() {
   if (on) document.documentElement.dataset.locked = "";
   else delete document.documentElement.dataset.locked;
   $("#lockChip").hidden = !on;
+  if (on) {
+    for (const sheet of $$("dialog[open]")) sheet.close();
+    closeMenu();
+    app.welcome = null;
+    $("#welcome").hidden = true;
+  }
   if (on && app.mode === "edit") closeEditor();
   else if (on && app.mode !== "run") setMode("run");
 }
@@ -9106,7 +9182,7 @@ async function loadLock() {
   try {
     app.locked = await invoke("lock_state");
   } catch {
-    app.locked = false;
+    app.locked = true;
   }
   renderLock();
 }
@@ -9122,6 +9198,8 @@ async function lockNow(event) {
   const why = !password ? "Type a password to unlock with." : password !== $("#lockAgain").value ? "The two passwords aren't the same." : "";
   lockSays("#lockErr", why);
   if (why) return;
+  // A delete still waiting on its Undo goes through before the lock would refuse it.
+  await settleToast();
   try {
     await invoke("lock_set", { password });
   } catch (fault) {
@@ -9142,14 +9220,14 @@ function openUnlock() {
 
 async function unlock(event) {
   event.preventDefault();
-  let opened = false;
+  let tried;
   try {
-    opened = await invoke("lock_open", { password: $("#unlockPass").value });
+    tried = await invoke("lock_open", { password: $("#unlockPass").value });
   } catch (fault) {
     lockSays("#unlockErr", fault.detail ?? "The lock couldn't be read.");
     return;
   }
-  if (!opened) {
+  if (tried === "wrong") {
     lockSays("#unlockErr", "That isn't the password.");
     $("#unlockPass").select();
     return;
@@ -9157,6 +9235,7 @@ async function unlock(event) {
   $("#sheetUnlock").close();
   app.locked = false;
   renderLock();
+  if (tried === "damaged") toast("The lock's file was damaged, so any password opened it. Set the lock again in Setup, under Volunteer lock.", undefined, undefined, undefined, 8000);
 }
 
 // The pairing code shows only while someone is looking at it.
@@ -11239,7 +11318,7 @@ $("#bibleWith").addEventListener("change", () => { $("#bibleLayout").hidden = !$
 for (const group of ["#perSlide", "#bibleLook", "#bibleLayout"]) $$(`${group} button`).forEach((button) => button.addEventListener("click", () => {
   $$(`${group} button`).forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
   pickPassage();
-  if (group !== "#perSlide") return;
+  if (group !== "#perSlide" || locked()) return;
   saveSettings({ verses_per_slide: button.dataset.per ? Number(button.dataset.per) : null }).catch((fault) => console.warn("Per slide wasn't kept", fault));
 }));
 $("#clearAll").addEventListener("click", () => clearAll());
@@ -11593,6 +11672,7 @@ document.addEventListener("keydown", (event) => {
   event.preventDefault();
   if (!event.repeat || k.repeats) k.run(event);
 });
+document.addEventListener("close", hostToast, true);
 $("#toast").addEventListener("pointerenter", () => holdToast("pointer"));
 $("#toast").addEventListener("pointerleave", () => releaseToast("pointer"));
 $("#toast").addEventListener("focusin", () => holdToast("focus"));
@@ -11753,6 +11833,7 @@ $("#itemOptsBtn").addEventListener("click", (event) => {
   else closeItemOpts();
 });
 $("#macrosBtn").addEventListener("click", openMacros);
+$("#sheetMacros").addEventListener("close", leaveMacDraft);
 $("#macNewName").addEventListener("input", () => {
   app.macDraft.name = $("#macNewName").value;
   $("#macSave").disabled = app.link !== "up" || !macroDraftReady();
@@ -11763,6 +11844,7 @@ $("#macNewName").addEventListener("keydown", (event) => {
 $("#macStepAdd").addEventListener("click", addMacroStep);
 $("#macSave").addEventListener("click", saveMacro);
 $("#macCancel").addEventListener("click", () => {
+  leaveMacDraft();
   resetMacDraft();
   app.drawn.macros = "";
   renderMacros();
@@ -11903,6 +11985,7 @@ document.addEventListener("drop", (event) => {
   const cues = app.binDrag ?? dockCues(event);
   if (!files && !cues) return;
   event.preventDefault();
+  if (files && heldByLock()) return endBinDrag();
   const target = binTarget(event, cues);
   endBinDrag();
   if (target) return binDropped(target.into, cues, files);

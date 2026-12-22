@@ -9,7 +9,8 @@
 # a one-track list starts again after its end with no gap; a stop with no fade ends it at once; `media volume 50` turns
 # a playing track to a quarter of its level at once, the meter in `live status` reads the level and reads nothing in
 # silence, and the volume shows in `media list` and survives a restart; the sound items survive a restart; a sound item
-# is refused as a cue, a thumbnail, a layout picture and in place of a song's missing background; a song's missing
+# shown as a cue plays and leaves the screens alone, and one is refused as a thumbnail, a layout picture and in place of
+# a song's missing background; a song's missing
 # background and backing track are listed as missing, the track is relinked to sound, and a playlist's own item may be
 # relinked to sound too; play refuses an empty list, a fade over
 # 10000 ms, a picture, an unknown id, a body that isn't a JSON object, a `live:view` token and an unarmed assistant,
@@ -106,9 +107,12 @@ library_holds media.json && ok "the tones import as sound four seconds long; a p
 "$cli" media thumbnail low --out "$evidence/thumb.png" > /dev/null 2> "$evidence/thumb.err"
 code=$?
 [ "$code" = 3 ] && grep -qF "is sound" "$evidence/thumb.err" && ok "a sound item has no thumbnail (exit 3)" || fail "thumbnail of a sound item: exit $code $(head -c 300 "$evidence/thumb.err")"
-"$cli" live cue '{"kind":"media","media":"low"}' > /dev/null 2> "$evidence/cue.err"
+"$cli" live cue '{"kind":"media","media":"low"}' > "$evidence/cue.json" 2> "$evidence/cue.err"
 code=$?
-[ "$code" = 1 ] && grep -qF "audio play" "$evidence/cue.err" && ok "a sound item is refused as a cue and pointed at audio play (exit 1)" || fail "cueing a sound item: exit $code $(head -c 300 "$evidence/cue.err")"
+[ "$code" = 0 ] && holds "$evidence/cue.json" "r['live']['type'] == 'nothing'" && playing cued "r['playing']['media'] == 'low'" \
+  && ok "a sound item shown as a cue plays, and the screens stay as they were" || fail "cueing a sound item: exit $code $(head -c 300 "$evidence/cue.err") $(head -c 300 "$evidence/status-cued.json")"
+"$cli" audio stop --fade-ms 0 > /dev/null 2>> "$log"
+from="$(size)"
 echo '{"id":"card","name":"Card","items":[{"frame":{"x":0,"y":0,"width":960,"height":540},"content":{"kind":"media","media":"low","fit":"fit"}}]}' \
   | "$cli" layout add > /dev/null 2> "$evidence/layout.err"
 code=$?
@@ -146,7 +150,7 @@ wait_for "the second track to play" "playing second \"(r['playing'] or {}).get('
 wait_for "the list to end" "playing ended \"r['playing'] is None\"" 'cat "$evidence/status-ended.json"' \
   && ok "with --once the music ends after the last track" || fail "the music didn't end"
 wait_for "the decoders to go" '[ -z "$(decoders)" ]' decoders || fail "decoders left after the music ended: $(decoders)"
-tones once 0
+tones once "$from"
 python3 -I - "$evidence/tones-once.json" > "$evidence/once.txt" 2>> "$log" <<'EOF'
 import json, sys
 w = json.load(open(sys.argv[1]))["windows"]

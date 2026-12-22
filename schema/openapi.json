@@ -4163,6 +4163,31 @@
         "minItems": 1,
         "type": "array"
       },
+      "MacroStopped": {
+        "additionalProperties": false,
+        "description": "A macro an item or slide set off as it went live that didn't finish.",
+        "properties": {
+          "count": {
+            "description": "How many have stopped since the engine started, so the same one stopping again shows.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "detail": {
+            "description": "Which step was refused and why, or that the macro is gone.",
+            "type": "string"
+          },
+          "macro": {
+            "$ref": "#/components/schemas/MacroId"
+          }
+        },
+        "required": [
+          "macro",
+          "detail",
+          "count"
+        ],
+        "type": "object"
+      },
       "Margin": {
         "description": "Pixels kept clear at each edge of a 1920 by 1080 canvas",
         "maximum": 480,
@@ -9421,6 +9446,17 @@
               }
             ],
             "description": "The lower third on the stream, and the audience screen if asked; present only while one is up."
+          },
+          "macro_stopped": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MacroStopped"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last macro an item or slide set off that didn't finish; absent while all have."
           },
           "message": {
             "anyOf": [

@@ -101,6 +101,7 @@ macro_rules! handler {
             engine::macro_add,
             engine::macro_update,
             engine::macro_delete,
+            engine::macro_restore,
             engine::settings,
             engine::settings_change,
             engine::usage,
@@ -138,9 +139,11 @@ macro_rules! handler {
             engine::playlist_create,
             engine::message_add,
             engine::message_delete,
+            engine::message_restore,
             engine::message_update,
             engine::timer_add,
             engine::timer_delete,
+            engine::timer_restore,
             engine::timer_update,
             engine::playlist_add,
             engine::playlist_remove,
@@ -215,9 +218,9 @@ fn main() -> Result<(), tauri::Error> {
         .manage(engine::Bringing::default())
         .manage(updates::Updates::default());
     #[cfg(debug_assertions)]
-    let builder = builder.invoke_handler(handler!(drive::drive_report));
+    let builder = builder.invoke_handler(lock::guarded(handler!(drive::drive_report)));
     #[cfg(not(debug_assertions))]
-    let builder = builder.invoke_handler(handler!());
+    let builder = builder.invoke_handler(lock::guarded(handler!()));
     builder
         .setup(setup)
         .on_window_event(|window, event| {

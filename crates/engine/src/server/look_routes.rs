@@ -47,14 +47,21 @@ fn find(shared: &Shared, id: &LookId) -> Result<ScreenLook, Box<Response>> {
 }
 
 /// The look, if its id isn't a built-in look's and the stage layouts it uses are stored ones,
-/// so a mistyped id is caught when it is saved rather than when it is switched to.
+/// so a mistyped id is caught when it is saved rather than when it is switched to. One the stored look
+/// names already may have been deleted since, so the look can still be renamed or moved.
 fn keepable(shared: &Shared, look: ScreenLook) -> Result<ScreenLook, Box<Response>> {
     if let Some(fault) = look.fault() {
         return Err(Box::new(problem(ProblemCode::InvalidRequest, &fault)));
     }
+    let stored = shared.looks.find(&look.id);
+    let held = stored
+        .iter()
+        .flat_map(|was| [&was.stage_layout, &was.stage_two_layout]);
+    let held: Vec<_> = held.flatten().collect();
     for layout in [&look.stage_layout, &look.stage_two_layout]
         .into_iter()
         .flatten()
+        .filter(|id| !held.contains(id))
     {
         stage_layout_routes::find(shared, layout)?;
     }

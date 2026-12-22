@@ -20,6 +20,8 @@ const lay = {
   media: [],
   // The layout being edited, a copy; `saved` says whether one with its id is stored.
   draft: null,
+  // The draft as it began, as JSON.
+  from: "",
   saved: false,
   chosen: -1,
   theme: "",
@@ -94,10 +96,19 @@ function editLayout(layout) {
   lay.draft = layout ? structuredClone(layout) : { id: "", name: "", items: [{ frame: { ...KINDS.words.frame }, content: KINDS.words.content() }] };
   lay.saved = Boolean(layout);
   lay.opened = layout ? structuredClone(layout) : null;
+  lay.from = JSON.stringify(lay.draft);
   lay.chosen = lay.draft.items.length ? 0 : -1;
   sheetError($("#layErr"), null);
   renderLayouts();
   schedulePreview();
+}
+
+function leaveLayout() {
+  const { draft, from, saved, opened, chosen } = lay;
+  offerDraft(draft, from, $("#sheetLayouts"), () => {
+    Object.assign(lay, { draft, from, saved, opened, chosen });
+    changed();
+  });
 }
 
 function changed() {
@@ -147,7 +158,10 @@ function renderLayouts() {
     const button = el("button", { className: "layrow", type: "button" }, layout.name);
     button.dataset.layout = layout.id;
     button.setAttribute("aria-current", String(lay.saved && lay.draft?.id === layout.id));
-    button.addEventListener("click", () => editLayout(layout));
+    button.addEventListener("click", () => {
+      leaveLayout();
+      editLayout(layout);
+    });
     return button;
   }));
   const draft = lay.draft;
@@ -316,14 +330,12 @@ async function saveLayout() {
 
 async function deleteLayout() {
   if (!lay.draft || !lay.saved) return;
-  try {
-    if (!(await mayDelete("layouts", lay.draft.id))) return;
-    await invoke("layout_delete", { id: lay.draft.id });
+  const { id, name } = lay.opened;
+  const gone = await deleteOffered("layouts", { id, name }, $("#layErr"), () => invoke("layout_delete", { id }), (layout) => invoke("layout_save", { layout, opened: null }), async () => {
     await loadLayouts();
-    editLayout(lay.stored?.list?.[0] ?? null);
-  } catch (fault) {
-    sheetError($("#layErr"), fault);
-  }
+    renderLayouts();
+  });
+  if (gone) editLayout(lay.stored?.list?.[0] ?? null);
 }
 
 // Dragging a box moves it; dragging its corner grip sizes it. Both stay on the canvas.
@@ -366,7 +378,11 @@ $("#layCanvas").addEventListener("pointerup", dropped);
 $("#layCanvas").addEventListener("pointercancel", dropped);
 $("#layName").addEventListener("input", () => { lay.draft.name = $("#layName").value; $("#laySave").disabled = lay.busy || !lay.draft.name.trim() || !lay.draft.items.length; });
 $("#layTheme").addEventListener("change", () => { lay.theme = $("#layTheme").value; changed(); });
-$("#layNew").addEventListener("click", () => editLayout(null));
+$("#layNew").addEventListener("click", () => {
+  leaveLayout();
+  editLayout(null);
+});
+$("#sheetLayouts").addEventListener("close", leaveLayout);
 $("#laySave").addEventListener("click", saveLayout);
 $("#layDelete").addEventListener("click", deleteLayout);
 // A playlist holds the layout as it was last saved, so it goes on screen as one slide in the service.

@@ -29,6 +29,17 @@ pub struct MacroList {
     pub macros: Vec<Macro>,
 }
 
+/// A macro an item or slide set off as it went live that didn't finish.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MacroStopped {
+    pub r#macro: MacroId,
+    /// Which step was refused and why, or that the macro is gone.
+    pub detail: String,
+    /// How many have stopped since the engine started, so the same one stopping again shows.
+    pub count: u32,
+}
+
 /// The macro a `run_macro` runs.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]

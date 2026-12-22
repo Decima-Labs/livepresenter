@@ -9,7 +9,10 @@
 # every macro listed when Save lands while the sheet still reads them; and
 # that sheet-made macros of Show cue / Next / Back, Show lower third / Reset timer, Play / Pause / Stop / Clear lower
 # third, Stage note / Set stage layout / Clear stage note, Set loop, Set look / Seek, Set transition and Clear layers
-# are stored as the engine's commands and do what they say when run.
+# are stored as the engine's commands and do what they say when run. A step naming a deleted timer says so and holds
+# Save; an edit left unsaved, or a macro deleted, comes back from the notice; typing in a step keeps the cursor;
+# renaming keeps a clear's own layers and a cue's song after its playlist is reordered; Show cue plays a sound; and a
+# macro an item sets off that stops partway is named in the app.
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -24,7 +27,8 @@ read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { note "no LGPL 
 files="$scratch/files"
 setup mkdir -p "$files"
 setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "testsrc2=s=640x360:r=30:d=8" -c:v h264_videotoolbox -b:v 2M -pix_fmt yuv420p "$files/clip.mp4"
-start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin"
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=60" -ac 2 -c:a aac "$files/walk-out.m4a"
+start_engine "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin" "LIVEPRESENTER_AUDIO_SINK=$scratch/sink.f32"
 "$cli" timer add speaking "Speaking" --countdown 30:00 > /dev/null 2>> "$log" < /dev/null
 "$cli" media import "$files/clip.mp4" --id clip --name "Harbour clip" > /dev/null 2>> "$log" || fail "importing the video"
 printf '%s' '{"id":"band","name":"Band","boxes":[{"part":"clock","frame":{"x":40,"y":40,"width":580,"height":160}}]}' \
@@ -331,5 +335,50 @@ ask cleared "$(run layer-clears)"'await d.until(s=>!s.open&&s.onair==="LIVE")'
 [ "$(status '[s["live"]["type"], (s.get("message") or {}).get("message")]')" = '["nothing", "parking"]' ] \
   && ok "Run on Layer clears takes only the words off and leaves the message" \
   || fail "running Layer clears: engine $(status 's.get("live"), s.get("message")'), app $(cat "$evidence/cleared.json")"
+
+# edit <id>: opens a macro in the form. A step below ends by throwing what it found, which `ui <step> error` reads.
+edit() { printf 'd.$("#macroList > [data-macro=\\"%s\\"] [data-act=\\"edit\\"]").click();' "$1"; }
+picked='const picked=()=>d.$$("#macSteps select").map(s=>s.selectedOptions[0].textContent).join("|");'
+commands() { "$cli" macro list 2>> "$log" | python3 -I -c 'import json,sys; print(json.dumps(next((m["commands"] for m in json.load(sys.stdin)["macros"] if m["id"]==sys.argv[1]), None)))' "$1"; }
+
+ask gone-step "$picked"'d.$("#macrosBtn").click();await d.until(s=>s.open&&app.macTimers?.length&&s.ids.includes("broken"));'"$(edit broken)"'await d.until(s=>s.name==="Broken"&&s.steps.length===1);throw "said: "+[d.$("#macroList > [data-macro=broken]").textContent.includes("start timer gone (deleted)"),picked(),d.$("#macSave").disabled]'
+ask gone-fixed "$(pick_layer 0 speaking)"'await d.until(s=>!s.saveDisabled)'
+[ "$(ui gone-step error)" = "said: true,gone (deleted),true" ] && [ -z "$(ui gone-fixed error)" ] \
+  && ok "a step whose timer was deleted says so in the list and its menu, and Save waits for another timer" || fail "a macro naming a deleted timer: $(ui gone-step error) $(ui gone-fixed error)"
+
+ask kept-edit 'd.type("#macNewName","Broken no more");'"$(edit speaking)"'await d.until(s=>s.name==="Speaking");const said=d.$("#toastText").textContent,within=d.$("#sheetMacros").contains(d.$("#toast"));d.$("#sheetMacros").close();await d.until(s=>!s.open);d.$("#toastUndo").click();await d.until(s=>s.open&&s.name==="Broken no more");throw "said: "+[said,within,d.$$("#macSteps select")[0].value]'
+[ "$(ui kept-edit error)" = "said: Broken no more wasn't saved,true,speaking" ] \
+  && ok "an edit left for another macro is a click away, on a notice over the sheet, and comes back as it was" || fail "leaving a macro unsaved: $(ui kept-edit error)"
+
+ask typing "$(edit welcome)"'await d.until(s=>s.name==="Welcome all");const box=d.$$("#macSteps input")[0];box.focus();box.value="Welcome home";box.dispatchEvent(new Event("input",{bubbles:true}));await d.hold(2500);throw "said: "+(document.activeElement===box&&box.value==="Welcome home")'
+[ "$(ui typing error)" = "said: true" ] && ok "typing into a step keeps the cursor in its box as the app goes on reading the engine" || fail "typing into a macro's step: $(ui typing error)"
+
+printf '%s' '[{"area":"live","type":"clear","layers":["slide","message"]},{"area":"live","type":"clear"}]' | "$cli" macro add quiet "Quiet" > /dev/null 2>> "$log"
+printf '%s' '[{"area":"live","type":"show_cue","cue":{"kind":"song","song":"harbour"},"from":{"playlist":"sunday","at":0}}]' | "$cli" macro add opener "Opener" > /dev/null 2>> "$log"
+quiet="$(commands quiet)"
+setup_to /dev/null "$cli" playlist add sunday '{"kind":"media","media":"clip"}'
+setup_to /dev/null "$cli" playlist move sunday 1 0
+ask layers-kept "$picked"'d.$("#sheetMacros").close();d.$("#macrosBtn").click();await d.until(s=>s.open&&s.ids.includes("quiet")&&app.library.playlists?.list?.[0]?.items?.[0]?.media==="clip");'"$(edit quiet)"'await d.until(s=>s.name==="Quiet");const was=picked();d.type("#macNewName","Quieter");d.$("#macSave").click();await d.until(s=>s.rows.includes("Quieter")&&s.name==="");throw "said: "+was'
+[ "$(ui layers-kept error)" = "said: slide, message|slide and media" ] && [ "$(commands quiet)" = "$quiet" ] \
+  && ok "renaming a macro keeps the layers its clears name, or name none, and shows them" || fail "a clear of chosen layers: engine $(commands quiet), was $quiet, app $(ui layers-kept error)"
+ask reordered "$picked"'const row=d.$("#macroList > [data-macro=opener]").textContent;'"$(edit opener)"'await d.until(s=>s.name==="Opener");const was=[row.includes("Harbour Song"),picked().includes("Harbour Song")];d.type("#macNewName","Opening");d.$("#macSave").click();await d.until(s=>s.rows.includes("Opening")&&s.name==="");throw "said: "+was'
+[ "$(ui reordered error)" = "said: true,true" ] && [[ "$(commands opener)" == *'{"kind": "song", "song": "harbour"}'*'"at": 1'* ]] \
+  && ok "a Show cue step goes on naming its song once the playlist is put in a new order" || fail "a reordered playlist: app $(ui reordered error), engine $(commands opener)"
+
+ask undone 'd.$("#macroList > [data-macro=quiet] [data-act=delete]").click();await d.until(s=>!s.ids.includes("quiet"));const said=d.$("#toastText").textContent;d.$("#toastUndo").click();await d.until(s=>s.ids.includes("quiet"));throw "said: "+said'
+[ "$(ui undone error)" = "said: Deleted Quieter" ] && [ "$(commands quiet)" = "$quiet" ] \
+  && ok "Undo puts back a macro just deleted, steps and all" || fail "undoing a delete: $(ui undone error), engine $(commands quiet)"
+
+setup_to /dev/null "$cli" media import "$files/walk-out.m4a" --id walk-out --name "Walk-out"
+printf '%s' '[{"area":"live","type":"show_cue","cue":{"kind":"media","media":"walk-out"}},{"area":"live","type":"stage_note","text":"Lights up"}]' | "$cli" macro add after "After" > /dev/null 2>> "$log"
+"$cli" macro run after > "$evidence/after.json" 2>&1
+[[ "$("$cli" audio status 2>> "$log")" == *'"media":"walk-out"'* ]] && [ "$(status '(s.get("screens") or {}).get("note")')" = '"Lights up"' ] \
+  && ok "a macro's Show cue plays a sound and goes on to its next step" || fail "a sound in a macro: $(cat "$evidence/after.json"), $("$cli" audio status)"
+
+setup_to /dev/null "$cli" playlist add sunday '{"kind":"media","media":"clip","macro":"broken"}'
+"$cli" playlist go sunday 2 > /dev/null 2>> "$log" || fail "putting up an item with the broken macro"
+ask stopped 'await d.until(()=>d.$("#toastText").textContent.startsWith("The macro"));throw "said: "+d.$("#toastText").textContent'
+[[ "$(ui stopped error)" == "said: The macro Broken didn't finish: "*gone* ]] \
+  && ok "when an item's macro stops partway the app says which and why: $(ui stopped error)" || fail "an item's macro stopping: $(ui stopped error)"
 
 finish

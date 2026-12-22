@@ -4,7 +4,7 @@
 // but the logo. They are kept in the engine's settings, so the CLI and every app on the engine share them.
 
 const cgs = {
-  // The group being made or changed; `opened` is its place in the list, or null for a new one.
+  // The group being made or changed; `opened` is it as stored, or null for a new one.
   draft: null,
   opened: null,
   busy: false,
@@ -68,8 +68,8 @@ function newClearGroup() {
 }
 
 function changeClearGroup(at) {
-  cgs.opened = at;
-  cgs.draft = structuredClone(clearGroups()[at]);
+  cgs.opened = clearGroups()[at];
+  cgs.draft = structuredClone(cgs.opened);
   $("#cgName").value = cgs.draft.name;
   sheetError($("#cgFormErr"), null);
   renderClearGroupSheet();
@@ -100,12 +100,12 @@ function renderClearGroupSheet() {
         act("Up", () => keepClearGroups(clearGroupsMoved(groups, at, -1)), at === 0),
         act("Down", () => keepClearGroups(clearGroupsMoved(groups, at, 1)), at === groups.length - 1),
         act("Edit", () => changeClearGroup(at)),
-        act("Delete", () => keepClearGroups(groups.filter((_, i) => i !== at), at)));
+        act("Delete", () => deleteClearGroup(group, at)));
     }));
   }
   const draft = cgs.draft;
-  $("#cgFormLab").textContent = cgs.opened === null ? "New clear group" : `Change ${groups[cgs.opened]?.name ?? ""}`;
-  $("#cgLayers").replaceChildren(...Object.entries(CLEAR_GROUP_LAYERS).map(([layer, name]) => {
+  $("#cgFormLab").textContent = cgs.opened === null ? "New clear group" : `Change ${cgs.opened.name}`;
+  redraw($("#cgLayers"), ...Object.entries(CLEAR_GROUP_LAYERS).map(([layer, name]) => {
     const button = el("button", { className: "check", type: "button", onclick: () => {
       draft.layers = draft.layers.includes(layer) ? draft.layers.filter((one) => one !== layer) : [...draft.layers, layer];
       renderClearGroupSheet();
@@ -114,7 +114,7 @@ function renderClearGroupSheet() {
     button.setAttribute("aria-pressed", String(draft.layers.includes(layer)));
     return button;
   }));
-  $("#cgIcons").replaceChildren(...Object.keys(CLEAR_GROUP_ICONS).map((icon) => {
+  redraw($("#cgIcons"), ...Object.keys(CLEAR_GROUP_ICONS).map((icon) => {
     const button = el("button", { type: "button", ariaLabel: icon, onclick: () => { draft.icon = icon; renderClearGroupSheet(); } }, clearGroupIcon(icon));
     button.dataset.icon = icon;
     button.setAttribute("aria-pressed", String(draft.icon === icon));
@@ -131,9 +131,22 @@ function clearGroupsMoved(groups, at, by) {
   return order;
 }
 
-// Keeps the whole list in the engine's settings; a group deleted while it is being changed leaves the
-// form for a new one.
-async function keepClearGroups(groups, deleted = null, box = $("#cgErr")) {
+// A group deleted while it is being changed leaves the form for a new one.
+async function deleteClearGroup(group, at) {
+  if (!await keepClearGroups(clearGroups().filter((one) => !sameGroup(one, group)))) return;
+  if (cgs.opened && sameGroup(cgs.opened, group)) newClearGroup();
+  toast(`Deleted ${group.name}`, () => {
+    const groups = clearGroups();
+    keepClearGroups([...groups.slice(0, at), group, ...groups.slice(at)]);
+  });
+}
+
+function sameGroup(a, b) {
+  return JSON.stringify(a) === JSON.stringify(b);
+}
+
+// Keeps the whole list in the engine's settings.
+async function keepClearGroups(groups, box = $("#cgErr")) {
   cgs.busy = true;
   sheetError($("#cgErr"), null);
   sheetError($("#cgFormErr"), null);
@@ -142,7 +155,6 @@ async function keepClearGroups(groups, deleted = null, box = $("#cgErr")) {
   try {
     await saveSettings({ clear_groups: groups });
     kept = true;
-    if (deleted !== null && deleted === cgs.opened) newClearGroup();
   } catch (fault) {
     sheetError(box, fault);
   }
@@ -156,8 +168,11 @@ async function saveClearGroup() {
   if ($("#cgSave").disabled) return;
   const group = { ...cgs.draft, name: $("#cgName").value.trim() };
   const groups = clearGroups();
-  const list = cgs.opened === null ? [...groups, group] : groups.map((one, at) => (at === cgs.opened ? group : one));
-  if (await keepClearGroups(list, null, $("#cgFormErr"))) newClearGroup();
+  if (cgs.opened && !groups.some((one) => sameGroup(one, cgs.opened))) {
+    return sheetError($("#cgFormErr"), { detail: `${cgs.opened.name} was changed or deleted elsewhere since you opened it, so it wasn't saved.` });
+  }
+  const list = cgs.opened ? groups.map((one) => (sameGroup(one, cgs.opened) ? group : one)) : [...groups, group];
+  if (await keepClearGroups(list, $("#cgFormErr"))) newClearGroup();
 }
 
 $("#clearGroupsBtn").addEventListener("click", openClearGroups);
