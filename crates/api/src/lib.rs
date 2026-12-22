@@ -64,7 +64,7 @@ pub use auth::{
 };
 pub use command::{
     AllLayers, ArmedScope, Back, Clear, ClearLayer, ClearLayers, Command, Kind, LiveCmd, Next,
-    Pause, Play, Scope, Seek, SetLoop, ShowCue, ShowText, Stop,
+    Pause, Play, Scope, Seek, SetBackground, SetLoop, ShowCue, ShowText, Stop,
 };
 pub use devices::{
     DeckLinkAudience, DeckLinkAudienceChoice, DeckLinkCard, DeckLinkHealth, DeckLinkMode,
@@ -398,10 +398,41 @@ pub enum Live {
     },
 }
 
+impl Live {
+    /// Whether words are live, rather than a picture, video or camera, or nothing.
+    #[must_use]
+    pub fn has_words(&self) -> bool {
+        match self {
+            Self::Nothing => false,
+            Self::Text { .. } => true,
+            Self::Cue { slide, .. } => matches!(
+                slide,
+                library::Slide::Text { .. } | library::Slide::Layout { .. }
+            ),
+        }
+    }
+
+    /// The live slide's own background.
+    #[must_use]
+    pub fn background(&self) -> Option<&library::MediaId> {
+        match self {
+            Self::Cue {
+                slide: library::Slide::Text { background, .. },
+                ..
+            } => background.as_ref(),
+            Self::Cue { .. } | Self::Text { .. } | Self::Nothing => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct State {
     pub live: Live,
+    /// The picture or video put behind the live words in place of the slide's own background, by
+    /// `POST /v1/live/set-background`; absent while the slide's own shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<library::MediaId>,
     /// Where the live video is; present only while a video is live.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video: Option<Playback>,
@@ -435,6 +466,14 @@ pub struct State {
     /// it still up, so the following step goes on from it; absent once something else goes live.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub landed: Option<library::PlaylistPlace>,
+}
+
+impl State {
+    /// What shows behind the live words: the background put there, or else the slide's own.
+    #[must_use]
+    pub fn backdrop(&self) -> Option<&library::MediaId> {
+        self.background.as_ref().or_else(|| self.live.background())
+    }
 }
 
 /// The sound going out, for a level meter.

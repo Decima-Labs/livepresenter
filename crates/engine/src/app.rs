@@ -176,6 +176,9 @@ pub enum ScreenOp {
     ShowProp(ShownProp, Picture),
     /// Takes one prop down, or all of them.
     ClearProps(Option<MediaId>),
+    /// Puts a background behind the live words in place of the slide's own, or brings the slide's own
+    /// back, with the first picture of whichever then shows.
+    Background(Option<MediaId>, Option<Picture>),
 }
 
 /// Why a display choice was refused, and what to say.
@@ -759,14 +762,16 @@ impl App {
     }
 
     fn apply(&mut self, live: Live, mut scene: Scene) {
-        let carried = background(&self.state.live).is_some()
-            && background(&self.state.live) == background(&live);
+        let was = self.state.backdrop().cloned();
+        self.state.live = live;
+        self.state.background.clone_from(&scene.background);
+        let carried = was.is_some() && was.as_ref() == self.state.backdrop();
         match self.behind.take() {
             Some(frame) if carried => scene.picture = Some(frame),
             _ => {}
         }
         let video = matches!(
-            live,
+            self.state.live,
             Live::Cue {
                 slide: Slide::Video { .. },
                 ..
@@ -776,7 +781,6 @@ impl App {
             position_ms: scene.start_ms,
             ..Playback::default()
         });
-        self.state.live = live;
         self.state.landed = None;
         let leaving = self.drawn();
         let cleared = std::mem::take(&mut self.state.screens.look.words_cleared);
@@ -844,16 +848,6 @@ impl App {
     }
 
     fn showing(&self, media: &MediaId) -> Showing {
-        let background = matches!(
-            &self.state.live,
-            Live::Cue {
-                slide: Slide::Text {
-                    background: Some(behind),
-                    ..
-                },
-                ..
-            } if behind == media
-        );
         let layout = self
             .scene()
             .and_then(|scene| scene.placed.as_ref())
@@ -866,7 +860,7 @@ impl App {
             .cloned();
         Showing {
             live: self.state.live.clone(),
-            background,
+            background: self.state.backdrop() == Some(media),
             layout,
             prop: self.state.props.iter().any(|up| up.media == *media),
         }
@@ -1000,6 +994,37 @@ impl App {
         }
     }
 
+    /// Changes what is behind the live words, dissolving to it while the words stay as they are.
+    /// Frozen screens take it when unfrozen.
+    fn set_background(&mut self, background: Option<MediaId>, picture: Option<Picture>) {
+        let look = self.drawn();
+        self.state.background.clone_from(&background);
+        self.behind = None;
+        let frozen = self.held.as_mut();
+        let Some(shown) = frozen
+            .and_then(|held| held.shown.take())
+            .or_else(|| self.shown.take())
+        else {
+            return;
+        };
+        let scene = Scene {
+            picture,
+            background,
+            ..shown
+        };
+        if let Some(held) = &mut self.held {
+            held.shown = Some(scene);
+            held.frame = None;
+        } else if let Some(screen) = &mut self.screen {
+            let moving = (!self.cut).then(|| (look, self.state.screens.transitions.dissolving()));
+            screen.renderer.set_live(&self.state.live, &scene, moving);
+            self.shown = Some(Scene {
+                picture: None,
+                ..scene
+            });
+        }
+    }
+
     fn change_screens(&mut self, op: ScreenOp) {
         let held_look = self.drawn();
         let screens = &mut self.state.screens;
@@ -1076,6 +1101,7 @@ impl App {
             ScreenOp::Pattern(screen, pattern) => screens.patterns.set(screen, pattern),
             ScreenOp::ShowProp(shown, picture) => self.show_prop(&shown, &picture),
             ScreenOp::ClearProps(media) => self.clear_props(media.as_ref()),
+            ScreenOp::Background(media, picture) => self.set_background(media, picture),
         }
         self.state.screens.frozen = self.held.is_some();
         self.redraw();
@@ -1220,7 +1246,7 @@ impl App {
             screen.renderer.show_picture(&picture);
         }
         self.redraw();
-        if background(&self.state.live).is_some() {
+        if self.state.backdrop().is_some() {
             self.behind = Some(picture);
         }
     }
@@ -1249,7 +1275,7 @@ impl App {
                 ..
             }
         );
-        (self.state.video.is_some() || input || background(&self.state.live).is_some())
+        (self.state.video.is_some() || input || self.state.backdrop().is_some())
             && self.video.load(Ordering::Acquire) == session
     }
 
@@ -1981,21 +2007,6 @@ fn stage_draw(look: Look, view: &StageView) -> Draw<'_> {
             },
             None,
         ),
-    }
-}
-
-/// The media behind a live slide's words, if it has a background.
-fn background(live: &Live) -> Option<&MediaId> {
-    match live {
-        Live::Cue {
-            slide:
-                Slide::Text {
-                    background: Some(media),
-                    ..
-                },
-            ..
-        } => Some(media),
-        Live::Cue { .. } | Live::Text { .. } | Live::Nothing => None,
     }
 }
 

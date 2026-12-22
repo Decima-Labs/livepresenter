@@ -357,6 +357,9 @@ pub enum Cue {
         /// A second translation of the same verses on each slide.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parallel: Option<Parallel>,
+        /// The picture or video behind every slide of the item.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        background: Option<MediaId>,
         /// How the screens go to this item's slides and between them, in place of each screen's
         /// own transition; left out, each screen's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]

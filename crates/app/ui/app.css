@@ -507,6 +507,11 @@ body.filedrag .dropzone { border-color: var(--accent); color: var(--text); }
 .tile .dur { position: absolute; right: 5px; bottom: 5px; padding: 1px var(--s-2); border-radius: var(--r-xs); font: var(--w-medium) var(--t-xs)/1.4 var(--mono); color: var(--screen-ink); background: var(--scrim); font-variant-numeric: tabular-nums; }
 .tile .again { display: none; position: absolute; top: var(--s-2); left: var(--s-2); right: var(--s-2); padding: 1px var(--s-2); border-radius: var(--r-xs); text-align: center; font: var(--w-semi) var(--t-2xs)/1.4 var(--font); color: var(--screen-ink); background: var(--scrim); }
 .tile[aria-current=true]:not(.is-live) .again { display: block; }
+.tilepair { position: relative; display: grid; min-width: 0; }
+.tileshow { display: none; position: absolute; top: var(--s-4); right: var(--s-4); padding: 1px var(--s-3); border: 0; border-radius: var(--r-xs); font: var(--w-semi) var(--t-2xs)/1.4 var(--font); color: var(--screen-ink); background: var(--scrim); cursor: pointer; }
+.words-live .tilepair:is(:hover, :focus-within) .tileshow { display: block; }
+@media (hover: none) { .words-live .tileshow { display: block; } }
+.words-live .tilepair .again { right: var(--s-20); }
 .tile .t { font-size: var(--t-sm); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .theme .tn { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; }
 .audiobar { position: sticky; top: 0; z-index: 1; display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: var(--gap) var(--s-6); padding: var(--s-5); margin-bottom: var(--s-3); border: 1px solid var(--line); border-radius: var(--r); background: var(--raised); }

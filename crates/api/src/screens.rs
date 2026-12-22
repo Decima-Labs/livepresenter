@@ -301,6 +301,24 @@ pub struct Transitions {
 }
 
 impl Transitions {
+    /// Each that moves as a dissolve in its own time, for a change under words that stay put.
+    #[must_use]
+    pub fn dissolving(self) -> Self {
+        let soft = |transition: Transition| Transition {
+            kind: if transition.cuts() {
+                TransitionKind::Cut
+            } else {
+                TransitionKind::Dissolve
+            },
+            ..transition
+        };
+        Self {
+            audience: soft(self.audience),
+            stream: soft(self.stream),
+            ..self
+        }
+    }
+
     #[must_use]
     pub fn of(self, screen: MovingScreen) -> Transition {
         match screen {

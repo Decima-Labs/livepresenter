@@ -577,10 +577,18 @@ fn missing(
                     .filter(|id| !has_media(id))
                     .map(|id| format!("the media item {id}"))
             }),
-        Cue::Scripture { theme, .. } => theme
+        Cue::Scripture {
+            theme, background, ..
+        } => theme
             .as_ref()
             .filter(|id| !has_theme(id))
-            .map(|id| format!("the theme {}", id.as_str())),
+            .map(|id| format!("the theme {}", id.as_str()))
+            .or_else(|| {
+                background
+                    .as_ref()
+                    .filter(|id| !has_media(id))
+                    .map(|id| format!("the media item {id}"))
+            }),
         Cue::Media { media: id, .. }
         | Cue::Timer {
             background: Some(id),

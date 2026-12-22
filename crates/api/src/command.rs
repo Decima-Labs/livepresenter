@@ -3,7 +3,7 @@ use serde::{Deserialize, Serialize};
 use strum::{EnumDiscriminants, EnumIter, IntoEnumIterator};
 
 use crate::SlideText;
-use crate::library::{Cue, LayoutId, PlaylistPlace};
+use crate::library::{Cue, LayoutId, MediaId, PlaylistPlace};
 use crate::lower_thirds::{self, ClearLowerThird, ShowLowerThird};
 use crate::macros::MacroRef;
 use crate::messages::{ClearMessage, ShowMessage};
@@ -82,6 +82,7 @@ pub enum LiveCmd {
     Next(Next),
     Back(Back),
     Clear(Clear),
+    SetBackground(SetBackground),
     Play(Play),
     Pause(Pause),
     Stop(Stop),
@@ -167,7 +168,8 @@ pub enum AllLayers {
 }
 
 /// One layer `clear` can take off: `slide` takes live words off, `media` a live picture or video,
-/// `audio` fades the music out over two seconds. `"all"` leaves the music as it is.
+/// or the background `live_set_background` put behind live words, which stay up, and `audio` fades
+/// the music out over two seconds. `"all"` leaves the music as it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ClearLayer {
@@ -187,6 +189,17 @@ impl ClearLayers {
             Self::Some(layers) => layers.contains(&layer),
         }
     }
+}
+
+/// Puts a picture or video behind the live words in place of their own background. It stays as the
+/// item's other slides go up, until it is changed or cleared or another item goes live, and the
+/// stored item isn't changed.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetBackground {
+    /// The picture or video, from `GET /v1/library/media`; left out, the item's own background comes back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaId>,
 }
 
 /// Plays the live video from where it is, or from its start once it has ended.
@@ -281,6 +294,13 @@ const SHOW_TEXT: Operation = Operation {
     cli: "live show",
     summary: "Put words on every audience screen",
 };
+const SET_BACKGROUND: Operation = Operation {
+    id: "live_set_background",
+    path: "/v1/live/set-background",
+    scope: Scope::LiveControl,
+    cli: "live background",
+    summary: "Put a picture or video behind the live words, which stay up; left out, the item's own background comes back",
+};
 const SET_LOOP: Operation = Operation {
     id: "live_set_loop",
     path: "/v1/live/set-loop",
@@ -331,6 +351,7 @@ impl Kind {
                 cli: "live clear",
                 summary: "Clear the audience screens",
             },
+            Self::Live(LiveKind::SetBackground) => SET_BACKGROUND,
             Self::Live(LiveKind::Play) => Operation {
                 id: "live_play",
                 path: "/v1/live/play",
@@ -412,6 +433,7 @@ impl Kind {
                 LiveKind::Next => LiveCmd::Next(serde_json::from_str(body)?),
                 LiveKind::Back => LiveCmd::Back(serde_json::from_str(body)?),
                 LiveKind::Clear => LiveCmd::Clear(serde_json::from_str(body)?),
+                LiveKind::SetBackground => LiveCmd::SetBackground(serde_json::from_str(body)?),
                 LiveKind::Play => LiveCmd::Play(serde_json::from_str(body)?),
                 LiveKind::Pause => LiveCmd::Pause(serde_json::from_str(body)?),
                 LiveKind::Stop => LiveCmd::Stop(serde_json::from_str(body)?),
@@ -447,6 +469,7 @@ impl Kind {
             Self::Live(LiveKind::Next) => generator.subschema_for::<Next>(),
             Self::Live(LiveKind::Back) => generator.subschema_for::<Back>(),
             Self::Live(LiveKind::Clear) => generator.subschema_for::<Clear>(),
+            Self::Live(LiveKind::SetBackground) => generator.subschema_for::<SetBackground>(),
             Self::Live(LiveKind::Play) => generator.subschema_for::<Play>(),
             Self::Live(LiveKind::Pause) => generator.subschema_for::<Pause>(),
             Self::Live(LiveKind::Stop) => generator.subschema_for::<Stop>(),

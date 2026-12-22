@@ -1257,7 +1257,7 @@
         "type": "string"
       },
       "ClearLayer": {
-        "description": "One layer `clear` can take off: `slide` takes live words off, `media` a live picture or video,\n`audio` fades the music out over two seconds. `\"all\"` leaves the music as it is.",
+        "description": "One layer `clear` can take off: `slide` takes live words off, `media` a live picture or video,\nor the background `live_set_background` put behind live words, which stay up, and `audio` fades\nthe music out over two seconds. `\"all\"` leaves the music as it is.",
         "enum": [
           "slide",
           "media",
@@ -1468,6 +1468,30 @@
                   },
                   "type": {
                     "const": "clear",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Puts a picture or video behind the live words in place of their own background. It stays as the\nitem's other slides go up, until it is changed or cleared or another item goes live, and the\nstored item isn't changed.",
+                "properties": {
+                  "media": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/MediaId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The picture or video, from `GET /v1/library/media`; left out, the item's own background comes back."
+                  },
+                  "type": {
+                    "const": "set_background",
                     "type": "string"
                   }
                 },
@@ -2261,6 +2285,17 @@
                   }
                 ],
                 "description": "Seconds each slide holds before the next goes up on its own, on to the playlist's next\nitem after the last and round to its first after its last, as an announcement loop runs."
+              },
+              "background": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MediaId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The picture or video behind every slide of the item."
               },
               "bible": {
                 "$ref": "#/components/schemas/BibleId"
@@ -7373,6 +7408,24 @@
         ],
         "type": "object"
       },
+      "SetBackground": {
+        "additionalProperties": false,
+        "description": "Puts a picture or video behind the live words in place of their own background. It stays as the\nitem's other slides go up, until it is changed or cleared or another item goes live, and the\nstored item isn't changed.",
+        "properties": {
+          "media": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The picture or video, from `GET /v1/library/media`; left out, the item's own background comes back."
+          }
+        },
+        "type": "object"
+      },
       "SetLook": {
         "additionalProperties": false,
         "description": "Changes part of the look; a screen left out keeps what it shows.",
@@ -9226,6 +9279,17 @@
               }
             ],
             "description": "The walk-in music and where it is; present only while a track is playing or held."
+          },
+          "background": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The picture or video put behind the live words in place of the slide's own background, by\n`POST /v1/live/set-background`; absent while the slide's own shows."
           },
           "landed": {
             "anyOf": [
@@ -15307,6 +15371,46 @@
         "x-scope": "live:control"
       }
     },
+    "/v1/live/set-background": {
+      "post": {
+        "operationId": "live_set_background",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetBackground"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put a picture or video behind the live words, which stay up; left out, the item's own background comes back",
+        "x-cli": "live background",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/live/set-look": {
       "post": {
         "operationId": "live_set_look",
@@ -16509,7 +16613,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Start recording the audience or stream screen, with the mixed sound, to a movie file in the Movies folder",
+        "summary": "Start recording the audience or stream screen, with only the sound LivePresenter plays (no microphone or sound desk), to a movie file in the Movies folder",
         "x-cli": "record start",
         "x-scope": "live:control"
       }
@@ -17429,7 +17533,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Start streaming the audience or stream screen, with the mixed sound, to the server set",
+        "summary": "Start streaming the audience or stream screen, with only the sound LivePresenter plays (no microphone or sound desk), to the server set",
         "x-cli": "stream start",
         "x-scope": "live:control"
       }

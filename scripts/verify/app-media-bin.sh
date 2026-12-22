@@ -6,7 +6,9 @@
 # picture dropped onto a song item goes behind its words in that playlist only. One dropped on a playlist's heading
 # goes at its end, and one dropped on a song's slide fills the screen behind that slide's words. Each drop target
 # rings while a tile is over it. Escape ends a drag with nothing dropped. Files from the Finder dropped on the
-# playlist or the bin are copied into the library, and those on the playlist land at the drop line.
+# playlist or the bin are copied into the library, and those on the playlist land at the drop line. A picture dropped
+# onto a Bible passage goes behind its verses. With words live, a click on a tile puts it behind them, held on the
+# song's next slide; Clear media takes only it off, Undo brings it back, and the tile's Show puts it up by itself.
 # Paths: ^crates/app/
 # Paths: ^crates/engine/src/(media\.rs|server/media_routes\.rs|songs\.rs|playlists\.rs)$
 # Paths: ^crates/api/src/(library|songs|playlists|layouts)\.rs$
@@ -99,5 +101,26 @@ ask finder "$drive"'d.report({tag:"finder-mark",mark:finder(row("Harbour Song"),
 ask into "$drive"'finder(d.$("#binTiles"),0.5,'"$(file "$files/dawn.png" "Cliffs.png" image/png)"');await d.until(s=>s.tiles.includes("Cliffs")||d.$("#binTiles .renamer"));d.$("#binTiles .renamer")?.dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));await d.until(s=>s.tiles.includes("Cliffs"))'
 "$cli" media list 2>> "$log" | grep -qF '"name":"Cliffs"' && [ "$(ui into marks)" = 0 ] \
   && ok "a picture dropped from the Finder on the bin is copied into the library and shows in the bin, under its own name, whether or not its name is offered for typing over first" || fail "the Finder drop on the bin: $(cat "$evidence/into.json")"
+
+setup_to /dev/null "$cli" playlist add sunday '{"kind":"scripture","bible":"web","passage":{"book":"Psalms","chapter":23,"verses":{"first":1,"last":6}}}'
+ask verses "$drive"'const at=()=>d.$$("#shelf .item[data-at]").at(-1);await d.until(s=>s.rows.at(-1).includes("Psalm"));d.report({tag:"verses-mark",mark:drag(tile("Dawn"),at(),0.5)});await d.until(s=>s.toast.includes("behind"))'
+"$cli" playlist show sunday 2>> "$log" | python3 -I -c 'import json,sys; i=json.load(sys.stdin)["items"][-1]; sys.exit((i["kind"], i.get("background")) != ("scripture", "dawn"))' && grep -qF '"tag":"verses-mark","mark":"drop-on"' "$report" \
+  && ok "a picture dropped onto a Bible passage goes behind its verses" || fail "the passage's background: $("$cli" playlist show sunday | tail -c 300), $(grep -m1 verses-mark "$report")"
+
+# over: what is live, its slide and what is put behind it, as "harbour 0 dawn".
+over() { "$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; s=json.load(sys.stdin); c=s["live"].get("cue") or {}; print(c.get("song") or c.get("media"), s["live"].get("index"), s.get("background"))'; }
+# puts <tag> <what> <over> <js>: the script leaves the screens at <over>.
+puts() {
+  local want="$3"
+  ask "$1" "$drive$4;await d.hold(300)"
+  wait_for "$2" '[ "$(over)" = "$want" ]' over && ok "$2" || fail "$2: engine $(over), app $(cat "$evidence/$1.json")"
+}
+setup_to /dev/null "$cli" live cue '{"kind":"song","song":"harbour"}'
+ask words 'await d.until(()=>d.$("#run").classList.contains("words-live"))'
+puts put-behind "with a song live, a click on a tile puts it behind the words" "harbour 0 dawn" 'tile("Dawn").click()'
+puts put-next "it holds on the song's next slide" "harbour 1 dawn" 'd.$("#nextBtn").click()'
+puts put-clear "Clear media takes only it off" "harbour 1 None" 'd.$("#clearMediaBtn").click()'
+puts put-undo "Undo brings it back" "harbour 1 dawn" 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"z",bubbles:true,cancelable:true}))'
+puts put-show "the tile's Show puts it up by itself" "dawn 0 None" 'tile("Dawn").closest(".tilepair").querySelector(".tileshow").click()'
 
 finish

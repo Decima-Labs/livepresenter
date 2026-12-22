@@ -100,7 +100,7 @@ pub(crate) fn add_paths(
             },
             "post": {
                 "operationId": "record_start",
-                "summary": "Start recording the audience or stream screen, with the mixed sound, to a movie file in the Movies folder",
+                "summary": "Start recording the audience or stream screen, with only the sound LivePresenter plays (no microphone or sound desk), to a movie file in the Movies folder",
                 "x-scope": "live:control",
                 "x-cli": "record start",
                 "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<RecordStart>().to_value() } } },

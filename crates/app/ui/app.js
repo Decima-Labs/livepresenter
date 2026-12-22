@@ -61,6 +61,7 @@ const app = {
   resume: null,
   // The playlist slide a picture, video or live input went up over, which Next goes back to.
   setAside: null,
+  background: null,
   libraryLoading: false,
   libraryEdits: 0,
   // Settings writes saveSettings has sent and the engine hasn't answered yet.
@@ -351,7 +352,7 @@ function describeLive(live) {
 
 // The frame changes with what's live and with the message over it.
 function liveKey() {
-  return JSON.stringify([app.live, app.message?.text ?? null, app.screens, app.upProps.map((prop) => prop.media)]);
+  return JSON.stringify([app.live, app.background, app.message?.text ?? null, app.screens, app.upProps.map((prop) => prop.media)]);
 }
 
 function wordsOff(screen) {
@@ -577,6 +578,8 @@ function markRow(button) {
 
 function markShelf() {
   for (const button of document.querySelectorAll("#shelf .item, #binTiles .item, #plDockRows .item")) if (button.marks) markRow(button);
+  $("#run").classList.toggle("words-live", wordsLive());
+  for (const again of document.querySelectorAll(".tile .again")) put(again, wordsLive() && again.closest(".tile").pair ? "Click to put behind" : "Click to show");
   put($("#binHelp"), binHelpText());
   const { off, title } = rowAdd();
   for (const add of document.querySelectorAll("#shelf .rowadd")) {
@@ -970,7 +973,10 @@ function libraryMenu(at, shelf, id, lead = []) {
 // be done with a picture, video or sound where it has none.
 function cueItems(cue, at, from) {
   if (cue.kind === "song") return [{ label: "Edit words…", run: () => editSong(cue, at, from) }];
-  if (cue.kind === "scripture") return libraryReady() ? [{ label: "Edit words…", run: () => editPassage(cue, at, from) }] : [];
+  if (cue.kind === "scripture") {
+    const plain = { label: "Take the background off", run: async () => { if (await changeItem(({ background: _, ...item }) => item, from) && app.pick.kind === "cue") loadSlides(app.pick.cue); } };
+    return libraryReady() ? [{ label: "Edit words…", run: () => editPassage(cue, at, from) }, ...(from && cue.background && !locked() ? [plain] : [])] : [];
+  }
   if (cue.kind === "layout") return [{ label: "Edit words…", run: () => openLayouts(cue.layout) }];
   if (cue.kind === "timer") return [{ label: "Edit timer…", run: () => editTimerOf(cue.timer) }];
   if (cue.kind === "header") return from ? [{ label: "Edit header…", run: () => editHeader(cue, from) }] : [];
@@ -1131,7 +1137,7 @@ async function passageSong(q, words) {
   const theme = list.find((shown) => shown.kind === "text")?.theme ?? cue.theme ?? "bible-verse";
   const made = await invoke("song_restore", { song: { id, title, theme, sections } });
   const song = { kind: "song", song: made.id };
-  for (const key of ["transition", "macro", "advance_s"]) if (cue[key] != null) song[key] = cue[key];
+  for (const key of ["transition", "macro", "advance_s", "background"]) if (cue[key] != null) song[key] = cue[key];
   await loadLibrary();
   if (q.from && !await changeItem(() => song, q.from)) throw { detail: `The playlist wasn't changed, so ${title} is a song of its own in Songs only.` };
   await pickCue(song, q.from);
@@ -1326,7 +1332,7 @@ function onScreen(shelf) {
   if (shelf === "media") {
     const layout = slide?.kind === "layout" ? slide.layout : live?.layout;
     const boxes = [...(slide?.items ?? []), ...(lay.stored?.list?.find((l) => l.id === layout)?.items ?? [])];
-    return [live?.cue?.kind === "media" ? live.cue.media : null, slide?.media, slide?.background, ...boxes.map((box) => box.content?.media), ...app.upProps.map((prop) => prop.media)];
+    return [live?.cue?.kind === "media" ? live.cue.media : null, slide?.media, app.background ?? slide?.background, ...boxes.map((box) => box.content?.media), ...app.upProps.map((prop) => prop.media)];
   }
   return [];
 }
@@ -1573,7 +1579,7 @@ function mediaTile(item) {
   const input = renamer("media", item.id);
   if (input) return renamingTile(item, input);
   const cue = { kind: "media", media: item.id };
-  const tile = binTile(cueRow(cue, item.kind[0].toUpperCase() + item.kind.slice(1)), item.kind);
+  const tile = binTile(cueRow(cue, item.kind[0].toUpperCase() + item.kind.slice(1)), item.kind, cue);
   renameOnName(tile, item.id, "shelf");
   tile.dataset.media = item.id;
   tile.draggable = true;
@@ -1591,7 +1597,7 @@ function mediaTile(item) {
   if (item.duration_ms != null && item.kind === "video") {
     pic.append(el("span", { className: "dur" }, clockText(Math.round(playedMs(item) / 1000))));
   }
-  return tile;
+  return placed(tile);
 }
 
 // A name under a picture keeps to one line, and shows whole on hover when cut short.
@@ -1599,17 +1605,37 @@ function tileName(name) {
   return el("span", { className: "tn", title: name }, name);
 }
 
+// With words up, a picture or video goes behind them and the words stay, until it is changed or cleared or another
+// item goes up. Its Show button puts it on the screens by itself.
+function goesBehind(cue) {
+  return wordsLive() && cue.kind === "media" && ["image", "video"].includes(named("media", cue.media)?.kind);
+}
+
+function putBehind(media) {
+  if (app.link === "up" && !app.sending && app.background !== media) send({ area: "live", type: "set_background", media });
+}
+
 // A first click anywhere on a picture, video or camera picks it and a second puts it live, so a pointer resting on
 // the bin never shows something by mistake. A second click on its name waits out a double-click, which renames it.
-function binTile(button, kind) {
+function binTile(button, kind, cue) {
   button.classList.add("tile");
   button.title = button.querySelector(".t")?.textContent ?? "";
   button.dataset.kind = kind;
   button.prepend(el("span", { className: "pic" }, el("span", { className: "again" }, "Click to show")));
   button.addEventListener("click", () => { button.armed = button.getAttribute("aria-current") === "true"; }, { capture: true });
   const show = () => {
-    if (button.getAttribute("aria-current") === "true" && app.link === "up" && !app.sending) showSlide(app.pick.cue, 0, null);
+    if (button.getAttribute("aria-current") !== "true" || app.link !== "up" || app.sending) return;
+    if (goesBehind(cue)) putBehind(cue.media);
+    else showSlide(app.pick.cue, 0, null);
   };
+  if (kind === "image" || kind === "video") {
+    const live = button.marks;
+    button.marks = () => { const [picked, up] = live(); return [picked, up || (wordsLive() && app.background === cue.media)]; };
+    markRow(button);
+    const alone = el("button", { className: "tileshow", type: "button", title: `Show ${button.title} by itself, in place of the words`, "aria-label": `Show ${button.title} by itself` }, "Show");
+    alone.addEventListener("click", () => { if (app.link === "up" && !app.sending) showSlide(cue, 0, null); });
+    button.pair = el("div", { className: "tilepair" }, button, alone);
+  }
   button.addEventListener("click", (event) => {
     if (!button.armed || kind === "audio" || event.detail > 1) return;
     if (!event.target.closest?.(".t")) return show();
@@ -1624,6 +1650,7 @@ function binHelpText() {
   const cue = app.pick.kind === "cue" ? app.pick.cue : null;
   const item = cue?.kind === "media" ? named("media", cue.media) : null;
   if (bin.tab === "props" || bin.tab === "timers") return "";
+  if (bin.tab === "media" && wordsLive() && bin.chosen.size < 2) return "Click a picture or video to put it behind the words.";
   if (item && (item.kind === "audio") === (bin.tab === "audio") && item.kind !== "audio" && cueKey(liveCue()?.cue) !== cueKey(cue)) return `Click again to show ${item.name} on every screen.`;
   return bin.chosen.size > 1 ? `${bin.chosen.size} chosen. Drag one to bring them all.` : "Drag onto the playlist or a slide.";
 }
@@ -1665,7 +1692,7 @@ function binCard(cue, meta, kind, item = null) {
   const input = item && renamer("media", item.id, "bin");
   if (input) return renamingTile(item, input);
   const row = cueRow(cue, meta);
-  const tile = kind === "audio" ? row : binTile(row, kind);
+  const tile = kind === "audio" ? row : binTile(row, kind, cue);
   if (kind === "audio") {
     tile.classList.add("tile");
     tile.dataset.kind = kind;
@@ -1677,6 +1704,10 @@ function binCard(cue, meta, kind, item = null) {
   tile.addEventListener("click", (event) => {
     if (!event.metaKey && !event.shiftKey) {
       bin.chosen.clear();
+      if (!goesBehind(cue)) return;
+      event.stopImmediatePropagation();
+      clearTimeout(tile.showSoon);
+      if (event.detail < 2) tile.showSoon = setTimeout(() => goesBehind(cue) && putBehind(cue.media), event.target.closest?.(".t") ? DOUBLE_CLICK_MS : 0);
       return;
     }
     event.stopImmediatePropagation();
@@ -1701,7 +1732,7 @@ function binCard(cue, meta, kind, item = null) {
   if (mediaThumbs.has(item.id)) pic.show();
   else thumbsInView($("#binTiles")).observe(pic);
   if (item.duration_ms != null && kind === "video") pic.append(el("span", { className: "dur" }, clockText(Math.round(playedMs(item) / 1000))));
-  return tile;
+  return placed(tile);
 }
 
 function sizeBin(height) {
@@ -1733,7 +1764,7 @@ function dragsPicture(event, cues) {
 }
 
 // Where a drag from the bin or the Finder lands: on the line between two playlist items (a row's top or bottom
-// quarter), onto a placeholder it fills or a song it puts behind the words in this playlist only, at the end of a
+// quarter), onto a placeholder it fills or a song or passage it goes behind in this playlist only, at the end of a
 // playlist dropped on its heading, or behind one song slide's words.
 function binTarget(event, cues) {
   const picture = dragsPicture(event, cues);
@@ -1746,7 +1777,7 @@ function binTarget(event, cues) {
   if (!playlist) return dockEnd(event);
   const at = Number(row.dataset.at);
   const kind = playlist.items[at]?.kind;
-  const onto = kind === "placeholder" || (kind === "song" && picture);
+  const onto = kind === "placeholder" || (["song", "scripture"].includes(kind) && picture);
   const box = row.getBoundingClientRect();
   const y = (event.clientY - box.top) / (box.height || 1);
   if (onto && y > 0.25 && y < 0.75) return { over: row, mark: "drop-on", into: { playlist: playlist.id, at, onto: kind } };
@@ -1830,9 +1861,10 @@ async function binDropped(into, given, files) {
   const playlist = named("playlists", into.playlist);
   if (!playlist) return;
   const from = { playlist: playlist.id, at: into.at };
-  if (into.onto === "song") {
+  if (into.onto === "song" || into.onto === "scripture") {
     if (!picture) return;
     if (!await changeItem((item) => ({ ...item, background: picture.media }), from)) return;
+    if (into.onto === "scripture" && app.pick.from?.playlist === from.playlist && app.pick.from.at === from.at) loadSlides(app.pick.cue);
     return toast(`${cueLabel(picture)} is behind ${cueLabel(playlist.items[into.at])} in ${playlist.name}`);
   }
   let rest = cues;
@@ -3500,8 +3532,7 @@ function shelveProp(media) {
 }
 
 // Words live: what F2 would take off the screens.
-function wordsLive() {
-  const live = app.live;
+function wordsLive(live = app.live) {
   return live?.type === "text" || (live?.type === "cue" && ["text", "layout"].includes(live.slide?.kind));
 }
 
@@ -3733,18 +3764,19 @@ function heldAt(playlist) {
   return held?.playlist === playlist.id && playlist.items[held.at] ? held.at : -1;
 }
 
-// A countdown going into a playlist can have a picture or video from Media behind it.
+// A countdown or a passage going into a playlist can have a picture or video from Media behind it.
 function renderPlaylistBackground(cue) {
-  const timer = cue?.kind === "timer";
-  $("#plBgField").hidden = !timer;
-  if (!timer) return;
+  const behind = { timer: "countdown", scripture: "verses" }[cue?.kind];
+  $("#plBgField").hidden = !behind;
+  if (!behind) return;
+  put($("#plBgLab"), `Behind the ${behind}`);
   const pictures = shelfList("media").filter((item) => item.kind === "image" || item.kind === "video");
   if (sameInputs("plBgs", cue, pictures.map((item) => [item.id, item.name]))) return;
   $("#plBgs").replaceChildren(...[{ id: null, name: "None" }, ...pictures].map((item) => {
     const button = el("button", { className: "gbtn", type: "button", "aria-pressed": String(item.id === (cue.background ?? null)) }, item.name);
     if (item.id) {
       button.dataset.media = item.id;
-      if (item.kind === "video") button.title = "Plays on a loop behind the countdown";
+      if (item.kind === "video") button.title = `Plays on a loop behind the ${behind}`;
       const picture = el("img", { alt: "" });
       mediaThumb(item.id).then((url) => { if (url) picture.src = url; });
       button.prepend(picture);
@@ -7352,7 +7384,7 @@ function renderClears() {
   const up = {
     clearAll: screensUp || (clearFadesMusic() && musicOn()),
     clearWords: wordsLive() && !wordsCleared(),
-    clearMediaBtn: !!mediaLive(),
+    clearMediaBtn: !!mediaLive() || !!app.background,
     clearPropBtn: !!app.prop,
     clearAudioBtn: musicOn(),
     clearMsgBtn: !!app.message,
@@ -8100,14 +8132,14 @@ function clearAnnouncements() {
   if (from && named("playlists", from.playlist)?.items[from.at]?.advance_s) clearAll(["slide", "media"]);
 }
 
-// F3 takes a video or picture off; words and Bible passages stay up.
+// F3 takes a video or picture off, or the one put behind live words; words and Bible passages stay up.
 function mediaLive() {
   const s = liveCue()?.slide;
   return s && s.kind !== "text" ? s : null;
 }
 
 function clearMedia() {
-  if (mediaLive()) clearAll(["media"]);
+  if (mediaLive() || app.background) clearAll(["media"]);
   else toast("No picture or video is up.");
 }
 
@@ -8208,6 +8240,7 @@ function took(state) {
   else if (now?.type === "cue" || now?.type === "text") app.setAside = null;
   if ((state?.live && state.live.type !== "nothing" && wentUp(state.live) !== wentUp(app.live)) || (state && wentUpBeside(state))) dropPlUndo();
   app.live = state?.live ?? null;
+  app.background = state?.background ?? null;
   app.message = state?.message ?? null;
   app.prop = state?.prop ?? null;
   app.upProps = state?.props ?? [];
@@ -8436,10 +8469,11 @@ async function clearAll(layers = "all") {
 function clearedText(layers) {
   const has = (layer) => layers === "all" || (layers ?? ["slide", "media"]).includes(layer);
   const live = app.live;
-  const words = live?.type === "text" || (live?.type === "cue" && ["text", "layout"].includes(live.slide?.kind));
+  const words = wordsLive();
   const gone = [
     live?.type === "cue" && !words && has("media") && (live.slide?.kind === "video" ? "the video" : "the picture"),
     words && has("slide") && "the slide",
+    app.background && has("media") && !has("slide") && "the background",
     app.message && has("message") && "the message",
     app.prop && has("props") && (app.upProps.length > 1 ? "the props" : "the prop"),
     app.lowerThird && has("lower_third") && "the lower third",
@@ -8456,13 +8490,14 @@ function unfreeze() {
   if (app.screens?.frozen && !$("#unfreezeBtn").disabled) send({ area: "live", type: "unfreeze" });
 }
 
-// What the screens show, as Put back keeps and restores it: the slide, the look (with the words on or
-// off), the message, the props and the lower third. A video's place is kept to seek back to, but moving
-// through a video isn't a change of its own.
+// What the screens show, as Put back keeps and restores it: the slide, the background put behind it, the look
+// (with the words on or off), the message, the props and the lower third. A video's place is kept to seek back
+// to, but moving through a video isn't a change of its own.
 function screensNow() {
   const live = app.live?.type === "text" || app.live?.type === "cue" ? app.live : { type: "nothing" };
   return {
     live,
+    background: app.background,
     screens: { look: app.screens.look, stage_layout: app.screens.stage_layout ?? null, stage_two_layout: app.screens.stage_two_layout ?? null },
     message: app.message ? { message: app.message.message, values: app.message.values ?? {} } : null,
     props: app.upProps.map((prop) => ({ media: prop.media, ...(prop.place ? { place: prop.place } : {}) })),
@@ -8477,7 +8512,7 @@ function liveOf(live) {
 }
 
 function pictureKey(shown) {
-  return JSON.stringify([liveOf(shown.live), shown.screens, shown.message, shown.props, shown.lowerThird]);
+  return JSON.stringify([liveOf(shown.live), shown.background, shown.screens, shown.message, shown.props, shown.lowerThird]);
 }
 
 // A change that only switched the look is named by its look, so Z after Room only says it put back Everything.
@@ -8487,6 +8522,9 @@ function pictureName(shown, beside) {
     return everyLook().find((one) => one.id === look)?.name ?? "the screens as they were";
   }
   const live = shown.live;
+  if (beside && liveOf(live) === liveOf(beside.live) && shown.background !== beside.background) {
+    return shown.background ? `${cueLabel({ kind: "media", media: shown.background })} behind the words` : "the background as it was";
+  }
   if (live.type === "cue") return `${cueLabel(live.cue)}, slide ${live.index + 1}`;
   if (live.type === "text") return "the typed words";
   return "a clear screen";
@@ -8519,6 +8557,9 @@ function picturesTo(now, want) {
     if (live.type === "cue" && live.slide?.kind === "video" && want.video) {
       commands.push({ area: "live", type: "seek", position_ms: want.video.position_ms }, { area: "live", type: want.video.playing ? "play" : "pause" });
     }
+  }
+  if (wordsLive(live) && (now.background !== want.background || (commands.length && want.background))) {
+    commands.push({ area: "live", type: "set_background", ...(want.background ? { media: want.background } : {}) });
   }
   const uncleared = ({ look, ...rest }) => ({ ...rest, look: { ...look, words_cleared: null } });
   if (!same(uncleared(now.screens), uncleared(want.screens))) {

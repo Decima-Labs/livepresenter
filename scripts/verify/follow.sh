@@ -3,7 +3,7 @@
 # same made-up song, playlist and message. The main opens its API to the network and makes a key that only watches.
 # On the backup, `follow set` refuses an address with a path, a made-up key, a key that can also run the screens and
 # a main that isn't there, keeping nothing; with the watching key it follows. The backup then shows what the main
-# shows: a playlist's slide with its place, a message with its values, the look with its languages, words cleared off
+# shows: a playlist's slide with its place, a background put behind the words and taken off, a message with its values, the look with its languages, words cleared off
 # a slide, the stage note, freeze and unfreeze, and a clear; a slide of a song only the main holds is named in
 # `waiting`; a camera that sends the backup nothing holds up neither the main's next slide there nor
 # `follow take-over`. While following, the backup's
@@ -183,6 +183,12 @@ wait_for "the backup to show the main's slide" '[ "$(slide "$backup")" = harbour
 [ "$(live "$backup" live from playlist)" = sunday ] && ok "with its playlist place, so Next runs on through the playlist" || fail "the backup's place: $(live "$backup" live)"
 on "$main" message show child-page --value "Child=Sam B" > /dev/null
 wait_for "the backup to show the main's message" '[ "$(live "$backup" message values)" = "{\"Child\": \"Sam B\"}" ]' 'live "$backup" message' && ok "the backup shows the main's message with its values" || fail "the backup's message"
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "color=c=blue:s=640x360" -frames:v 1 "$scratch/sea.png"
+for home in "$main" "$backup"; do on "$home" media import "$scratch/sea.png" --id sea > /dev/null; done
+on "$main" live background sea > /dev/null
+wait_for "the backup to put the main's background behind the words" '[ "$(live "$backup" background)" = sea ] && [ "$(slide "$backup")" = harbour-lights/1 ]' 'live "$backup" background' && ok "the backup puts the main's background behind the words" || fail "the backup's background: $(live "$backup" background)"
+on "$main" live background > /dev/null
+wait_for "the backup to take the background off" '[ -z "$(live "$backup" background)" ] && [ "$(slide "$backup")" = harbour-lights/1 ]' 'live "$backup" background' && ok "and takes it off with the main" || fail "the backup's background stayed: $(live "$backup" background)"
 on "$main" live look --stage notes --audience-languages second > /dev/null
 on "$main" stage note "Wrap up in 5" > /dev/null
 wait_for "the backup to show the main's stage note" '[ "$(live "$backup" screens note)" = "Wrap up in 5" ] && [ "$(live "$backup" screens look stage)" = notes ] && [ "$(live "$backup" screens look audience_languages)" = second ]' 'live "$backup" screens' && ok "the backup takes the main's look, its languages and stage note" || fail "the backup's stage"

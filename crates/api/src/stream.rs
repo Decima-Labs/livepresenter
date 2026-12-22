@@ -112,7 +112,7 @@ pub(crate) fn add_paths(
             },
             "post": {
                 "operationId": "stream_start",
-                "summary": "Start streaming the audience or stream screen, with the mixed sound, to the server set",
+                "summary": "Start streaming the audience or stream screen, with only the sound LivePresenter plays (no microphone or sound desk), to the server set",
                 "x-scope": "live:control",
                 "x-cli": "stream start",
                 "requestBody": body(generator.subschema_for::<StreamStart>().to_value()),

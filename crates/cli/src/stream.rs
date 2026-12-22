@@ -17,7 +17,7 @@ pub enum StreamAction {
     },
     /// Forget the server and take its stream key out of the Keychain
     Forget,
-    /// Start streaming a screen, with the mixed sound, to the server set
+    /// Start streaming a screen, with only the sound LivePresenter plays (no microphone or sound desk), to the server set
     Start {
         /// The screen to stream; the stream screen if left out
         #[arg(long, value_enum)]

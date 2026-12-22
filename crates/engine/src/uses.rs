@@ -44,12 +44,14 @@ impl Uses {
                 bible,
                 theme,
                 parallel,
+                background,
                 ..
             } => {
                 self.bibles.insert(bible.clone());
                 self.bibles
                     .extend(parallel.as_ref().map(|parallel| parallel.bible.clone()));
                 self.themes.extend(theme.clone());
+                self.media.extend(background.clone());
             }
             Cue::Media { media, .. } => {
                 self.media.insert(media.clone());

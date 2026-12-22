@@ -235,6 +235,8 @@ pub struct Scene {
     pub scaling: Scaling,
     /// Where a live video starts, in milliseconds, for one set to skip its opening.
     pub start_ms: u64,
+    /// The background put behind the words in place of the slide's own.
+    pub background: Option<MediaId>,
 }
 
 /// A still picture to show full screen, as RGBA with 8 bits a channel.
@@ -637,9 +639,12 @@ impl Renderer {
                 Content::Shape { .. } | Content::Media { .. } => {}
             }
         }
+        // An imported slide's own backdrop is a box filling the slide, which would hide the
+        // background put behind its words.
         self.extras = placed
             .drawn
             .iter()
+            .skip_while(|drawn| scene.background.is_some() && placed::hides_all(drawn))
             .map(|(picture, place)| {
                 self.pages
                     .upload_at(&self.device, &self.queue, picture, placed::clip(*place))

@@ -1167,6 +1167,7 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
             verses_per_slide,
             theme,
             parallel,
+            background,
             ..
         } => match shared.bibles.slides(
             bible,
@@ -1175,7 +1176,17 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
             &bible_theme(shared, theme.as_ref())?,
             parallel.as_ref(),
         ) {
-            Ok(slides) => return Ok(slides),
+            Ok(mut slides) => {
+                for slide in &mut slides {
+                    if let Slide::Text {
+                        background: own, ..
+                    } = slide
+                    {
+                        own.clone_from(background);
+                    }
+                }
+                return Ok(slides);
+            }
             Err(Missing::Bible(bible)) => (
                 ProblemCode::BibleNotFound,
                 format!("no translation is called {bible}; see livepresenter bible list"),
@@ -2085,7 +2096,8 @@ async fn covering_logo(shared: &Shared) -> Result<Option<MediaId>, Response> {
 }
 
 /// Takes the message, prop and lower third off when asked, and says whether the live slide goes too: words for
-/// `slide`, a picture or video for `media`. When it stays, a look left as it is answers with the state.
+/// `slide`, a picture or video for `media`, which takes off a background put behind live words too. When it stays,
+/// a look left as it is answers with the state.
 async fn cleared(shared: &Shared, layers: &ClearLayers) -> Result<Command, Response> {
     let state = ask(&shared.proxy, None, UserEvent::State).await?;
     if layers.has(ClearLayer::Message) && state.message.is_some() {
@@ -2118,14 +2130,14 @@ async fn cleared(shared: &Shared, layers: &ClearLayers) -> Result<Command, Respo
             return Err(gone);
         }
     }
-    let words = matches!(
-        state.live,
-        Live::Text { .. }
-            | Live::Cue {
-                slide: Slide::Text { .. } | Slide::Layout { .. },
-                ..
-            }
-    );
+    let words = state.live.has_words();
+    if state.background.is_some() && layers.has(ClearLayer::Media) && !layers.has(ClearLayer::Slide)
+    {
+        let gone = set_background(shared, None).await;
+        if !gone.status().is_success() {
+            return Err(gone);
+        }
+    }
     let pictured = matches!(state.live, Live::Cue { .. }) && !words;
     Ok(Command::Live(
         if (words && layers.has(ClearLayer::Slide)) || (pictured && layers.has(ClearLayer::Media)) {
@@ -2233,6 +2245,7 @@ async fn set_aside(shared: &Shared, given: &LiveCmd) -> Result<(), Response> {
 async fn perform_beside(shared: &Shared, command: LiveCmd) -> Response {
     match command {
         LiveCmd::Play(_) => play_now(shared).await,
+        LiveCmd::SetBackground(set) => set_background(shared, set.media).await,
         LiveCmd::RunMacro(_) => problem(ProblemCode::InvalidRequest, "a macro can't run a macro"),
         LiveCmd::Pause(_) => pause(shared).await,
         LiveCmd::Stop(_) => stop(shared).await,
@@ -2305,7 +2318,73 @@ fn framed(
         placed,
         scaling,
         start_ms,
+        background: None,
     }
+}
+
+/// The background put behind the live words, when `live` is another of the same item's slides, and
+/// the picture to show behind `live`.
+async fn behind(
+    shared: &Shared,
+    live: &Live,
+) -> Result<(Option<MediaId>, Option<Picture>), Box<Response>> {
+    let state = ask(&shared.proxy, None, UserEvent::State).await?;
+    let holds = live.has_words()
+        && match (&state.live, live) {
+            (Live::Cue { cue: was, .. }, Live::Cue { cue, .. }) => was.same_subject(cue),
+            (was, now) => was == now,
+        };
+    let Some(media) = state.background.filter(|_| holds) else {
+        return Ok((None, picture(shared, live).await?));
+    };
+    let still = still(shared, &media).await;
+    Ok((Some(media), still))
+}
+
+/// Puts a picture or video behind the live words, or brings the slide's own background back. The
+/// slide itself doesn't go up again, so nothing it starts, such as a macro, runs twice.
+async fn set_background(shared: &Shared, background: Option<MediaId>) -> Response {
+    let state = match ask(&shared.proxy, None, UserEvent::State).await {
+        Ok(state) => state,
+        Err(response) => return response,
+    };
+    if let Some(media) = &background {
+        if !state.live.has_words() {
+            return problem(
+                ProblemCode::InvalidRequest,
+                "no words are live to put it behind; show it by itself with livepresenter live cue",
+            );
+        }
+        if let Err(response) = media_slides(shared, media, false) {
+            return *response;
+        }
+    }
+    if background == state.background {
+        return Json::<State>(state).into_response();
+    }
+    let shows = background.as_ref().or_else(|| state.live.background());
+    let picture = match shows {
+        Some(media) => still(shared, media).await,
+        None => None,
+    };
+    if background.is_some() && picture.is_none() {
+        return problem(
+            ProblemCode::MediaStoreFailed,
+            "the media library couldn't read that item; delete it and import it again",
+        );
+    }
+    let backdrop = moving(shared, shows);
+    let carried = backdrop
+        .as_ref()
+        .is_some_and(|media| shared.player.behind(media));
+    if !carried {
+        shared.player.stop();
+    }
+    let changed = screens(shared, ScreenOp::Background(background, picture)).await;
+    if let Some(media) = backdrop.filter(|_| !carried && changed.status().is_success()) {
+        play_backdrop(shared, media).await;
+    }
+    changed
 }
 
 async fn perform_now(shared: &Shared, command: Command, turn: Turn) -> Response {
@@ -2324,8 +2403,8 @@ async fn perform_now(shared: &Shared, command: Command, turn: Turn) -> Response 
         Ok(input) => input,
         Err(response) => return *response,
     };
-    let picture = match picture(&shared, &live).await {
-        Ok(picture) => picture,
+    let (background, picture) = match behind(&shared, &live).await {
+        Ok(behind) => behind,
         Err(response) => return *response,
     };
     let placed = match layout {
@@ -2359,7 +2438,7 @@ async fn perform_now(shared: &Shared, command: Command, turn: Turn) -> Response 
             ..
         } if *play || cue.advance().is_some()
     );
-    let backdrop = moving_background(&shared, &live);
+    let backdrop = moving(&shared, background.as_ref().or_else(|| live.background()));
     let carried = backdrop
         .as_ref()
         .is_some_and(|media| shared.player.behind(media));
@@ -2367,7 +2446,10 @@ async fn perform_now(shared: &Shared, command: Command, turn: Turn) -> Response 
         shared.player.stop();
     }
     let ticket = Ticket::default();
-    let scene = framed(&shared, &live, look, picture, placed);
+    let scene = Scene {
+        background,
+        ..framed(&shared, &live, look, picture, placed)
+    };
     let event = |reply| UserEvent::Show(live, scene, ticket.clone(), reply);
     match ask(&shared.proxy, Some(&ticket), event).await {
         Ok(mut state) => {
@@ -2426,23 +2508,16 @@ fn loop_videos(shared: &Shared, set: &SetLoop) {
     looping.on.store(set.on, Ordering::Release);
 }
 
-/// The video behind a live slide's words, if its background is one.
-fn moving_background(shared: &Shared, live: &Live) -> Option<MediaId> {
-    let Live::Cue {
-        slide: Slide::Text {
-            background: Some(media),
-            ..
-        },
-        ..
-    } = live
-    else {
-        return None;
-    };
-    let video = matches!(
-        shared.media.slides(media).as_deref(),
-        Some([Slide::Video { .. }])
-    );
-    video.then(|| media.clone())
+/// The background behind the live words, when it's a video.
+fn moving(shared: &Shared, background: Option<&MediaId>) -> Option<MediaId> {
+    background
+        .filter(|media| {
+            matches!(
+                shared.media.slides(media).as_deref(),
+                Some([Slide::Video { .. }])
+            )
+        })
+        .cloned()
 }
 
 /// Starts a song's video background looping, silent, behind its words. One that won't start
@@ -2889,15 +2964,12 @@ async fn picture(shared: &Shared, live: &Live) -> Result<Option<Picture>, Box<Re
             slide: Slide::Video { media },
             ..
         } => (media.clone(), 0),
-        Live::Cue {
-            slide:
-                Slide::Text {
-                    background: Some(media),
-                    ..
-                },
-            ..
-        } => return Ok(background(shared, media).await),
-        Live::Cue { .. } | Live::Text { .. } | Live::Nothing => return Ok(None),
+        Live::Cue { .. } | Live::Text { .. } | Live::Nothing => {
+            return Ok(match live.background() {
+                Some(media) => still(shared, media).await,
+                None => None,
+            });
+        }
     };
     let library = Arc::clone(&shared.media);
     let read = tokio::task::spawn_blocking(move || library.page(&media, page))
@@ -2916,9 +2988,9 @@ async fn picture(shared: &Shared, live: &Live) -> Result<Option<Picture>, Box<Re
     }
 }
 
-/// A song's background picture. One deleted or unreadable leaves the words on the theme's colour
+/// A background as a still picture. One deleted or unreadable leaves the words on the theme's colour
 /// rather than keeping them off the screen.
-async fn background(shared: &Shared, media: &MediaId) -> Option<Picture> {
+async fn still(shared: &Shared, media: &MediaId) -> Option<Picture> {
     let library = Arc::clone(&shared.media);
     let media = media.clone();
     let read = tokio::task::spawn_blocking(move || library.page(&media, 0))

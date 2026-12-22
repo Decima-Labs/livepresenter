@@ -41,8 +41,8 @@ use livepresenter_api::screens::{Freeze, Unfreeze};
 use livepresenter_api::theme::{THEME_FILE_MAX_BYTES, file_fault};
 use livepresenter_api::{
     AllLayers, Back, Clear, ClearLayer, ClearLayers, Command, Grant, LiveCmd, NewToken, Next,
-    Pause, Play, ProblemCode, Seek, SetLoop, ShowCue, ShowText, SlideText, Stop, ThemeFile,
-    ThemeFileFormat, ThemeId, TokenKind, TokenName,
+    Pause, Play, ProblemCode, Seek, SetBackground, SetLoop, ShowCue, ShowText, SlideText, Stop,
+    ThemeFile, ThemeFileFormat, ThemeId, TokenKind, TokenName,
 };
 use serde_json::{Map, Value, json};
 
@@ -153,10 +153,10 @@ enum Action {
     /// Following the singer: the sound input and channel the lead vocal arrives on, such as Dante
     #[command(subcommand)]
     Singer(singer::SingerAction),
-    /// Recording a screen, with the mixed sound, to a movie file on this Mac
+    /// Recording a screen, with only the sound LivePresenter plays (no microphone or sound desk), to a movie file on this Mac
     #[command(subcommand)]
     Record(record::RecordAction),
-    /// Streaming a screen, with the mixed sound, to an RTMP or RTMPS server
+    /// Streaming a screen, with only the sound LivePresenter plays (no microphone or sound desk), to an RTMP or RTMPS server
     #[command(subcommand)]
     Stream(stream::StreamAction),
     /// A backup Mac: follow the main Mac's live screens, and take over when it fails
@@ -379,7 +379,7 @@ enum LiveAction {
         /// Take live words off
         #[arg(long)]
         slide: bool,
-        /// Take a live picture or video off
+        /// Take a live picture or video off, or the one put behind live words
         #[arg(long)]
         media: bool,
         /// Take the message off
@@ -397,6 +397,13 @@ enum LiveAction {
         /// Take everything off, as ProPresenter's Clear All
         #[arg(long, conflicts_with_all = ["slide", "media", "message", "props", "lower_third", "audio"])]
         all: bool,
+    },
+    /// Put a picture or video behind the live words, which stay up; it holds while their item's
+    /// slides go by
+    Background {
+        /// The picture or video, from `livepresenter media list`; left out, the item's own
+        /// background comes back
+        media: Option<String>,
     },
     /// Play the video on the audience screens, from where it is
     Play,
@@ -862,6 +869,11 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
             serde_json::to_string(&client.send(&command)?)?
         }
         LiveAction::Status => serde_json::to_string(&client.state()?)?,
+        LiveAction::Background { media } => {
+            let media = media.map(MediaId::try_from).transpose()?;
+            let command = Command::Live(LiveCmd::SetBackground(SetBackground { media }));
+            serde_json::to_string(&client.send(&command)?)?
+        }
         LiveAction::Cue {
             cue,
             slide,
