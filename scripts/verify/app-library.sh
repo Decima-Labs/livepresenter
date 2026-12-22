@@ -12,7 +12,7 @@
 # (which goes into Media) or none, typing the whole
 # song as text with [Label] lines (keeping the chords of a group whose words didn't change), and importing a song file
 # into it each save the song to the engine, typing on the slide that's live says so and reaches the screen only on Update screen, which
-# finds that slide again with a slide added before it, undone, moved in the song as text, or sung a second time, and is
+# keeps cleared words off, and finds that slide again with a slide added before it, undone, moved in the song as text, or sung a second time, and is
 # off while it's deleted; Words
 # overlay shows the words in the stream's lower-third look, Stage shows the engine's stage screen for the slide being
 # edited and redraws for another, a PowerPoint is turned away there, and Done reopens it with the edits; that clicking a
@@ -507,6 +507,11 @@ ask edit-moved-undo 'd.$("#edUndo").click();if(d.$("#edAsText").getAttribute("ar
 "$cli" live cue '{"kind":"song","song":"harbour-lights"}' --slide 4 >> "$log" 2>&1
 ask edit-again 'await d.until(()=>liveCue()?.index===4);d.$("#edUpdate").click();await d.hold(500)'
 [ "$(live_at)" = 4 ] && ok "Update screen on a chorus sung a second time keeps the second one live, not the first" || fail "Update screen on the second chorus put slide $(live_at) live"
+words_off() { "$cli" live status | python3 -I -c 'import json,sys; print(sorted(k for k, v in json.load(sys.stdin).get("screens", {}).get("look", {}).get("words_cleared", {}).items() if v))'; }
+setup_to /dev/null "$cli" run '{"area":"live","type":"set_look","words_cleared":{"audience":true,"stream":true}}'
+ask edit-cleared 'await d.until(()=>wordsCleared());d.$("#edUpdate").click();await d.hold(500)'
+wait_for --within 10 "the words to stay cleared" '[ "$(words_off)" = "['"'audience', 'stream'"']" ]' words_off \
+  && ok "Update screen leaves words that were cleared off the screens" || fail "Update screen with the words cleared: off on $(words_off)"
 "$cli" live cue '{"kind":"song","song":"harbour-lights"}' --slide 1 >> "$log" 2>&1
 ask edit-gone 'await d.until(()=>liveCue()?.index===1);d.$$("#elist .erow")[1].click();document.activeElement?.blur();document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Delete",bubbles:true}));await d.until(s=>s.edRows.length===3&&s.saved==="Saved")'
 ask edit-gone-undo 'd.$("#edUndo").click();await d.until(s=>s.edRows.length===4&&s.saved==="Saved");d.$$("#elist .erow")[1].click()'

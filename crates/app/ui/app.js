@@ -10858,7 +10858,7 @@ const KEYS = [
   { group: "Playlist", keys: ["Alt+ArrowDown"], label: "Move the open playlist item down", run: () => stepItem(1), repeats: true, when: () => app.mode === "run" && !!app.pick.from },
   { group: "Playlist", keys: ["Shift+Enter"], label: "Add the picked song to the playlist beside the library, after its live item, to run next", run: () => addPicked(true), when: canAddPicked },
   { group: "Playlist", keys: ["Enter"], label: "Add the picked song to the playlist beside the library, after its open item", run: () => addPicked(false), when: canAddPicked },
-  { group: "Playlist", keys: ["Mod+z"], label: "Undo the last playlist add, replace or move, group transition, or turn of what's on screen", run: undoMove, when: () => app.mode === "run" && !!app.plUndo },
+  { group: "Playlist", keys: ["Mod+z"], label: "Undo the last playlist add, replace, move or removal, group transition, or turn of what's on screen", run: undoMove, when: () => app.mode === "run" && !!app.plUndo },
   { group: "Put back", keys: ["Shift+z"], label: "Show again what Put back took down", run: () => putBack(false), when: () => app.mode === "run" },
   { group: "Put back", keys: ["z", "Mod+z"], label: "Put back what was showing before, a slide or a look, up to five changes back", run: () => putBack(), when: () => app.mode === "run", button: "#putBackBtn" },
   // ProPresenter's group hot keys. Z stays Undo, as it comes first.

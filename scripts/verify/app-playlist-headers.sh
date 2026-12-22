@@ -9,8 +9,9 @@
 # the open item, and refuses a change made before the app has read it rather than doubling or losing an item; that a
 # removal's Undo puts the item back in its place with its settings, open again; that Remove still takes the open item
 # after an item added above it elsewhere, not yet read, is followed by a move made here, and after two headers are
-# swapped elsewhere; and that Next from a one-slide song over an empty Sermon placeholder names the song after it,
-# skipping 1 empty, and says it skipped Sermon, and over a camera that isn't connected says it skipped that.
+# swapped elsewhere, and that ⌘Z puts that header back; and that Next from a one-slide song over an empty Sermon
+# placeholder names the song after it, skipping 1 empty, and says it skipped Sermon, and over a camera that isn't
+# connected says it skipped that.
 # Paths: ^crates/app/
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -111,6 +112,9 @@ setup_to /dev/null "$cli" playlist move sunday 0 1
 ask swapped 'await d.until(s=>s.rows[0]==="Early");d.$("#headRemove").click();await d.until(s=>s.toast.startsWith("Removed")&&s.rows.length===4)'
 [ "$(items)" = "header:Early song:gather header:Message:#c0392b header:Offering" ] && [ "$(ui swapped toast)" = "Removed Welcome from Sunday. ⌘Z puts it back." ] \
   && ok "with two headers swapped elsewhere, Remove header takes out the one that's open" || fail "removing a header after a swap: engine $(items), app $(cat "$evidence/swapped.json")"
+ask keyed 'document.dispatchEvent(new KeyboardEvent("keydown",{key:"z",metaKey:true,bubbles:true,cancelable:true}));await d.until(s=>s.rows.includes("Welcome")&&s.toast.startsWith("Put"))'
+[ "$(items)" = "header:Early header:Welcome song:gather header:Message:#c0392b header:Offering" ] \
+  && ok "⌘Z puts the removed header back in its place" || fail "⌘Z after a removal: engine $(items), app $(cat "$evidence/keyed.json")"
 
 setup python3 -I -c 'import json,sys; json.dump({"id":"candle","title":"Candle Hymn","sections":[{"id":"verse-1","text":"One small light"}]},open(sys.argv[1],"w"))' "$scratch/candle.json"
 setup_to /dev/null "$cli" song add "$scratch/candle.json"
