@@ -15,8 +15,8 @@ mod pass;
 use anyhow::{Context, Result, bail};
 use hmac::{Hmac, KeyInit, Mac};
 use livepresenter_api::sync::{
-    LIBRARY_FOLDER, SyncCode, SyncConflict, SyncCreated, SyncLastPass, SyncMedia, SyncPass,
-    SyncStatus,
+    LIBRARY_FOLDER, SyncCode, SyncConflict, SyncCreated, SyncKind, SyncLastPass, SyncMedia,
+    SyncPass, SyncStatus,
 };
 use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags};
 use rustix::io::Errno;
@@ -105,7 +105,12 @@ pub enum Refusal {
 impl Sharing {
     /// # Errors
     /// `sync.json` can't be read, or isn't one this engine wrote.
-    pub fn open(path: PathBuf, memory_path: PathBuf) -> Result<Self> {
+    pub fn open(
+        path: PathBuf,
+        memory_path: PathBuf,
+        songs: &Songs,
+        themes: &Themes,
+    ) -> Result<Self> {
         let move_aside = || {
             format!(
                 "{} isn't a valid sync file; move it aside to stop sharing the library",
@@ -121,7 +126,17 @@ impl Sharing {
             ),
             None => None,
         };
-        let memory = pass::Memory::load_or_rebuild(&memory_path);
+        let mut memory = pass::Memory::load_or_rebuild(&memory_path);
+        let (library, playlists) = songs.synced();
+        let missing: Vec<SyncKind> = [
+            (SyncKind::Song, library.began_missing),
+            (SyncKind::Playlist, playlists.began_missing),
+            (SyncKind::Theme, themes.began_missing),
+        ]
+        .into_iter()
+        .filter_map(|(kind, missing)| missing.then_some(kind))
+        .collect();
+        memory.take_back(&missing, &memory_path);
         let report = Report {
             library: memory.library().to_owned(),
             last: None,

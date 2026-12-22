@@ -9500,7 +9500,7 @@
             "type": "integer"
           },
           "refused": {
-            "description": "Files in the folder that didn't open with the key, weren't where they were written, or\nheld something this library refuses; none of them changed anything, and each is tried\nagain next pass in case it was only half synced.",
+            "description": "Files in the folder that couldn't be read, didn't open with the key, weren't where they\nwere written, or need a newer LivePresenter; none of them changed anything. Each is read\nagain once it changes, and an item that needs a newer LivePresenter counts on every pass.",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"

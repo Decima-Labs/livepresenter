@@ -17,6 +17,8 @@ use crate::tokens::{digest_bytes, read_if_present};
 pub struct Themes {
     path: PathBuf,
     starter: Vec<Theme>,
+    /// As `Shelf::began_missing`.
+    pub began_missing: bool,
     store: Mutex<Store>,
 }
 
@@ -71,6 +73,7 @@ impl Themes {
         Ok(Self {
             path,
             starter,
+            began_missing: on_disk.is_none(),
             store: Mutex::new(Store {
                 imported,
                 on_disk: on_disk.as_deref().map(digest_bytes),
@@ -164,12 +167,7 @@ impl Themes {
         new: Option<Theme>,
     ) -> Result<(), String> {
         if let Some(theme) = &new {
-            if theme.id.as_str() != id {
-                return Err("it names another theme".into());
-            }
-            if self.is_starter(&theme.id) || starter_named(&self.starter, &theme.name).is_some() {
-                return Err(format!("{id} is, or looks like, a starter theme"));
-            }
+            self.keeps(id, theme)?;
         }
         let mut store = self.lock();
         let held = store
@@ -189,6 +187,17 @@ impl Themes {
         }
         self.save(&mut next).map_err(|error| format!("{error:#}"))?;
         *store = next;
+        Ok(())
+    }
+
+    /// Whether a synced theme may be kept as `id`, or why not.
+    pub fn keeps(&self, id: &str, theme: &Theme) -> Result<(), String> {
+        if theme.id.as_str() != id {
+            return Err("it names another theme".into());
+        }
+        if self.is_starter(&theme.id) || starter_named(&self.starter, &theme.name).is_some() {
+            return Err(format!("{id} is, or looks like, a starter theme"));
+        }
         Ok(())
     }
 
