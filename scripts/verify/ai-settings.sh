@@ -1,6 +1,6 @@
 #!/bin/bash
 # Proves: An assistant's token can't change the live screens through the settings and media routes unless it holds the
-# scope that runs them and a person has armed AI. Without both, a changed output (its size) or stream theme is refused,
+# scope that runs them and a person has armed AI. Without both, a changed output (its size), stream theme or logo is refused,
 # and so is a turn or a scaling of a picture that is live, a prop, behind a song's words, in the live layout or an
 # output's back wall, with the frame and the kept settings as they were. A video looping live, behind a song's words or
 # as a back wall looks the same two loops after the assistant tries to turn it, swap its file or delete it. The same
@@ -133,6 +133,7 @@ smaller="$(with outputs '{"audience":{"scale":10}}')"
 restyled="$(with stream_theme '"lower-third"')"
 refused "shrinking the audience output" audience "403 scope_missing" PUT /v1/settings "$smaller"
 refused "another stream theme" stream "403 scope_missing" PUT /v1/settings "$restyled"
+refused "another logo" audience "403 scope_missing" PUT /v1/settings "$(with logo '"board"')"
 again
 before="$(shows stream)"
 theme "#ff0000"

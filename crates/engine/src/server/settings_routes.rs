@@ -114,6 +114,8 @@ fn beyond(
         (kept.lower_third_theme != next.lower_third_theme).then_some(Item::LowerThirdTheme);
     [
         (kept.outputs != next.outputs, ArmedScope::OutputsAdmin),
+        // Next finds the logo that is up by this setting, and the logo button shows what it names.
+        (kept.logo != next.logo, ArmedScope::LiveControl),
         (
             kept.stream_theme != next.stream_theme,
             ArmedScope::LiveControl,
