@@ -30,8 +30,6 @@ pub trait Shelved: Clone + std::fmt::Debug + Serialize + DeserializeOwned {
 #[derive(Debug)]
 pub struct Shelf<T: Shelved> {
     path: PathBuf,
-    /// Its file was missing when the engine started, so nothing it lacks was deleted.
-    pub began_missing: bool,
     store: Mutex<Store<T>>,
 }
 
@@ -75,7 +73,6 @@ impl<T: Shelved> Shelf<T> {
         };
         Ok(Self {
             path,
-            began_missing: on_disk.is_none(),
             store: Mutex::new(Store {
                 items,
                 on_disk: on_disk.as_deref().map(digest_bytes),

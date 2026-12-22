@@ -168,14 +168,6 @@ fn run() -> Result<()> {
     let media = media::Media::open(home.dir())?;
     let levels = media.levels();
     let dir = home.dir();
-    let themes = themes::Themes::open(dir.join(livepresenter_api::home::THEMES_FILE))?;
-    let songs = songs::Songs::open(dir)?;
-    let sync = sync::Sharing::open(
-        dir.join(livepresenter_api::home::SYNC_FILE),
-        dir.join(livepresenter_api::home::SYNC_STATE_FILE),
-        &songs,
-        &themes,
-    )?;
     let server = server::spawn(
         server::Config {
             port: args.port,
@@ -183,8 +175,8 @@ fn run() -> Result<()> {
                 dir.join(livepresenter_api::home::TOKENS_FILE),
                 home.token(),
             )?,
-            themes,
-            songs,
+            themes: themes::Themes::open(dir.join(livepresenter_api::home::THEMES_FILE))?,
+            songs: songs::Songs::open(dir)?,
             bibles: bibles::Bibles::open(&dir.join(bibles::DIR), bibles::bundled_dir().as_deref())?,
             media,
             messages: shelf::Shelf::open(dir.join(livepresenter_api::home::MESSAGES_FILE))?,
@@ -193,7 +185,7 @@ fn run() -> Result<()> {
             layouts: shelf::Shelf::open(dir.join(livepresenter_api::home::LAYOUTS_FILE))?,
             stage_layouts: shelf::Shelf::open(dir.join(STAGE_LAYOUTS_FILE))?,
             looks: shelf::Shelf::open(dir.join(livepresenter_api::home::LOOKS_FILE))?,
-            sync,
+            sync: sync::Sharing::open(dir)?,
             backups: backups::Backups::open(dir.join(livepresenter_api::home::BACKUPS_DIR))?,
             planning_center: planning_center::PlanningCenter::open(dir.join(PLANNING_CENTER_FILE))?,
             settings: settings::Store::open(dir.join(SETTINGS_FILE))?,

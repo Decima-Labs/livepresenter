@@ -10,25 +10,22 @@ import os
 import struct
 import sys
 
-MASK = 0xFFFFFFFF
-
 
 def rounds(key: bytes, block: bytes) -> tuple[list[int], list[int]]:
     start = list(struct.unpack("<16I", b"expand 32-byte k" + key + block))
     x = start[:]
-    columns = [(0, 4, 8, 12), (1, 5, 9, 13), (2, 6, 10, 14), (3, 7, 11, 15)]
     diagonals = [(0, 5, 10, 15), (1, 6, 11, 12), (2, 7, 8, 13), (3, 4, 9, 14)]
-    for a, b, c, d in (columns + diagonals) * 10:
+    for a, b, c, d in ([(n, n + 4, n + 8, n + 12) for n in range(4)] + diagonals) * 10:
         for p, q, r, turn in ((a, b, d, 16), (c, d, b, 12), (a, b, d, 8), (c, d, b, 7)):
-            x[p] = (x[p] + x[q]) & MASK
+            x[p] = (x[p] + x[q]) % 2**32
             x[r] ^= x[p]
-            x[r] = (x[r] << turn | x[r] >> (32 - turn)) & MASK
+            x[r] = (x[r] << turn | x[r] >> (32 - turn)) % 2**32
     return start, x
 
 
 def stream(key: bytes, nonce: bytes, count: int) -> bytes:
     start, x = rounds(key, struct.pack("<I", count) + nonce)
-    return struct.pack("<16I", *((a + b) & MASK for a, b in zip(start, x)))
+    return struct.pack("<16I", *((a + b) % 2**32 for a, b in zip(start, x)))
 
 
 def seal(key: bytes, nonce: bytes, plain: bytes) -> bytes:

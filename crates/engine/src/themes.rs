@@ -17,8 +17,6 @@ use crate::tokens::{digest_bytes, read_if_present};
 pub struct Themes {
     path: PathBuf,
     starter: Vec<Theme>,
-    /// As `Shelf::began_missing`.
-    pub began_missing: bool,
     store: Mutex<Store>,
 }
 
@@ -73,7 +71,6 @@ impl Themes {
         Ok(Self {
             path,
             starter,
-            began_missing: on_disk.is_none(),
             store: Mutex::new(Store {
                 imported,
                 on_disk: on_disk.as_deref().map(digest_bytes),

@@ -122,6 +122,10 @@ struct Known {
     /// at least as new, it writes none of its own.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     held: Option<(u64, String)>,
+    /// This engine shared the item before it saw any of the folder's. Until it meets one, a record
+    /// up to this lamport from a Mac that was there first means the id was already taken.
+    #[serde(default)]
+    alone: u64,
 }
 
 /// A record's plaintext.
@@ -165,10 +169,10 @@ enum Read {
     Opened(Record, Option<String>),
     /// It opens with the key, but holds something only a newer engine knows how to keep.
     Newer(Envelope),
-    /// It isn't a record of this item, or, when not `whole`, the file couldn't be read this time.
-    Junk {
-        whole: bool,
-    },
+    /// It isn't a record of this item.
+    Junk,
+    /// The file couldn't be read this time.
+    Unread,
 }
 
 /// The files of one item's folder that no pass had read before.
@@ -182,6 +186,16 @@ struct Inbox {
     unsure: bool,
     /// The pass had read all it may before the end of the folder.
     cut: bool,
+}
+
+/// How the pass's reading left the items' folders.
+#[derive(Default)]
+struct Pulled {
+    /// Read to the end, with nothing left in doubt.
+    read: BTreeSet<String>,
+    /// A record there couldn't be taken, as when the item was edited here meanwhile. Writing before
+    /// the next pass takes it would hide the edit it has to settle.
+    waiting: BTreeSet<String>,
 }
 
 pub(super) struct Keys {
@@ -201,11 +215,8 @@ impl Known {
             dropping: None,
             tied: None,
             held: None,
+            alone: 0,
         }
-    }
-
-    fn at(&self) -> (u64, &str) {
-        (self.lamport, &self.device)
     }
 
     /// No record of the item was ever taken, so it was made here without sight of the folder's.
@@ -214,9 +225,7 @@ impl Known {
     }
 
     fn held(&self) -> bool {
-        self.held
-            .as_ref()
-            .is_some_and(|(lamport, device)| (*lamport, device.as_str()) > self.at())
+        self.held > Some((self.lamport, self.device.clone()))
     }
 
     fn conflict(&self, kept: &str, dropped: String) -> SyncConflict {
@@ -228,12 +237,6 @@ impl Known {
             dropped,
             at: jiff::Timestamp::now().to_string(),
         }
-    }
-}
-
-impl Opened {
-    fn at(&self) -> (u64, &str) {
-        (self.record.lamport, &self.record.device)
     }
 }
 
@@ -260,30 +263,37 @@ impl Memory {
         });
         let build = this_build();
         if memory.build != build {
-            memory.read.clear();
+            memory.read_again();
             memory.build = build;
         }
         memory
     }
 
-    /// Has the next pass take the items of these kinds back from the folder: their file was gone
-    /// when the engine started, and an item missing with its file was never deleted by anyone.
-    /// Saved at once, since the file is there again by the next start.
-    pub(super) fn take_back(&mut self, kinds: &[Kind], path: &Path) {
+    /// Has the next pass take the items of the missing kinds back from the folder: nobody deleted
+    /// an item that went with its file. Saved at once, since the file may be back by the next start.
+    pub(super) fn take_back(&mut self, missing: impl Fn(Kind) -> bool, path: &Path) {
         let before = self.items.len();
         self.items
-            .retain(|_, known| known.digest.is_none() || !kinds.contains(&known.kind));
+            .retain(|_, known| known.digest.is_none() || !missing(known.kind));
         let items = before - self.items.len();
         if items == 0 {
             return;
         }
-        self.read.clear();
+        self.read_again();
         tracing::warn!(
             items,
             "a library file was gone; the next sync pass takes its items back from the shared folder"
         );
         if let Err(error) = self.save(path) {
             tracing::warn!(error = format!("{error:#}"), "couldn't save the sync state");
+        }
+    }
+
+    fn read_again(&mut self) {
+        self.read.clear();
+        for known in self.items.values_mut() {
+            // What was already settled isn't news when it is read again.
+            known.alone = known.alone.min(1);
         }
     }
 
@@ -386,13 +396,13 @@ pub(super) fn run(
             Err(Refusal::Store(error.into()))
         }
     };
-    let pushed = pulled.and_then(|read| {
+    let pushed = pulled.and_then(|pulled| {
         push(
             &keys,
             &joined.device,
             &items,
             memory,
-            (local(&keys, songs, themes), &read),
+            (local(&keys, songs, themes), &pulled),
             &mut done,
         )
     });
@@ -618,8 +628,6 @@ fn local(keys: &Keys, songs: &Songs, themes: &Themes) -> BTreeMap<String, Local>
         .collect()
 }
 
-/// Takes what is new in the folder, and gives the items' folders it read to the end with nothing
-/// left in doubt.
 fn pull(
     keys: &Keys,
     items: &OwnedFd,
@@ -627,10 +635,10 @@ fn pull(
     local: &BTreeMap<String, Local>,
     stores: (&Songs, &Themes),
     done: &mut SyncPass,
-) -> Result<BTreeSet<String>, Refusal> {
+) -> Result<Pulled, Refusal> {
     let mut budget = RECORDS_PER_PASS;
     let mut listed = BTreeSet::new();
-    let mut read = BTreeSet::new();
+    let mut pulled = Pulled::default();
     for folder in names(items)? {
         if folder.len() != 32 || unhex::<16>(&folder).is_none() {
             continue;
@@ -639,29 +647,115 @@ fn pull(
             done.refused += 1;
             continue;
         };
-        let inbox = open_new(keys, &records, &folder, memory, stores.1, &mut budget)?;
-        listed.extend(inbox.listed);
+        let mut read = |again, memory: &mut Memory| {
+            let mut all = usize::MAX;
+            let budget = if again { &mut all } else { &mut budget };
+            open_new(keys, &records, &folder, memory, stores.1, budget, again)
+        };
+        let mut inbox = read(false, memory)?;
+        let alone = memory.items.get(&folder).map_or(0, |known| known.alone);
+        let first = |new: &Opened| new.record.lamport <= alone && new.record.device > memory.device;
+        let late = inbox.opened.iter().any(first);
+        if late {
+            inbox = read(true, memory)?;
+        }
         let item = local.get(&folder);
         let unsure = inbox.unsure
             && item.is_some()
             && memory.items.get(&folder).is_none_or(Known::unseen)
             && inbox.opened.is_empty();
-        let settled = take_all(memory, &folder, inbox.opened, item, stores, done);
+        let settled = if late {
+            take_late(memory, &folder, &mut inbox, item, stores, done)
+        } else {
+            take_all(memory, &folder, inbox.opened, item, stores, done)
+        };
+        listed.extend(inbox.listed);
         // An item kept from the folder counts on every pass, not only the one that read the file.
         let kept_back = unsure || memory.items.get(&folder).is_some_and(Known::held);
         done.refused += inbox.refused.max(u32::from(kept_back));
         if inbox.cut {
-            return Ok(read);
+            return Ok(pulled);
         }
-        if settled && !inbox.unsure {
-            read.insert(folder);
+        if !settled {
+            pulled.waiting.insert(folder);
+        } else if !inbox.unsure {
+            pulled.read.insert(folder);
         }
     }
     memory.read.retain(|mark| listed.contains(mark));
-    Ok(read)
+    Ok(pulled)
 }
 
-/// Reads the files in the item's folder that no pass has read before.
+/// Lets the item another Mac shared first take the place of the one this engine shared under its
+/// id before it arrived, and keeps this engine's as a copy, as if it had joined after.
+fn take_late(
+    memory: &mut Memory,
+    folder: &str,
+    inbox: &mut Inbox,
+    item: Option<&Local>,
+    stores: (&Songs, &Themes),
+    done: &mut SyncPass,
+) -> bool {
+    let Some(before) = memory.items.get(folder).cloned() else {
+        return false;
+    };
+    let (ours, theirs): (Vec<_>, Vec<_>) = std::mem::take(&mut inbox.opened)
+        .into_iter()
+        .partition(|one| one.record.device == memory.device);
+    let mut known = before.clone();
+    known.alone = 0;
+    // Else a later record of theirs came first and took its place, so ours is only in the folder.
+    let stands = before.device == memory.device;
+    if stands {
+        known = Known::new(before.kind, &before.id);
+        known.held.clone_from(&before.held);
+    }
+    memory.items.insert(folder.to_owned(), known);
+    let kept = stands || keep_ours(memory, folder, ours, &theirs, stores);
+    done.refused += u32::from(!kept);
+    if !kept || !take_all(memory, folder, theirs, item, stores, done) {
+        memory.items.insert(folder.to_owned(), before);
+        memory.read.retain(|mark| !inbox.listed.contains(mark));
+        return false;
+    }
+    if let Some(known) = memory.items.get_mut(folder)
+        && stands
+        && (before.lamport, &before.device) > (known.lamport, &known.device)
+    {
+        // The other Macs take ours as the newer, so theirs goes out again above it.
+        known.lamport = before.lamport;
+        known.digest = None;
+        known.alone = before.lamport + 1;
+        known.device = before.device;
+    }
+    true
+}
+
+/// Copies the last of this engine's own records of an item, unless theirs hold the same.
+fn keep_ours(
+    memory: &mut Memory,
+    folder: &str,
+    mut ours: Vec<Opened>,
+    theirs: &[Opened],
+    stores: (&Songs, &Themes),
+) -> bool {
+    let (Some(Opened { record, digest, .. }), Some(top)) = (ours.pop(), theirs.last()) else {
+        return true;
+    };
+    let (Some(value), Some(digest)) = (record.value, digest) else {
+        return true;
+    };
+    let item = Local {
+        kind: record.kind,
+        id: record.id,
+        value,
+        digest,
+    };
+    let same = |one: &Opened| one.digest.as_ref() == Some(&item.digest);
+    theirs.iter().any(same) || keep_copy(memory, folder, &item, top, stores)
+}
+
+/// Reads the files in the item's folder that no pass has read before, or `again` those too.
 fn open_new(
     keys: &Keys,
     records: &OwnedFd,
@@ -669,6 +763,7 @@ fn open_new(
     memory: &mut Memory,
     themes: &Themes,
     budget: &mut usize,
+    again: bool,
 ) -> Result<Inbox, Refusal> {
     let mut inbox = Inbox::default();
     for name in names(records)? {
@@ -678,7 +773,7 @@ fn open_new(
             continue;
         }
         let mark = keys.mark(folder, &name);
-        if memory.read.contains(&mark) {
+        if !again && memory.read.contains(&mark) {
             inbox.listed.push(mark);
             continue;
         }
@@ -717,34 +812,36 @@ fn open_new(
                 memory.remember(mark.clone());
                 inbox.listed.push(mark);
             }
-            Read::Junk { whole } => {
+            junk @ (Read::Junk | Read::Unread) => {
                 inbox.refused += 1;
                 inbox.unsure = true;
-                if let Some(junk) = as_found.filter(|_| whole) {
-                    memory.remember(junk.clone());
-                    inbox.listed.push(junk);
+                if let Some(found) = as_found.filter(|_| matches!(junk, Read::Junk)) {
+                    memory.remember(found.clone());
+                    inbox.listed.push(found);
                 }
             }
         }
     }
     // Oldest first, so catching up applies each item once, and two at one place in the order that
     // `take` settles them in.
-    inbox
-        .opened
-        .sort_by(|a, b| (a.at(), &a.digest).cmp(&(b.at(), &b.digest)));
+    inbox.opened.sort_by_cached_key(|one| {
+        let device = one.record.device.clone();
+        (one.record.lamport, device, one.digest.clone())
+    });
     Ok(inbox)
 }
 
 /// The file's name with what stat gives of it, which changes whenever its bytes do.
 fn as_found(records: &OwnedFd, name: &str) -> Option<String> {
     let stat = rustix::fs::statat(records, name, AtFlags::SYMLINK_NOFOLLOW).ok()?;
-    let written = (stat.st_mtime, stat.st_mtime_nsec);
-    let changed = (stat.st_ctime, stat.st_ctime_nsec);
-    let found = (stat.st_ino, stat.st_size, written, changed);
+    let (written, changed) = (stat.st_mtime, stat.st_ctime);
+    let parts = (stat.st_mtime_nsec, stat.st_ctime_nsec);
+    let found = (stat.st_ino, stat.st_size, written, changed, parts);
     Some(format!("{name}/{found:?}"))
 }
 
-/// Takes the records in turn; false when an item here couldn't be kept beside them, so they wait.
+/// Takes the records in turn; false when one couldn't be taken, or an item here couldn't be kept
+/// beside them, so they wait.
 fn take_all(
     memory: &mut Memory,
     folder: &str,
@@ -754,13 +851,13 @@ fn take_all(
     done: &mut SyncPass,
 ) -> bool {
     let unseen = memory.items.get(folder).is_none_or(Known::unseen);
-    if let Err(error) = make_way(memory, folder, &mut opened, item, stores) {
-        tracing::warn!(item = folder, %error, "couldn't keep a copy of an item here beside the shared one; trying again next pass");
+    if !make_way(memory, folder, &mut opened, item, stores) {
         done.refused += 1;
         return false;
     }
     let mut here = item.map(|item| item.digest.clone());
     let top = opened.last().map_or(0, |last| last.record.lamport);
+    let mut took_all = true;
     for new in opened {
         // A conflict from before this engine had the item, or one a later record in this pass
         // already settled, is history, not news.
@@ -775,11 +872,14 @@ fn take_all(
                     .and_then(|known| known.digest.clone());
                 memory.remember(new.mark);
             }
-            Taken::Refused => done.refused += 1,
+            Taken::Refused => {
+                done.refused += 1;
+                took_all = false;
+            }
             Taken::Seen => memory.remember(new.mark),
         }
     }
-    true
+    took_all
 }
 
 /// Settles an item made or edited here without sight of the folder's: before joining, or while
@@ -791,35 +891,29 @@ fn make_way(
     opened: &mut Vec<Opened>,
     item: Option<&Local>,
     stores: (&Songs, &Themes),
-) -> Result<(), String> {
+) -> bool {
     let here = item.map(|item| item.digest.as_str());
     let known = memory.items.get(folder);
     let unseen = known.is_none_or(Known::unseen);
     let Some(top) = opened.last() else {
-        return Ok(());
+        return true;
     };
-    let freed = known.filter(|known| known.held()).is_some_and(|known| {
-        let held = known.held.as_ref();
-        held.is_some_and(|(lamport, device)| top.at() >= (*lamport, device.as_str()))
-    });
+    let at = Some((top.record.lamport, top.record.device.clone()));
+    let freed = known.is_some_and(|known| known.held() && known.held <= at);
     if !(unseen || freed) || here == known.and_then(|known| known.digest.as_deref()) {
-        return Ok(());
+        return true;
     }
     if top.digest.is_none() {
-        if unseen {
-            // Deleted by the other Macs but here again, as from a restored backup: it goes back
-            // out, rather than being matched to its old records and deleted here too.
-            let older = opened.len() - 1;
-            for old in opened.drain(..older) {
-                memory.remember(old.mark);
-            }
+        // Deleted by the other Macs but here again, as from a restored backup: it goes back out,
+        // rather than being matched to its old records and deleted here too.
+        let older = if unseen { opened.len() - 1 } else { 0 };
+        for old in opened.drain(..older) {
+            memory.remember(old.mark);
         }
-        return Ok(());
+        return true;
     }
-    let copied_from = opened
-        .iter()
-        .rposition(|old| here.is_some() && old.digest.as_deref() == here);
-    if let Some(at) = copied_from {
+    let same = |old: &Opened| here.is_some() && old.digest.as_deref() == here;
+    if let Some(at) = opened.iter().rposition(same) {
         // Catches up from the record its copy came from.
         for old in opened.drain(..=at) {
             let known = memory
@@ -833,15 +927,10 @@ fn make_way(
             known.dropping = None;
             memory.remember(old.mark);
         }
-        return Ok(());
+        return true;
     }
-    if let Some(item) = item {
-        keep_copy(item, stores)?;
-        let conflict = SyncConflict {
-            title: title_of(top.record.value.as_ref()),
-            ..Known::new(item.kind, &item.id).conflict(&top.record.device, memory.device.clone())
-        };
-        memory.note(conflict);
+    if item.is_some_and(|item| !keep_copy(memory, folder, item, top, stores)) {
+        return false;
     }
     let known = memory
         .items
@@ -849,11 +938,18 @@ fn make_way(
         .or_insert_with(|| Known::new(top.record.kind, &top.record.id));
     known.digest = here.map(str::to_owned);
     known.dropping = None;
-    Ok(())
+    true
 }
 
-/// Copies the item to an id made from what it holds, so copying it twice makes one copy.
-fn keep_copy(item: &Local, stores: (&Songs, &Themes)) -> Result<(), String> {
+/// Copies the item to an id made from what it holds, so copying it twice makes one copy, and lists
+/// that the shared one took its place.
+fn keep_copy(
+    memory: &mut Memory,
+    folder: &str,
+    item: &Local,
+    shared: &Opened,
+    stores: (&Songs, &Themes),
+) -> bool {
     let label = match item.kind {
         Kind::Song => "title",
         Kind::Playlist | Kind::Theme => "name",
@@ -874,26 +970,37 @@ fn keep_copy(item: &Local, stores: (&Songs, &Themes)) -> Result<(), String> {
         let tail = item.digest.get(..length).unwrap_or_default();
         let room = THEME_ID_MAX_CHARS - 1 - length;
         let id = format!("{}-{tail}", item.id.get(..room).unwrap_or(&item.id));
-        // A title already as long as one may be stays as it is.
-        let (copy, digest) =
-            named(&id, format!("{title} copy")).or_else(|_| named(&id, title.clone()))?;
-        let put = |expected| apply(item.kind, &id, expected, Some(copy.clone()), stores);
-        match put(None).or_else(|error| put(digest.as_deref()).map_err(|_| error)) {
-            Ok(_) => return Ok(()),
+        // A title already as long as it may be stays.
+        let copy = named(&id, format!("{title} copy")).or_else(|_| named(&id, title.clone()));
+        let put = copy.and_then(|(copy, digest)| {
+            let put = |expected| apply(item.kind, &id, expected, Some(copy.clone()), stores);
+            put(None).or_else(|error| put(digest.as_deref()).map_err(|_| error))
+        });
+        match put {
+            Ok(_) => {
+                let (known, theirs) = (Known::new(item.kind, &item.id), &shared.record);
+                memory.note(SyncConflict {
+                    title: title_of(theirs.value.as_ref()),
+                    ..known.conflict(&theirs.device, memory.device.clone())
+                });
+                return true;
+            }
             Err(error) => refused = error,
         }
     }
-    Err(refused)
+    tracing::warn!(item = folder, error = %refused, "couldn't keep a copy of an item here beside the shared one; trying again next pass");
+    false
 }
 
 /// Whether this pass may write the item: never over a record it is too old to read, and one it
 /// never saw in the folder only once it has read all the folder holds of it.
-fn may_write(items: &OwnedFd, memory: &Memory, read: &BTreeSet<String>, folder: &str) -> bool {
+fn may_write(items: &OwnedFd, memory: &Memory, pulled: &Pulled, folder: &str) -> bool {
     match memory.items.get(folder) {
+        _ if pulled.waiting.contains(folder) => false,
         Some(known) if known.held() => false,
         Some(known) if !known.unseen() => true,
         _ => {
-            read.contains(folder)
+            pulled.read.contains(folder)
                 || rustix::fs::statat(items, folder, AtFlags::SYMLINK_NOFOLLOW)
                     .is_err_and(|error| error == Errno::NOENT)
         }
@@ -905,21 +1012,19 @@ fn may_write(items: &OwnedFd, memory: &Memory, read: &BTreeSet<String>, folder: 
 fn read_record(keys: &Keys, records: &OwnedFd, folder: &str, name: &str, themes: &Themes) -> Read {
     let bytes = match read_file(records, name) {
         Ok(Some(bytes)) => bytes,
-        Ok(None) => return Read::Junk { whole: true },
-        Err(_) => return Read::Junk { whole: false },
+        Ok(None) => return Read::Junk,
+        Err(_) => return Read::Unread,
     };
-    let Some(plain) = keys.open(&bytes) else {
-        return Read::Junk { whole: true };
-    };
-    let envelope = serde_json::from_slice::<Envelope>(&plain)
+    let plain = keys.open(&bytes).unwrap_or_default();
+    let Some(envelope) = serde_json::from_slice::<Envelope>(&plain)
         .ok()
         .filter(|from| {
             keys.folder(from.kind, &from.id) == folder
                 && unhex::<8>(&from.device).is_some()
                 && (1..LAMPORT_MAX).contains(&from.lamport)
-        });
-    let Some(envelope) = envelope else {
-        return Read::Junk { whole: true };
+        })
+    else {
+        return Read::Junk;
     };
     let Ok(record) = serde_json::from_slice::<Record>(&plain) else {
         return Read::Newer(envelope);
@@ -966,7 +1071,7 @@ fn take(
         .or_insert_with(|| Known::new(record.kind, &record.id));
     let same = theirs == known.digest;
     let at = (record.lamport, record.device.as_str());
-    let have = known.at();
+    let have = (known.lamport, known.device.as_str());
     // Two engines started from one copied home share a device id, so their records can match in
     // both; the larger digest settles them alike on every engine.
     let twin = at == have && known.dropping.is_none() && !same;
@@ -1088,14 +1193,16 @@ fn push(
     device: &str,
     items: &OwnedFd,
     memory: &mut Memory,
-    (local, read): (BTreeMap<String, Local>, &BTreeSet<String>),
+    (local, pulled): (BTreeMap<String, Local>, &Pulled),
     done: &mut SyncPass,
 ) -> Result<(), Refusal> {
     let gone: Vec<(String, Kind, String)> = memory
         .items
         .iter()
         .filter(|(folder, known)| {
-            known.digest.is_some() && !known.held() && !local.contains_key(*folder)
+            known.digest.is_some()
+                && !local.contains_key(*folder)
+                && may_write(items, memory, pulled, folder)
         })
         .map(|(folder, known)| (folder.clone(), known.kind, known.id.clone()))
         .collect();
@@ -1103,7 +1210,7 @@ fn push(
     for (folder, item) in local {
         let known = memory.items.get(&folder);
         if known.is_some_and(|known| known.digest.as_deref() == Some(item.digest.as_str()))
-            || !may_write(items, memory, read, &folder)
+            || !may_write(items, memory, pulled, &folder)
         {
             continue;
         }
@@ -1266,6 +1373,11 @@ fn record_written(keys: &Keys, device: &str, memory: &mut Memory, planned: Plann
         .items
         .entry(folder)
         .or_insert_with(|| Known::new(record.kind, &record.id));
+    if record.lamport == 1 {
+        known.alone = 1;
+    } else if known.alone > 1 && record.lamport > known.alone {
+        known.alone = 0;
+    }
     known.lamport = record.lamport;
     device.clone_into(&mut known.device);
     known.digest = digest;
