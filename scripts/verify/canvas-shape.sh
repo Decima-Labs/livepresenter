@@ -6,7 +6,8 @@
 # its right edge drawn there; chosen as a window it is 1920 again, the wall's box still showing falls past its edge
 # and a message shown on the wall is laid out again in the middle; a 4:3 picture showing in the window fills the
 # canvas once the projector is back, a lower third stays 120 pixels in from its left edge and a corner logo stays
-# square at 12% of the canvas's width
+# square at 12% of the canvas's width; and a 1920 by 1080 DeckLink output shows all of that 4:3 frame between black
+# bars, with the Words Overlay on another output clear in the bars and its lower third in the same place
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/api/src/(theme|layouts|displays)\.rs$
@@ -118,7 +119,12 @@ json.dump({"format": "livepresenter-theme/1", "theme": theme}, open(path, "w"))
 }
 
 plug "$mac"
-LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
+setup mkdir -p "$scratch/frames"
+setup mkdir -m 755 "$scratch/shims"
+shim_src="$root/crates/decklink-sys/shim"
+setup cc -dynamiclib -Wall -Werror -I "$shim_src" "$shim_src/fake.c" -o "$scratch/shims/fake.dylib"
+LIVEPRESENTER_DECKLINK_SHIM="$scratch/shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE='Studio Out|7|1|1;Key Out|8|1|1|2' LIVEPRESENTER_DECKLINK_FAKE_FRAMES="$scratch/frames" \
+  LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
 engine_pid=$!
 wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 
@@ -183,6 +189,46 @@ shaped picture 1440 || fail "the projector plugged back in"
 measure picture-projector
 frame_holds picture-projector "size == [1440, 1080] and green and green[0] <= 1 and green[2] >= 1438 and green[1] <= 1 and green[3] >= 1078 and band in range(118, 123) and red and red[3] - red[1] in range(168, 178) and red[2] - red[0] in range(168, 178)" \
   && ok "the 4:3 picture showing fills the 4:3 canvas once the projector is back, the lower third still 120 in and the logo square at 12% of 1440" || fail "4:3 picture on the projector: $(seen picture-projector)"
+
+"$cli" output decklink list > "$evidence/cards.json" 2>> "$log"
+output_of() { python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["cards"][int(sys.argv[2])]["outputs"][0]["persistent_id"])' "$evidence/cards.json" "$1" 2>> "$log"; }
+audience_card="$(output_of 0)" overlay_card="$(output_of 1)"
+"$cli" output decklink audience set --output "$audience_card" --connection sdi --mode Hp59 > /dev/null 2>> "$log" || fail "sending the audience to a card: $(tail -n 2 "$log")"
+"$cli" output decklink overlay set --output "$overlay_card" --connection sdi --mode Hp59 --keying external > /dev/null 2>> "$log" || fail "sending the overlay to a card: $(tail -n 2 "$log")"
+# on_card <audience|overlay>: whether the card's newest frame is the 4:3 screen between bars 240 wide: the audience
+# frame pixel for pixel, or for the overlay its lower third 120 in and nothing else.
+on_card() {
+  local card="$audience_card"
+  [ "$1" = audience ] || card="$overlay_card"
+  setup cp "$scratch/frames/$card.frame" "$evidence/card-$1.bgra"
+  python3 -I -B - "$root/scripts/verify" "$evidence/frame-picture-projector.png" "$1" "$evidence/card-$1.bgra" <<'PY'
+import sys
+sys.path.insert(0, sys.argv[1])
+from png_stats import decode
+head, _, pixels = open(sys.argv[4], "rb").read().partition(b"\n")
+width, height = map(int, head.split()[:2])
+if (width, height, len(pixels)) != (1920, 1080, 1920 * 1080 * 4):
+    sys.exit(f"a frame {width} by {height} of {len(pixels)} bytes")
+rows = [pixels[y * 7680:(y + 1) * 7680] for y in range(1080)]
+if sys.argv[3] == "overlay":
+    row = rows[950]
+    left = next((x for x in range(1920) if row[x * 4 + 3]), None)
+    stray = sum(any(row[3:960:4]) or any(row[6723::4]) for row in rows)
+    if left not in range(358, 364) or stray:
+        sys.exit(f"the lower third starts at {left}, not 360, and {stray} rows of the bars aren't clear")
+else:
+    want = [bytes(at for x in range(0, 5760, 4) for at in (row[x + 2], row[x + 1], row[x])) for row in decode(open(sys.argv[2], "rb").read())[2]]
+    got = [bytes(at for x in range(960, 6720, 4) for at in row[x:x + 3]) for row in rows]
+    off = sum(max(map(abs, map(int.__sub__, a, b))) > 2 for a, b in zip(got, want))
+    lit = sum(any(any(bar[at::4]) for bar in (row[:960], row[6720:]) for at in range(3)) for row in rows)
+    if off or lit:
+        sys.exit(f"{off} rows differ from the audience frame and the bars are lit in {lit}")
+PY
+}
+for screen in audience overlay; do
+  wait_for "the whole 4:3 $screen screen on its card" "on_card $screen" \
+    && ok "a 1920 by 1080 card shows the whole 4:3 $screen screen, centred" || fail "the $screen on a 1920 by 1080 card: $(on_card "$screen" 2>&1 | tail -n 1)"
+done
 
 note "evidence: $evidence"
 [ "$failures" = 0 ] && { note "canvas-shape: all checks passed"; exit 0; }
