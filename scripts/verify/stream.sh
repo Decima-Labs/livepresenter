@@ -6,12 +6,13 @@
 # keychain dialog opens during the run.
 # Streaming the stream screen with the room's sound, a local RTMP stub that takes only that key receives H.264 and
 # AAC stereo that ffprobe reads; the status says live with bitrate, dropped frames and reconnects; the stream reconnects
-# when the stub comes back; an engine killed as a crash would streams on once it is back, and one stopped on purpose or
-# gone for longer than two minutes doesn't; the audience screen records meanwhile; an RTMPS server without TLS is named; bad starts,
-# stops and bitrates are refused; a server answering with an object nested 250,000 deep is named and the engine
-# stays up; when the screens change shape mid-stream, as a 4:3 projector is plugged in, the stream goes on showing what
-# they show, between black bars, while a recording started then takes the new shape; no command line but the stub's
-# holds the key.
+# when the stub comes back; an engine killed as a crash would streams on once it is back, and warns of nothing; one gone
+# for longer than two minutes, or back without FFmpeg, doesn't, and says the stream was cut off, the first still so after
+# another crash; one stopped on purpose, or killed once its stream was ended, doesn't, and warns of nothing; the
+# audience screen records meanwhile; an RTMPS server without TLS is named; bad starts, stops and bitrates are refused; a
+# server answering with an object nested 250,000 deep is named and the engine stays up; when the screens change shape
+# mid-stream, as a 4:3 projector is plugged in, the stream goes on showing what they show, between black bars, while a
+# recording started then takes the new shape; no command line but the stub's holds the key.
 # Owns: ^crates/engine/src/stream\.rs$
 # Owns: ^crates/engine/src/rtmp\.rs$
 # Owns: ^crates/engine/src/server/stream_routes\.rs$
@@ -124,8 +125,9 @@ setup_to "$scratch/key" printf '%s\n' "$key"
 builtin_display='{"id":"1","name":"Built-in Retina Display","width":3024,"height":1964,"x":0,"y":0,"main":true}'
 setup_to "$LIVEPRESENTER_DISPLAYS" printf '[%s]\n' "$builtin_display"
 scratch_keychain "$keychain"
+# start_engine: starts the engine on the scratch home, with the FFmpeg in $tools if set, and reads its port
 start_engine() {
-  HOME="$mac" LIVEPRESENTER_KEYCHAIN="$keychain" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" RUST_LOG="info,livepresenterd=debug" \
+  HOME="$mac" LIVEPRESENTER_KEYCHAIN="$keychain" LIVEPRESENTER_FFMPEG_DIR="${tools:-$ffmpeg_cache/bin}" RUST_LOG="info,livepresenterd=debug" \
     "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
   engine_pid=$!
   wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
@@ -227,10 +229,16 @@ holds "$evidence/last-reshaped.json" 'r["size"]=="1440,1080" and r["middle"][1]>
 live_for() {
   wait_for --within 40 "the stream to be live for $2 s" "status $1 && holds '$evidence/status-$1.json' '(r[\"streaming\"] or {}).get(\"state\")==\"live\" and r[\"streaming\"][\"kbps_target\"]==2500 and r[\"streaming\"][\"seconds\"]>=$2'" "cat '$evidence/status-$1.json'"
 }
-# stays_off <status name> <what>: the engine just started streams nothing
+# stays_off <status name> <what>: the engine just started streams nothing, and has nothing to say of a stream
 stays_off() {
   hold 3
-  status "$1" && holds "$evidence/status-$1.json" 'r["streaming"] is None' && ok "$2 doesn't stream on" || fail "$2: $(cat "$evidence/status-$1.json")"
+  status "$1" && holds "$evidence/status-$1.json" 'r["streaming"] is None and r["problem"] is None' && ok "$2 doesn't stream on, and warns of nothing" || fail "$2: $(cat "$evidence/status-$1.json")"
+}
+# cut_off <status name> <what> <why>: the engine just started streams nothing, and says the stream was cut off, with why
+cut_off() {
+  local problem="LivePresenter stopped unexpectedly$3"
+  wait_for "the engine to say the stream was cut off" "status $1 && holds '$evidence/status-$1.json' 'r[\"streaming\"] is None and r[\"problem\"]==sys.argv[3]' \"\$problem\"" "cat '$evidence/status-$1.json'" \
+    && ok "$2 doesn't stream on, and says: $problem" || fail "$2: $(cat "$evidence/status-$1.json")"
 }
 stub "$rtmp_port" "$scratch/crash.flv"
 setup_to /dev/null api POST /v1/stream '{"kbps":2500}'
@@ -239,12 +247,22 @@ stop_pid -KILL "$engine_pid"
 stop_pid "$stub_pid"
 stub "$rtmp_port" "$scratch/resumed.flv"
 start_engine
-live_for resumed 8 && ok "an engine killed mid-stream streams on by itself, at the same bitrate" || fail "after a crash the stream stays off"
+live_for resumed 8 && holds "$evidence/status-resumed.json" 'r["problem"] is None' && ok "an engine killed mid-stream streams on by itself, at the same bitrate, and warns of nothing" \
+  || fail "after a crash: $(cat "$evidence/status-resumed.json")"
 stop_pid -KILL "$engine_pid"
 stop_pid "$stub_pid"
 [ ! -e "$home/streaming.json" ] || setup touch -t "$(date -v-3M +%Y%m%d%H%M.%S)" "$home/streaming.json"
 start_engine
-stays_off gone "an engine gone for three minutes"
+cut_off gone "an engine gone for three minutes" ""
+stop_pid -KILL "$engine_pid"
+start_engine
+cut_off gone-again "the same engine after another crash" ""
+stop_pid -KILL "$engine_pid"
+[ ! -e "$home/streaming.json" ] || setup touch "$home/streaming.json"
+tools="$scratch/no-tools" start_engine
+cut_off no-tools "an engine killed mid-stream and back without FFmpeg" " and couldn't stream on: there is no FFmpeg to stream with"
+stop_pid "$engine_pid"
+start_engine
 stub "$rtmp_port" "$scratch/quit.flv"
 setup_to /dev/null api POST /v1/stream '{"kbps":2500}'
 live_for quit 8 || fail "the stream to quit from never went live"
@@ -252,6 +270,14 @@ stop_pid "$engine_pid"
 stop_pid "$stub_pid"
 start_engine
 stays_off quit-after "an engine stopped on purpose"
+stub "$rtmp_port" "$scratch/ended.flv"
+setup_to /dev/null api POST /v1/stream '{"kbps":2500}'
+live_for ended 8 || fail "the stream to end never went live"
+setup_to /dev/null api DELETE /v1/stream
+stop_pid -KILL "$engine_pid"
+stop_pid "$stub_pid"
+start_engine
+stays_off ended-after "an engine killed once its stream was ended"
 
 tls_port="$(free_port)"
 "$cli" stream set "rtmps://127.0.0.1:$tls_port/live" < "$scratch/key" > /dev/null 2>> "$log"

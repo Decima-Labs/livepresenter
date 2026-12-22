@@ -47,12 +47,12 @@ async fn run(
 
 /// Streams on when the engine last stopped mid-stream without meaning to.
 pub(super) async fn resume(shared: Shared) {
-    let Ok(tools) = shared.media.tools() else {
-        return;
-    };
+    let tools = shared.media.tools().ok();
     let streamer = Arc::clone(&shared.bus.taps().stream);
     let size = crate::render::canvas();
-    if let Ok(true) = tokio::task::spawn_blocking(move || streamer.resume(&tools, size)).await {
+    if let Ok(true) =
+        tokio::task::spawn_blocking(move || streamer.resume(tools.as_ref(), size)).await
+    {
         let _ = shared.proxy.send_event(UserEvent::Record);
     }
 }

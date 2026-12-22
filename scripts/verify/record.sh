@@ -9,7 +9,8 @@
 # an unknown field are refused as problem JSON. An encoder that stops reading for 12 seconds, as on a Mac too busy to
 # run it, picks up again and finishes a movie as long as the recording. An engine killed mid-recording, as in a crash,
 # records on in a new file as it starts again and names the one the crash ended, which still plays; one stopped on
-# purpose records nothing as it starts again. Starting again removes the sound folder the killed engine left, named
+# purpose records nothing as it starts again, and one that can't record on, with no FFmpeg or no word it can read of what
+# was recording, says so. Starting again removes the sound folder the killed engine left, named
 # for it, and the picked files and update checks a killed run of LivePresenter left, keeping a running one's. When the
 # audience screen changes shape mid-recording, as a 4:3 projector is plugged in or out, the recording goes on showing
 # what the room sees, between black bars. An FFmpeg killed mid-recording leaves an H.264, HEVC or
@@ -88,6 +89,8 @@ record_api() {
     ${2:+--data-binary "$2"} "http://127.0.0.1:$port/v1/record"
 }
 status() { record_api GET > "$evidence/status-$1.json" 2>> "$log"; }
+# stopped_itself <name>: whether nothing records any more and status says why
+stopped_itself() { status "$1" && holds "$evidence/status-$1.json" 'r["recording"] is None and r["problem"]'; }
 # caught_up: whether the recording has sent frames to catch up and sends no more than a few a second beyond the clock's.
 caught_up() {
   status catch-a && hold 1 && status catch-b \
@@ -114,9 +117,9 @@ refused() {
 make -f lavfi -i "color=c=navy:s=640x360" -frames:v 1 "$files/logo.png"
 make -f lavfi -i "sine=frequency=660:sample_rate=48000:duration=120,volume=2.5" -ac 2 -c:a flac "$files/walk.flac"
 
-# start_engine [<log name>]: starts the engine on the scratch home and reads its port
+# start_engine [<log name>]: starts the engine on the scratch home, with the FFmpeg in $tools if set, and reads its port
 start_engine() {
-  HOME="$mac" TMPDIR="$sockets/" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/${1:-engine}.log" 2>&1 &
+  HOME="$mac" TMPDIR="$sockets/" LIVEPRESENTER_FFMPEG_DIR="${tools:-$ffmpeg_cache/bin}" "$engine" --home "$home" > "$evidence/${1:-engine}.log" 2>&1 &
   engine_pid=$!
   wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/${1:-engine}.log")"; exit 1; }
   port="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["port"])' "$home/engine.json")"
@@ -139,7 +142,7 @@ refused list "a body that isn't an object" POST 422 invalid_request '["audience"
 # record <format> <seconds>: records the audience screen for that long and leaves its file in $file
 record() {
   record_api POST "{\"format\":\"$1\"}" > "$evidence/start-$1.json" 2>> "$log" || { fail "starting a $1 recording: $(cat "$evidence/start-$1.json")"; return 1; }
-  wait_for --within 60 "$2 s of the $1 recording" "status going-$1 && holds '$evidence/status-going-$1.json' 'r[\"recording\"][\"seconds\"]>=$2'" "cat '$evidence/status-going-$1.json'" || return 1
+  wait_for --within 60 "$2 s of the $1 recording" "status going-$1 && holds '$evidence/status-going-$1.json' 'r[\"recording\"][\"seconds\"]>=$2'" "cat '$evidence/status-going-$1.json'" || { fail "the $1 recording never went $2 s: $(cat "$evidence/status-going-$1.json")"; return 1; }
   record_api DELETE > "$evidence/stop-$1.json" 2>> "$log" || { fail "stopping the $1 recording: $(cat "$evidence/stop-$1.json")"; return 1; }
   file="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["last_file"] or "")' "$evidence/stop-$1.json")"
   [ -s "$file" ] || { fail "no $1 movie after stop: $(cat "$evidence/stop-$1.json")"; return 1; }
@@ -299,16 +302,28 @@ if record_api POST '{"format":"h264"}' > "$evidence/start-crash.json" 2>> "$log"
   holds "$evidence/status-after-stop.json" 'r["recording"] is None' \
     && ok "an engine stopped on purpose mid-recording records nothing as it starts again" \
     || fail "an engine stopped on purpose started recording again: $(cat "$evidence/status-after-stop.json")"
+  # lost <name> <what>: the engine, started again after a crash mid-recording, records nothing and says why
+  lost() {
+    wait_for "the engine to say the recording was lost" "stopped_itself $1" "cat '$evidence/status-$1.json'" \
+      && ok "$2 says why the recording ended: $(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["problem"])' "$evidence/status-$1.json")" \
+      || fail "$2 says nothing of the recording: $(cat "$evidence/status-$1.json")"
+  }
+  setup_to /dev/null record_api POST '{}'
+  stop_pid -KILL "$engine_pid"
+  tools="$scratch/no-tools" start_engine engine-no-tools
+  lost no-tools "an engine that crashed and has no FFmpeg to record on with"
+  stop_pid "$engine_pid"
+  setup_to "$home/recording.json" printf '{'
+  start_engine engine-unreadable
+  lost unreadable "an engine that can't read what was recording as it crashed"
 else
   fail "couldn't start the recording a crash would end: $(cat "$evidence/start-crash.json")"
 fi
 
-# stopped_itself <name>: whether nothing records any more and status says why
-stopped_itself() { status "$1" && holds "$evidence/status-$1.json" 'r["recording"] is None and r["problem"]'; }
 # going_for <name> <seconds> <format>: starts a recording, waits until it has gone that long and leaves its file in $file
 going_for() {
   record_api POST "{\"format\":\"$3\"}" > "$evidence/start-$1.json" 2>> "$log" || { fail "starting the recording $1: $(cat "$evidence/start-$1.json")"; return 1; }
-  wait_for --within 60 "$2 s of the recording $1" "status going-$1 && holds '$evidence/status-going-$1.json' 'r[\"recording\"][\"seconds\"]>=$2'" "cat '$evidence/status-going-$1.json'" || return 1
+  wait_for --within 60 "$2 s of the recording $1" "status going-$1 && holds '$evidence/status-going-$1.json' 'r[\"recording\"][\"seconds\"]>=$2'" "cat '$evidence/status-going-$1.json'" || { fail "the recording $1 never went $2 s: $(cat "$evidence/status-going-$1.json")"; return 1; }
   file="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["recording"]["file"])' "$evidence/status-going-$1.json")"
 }
 # plays <name> <codec> <frames> <what>: whether $file still plays, with at least that many frames and its sound

@@ -7,7 +7,8 @@
 # Live again. Back in the show, a STREAM pill by On Air counts the time beside the REC pill, and the Live header still
 # fits Brightness and the transition button. End stream stops it without a warning, and the stub received
 # H.264 and AAC stereo that ffprobe reads. A stream whose encoder dies is named in the show, by On Air and in the
-# status bar, as stopped, with why; one ended while its server can't be reached warns of nothing. Forget takes
+# status bar, as stopped, with why, but one its engine streams on with after a
+# crash warns of nothing, unless the engine was gone for more than two minutes, when it is named too; one ended while its server can't be reached warns of nothing. Forget takes
 # the key out of the Keychain. No log or evidence holds the key, and no keychain dialog opens during the run.
 # Paths: ^crates/app/
 # Paths: ^crates/engine/src/stream\.rs$
@@ -52,7 +53,8 @@ stub() {
 }
 
 scratch_keychain "$keychain"
-start_engine LIVEPRESENTER_KEYCHAIN="$keychain" "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin" "LIVEPRESENTER_AUDIO_SINK=$scratch/sink.f32"
+stream_engine() { start_engine LIVEPRESENTER_KEYCHAIN="$keychain" "LIVEPRESENTER_FFMPEG_DIR=$ffmpeg_cache/bin" "LIVEPRESENTER_AUDIO_SINK=$scratch/sink.f32"; }
+stream_engine
 
 start_app main || { fail "the app never started: $(tail -3 "$evidence/app.log")"; exit 1; }
 ask opened 'await d.until(s=>s.link==="up"&&s.setupBtn);d.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=record]").click();await d.until(s=>s.pane&&s.health!=="")'
@@ -99,6 +101,24 @@ stop_pid -KILL $(pgrep -P "$engine_pid" -f "f32le -ac 2 -ar 48000 -i unix:")
 ask died 'await d.until(s=>s.warned!=="")'
 [ "$(ui died run)" = True ] && [[ "$(ui died warned)" == "Stream stopped: "?* ]] && [ "$(ui died pill)" = "STREAM stopped" ] && [ "$(ui died pillState)" = stopped ] && [ "$(ui died fits)" = True ] \
   && ok "a stream whose encoder dies is named in the show, by On Air and in the status bar: $(ui died warned)" || fail "a stream whose encoder died: $(cat "$evidence/died.json")"
+stop "$stub_pid"
+stub "$scratch/fourth.flv" || fail "the fourth RTMP stub never listened"
+ask fourth 'd.$("#stoppedOut").click();await d.until(s=>s.pane&&s.warned==="");d.$("#strBtn").click();await d.until(s=>s.state==="live");d.$(".modes [data-mode=run]").click();await d.until(s=>s.run&&s.pill.startsWith("STREAM 0:"))'
+wait_for "the engine to keep the live stream" '[ -s "$home/streaming.json" ]'
+stop_pid -KILL "$engine_pid"
+stop "$stub_pid"
+stub "$scratch/fifth.flv" || fail "the fifth RTMP stub never listened"
+stream_engine
+wait_for --within 40 "the engine to stream on" '"$cli" stream status > "$evidence/resumed-status.json" 2>> "$log" && holds "$evidence/resumed-status.json" "(r[\"streaming\"] or {}).get(\"state\")==\"live\" and r[\"streaming\"][\"seconds\"]>=6"' 'cat "$evidence/resumed-status.json"'
+ask resumed 'await d.until(s=>s.link==="up"&&s.pill.startsWith("STREAM 0:"));await d.hold(6000)'
+[ "$(ui resumed run)" = True ] && [ "$(ui resumed warned)" = "" ] && [[ "$(ui resumed pill)" == "STREAM 0:"* ]] \
+  && ok "a stream its engine streams on with after a crash warns of nothing: $(ui resumed pill)" || fail "a stream whose engine came back: $(cat "$evidence/resumed-status.json" "$evidence/resumed.json")"
+stop_pid -KILL "$engine_pid"
+setup touch -t "$(date -v-3M +%Y%m%d%H%M.%S)" "$home/streaming.json"
+stream_engine
+ask cut-off 'await d.until(s=>s.link==="up"&&s.warned!=="")'
+[ "$(ui cut-off run)" = True ] && [ "$(ui cut-off warned)" = "Stream stopped: LivePresenter stopped unexpectedly" ] && [ "$(ui cut-off pill)" = "STREAM stopped" ] && [ "$(ui cut-off pillState)" = stopped ] \
+  && ok "one whose engine was gone for three minutes is named as stopped once it is back: $(ui cut-off warned)" || fail "a stream whose engine was gone too long: $(cat "$evidence/fourth.json" "$evidence/cut-off.json")"
 stop "$stub_pid"
 ask unreached 'd.$("#stoppedOut").click();await d.until(s=>s.pane&&s.warned==="");d.$("#strBtn").click();await d.until(s=>s.btn==="End stream"&&/refused|reach/.test(s.health));d.$("#strBtn").click();await d.until(s=>s.btn==="Go live"&&s.ready);await d.hold(1500)'
 [ "$(ui unreached warned)" = "" ] && [ "$(ui unreached health)" = "Ready to go live" ] && ok "ended while its server can't be reached, a stream warns of nothing" || fail "a stream ended while its server can't be reached: $(cat "$evidence/unreached.json")"

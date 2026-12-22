@@ -41,6 +41,7 @@ const DISK_SPARE: u64 = 500_000_000;
 /// How often a recording looks at that, and has the disk hold what is written so far.
 const DISK_EVERY: Duration = Duration::from_secs(2);
 const DISK_FULL: &str = "the disk is almost full";
+pub(crate) const CUT_OFF: &str = "LivePresenter stopped unexpectedly";
 
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -245,27 +246,33 @@ impl Recorder {
         Ok(self.status())
     }
 
+    /// Has the status name `why` the last one stopped, unless another is going by now.
+    pub(crate) fn cut_off(&self, why: String) {
+        let mut state = self.inner.lock();
+        if state.job.is_none() {
+            state.problem = Some(why);
+        }
+    }
+
     /// Records on in a new file when a recording was going as the engine last stopped without
     /// meaning to, as in a crash, naming the file the crash ended as the last one. Says whether
     /// one started.
     pub fn resume(&self, tools: Option<&Tools>, size: (u32, u32)) -> bool {
         let kept = match std::fs::read(&self.inner.kept) {
-            Ok(bytes) => bytes,
             Err(error) if error.kind() == ErrorKind::NotFound => return false,
-            Err(error) => {
-                tracing::warn!(%error, "couldn't read the recording that was going");
-                return false;
-            }
+            kept => kept.ok(),
         };
-        let Ok(going) = serde_json::from_slice::<Going>(&kept) else {
+        let Some(going) = kept.and_then(|kept| serde_json::from_slice::<Going>(&kept).ok()) else {
             tracing::warn!("the recording that was going can't be read; it isn't started again");
             self.inner.forget();
+            self.cut_off(CUT_OFF.to_owned());
             return false;
         };
         self.inner.lock().last_file = Some(going.file.clone());
         let Some(tools) = tools else {
             tracing::warn!(file = %going.file.display(), "the engine stopped mid-recording and has no FFmpeg to record on with");
             self.inner.forget();
+            self.cut_off(format!("{CUT_OFF} and has no FFmpeg to record on with"));
             return false;
         };
         let start = RecordStart {

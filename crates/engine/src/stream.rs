@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use crate::ffmpeg::{Encode, Tools};
 use crate::keychain::Item;
-use crate::record::Recorder;
+use crate::record::{CUT_OFF, Recorder};
 use crate::rtmp::{Health, Target};
 use crate::settings::Store;
 
@@ -323,8 +323,8 @@ impl Streamer {
     }
 
     /// Streams on when a stream was live moments before the engine stopped without meaning to, as
-    /// in a crash. Says whether one started.
-    pub fn resume(&self, tools: &Tools, size: (u32, u32)) -> bool {
+    /// in a crash, and has the status say it was cut off when it can't. Says whether one started.
+    pub fn resume(&self, tools: Option<&Tools>, size: (u32, u32)) -> bool {
         let Ok(kept) = std::fs::read(&self.crashed) else {
             return false;
         };
@@ -332,18 +332,25 @@ impl Streamer {
             .and_then(|meta| meta.modified())
             .ok()
             .and_then(|at| at.elapsed().ok());
-        forget_crashed(&self.crashed);
         let Some(gone) = gone.filter(|gone| *gone <= RESUME_WITHIN) else {
             tracing::warn!("the engine stopped mid-stream too long ago to stream on");
+            self.tap.cut_off(CUT_OFF.to_owned());
             return false;
         };
+        forget_crashed(&self.crashed);
         let started = serde_json::from_slice(&kept)
             .map_err(|error| Refusal::Failed(error.to_string()))
-            .and_then(|start| self.start(tools, start, size));
+            .and_then(|start| {
+                let tools = tools
+                    .ok_or_else(|| Refusal::Failed("there is no FFmpeg to stream with".into()))?;
+                self.start(tools, start, size)
+            });
         match started {
             Ok(_) => tracing::warn!(?gone, "the engine stopped mid-stream; streaming on"),
             Err(ref refusal) => {
                 tracing::warn!(%refusal, "the engine stopped mid-stream and couldn't stream on");
+                self.tap
+                    .cut_off(format!("{CUT_OFF} and couldn't stream on: {refusal}"));
             }
         }
         started.is_ok()
