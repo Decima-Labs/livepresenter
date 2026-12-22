@@ -140,7 +140,7 @@ async function keepClearGroups(groups, deleted = null, box = $("#cgErr")) {
   renderClearGroupSheet();
   let kept = false;
   try {
-    await saveSettings({ ...app.settings, clear_groups: groups });
+    await saveSettings({ clear_groups: groups });
     kept = true;
     if (deleted !== null && deleted === cgs.opened) newClearGroup();
   } catch (fault) {

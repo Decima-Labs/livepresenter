@@ -85,8 +85,13 @@ audience() { "$cli" screens displays 2>> "$log" | python3 -I -c 'import json,sys
 waiting="a['on'] is None and a['chosen'].get('connected') is False"
 to_screens='openWelcome();await d.until(s=>s.welcome&&s.ways.length===3);d.$("[data-way=pco]").click();await d.until(s=>s.title==="Your screens"&&s.use)'
 use='d.$("#welcomeUse").click();await d.until(s=>!s.welcome||s.err!=="")'
+ask late "$to_screens"
 setup_to "$scratch/displays.json" printf '[%s,%s]\n' "$mac" "$projector"
 wait_for "EPSON PJ to fill by itself" 'audience "a[\"on\"] == \"2\""' '"$cli" screens displays'
+ask late-in 'await d.until(s=>s.picks.some(([screen,on])=>screen==="audience"&&on==="display:2"));window.onTop=[d.$("#welcomeScreensWhy").textContent];d.$("#welcomeSkip").click()'
+[ "$(ui late picks)" = '[["audience", "window"], ["stage", "off"]]' ] && [[ "$(ui late-in onTop)" == *"Found EPSON PJ."* ]] \
+  && ok "EPSON PJ plugged in while the screens step is up is found and suggested for the audience screen at once" \
+  || fail "EPSON PJ plugged in while the screens step is up: $(cat "$evidence/late.json") then $(cat "$evidence/late-in.json")"
 ask fills "$to_screens"
 setup_to "$scratch/displays.json" printf '[%s]\n' "$mac"
 wait_for "the engine to see EPSON PJ unplugged" 'audience "$waiting"' '"$cli" screens displays'

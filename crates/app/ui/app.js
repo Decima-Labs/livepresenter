@@ -18,9 +18,9 @@ const CANVAS_PX_PER_CQW = 19.2;
 const SHELVES = ["playlists", "songs", "bibles", "media"];
 const SHELF_EMPTY = {
   playlists: ["No playlists yet", "Make one with New playlist below, then open a song, passage or picture and choose Add to playlist."],
-  songs: ["No songs yet", "Bring them over from ProPresenter: choose Import below, then Bring over from ProPresenter, and pick your ProPresenter folder."],
+  songs: ["No songs yet", "Bring them over from ProPresenter: choose Import at the top, then Bring over from ProPresenter, and pick your ProPresenter folder."],
   bibles: ["No Bibles yet", "Import a translation in Setup, under Bibles."],
-  media: ["No media yet", "Bring in pictures, videos or a PowerPoint with Import below."],
+  media: ["No media yet", "Bring in pictures, videos or a PowerPoint with Import at the top."],
   audio: ["No audio yet", "Bring in walk-in music or sound effects with Import audio below."],
 };
 const NO_AUDIO = { playing: null, media: [], crossfade_ms: 0, repeat: false, fading_out: false, paused: false };
@@ -1691,7 +1691,8 @@ function renderBin() {
   const inputs = sound ? [] : (app.inputs ?? []).map((input) => binCard({ kind: "input", input: input.input }, "Live input", "input"));
   const media = shelfList("media").filter((item) => (item.kind === "audio") === sound).map((item) => binCard({ kind: "media", media: item.id }, item.kind[0].toUpperCase() + item.kind.slice(1), item.kind, item));
   const cards = [...inputs, ...media];
-  $("#binTiles").replaceChildren(cards.length ? el("div", { className: "bin" }, ...cards)
+  const fault = !sound && app.inputsFault ? [el("p", { className: "fault", role: "status" }, faultText(app.inputsFault))] : [];
+  $("#binTiles").replaceChildren(...fault, cards.length ? el("div", { className: "bin" }, ...cards)
     : emptyState(sound ? "No sound yet" : "No pictures or video yet", "Drag files here from the Finder to bring them into the library."));
   markShelf();
 }
@@ -2610,7 +2611,7 @@ function buildPick() {
   if (picture) $("#propMove").value = propMoves()[cue.media] ?? "";
   const shelved = picture && app.props.includes(cue.media);
   $("#propSet").textContent = shelved ? "Remove from props" : "Add to props";
-  $("#propSet").title = shelved ? "Take this picture off the props shelf in the Live column" : "Put this picture on the props shelf in the Live column, to show above the slides";
+  $("#propSet").title = shelved ? "Take this picture off the media bin's Props tab" : "Put this picture on the media bin's Props tab, to show above the slides";
   const from = app.pick.from;
   const count = from ? named("playlists", from.playlist)?.items.length ?? 0 : 0;
   $("#plItemCtl").hidden = !from;
@@ -2657,7 +2658,7 @@ function buildPick() {
     const card = el("button", { className: `card${mark}`, type: "button" },
       slideCard(s),
       el("span", { className: "cap" }, el("span", { className: "n" }, String(i + 1)), ...(chip ? [chip] : []), ...(labels[i] ? [el("span", { className: "lbl" }, labels[i])] : []), ...(ownMoves[i] ? [el("span", { className: "mv", title: `Its own transition, in place of every ${sectionLabel(groups[i])} slide's` }, moveText(ownMoves[i]))] : []), ...(fires[i] ? [macroMark(fires[i], "as the slide goes up")] : []), el("span", { className: "tx" }, (face.text ?? "").split("\n")[0])));
-    if (chip) card.style.setProperty("--gc", chip.style.getPropertyValue("--gc"));
+    if (chip) for (const part of ["--gc", "--gi"]) card.style.setProperty(part, chip.style.getPropertyValue(part));
     card.dataset.index = String(i);
     if (app.pick.kind === "cue" && quickable(cue)) card.append(editPencil(i));
     offCard(card, off.includes(i));
@@ -2914,7 +2915,9 @@ function pickWords() {
 
 // Read apart from the library: listing the Mac's cameras asks FFmpeg, too slow to hold up every shelf.
 async function loadInputs() {
-  app.inputs = await invoke("inputs").then((body) => body.inputs, () => []);
+  const read = await invoke("inputs").catch((fault) => ({ fault }));
+  app.inputs = read.inputs ?? app.inputs ?? [];
+  app.inputsFault = read.fault;
   app.loaded += 1;
   renderShelf();
 }
@@ -2922,10 +2925,10 @@ async function loadInputs() {
 // Every settings write goes through here. A library read under way while the engine keeps one may hold the
 // settings from before it, and drawing those undoes it, such as Per slide going back to Whole passage, so
 // loadLibrary drops that read and this reads the library again once the write is answered.
-async function saveSettings(settings) {
+async function saveSettings(change) {
   app.settingsWrites += 1;
   try {
-    app.settings = await invoke("settings_set", { settings });
+    app.settings = await invoke("settings_change", { change });
     return app.settings;
   } finally {
     app.settingsWrites -= 1;
@@ -3002,7 +3005,7 @@ function offerWelcome() {
 
 async function openWelcome() {
   if ($("#sheetKeys").open) $("#sheetKeys").close();
-  const welcome = { step: "start", folders: null, then: null, picks: null, busy: false };
+  const welcome = { step: "start", folders: null, then: null, picks: null, picked: {}, busy: false };
   app.welcome = welcome;
   tuckWelcome(false);
   $("#welcome").hidden = false;
@@ -3070,6 +3073,19 @@ function suggestScreens() {
   };
 }
 
+const connected = (place) => app.displays?.displays?.some((d) => `display:${d.id}` === place);
+
+// A projector plugged in while the card is open is suggested at once, beside what was picked by hand.
+function welcomeDisplays() {
+  const welcome = app.welcome;
+  if (welcome?.step !== "screens" || welcome.busy || app.displays.fault) return;
+  const seen = JSON.stringify([app.displays.displays, app.displays.screens]);
+  if (welcome.seen === seen) return;
+  const picked = Object.entries(welcome.picked).filter(([, place]) => !place.startsWith("display:") || connected(place));
+  Object.assign(welcome, { seen, picks: { ...suggestScreens(), ...Object.fromEntries(picked) } });
+  renderWelcome();
+}
+
 async function welcomeScreens(then = null) {
   const welcome = app.welcome;
   if (!welcome) return;
@@ -3077,7 +3093,7 @@ async function welcomeScreens(then = null) {
   renderWelcome();
   await loadDisplays();
   if (app.welcome !== welcome) return;
-  welcome.picks = suggestScreens();
+  welcome.picks ??= suggestScreens();
   renderWelcome();
 }
 
@@ -3088,7 +3104,7 @@ function welcomeScreenRow(screen, label) {
     el("option", { value: "off" }, "Not shown"));
   select.dataset.welcomeScreen = screen;
   select.value = app.welcome.picks[screen] ?? "off";
-  select.addEventListener("change", () => { app.welcome.picks[screen] = select.value; });
+  select.addEventListener("change", () => { app.welcome.picks[screen] = app.welcome.picked[screen] = select.value; });
   return el("div", {}, el("span", { className: "k grow" }, label), select);
 }
 
@@ -3103,14 +3119,14 @@ function renderWelcome() {
   $("#welcomeUse").disabled = welcome.busy || !welcome.picks;
   $("#welcomeSkip").textContent = screens ? "Skip" : "Skip for now";
   if (!screens) $("#welcomeWays").replaceChildren(...welcomeWays(welcome.folders));
-  const fault = screens ? app.displays?.fault : null;
+  const fault = screens ? app.displayRefused?.fault ?? app.displays?.fault : null;
   $("#welcomeErr").hidden = !fault;
   $("#welcomeErr").textContent = fault ? faultText(fault) : "";
   if (!screens) return;
   const others = (app.displays?.displays ?? []).filter((d) => !d.main);
   $("#welcomeScreensWhy").textContent = !welcome.picks ? "Looking for screens…"
-    : !others.length && mirroring() ? `${MIRRORING} Then open this again from Help.`
-    : !others.length ? "Only this Mac's screen is connected. Plug in the projector, then open this again from Help."
+    : !others.length && mirroring() ? `${MIRRORING} The projector then shows here.`
+    : !others.length ? "Only this Mac's screen is connected. Plug in the projector and it shows here."
       : `Found ${others.map((d) => d.name).join(" and ")}. Change any before you use them.`;
   const rows = welcome.picks ? [["audience", "Audience screen"], ["stage", "Stage screen"]].filter(([screen]) => placeOf(screen) !== null) : [];
   $("#welcomeScreenList").replaceChildren(...rows.map(([screen, label]) => welcomeScreenRow(screen, label)));
@@ -3125,11 +3141,10 @@ async function welcomeUse() {
   // it later says so instead of moving the screen onto whatever display is left. One unplugged
   // since can't be chosen, so a screen already waiting for it goes on waiting.
   await loadDisplays();
-  const connected = (value) => app.displays?.displays?.some((d) => `display:${d.id}` === value);
   for (const [screen, value] of Object.entries(welcome.picks)) {
     if (!value || (value === placeOf(screen) && !connected(value))) continue;
     await displayChoose(screen, value.startsWith("display:") ? { to: "display", display: value.slice("display:".length), full_screen: true } : { to: value });
-    if (app.displays?.fault) {
+    if (app.displayRefused) {
       welcome.busy = false;
       renderWelcome();
       return;
@@ -3155,7 +3170,7 @@ async function closeWelcome() {
   }
   if (!app.settings || app.settings.welcomed) return;
   try {
-    await saveSettings({ ...app.settings, welcomed: true });
+    await saveSettings({ welcomed: true });
   } catch (fault) {
     showError(faultText(fault));
   }
@@ -3171,20 +3186,27 @@ new ResizeObserver(markMore).observe($(".livecol"));
 for (const child of $(".livecol").children) new ResizeObserver(markMore).observe(child);
 
 function renderLink() {
+  const why = app.link === "down" ? app.notice?.trouble : "";
+  const old = app.link === "up" && app.notice?.old;
   const states = {
     looking: ["off", "Starting", "Starting the screens"],
-    up: ["", "Connected", "Screens running"],
-    down: ["off", "Screens stopped", app.restarts ? "Screens stopped. Starting them again" : "Screens stopped. Quit LivePresenter and open it again"],
+    up: ["", "Connected", old ? "Screens still run the version before. The new one takes over once nothing is live and the outputs are off" : "Screens running"],
+    down: why ? ["fail", "Screens can't start", `Screens can't start: ${why}`] : ["off", "Screens stopped", app.restarts ? "Screens stopped. Starting them again" : "Screens stopped. Quit LivePresenter and open it again"],
     refused: ["fail", "Not allowed", "This window isn't allowed to run the screens"],
     badToken: ["fail", "Key isn't valid", "The access key LivePresenter started with isn't valid"],
     lost: ["fail", "Not answering", app.restarts ? "Screens not answering" : "Screens not answering. Quit LivePresenter and open it again"],
   };
-  $("#restartEngine").hidden = !app.restarts || (app.link !== "down" && app.link !== "lost");
+  $("#restartEngine").hidden = !app.restarts || (app.link !== "down" && app.link !== "lost" && !old);
+  $("#troubleShow").hidden = !why;
+  if (why) app.hearing = true;
+  if (why) announce("trouble", `The screens can't start: ${why}`, true);
+  else heard.delete("trouble");
   const [dot, chip, foot] = states[app.link];
   $("#linkDot").className = `dot ${dot}`;
   $("#footDot").className = `dot ${dot}`;
   put($("#linkText"), chip);
   put($("#footText"), foot);
+  $("#footText").title = foot;
   $("#link").dataset.state = app.link;
   renderSyncFoot();
   renderOutputs();
@@ -3206,7 +3228,7 @@ function renderThemes() {
 
 function livePicture(shown, frame) {
   const words = shown && (app.live.type === "text" || app.live.slide?.kind === "text") ? shown.text : "";
-  const picture = slide(words, shown ? themeById(shown.theme) : null, shown ? "" : app.live !== null ? "Nothing on screen\nClick a slide to put it up" : "Not connected\nThe engine isn't answering");
+  const picture = slide(words, shown ? themeById(shown.theme) : null, shown ? "" : app.live !== null ? "Nothing on screen\nClick a slide to put it up" : app.notice?.trouble ? `The screens can't start\n${app.notice.trouble}` : "Not connected\nThe engine isn't answering");
   if (frame) picture.append(frameCanvas(frame));
   return picture;
 }
@@ -3227,7 +3249,7 @@ function renderLive() {
   // Until the engine's picture of the new slide is decoded, the monitor keeps the one before, as the
   // screens do. A picture's name is never drawn in its place: the screens never show it.
   const held = shown && !frame && $("#program canvas.frame");
-  if (!held && !unchanged("program", liveKey(), frame)) $("#program").replaceChildren(livePicture(shown, frame));
+  if (!held && !unchanged("program", liveKey() + (app.notice?.trouble ?? ""), frame)) $("#program").replaceChildren(livePicture(shown, frame));
   const theme = shown && themeById(shown.theme);
   fill($("#whatson"), JSON.stringify([frozen, shown?.what, theme?.name, wordsOff("audience"), known]), () => (frozen
     ? [el("b", {}, "Frozen."), " Turn Freeze off to send changes."]
@@ -5078,8 +5100,16 @@ function groupKind(id) {
 // A group the song gives a colour of its own shows in it; the rest take their kind's.
 function groupChip(id, className = "", tag = "span", sections = null) {
   const chip = el(tag, { className }, sectionLabel(id));
-  chip.style.setProperty("--gc", sections?.find((s) => s.id === id)?.color ?? `var(--g-${groupKind(id)})`);
+  const own = sections?.find((s) => s.id === id)?.color;
+  chip.style.setProperty("--gc", own ?? `var(--g-${groupKind(id)})`);
+  if (own) chip.style.setProperty("--gi", inkOn(own));
   return chip;
+}
+
+// The caption ink that reads best on a colour, black or white: they contrast alike at a luminance of 0.18.
+function inkOn(colour) {
+  const [r, g, b] = colour.match(/[\da-f]{2}/gi).map((part) => (parseInt(part, 16) / 255) ** 2.2);
+  return 0.2126 * r + 0.7152 * g + 0.0722 * b < 0.18 ? "var(--screen-ink)" : "var(--group-ink)";
 }
 
 const EDIT_SCREENS = {
@@ -6749,9 +6779,8 @@ $("#themeUsePlaylist").addEventListener("click", () => useTheme("playlist"));
 $("#themeEditBtn").addEventListener("click", () => { const theme = themeById(app.themeUse); if (theme) editTheme(theme); });
 
 async function setSongTheme(theme) {
-  const { song_theme: _, ...rest } = app.settings ?? {};
   try {
-    await saveSettings({ ...rest, ...(theme ? { song_theme: theme } : {}) });
+    await saveSettings({ song_theme: theme || null });
     if (app.pick.kind === "cue" && app.pick.cue?.kind === "song") loadSlides(app.pick.cue);
   } catch (fault) {
     toast(`The songs' theme wasn't changed: ${faultText(fault)}`);
@@ -7171,7 +7200,7 @@ function keepPeople(people) {
 
 async function keepSettings(change, what) {
   try {
-    await saveSettings({ ...app.settings, ...change });
+    await saveSettings(change);
   } catch (fault) {
     toast(`${what} wasn't changed: ${faultText(fault)}`);
   }
@@ -7791,9 +7820,10 @@ function stageKey() {
   return JSON.stringify([liveKey(), app.timers[0]?.text ?? null, Math.floor(Date.now() / 60000), app.mode === "setup"]);
 }
 
-async function loadStage(key) {
+async function loadStage(key, shows) {
   let url;
   let two = null;
+  app.stageLoading = true;
   try {
     url = await pngFrame("stage_frame");
     if (app.mode === "setup") two = await pngFrame("stage_frame", { screen: "stage_two" });
@@ -7801,8 +7831,11 @@ async function loadStage(key) {
     if (url) dropFrame(url);
     if (app.stageFor === key) app.stageFor = "";
     return;
+  } finally {
+    app.stageLoading = false;
   }
-  if (app.stageFor !== key) {
+  if (liveKey() !== shows) {
+    if (app.stageFor === key) app.stageFor = "";
     dropFrame(url);
     if (two) dropFrame(two);
     return;
@@ -7921,11 +7954,11 @@ async function loadLiveSlides(cue, key) {
 
 function followLive() {
   if (app.link !== "up" || app.live === null) return;
-  if (app.stageFor !== stageKey()) {
+  if (app.stageFor !== stageKey() && !app.stageLoading) {
     app.stageFor = stageKey();
-    loadStage(app.stageFor);
+    loadStage(app.stageFor, liveKey());
   }
-  // A playing video asks for a new picture every poll, so each waits for the last; on a busy Mac
+  // A playing video or a running timer asks for a new picture every poll, so each waits for the last; on a busy Mac
   // a picture can take longer than a poll, and asking again would only queue more.
   const words = frameKey(app.wordsShow);
   if (app.wordsFor !== words && !app.wordsLoading) {
@@ -8121,7 +8154,7 @@ async function logoFromFile(file) {
 async function setLogo(media) {
   const up = logoLive() ? app.logo : null;
   try {
-    await saveSettings({ ...app.settings, logo: media });
+    await saveSettings({ logo: media });
     app.logo = media;
     if (up && up !== media) {
       if (media) await send({ area: "live", type: "show_prop", media });
@@ -8250,7 +8283,7 @@ function wentUpBeside(state) {
 function took(state) {
   // After a clear, Next goes on from the slide it took off, as Space does in ProPresenter.
   if (app.live?.type === "cue" && state?.live?.type === "nothing") app.resume = app.live;
-  else if (state?.live?.type !== "nothing") app.resume = null;
+  else if (state && state.live?.type !== "nothing") app.resume = null;
   const now = state?.live;
   if (now?.type === "cue" && !now.from && (now.cue.kind === "media" || now.cue.kind === "input")) app.setAside = app.live?.type === "cue" && app.live.from ? app.live : app.setAside;
   else if (now?.type === "cue" || now?.type === "text") app.setAside = null;
@@ -8278,6 +8311,7 @@ function took(state) {
 async function poll() {
   if (app.polling) return;
   app.polling = true;
+  invoke("engine_notice").then((notice) => { app.notice = notice; }, () => {});
   const epoch = app.epoch;
   const was = app.link;
   try {
@@ -8958,13 +8992,16 @@ async function loadDisplays() {
   }
   renderSetup();
   renderLost();
+  welcomeDisplays();
 }
 
 async function displayChoose(screen, placement) {
+  app.displayRefused = null;
+  renderSetup();
   try {
     app.displays = await invoke("screen_display_choose", { choice: { screen, placement } });
   } catch (fault) {
-    app.displays = { ...app.displays, fault };
+    app.displayRefused = { screen, fault };
   }
   renderSetup();
   renderLost();
@@ -8998,7 +9035,7 @@ function displayPicker(screen, up) {
   return el("div", { className: "shows-on" },
     el("div", { className: "pattern" }, el("span", { className: "k small" }, "Shows on"), select, full),
     ...(why ? [el("p", { className: "small", role: "status" }, why)] : []),
-    ...(displays.fault ? [el("p", { className: "fault", role: "status" }, faultText(displays.fault))] : []));
+    ...(app.displayRefused?.screen === screen ? [el("p", { className: "fault", role: "status" }, faultText(app.displayRefused.fault))] : []));
 }
 
 async function loadSound() {
@@ -9106,7 +9143,7 @@ async function loadHeard() {
 // The speech model's state in words, or none once it's ready.
 function speechText(speech) {
   switch (speech?.state) {
-    case "fetching": return `Getting the speech model, once: ${speech.percent}%`;
+    case "fetching": return `Getting the speech model, once: ${speech.percent}% of 574 MB`;
     case "loading": return "Loading the speech model…";
     case "failed": return `The speech model isn't ready: ${speech.why}`;
     default: return null;
@@ -9158,6 +9195,7 @@ async function singerChoose(event) {
   try {
     app.singer = await invoke("singer_choose", { choice: { device: input.value || null, channel } });
   } catch (fault) {
+    delete input.dataset.drawn;
     $("#singerErr").textContent = faultText(fault);
     $("#singerErr").hidden = false;
   }
@@ -9174,6 +9212,7 @@ async function soundChoose(event) {
   try {
     app.sound = await invoke("audio_output_choose", { choice: { device: output.value || null, video, pair } });
   } catch (fault) {
+    delete output.dataset.drawn;
     $("#soundErr").textContent = faultText(fault);
     $("#soundErr").hidden = false;
   }
@@ -9181,30 +9220,35 @@ async function soundChoose(event) {
   renderLost();
 }
 
-// A projector or sound output chosen for the service that is unplugged, named in the status bar in every mode,
-// so the operator in Run learns the room went dark or silent without opening Setup.
+// A projector or sound output chosen for the service that is unplugged, or a DeckLink or NDI output that
+// failed, named in the status bar in every mode, so the operator in Run learns the room went dark or silent without opening Setup.
 function lostOutputs() {
   if (app.link !== "up") return [];
   const screens = (app.displays?.screens ?? [])
     .filter((s) => s.chosen.to === "display" && !s.chosen.connected)
-    .map((s) => ({ name: s.chosen.name, gone: mirroring() ? "can't be used while macOS mirrors this Mac's screen" : "unplugged", what: `the ${SCREEN_NAMES[s.screen] ?? s.screen} screen shows nowhere`, pane: "screens" }));
+    .map((s) => ({ line: `${s.chosen.name} ${mirroring() ? "can't be used while macOS mirrors this Mac's screen" : "unplugged"}: the ${SCREEN_NAMES[s.screen] ?? s.screen} screen shows nowhere`, pane: "screens" }));
   const sound = [[app.sound?.chosen, "nothing plays"], [app.sound?.video, "video sound doesn't play"]]
     .filter(([chosen]) => chosen && !chosen.connected)
-    .map(([chosen, what]) => ({ name: chosen.name, gone: "unplugged", what, pane: "sound" }));
+    .map(([chosen, what]) => ({ line: `${chosen.name} unplugged: ${what}`, pane: "sound" }));
+  const sent = Object.keys(OUTPUT_SCREENS).flatMap((screen) => screenOutputs(screen) ?? [])
+    .filter((o) => o.problem && !o.starting)
+    .map((o) => ({ line: `${o.text} isn't sending: ${o.problem}`, pane: o.pane }));
   const input = app.lostInput;
-  const inputs = input ? [{ name: cueLabel(input.cue), gone: "stopped sending", what: "it goes back up when it sends again", pane: "screens" }] : [];
-  return [...inputs, ...screens, ...sound];
+  const inputs = input ? [{ line: `${cueLabel(input.cue)} stopped sending: it goes back up when it sends again`, pane: "screens" }] : [];
+  return [...inputs, ...screens, ...sent, ...sound];
 }
+
+const LOST_PANES = { screens: "Screens & outputs", sound: "Sound", decklink: "DeckLink", ndi: "NDI" };
 
 function renderLost() {
   const lost = lostOutputs();
   const button = $("#lostOut");
   button.hidden = !lost.length;
-  const lines = lost.map((l) => `${l.name} ${l.gone}: ${l.what}`);
-  if (app.link === "up") announce("lost", lines.length ? lines.join(". ") : "Every output is plugged in again");
+  const lines = lost.map((l) => l.line);
+  if (app.link === "up") announce("lost", lines.length ? lines.join(". ") : "Every output works again");
   if (!lost.length) return;
   put(button.querySelector("[data-text]"), lines.length === 1 ? lines[0] : `${lines[0]} (and ${lines.length - 1} more)`);
-  button.title = [...lines, `Opens Setup › ${lost[0].pane === "sound" ? "Sound" : "Screens & outputs"}`].join("\n");
+  button.title = [...lines, `Opens Setup › ${LOST_PANES[lost[0].pane]}`].join("\n");
   button.dataset.pane = lost[0].pane;
 }
 
@@ -9245,10 +9289,10 @@ function screenOutputs(screen) {
     if (!sent) continue;
     const name = dlOutputs().find((o) => o.persistent_id === sent.output)?.display_name ?? "DeckLink";
     const how = feed === "overlay" ? (sent.keying === "external" ? "fill + key" : "keyed over its input") : DL_CONNECTIONS[sent.connection] ?? sent.connection;
-    list.push({ text: `${name} ${how}`, problem: sent.running ? null : sent.problem ?? "Starting" });
+    list.push({ text: `${name} ${how}`, problem: sent.running ? null : sent.problem ?? "Starting", starting: !sent.problem, pane: "decklink" });
   }
   for (const sender of out.ndi.senders) {
-    if (ndi.includes(sender.feed)) list.push({ text: `NDI “${sender.name}”`, problem: sender.problem });
+    if (ndi.includes(sender.feed)) list.push({ text: `NDI “${sender.name}”`, problem: sender.problem, pane: "ndi" });
   }
   return list;
 }
@@ -9268,6 +9312,7 @@ function renderOutputs() {
     button.title = [...problems, "Opens Setup › Screens & outputs"].join("\n");
   }
   renderSetup();
+  renderLost();
 }
 
 const DL_FEEDS = ["audience", "overlay"];
@@ -9309,7 +9354,7 @@ function dlState(sent) {
   return [`Sending, ${count(health.frames_late)} late, ${count(health.frames_dropped)} dropped`, DL_REFERENCE[health.reference]].filter(Boolean).join(", ");
 }
 
-// fill puts the engine's choices in the pickers; a refresh leaves what the operator is picking alone.
+// fill puts the engine's choices in every row; a refresh leaves a row the operator is picking in alone.
 async function loadDecklink(fill) {
   try {
     app.decklink = await invoke("decklink");
@@ -9322,15 +9367,22 @@ async function loadDecklink(fill) {
 function renderDecklink(fill) {
   const dl = app.decklink;
   if (!dl) return;
-  // A card added or gone, or the engine restarted without one, changes what each picker offers.
-  const outputs = dlOutputs().map((o) => o.persistent_id).join();
-  const changed = outputs !== app.decklinkOutputs;
-  app.decklinkOutputs = outputs;
+  // A card added or gone, or the engine restarted without one, changes what each picker offers. A read
+  // that failed says nothing about the cards, so the pickers stay as they are.
+  const outputs = dlOutputs();
+  const offered = dl.fault ? app.decklinkOutputs : outputs.map((o) => o.persistent_id).join();
+  const changed = offered !== app.decklinkOutputs;
+  app.decklinkOutputs = offered;
   const cards = dl.report?.cards ?? [];
   $("#dlCard").textContent = dl.fault ? faultText(dl.fault) : dlWords(dl.report.unavailable) ?? (cards.length ? cards.map((c) => c.model).join(", ") : "No DeckLink card found");
   for (const feed of DL_FEEDS) {
-    if (fill || changed) dlRow(feed, fill ? dl.status?.[feed] ?? { output: "" } : {});
-    $(`#dlForm [data-feed=${feed}] [data-state]`).textContent = dlState(dl.status?.[feed]);
+    const row = $(`#dlForm [data-feed=${feed}]`);
+    const at = row.querySelector("[data-field=output]").value;
+    if (!dl.fault && (fill || changed)) {
+      if (fill || (at && !outputs.some((o) => o.persistent_id === at))) delete row.dataset.picked;
+      dlRow(feed, row.dataset.picked ? {} : dl.status?.[feed] ?? { output: "" });
+    }
+    row.querySelector("[data-state]").textContent = dlState(dl.status?.[feed]);
   }
 }
 
@@ -9339,7 +9391,8 @@ async function dlSave(event) {
   $("#dlErr").hidden = true;
   const sent = app.decklink?.status ?? {};
   const chosen = {};
-  for (const feed of DL_FEEDS) {
+  const picked = DL_FEEDS.filter((feed) => $(`#dlForm [data-feed=${feed}]`).dataset.picked);
+  for (const feed of picked) {
     const row = $(`#dlForm [data-feed=${feed}]`);
     const value = (field) => row.querySelector(`[data-field=${field}]`)?.value;
     chosen[feed] = !value("output") ? null : feed === "overlay"
@@ -9353,7 +9406,7 @@ async function dlSave(event) {
     return Object.keys(now).every((key) => was[key] === now[key]);
   };
   // Stops go first, so an output freed by one screen is there for the other.
-  const steps = [...DL_FEEDS.filter((f) => !same(f) && !chosen[f]), ...DL_FEEDS.filter((f) => !same(f) && chosen[f])];
+  const steps = [...picked.filter((f) => !same(f) && !chosen[f]), ...picked.filter((f) => !same(f) && chosen[f])];
   try {
     for (const feed of steps) app.decklink.status = await invoke(`decklink_${feed}`, { choice: chosen[feed] });
   } catch (fault) {
@@ -9466,7 +9519,8 @@ async function pcoDo(work) {
   app.pco = { ...app.pco, busy: true, error: null, done: null };
   renderPco();
   try {
-    Object.assign(app.pco, await work());
+    const got = await work();
+    Object.assign(app.pco, got);
   } catch (fault) {
     app.pco.error = fault;
   }
@@ -9674,9 +9728,8 @@ async function saveLicence() {
     sheetError($("#licenceErr"), { detail: "A CCLI licence number is 1 to 99999999" });
     return;
   }
-  const { ccli_licence: _, ...rest } = app.settings ?? {};
   try {
-    await saveSettings({ ...rest, ...(typed ? { ccli_licence: number } : {}) });
+    await saveSettings({ ccli_licence: typed ? number : null });
     $("#licenceNote").textContent = "Saved";
   } catch (fault) {
     sheetError($("#licenceErr"), fault);
@@ -9876,9 +9929,10 @@ function marksShown(text) {
 
 async function loadRemotes() {
   try {
-    app.remote = { ...app.remote, ...(await invoke("remotes")), fault: null, error: null };
+    const got = await invoke("remotes");
+    app.remote = { ...app.remote, ...got, fault: null, error: null };
   } catch (fault) {
-    app.remote = { fault };
+    app.remote = { ...app.remote, fault };
   }
   renderRemotes();
 }
@@ -9889,7 +9943,8 @@ async function remoteDo(work) {
   app.remote = { ...app.remote, busy: true, error: null };
   renderRemotes();
   try {
-    Object.assign(app.remote, await work());
+    const got = await work();
+    Object.assign(app.remote, got);
   } catch (fault) {
     app.remote.error = fault;
   }
@@ -9904,7 +9959,7 @@ function remoteAdd(event) {
   remoteDo(async () => {
     const minted = await invoke("remote_add", { name, control });
     $("#remoteName").value = "";
-    return { minted, revoking: null, tokens: [...(app.remote.tokens ?? []), minted.info] };
+    return { minted, revoking: null, tokens: [...(app.remote.tokens ?? []).filter((t) => t.id !== minted.info.id), minted.info] };
   });
 }
 
@@ -9920,15 +9975,15 @@ function remoteRevoke(id) {
 // One request at a time, and its fault shows under the phone remote's own form.
 async function phoneDo(work) {
   if (app.remote?.phoneBusy) return;
-  const remote = app.remote;
-  Object.assign(remote, { phoneBusy: true, phoneError: null });
+  app.remote = { ...app.remote, phoneBusy: true, phoneError: null };
   renderRemotes();
   try {
-    remote.phone = await work();
+    const phone = await work();
+    app.remote.phone = phone;
   } catch (fault) {
-    remote.phoneError = fault;
+    app.remote.phoneError = fault;
   }
-  remote.phoneBusy = false;
+  app.remote.phoneBusy = false;
   renderRemotes();
 }
 
@@ -10037,7 +10092,7 @@ function grantText(grant) {
 function renderRemotes() {
   renderPhone();
   const remote = app.remote;
-  const loaded = !!remote?.address;
+  const loaded = !!remote?.address && !remote.fault;
   emptyInto("remote", remote?.fault ? ["Can't read the remotes", faultText(remote.fault)] : !loaded ? ["Reading the remotes", ""] : null);
   $("#remoteFacts").hidden = !loaded;
   $("#remoteAddress").textContent = remote?.address ?? "";
@@ -10076,7 +10131,7 @@ async function loadMidi() {
     const [status, list] = await Promise.all([invoke("midi"), invoke("macros")]);
     app.midi = { ...app.midi, status, macros: list.macros, fault: null };
   } catch (fault) {
-    app.midi = { fault };
+    app.midi = { ...app.midi, fault };
   }
   renderMidiMacros();
   renderMidi();
@@ -10084,11 +10139,12 @@ async function loadMidi() {
 
 // Read again while the pane is open, so a pad pressed now shows as heard.
 async function loadMidiStatus() {
-  if (!app.midi?.status || app.midi.busy) return;
+  if (!app.midi || app.midi.busy) return;
+  if (!app.midi.status) return loadMidi();
   try {
-    app.midi.status = await invoke("midi");
+    app.midi = { ...app.midi, status: await invoke("midi"), fault: null };
   } catch (fault) {
-    app.midi = { fault };
+    app.midi = { ...app.midi, fault };
   }
   renderMidi();
 }
@@ -10378,9 +10434,8 @@ async function identifyScreens() {
 
 // The stream's words in their own theme, such as a lower third while the room's fill the screen.
 async function setStreamTheme(theme) {
-  const { stream_theme: _, ...rest } = app.settings ?? {};
   try {
-    await saveSettings({ ...rest, ...(theme ? { stream_theme: theme } : {}) });
+    await saveSettings({ stream_theme: theme || null });
   } catch (fault) {
     toast(`The stream's theme wasn't changed: ${faultText(fault)}`);
   }
@@ -10410,7 +10465,7 @@ function renderScreenCards(up) {
   const streamTheme = app.settings?.stream_theme ?? "";
   const stageLayouts = (stl.stored?.list ?? []).map((layout) => [layout.id, layout.name]);
   const stageTwoLayout = app.screens.stage_two_layout ?? "";
-  if (sameInputs("setup", up, look, patterns, sends, app.displays, streamTheme, app.themes.map((t) => [t.id, t.name]), stageLayouts, stageTwoLayout)) return;
+  if (sameInputs("setup", up, look, patterns, sends, app.displays, app.displayRefused, streamTheme, app.themes.map((t) => [t.id, t.name]), stageLayouts, stageTwoLayout)) return;
   const sendsTo = (screen) => {
     if (!(screen in sends)) return "";
     const list = sends[screen];
@@ -10723,12 +10778,9 @@ function renderFits(up) {
 function saveFits() {
   clearTimeout(app.fitTimer);
   app.fitTimer = setTimeout(async () => {
-    const outputs = Object.fromEntries(Object.keys(FIT_OUTPUTS).map((o) => {
-      const fit = app.fitDraft[o] ?? keptFit(o);
-      return [o, { ...fit, mask: keptMask(fit.mask) }];
-    }));
+    const outputs = Object.fromEntries(Object.entries(app.fitDraft).map(([o, fit]) => [o, { ...fit, mask: keptMask(fit.mask) }]));
     try {
-      await saveSettings({ ...app.settings, outputs });
+      await saveSettings({ outputs });
       app.fitKept = JSON.stringify(app.settings.outputs ?? {});
       $("#fitNote").textContent = "";
       app.frameFor = "";
@@ -10764,11 +10816,10 @@ function renderBrightness() {
 function saveBrightness() {
   clearTimeout(app.brightTimer);
   app.brightTimer = setTimeout(async () => {
-    const outputs = Object.fromEntries(Object.keys(FIT_OUTPUTS).map((o) => [o, keptFit(o)]));
-    for (const [o, v] of Object.entries(app.brightDraft ?? {})) outputs[o].colour = { ...outputs[o].colour, brightness: v };
+    const sent = Object.entries(app.brightDraft ?? {});
     try {
-      await saveSettings({ ...app.settings, outputs });
-      app.brightDraft = {};
+      await saveSettings({ outputs: Object.fromEntries(sent.map(([o, brightness]) => [o, { colour: { brightness } }])) });
+      for (const [o, brightness] of sent) if (app.brightDraft[o] === brightness) delete app.brightDraft[o];
       $("#brightNote").textContent = "";
       app.frameFor = "";
       app.stageFor = "";
@@ -10896,9 +10947,7 @@ for (const group of ["#perSlide", "#bibleLook", "#bibleLayout"]) $$(`${group} bu
   $$(`${group} button`).forEach((b) => b.setAttribute("aria-pressed", String(b === button)));
   pickPassage();
   if (group !== "#perSlide") return;
-  const { verses_per_slide: _, ...rest } = app.settings ?? {};
-  const settings = { ...rest, ...(button.dataset.per ? { verses_per_slide: Number(button.dataset.per) } : {}) };
-  saveSettings(settings).catch((fault) => console.warn("Per slide wasn't kept", fault));
+  saveSettings({ verses_per_slide: button.dataset.per ? Number(button.dataset.per) : null }).catch((fault) => console.warn("Per slide wasn't kept", fault));
 }));
 $("#clearAll").addEventListener("click", () => clearAll());
 $("#logoBtn").addEventListener("click", (event) => (logoReady() ? toggleLogo() : logoMenu(menuAt(event, $("#logoBtn")))));
@@ -11372,7 +11421,7 @@ $("#pageBtn").addEventListener("click", openPage);
 $("#lowerBtn").addEventListener("click", openLower);
 $("#lowerShow").addEventListener("click", showLower);
 $("#lowerSave").addEventListener("click", savePerson);
-$("#lowerTheme").addEventListener("change", () => keepSettings({ lower_third_theme: $("#lowerTheme").value || undefined }, "The lower thirds' theme"));
+$("#lowerTheme").addEventListener("change", () => keepSettings({ lower_third_theme: $("#lowerTheme").value || null }, "The lower thirds' theme"));
 for (const id of ["#lowerName", "#lowerSecond"]) $(id).addEventListener("input", renderLower);
 $("#lowerTheme").addEventListener("change", renderLowerPreview);
 $("#pageShow").addEventListener("click", showPage);
@@ -11740,7 +11789,7 @@ document.addEventListener("click", (event) => {
   if (link) openLink(link.dataset.link);
 });
 invoke("app_version").then((version) => { $("#aboutVersion").textContent = version; }, () => {});
-$("#ccliImport").addEventListener("click", () => { $("#importFile").accept = IMPORT_ACCEPT.songselect; $("#importFile").click(); });
+$("#ccliImport").addEventListener("click", () => chooseImport("songselect"));
 $("#ccliExport").addEventListener("click", exportUsage);
 
 setAppearance(localStorage.getItem("appearance"));
@@ -11753,6 +11802,7 @@ $("#plMacro").addEventListener("change", setItemMacro);
 app.props = storedNames(localStorage.getItem("props") ?? JSON.stringify([localStorage.getItem("prop")]));
 $("#propCorner").value = localStorage.getItem("propCorner") ?? "";
 loadLiveFrom();
+$("#troubleShow").addEventListener("click", () => invoke("engine_trouble_show"));
 invoke("engine_restarts").then((restarts) => { app.restarts = restarts; renderLink(); }, () => {});
 $("#restartEngine").addEventListener("click", async () => {
   $("#restartEngine").disabled = true;
@@ -11796,9 +11846,13 @@ setInterval(loadOutputs, 3000);
 // Displays are cheap to read; sound outputs run FFmpeg and System Information, so they're read only while one is chosen.
 loadSound();
 setInterval(() => { if (app.link === "up") loadDisplays(); }, 2000);
-setInterval(() => { if (app.link === "up" && (!app.sound || app.sound.fault || app.sound.chosen || app.sound.video)) loadSound(); }, 10000);
+setInterval(() => { if (app.link === "up" && (!app.sound || app.sound.fault || app.sound.chosen || app.sound.video || (app.mode === "setup" && app.pane === "sound"))) loadSound(); }, 10000);
 $("#lostOut").addEventListener("click", (event) => { setMode("setup"); showPane(event.currentTarget.dataset.pane); });
-$$("#dlForm select").forEach((select) => select.addEventListener("change", () => dlRow(select.closest("[data-feed]").dataset.feed)));
+$$("#dlForm select").forEach((select) => select.addEventListener("change", () => {
+  const row = select.closest("[data-feed]");
+  row.dataset.picked = "true";
+  dlRow(row.dataset.feed);
+}));
 
 // The update chip offers a newer LivePresenter; one press installs it once nothing is live and every output is off, then reopens the app, and another puts it off.
 const UPDATE_TEXT = {

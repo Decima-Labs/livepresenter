@@ -104,7 +104,7 @@ ask idle 'await d.until(s=>s.link==="up"&&s.importBtn)'
 # A volunteer's first run: the empty Songs and Media shelves say how to bring a library over, in the app.
 ask first-songs 'd.$("#shelves [data-shelf=songs]").click();await d.until(s=>s.shelf==="songs"&&s.emptyWhy!=="")'
 ask first-media 'd.$("#shelves [data-shelf=media]").click();await d.until(s=>s.shelf==="media"&&s.emptyWhy!=="")'
-[[ "$(ui first-songs emptyWhy)" == "Bring them over from ProPresenter: choose Import below, then Bring over from ProPresenter"* ]] && [ "$(ui first-media emptyWhy)" = "Bring in pictures, videos or a PowerPoint with Import below." ] \
+[[ "$(ui first-songs emptyWhy)" == "Bring them over from ProPresenter: choose Import at the top, then Bring over from ProPresenter"* ]] && [ "$(ui first-media emptyWhy)" = "Bring in pictures, videos or a PowerPoint with Import at the top." ] \
   && ok "the empty Songs and Media shelves say how to bring a library over with Import" || fail "the first-run shelves: songs $(ui first-songs emptyWhy), media $(ui first-media emptyWhy)"
 
 # Import opens a chooser led by Songs from ProPresenter, which opens the picker for many .pro files.

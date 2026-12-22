@@ -11,7 +11,7 @@
 # Paths: ^crates/app/
 loop=app-decklink
 usage="usage: scripts/verify/app-decklink.sh [--bin <dir>]: builds the fake DeckLink shim, starts the engine with three fake cards and the operator app headless against it, then opens Setup › DeckLink: it names the cards, offers every output for the audience screen and only keying outputs for the words overlay, sends both through the engine with the connector, format and keying picked, shows each one sending, stops the overlay, shows the engine's refusal of one output for both, follows a change made elsewhere, and says why when Desktop Video isn't installed"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const row=(f)=>{const r=$(`#dlForm [data-feed=${f}]`);const p=(n)=>r.querySelector(`[data-field=${n}]`);return [p("output").value,p("connection").hidden?"":p("connection").value,p("mode").hidden?"":p("mode").value,p("keying")&&!p("keying").hidden?p("keying").value:""].join("/")+"|"+r.querySelector("[data-state]").textContent};const count=(f)=>$(`#dlForm [data-feed=${f}] [data-field=output]`).options.length;return {tag,foot:[...document.querySelectorAll(".status [data-out]")].map(b=>b.textContent).join(" | "),sends:[...document.querySelectorAll("#screenCards .scard")].map(c=>c.dataset.screen+"="+((c.querySelector(".sends p")||{textContent:""}).textContent)).join(" | "),link:$("#link").dataset.state||"",pane:v("#pane-decklink"),card:$("#dlCard").textContent,audience:row("audience"),overlay:row("overlay"),audienceOutputs:count("audience"),overlayOutputs:count("overlay"),err:v("#dlErr")?$("#dlErr").textContent:""}'
+snap='const lost=()=>v("#lostOut")?$("#lostOut").textContent+" > "+$("#lostOut").dataset.pane:"";const v=(s)=>{const e=$(s);return !!e&&!e.hidden};const row=(f)=>{const r=$(`#dlForm [data-feed=${f}]`);const p=(n)=>r.querySelector(`[data-field=${n}]`);return [p("output").value,p("connection").hidden?"":p("connection").value,p("mode").hidden?"":p("mode").value,p("keying")&&!p("keying").hidden?p("keying").value:""].join("/")+"|"+r.querySelector("[data-state]").textContent};const count=(f)=>$(`#dlForm [data-feed=${f}] [data-field=output]`).options.length;return {tag,lost:lost(),foot:[...document.querySelectorAll(".status [data-out]")].map(b=>b.textContent).join(" | "),sends:[...document.querySelectorAll("#screenCards .scard")].map(c=>c.dataset.screen+"="+((c.querySelector(".sends p")||{textContent:""}).textContent)).join(" | "),link:$("#link").dataset.state||"",pane:v("#pane-decklink"),card:$("#dlCard").textContent,audience:row("audience"),overlay:row("overlay"),audienceOutputs:count("audience"),overlayOutputs:count("overlay"),err:v("#dlErr")?$("#dlErr").textContent:""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 shims="$scratch/shims" frames="$scratch/frames"
@@ -44,6 +44,22 @@ ask outputs 'await d.until(s=>s.foot.includes("fill + key"));d.$(".snav [data-pa
   && [ "$(ui opened foot)" = "Audience · no DeckLink or NDI | Words overlay · no DeckLink or NDI" ] \
   && ok "the footer and the Screens cards say which DeckLink output each screen goes out on: $(ui outputs foot)" || fail "where each screen goes: before $(ui opened foot), after $(cat "$evidence/outputs.json")"
 ask back 'd.$(".snav [data-pane=decklink]").click();await d.until(s=>s.pane)'
+stop "$engine_pid"
+ask gone 'await d.until(s=>s.link!=="up"&&!s.card.includes("Mini"))'
+start_engine LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE='Mini Monitor YUV|9a|1|2'
+ask missing 'await d.until(s=>s.lost!=="")'
+[ -z "$(ui send lost)" ] && [[ "$(ui missing lost)" == "DeckLink SDI isn't sending: "*"(and 1 more) > decklink" ]] \
+  && ok "with its card gone, the status bar says the output isn't sending and why, and opens Setup › DeckLink: $(ui missing lost)" || fail "with the card gone: $(cat "$evidence/missing.json")"
+stop "$engine_pid"
+start_engine LIVEPRESENTER_DECKLINK_SHIM="$shims/fake.dylib" LIVEPRESENTER_DECKLINK_FAKE="$cards" LIVEPRESENTER_DECKLINK_FAKE_FRAMES="$frames"
+ask returned 'await d.until(s=>s.lost===""&&s.card.includes("Duo")&&s.audience.includes("|Sending")&&s.overlay.includes("|Sending"))'
+[[ "$(ui returned audience)" == "$first/sdi/Hp59/|Sending"* ]] && [[ "$(ui returned overlay)" == "$second/sdi/Hp59/external|Sending"* ]] \
+  && ok "with the card back, each row shows the output it sends to again: $(ui returned audience)" || fail "the rows with the card back: $(cat "$evidence/returned.json")"
+ask one "$(pick audience output $first)$(pick audience mode Hp50)"'d.$("#dlForm").requestSubmit();await d.hold(4000)'
+[ "$(sent audience)" = "$first/sdi/Hp50/bgra_8bit" ] && [ "$(sent overlay)" = "$second/sdi/Hp59/external" ] \
+  && ok "changing only the audience's format and Save leaves the words overlay sending" || fail "changing the audience alone: engine audience $(sent audience) overlay $(sent overlay), app $(cat "$evidence/one.json")"
+ask format "$(pick audience mode Hp59)"'d.$("#dlForm").requestSubmit();await d.until(s=>s.audience.includes("/Hp59/|Sending"))'
+
 ask stop "$(pick overlay output '')"'d.$("#dlForm").requestSubmit();await d.until(s=>s.overlay==="///|")'
 [ "$(sent overlay)" = None ] && [ "$(sent audience)" = "$first/sdi/Hp59/bgra_8bit" ] && [ ! -e "$frames/$second.frame" ] \
   && ok "Not sent and Save stops only the words overlay" || fail "stopping the overlay: engine overlay $(sent overlay) audience $(sent audience), app $(cat "$evidence/stop.json")"

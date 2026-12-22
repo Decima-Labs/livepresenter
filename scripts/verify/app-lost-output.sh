@@ -60,7 +60,7 @@ ask projector 'await d.until(s=>s.lost!=="")'
 
 plug "$mac" "$projector"
 ask back 'await d.until(s=>s.lost==="")'
-[ -z "$(ui back lost)" ] && [ -z "$(ui back error)" ] && [ "$(ui back said)" = "Every output is plugged in again" ] && ok "plugged back in, the warning clears and a screen reader hears so" || fail "with the projector back: $(cat "$evidence/back.json")"
+[ -z "$(ui back lost)" ] && [ -z "$(ui back error)" ] && [ "$(ui back said)" = "Every output works again" ] && ok "plugged back in, the warning clears and a screen reader hears so" || fail "with the projector back: $(cat "$evidence/back.json")"
 
 plug "${mac%?},\"mirrored\":true}"
 ask mirrored 'await d.until(s=>s.lost!=="")'

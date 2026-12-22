@@ -5,6 +5,7 @@ use livepresenter_api::library::Label;
 use livepresenter_api::lower_thirds::{
     ClearLowerThird, HideAfter, LowerThirdOn, Person, ShowLowerThird,
 };
+use livepresenter_api::settings::Settings;
 use livepresenter_api::{Command, LiveCmd};
 
 #[derive(Debug, Subcommand)]
@@ -67,7 +68,7 @@ pub fn run(action: LowerThirdAction, client: &Client) -> Result<String> {
                 Some(kept) => *kept = person,
                 None => settings.people.push(person),
             }
-            return Ok(serde_json::to_string(&client.settings_set(&settings)?)?);
+            return Ok(serde_json::to_string(&keep(client, settings.people)?)?);
         }
         LowerThirdAction::Forget { name } => {
             let mut settings = client.settings()?;
@@ -76,10 +77,16 @@ pub fn run(action: LowerThirdAction, client: &Client) -> Result<String> {
             if settings.people.len() == before {
                 bail!("{name} isn't on the quick list; see livepresenter settings show");
             }
-            return Ok(serde_json::to_string(&client.settings_set(&settings)?)?);
+            return Ok(serde_json::to_string(&keep(client, settings.people)?)?);
         }
     };
     Ok(serde_json::to_string(
         &client.send(&Command::Live(command))?,
     )?)
+}
+
+/// Keeps `people` as the quick list and leaves every other setting as it is.
+fn keep(client: &Client, people: Vec<Person>) -> Result<Settings> {
+    let change = [("people".to_owned(), serde_json::to_value(people)?)];
+    Ok(client.settings_change(&change.into_iter().collect())?)
 }

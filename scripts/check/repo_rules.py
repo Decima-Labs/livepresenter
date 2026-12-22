@@ -690,7 +690,7 @@ def one_undo_owner(files: list[pathlib.Path], problems: list[str]) -> None:
 
 
 
-SETTINGS_SET = re.compile(r"""invoke\(\s*["'`]settings_set["'`]""")
+SETTINGS_SET = re.compile(r"""invoke\(\s*["'`]settings_change["'`]""")
 
 
 def one_settings_writer(files: list[pathlib.Path], problems: list[str]) -> None:
@@ -703,7 +703,7 @@ def one_settings_writer(files: list[pathlib.Path], problems: list[str]) -> None:
             if found := TOP_FUNCTION.match(line):
                 inside = found.group(1)
             if SETTINGS_SET.search(line) and inside != "saveSettings":
-                problems.append(f"{name}:{number}: write settings with saveSettings(settings), so a library read that crossed "
+                problems.append(f"{name}:{number}: write settings with saveSettings(change), so a library read that crossed "
                                 "the write is read again rather than putting back the settings from before it")
 
 APP_ICON = "crates/app/icons/icon.png"

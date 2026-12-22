@@ -419,7 +419,7 @@
             <div class="field"><label for="strKey">Stream key</label><input class="input" id="strKey" type="password" autocomplete="off" spellcheck="false" maxlength="512"></div>
             <button class="btn" type="submit" id="strSave">Save</button><button class="btn sm" type="button" id="strForget" hidden>Forget</button></div>
         </form>
-        <div class="row recrow"><button class="btn primary" type="button" id="strBtn">Go live</button><span class="small" id="strHealth" role="status"></span></div>
+        <div class="row recrow"><select class="input" id="strKbps" aria-label="The stream's quality"><option value="6000">Best picture, 6 Mbps</option><option value="4500">Good, 4.5 Mbps</option><option value="2500">Slow internet, 2.5 Mbps</option></select><select class="input" id="strFeed" aria-label="The screen to stream"><option value="stream">Stream screen</option><option value="audience">Audience screen</option></select><button class="btn primary" type="button" id="strBtn">Go live</button><span class="small" id="strHealth" role="status"></span></div>
         <span class="err" id="strErr" role="alert" hidden></span>
       </section>
       <section class="spane" id="pane-sound" hidden>
@@ -432,7 +432,7 @@
         <span class="err" id="soundErr" role="alert" hidden></span>
         <div class="kvlist boxed" id="singerForm" hidden>
           <div><span class="k grow">Lead vocal</span><span class="v small" id="singerState"></span><select class="input" id="singerInput" aria-label="The sound input the lead vocal arrives on"></select><select class="input" id="singerChannel" aria-label="The lead vocal's channel" hidden></select></div>
-          <div><span class="v grow">Choose the Dante Virtual Soundcard or Dante Via channel the lead singer's mic arrives on, so LivePresenter can follow the words sung. It listens on this Mac only. In Run, Switch puts another playlist song or group up when the heard words clearly match it better than what's live.</span></div>
+          <div><span class="v grow">Choose the Dante Virtual Soundcard or Dante Via channel the lead singer's mic arrives on, so LivePresenter can follow the words sung. It listens on this Mac only. The first time you choose one it downloads a 574 MB speech model, so do that before Sunday, on good internet. In Run, Switch puts another playlist song or group up when the heard words clearly match it better than what's live.</span></div>
           <div class="meter" id="singerMeter" hidden><span class="k grow">Level</span><div class="rail" role="meter" id="singerBar" aria-label="Lead vocal level" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-60"><div class="fill" id="singerFill"></div></div><span class="small db" id="singerDb">Silent</span></div>
         </div>
         <span class="err" id="singerErr" role="alert" hidden></span>
@@ -521,7 +521,7 @@
       <section class="spane" id="pane-follow" hidden>
         <h1>Backup Mac</h1>
         <p class="lead">Make this Mac a backup to the one that runs the service. It shows what the main Mac shows, on its own screens. If the main fails, take over here with one click or <kbd>⇧⌘T</kbd> and carry on from the same slide. It never takes over on its own.</p>
-        <p class="small">On the main Mac, open its network with <code>livepresenter network on</code>. Then, in Setup › Remote &amp; Companion, add a remote that only watches. Both Macs need the same songs and media, so turn on Cloud sync on both.</p>
+        <p class="small">On the main Mac, in Setup › Remote &amp; Companion, turn on Let Companion and remotes connect, then add a remote that only watches. Both Macs need the same songs and media, so turn on Cloud sync on both.</p>
         <div class="empty-state" id="followEmpty" hidden><b id="followEmptyHead"></b><span id="followEmptyWhy"></span></div>
         <div class="kvlist boxed" id="followFacts" hidden>
           <div><span class="k grow">Status</span><span class="v" id="followState"></span></div>
@@ -985,8 +985,9 @@
   <p class="sr" id="said" role="status" aria-live="polite" aria-atomic="true"></p>
   <div class="toast" id="toast" role="status" aria-live="polite"><span id="toastText"></span><button type="button" id="toastUndo" hidden><span id="toastAct">Undo</span> <kbd>Z</kbd></button></div>
   <footer class="status" aria-label="Engine and outputs">
-    <span><span class="dot off" id="footDot"></span> <span id="footText">Starting the screens</span></span>
+    <span class="engine"><span class="dot off" id="footDot"></span> <span id="footText">Starting the screens</span></span>
     <button class="btn sm" type="button" id="restartEngine" hidden>Restart screens</button>
+    <button class="btn sm" type="button" id="troubleShow" title="Shows the file in the Finder, so you can move it to the Desktop" hidden>Show file</button>
     <button class="out" type="button" data-goto-screens data-out="audience"><span class="dot off"></span><span data-text>Audience · unknown</span></button>
     <button class="out" type="button" data-goto-screens data-out="stream"><span class="dot off"></span><span data-text>Words overlay · unknown</span></button>
     <button class="out lost" type="button" id="lostOut" hidden><span class="dot fail"></span><span data-text></span></button>

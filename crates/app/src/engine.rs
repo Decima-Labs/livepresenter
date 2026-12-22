@@ -745,11 +745,11 @@ pub fn settings(engine: tauri::State<'_, Engine>) -> Result<Settings, Fault> {
 }
 
 #[tauri::command(async)]
-pub fn settings_set(
+pub fn settings_change(
     engine: tauri::State<'_, Engine>,
-    settings: Settings,
+    change: serde_json::Map<String, serde_json::Value>,
 ) -> Result<Settings, Fault> {
-    Ok(engine.client()?.settings_set(&settings)?)
+    Ok(engine.client()?.settings_change(&change)?)
 }
 
 #[tauri::command(async)]
@@ -1636,6 +1636,27 @@ pub fn engine_restarts() -> bool {
     return crate::bundled::bundle_dir().is_some();
     #[cfg(not(target_os = "macos"))]
     false
+}
+
+/// Why the screens can't start, or that they still run the version before; null when all is well.
+#[tauri::command]
+pub fn engine_notice() -> Option<serde_json::Value> {
+    #[cfg(target_os = "macos")]
+    return serde_json::to_value(crate::bundled::notice()).ok();
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
+/// Shows the file the screens can't start with in the Finder, which a headless run never opens.
+#[tauri::command(async)]
+pub fn engine_trouble_show(engine: tauri::State<'_, Engine>) -> bool {
+    #[cfg(target_os = "macos")]
+    return !headless()
+        && engine
+            .home()
+            .is_some_and(|home| crate::bundled::show_trouble(&home));
+    #[cfg(not(target_os = "macos"))]
+    engine.home().is_none()
 }
 
 /// Starts the screens again when they stopped answering.
