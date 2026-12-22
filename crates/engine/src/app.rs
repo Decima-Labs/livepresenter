@@ -341,7 +341,7 @@ pub struct App {
     listed: Vec<(Display, Option<MonitorHandle>)>,
     /// The display the audience screen fills while none is chosen for it, for as long as the
     /// engine runs.
-    filled: Option<crate::displays::KeptDisplay>,
+    filled: Option<crate::displays::Filled>,
     /// Where the audience screen was last put.
     placed: Option<Plan>,
     /// Where the stream screen was last put.

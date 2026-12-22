@@ -112,6 +112,14 @@ impl From<&Display> for KeptDisplay {
     }
 }
 
+/// The display the audience screen fills while none is chosen for it, and the others seen plugged
+/// in beside it or while it was out.
+#[derive(Debug)]
+pub struct Filled {
+    display: KeptDisplay,
+    beside: Vec<Display>,
+}
+
 impl Kept {
     #[must_use]
     pub fn of(&self, screen: DisplayScreen) -> &KeptPlacement {
@@ -193,10 +201,10 @@ impl Kept {
     }
 
     /// This with the audience screen, while it isn't chosen, on the display it fills. `filled`
-    /// remembers that display, so once it's unplugged the screen waits for it, as for a chosen
-    /// one, rather than moving to the operator's display or another screen's.
+    /// remembers that display, so once it's unplugged the screen waits for it or for a different
+    /// projector, rather than moving to the operator's display or another screen's.
     #[must_use]
-    pub fn filling(mut self, filled: &mut Option<KeptDisplay>, displays: &[Display]) -> Self {
+    pub fn filling(mut self, filled: &mut Option<Filled>, displays: &[Display]) -> Self {
         if self.audience != KeptPlacement::Unchosen {
             *filled = None;
             return self;
@@ -205,27 +213,78 @@ impl Kept {
             display,
             full_screen: true,
         };
-        if let Some(kept) = filled.take()
-            && !DisplayScreen::ALL
+        let kept = filled.take().filter(|filled| {
+            !DisplayScreen::ALL
                 .into_iter()
-                .any(|screen| self.display(screen).is_some_and(|other| other.is(&kept)))
-        {
-            self.audience = on(kept);
-            self = self.noted(displays);
-            *filled = self.display(DisplayScreen::Audience).cloned();
-            return self;
+                .filter_map(|screen| self.display(screen))
+                .any(|other| other.is(&filled.display))
+        });
+        let mut beside = Vec::new();
+        if let Some(filled) = kept {
+            beside = filled.beside;
+            self.audience = on(filled.display);
+            if self.found(DisplayScreen::Audience, displays).is_none()
+                && let Some(new) = self.plugged_in(&beside, displays)
+            {
+                self.audience = on(new.into());
+            }
+        } else {
+            let taken: Vec<&str> = DisplayScreen::ALL
+                .into_iter()
+                .filter_map(|screen| Some(self.found(screen, displays)?.id.as_str()))
+                .collect();
+            self.audience = displays
+                .iter()
+                .find(|display| !display.main && !taken.contains(&display.id.as_str()))
+                .map_or(KeptPlacement::Window, |display| on(display.into()));
         }
-        let taken: Vec<&str> = DisplayScreen::ALL
-            .into_iter()
-            .filter_map(|screen| Some(self.found(screen, displays)?.id.as_str()))
-            .collect();
-        self.audience = displays
-            .iter()
-            .find(|display| !display.main && !taken.contains(&display.id.as_str()))
-            .map_or(KeptPlacement::Window, |display| on(display.into()));
         self = self.noted(displays);
-        *filled = self.display(DisplayScreen::Audience).cloned();
+        let fills = self.found(DisplayScreen::Audience, displays);
+        for display in displays {
+            // With the projector out, a new one can be the main display for a while, as when
+            // the Mac's lid is closed.
+            if fills != Some(display)
+                && (fills.is_some() || !display.main)
+                && !beside.contains(display)
+            {
+                beside.push(display.clone());
+            }
+        }
+        *filled = self
+            .display(DisplayScreen::Audience)
+            .cloned()
+            .map(|display| Filled { display, beside });
         self
+    }
+
+    /// A display plugged in since the audience screen's own went: not the operator's, not one in
+    /// `beside` or that could be one of those back under a new number, and not one that is or
+    /// could be another screen's.
+    fn plugged_in<'a>(&self, beside: &[Display], displays: &'a [Display]) -> Option<&'a Display> {
+        let connected = |seen: &Display| {
+            displays
+                .iter()
+                .any(|display| display.id == seen.id && display.name == seen.name)
+        };
+        let seen = |display: &Display| {
+            beside.iter().any(|seen| {
+                seen.name == display.name && (seen.id == display.id || !connected(seen))
+            })
+        };
+        let another_screens = |display: &Display| {
+            DisplayScreen::ALL
+                .into_iter()
+                .filter(|screen| *screen != DisplayScreen::Audience)
+                .any(|screen| match self.found(screen, displays) {
+                    Some(on) => on == display,
+                    None => self
+                        .display(screen)
+                        .is_some_and(|kept| kept.could_be(display)),
+                })
+        };
+        displays
+            .iter()
+            .find(|display| !display.main && !seen(display) && !another_screens(display))
     }
 
     /// The connected display a screen's kept one is now, or None while it's unplugged: the one

@@ -2,7 +2,8 @@
 # Proves: Gives the engine a made-up list of displays through LIVEPRESENTER_DISPLAYS and lists them with `screens
 # displays`, the Mac's main display marked. With nothing chosen the audience screen fills the first display that isn't
 # the Mac's own and no other screen has, without saving it, and goes in a window while there is none; unplug that
-# display and the screen goes nowhere and says it's not connected until it's back. Chosen as a window it stays one, and it
+# display and the screen goes nowhere and says it's not connected until it's back or a different projector is plugged in,
+# never onto the operator's, the stage screen's or one that was plugged in beside it. Chosen as a window it stays one, and it
 # fills the projector chosen with `screens display audience <id>`, and the choice is kept across a restart. Unplugging the
 # projector takes the audience screen off every display, never onto the main one, and the engine started while it's
 # unplugged puts it nowhere; plugged back in under a new number it's found by name and fills it again, and of two
@@ -89,6 +90,7 @@ listed() { "$cli" screens displays > "$evidence/displays-$1.json" 2>> "$log" && 
 placed() { wait_for "the audience screen $1" "listed '$1' \"$2\"" "cat '$evidence/displays-$1.json'"; }
 choose() { "$cli" screens display audience "$@" > "$evidence/choose.json" 2> "$evidence/choose.err"; }
 stage() { "$cli" screens display stage "$@" > "$evidence/stage.json" 2> "$evidence/stage.err"; }
+spare() { printf '{"id":"%s","name":"BENQ TH685","width":1920,"height":1080,"x":3024,"y":0,"main":false}' "$1"; }
 monitor() { printf '{"id":"%s","name":"DELL U2723QE","width":2560,"height":1440,"x":-2560,"y":0,"main":false}' "$1"; }
 
 plug "$mac"
@@ -129,6 +131,46 @@ placed fresh-twin-gone "a['on'] == '6' and not s['shown']" \
   || fail "first run, the stage screen's of two alike unplugged: $(head -c 600 "$evidence/displays-fresh-twin-gone.json")"
 [ "$(field "$home/displays.json" audience)" = '{"to": "unchosen"}' ] && ok "choosing the stage screen's display chose none for the audience screen" || fail "displays.json: $(cat "$home/displays.json")"
 stage --off || fail "taking the stage screen off: $(head -c 300 "$evidence/stage.err")"
+stop_engine
+# A different projector in place of the one that filled by itself, beside a display no screen was put on
+plug "$mac" "$(projector 6 3024)" "$(monitor 4)"
+start_engine
+listed swap "a['on'] == '6'" || fail "first run, projector beside a lobby display: $(head -c 600 "$evidence/displays-swap.json")"
+plug "$mac" "$(monitor 4)"
+placed swap-gone "not a['shown'] and a['chosen']['connected'] is False" \
+  && ok "with nothing chosen and the projector unplugged, the words never land on a display that was plugged in beside it" \
+  || fail "first run, projector unplugged beside a lobby display: $(head -c 600 "$evidence/displays-swap-gone.json")"
+lid_closed="$(spare 9)"
+plug "${lid_closed/false/true}"
+placed swap-lid "len(r['displays']) == 1 and not a['shown']" || fail "first run, only a different projector: $(head -c 600 "$evidence/displays-swap-lid.json")"
+plug "$mac" "$(monitor 4)" "$(spare 9)"
+placed swap-spare "a['on'] == '9' and a['full_screen'] and a['chosen']['name'] == 'BENQ TH685' and a['chosen']['connected']" \
+  && ok "a different projector plugged in then gets the audience screen by itself, even seen first as the main display" \
+  || fail "first run, a different projector plugged in: $(head -c 600 "$evidence/displays-swap-spare.json")"
+plug "$mac" "$(monitor 5)"
+placed swap-renumbered "not a['shown'] and a['chosen']['name'] == 'BENQ TH685'" \
+  && ok "with that one unplugged too, the words don't land on the other display when it's back under a new number" \
+  || fail "first run, the lobby display renumbered: $(head -c 600 "$evidence/displays-swap-renumbered.json")"
+plug '{"id":"40","name":"Studio Display","width":5120,"height":2880,"x":0,"y":0,"main":true}' "${mac/true/false}"
+placed swap-operator "len(r['displays']) == 2 and not a['shown'] and a['chosen']['connected'] is False" \
+  && ok "nor on either of the operator's displays when a new one becomes the main one" \
+  || fail "first run, a new main display: $(head -c 600 "$evidence/displays-swap-operator.json")"
+plug "$mac" "$(monitor 5)" "$(projector 6 3024)"
+placed swap-first "a['on'] == '6'" && ok "the first projector plugged in again gets the audience screen" \
+  || fail "first run, the first projector back: $(head -c 600 "$evidence/displays-swap-first.json")"
+stage 5 || fail "putting the stage screen on the monitor: $(head -c 300 "$evidence/stage.err")"
+stop_engine
+plug "$mac" "$(projector 6 3024)"
+start_engine
+listed swap-stage-out "a['on'] == '6' and not s['shown']" || fail "started with the stage screen's monitor out: $(head -c 600 "$evidence/displays-swap-stage-out.json")"
+plug "$mac" "$(monitor 30)" "$(monitor 31)"
+placed swap-stage-either "len(r['displays']) == 3 and not a['shown'] and not s['shown']" \
+  && ok "nor on a display that could be the stage screen's, plugged back in once the projector is out" \
+  || fail "first run, two that could be the stage screen's: $(head -c 600 "$evidence/displays-swap-stage-either.json")"
+plug "$mac" "$(monitor 30)" "$(spare 9)"
+placed swap-stage "s['on'] == '30' and a['on'] == '9'" && ok "a different projector plugged in beside the stage screen's monitor gets the words, and the stage screen its monitor" \
+  || fail "first run, a different projector beside the stage screen's monitor: $(head -c 600 "$evidence/displays-swap-stage.json")"
+stage --off || fail "taking the stage screen off again: $(head -c 300 "$evidence/stage.err")"
 stop_engine
 # The operator's own display is the projector's twin
 plug "$twin_mac" "$(projector 2 3024)"
