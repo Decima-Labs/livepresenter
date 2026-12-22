@@ -514,56 +514,59 @@ impl Cue {
     /// playing or macro each asks for.
     #[must_use]
     pub fn same_item(&self, other: &Self) -> bool {
-        let bare = |cue: &Self| {
-            let mut cue = cue.clone();
-            match &mut cue {
-                Self::Song { track, .. } => *track = None,
-                Self::Media {
-                    play, then_next, ..
-                } => (*play, *then_next) = (false, false),
-                _ => {}
+        self.bare() == other.bare()
+    }
+
+    /// The item without what [`Self::same_item`] looks past.
+    #[must_use]
+    pub fn bare(&self) -> Self {
+        let mut cue = self.clone();
+        match &mut cue {
+            Self::Song { track, .. } => *track = None,
+            Self::Media {
+                play, then_next, ..
+            } => (*play, *then_next) = (false, false),
+            _ => {}
+        }
+        match &mut cue {
+            Self::Song {
+                transition,
+                advance_s,
+                ..
             }
-            match &mut cue {
-                Self::Song {
-                    transition,
-                    advance_s,
-                    ..
-                }
-                | Self::Scripture {
-                    transition,
-                    advance_s,
-                    ..
-                }
-                | Self::Media {
-                    transition,
-                    advance_s,
-                    ..
-                }
-                | Self::Input {
-                    transition,
-                    advance_s,
-                    ..
-                }
-                | Self::Layout {
-                    transition,
-                    advance_s,
-                    ..
-                } => (*transition, *advance_s) = (None, None),
-                Self::Timer { transition, .. } => *transition = None,
-                Self::Placeholder { .. } | Self::Header { .. } => {}
+            | Self::Scripture {
+                transition,
+                advance_s,
+                ..
             }
-            match &mut cue {
-                Self::Song { r#macro, .. }
-                | Self::Scripture { r#macro, .. }
-                | Self::Media { r#macro, .. }
-                | Self::Input { r#macro, .. }
-                | Self::Layout { r#macro, .. }
-                | Self::Timer { r#macro, .. } => *r#macro = None,
-                Self::Placeholder { .. } | Self::Header { .. } => {}
+            | Self::Media {
+                transition,
+                advance_s,
+                ..
             }
-            cue
-        };
-        bare(self) == bare(other)
+            | Self::Input {
+                transition,
+                advance_s,
+                ..
+            }
+            | Self::Layout {
+                transition,
+                advance_s,
+                ..
+            } => (*transition, *advance_s) = (None, None),
+            Self::Timer { transition, .. } => *transition = None,
+            Self::Placeholder { .. } | Self::Header { .. } => {}
+        }
+        match &mut cue {
+            Self::Song { r#macro, .. }
+            | Self::Scripture { r#macro, .. }
+            | Self::Media { r#macro, .. }
+            | Self::Input { r#macro, .. }
+            | Self::Layout { r#macro, .. }
+            | Self::Timer { r#macro, .. } => *r#macro = None,
+            Self::Placeholder { .. } | Self::Header { .. } => {}
+        }
+        cue
     }
 
     /// Whether the two show the same song, passage or timer, or are the same item, whatever

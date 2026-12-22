@@ -37,7 +37,7 @@ use tokio::time::{Instant, Sleep};
 
 use super::{
     Access, Reached, Shared, Step, Stepless, ask, cue_slides, end_on, guarded, holding, landed_on,
-    look_routes, object_body, perform, problem, stage_routes, stepped,
+    look_routes, object_body, perform, placed, problem, stage_routes, stepped,
 };
 use crate::app::UserEvent;
 use crate::remote::Login;
@@ -685,11 +685,7 @@ async fn showing(shared: &Shared) -> Result<Showing, Response> {
                     next,
                     slide: within.then_some(index),
                     slides: count.map(|count| u32::try_from(count).unwrap_or(u32::MAX)),
-                    from: from.and_then(|from| {
-                        let items = shared.songs.playlist(&from.playlist)?.items;
-                        let (at, _) = found(&items, from.at, &identity(&cue))?;
-                        Some(PlaylistPlace { at, ..*from })
-                    }),
+                    from: from.and_then(|from| live_place(shared, &from, &cue)),
                     notes: match &slide {
                         Slide::Page { notes, .. } | Slide::Text { notes, .. } => {
                             notes.as_ref().map(|notes| notes.as_str().to_owned())
@@ -792,11 +788,23 @@ struct PlaylistItems {
     items: Vec<PlaylistItem>,
 }
 
-/// An item by the name the operator sees, and the [`identity`] a tap on it sends back.
+/// An item by the name the operator sees, and the one a tap on it sends back.
 #[derive(Debug, Serialize)]
 struct PlaylistItem {
     title: String,
-    item: String,
+    item: Tapped,
+}
+
+/// Which of a playlist's items a phone means, told apart from the others in the list it read.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Tapped {
+    /// The [`exactly`] of the item, and which of the list's copies of it this is.
+    same: String,
+    copy: usize,
+    copies: usize,
+    /// Its [`identity`], when nothing else in the list has it.
+    only: Option<String>,
 }
 
 /// What an item shows, whatever place, arrangement, look or timing the operator gives it, so a
@@ -820,22 +828,72 @@ fn identity(cue: &Cue) -> String {
     hex(&Sha256::digest(named.as_bytes()))
 }
 
+/// An item with its arrangement and look, so a song and its reprise in another are told apart.
+fn exactly(cue: &Cue) -> String {
+    hex(&Sha256::digest(format!("{:?}", cue.bare()).as_bytes()))
+}
+
 /// Changes whenever the playlist's items or their order do, so a phone knows to read them again.
 fn list_mark(playlist: &Playlist) -> String {
     let mut mark = Sha256::new_with_prefix(playlist.id.to_string());
     for cue in &playlist.items {
-        mark.update(identity(cue));
+        mark.update(exactly(cue));
     }
     hex(&mark.finalize())
 }
 
-/// The item a phone means: the one at `at` when it is still that item, or else the nearest that is.
-fn found(items: &[Cue], at: u32, item: &str) -> Option<(u32, Cue)> {
-    (0..)
-        .zip(items)
-        .filter(|(_, cue)| identity(cue) == item)
-        .min_by_key(|(place, _)| at.abs_diff(*place))
-        .map(|(place, cue)| (place, cue.clone()))
+/// Each item as a phone names it.
+fn tappable(items: &[Cue]) -> Vec<Tapped> {
+    let same: Vec<String> = items.iter().map(exactly).collect();
+    let shows: Vec<String> = items.iter().map(identity).collect();
+    same.iter()
+        .zip(&shows)
+        .enumerate()
+        .map(|(at, (this, shown))| Tapped {
+            same: this.clone(),
+            copy: same.iter().take(at).filter(|other| *other == this).count(),
+            copies: same.iter().filter(|other| *other == this).count(),
+            only: (shows.iter().filter(|other| *other == shown).count() == 1)
+                .then(|| shown.clone()),
+        })
+        .collect()
+}
+
+/// The item a phone means, wherever it is now: the same copy of it, or the nearest when copies came
+/// or went, or else the one item that shows the same, if the phone's list had only one too.
+fn found(items: &[Cue], at: u32, item: &Tapped) -> Option<(u32, Cue)> {
+    let now = tappable(items);
+    let nearest = |means: &dyn Fn(&Tapped) -> bool| {
+        (0..)
+            .zip(&now)
+            .filter(|(_, one)| means(one))
+            .map(|(place, _)| place)
+            .min_by_key(|place| at.abs_diff(*place))
+    };
+    let place =
+        nearest(&|one| one.same == item.same && one.copy == item.copy && one.copies == item.copies)
+            .or_else(|| nearest(&|one| one.same == item.same))
+            .or_else(|| nearest(&|one| item.only.is_some() && one.only == item.only))?;
+    let cue = items.get(usize::try_from(place).ok()?)?;
+    Some((place, cue.clone()))
+}
+
+/// Where the live item now is in its playlist, still found when it has been given another
+/// arrangement or look since, as long as nothing else there shows the same.
+fn live_place(shared: &Shared, from: &PlaylistPlace, cue: &Cue) -> Option<PlaylistPlace> {
+    if let Some(place) = placed(shared, from.clone(), cue) {
+        return Some(place);
+    }
+    let items = shared.songs.playlist(&from.playlist)?.items;
+    let shown = identity(cue);
+    let mut alike = (0..)
+        .zip(&items)
+        .filter(|(_, item)| identity(item) == shown);
+    let (at, _) = alike.next()?;
+    alike
+        .next()
+        .is_none()
+        .then(|| PlaylistPlace { at, ..from.clone() })
 }
 
 async fn playlist(
@@ -854,9 +912,10 @@ async fn playlist(
     let items = found
         .items
         .iter()
-        .map(|cue| PlaylistItem {
+        .zip(tappable(&found.items))
+        .map(|(cue, item)| PlaylistItem {
             title: titled(&shared, cue),
-            item: identity(cue),
+            item,
         })
         .collect();
     Json(PlaylistItems {
@@ -898,7 +957,7 @@ pub(super) fn titled(shared: &Shared, cue: &Cue) -> String {
 struct Go {
     playlist: PlaylistId,
     at: u32,
-    item: String,
+    item: Tapped,
 }
 
 /// Puts a playlist's item up from its first slide, as tapping it in the operator's playlist does,

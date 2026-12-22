@@ -10,7 +10,9 @@
 # screens; a phone lists the playlists and a playlist's items, and tapping one puts it live from its first slide, with /state
 # naming where it came from, its notes and the clock; an unknown playlist or item is refused (404); an item tapped on a
 # list read before the playlist was reordered is still the one that goes up, /state then says the list changed and where
-# the live item now is, one taken out is refused (404), and in WebKit the page marks and reloads its list; clearing one layer
+# the live item now is, one taken out is refused (404), and in WebKit the page marks and reloads its list; a song in a
+# playlist three times, once in another arrangement, goes up from the copy tapped after an item is added above it, /state
+# names that copy as the playlist moves under it, and a copy taken out is refused (404); clearing one layer
 # leaves the rest; a phone lists the four built-in looks and the church's own after them, tapping its own look sets the
 # audience, stream and stage as it says with /state naming it, and an unknown look is refused (404); a phone paired to
 # only watch reads the live slide but is refused Next, Back, Clear, Go and a look (403); `remote
@@ -156,6 +158,7 @@ song = {
         {"id": "verse-2", "text": "Morning breaks on quiet sails\nRopes are coiled and stowed"},
     ],
     "arrangement": ["verse-1", "chorus", "verse-2"],
+    "arrangements": [{"name": "Tag", "order": ["chorus"]}],
 }
 json.dump(song, open(f"{sys.argv[1]}/song.json", "w"))
 json.dump(dict(song, arrangement=["verse-1"]), open(f"{sys.argv[1]}/song-short.json", "w"))
@@ -299,10 +302,10 @@ code="$(lan playlist GET '/playlist?playlist=sunday' -H "$(with "$first")")"
   && ok "and reads a playlist's items by title" || fail "the playlist: $code $(head -c 300 "$evidence/playlist.body")"
 code="$(lan playlist-none GET '/playlist?playlist=nope' -H "$(with "$first")")"
 [ "$code" = 404 ] && ok "an unknown playlist is refused (404)" || fail "an unknown playlist: $code"
-# Taps the item the playlist read as step playlist has at $2, as step $1 on the phone with the cookie $3.
+# Taps the item at $2 of the playlist read as step $4, or as step playlist, as step $1 on the phone with the cookie $3.
 tap() {
   local body
-  body="$(jq_ "json.dumps({'playlist': 'sunday', 'at': $2, 'item': v['items'][$2]['item']})" < "$evidence/playlist.body")"
+  body="$(jq_ "json.dumps({'playlist': v['id'], 'at': $2, 'item': v['items'][$2]['item']})" < "$evidence/${4:-playlist}.body")"
   post "$1" /go --data-binary "$body" -H "$(with "$3")"
 }
 code="$(tap go-pastor 1 "$pastor")"
@@ -312,7 +315,7 @@ code="$(tap go 1 "$first")"
 [ "$code" = 200 ] && [ "$(live_slide)" = 0 ] && [ "$(jq_ '[v["from"], v["live"].startswith("Lanterns")]' < "$evidence/go.body")" = "[{'playlist': 'sunday', 'at': 1}, True]" ] \
   && ok "tapping a playlist item puts it live from its first slide, and the state names where it came from" \
   || fail "go: $code, live slide $(live_slide), $(head -c 300 "$evidence/go.body")"
-code="$(post go-none /go --data-binary '{"playlist":"sunday","at":1,"item":"nope"}' -H "$(with "$first")")"
+code="$(post go-none /go --data-binary '{"playlist":"sunday","at":1,"item":{"same":"nope","copy":0,"copies":1,"only":"nope"}}' -H "$(with "$first")")"
 [ "$code" = 404 ] && [ "$(live_slide)" = 0 ] && ok "an item the playlist doesn't have is refused (404)" || fail "go to no such item: $code"
 listed="$(jq_ 'v["list"]' < "$evidence/playlist.body")"
 list_now() { lan "$1" GET '/state?playlist=sunday' -H "$(with "$first")" > /dev/null; jq_ '"%s %s" % ("same" if v["list"] == sys.argv[2] else "changed", (v["from"] or {}).get("at"))' "$listed" < "$evidence/$1.body"; }
@@ -342,6 +345,44 @@ case $? in
 esac
 "$cli" playlist move sunday 0 2 > /dev/null 2>> "$log" < /dev/null
 "$cli" playlist move sunday 0 1 > /dev/null 2>> "$log" < /dev/null
+
+edit() { "$cli" playlist "$@" > /dev/null 2>> "$log" < /dev/null || fail "playlist $1: $(tail -n 2 "$log")"; }
+# The live song's arrangement and the row the phone is told it's on.
+sung_from() {
+  lan "$1" GET '/state?playlist=twice' -H "$(with "$first")" > /dev/null
+  printf '%s %s' "$("$cli" live status < /dev/null | jq_ 'v["live"].get("cue", {}).get("arrangement")')" "$(jq_ '(v["from"] or {}).get("at")' < "$evidence/$1.body")"
+}
+edit create twice "Twice"
+for item in '{"kind":"placeholder","title":"Offering"}' '{"kind":"song","song":"harbour-lights"}' '{"kind":"media","media":"sermon"}' \
+  '{"kind":"song","song":"harbour-lights","arrangement":"Tag"}' '{"kind":"song","song":"harbour-lights"}'; do edit add twice "$item"; done
+lan twice GET '/playlist?playlist=twice' -H "$(with "$first")" > /dev/null
+edit add twice '{"kind":"placeholder","title":"Welcome"}'
+edit move twice 5 0
+code="$(tap go-tag 3 "$first" twice)"
+now="$(sung_from tag)"
+[ "$code" = 200 ] && [ "$now" = "Tag 4" ] && ok "with a song three times in the playlist and an item added on top, tapping its Tag puts up the Tag" || fail "tapping the Tag: $code, $now"
+"$cli" live cue '{"kind":"song","song":"harbour-lights","arrangement":"Tag"}' --from twice --at 4 > /dev/null 2>> "$log" < /dev/null
+edit move twice 0 5
+now="$(sung_from tag-moved)"
+[ "$now" = "Tag 3" ] && ok "and /state follows the Tag when the playlist moves under it" || fail "the live Tag's row after a move: $now"
+edit move twice 5 0
+code="$(tap go-last 4 "$first" twice)"
+now="$(sung_from last)"
+[ "$code" = 200 ] && [ "$now" = "None 5" ] && ok "tapping the last copy goes up from the last copy, not the same song before it" || fail "tapping the last copy: $code, $now"
+edit remove twice 4
+code="$(tap go-no-tag 3 "$first" twice)"
+now="$(sung_from no-tag)"
+[ "$code" = 404 ] && [ "${now% *}" = None ] && ok "once the Tag is taken out, tapping it is refused (404) instead of putting up the whole song" || fail "tapping a Tag taken out: $code, $now"
+edit delete twice
+
+tap go-again 1 "$first" > /dev/null
+edit arrangement sunday 1 Tag
+now="$(list_now list-tag)"
+[ "$now" = "changed 1" ] && ok "a live song given another arrangement changes the list and keeps its row" || fail "the live song in a new arrangement: $now"
+code="$(tap go-retold 1 "$first")"
+[ "$code" = 200 ] && [ "$(jq_ 'v["from"]["at"]' < "$evidence/go-retold.body")" = 1 ] && [ "$("$cli" live status < /dev/null | jq_ 'v["live"]["cue"].get("arrangement")')" = Tag ] \
+  && ok "and tapping it on the older list puts it up in the new one" || fail "tapping a song given another arrangement: $code $(head -c 300 "$evidence/go-retold.body")"
+edit arrangement sunday 1
 tap go-again 1 "$first" > /dev/null
 code="$(post clear-pastor /clear --data-binary '{"layers":["slide"]}' -H "$(with "$pastor")")"
 [ "$code" = 403 ] && [ "$(live_slide)" = 0 ] && ok "and is refused clearing one layer (403)" || fail "the watching phone's layered clear: $code"

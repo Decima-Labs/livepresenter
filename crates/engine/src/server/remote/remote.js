@@ -4,6 +4,7 @@ const PICKED = "livepresenter.playlist";
 let polling = null;
 let shown = null;
 let list = null;
+let tappable = [];
 let listed = null;
 let from = null;
 let looks = null;
@@ -134,14 +135,14 @@ async function openPlaylist(id) {
   if (!response.ok || shown !== id) return;
   const { items, list: read } = await response.json();
   list = read;
+  tappable = items;
   $("items").replaceChildren(
-    ...items.map(({ title, item: id }, at) => {
+    ...items.map(({ title }, at) => {
       const item = document.createElement("li");
       const button = document.createElement("button");
       button.type = "button";
       button.textContent = title;
       button.dataset.at = at;
-      button.dataset.item = id;
       item.append(button);
       return item;
     }),
@@ -230,8 +231,8 @@ $("playlistPick").addEventListener("change", (event) => {
 $("items").addEventListener("click", async (event) => {
   const button = event.target.closest("button");
   if (!button || !shown) return;
-  const { at, item } = button.dataset;
-  answer(await call("/go", { playlist: shown, at: Number(at), item }));
+  const at = Number(button.dataset.at);
+  answer(await call("/go", { playlist: shown, at, item: tappable[at].item }));
 });
 
 $("looks").addEventListener("click", async (event) => {
