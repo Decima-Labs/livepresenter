@@ -195,6 +195,12 @@ impl Walls {
         }
     }
 
+    /// Whether `media` plays on any wall now.
+    pub fn runs(&self, media: &MediaId) -> bool {
+        let walls = [&self.audience, &self.stage, &self.ndi, &self.decklink];
+        walls.iter().any(|wall| wall.runs(media))
+    }
+
     /// Whether `session` is the one playing on `output`'s wall now.
     pub fn on_screen(&self, output: OutputName, session: u64) -> bool {
         self.player(output).on_screen.load(Ordering::Acquire) == session

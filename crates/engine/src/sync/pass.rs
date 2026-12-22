@@ -411,7 +411,7 @@ pub(super) fn run(
             &keys,
             &library,
             path,
-            (songs, media),
+            (songs, themes, media),
             (
                 &mut memory.refused_media,
                 &mut memory.media_audit,

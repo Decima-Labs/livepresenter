@@ -6416,7 +6416,7 @@ function renderDupesUndo() {
 
 // "Added playlist Sunday with 3 songs, 2 media items. Already here, so kept as they were: 1 song."
 function bundleSaid({ playlist, added, kept }) {
-  const count = (items) => [["song", items.songs], ["theme", items.themes], ["media item", items.media]]
+  const count = (items) => [["song", items.songs], ["theme", items.themes], ["layout", items.layouts ?? []], ["media item", items.media]]
     .filter(([, ids]) => ids.length).map(([what, ids]) => `${ids.length} ${what}${ids.length === 1 ? "" : "s"}`).join(", ");
   const brought = count(added);
   const had = count(kept);
@@ -8279,7 +8279,7 @@ function renderSyncChip(sync, at) {
   $("#popConflicts").replaceChildren(...recent.slice(0, 3).map((conflict) =>
     el("li", {}, `${conflict.title ?? `A ${conflict.kind}`} was changed on two Macs at once; ${conflict.kept === sync.device ? "this Mac's" : "another Mac's"} edit was kept`)),
   ...arriving.slice(0, 3).map((item) =>
-    el("li", {}, `${item.name ?? item.id} is still arriving${item.bytes ? `, ${Math.floor((item.have * 100) / item.bytes)}% here` : ""}; it goes live once it's here`)));
+    el("li", {}, item.have === item.bytes ? `The new version of ${item.name ?? item.id} is here; it takes the old one's place once that's off the screens` : `${item.name ?? item.id} is still arriving${item.bytes ? `, ${Math.floor((item.have * 100) / item.bytes)}% here` : ""}; it goes live once it's here`)));
 }
 
 // Options holds the picked item's settings that aren't run every service; it shows when any of them apply.

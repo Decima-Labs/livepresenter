@@ -13,6 +13,7 @@ use std::time::Duration;
 
 use anyhow::{Context, Result, bail};
 use livepresenter_api::SetLoop;
+use livepresenter_api::bundles::BundledMedia;
 use livepresenter_api::home::{MEDIA_DIR, MEDIA_FILE};
 use livepresenter_api::library::{
     Label, MEDIA_ITEMS_MAX, MEDIA_PAGES_MAX, MEDIA_PLAYS_MIN_MS, MEDIA_THUMBNAIL_HEIGHT,
@@ -55,6 +56,49 @@ pub struct Media {
     stopping: AtomicBool,
     /// Each item's volume as every mixer reads it.
     levels: Arc<Levels>,
+    in_use: OnceLock<InUse>,
+}
+
+/// Each of an item's files' names and where it is.
+pub type Files = Vec<(String, PathBuf)>;
+
+/// Whether a screen shows an item or it's playing now.
+struct InUse(Box<dyn Fn(&MediaId) -> bool + Send + Sync>);
+
+impl std::fmt::Debug for InUse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("InUse")
+    }
+}
+
+/// The last change to each half of an item, absent while it's as it was imported; of two Macs'
+/// changes the greater stands. They're apart so a volume set on a Mac still showing the old picture
+/// doesn't bring that picture back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Revised {
+    pub files: Option<u64>,
+    pub settings: Option<u64>,
+}
+
+impl Revised {
+    pub fn is_never(&self) -> bool {
+        *self == Self::default()
+    }
+}
+
+/// Low bits of a revision that are random, so two made at once still have an order.
+const REVISION_SALT_BITS: u32 = 20;
+
+/// A revision made now, in milliseconds since 1970 above its salt, and always past the one it
+/// replaces, even on a Mac whose clock is behind.
+fn revision_after(last: Option<u64>) -> u64 {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |now| u64::try_from(now.as_millis()).unwrap_or(u64::MAX));
+    let at = now.max(last.map_or(0, |last| (last >> REVISION_SALT_BITS) + 1));
+    let salt = getrandom::u64().unwrap_or_default() >> (u64::BITS - REVISION_SALT_BITS);
+    (at << REVISION_SALT_BITS) | salt
 }
 
 #[derive(Debug, Clone)]
@@ -108,6 +152,34 @@ struct Item {
     start_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     end_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Revised::is_never")]
+    revised: Revised,
+}
+
+impl Item {
+    fn set(&mut self) {
+        self.revised.settings = Some(revision_after(self.revised.settings));
+    }
+
+    /// Settings and notes from before changes were dated count as older than any that are.
+    fn revised(&self) -> Revised {
+        let undated = !self.scaling.is_fit()
+            || !self.rotation.is_none()
+            || self.flip
+            || self.start_ms.is_some()
+            || self.end_ms.is_some()
+            || !(self.notes.is_empty() && self.titles.is_empty());
+        Revised {
+            settings: self.revised.settings.or(undated.then_some(1)),
+            ..self.revised
+        }
+    }
+
+    fn drop_bad_trim(&mut self) {
+        if !span_fits(self.duration_ms, self.start_ms, self.end_ms) {
+            (self.start_ms, self.end_ms) = (None, None);
+        }
+    }
 }
 
 /// A probe of an original, which holds only while the original's inode, size and time are as
@@ -282,7 +354,17 @@ impl Media {
             }),
             tools: OnceLock::new(),
             stopping: AtomicBool::new(false),
+            in_use: OnceLock::new(),
         })
+    }
+
+    /// Has a change from another Mac wait while `used` says the item is on a screen or playing.
+    pub fn wait_while(&self, used: impl Fn(&MediaId) -> bool + Send + Sync + 'static) {
+        let _ = self.in_use.set(InUse(Box::new(used)));
+    }
+
+    pub fn in_use(&self, id: &MediaId) -> bool {
+        self.in_use.get().is_some_and(|used| (used.0)(id))
     }
 
     /// Makes any import still drawing give up, for an engine that is stopping.
@@ -306,6 +388,7 @@ impl Media {
             return Err(VolumeError::Silent(id.to_string()));
         }
         item.volume = volume;
+        item.set();
         let kept = summary(item);
         self.save(&mut next).map_err(VolumeError::Save)?;
         *store = next;
@@ -344,9 +427,7 @@ impl Media {
             return Err(SettingsError::Still(id.to_string()));
         }
         let length = item.duration_ms.unwrap_or(u64::MAX);
-        let start = settings.start_ms.unwrap_or(0);
-        let end = settings.end_ms.unwrap_or(length);
-        if trimmed && (end > length || end < start.saturating_add(MEDIA_PLAYS_MIN_MS)) {
+        if !span_fits(item.duration_ms, settings.start_ms, settings.end_ms) {
             return Err(SettingsError::Span(length));
         }
         item.scaling = settings.scaling;
@@ -354,6 +435,7 @@ impl Media {
         item.flip = settings.flip;
         item.start_ms = settings.start_ms.filter(|&start| start > 0);
         item.end_ms = settings.end_ms.filter(|&end| end < length);
+        item.set();
         if item.kind == MediaKind::Video {
             item.looping = Some(SetLoop {
                 on: settings.loops,
@@ -410,6 +492,7 @@ impl Media {
             return Ok(None);
         };
         item.name = name;
+        item.set();
         let kept = summary(item);
         self.save(&mut next)?;
         *store = next;
@@ -432,6 +515,7 @@ impl Media {
             return Ok(());
         }
         item.looping = Some(looping.clone());
+        item.set();
         self.save(&mut next)?;
         *store = next;
         Ok(())
@@ -461,17 +545,12 @@ impl Media {
         })
     }
 
-    /// The item as a bundle lists it, with each of its files' names and where it is, or None
-    /// when the library has no such item.
-    pub fn bundled(
-        &self,
-        id: &MediaId,
-    ) -> Option<(
-        livepresenter_api::bundles::BundledMedia,
-        Vec<(String, PathBuf)>,
-    )> {
+    /// The item as a bundle lists it, when it was last changed, and each of its files' names and
+    /// where it is, or None when the library has no such item.
+    pub fn bundled(&self, id: &MediaId) -> Option<(BundledMedia, Revised, Files)> {
         let item = self.lock().items.get(id)?.clone();
         let folder = self.folder(id);
+        let revised = item.revised();
         let files = file_names(item.kind, item.pages)
             .into_iter()
             .map(|name| {
@@ -480,7 +559,7 @@ impl Media {
             })
             .collect();
         Some((
-            livepresenter_api::bundles::BundledMedia {
+            BundledMedia {
                 id: item.id,
                 name: item.name,
                 kind: item.kind,
@@ -490,7 +569,15 @@ impl Media {
                 duration_ms: item.duration_ms,
                 volume: item.volume,
                 looping: item.looping,
+                notes: item.notes,
+                titles: item.titles,
+                scaling: item.scaling,
+                rotation: item.rotation,
+                flip: item.flip,
+                start_ms: item.start_ms,
+                end_ms: item.end_ms,
             },
+            revised,
             files,
         ))
     }
@@ -794,6 +881,7 @@ impl Media {
                     notes: BTreeMap::new(),
                     titles: BTreeMap::new(),
                     shelf_folder: None,
+                    revised: Revised::default(),
                     scaling: Scaling::Fit,
                     rotation: Rotation::None,
                     flip: false,
@@ -849,6 +937,7 @@ impl Media {
                 notes: BTreeMap::new(),
                 titles: BTreeMap::new(),
                 shelf_folder: None,
+                revised: Revised::default(),
                 scaling: Scaling::Fit,
                 rotation: Rotation::None,
                 flip: false,
@@ -904,6 +993,7 @@ impl Media {
                 notes: BTreeMap::new(),
                 titles: BTreeMap::new(),
                 shelf_folder: None,
+                revised: Revised::default(),
                 scaling: Scaling::Fit,
                 rotation: Rotation::None,
                 flip: false,
@@ -1006,6 +1096,7 @@ impl Media {
                 notes,
                 titles,
                 shelf_folder: None,
+                revised: Revised::default(),
                 scaling: Scaling::Fit,
                 rotation: Rotation::None,
                 flip: false,
@@ -1016,29 +1107,31 @@ impl Media {
     }
 
     /// Keeps an item from a bundle as it came, once each page decodes at the item's size and a
-    /// video's source is one FFmpeg plays; `fill` writes the item's files into the folder given.
+    /// video's source is one FFmpeg plays; `fill` writes the item's files into the folder given. One
+    /// whose files were `revised` takes the place of older files held here, as `swap` would.
     ///
     /// # Errors
     /// The item is taken or doesn't check out, or its files couldn't be written or kept.
     pub fn adopt(
         &self,
-        bundled: livepresenter_api::bundles::BundledMedia,
+        bundled: BundledMedia,
+        revised: Revised,
         fill: impl FnOnce(&Path) -> Result<()>,
     ) -> Result<MediaSummary, ImportError> {
         let unreadable =
             |why: String| ImportError::Unreadable(format!("the media item {}: {why}", bundled.id));
-        self.check_new(&bundled.id)?;
+        let held = self.lock().items.get(&bundled.id).map(|held| held.kind);
+        if revised.files.is_none() || held != Some(bundled.kind) {
+            self.check_new(&bundled.id)?;
+        }
         let sound = bundled.kind == MediaKind::Audio;
         let fits = match bundled.kind {
             MediaKind::Audio => (bundled.pages, bundled.width, bundled.height) == (0, 0, 0),
             MediaKind::Image | MediaKind::Video => bundled.pages == 1,
             MediaKind::Presentation => (1..=MEDIA_PAGES_MAX).contains(&bundled.pages),
         };
-        if !bundled.volume.is_full() && !matches!(bundled.kind, MediaKind::Video | MediaKind::Audio)
-        {
-            return Err(unreadable(
-                "a picture or presentation makes no sound, so it has no volume".into(),
-            ));
+        if let Some(why) = misfit(&bundled) {
+            return Err(unreadable(why.into()));
         }
         if !fits
             || !sound
@@ -1088,20 +1181,24 @@ impl Media {
                 .and_then(|s| Duration::try_from_secs_f64(s).ok())
                 .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
         }
+        if !span_fits(duration_ms, bundled.start_ms, bundled.end_ms) {
+            return Err(unreadable("its start and end don't fit its length".into()));
+        }
         self.keep(
             &staging,
             Item {
                 id: bundled.id,
                 volume: bundled.volume,
                 looping: bundled.looping,
-                notes: BTreeMap::new(),
-                titles: BTreeMap::new(),
+                notes: bundled.notes,
+                titles: bundled.titles,
                 shelf_folder: None,
-                scaling: Scaling::Fit,
-                rotation: Rotation::None,
-                flip: false,
-                start_ms: None,
-                end_ms: None,
+                revised,
+                scaling: bundled.scaling,
+                rotation: bundled.rotation,
+                flip: bundled.flip,
+                start_ms: bundled.start_ms,
+                end_ms: bundled.end_ms,
                 name: bundled.name,
                 kind: bundled.kind,
                 pages: bundled.pages,
@@ -1110,6 +1207,41 @@ impl Media {
                 duration_ms,
             },
         )
+    }
+
+    /// Takes the name, volume and settings another Mac gave an item held here, and its notes where
+    /// this Mac's copy came without them.
+    ///
+    /// # Errors
+    /// They aren't ones an item of its kind has, or couldn't be saved.
+    pub fn take_settings(&self, from: BundledMedia, revised: Revised) -> Result<()> {
+        if let Some(why) = misfit(&from) {
+            bail!("the media item {}: {why}", from.id);
+        }
+        let mut store = self.lock();
+        let mut next = store.clone();
+        let item = next.items.get_mut(&from.id).context("it was deleted")?;
+        if item.kind != from.kind || item.revised().settings >= revised.settings {
+            return Ok(());
+        }
+        if item.notes.is_empty() && item.revised.files == revised.files {
+            item.notes = from.notes;
+            item.titles = from.titles;
+        }
+        item.name = from.name;
+        item.volume = from.volume;
+        item.looping = from.looping;
+        item.scaling = from.scaling;
+        item.rotation = from.rotation;
+        item.flip = from.flip;
+        item.start_ms = from.start_ms;
+        item.end_ms = from.end_ms;
+        item.revised.settings = revised.settings;
+        item.drop_bad_trim();
+        self.save(&mut next)?;
+        *store = next;
+        self.levels.set(&from.id, from.volume);
+        Ok(())
     }
 
     /// How many more items the library takes.
@@ -1122,29 +1254,60 @@ impl Media {
         self.lock().items.contains_key(id)
     }
 
-    fn keep(&self, staging: &Staging, item: Item) -> Result<MediaSummary, ImportError> {
+    fn keep(&self, staging: &Staging, mut item: Item) -> Result<MediaSummary, ImportError> {
         let mut store = self.lock();
-        if store.items.contains_key(&item.id) {
-            return Err(ImportError::Exists(item.id.to_string()));
-        }
-        if store.named() >= MEDIA_ITEMS_MAX {
+        let held = store.items.get(&item.id).cloned();
+        let replaces = held.is_some();
+        if let Some(held) = held {
+            if item.revised.files <= held.revised.files || item.kind != held.kind {
+                return Err(ImportError::Exists(item.id.to_string()));
+            }
+            let settings = held.revised().settings;
+            if item.revised.settings > settings {
+                item.shelf_folder = held.shelf_folder;
+            } else {
+                item.revised.settings = settings;
+                item = Item {
+                    pages: item.pages,
+                    width: item.width,
+                    height: item.height,
+                    duration_ms: item.duration_ms,
+                    notes: item.notes,
+                    titles: item.titles,
+                    revised: item.revised,
+                    ..held
+                };
+            }
+            item.drop_bad_trim();
+        } else if store.named() >= MEDIA_ITEMS_MAX {
             return Err(ImportError::Full);
         }
         let folder = self.folder(&item.id);
-        // A folder the media file doesn't name is one a failed delete left behind.
-        if !store.away.contains_key(&item.id) {
-            remove_dir(&folder);
-        }
-        renameat_with(CWD, &staging.dir, CWD, &folder, RenameFlags::NOREPLACE)
-            .with_context(|| format!("moving an import into {}", folder.display()))
-            .map_err(ImportError::Save)?;
+        let flags = if replaces {
+            RenameFlags::EXCHANGE
+        } else {
+            // A folder the media file doesn't name is one a failed delete left behind.
+            if !store.away.contains_key(&item.id) {
+                remove_dir(&folder);
+            }
+            RenameFlags::NOREPLACE
+        };
+        let place = || {
+            renameat_with(CWD, &staging.dir, CWD, &folder, flags)
+                .with_context(|| format!("moving an import into {}", folder.display()))
+        };
+        place().map_err(ImportError::Save)?;
         let mut next = store.clone();
         let kept = summary(&item);
         let item_volume = item.volume;
         next.away.remove(&item.id);
         next.items.insert(item.id.clone(), item);
         if let Err(error) = self.save(&mut next) {
-            remove_dir(&folder);
+            if !replaces {
+                remove_dir(&folder);
+            } else if let Err(back) = place() {
+                tracing::error!(error = format!("{back:#}"), media = %kept.id, "a new file that couldn't be saved couldn't be undone");
+            }
             return Err(ImportError::Save(error));
         }
         self.levels.set(&kept.id, item_volume);
@@ -1188,6 +1351,10 @@ impl Media {
         std::mem::swap(&mut here.end_ms, &mut there.end_ms);
         std::mem::swap(&mut here.rotation, &mut there.rotation);
         std::mem::swap(&mut here.flip, &mut there.flip);
+        for item in [&mut here, &mut there] {
+            item.revised.files = Some(revision_after(item.revised.files));
+            item.set();
+        }
         let kept = summary(&here);
         next.items.insert(id.clone(), here);
         next.items.insert(with.clone(), there);
@@ -1269,6 +1436,30 @@ impl Media {
     fn lock(&self) -> MutexGuard<'_, Store> {
         self.store.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+/// Why an item from another Mac can't have the settings it came with.
+fn misfit(item: &BundledMedia) -> Option<&'static str> {
+    let video = item.kind == MediaKind::Video;
+    let shown = video || item.kind == MediaKind::Image;
+    let turned = !item.scaling.is_fit() || !item.rotation.is_none() || item.flip;
+    if !item.volume.is_full() && !video && item.kind != MediaKind::Audio {
+        Some("a picture or presentation makes no sound, so it has no volume")
+    } else if turned && !shown {
+        Some("only a picture or video fills, turns or mirrors")
+    } else if (item.start_ms.is_some() || item.end_ms.is_some()) && !video {
+        Some("only a video has a start or an end")
+    } else {
+        None
+    }
+}
+
+/// Whether a video this long can play from `start` to `end`.
+fn span_fits(length: Option<u64>, start: Option<u64>, end: Option<u64>) -> bool {
+    let length = length.unwrap_or(u64::MAX);
+    let (from, to) = (start.unwrap_or(0), end.unwrap_or(length));
+    start.is_none() && end.is_none()
+        || to <= length && to >= from.saturating_add(MEDIA_PLAYS_MIN_MS)
 }
 
 /// A kind of item as a sentence names it: "a picture", "a video".

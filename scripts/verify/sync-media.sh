@@ -6,6 +6,9 @@
 # arriving with how much of it is there, the song goes live over its picture and the video is refused at once with
 # media_arriving. A restart keeps the chunks it had even once the folder holds none of them; when the rest arrives the
 # video is kept, byte for byte, goes live, and `sync status` lists nothing arriving; a further pass writes nothing.
+# With the picture replaced on one engine and renamed on the other, the old one stays while it's live, then both hold
+# the new file and name, and never go back; settings changed on either reach the other. Backing tracks, theme and
+# slide pictures and speaker notes arrive too, a third engine that joins later gets it all, and equal ones write nothing.
 # Paths: ^crates/engine/
 # Paths: ^crates/api/
 # Paths: ^crates/cli/
@@ -38,12 +41,14 @@ setup mkdir -p "$evidence"
 setup_into home_a mktemp -d "${TMPDIR:-/tmp}/carry-home-a.XXXXXX"
 setup_into home_b mktemp -d "${TMPDIR:-/tmp}/carry-home-b.XXXXXX"
 setup_into shared mktemp -d "${TMPDIR:-/tmp}/carry-folder.XXXXXX"
+setup_into home_c mktemp -d "${TMPDIR:-/tmp}/carry-home-c.XXXXXX"
 setup_into files mktemp -d "${TMPDIR:-/tmp}/carry-files.XXXXXX"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN
 log="$evidence/steps.log"
 failures=0
 pid_a=""
 pid_b=""
+pid_c=""
 
 note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
@@ -51,7 +56,8 @@ fail() { note "FAIL $*"; failures=$((failures + 1)); }
 cleanup() {
   stop_pid "$pid_a"
   stop_pid "$pid_b"
-  rm -rf "${home_a:?}" "${home_b:?}" "${shared:?}" "${files:?}"
+  stop_pid "$pid_c"
+  rm -rf "${home_a:?}" "${home_b:?}" "${home_c:?}" "${shared:?}" "${files:?}"
 }
 trap cleanup EXIT
 
@@ -145,6 +151,71 @@ LIVEPRESENTER_HOME="$home_b" "$cli" playlist go sunday 1 < /dev/null > "$evidenc
   && ok "the video goes live once it has arrived" || fail "the arrived video didn't go live: $(head -c 300 "$evidence/go-video.out")"
 on "$home_b" sync now
 [ "$(find "$library" -type f | sort)" = "$before" ] && ok "a pass on engine B, which now holds everything, writes nothing" || fail "engine B wrote to the folder again"
+
+# What a volunteer changes on one Mac once both hold the items.
+shown() { LIVEPRESENTER_HOME="$1" "$cli" media list 2>> "$log" | python3 -I -c 'import json,sys; print(json.dumps([m for m in json.load(sys.stdin)["media"] if m["id"] == sys.argv[1]], sort_keys=True))' "$2"; }
+page() { shasum -a 256 < "$1/media/$2/page-0.png"; }
+same() { [ "$(shown "$home_a" "$2")" = "$(shown "$1" "$2")" ] && [ "$(page "$home_a" "$2")" = "$(page "$1" "$2")" ]; }
+notes() { LIVEPRESENTER_HOME="$1" "$cli" library slides '{"kind":"media","media":"sermon"}' < /dev/null 2>> "$log" | python3 -I -c 'import json,sys; print([s.get("notes") for s in json.load(sys.stdin)["slides"]])'; }
+box() { printf '[{"frame":{"x":0,"y":0,"width":400,"height":300},"content":{"kind":"media","media":"%s","fit":"fit"}},{"frame":{"x":0,"y":400,"width":1900,"height":400},"content":{"kind":"words"}}]' "$1"; }
+synced() { on "$@"; on "$1" sync now; }
+start_engine pid_a a "$home_a" && ok "engine A restarts" || { fail "engine A never restarted"; exit 1; }
+for picture in dusk:0xb5562b:s=640x360 moon:0xe8e4d0:s=320x180 boat:0x704214:s=320x180; do make -f lavfi -i "color=c=${picture#*:}" -frames:v 1 "$files/${picture%%:*}.png"; done
+make -f lavfi -i "sine=frequency=330:sample_rate=48000:duration=2" -ac 2 -c:a aac "$files/carol.m4a"
+setup python3 -I "$root/scripts/verify/make_pptx.py" keynote-notes "$files/sermon.pptx"
+for item in dusk.png carol.m4a moon.png boat.png sermon.pptx; do on "$home_a" media import "$files/$item" --id "${item%.*}"; done
+setup_to "$files/night.json" printf '{"format":"livepresenter-theme/1","theme":{"id":"night-theme","name":"Night","background":"#0f5132","text":{"color":"#fff3cd","font":"monospace","size":90,"align":"center","position":"middle","margin":140},"items":%s}}' "$(box moon)"
+setup_to "$files/watch.json" printf '{"id":"night-watch","title":"Night Watch","sections":[{"id":"verse","text":"Keep the lamp alight","theme":"night-theme"},{"id":"chorus","text":"Until the morning","looks":[{"slide":0,"items":%s}]}]}' "$(box boat)"
+on "$home_a" theme import "$files/night.json"
+on "$home_a" song add "$files/watch.json"
+on "$home_a" playlist create vigil "Vigil"
+on "$home_a" playlist add vigil '{"kind":"song","song":"night-watch","track":{"media":"carol","slides_ms":[1000]}}'
+synced "$home_a" playlist add vigil '{"kind":"media","media":"sermon"}'
+# The track's chunk is the one its file fills, 41 bytes of sealing aside; the folder loses it for one pass.
+carol_blob="$(find "$library/blobs" -name '0.lpchunk' -size "$(($(stat -f %z "$files/carol.m4a") + 41))c" -exec dirname {} \; | head -1)"
+[ -n "$carol_blob" ] && setup mv "$carol_blob" "$files/aside/carol"
+synced "$home_b" live clear
+LIVEPRESENTER_HOME="$home_b" "$cli" live cue '{"kind":"song","song":"night-watch","track":{"media":"carol","slides_ms":[1000]}}' < /dev/null > "$evidence/go-track-early.out" 2>&1
+[ -n "$carol_blob" ] && grep -qF "(media_arriving)" "$evidence/go-track-early.out" && LIVEPRESENTER_HOME="$home_b" "$cli" playlist go vigil 0 < /dev/null > "$evidence/go-words.out" 2>&1 \
+  && ok "a song whose backing track is still arriving says so, and goes up from its playlist without it: $(head -c 160 "$evidence/go-track-early.out")" \
+  || fail "a song whose backing track is still arriving: $(cat "$evidence"/go-{track-early,words}.out)"
+[ -n "$carol_blob" ] && setup mv "$files/aside/carol" "$carol_blob"
+synced "$home_b" live clear
+[ "$(held "$home_b")" = "boat carol harbour-blue harbour-copy moon sermon walk-in" ] \
+  && ok "the backing track, the theme's picture and the slide's picture arrive too" || fail "engine B holds $(held "$home_b")"
+notes "$home_a" > "$evidence/notes.txt"
+grep -q "[a-z]\{5\}" "$evidence/notes.txt" && [ "$(notes "$home_b")" = "$(cat "$evidence/notes.txt")" ] \
+  && ok "the presentation arrives with its speaker notes" || fail "engine B's notes: $(notes "$home_b"), want $(cat "$evidence/notes.txt")"
+
+on "$home_a" media settings walk-in --scaling fill --rotation right --flip --start-ms 1000 --end-ms 4000 --loops
+on "$home_a" media volume walk-in 40
+on "$home_a" media swap harbour-copy dusk
+old_page="$(page "$home_b" harbour-copy)"
+# Renamed on the other Mac before either change has crossed.
+on "$home_b" media rename harbour-copy "Harbour at dusk"
+for home in "$home_b" "$home_a" "$home_a"; do on "$home" sync now; done
+synced "$home_b" playlist go sunday 2
+[ "$(page "$home_b" harbour-copy)" = "$old_page" ] && [[ "$(arriving "$home_b")" == harbour-copy* ]] \
+  && ok "a replaced picture waits while the old one is on engine B's screens, and sync status lists it" \
+  || fail "with the old picture live, sync status lists: $(arriving "$home_b")"
+synced "$home_b" live clear
+same "$home_b" harbour-copy && [ "$(page "$home_b" harbour-copy)" != "$old_page" ] && [[ "$(shown "$home_a" harbour-copy)" == *"at dusk"* ]] && [ -z "$(arriving "$home_b")" ] \
+  && ok "once it's off the screens the replaced picture is on engine B, with the name engine B gave it on both" || fail "engine B still has the old picture, or the names differ: $(shown "$home_b" harbour-copy) $(shown "$home_a" harbour-copy)"
+same "$home_b" walk-in && ok "a trim, turn, mirroring, scaling, loop and volume set after the video arrived reach engine B" \
+  || fail "the video's settings on engine B: $(shown "$home_b" walk-in), want $(shown "$home_a" walk-in)"
+new_page="$(page "$home_a" harbour-copy)"
+synced "$home_b" media volume walk-in 65
+on "$home_a" sync now
+[ "$(page "$home_a" harbour-copy)" = "$new_page" ] && [[ "$(shown "$home_a" walk-in)" == *'"volume": 65'* ]] && same "$home_b" walk-in \
+  && ok "engine B never sends the old picture back, and a volume set there reaches engine A" || fail "engine A after engine B's change: $(shown "$home_a" walk-in)"
+start_engine pid_c c "$home_c" && ok "engine C ready" || { fail "engine C never started"; exit 1; }
+LIVEPRESENTER_HOME="$home_c" "$cli" sync join --folder "$shared" < "$files/code" > /dev/null 2>> "$log"
+on "$home_c" sync now
+same "$home_c" harbour-copy && same "$home_c" walk-in && [ "$(notes "$home_c")" = "$(cat "$evidence/notes.txt")" ] \
+  && ok "a Mac that joins later gets the new picture, the settings and the notes" || fail "engine C holds $(held "$home_c"): $(shown "$home_c" walk-in) $(shown "$home_c" harbour-copy)"
+before="$(find "$library" -type f | sort)"
+for home in "$home_a" "$home_b" "$home_c"; do on "$home" sync now; done
+[ "$(find "$library" -type f | sort)" = "$before" ] && ok "with all three alike, their passes write nothing" || fail "a pass wrote to the folder with nothing changed"
 
 if grep -rqF "$(cat "$files/code")" "$evidence" "$library" 2>/dev/null; then fail "the code appears in the evidence or the folder"; else ok "no evidence or file in the folder holds the code"; fi
 note "done: $failures failed; evidence in $evidence"

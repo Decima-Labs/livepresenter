@@ -3,7 +3,9 @@
 //! a file two items share is stored once, and a pass that stops leaves what it wrote for the next to
 //! go on from. An item's manifest, `media/<keyed hash of its id>.lpmedia`, is written only once all
 //! its chunks are; an engine that finds one copies each chunk home as it arrives, and keeps the item
-//! once it has every one.
+//! once it has every one. Once its file or settings change, its manifest is a second one beside the
+//! first, `.lpchanged`: each engine takes from it whichever of the two was changed later than its
+//! own, and writes it again when both of its own are at least as late.
 
 use std::collections::{BTreeMap, BTreeSet};
 use std::fs;
@@ -15,7 +17,7 @@ use std::path::Path;
 use anyhow::{Context, Result, bail};
 use hmac::Mac;
 use livepresenter_api::bundles::BundledMedia;
-use livepresenter_api::library::{Cue, MediaId};
+use livepresenter_api::library::MediaId;
 use livepresenter_api::sync::SyncMedia;
 use rustix::fs::{AtFlags, FileType, Mode, OFlags};
 use rustix::io::Errno;
@@ -25,17 +27,22 @@ use sha2::{Digest as _, Sha256};
 use super::pass::{Keys, SEAL_OVERHEAD, open_dir, subfolder};
 use super::{Refusal, hex, keyed, settle, write_new, write_over};
 use crate::home::{create_private_dir, write_private};
-use crate::media::{self, Media};
+use crate::media::{self, Media, Revised};
 use crate::songs::Songs;
+use crate::themes::Themes;
+use crate::uses::Uses;
 
 const BLOBS: &str = "blobs";
 const MANIFESTS: &str = "media";
 const MANIFEST_SUFFIX: &str = ".lpmedia";
+/// Apart from the first, which earlier versions read and would write back over a changed one.
+const CHANGED_SUFFIX: &str = ".lpchanged";
 const CHUNK_SUFFIX: &str = ".lpchunk";
 /// Where chunks wait in the engine's home until their item is whole.
 const STAGING: &str = "sync-media";
 const CHUNK_BYTES: u64 = 4 * 1024 * 1024;
-const MANIFEST_MAX_BYTES: u64 = 256 * 1024;
+/// Room for the speaker notes of a long presentation.
+const MANIFEST_MAX_BYTES: u64 = 16 * 1024 * 1024;
 const FILE_MAX_BYTES: u64 = 64 * 1024 * 1024 * 1024;
 /// Chunks one pass moves each way, so a pass stays short and the rest waits for the next.
 const CHUNKS_PER_PASS: usize = 64;
@@ -50,6 +57,8 @@ const REFUSED_LABEL: &[u8] = b"livepresenter sync v1 refused media";
 struct Manifest {
     media: BundledMedia,
     files: Vec<Carried>,
+    #[serde(default, skip_serializing_if = "Revised::is_never")]
+    revised: Revised,
 }
 
 #[derive(Serialize, Deserialize)]
@@ -60,20 +69,20 @@ struct Carried {
     sha256: String,
 }
 
-/// Writes the media this engine holds that the folder lacks, then takes what it lacks from the
-/// folder, and returns what is still arriving.
+/// Writes the media this engine holds that the folder lacks or has older, then takes what it lacks
+/// or has older from the folder, and returns what is still arriving.
 pub(super) fn run(
     keys: &Keys,
     library: &OwnedFd,
     home_file: &Path,
-    (songs, media): (&Songs, &Media),
+    (songs, themes, media): (&Songs, &Themes, &Media),
     (refused, audited, seen): (&mut BTreeSet<String>, &mut u64, &mut BTreeMap<String, Seen>),
 ) -> Result<Vec<SyncMedia>, Refusal> {
     let blobs = subfolder(library, BLOBS)?;
     let manifests = subfolder(library, MANIFESTS)?;
     let staging = home_file.with_file_name(STAGING);
     let mut budget = CHUNKS_PER_PASS;
-    let used = used(songs);
+    let used = used(songs, themes);
     let mut wrote = false;
     let mut check = Check {
         seen,
@@ -123,7 +132,7 @@ pub(super) fn run(
     }
     let mut budget = CHUNKS_PER_PASS;
     let mut arriving = Vec::new();
-    for id in used.into_iter().filter(|id| !media.holds(id)) {
+    for id in used {
         match pull(
             keys,
             (&blobs, &manifests),
@@ -132,12 +141,13 @@ pub(super) fn run(
             (&id, refused),
             &mut budget,
         ) {
-            Ok(None) => {
-                tracing::info!(media = %id, "a picture or video arrived from the shared library");
-            }
+            Ok(None) => {}
             Ok(Some(item)) => arriving.push(item),
             Err(error) => {
                 tracing::warn!(media = %id, error = format!("{error:#}"), "couldn't take a shared picture or video; trying again next pass");
+                if media.holds(&id) {
+                    continue;
+                }
                 arriving.push(SyncMedia {
                     id: id.to_string(),
                     name: None,
@@ -150,20 +160,16 @@ pub(super) fn run(
     Ok(arriving)
 }
 
-/// Every picture and video a shared song or playlist shows.
-fn used(songs: &Songs) -> BTreeSet<MediaId> {
+/// Everything the shared songs, playlists and imported themes show or play.
+fn used(songs: &Songs, themes: &Themes) -> BTreeSet<MediaId> {
     let (library, playlists) = songs.synced();
-    let backgrounds = library.all().into_iter().filter_map(|song| song.background);
-    let cued = playlists
-        .all()
-        .into_iter()
-        .flat_map(|playlist| playlist.items)
-        .filter_map(|cue| match cue {
-            Cue::Media { media, .. } => Some(media),
-            Cue::Song { background, .. } | Cue::Timer { background, .. } => background,
-            _ => None,
-        });
-    backgrounds.chain(cued).collect()
+    let mut uses = Uses::default();
+    library.all().iter().for_each(|song| uses.song(song));
+    for playlist in playlists.all() {
+        playlist.items.iter().for_each(|cue| uses.cue(cue));
+    }
+    themes.imported().iter().for_each(|theme| uses.theme(theme));
+    uses.media
 }
 
 fn digest(file: &mut fs::File) -> std::io::Result<(u64, String)> {
@@ -325,7 +331,8 @@ fn found(
 
 /// Whether it wrote anything. Writes what the folder lacks of an item this engine holds, and
 /// again what someone without the key broke there: a chunk missing, the wrong size, a link or
-/// one that doesn't open, and a manifest that doesn't open.
+/// one that doesn't open, and a manifest that doesn't open. An item the folder has a later change to
+/// waits until this engine has taken it.
 fn push(
     keys: &Keys,
     (blobs, manifests): (&OwnedFd, &OwnedFd),
@@ -333,21 +340,27 @@ fn push(
     id: &MediaId,
     (budget, check): (&mut usize, &mut Check<'_>),
 ) -> Result<bool> {
-    let manifest = format!(
-        "{}{MANIFEST_SUFFIX}",
-        hidden(keys, MEDIA_LABEL, &id.to_string())
-    );
-    let Some((bundled, files)) = media.bundled(id) else {
+    let Some((bundled, revised, files)) = media.bundled(id) else {
         return Ok(false);
     };
-    let sealed = read_sealed(keys, manifests, &manifest, &manifest, MANIFEST_MAX_BYTES)
-        .and_then(|plain| serde_json::from_slice::<Manifest>(&plain).ok())
-        .filter(|read| fits(read, id));
+    let (first, changed) = manifest_names(keys, id);
+    let read = |name| read_manifest(keys, manifests, name, id).map(|(read, _)| read);
+    let last = read(&changed);
+    let theirs = last.as_ref().map(|last| last.revised);
+    if theirs.is_some_and(|it| it.files > revised.files || it.settings > revised.settings) {
+        return Ok(false);
+    }
+    let unchanged = theirs.is_none() && revised.is_never();
+    let manifest = if unchanged { &first } else { &changed };
+    let listed = last
+        .or_else(|| read(&first))
+        .filter(|read| read.revised.files == revised.files);
+    let sealed = listed.is_some() && (unchanged || theirs == Some(revised));
     let mut wrote = false;
     let mut carried = Vec::new();
     for (name, path) in files {
         let mut file = None;
-        let known = sealed
+        let known = listed
             .as_ref()
             .and_then(|read| read.files.iter().find(|carried| carried.name == name));
         let (bytes, sha256) = if let Some(carried) = known {
@@ -415,24 +428,39 @@ fn push(
             sha256,
         });
     }
-    if sealed.is_some() {
+    if sealed {
         return Ok(wrote);
     }
-    let plain = serde_json::to_vec(&Manifest {
+    if media.bundled(id).map(|(_, now, _)| now.files) != Some(revised.files) {
+        bail!("its file was replaced while it was read");
+    }
+    let whole = Manifest {
         media: bundled,
         files: carried,
-    })?;
-    let sealed = keys.seal_at(&plain, &manifest)?;
-    if exists(manifests, &manifest) {
-        tracing::warn!(media = %id, "the shared folder's manifest for an item was damaged; writing it again");
-        write_over(manifests, &manifest, &sealed)?;
-    } else {
-        write_once(manifests, &manifest, &sealed)?;
-    }
+        revised,
+    };
+    write_manifest(keys, manifests, manifest, &whole, theirs.is_some())?;
     Ok(true)
 }
 
-/// None once the item is kept, else how far along it is.
+fn write_manifest(
+    keys: &Keys,
+    manifests: &OwnedFd,
+    name: &str,
+    whole: &Manifest,
+    replaces: bool,
+) -> Result<()> {
+    let sealed = keys.seal_at(&serde_json::to_vec(whole)?, name)?;
+    if !exists(manifests, name) {
+        return write_once(manifests, name, &sealed);
+    }
+    if !replaces {
+        tracing::warn!(media = %whole.media.id, "the shared folder's manifest for an item was damaged; writing it again");
+    }
+    write_over(manifests, name, &sealed)
+}
+
+/// None once the item is held here with the folder's latest file, else how far along that is.
 fn pull(
     keys: &Keys,
     (blobs, manifests): (&OwnedFd, &OwnedFd),
@@ -441,28 +469,35 @@ fn pull(
     (id, refused): (&MediaId, &mut BTreeSet<String>),
     budget: &mut usize,
 ) -> Result<Option<SyncMedia>> {
-    let folder = hidden(keys, MEDIA_LABEL, &id.to_string());
+    let held = media.bundled(id).map(|(_, revised, _)| revised);
     let waiting = SyncMedia {
         id: id.to_string(),
         name: None,
         bytes: None,
         have: 0,
     };
-    let manifest = format!("{folder}{MANIFEST_SUFFIX}");
+    let (first, changed) = manifest_names(keys, id);
     let Some((
         Manifest {
             media: bundled,
             files,
+            revised,
         },
         mark,
-    )) = read_sealed(keys, manifests, &manifest, &manifest, MANIFEST_MAX_BYTES).and_then(|plain| {
-        let read: Manifest = serde_json::from_slice(&plain).ok()?;
-        let mark = hidden(keys, REFUSED_LABEL, &hex(&Sha256::digest(&plain)));
-        fits(&read, id).then_some((read, mark))
-    })
+    )) = read_manifest(keys, manifests, &changed, id)
+        .or_else(|| read_manifest(keys, manifests, &first, id))
     else {
-        return Ok(Some(waiting));
+        return Ok(held.is_none().then_some(waiting));
     };
+    if let Some(held) = held
+        && (revised.files <= held.files || refused.contains(&mark))
+    {
+        let older = revised.files <= held.files;
+        if older && revised.settings > held.settings && !media.in_use(id) {
+            media.take_settings(bundled, revised)?;
+        }
+        return Ok(None);
+    }
     if refused.contains(&mark) {
         return Ok(Some(SyncMedia {
             name: Some(bundled.name.as_str().to_owned()),
@@ -470,7 +505,7 @@ fn pull(
             ..waiting
         }));
     }
-    let staged = staging.join(&folder);
+    let staged = staging.join(hidden(keys, MEDIA_LABEL, &id.to_string()));
     create_private_dir(&staged)?;
     let (mut have, mut bytes) = (0, 0);
     for (at, file) in files.iter().enumerate() {
@@ -499,7 +534,7 @@ fn pull(
             have += want;
         }
     }
-    if have < bytes {
+    if have < bytes || held.is_some() && media.in_use(id) {
         return Ok(Some(SyncMedia {
             name: Some(bundled.name.as_str().to_owned()),
             bytes: Some(bytes),
@@ -508,7 +543,7 @@ fn pull(
         }));
     }
     let mut damaged = false;
-    let adopted = media.adopt(bundled, |dir| {
+    let adopted = media.adopt(bundled, revised, |dir| {
         assemble(&staged, &files, dir).inspect_err(|_| damaged = true)
     });
     // A chunk that doesn't add up is fetched again; an item the media library won't keep is
@@ -520,7 +555,31 @@ fn pull(
     if damaged || refusal || adopted.is_ok() {
         let _ = fs::remove_dir_all(&staged);
     }
-    adopted.map(|_| None).map_err(Into::into)
+    adopted?;
+    tracing::info!(media = %id, "a picture or video arrived from the shared library");
+    Ok(None)
+}
+
+/// Where an item's manifest is until it changes, and after.
+fn manifest_names(keys: &Keys, id: &MediaId) -> (String, String) {
+    let item = hidden(keys, MEDIA_LABEL, &id.to_string());
+    (
+        format!("{item}{MANIFEST_SUFFIX}"),
+        format!("{item}{CHANGED_SUFFIX}"),
+    )
+}
+
+/// What the manifest at `name` holds, if it's the item's, and what it's refused as.
+fn read_manifest(
+    keys: &Keys,
+    manifests: &OwnedFd,
+    name: &str,
+    id: &MediaId,
+) -> Option<(Manifest, String)> {
+    let plain = read_sealed(keys, manifests, name, name, MANIFEST_MAX_BYTES)?;
+    let read: Manifest = serde_json::from_slice(&plain).ok()?;
+    let mark = hidden(keys, REFUSED_LABEL, &hex(&Sha256::digest(&plain)));
+    fits(&read, id).then_some((read, mark))
 }
 
 /// The manifest lists the files an item of its kind has, under the id it was asked for.

@@ -415,6 +415,7 @@ async fn serve(
     let resuming = tokio::spawn(record_routes::resume(shared.clone()));
     let streaming = tokio::spawn(stream_routes::resume(shared.clone()));
 
+    media_routes::watch_use(&shared);
     let media = Arc::clone(&shared.media);
     let passes = tokio::spawn(sync_routes::every_pass(shared.clone()));
     let plans = tokio::spawn(planning_center_sync::every_check(shared.clone()));
@@ -1080,7 +1081,15 @@ fn media_slides(
             format!("{media} is a picture; only a video plays"),
         ),
         Some(slides) => return Ok(slides),
-        None if let Some(arriving) = shared.sync.arriving(&media.to_string()) => (
+        None => not_held(shared, media),
+    };
+    Err(Box::new(problem(code, &detail)))
+}
+
+/// Why an item the library doesn't hold can't be played: it's still arriving, or never came.
+fn not_held(shared: &Shared, media: &MediaId) -> (ProblemCode, String) {
+    match shared.sync.arriving(&media.to_string()) {
+        Some(arriving) => (
             ProblemCode::MediaArriving,
             format!(
                 "{} is still arriving from the shared library, {}% here; it goes live once it has all arrived",
@@ -1095,8 +1104,7 @@ fn media_slides(
             ProblemCode::MediaNotFound,
             format!("nothing in the media library is called {media}; see livepresenter media list"),
         ),
-    };
-    Err(Box::new(problem(code, &detail)))
+    }
 }
 
 fn header_detail(title: &livepresenter_api::library::Label) -> String {

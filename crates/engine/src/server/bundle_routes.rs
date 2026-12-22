@@ -43,7 +43,8 @@ async fn export(State(shared): State<Shared>, id: Result<Path<String>, PathRejec
     };
     let library = shared.clone();
     let gathered = tokio::task::spawn_blocking(move || {
-        bundles::gather(&library.songs, &library.themes, &library.media, &id)
+        let (songs, themes) = (&library.songs, &library.themes);
+        bundles::gather(songs, themes, &library.layouts, &library.media, &id)
     })
     .await;
     let parts = match gathered {
@@ -131,6 +132,7 @@ async fn import(
             &staging.path(),
             &library.songs,
             &library.themes,
+            &library.layouts,
             &library.media,
         )
     })
