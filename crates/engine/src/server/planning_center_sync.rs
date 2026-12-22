@@ -5,7 +5,6 @@
 //! after the item they followed, and the live item stays exactly as it is: when the plan drops it,
 //! it's held until it's off the screens.
 
-use std::collections::HashSet;
 use std::sync::OnceLock;
 use std::time::Duration;
 
@@ -16,7 +15,7 @@ use livepresenter_api::planning_center::{
 };
 
 use super::{Shared, UserEvent, ask, placed};
-use crate::planning_center::{Item, LinkedPlan, Refusal, Seen, Sung, label_or};
+use crate::planning_center::{Item, LinkedPlan, Origin, Refusal, Row, Seen, key, label_or};
 
 /// Lets a verify loop check more often than every 30 seconds.
 pub const EVERY_ENV: &str = "LIVEPRESENTER_PLANNING_CENTER_EVERY_S";
@@ -59,8 +58,8 @@ pub(super) fn link(
             LinkedPlan {
                 link,
                 seen,
-                ours: taken.ours,
-                sung: taken.sung,
+                ours: Vec::new(),
+                rows: Some(taken.rows),
                 holding: taken.held.is_some(),
             },
         );
@@ -79,6 +78,8 @@ pub(super) async fn check(shared: &Shared) -> PlanningCenterLinks {
             })
             .await
         };
+        // The link as edits made meanwhile left it.
+        let linked = shared.planning_center.link_of(&id).unwrap_or(linked);
         let outcome = match read {
             _ if shared.songs.playlist(&id).is_none() => None,
             Err(Refusal::NotFound(_)) => None,
@@ -132,78 +133,43 @@ pub(super) fn links(shared: &Shared) -> PlanningCenterLinks {
 /// What a plan's items made of a playlist.
 #[derive(Default)]
 pub(super) struct Taken {
-    /// The items the plan put there, by item key.
-    pub ours: Vec<String>,
-    /// The arrangement the plan gave each song, as [`LinkedPlan`] keeps it.
-    pub sung: Option<Vec<Sung>>,
+    /// The playlist's items, each with where it came from.
+    pub rows: Vec<Row>,
     /// The live item the plan dropped, kept until it's off the screens.
     pub held: Option<Label>,
 }
 
-/// What the plan last made of a playlist pulled before. For one pulled before it was linked, every
-/// item that could have come from a plan counts as the plan's.
-pub(super) fn before(shared: &Shared, id: &PlaylistId, standing: &[Cue], plan: &[Item]) -> Taken {
-    shared
-        .planning_center
-        .linked()
-        .into_iter()
-        .find(|kept| kept.link.playlist == *id)
-        .map_or_else(
-            || Taken {
-                ours: standing.iter().filter_map(key).collect(),
-                ..Taken::default()
-            },
-            |kept| Taken {
-                sung: Some(given(shared, &kept, plan)),
-                ours: kept.ours,
-                held: None,
-            },
-        )
-}
-
-/// The arrangements the plan had given at its last read. A link an older build kept has none, so
-/// they're the ones of the songs the plan sings now just as it did then; any other song's is left
-/// unknown.
-fn given(shared: &Shared, linked: &LinkedPlan, plan: &[Item]) -> Vec<Sung> {
-    if let Some(sung) = &linked.sung {
-        return sung.clone();
+impl Taken {
+    pub fn items(&self) -> Vec<Cue> {
+        self.rows.iter().map(|row| row.cue.clone()).collect()
     }
-    let now: Vec<Seen> = plan.iter().map(Item::seen).collect();
-    let as_it_was = plan
-        .iter()
-        .zip(&now)
-        .filter(|(_, item)| titled(&linked.seen, &item.title).eq(titled(&now, &item.title)))
-        .map(|(item, _)| item.clone())
-        .collect();
-    let (cues, _, _) = super::planning_center_routes::match_items(shared, as_it_was);
-    cues.iter().filter_map(sung).collect()
 }
 
-fn titled<'a>(seen: &'a [Seen], title: &'a str) -> impl Iterator<Item = &'a Seen> {
-    seen.iter().filter(move |item| item.title == title)
-}
-
-/// Brings a plan's fresh items into a playlist's standing ones, keeping the live item where it is.
-/// `was` is what the plan last made of it. The answer's items go into the playlist.
+/// Brings a plan's items as `seen`, making the `fresh` cues, into a playlist's standing ones,
+/// keeping the live item where it is. For a playlist pulled before it was linked, every item that
+/// could have come from a plan counts as the plan's.
 pub(super) fn bring(
     shared: &Shared,
+    linked: Option<&LinkedPlan>,
     standing: &[Cue],
+    seen: &[Seen],
     fresh: Vec<Cue>,
-    was: Taken,
     live: Option<(usize, Cue)>,
-) -> (Vec<Cue>, Taken) {
-    let ours = fresh.iter().filter_map(key).collect();
-    let (items, kept_live, sung) = merged(standing, fresh, was, live);
-    let mut taken = Taken {
-        ours,
-        sung: Some(sung),
-        held: None,
+) -> Taken {
+    let unlinked = |cue: &Cue| {
+        let from = key(cue).map_or(Origin::Operator, |_| Origin::Dropped);
+        Row::new(cue.clone(), from)
     };
-    if let Some(cue) = kept_live {
-        taken.ours.extend(key(&cue));
-        taken.held = title(shared, &cue);
+    let rows = linked.map_or_else(
+        || standing.iter().map(unlinked).collect(),
+        |linked| linked.rows_of(standing),
+    );
+    let was = linked.map_or(&[][..], |linked| &linked.seen);
+    let (rows, held) = merged(rows, was, seen, fresh, live);
+    Taken {
+        rows,
+        held: held.and_then(|cue| title(shared, &cue)),
     }
-    (items, taken)
 }
 
 /// Brings a plan just read into its playlist, when it changed since the last read or the playlist
@@ -219,25 +185,27 @@ async fn take(shared: &Shared, linked: LinkedPlan, items: Vec<Item>) -> LinkedPl
         },
         ..linked.clone()
     };
-    let given = given(shared, &linked, &items);
-    if seen == linked.seen && !linked.holding {
+    // A file kept before ids were has none to compare.
+    let same = |(was, now): (&Seen, &Seen)| {
+        let id = was.id.clone().or_else(|| now.id.clone());
+        Seen { id, ..was.clone() } == *now
+    };
+    let unchanged = seen.len() == linked.seen.len() && linked.seen.iter().zip(&seen).all(same);
+    if unchanged && !linked.holding {
+        let playlist = shared.songs.playlist(&id);
+        let rows = playlist.map(|playlist| linked.rows_of(&playlist.items));
         return LinkedPlan {
-            sung: Some(given),
+            seen,
+            rows,
             ..fresh_check
         };
     }
     let live = live_at(shared, &id).await;
-    let (cues, _, _) = super::planning_center_routes::match_items(shared, items);
+    let (cues, _, _, kept) = super::planning_center_routes::match_items(shared, items);
     let mut taken = Taken::default();
     let saved = shared.songs.playlist_change(&id, |playlist| {
-        let was = Taken {
-            ours: linked.ours.clone(),
-            sung: Some(given),
-            held: None,
-        };
-        let (items, made) = bring(shared, &playlist.items, cues, was, live);
-        playlist.items = items;
-        taken = made;
+        taken = bring(shared, Some(&linked), &playlist.items, &seen, cues, live);
+        playlist.items = taken.items();
         Ok(())
     });
     if let Err(error) = saved {
@@ -253,7 +221,7 @@ async fn take(shared: &Shared, linked: LinkedPlan, items: Vec<Item>) -> LinkedPl
         };
     }
     let held = taken.held.clone();
-    let change = if seen == linked.seen {
+    let change = if unchanged {
         linked
             .link
             .change
@@ -265,6 +233,7 @@ async fn take(shared: &Shared, linked: LinkedPlan, items: Vec<Item>) -> LinkedPl
     } else {
         Some(PlanningCenterChange {
             held: held.clone(),
+            kept,
             ..changed(&linked.seen, &seen)
         })
     };
@@ -276,8 +245,8 @@ async fn take(shared: &Shared, linked: LinkedPlan, items: Vec<Item>) -> LinkedPl
         },
         seen,
         holding: held.is_some(),
-        ours: taken.ours,
-        sung: taken.sung,
+        ours: Vec::new(),
+        rows: Some(taken.rows),
     }
 }
 
@@ -299,88 +268,123 @@ pub(super) async fn live_at(shared: &Shared, id: &PlaylistId) -> Option<(usize, 
     Some((usize::try_from(place.at).ok()?, cue))
 }
 
-/// The playlist the plan's fresh items make of the one standing. An item still in the plan keeps
-/// what the operator set on it, taking an arrangement as [`carried`] says; the live item is kept
-/// exactly as it is, and what the plan last gave it with it, so a new arrangement comes with the
-/// plan's next change; an item the plan never put there stays after the item it followed. A
-/// placeholder the plan put there that's gone, filled or removed by the operator, doesn't come
-/// back. The live item is answered too when the plan dropped it, since it stays until it's off the
-/// screens, then the arrangements the plan has now given.
+/// The rows the plan's fresh items make of those standing. An item still in the plan stays the
+/// operator's to change, taking only what the plan changes, as [`carried`] says; one they removed
+/// stays out unless the plan makes it another; one they added stays after the item it followed. The
+/// live item is kept exactly as it is, and what the plan last gave it with it, so a new
+/// arrangement comes with the plan's next change. The live item is answered too when the plan
+/// dropped it, since it stays until it's off the screens.
 fn merged(
-    now: &[Cue],
+    rows: Vec<Row>,
+    was: &[Seen],
+    seen: &[Seen],
     fresh: Vec<Cue>,
-    was: Taken,
     live: Option<(usize, Cue)>,
-) -> (Vec<Cue>, Option<Cue>, Vec<Sung>) {
-    let live_at = live
-        .filter(|(at, cue)| now.get(*at).is_some_and(|item| item.same_item(cue)))
+) -> (Vec<Row>, Option<Cue>) {
+    let live = live
+        .filter(|(at, cue)| rows.get(*at).is_some_and(|row| row.cue.same_item(cue)))
         .map(|(at, _)| at);
-    let ours: HashSet<&str> = was.ours.iter().map(String::as_str).collect();
-    let (mut given, mut sung_now) = (was.sung.unwrap_or_default(), Vec::new());
-    let mut placed: Vec<Option<usize>> = vec![None; now.len()];
-    let mut out = Vec::with_capacity(fresh.len());
-    for cue in fresh {
-        let last = sung(&cue)
-            .and_then(|now| given.iter().position(|last| last.song == now.song))
-            .map(|at| given.remove(at));
-        let found = key(&cue).and_then(|wanted| {
-            now.iter().enumerate().position(|(at, item)| {
-                placed.get(at) == Some(&None) && key(item).as_ref() == Some(&wanted)
-            })
+    let mut standing: Vec<Option<Row>> = rows.into_iter().map(Some).collect();
+    // Each row with the place it stood at, for the operator's to follow.
+    let mut out: Vec<(Option<usize>, Row)> = Vec::with_capacity(standing.len());
+    let named = seen.iter().zip(paired(was, seen)).enumerate();
+    let named = named.filter(|(_, (now, _))| !now.nameless());
+    for ((at, (now, old)), cue) in named.zip(fresh) {
+        let find = |wanted: &dyn Fn(&Row) -> bool| {
+            let mut standing = standing.iter();
+            standing.position(|row| row.as_ref().is_some_and(wanted))
+        };
+        let place = find(&|row| old.map(Origin::Plan) == Some(row.from)).or_else(|| {
+            find(&|row| !matches!(row.from, Origin::Plan(_)) && key(&row.cue) == key(&cue))
         });
-        let Some(at) = found else {
-            let gone = matches!(cue, Cue::Placeholder { .. })
-                && key(&cue).is_some_and(|k| ours.contains(k.as_str()));
-            if !gone {
-                sung_now.extend(sung(&cue));
-                out.push(cue);
+        let row = place.and_then(|place| standing.get(place)?.clone());
+        let before = old.and_then(|old| was.get(old));
+        let unchanged = before.is_some_and(|was| was.detail == now.detail && same_name(was, now));
+        let next = row.as_ref().map(|row| carried(row, &cue, unchanged));
+        // The live item the plan made another is held, and the other comes beside it.
+        let (Some(mut row), Some(next)) = (
+            row.filter(|row| place != live || next.as_ref().and_then(key) == key(&row.cue)),
+            next,
+        ) else {
+            if place.is_some() || !before.is_some_and(|was| same_name(was, now)) {
+                let mut row = Row::new(cue.clone(), Origin::Plan(at));
+                row.gave = Some(cue);
+                out.push((None, row));
             }
             continue;
         };
-        if let Some(slot) = placed.get_mut(at) {
-            *slot = Some(out.len());
+        if let Some(slot) = place.and_then(|place| standing.get_mut(place)) {
+            *slot = None;
         }
-        let Some(item) = now.get(at) else { continue };
-        if Some(at) == live_at {
-            let has_it = sung(item) == sung(&cue);
-            sung_now.extend(if has_it { sung(&cue) } else { last });
-            out.push(item.clone());
-        } else {
-            sung_now.extend(sung(&cue));
-            out.push(carried(item, &cue, last.as_ref()));
+        row.from = Origin::Plan(at);
+        if place != live {
+            row.cue = next;
         }
+        if place != live || arranged(&row.cue) == arranged(&cue) {
+            row.gave = Some(cue);
+        }
+        out.push((place, row));
     }
     let mut held = None;
-    for (at, item) in now.iter().enumerate() {
-        let theirs = key(item).is_none_or(|k| !ours.contains(k.as_str()));
-        if placed.get(at) != Some(&None) || !(theirs || Some(at) == live_at) {
-            continue;
-        }
-        if Some(at) == live_at && !theirs {
-            held = Some(item.clone());
+    for (at, row) in standing.into_iter().enumerate() {
+        let Some(mut row) = row else { continue };
+        if row.from != Origin::Operator {
+            if Some(at) != live {
+                continue;
+            }
+            row.from = Origin::Dropped;
+            held = Some(row.cue.clone());
         }
         let after = (0..at)
             .rev()
-            .find_map(|before| placed.get(before).copied().flatten())
+            .find_map(|before| out.iter().position(|(place, _)| *place == Some(before)))
             .map_or(0, |before| before + 1);
-        for slot in placed.iter_mut().flatten() {
-            if *slot >= after {
-                *slot += 1;
-            }
-        }
-        if let Some(slot) = placed.get_mut(at) {
-            *slot = Some(after);
-        }
-        out.insert(after, item.clone());
+        out.insert(after, (Some(at), row));
     }
-    (out, held, sung_now)
+    (out.into_iter().map(|(_, row)| row).collect(), held)
 }
 
-/// The standing item, taking the plan's arrangement when the plan has changed it since it `last`
-/// gave one, or when what it last gave isn't known. A plan that names none leaves one the operator
-/// set.
-fn carried(item: &Cue, fresh: &Cue, last: Option<&Sung>) -> Cue {
-    let mut kept = item.clone();
+fn same_name(was: &Seen, now: &Seen) -> bool {
+    was.kind == now.kind && was.title == now.title
+}
+
+/// Which item of the plan's last read each item of the fresh one is: by its id, then by its kind
+/// and title, in order.
+fn paired(was: &[Seen], seen: &[Seen]) -> Vec<Option<usize>> {
+    let mut left: Vec<Option<&Seen>> = was.iter().map(Some).collect();
+    let mut claim = |same: &dyn Fn(&Seen) -> bool| {
+        let at = left.iter().position(|old| old.is_some_and(same))?;
+        *left.get_mut(at)? = None;
+        Some(at)
+    };
+    let by_id = |now: &Seen| claim(&|old| now.id.is_some() && old.id == now.id);
+    let by_id: Vec<Option<usize>> = seen.iter().map(by_id).collect();
+    let pairs = seen.iter().zip(by_id);
+    pairs
+        .map(|(now, at)| at.or_else(|| claim(&|old| same_name(old, now))))
+        .collect()
+}
+
+/// What an item still in the plan becomes. One the operator swapped or renamed since the plan last
+/// gave it stays theirs, and otherwise it becomes what the plan makes it now, a song taking an
+/// arrangement when the plan has changed it, or when what it last gave isn't known. A plan that
+/// names none leaves one the operator set, and a renamed header keeps its colour.
+fn carried(row: &Row, fresh: &Cue, unchanged: bool) -> Cue {
+    let mut kept = row.cue.clone();
+    let unfilled = matches!(kept, Cue::Placeholder { .. });
+    let known = (unchanged && !unfilled).then_some(fresh);
+    let last = row.gave.as_ref().or(known);
+    if key(fresh) != key(&kept) {
+        return match (&mut kept, fresh) {
+            _ if last.is_some_and(|last| key(last) != key(&row.cue)) => kept,
+            (Cue::Header { title, .. }, Cue::Header { title: new, .. }) => {
+                title.clone_from(new);
+                kept
+            }
+            _ => fresh.clone(),
+        };
+    }
+    let last = last.filter(|last| key(last) == key(fresh)).map(arranged);
     if let (
         Cue::Song {
             arrangement: standing,
@@ -390,8 +394,7 @@ fn carried(item: &Cue, fresh: &Cue, last: Option<&Sung>) -> Cue {
     ) = (&mut kept, fresh)
     {
         let takes = last.map_or(arrangement.is_some(), |last| {
-            *arrangement != last.arrangement
-                && (arrangement.is_some() || *standing == last.arrangement)
+            arrangement.as_ref() != last && (arrangement.is_some() || standing.as_ref() == last)
         });
         if takes {
             standing.clone_from(arrangement);
@@ -400,25 +403,10 @@ fn carried(item: &Cue, fresh: &Cue, last: Option<&Sung>) -> Cue {
     kept
 }
 
-/// The arrangement a plan's song is sung in.
-fn sung(cue: &Cue) -> Option<Sung> {
+/// The arrangement a song is sung in.
+fn arranged(cue: &Cue) -> Option<&Label> {
     match cue {
-        Cue::Song {
-            song, arrangement, ..
-        } => Some(Sung {
-            song: song.clone(),
-            arrangement: arrangement.clone(),
-        }),
-        _ => None,
-    }
-}
-
-/// What a plan could have put in a playlist, named so the next pull finds it again.
-pub(super) fn key(cue: &Cue) -> Option<String> {
-    match cue {
-        Cue::Song { song, .. } => Some(format!("song {song}")),
-        Cue::Placeholder { title } => Some(format!("placeholder {}", title.as_str())),
-        Cue::Header { title, .. } => Some(format!("header {}", title.as_str())),
+        Cue::Song { arrangement, .. } => arrangement.as_ref(),
         _ => None,
     }
 }
@@ -479,6 +467,7 @@ fn changed(was: &[Seen], fresh: &[Seen]) -> PlanningCenterChange {
         changed: label(&changed),
         moved: common_was != common_now,
         held: None,
+        kept: Vec::new(),
     }
 }
 

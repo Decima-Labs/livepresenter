@@ -10,7 +10,9 @@
 # that the live item the plan dropped stays exactly where it was and is named as held, with the screens and the
 # playlist place still on it, that once it's off the screens the next check takes it out, that pulling the plan again
 # keeps the operator's item and a live item the plan dropped, that a plan Planning Center can't read leaves the playlist as it
-# was and names the problem, and that a plan gone from Planning Center or a deleted playlist ends the link
+# was and names the problem, and that a plan gone from Planning Center or a deleted playlist ends the link. A song or
+# header the operator deleted, swapped or renamed stays that way through the plan's next change, a placeholder they
+# filled moves and goes with its plan item, and a second item of the same title arrives
 # Owns: ^crates/engine/src/server/planning_center_sync\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -124,7 +126,8 @@ PY
 # plan-<n>.json are the plan as it changes. One: a header, Harbour Lights (the library's Lanterns by CCLI number),
 # a welcome and Morning Sails. Two: Harbour Lights dropped, an offering added, Morning Sails in a new arrangement.
 # Three: the offering moved to the top. Four on follow two, each with one more announcement: four adds only that, five
-# and six sing Morning Sails in Slow, seven in Long again, eight names it no arrangement and nine sings it in Long.
+# and six sing Morning Sails in Slow, seven in Long again, eight names it no arrangement and nine sings it in Long. Ten is
+# one with Announcements; eleven adds another Announcements and moves Welcome to the end; twelve drops Welcome.
 setup python3 -I - "$scratch" <<'PY'
 import copy, json, sys
 def item(id, title, kind, song=None, arrangement=None):
@@ -147,12 +150,16 @@ sails = lambda a: item("4", "Morning Sails", "song", "s2", a)
 one = plan([header, lights, welcome, sails("a2")], arrangement("a2", "Short", ["Verse 1"]))
 two = plan([header, welcome, offering, sails("a3")], arrangement("a3", "Long", ["Verse 1", "Chorus", "Verse 1"]))
 three = plan([offering, header, welcome, sails("a3")], arrangement("a3", "Long", ["Verse 1", "Chorus", "Verse 1"]))
+notes, more, short = item("6", "Announcements", "item"), item("7", "Announcements", "item"), arrangement("a2", "Short", ["Verse 1"])
 slow, long = arrangement("a5", "Slow", ["Chorus"]), arrangement("a3", "Long", ["Verse 1", "Chorus", "Verse 1"])
 def later(n, a, named):
     notes = [item(f"n{i}", f"Announcement {i}", "item") for i in range(4, n + 1)]
     return n, plan([header, welcome, offering, sails(a), *notes], named)
 for n, p in [(1, one), (2, two), (3, three), later(4, "a3", long), later(5, "a5", slow), later(6, "a5", slow),
-             later(7, "a3", long), later(8, None, long), later(9, "a3", long)]:
+             later(7, "a3", long), later(8, None, long), later(9, "a3", long),
+             (10, plan([header, lights, welcome, notes, sails("a2")], short)),
+             (11, plan([header, lights, notes, more, sails("a2"), welcome], short)),
+             (12, plan([header, lights, notes, more, sails("a2")], short))]:
     json.dump(p, open(f"{sys.argv[1]}/plan-{n}.json", "w"))
 for id, title, ccli in [("lanterns", "Lanterns", 1234567), ("morning-sails", "Morning Sails", None), ("evening", "Evening Hymn", None)]:
     s = {"id": id, "title": title, "author": "A. Example", "copyright": "Public domain (made up for testing)",
@@ -265,7 +272,11 @@ older_links() {
 import json, sys
 links = json.load(open(sys.argv[1]))
 for kept in links:
+    rows = kept.pop("rows", None) or []
+    kept["ours"] = kept.get("ours") or [f'{c["kind"]} {c.get("song") or c.get("title")}' for c in (row["cue"] for row in rows if row["from"] != "operator")]
     kept.pop("sung", None)
+    for item in kept["seen"]:
+        item.pop("id", None)
 with open(sys.argv[1], "w") as file:
     json.dump(links, file)
 PY
@@ -312,6 +323,29 @@ setup cp "$scratch/plan-6.json" "$scratch/items.json"
 setup_to "$scratch/mode" true
 run planning-center import --service-type 111 --plan 9001 > /dev/null
 [ "$(by_hand)" = "Slow #cc3333" ] && ok "pulling a plan whose link had ended brings the arrangement it was given meanwhile" || fail "the plan's arrangement on pulling an ended link: $(by_hand)"
+run playlist delete planning-center-9001 > /dev/null
+setup cp "$scratch/plan-10.json" "$scratch/items.json"
+run planning-center import --service-type 111 --plan 9001 > /dev/null
+run timer add walk "Walk" --countdown 5:00 > /dev/null
+[ "$(names)" = "Worship | lanterns | Welcome | Announcements | morning-sails" ] || fail "pulled afresh: $(names)"
+for change in 'remove planning-center-9001 1' 'replace planning-center-9001 0 {"kind":"header","title":"Praise"}' \
+  'replace planning-center-9001 1 {"kind":"timer","timer":"walk"}' 'replace planning-center-9001 3 {"kind":"song","song":"evening"}'; do
+  # shellcheck disable=SC2086 # each word is an argument
+  run playlist $change > /dev/null || fail "playlist $change"
+done
+shown() { run playlist show planning-center-9001 | jq_ '" | ".join(c.get("song") or c.get("title") or c.get("timer") for c in v["items"])'; }
+[ "$(shown)" = "Praise | walk | Announcements | evening" ] || fail "the operator's changes: $(shown)"
+plan_changes 11
+[ "$(shown)" = "Praise | Announcements | Announcements | evening | walk" ] \
+  && ok "the song they deleted, the one they swapped and the header they renamed stay so through the plan's change, a second Announcements arrives and the filled Welcome moves to the end with its item" \
+  || fail "after the plan changed: $(shown)"
+run playlist go planning-center-9001 4 > /dev/null
+plan_changes 12
+[ "$(shown)" = "Praise | Announcements | Announcements | evening | walk" ] && [ "$(link '"held" in v["links"][0]["change"]')" = True ] \
+  && ok "the filled Welcome stays while it's live though the plan drops it" || fail "dropped while live: $(shown); $(run planning-center links)"
+run live clear > /dev/null
+wait_for "the next check to take the filled Welcome out" '[ "$(shown)" = "Praise | Announcements | Announcements | evening" ]' 'shown' \
+  && ok "and leaves with its item once it's off the screens" || fail "after clearing the filled Welcome: $(shown)"
 run playlist delete planning-center-9001 > /dev/null
 run planning-center sync > "$evidence/deleted.out"
 [ "$(jq_ 'len(v["links"])' < "$evidence/deleted.out")" = 0 ] && ok "a deleted playlist ends its link" || fail "after deleting the playlist: $(cat "$evidence/deleted.out")"

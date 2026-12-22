@@ -8,7 +8,7 @@ use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result};
 use livepresenter_api::home::PLANNING_CENTER_LINKS_FILE;
-use livepresenter_api::library::{Label, SongId};
+use livepresenter_api::library::{Label, PlaylistId};
 use livepresenter_api::planning_center::{
     PlanningCenterLink, PlanningCenterPlan, PlanningCenterStatus,
 };
@@ -20,8 +20,10 @@ use crate::tokens::read_if_present;
 
 mod files;
 mod live;
+mod rows;
 
 pub use files::Attachment;
+pub use rows::{Origin, Row, key};
 
 const SERVICE: &str = "LivePresenter Planning Center";
 const ACCOUNT: &str = "personal-access-token";
@@ -83,29 +85,38 @@ pub struct Seen {
     pub title: String,
     /// The song's CCLI number and arrangement, which change it without changing its title.
     pub detail: String,
+    /// Planning Center's id for the item. None in a file kept before ids were.
+    #[serde(default)]
+    pub id: Option<String>,
 }
 
-/// The arrangement a plan gives a song, none when it names none the library has.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Sung {
-    pub song: SongId,
-    pub arrangement: Option<Label>,
+impl Seen {
+    /// Whether it's a header with no name, which makes no playlist item.
+    pub fn nameless(&self) -> bool {
+        self.kind == "header" && self.title.is_empty()
+    }
+
+    /// The order the plan sang the song in under an arrangement of this name.
+    pub fn order_of(&self, title: &str, arrangement: &str) -> Option<Vec<String>> {
+        let (named, order) = self.detail.split_once(' ')?.1.rsplit_once(": ")?;
+        let named = named.to_lowercase() == arrangement.to_lowercase();
+        (named && self.kind == "song" && self.title == title)
+            .then(|| order.split(", ").map(str::to_owned).collect())
+    }
 }
 
 /// A playlist kept in step with its plan.
 #[derive(Debug, Clone, Serialize, Deserialize)]
-#[serde(deny_unknown_fields)]
 pub struct LinkedPlan {
     pub link: PlanningCenterLink,
     /// The plan's items as last read.
     pub seen: Vec<Seen>,
-    /// The playlist items the plan put there, each by its item key; any other is the operator's.
+    /// The items the plan had put in the playlist, by key, in a file kept before `rows` were.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub ours: Vec<String>,
-    /// The arrangement the plan last gave each song, in the plan's order, so one it changes is
-    /// told from one the operator set. None in a file kept before arrangements were.
+    /// The playlist's items and where each came from; None until a file kept without them is read.
     #[serde(default)]
-    pub sung: Option<Vec<Sung>>,
+    pub rows: Option<Vec<Row>>,
     /// Whether the playlist still holds an item the plan dropped while it was live.
     #[serde(default)]
     pub holding: bool,
@@ -120,9 +131,10 @@ pub enum Item {
         arrangement: Option<PlanArrangement>,
         /// The words the plan's arrangement has, with a heading over each section.
         lyrics: Option<String>,
+        id: Option<String>,
     },
     /// A header, which divides the plan into parts such as Pre-service and Worship.
-    Header { title: String },
+    Header { title: String, id: Option<String> },
     Other {
         title: String,
         /// Planning Center's id for the item, which its attached files hang off.
@@ -139,8 +151,10 @@ impl Item {
                 title,
                 ccli,
                 arrangement,
+                id,
                 ..
             } => Seen {
+                id: id.clone(),
                 kind: "song".into(),
                 title: tidy(title),
                 detail: format!(
@@ -153,12 +167,14 @@ impl Item {
                     ))
                 ),
             },
-            Self::Header { title } => Seen {
+            Self::Header { title, id } => Seen {
+                id: id.clone(),
                 kind: "header".into(),
                 title: tidy(title),
                 detail: String::new(),
             },
-            Self::Other { title, .. } => Seen {
+            Self::Other { title, id } => Seen {
+                id: id.clone(),
                 kind: "item".into(),
                 title: tidy(title),
                 detail: String::new(),
@@ -421,7 +437,8 @@ impl PlanningCenter {
         let mut items: Vec<(i64, Item)> = Vec::new();
         for page in &raw {
             for item in &page.data {
-                items.push((item.attributes.sequence.unwrap_or(0), page.item(item)));
+                let made = page.item(item, a.dates.as_deref().unwrap_or("this plan"));
+                items.push((item.attributes.sequence.unwrap_or(0), made));
             }
         }
         items.sort_by_key(|(sequence, _)| *sequence);
@@ -441,6 +458,12 @@ impl PlanningCenter {
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
+    }
+
+    /// The plan a playlist is kept in step with.
+    pub fn link_of(&self, playlist: &PlaylistId) -> Option<LinkedPlan> {
+        let mut links = self.linked().into_iter();
+        links.find(|kept| kept.link.playlist == *playlist)
     }
 
     /// Changes the linked playlists and keeps them, the latest pulled first and at most 20.
@@ -781,6 +804,8 @@ struct ItemAttributes {
     title: Option<String>,
     item_type: Option<String>,
     sequence: Option<i64>,
+    /// The order the song is sung in for this plan alone, by section names.
+    custom_arrangement_sequence: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -827,10 +852,11 @@ impl Items {
             .map(|inc| &inc.attributes)
     }
 
-    fn item(&self, item: &RawItem) -> Item {
+    fn item(&self, item: &RawItem, dates: &str) -> Item {
         let title = item.attributes.title.clone().unwrap_or_default();
+        let id = item.id.clone();
         match item.attributes.item_type.as_deref() {
-            Some("header") => Item::Header { title },
+            Some("header") => Item::Header { title, id },
             Some("song") => {
                 let links = item.relationships.as_ref();
                 let song = self.included(links.and_then(|r| r.song.as_ref()), "Song");
@@ -845,6 +871,12 @@ impl Items {
                         sequence: a.sequence.clone()?,
                     })
                 });
+                let own = item.attributes.custom_arrangement_sequence.clone();
+                let own = own.filter(|own| !own.is_empty()).map(|sequence| {
+                    let name = arranged.and_then(|a| a.name.as_deref()).unwrap_or("Order");
+                    let name = format!("{name} · {dates}");
+                    PlanArrangement { name, sequence }
+                });
                 Item::Song {
                     title: song
                         .and_then(|s| s.title.clone())
@@ -853,14 +885,12 @@ impl Items {
                     ccli: song
                         .and_then(|s| s.ccli_number)
                         .and_then(|n| u32::try_from(n).ok()),
-                    arrangement,
+                    arrangement: own.or(arrangement),
                     lyrics,
+                    id,
                 }
             }
-            _ => Item::Other {
-                title,
-                id: item.id.clone(),
-            },
+            _ => Item::Other { title, id },
         }
     }
 }

@@ -6,7 +6,8 @@
 # with the church's name, its secret going into the Keychain and into no file, log or answer, that every request sends
 # the token, a User-Agent and the API version, that `plans` lists the next plans, that `import` makes a playlist
 # matching songs by CCLI number and then by title, each sung in the plan's arrangement, which the song gains with its
-# sections matched by name unless it keeps one of that name already, each named header as a playlist header and a
+# sections matched by name; one it keeps by that name takes the plan's new order until the operator edits it, when a
+# check names the song as kept, and an order made for the plan alone gets a name of its own; each named header as a playlist header and a
 # nameless one left out, and the rest as placeholders in plan order, that cueing a placeholder is refused (`placeholder_cue`), that importing again replaces
 # that playlist, that a plan id that isn't digits exits 3, that `disconnect` takes the token out of the Keychain and
 # keeps the playlist, and that the engine won't start pointed at a Planning Center that isn't loopback. Against a
@@ -206,6 +207,9 @@ json.dump(plan, open(f"{sys.argv[1]}/items.json", "w"))
 plan["data"] = [i for i in plan["data"] if i["id"] != "3"]
 plan["included"][3] = arrangement("a1", "SUNDAY", ["Chorus"])
 json.dump(plan, open(f"{sys.argv[1]}/items-again.json", "w"))
+plan["included"][3] = arrangement("a1", "Sunday", ["Chorus", "Chorus"])
+next(i for i in plan["data"] if i["id"] == "4")["attributes"]["custom_arrangement_sequence"] = ["Verse"]
+json.dump(plan, open(f"{sys.argv[1]}/items-custom.json", "w"))
 for id, title, ccli in [("lanterns", "Lanterns", 1234567), ("morning-sails", "Morning Sails", None), ("star", "\u2721", None)]:
     s = {"id": id, "title": title, "author": "A. Example", "copyright": "Public domain (made up for testing)",
          "sections": [{"id": "verse-1", "text": "Made-up words for testing"}], "arrangement": ["verse-1"]}
@@ -292,9 +296,16 @@ expect again 0 '"replaced":true' "importing the plan again replaces its playlist
 [ "$("$cli" playlist list < /dev/null | jq_ '[(p["id"], len(p["items"])) for p in v["playlists"] if p["id"].startswith("planning-center")]')" = "[('planning-center-9001', 6)]" ] \
   && ok "one playlist for the plan, now without the welcome" \
   || fail "playlists after a second import: $("$cli" playlist list 2>&1 | head -c 300)"
-[ "$(arrangements)" = "['Sunday', 'Default']|Sunday=verse-1,chorus,verse-2,chorus|Default=verse-1,verse-1" ] \
-  && ok "pulled again with a changed SUNDAY, the item sings the song's own Sunday, kept as it was" \
+[ "$(arrangements)" = "['Sunday', 'Default']|Sunday=chorus|Default=verse-1,verse-1" ] \
+  && ok "pulled again with a changed SUNDAY, the song's own Sunday, which nobody edited, takes the new order" \
   || fail "arrangements after a second import: $(arrangements)"
+"$cli" song show lanterns < /dev/null 2>> "$log" | jq_ 'json.dumps({**v, "arrangements": [{"name": "Sunday", "order": ["verse-2"]}]})' > "$scratch/edited.json"
+"$cli" song update "$scratch/edited.json" > /dev/null 2>> "$log" < /dev/null || fail "editing Sunday"
+setup cp "$scratch/items-custom.json" "$scratch/items.json"
+expect custom 0 '"kept":["Harbour Lights"]' "a check says the plan's new order left the operator's own alone" planning-center sync
+[ "$(arrangements)" = "['Sunday', 'Default · April 5, 2026']|Sunday=verse-2|Default=verse-1,verse-1 Default · April 5, 2026=verse-1" ] \
+  && ok "the Sunday the operator edited stays, and an order made for this plan alone is sung under a name of its own" \
+  || fail "arrangements after the operator's edit and a custom order: $(arrangements)"
 expect not-digits 3 "isn't a Planning Center id" "a plan id that isn't digits exits 3" planning-center import --service-type 111 --plan ../9001
 expect no-plan 3 "" "a plan Planning Center hasn't got exits 3" planning-center import --service-type 111 --plan 404
 

@@ -108,7 +108,7 @@ pub(super) fn bring_in(shared: &Shared, playlist: PlaylistId, title: Label, want
     }
     let shared = shared.clone();
     tokio::spawn(async move {
-        let media = wanted.media.clone();
+        let (media, item) = (wanted.media.clone(), wanted.from.item.clone());
         let brought = fetched(&shared, wanted).await;
         arriving()
             .lock()
@@ -119,11 +119,18 @@ pub(super) fn bring_in(shared: &Shared, playlist: PlaylistId, title: Label, want
             return;
         }
         let _turn = super::planning_center_sync::one_at_a_time().await;
+        let linked = shared.planning_center.link_of(&playlist);
         let placed = shared.songs.playlist_change(&playlist, |playlist| {
-            if let Some(item) = playlist.items.iter_mut().find(
-                |item| matches!(item, Cue::Placeholder { title: standing } if *standing == title),
-            ) {
-                *item = media_cue(media.clone());
+            let rows = linked.as_ref().map(|kept| kept.rows_of(&playlist.items));
+            let other = |at: usize| {
+                let id = linked.as_ref()?.id_of(rows.as_ref()?.get(at)?);
+                id.filter(|id| *id != item)
+            };
+            if let Some((_, cue)) = playlist.items.iter_mut().enumerate().find(|(at, cue)| {
+                matches!(cue, Cue::Placeholder { title: standing } if *standing == title)
+                    && other(*at).is_none()
+            }) {
+                *cue = media_cue(media.clone());
             }
             Ok(())
         });

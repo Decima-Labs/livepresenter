@@ -209,6 +209,10 @@ pub struct PlanningCenterChange {
     /// the screens.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub held: Option<Label>,
+    /// Songs whose new order in the plan was left off, because the library's arrangement of that
+    /// name was edited here.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub kept: Vec<Label>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]

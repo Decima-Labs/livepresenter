@@ -1973,6 +1973,7 @@ function pcoLine(playlist) {
     change.removed.length && `removed ${change.removed.join(", ")}`,
     change.changed.length && `changed ${change.changed.join(", ")}`,
     change.moved && "reordered",
+    change.kept?.length && `kept your own order of ${change.kept.join(", ")}`,
   ].filter(Boolean) : [];
   let text = change ? `Planning Center updated it at ${at(change.at)}${parts.length ? `: ${parts.join("; ")}` : ""}` : "Kept in step with Planning Center";
   if (change?.held) text += `. ${change.held} stays until it's off the screens`;

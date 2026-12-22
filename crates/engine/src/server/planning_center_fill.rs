@@ -20,7 +20,7 @@ use livepresenter_api::planning_center::{
 use super::planning_center_files::{PlanItem, Wanted, attached, bring_in};
 use super::planning_center_routes::{match_items, off_thread};
 use super::{Shared, object_body, problem};
-use crate::planning_center::{Item, Refusal, label_or, title_key};
+use crate::planning_center::{Item, Refusal, Row, label_or, title_key};
 use crate::tokens::Caller;
 
 type Body = Result<Json<Box<serde_json::value::RawValue>>, axum::extract::rejection::JsonRejection>;
@@ -56,6 +56,7 @@ pub(super) async fn fill(
         );
     };
     let (plan, items) = plan_items(&shared, &id).await;
+    let items = own_items(&shared, &playlist, &items);
     let mut found: Vec<(usize, Label, Option<Found>)> = playlist
         .items
         .iter()
@@ -65,7 +66,7 @@ pub(super) async fn fill(
             _ => None,
         })
         .map(|(at, title)| {
-            let found = matched(&shared, &title, &items);
+            let found = matched(&shared, &title, items.get(at).and_then(Option::as_ref));
             (at, title, found)
         })
         .collect();
@@ -120,17 +121,15 @@ pub(super) async fn fill(
 async fn with_files(
     shared: &Shared,
     plan: &(String, String),
-    items: &[(Label, Item)],
+    items: &[Option<Item>],
     found: &mut [(usize, Label, Option<Found>)],
 ) {
     let open: Vec<(usize, PlanItem)> = found
         .iter()
         .enumerate()
         .filter(|(_, (_, _, slot))| slot.is_none())
-        .filter_map(|(at, (_, title, _))| {
-            let (_, Item::Other { id: Some(item), .. }) =
-                items.iter().find(|(name, _)| name == title)?
-            else {
+        .filter_map(|(at, (place, _, _))| {
+            let Some(Item::Other { id: Some(item), .. }) = items.get(*place)? else {
                 return None;
             };
             Some((
@@ -207,17 +206,28 @@ async fn plan_items(
     }
 }
 
-/// What fills the placeholder titled `title`.
-fn matched(shared: &Shared, title: &Label, items: &[(Label, Item)]) -> Option<Found> {
-    let item = items.iter().find(|(name, _)| name == title).map_or_else(
-        || Item::Other {
-            title: title.as_str().to_owned(),
-            id: None,
-        },
-        |(_, item)| item.clone(),
-    );
-    if let Item::Song { lyrics, .. } = &item {
-        return song(shared, &item).or_else(|| {
+/// The plan's item each of the playlist's placeholders came from, by its id, or by its title when
+/// that isn't known.
+fn own_items(shared: &Shared, playlist: &Playlist, items: &[(Label, Item)]) -> Vec<Option<Item>> {
+    let Some(linked) = shared.planning_center.link_of(&playlist.id) else {
+        return Vec::new();
+    };
+    let own = |row: &Row| {
+        let Cue::Placeholder { title } = &row.cue else {
+            return None;
+        };
+        let titled = || items.iter().filter(|(name, _)| name == title);
+        let mine = titled().find(|(_, item)| item.seen().id.as_deref() == linked.id_of(row));
+        mine.or_else(|| titled().next())
+            .map(|(_, item)| item.clone())
+    };
+    linked.rows_of(&playlist.items).iter().map(own).collect()
+}
+
+/// What fills the placeholder titled `title`, which came from the plan's `item`.
+fn matched(shared: &Shared, title: &Label, item: Option<&Item>) -> Option<Found> {
+    if let Some(item @ Item::Song { lyrics, .. }) = item {
+        return song(shared, item).or_else(|| {
             lyrics.as_ref().map(|_| Found {
                 by: PlanningCenterFillBy::Lyrics,
                 with: title.clone(),
@@ -233,7 +243,7 @@ fn matched(shared: &Shared, title: &Label, items: &[(Label, Item)]) -> Option<Fo
 /// The library's song for a plan's song item, by CCLI number, then by title, in the plan's
 /// arrangement.
 fn song(shared: &Shared, item: &Item) -> Option<Found> {
-    let (cues, matched, _) = match_items(shared, vec![item.clone()]);
+    let (cues, matched, ..) = match_items(shared, vec![item.clone()]);
     let cue = cues
         .into_iter()
         .next()

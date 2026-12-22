@@ -272,6 +272,8 @@ pub fn spawn(
     let (run_on, watches) = run_on::RunOn::new();
     let (midi_heard, midi_messages) = tokio::sync::mpsc::unbounded_channel();
     let beside = |file| config.engine_file.with_file_name(file);
+    let planning_center = Arc::new(config.planning_center);
+    let _ = config.songs.planning_center.set(planning_center.clone());
     let shared = Shared {
         proxy: proxy.clone(),
         tokens: Arc::new(config.tokens),
@@ -310,7 +312,7 @@ pub fn spawn(
             livepresenter_api::home::FOLLOW_FILE,
         ))?),
         backups: Arc::new(config.backups),
-        planning_center: Arc::new(config.planning_center),
+        planning_center,
         player: config.player,
         walls: config.walls,
         audio: Arc::default(),

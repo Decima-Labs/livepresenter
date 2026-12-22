@@ -5819,6 +5819,13 @@
             ],
             "description": "The live item, when the plan dropped it: it stays in the playlist, as it was, until it's off\nthe screens."
           },
+          "kept": {
+            "description": "Songs whose new order in the plan was left off, because the library's arrangement of that\nname was edited here.",
+            "items": {
+              "$ref": "#/components/schemas/Label"
+            },
+            "type": "array"
+          },
           "moved": {
             "description": "True when items still in the plan moved.",
             "type": "boolean"
