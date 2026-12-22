@@ -31,6 +31,10 @@ const FLOOR_DB: f32 = -60.0;
 const RETRY: Duration = Duration::from_secs(2);
 /// How often the ear checks, while it hears nothing, that its input is still the one wanted.
 const CHECK_EVERY: Duration = Duration::from_millis(200);
+/// How long an input that was heard may send nothing before it is opened again.
+const SILENT_FOR: Duration = Duration::from_secs(3);
+/// How long an input may take to send its first sound, as macOS may first ask for the microphone.
+const START_WITHIN: Duration = Duration::from_secs(15);
 /// How long a list of the inputs is reused, so a meter read several times a second doesn't ask
 /// FFmpeg and macOS each time.
 const LISTED_FOR: Duration = Duration::from_secs(2);
@@ -352,6 +356,7 @@ impl Ear {
             })
             .context("starting the singer's reader")?;
         let mut heard = false;
+        let mut last = Instant::now();
         loop {
             if self.lock().choice != choice {
                 return Ok(());
@@ -367,8 +372,11 @@ impl Ear {
                     drop(state);
                     self.speech.hear(&samples);
                     heard = true;
+                    last = Instant::now();
                 }
-                Err(mpsc::RecvTimeoutError::Timeout) => {}
+                Err(mpsc::RecvTimeoutError::Timeout)
+                    if last.elapsed() < if heard { SILENT_FOR } else { START_WITHIN } => {}
+                Err(mpsc::RecvTimeoutError::Timeout) => bail!("it sends no sound"),
                 Err(mpsc::RecvTimeoutError::Disconnected) if file && heard => return Ok(()),
                 Err(mpsc::RecvTimeoutError::Disconnected) => bail!("FFmpeg ended"),
             }

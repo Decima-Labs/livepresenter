@@ -9,7 +9,8 @@
 # chorus group when Switch is on; and that Switch stays off across a restart until turned on, and on
 # across a restart once set. Advances within a group are left to Follow. With Switch on, a passage live
 # from the playlist stays up while a song's words are heard; a song put up by hand stays up while the
-# song before it is still sung; and a prayer on channel 3 that shares a song's words puts nothing up.
+# song before it is still sung; and a prayer on channel 3 that shares a song's words puts nothing up. A
+# song set never to be followed neither moves nor goes up, and slides switched off aren't put up.
 # Owns: ^crates/engine/src/server/singer_switch\.rs$
 # Owns: ^crates/engine/src/sung\.rs$
 # Owns: ^crates/engine/src/speech\.rs$
@@ -182,6 +183,25 @@ setup_to /dev/null "$cli" live cue '{"kind":"song","song":"holy-holy-holy"}' --f
 sing 3
 wait_for "the prayer's words" "heard prayer \"r['words'] is not None and 'grace' in r['words']['text'].lower()\"" 'cat "$evidence/heard-prayer.json"' || fail "never heard the prayer"
 stays 14 holy-holy-holy && ok "a prayer that shares a song's words doesn't put that song up" || fail "the prayer put up $(up)"
+
+# sung_over <what> <item> <at> <slide>: whether that song and slide stay live while Amazing Grace's verse is heard.
+sung_over() {
+  sing 1
+  setup_to /dev/null "$cli" live cue "{\"kind\":\"song\",\"song\":\"$2\"}" --from sunday --at "$3" --slide "$4"
+  sing 2
+  wait_for "Amazing Grace's words" "heard $1 \"$sung_grace\"" 'cat "$evidence/heard-$1.json"' || fail "never heard the song for $1"
+  for _ in $(seq 1 32); do
+    [ "$(live_song)" = "$2 $4" ] || return 1
+    hold 0.25
+  done
+}
+setup_to "$scratch/free.json" python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["unfollowed"]=True; print(json.dumps(s))' "$scratch/grace.json"
+setup_to /dev/null "$cli" song update "$scratch/free.json"
+sung_over free-up amazing-grace 0 2 && ok "a song set never to be followed keeps its slide while another of its groups is sung" || fail "the song set never to be followed moved to $(live_song)"
+sung_over free-other holy-holy-holy 1 0 && ok "and isn't put up when it is sung over another song" || fail "the song set never to be followed went up: $(live_song)"
+setup_to "$scratch/off.json" python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["sections"][0]["off"]=[0,1]; print(json.dumps(s))' "$scratch/grace.json"
+setup_to /dev/null "$cli" song update "$scratch/off.json"
+sung_over off-slides amazing-grace 0 2 && ok "slides switched off aren't put up when they are sung" || fail "a slide switched off went up: $(live_song)"
 
 "$cli" singer switch off > "$evidence/switch-off.json" 2>> "$log"
 holds "$evidence/switch-off.json" "r['switch'] is False" \

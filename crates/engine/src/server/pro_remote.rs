@@ -21,12 +21,15 @@ use axum::http::request::Parts;
 use axum::response::Response;
 use axum::routing::get;
 use livepresenter_api::auth::TokenKind;
+use livepresenter_api::library::{Cue, PlaylistPlace};
 use livepresenter_api::macros::Macro;
-use livepresenter_api::{Command, ProblemCode, Scope};
+use livepresenter_api::{Command, Live, ProblemCode, Scope};
 use serde_json::{Value, json};
 
+use super::remote_routes::titled;
 use super::{
-    Door, Shared, UserEvent, ask, look_routes, network_routes, pro_midi, problem, refusal_logged,
+    Door, Shared, UserEvent, ask, cue_slides, look_routes, network_routes, placed, pro_midi,
+    problem, refusal_logged,
 };
 use crate::tokens::{Caller, LOCAL_ID};
 
@@ -37,8 +40,8 @@ const MESSAGE_MAX_BYTES: usize = 16 * 1024;
 const UNKNOWN_MAX: usize = 32;
 const SIGN_IN_WITHIN: Duration = Duration::from_secs(10);
 /// How often an open connection checks that its key and its door still stand, so taking either
-/// back ends it even while Companion sends nothing.
-const RECHECK_EVERY: Duration = Duration::from_secs(1);
+/// back ends it even while Companion sends nothing, and whether another slide is live.
+const RECHECK_EVERY: Duration = Duration::from_millis(250);
 /// How often an open connection is pinged. Companion answers by itself, so the network port,
 /// which ends a connection that has said nothing for 20 seconds, keeps one whose buttons nobody
 /// is pressing and still ends one whose computer has gone.
@@ -47,6 +50,8 @@ const PING_EVERY: Duration = Duration::from_secs(5);
 const BRIDGES_MAX: usize = 8;
 /// What Companion's module reads to know it reached ProPresenter 7.
 const MAJOR_VERSION: u8 = 7;
+/// The presentation path of something put up on its own, which has no `playlist:item`.
+const ON_ITS_OWN: &str = "live";
 
 /// Connections that have signed in, which the cap counts.
 static SIGNED_IN: AtomicUsize = AtomicUsize::new(0);
@@ -151,7 +156,19 @@ async fn bridge(shared: Shared, door: Door, mut socket: WebSocket, signing_in: S
     );
     let mut pinged = Instant::now();
     let mut unknown = BTreeSet::new();
+    let watches = caller.grant.allows(Scope::LiveView);
+    let mut told = None;
     loop {
+        if watches {
+            let now = up(shared).await.map(|(path, _, slide)| (path, slide));
+            if now != told
+                && let Some((path, slide)) = &now
+                && tell(&mut socket, json!({ "action": "presentationTriggerIndex", "slideIndex": slide, "presentationPath": path, "presentationDestination": 0 })).await.is_err()
+            {
+                break;
+            }
+            told = now;
+        }
         if pinged.elapsed() >= PING_EVERY {
             if socket.send(Message::Ping(Bytes::new())).await.is_err() {
                 break;
@@ -178,29 +195,12 @@ async fn bridge(shared: Shared, door: Door, mut socket: WebSocket, signing_in: S
             .get("action")
             .and_then(Value::as_str)
             .unwrap_or_default();
-        let outcome = match action {
-            "looksRequest" | "macrosRequest" if !caller.grant.allows(Scope::LiveView) => {
-                Err("the key can't watch the screens, so it isn't told the looks or macros".into())
+        let outcome = match answered(shared, &caller, &mut socket, action, &request).await {
+            Some(outcome) => outcome,
+            None if unknown.len() < UNKNOWN_MAX && unknown.insert(shown(action).to_owned()) => {
+                Err("LivePresenter has nothing for it to do".into())
             }
-            "macrosRequest" => socket
-                .send(Message::Text(macros(shared).to_string().into()))
-                .await
-                .map_err(|error| error.to_string()),
-            "looksRequest" => match looks(shared).await {
-                Some(answer) => socket
-                    .send(Message::Text(answer.to_string().into()))
-                    .await
-                    .map_err(|error| error.to_string()),
-                None => Err("the screens didn't say what they show".into()),
-            },
-            _ => match command(shared, action, &request) {
-                Some(Ok(command)) => run(shared, &caller, command).await,
-                Some(Err(why)) => Err(why),
-                None if unknown.len() < UNKNOWN_MAX && unknown.insert(shown(action).to_owned()) => {
-                    Err("LivePresenter has nothing for it to do".into())
-                }
-                None => Ok(()),
-            },
+            None => Ok(()),
         };
         if let Err(why) = outcome
             && refusal_logged()
@@ -214,6 +214,59 @@ async fn bridge(shared: Shared, door: Door, mut socket: WebSocket, signing_in: S
         }
     }
     let _ = socket.send(Message::Close(None)).await;
+}
+
+/// Answers or carries out one message; `None` for one this engine has nothing for.
+async fn answered(
+    shared: &Shared,
+    caller: &Caller,
+    socket: &mut WebSocket,
+    action: &str,
+    request: &Value,
+) -> Option<Result<(), String>> {
+    let path = request.get("presentationPath").and_then(Value::as_str);
+    Some(match action {
+        "looksRequest"
+        | "macrosRequest"
+        | "presentationCurrent"
+        | "presentationRequest"
+        | "presentationSlideIndex"
+            if !caller.grant.allows(Scope::LiveView) =>
+        {
+            Err("the key can't watch the screens, so it isn't told what they show".into())
+        }
+        "macrosRequest" => tell(socket, macros(shared)).await,
+        "looksRequest" => match looks(shared).await {
+            Some(answer) => tell(socket, answer).await,
+            None => Err("the screens didn't say what they show".into()),
+        },
+        "presentationSlideIndex" => match up(shared).await {
+            Some((_, _, slide)) => {
+                tell(
+                    socket,
+                    json!({ "action": action, "slideIndex": slide.to_string() }),
+                )
+                .await
+            }
+            None => Ok(()),
+        },
+        "presentationCurrent" | "presentationRequest" => {
+            match presentation(shared, path.filter(|_| action == "presentationRequest")).await {
+                Some(answer) => tell(socket, answer).await,
+                None => Ok(()),
+            }
+        }
+        "presentationTriggerIndex" if path == Some(ON_ITS_OWN) => {
+            match on_its_own(shared, request).await {
+                Ok(command) => run(shared, caller, command).await,
+                Err(why) => Err(why),
+            }
+        }
+        _ => match command(shared, action, request)? {
+            Ok(command) => run(shared, caller, command).await,
+            Err(why) => Err(why),
+        },
+    })
 }
 
 /// The first message must sign in, with a key of a device's own that runs the screens; a wrong
@@ -288,6 +341,13 @@ async fn sign_in(
     caller
 }
 
+async fn tell(socket: &mut WebSocket, answer: Value) -> Result<(), String> {
+    socket
+        .send(Message::Text(answer.to_string().into()))
+        .await
+        .map_err(|error| error.to_string())
+}
+
 /// The command a ProPresenter message asks for; `None` for one this engine has none for.
 fn command(shared: &Shared, action: &str, request: &Value) -> Option<Result<Command, String>> {
     let live = |kind: &str, rest: Value| {
@@ -347,20 +407,26 @@ fn command(shared: &Shared, action: &str, request: &Value) -> Option<Result<Comm
     })
 }
 
-/// A playlist item's slide by ProPresenter's path, `playlist:item`, each counting from 0 in the
-/// Playlists shelf's order, and its slide index counting from 0.
+/// A playlist item's slide by ProPresenter's path, and its slide index counting from 0.
 fn playlist_item(shared: &Shared, request: &Value) -> Result<Value, String> {
     let path = request
         .get("presentationPath")
         .and_then(Value::as_str)
         .unwrap_or_default();
-    let (playlist, item) = path
+    let (place, cue) = item_at(shared, path)?;
+    let slide = index(request, "slideIndex").ok_or("the slide index must be a whole number")?;
+    Ok(json!({ "cue": cue, "slide": slide, "from": place }))
+}
+
+/// The playlist item at ProPresenter's path, `playlist:item`, each counting from 0 in the
+/// Playlists shelf's order.
+fn item_at(shared: &Shared, path: &str) -> Result<(PlaylistPlace, Cue), String> {
+    let (playlist, at) = path
         .split_once(':')
         .and_then(|(playlist, item)| {
-            Some((playlist.parse::<usize>().ok()?, item.parse::<usize>().ok()?))
+            Some((playlist.parse::<usize>().ok()?, item.parse::<u32>().ok()?))
         })
         .ok_or("the presentation path must be playlist:item, such as 0:2")?;
-    let slide = index(request, "slideIndex").ok_or("the slide index must be a whole number")?;
     let playlist = shared
         .songs
         .playlists()
@@ -368,11 +434,78 @@ fn playlist_item(shared: &Shared, request: &Value) -> Result<Value, String> {
         .into_iter()
         .nth(playlist)
         .ok_or("no playlist is at this number")?;
+    let place = PlaylistPlace {
+        playlist: playlist.id,
+        at,
+    };
     let cue = playlist
         .items
-        .get(item)
+        .into_iter()
+        .nth(at as usize)
         .ok_or("the playlist has no item at this number")?;
-    Ok(json!({ "cue": cue, "slide": slide, "from": { "playlist": playlist.id, "at": item } }))
+    Ok((place, cue))
+}
+
+/// The presentation path of what is live, what it is and its slide, counting from 0.
+async fn up(shared: &Shared) -> Option<(String, Cue, u32)> {
+    let state = ask(&shared.proxy, None, UserEvent::State).await.ok()?;
+    let Live::Cue {
+        cue, index, from, ..
+    } = state.live
+    else {
+        return None;
+    };
+    let path = from
+        .and_then(|from| placed(shared, *from, &cue))
+        .and_then(|place| {
+            let playlists = shared.songs.playlists().playlists;
+            let playlist = playlists.iter().position(|p| p.id == place.playlist)?;
+            Some(format!("{playlist}:{}", place.at))
+        });
+    Some((path.unwrap_or_else(|| ON_ITS_OWN.to_owned()), cue, index))
+}
+
+/// A numbered slide of what is live on its own.
+async fn on_its_own(shared: &Shared, request: &Value) -> Result<Command, String> {
+    let slide = index(request, "slideIndex").ok_or("the slide index must be a whole number")?;
+    match up(shared).await {
+        Some((path, cue, _)) if path == ON_ITS_OWN => serde_json::from_value(
+            json!({ "area": "live", "type": "show_cue", "cue": cue, "slide": slide }),
+        )
+        .map_err(|error| error.to_string()),
+        _ => Err("nothing put up on its own is live".into()),
+    }
+}
+
+/// The presentation at `path`, or the live one when `path` names no playlist item, with its slides
+/// grouped by song section in the order they are sung; None when there is none.
+async fn presentation(shared: &Shared, path: Option<&str>) -> Option<Value> {
+    let (path, cue) = match path.filter(|path| path.contains(':')) {
+        Some(path) => (path.to_owned(), item_at(shared, path).ok()?.1),
+        None => up(shared).await.map(|(path, cue, _)| (path, cue))?,
+    };
+    let sections = match &cue {
+        Cue::Song {
+            song, arrangement, ..
+        } => shared.songs.sung_sections(song, arrangement.as_ref()),
+        _ => vec![String::new(); cue_slides(shared, &cue).map_or(0, |slides| slides.len())],
+    };
+    let groups: Vec<Value> = sections
+        .chunk_by(|one, next| one == next)
+        .map(|group| {
+            let slides = vec![json!({ "slideLabel": "" }); group.len()];
+            json!({ "groupName": group.first(), "groupSlides": slides })
+        })
+        .collect();
+    Some(json!({
+        "action": "presentationCurrent",
+        "presentationPath": path,
+        "presentation": {
+            "presentationName": titled(shared, &cue),
+            "presentationCurrentLocation": path,
+            "presentationSlideGroups": groups,
+        },
+    }))
 }
 
 /// ProPresenter sends its numbers as strings, and some modules as numbers.

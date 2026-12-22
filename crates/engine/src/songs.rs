@@ -209,25 +209,40 @@ impl Songs {
     }
 
     /// Each slide's place, section and words in the order the song is sung, for matching what is
-    /// heard to a slide or group.
+    /// heard to a slide or group, passing over those switched off but the one that is `up`; None
+    /// when the library has no such song, or the singer is never to move its slides.
     pub fn slide_words(
         &self,
         id: &SongId,
         arrangement: Option<&Label>,
-    ) -> Vec<(u32, SectionId, String)> {
-        let Some(song) = self.find(id) else {
-            return Vec::new();
-        };
-        shown(&song, arrangement)
-            .enumerate()
-            .map(|(at, (text, .., section, _, _))| {
-                (
-                    u32::try_from(at).unwrap_or(u32::MAX),
-                    section.clone(),
-                    text.as_str().to_owned(),
-                )
-            })
-            .collect()
+        up: Option<u32>,
+    ) -> Option<Vec<(u32, SectionId, String)>> {
+        let song = self.find(id).filter(|song| !song.unfollowed)?;
+        Some(
+            shown(&song, arrangement)
+                .zip(0u32..)
+                .filter(|((.., off, _, _, _), at)| !off || up == Some(*at))
+                .map(|((text, .., section, _, _), at)| {
+                    (at, section.clone(), text.as_str().to_owned())
+                })
+                .collect(),
+        )
+    }
+
+    /// The name of each slide's section, as the operator's groups are called, in the order the
+    /// song is sung.
+    pub fn sung_sections(&self, id: &SongId, arrangement: Option<&Label>) -> Vec<String> {
+        self.find(id).map_or_else(Vec::new, |song| {
+            shown(&song, arrangement)
+                .map(|(.., section, _, _)| {
+                    let mut name = section.as_str().replace('-', " ");
+                    if let Some(first) = name.get_mut(..1) {
+                        first.make_ascii_uppercase();
+                    }
+                    name
+                })
+                .collect()
+        })
     }
 
     /// The macro the song's slide `at`, counting from 0 in the order it is sung, runs as it goes live.

@@ -87,7 +87,9 @@ fn decide(shared: &Shared, live: &Live, last_words: &str) -> Option<ShowCue> {
         return None;
     };
     let playlist = shared.songs.playlist(&from.playlist)?;
-    let up = shared.songs.slide_words(current, arrangement.as_ref());
+    let up = shared
+        .songs
+        .slide_words(current, arrangement.as_ref(), Some(*index))?;
     let current_score = best_score(&heard, &up);
 
     let mut best_item: Option<(usize, ShowCue)> = None;
@@ -98,7 +100,9 @@ fn decide(shared: &Shared, live: &Live, last_words: &str) -> Option<ShowCue> {
         else {
             continue;
         };
-        let slides = shared.songs.slide_words(song, arrangement.as_ref());
+        let Some(slides) = shared.songs.slide_words(song, arrangement.as_ref(), None) else {
+            continue;
+        };
         let score = best_score(&heard, &slides);
         if score.hits < MATCH_MIN {
             continue;
