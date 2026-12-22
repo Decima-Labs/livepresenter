@@ -4,7 +4,8 @@
 # App Store Connect key in the signing folder, naming the key but never the issuer, and refuses two keys and an issuer
 # file others can read; checks it builds into the target folder it
 # packages whatever `CARGO_TARGET_DIR` says, and refuses a commit whose latest main run went red after an earlier
-# green. Checks `scripts/notarized.sh` calls `spctl -a -vv` with the app and disk-image assessment flags a user's Mac
+# green. Another build writing over that folder part way through doesn't change what it packages, and its last step, run
+# on its own with a stand-in gh whose upload fails, keeps the update feed in dist and says how to finish. Checks `scripts/notarized.sh` calls `spctl -a -vv` with the app and disk-image assessment flags a user's Mac
 # uses, refuses a path that spells out Gatekeeper's verdict, another team's notarized app or disk image, and an
 # accepted app with no stapled ticket, and accepts Decima's notarized app and disk image
 # Paths: ^scripts/release\.sh$
@@ -236,6 +237,37 @@ setup_to "$repo/evidence/main-run/history.log" printf '2026-12-01T00:00:00Z %s g
 (cd "$repo" && LIVEPRESENTER_SIGN_KEYCHAIN="$scratch/no.keychain-db" scripts/release.sh "$version") > "$evidence/release-red-after-green.log" 2>&1
 if grep -q "hasn't passed on" "$evidence/release-red-after-green.log"; then note "ok   a release refuses a commit whose latest main run went red after an earlier green"
 else failed "a release went on after a red main run: $(tail -1 "$evidence/release-red-after-green.log")"
+fi
+
+# A stand-in build, then a stand-in FFmpeg step during which another build writes over the folder both build into
+second="$scratch/second-build"
+setup mkdir -p "$second"
+setup_to "$second/cargo" printf '%s\n' '#!/bin/bash' '[ "$1" = build ] || exec "$REAL_CARGO" "$@"' 'mkdir -p "$CARGO_TARGET_DIR/release"' \
+  'for name in livepresenter{-app,d,} lp; do echo "this commit" > "$CARGO_TARGET_DIR/release/$name"; done'
+setup chmod +x "$second/cargo"
+setup_to "$repo/scripts/lgpl-ffmpeg.sh" printf '%s\n' '#!/bin/bash' "for made in '$repo/target/release/'*; do echo another > \"\$made\"; done" 'echo 9.1 planted /nonexistent'
+setup_to "$repo/scripts/assemble-app.sh" printf '%s\n' '#!/bin/bash' 'echo "packaging the engine of $(cat "$2/livepresenterd")" >&2' 'exit 1'
+setup git -C "$repo" -c user.name=loop -c user.email=loop@example.invalid -c commit.gpgsign=false -c core.hooksPath=/dev/null commit -q -a -m "Stand in for the packaging"
+fake_release env PATH="$second:$PATH" scripts/release.sh "$version" --dry-run > "$evidence/release-other-build.log" 2>&1
+if grep -qx "packaging the engine of this commit" "$evidence/release-other-build.log"; then note "ok   another build in the same folder part way through a release doesn't change what it packages"
+else failed "a release packaged what another build left: $(tail -2 "$evidence/release-other-build.log")"
+fi
+
+setup mkdir -p "$scratch/gh" "$scratch/ship" "$scratch/feed" "$scratch/dist"
+setup_to "$scratch/gh/gh" printf '%s\n' '#!/bin/bash' '[ "$2" != upload ]'
+setup chmod +x "$scratch/gh/gh"
+setup_to "$scratch/feed/beta.json" echo planted
+setup_to "$scratch/ship/planted.dmg" echo planted
+setup_to "$scratch/last-step.sh" sed -n '/^cp "\$ship/,$p' "$root/scripts/release.sh"
+PATH="$scratch/gh:$PATH" ship="$scratch/ship" feed="$scratch/feed" out="$scratch/dist" dmg="$scratch/ship/planted.dmg" repo=planted/none version=0.0.0 sha=planted ffmpeg_version=9.1 dry_run=false \
+  checked="$(shasum -a 256 "$scratch/ship/planted.dmg" | cut -d' ' -f1)" bash -c 'set -euo pipefail
+step() { echo "release: $*" >&2; }
+fail() { echo "release: $*" >&2; exit 1; }
+source "$1"' last-step "$scratch/last-step.sh" > "$evidence/release-no-feed.log" 2>&1
+status=$?
+if [ "$status" = 1 ] && grep -qF "finish with: gh release upload updates -R planted/none --clobber $scratch/dist/feed/*.json" "$evidence/release-no-feed.log" && [ -s "$scratch/dist/feed/beta.json" ]; then
+  note "ok   a release whose update feed doesn't upload keeps the feed in dist and says how to finish"
+else failed "a release whose feed didn't upload exited $status with $(ls -R "$scratch/dist" | tr '\n' ' '): $(tail -2 "$evidence/release-no-feed.log")"
 fi
 
 if [ "$failures" -eq 0 ]; then note "signing: passed; evidence in ${evidence#"$root"/}"; exit 0; fi
