@@ -266,6 +266,8 @@ pub struct Picture {
 
 struct PageDrawing {
     pipeline: wgpu::RenderPipeline,
+    /// Premultiplied add: used to lerp two slides in a dissolve without darkening.
+    mix: wgpu::RenderPipeline,
     /// Draws a mask on a keyed output, clearing what it hides so the key hides it too.
     cut: wgpu::RenderPipeline,
     /// Draws a page over whatever is there, its alpha too, so a keyed screen keeps its key.
@@ -1507,6 +1509,7 @@ impl Renderer {
             return Ok(());
         };
         let step = fade.step(progress);
+        let dissolve = fade.dissolves();
         let next = self.pages.page(&self.device, &self.queue, next, step.next);
         self.queue
             .write_buffer(&next.place, 0, &place_bytes(step.next, step.next_opacity));
@@ -1519,6 +1522,13 @@ impl Renderer {
             .device
             .create_command_encoder(&wgpu::CommandEncoderDescriptor::default());
         {
+            // A dissolve clears to nothing and adds both slides premultiplied, so opaque
+            // colours lerp and keyed words fade without stacking two source-over opacities.
+            let clear = if dissolve {
+                wgpu::Color::TRANSPARENT
+            } else {
+                clear_color(BLANK, self.format)
+            };
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("transition"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
@@ -1526,13 +1536,17 @@ impl Renderer {
                     depth_slice: None,
                     resolve_target: None,
                     ops: wgpu::Operations {
-                        load: wgpu::LoadOp::Clear(clear_color(BLANK, self.format)),
+                        load: wgpu::LoadOp::Clear(clear),
                         store: wgpu::StoreOp::Store,
                     },
                 })],
                 ..Default::default()
             });
-            pass.set_pipeline(&self.pages.pipeline);
+            pass.set_pipeline(if dissolve {
+                &self.pages.mix
+            } else {
+                &self.pages.pipeline
+            });
             let props = if layers.props && !whole {
                 self.props.as_slice()
             } else {
@@ -1541,6 +1555,7 @@ impl Renderer {
             pass.set_bind_group(0, &next.bind, &[]);
             pass.draw(0..4, 0..1);
             draw_from(&mut pass, &fade.from, step.uncovered, (width, height));
+            pass.set_pipeline(&self.pages.pipeline);
             for (_, prop, _) in props {
                 pass.set_bind_group(0, &prop.bind, &[]);
                 pass.draw(0..4, 0..1);
@@ -2283,7 +2298,7 @@ impl PageDrawing {
             bind_group_layouts: &[Some(&layout)],
             ..Default::default()
         });
-        let make = |label, blend| {
+        let make = |label, entry, blend| {
             device.create_render_pipeline(&wgpu::RenderPipelineDescriptor {
                 label: Some(label),
                 layout: Some(&pipeline_layout),
@@ -2295,7 +2310,7 @@ impl PageDrawing {
                 },
                 fragment: Some(wgpu::FragmentState {
                     module: &shader,
-                    entry_point: Some("fs_main"),
+                    entry_point: Some(entry),
                     targets: &[Some(wgpu::ColorTargetState {
                         format,
                         blend: Some(blend),
@@ -2316,7 +2331,20 @@ impl PageDrawing {
                 multiview_mask: None,
             })
         };
-        let pipeline = make("page pipeline", wgpu::BlendState::ALPHA_BLENDING);
+        let pipeline = make("page pipeline", "fs_main", wgpu::BlendState::ALPHA_BLENDING);
+        let add = wgpu::BlendComponent {
+            src_factor: wgpu::BlendFactor::One,
+            dst_factor: wgpu::BlendFactor::One,
+            operation: wgpu::BlendOperation::Add,
+        };
+        let mix = make(
+            "page mix pipeline",
+            "fs_mix",
+            wgpu::BlendState {
+                color: add,
+                alpha: add,
+            },
+        );
         let clearing = wgpu::BlendComponent {
             src_factor: wgpu::BlendFactor::Zero,
             dst_factor: wgpu::BlendFactor::OneMinusSrcAlpha,
@@ -2324,6 +2352,7 @@ impl PageDrawing {
         };
         let cut = make(
             "mask cut pipeline",
+            "fs_main",
             wgpu::BlendState {
                 color: clearing,
                 alpha: clearing,
@@ -2338,6 +2367,7 @@ impl PageDrawing {
         });
         Self {
             pipeline,
+            mix,
             cut,
             over: make("page copy pipeline", wgpu::BlendState::REPLACE),
             layout,
