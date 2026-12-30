@@ -112,6 +112,48 @@ def media_action(path):
     return {"ActionTypeData": {"__tag": "media", "media": {"element": {"TypeProperties": {"__tag": "image", "image": image}}}}}
 
 
+def theme():
+    doc = loro.LoroDoc()
+    doc.peer_id = 3
+    root = doc.get_map("root")
+    words = cue("C-1", "Theme words")
+    slide = words["actions"][0]["ActionTypeData"]["slide"]["Slide"]["presentation"]["base_slide"]
+    root.insert("slides", [{"name": "Lyrics", "base_slide": slide}])
+    doc.commit()
+    return doc.export(loro.ExportMode.Snapshot())
+
+
+def stage():
+    doc = loro.LoroDoc()
+    doc.peer_id = 4
+    root = doc.get_map("root")
+
+    def box(name, x, y, w, h, link):
+        return {
+            "element": {
+                "bounds": {"origin": {"x": x, "y": y}, "size": {"width": w, "height": h}},
+                "opacity": 1.0,
+                "hidden": False,
+            },
+            "data_links": [link],
+        }
+
+    root.insert("layouts", [{
+        "name": "Band",
+        "slide": {
+            "size": {"width": 1920.0, "height": 1080.0},
+            "elements": [
+                box("Current", 40.0, 40.0, 1200.0, 400.0, {"__tag": "slide_text", "slide_text": {"source_slide": 0, "source_option": 0}}),
+                box("Next", 40.0, 460.0, 1200.0, 300.0, {"__tag": "slide_text", "slide_text": {"source_slide": 1, "source_option": 0}}),
+                box("Clock", 1300.0, 40.0, 580.0, 200.0, {"__tag": "clock_text", "clock_text": {}}),
+                box("Notes", 1300.0, 260.0, 580.0, 400.0, {"__tag": "slide_text", "slide_text": {"source_slide": 0, "source_option": 1}}),
+            ],
+        },
+    }])
+    doc.commit()
+    return doc.export(loro.ExportMode.Snapshot())
+
+
 def library():
     doc = loro.LoroDoc()
     doc.peer_id = 2
@@ -193,8 +235,9 @@ row(db, "Blank Deck", "Presentation", "Events/Blank Deck",
     presentation("Blank Deck", [("G-1", "Empty", None, [("E-1", deck_cue("E-1", "Nothing", None))])]))
 row(db, "Not Downloaded", "Presentation", "Hymns/Not Downloaded", None, available=False)
 row(db, "Damaged", "Presentation", "All Songs/Damaged", b"MARKER not a Loro snapshot MARKER")
-row(db, "Plain Theme", "Theme", "Themes/Plain Theme",
-    presentation("Plain Theme", [("G-1", "Look", None, [("C-1", "Theme text")])]))
+row(db, "Plain Theme", "Theme", "Themes/Plain Theme", theme())
+row(db, "Band", "Stage", "Stage/Band", stage())
+row(db, "Doors", "Macro", "Macros/Doors", presentation("Doors", [("G-1", "Look", None, [("C-1", "Macro")])]))
 row(db, "Late Addition", "Presentation", None,
     presentation("Late Addition", [("G-1", "Verse 1", None, [("C-1", "Saved while it was open")])]), scope=1)
 row(db, "Library", "PlaylistLibrary", None, library())

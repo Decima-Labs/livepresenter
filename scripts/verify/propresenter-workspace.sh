@@ -8,8 +8,9 @@
 # A slide switched off in ProPresenter comes over switched off.
 # A presentation with no words, as a walk-in loop, sends the picture or video each cue puts up to Media, and a
 # playlist naming it plays them in its order, its gone video as a placeholder and a slide switched off left out; one with no media either is refused.
-# A presentation whose slides aren't on this Mac and a damaged one get a refusal that quotes nothing, while themes
-# and scope-1 rows are passed over. Naming the workspace's own folder brings the same. ProPresenter's database,
+# A presentation whose slides aren't on this Mac and a damaged one get a refusal that quotes nothing. Themes and
+# stage layouts come over into LivePresenter's own models, macros are named and left out, and scope-1 rows are
+# passed over. Naming the workspace's own folder brings the same. ProPresenter's database,
 # log and shared memory are byte for byte as they were, nothing is added beside them, and a second run leaves
 # everything as it is.
 # Paths: ^crates/api/src/propresenter/(workspace|bring)\.rs$
@@ -107,6 +108,9 @@ want = {
     "Playlists › Easter Morning": (True, "Added playlist Easter Morning with 6 items, 1 media cue in Media. Left out 2 media or other cues; 1 song not brought over, so a placeholder keeps its place; 1 media file not found on this Mac, so a placeholder keeps its place."),
     "Playlists › Midweek": (True, "Added playlist Midweek with 5 items, 2 media cues in Media. Left out 1 song not brought over, so a placeholder keeps its place; 1 media file not found on this Mac, so a placeholder keeps its place."),
     "Events/Walk-In Loop": (True, "Added 2 media files to Media for the playlists that play it. Left out 1 media file not found on this Mac, so a placeholder keeps its place."),
+    "Themes/Plain Theme": (True, "Added Plain Theme to Themes. Left out 1 font shown in the nearest of ours: Helvetica."),
+    "Stage/Band": (True, "Added Band to stage layouts."),
+    "Macro/Doors": (True, "Left out 1 Macro LivePresenter cannot bring over yet: Doors."),
 }
 refused = {
     "Events/Blank Deck": "it holds no slides with words",
@@ -124,7 +128,13 @@ if extra:
     bad.append(f"rows it should pass over: {sorted(extra)}")
 print("ok" if not bad else "; ".join(bad))
 PY
-[ "$(cat "$evidence/bring-check.txt")" = ok ] && ok "each presentation and playlist gets a row saying what was added and left out, the row only in the write-ahead log among them; one not on this Mac and a damaged one are refused quoting nothing; the theme and scope-1 rows are passed over" || fail "the rows: $(cat "$evidence/bring-check.txt")"
+[ "$(cat "$evidence/bring-check.txt")" = ok ] && ok "each presentation, playlist, theme and stage layout gets a row saying what was added and left out, the row only in the write-ahead log among them; one not on this Mac and a damaged one are refused quoting nothing; the macro is named and left out; scope-1 rows are passed over" || fail "the rows: $(cat "$evidence/bring-check.txt")"
+"$cli" theme show plain-theme > "$evidence/theme.out" 2>&1
+python3 -I -c 'import json,sys; t=json.load(open(sys.argv[1])); sys.exit(0 if t.get("background")=="#1a1a4d" and t.get("text",{}).get("color")=="#ffe533" and t.get("text",{}).get("size")==72 and t.get("text",{}).get("bold") is True else 1)' "$evidence/theme.out" \
+  && ok "Plain Theme keeps its background, yellow words, size and bold" || fail "Plain Theme: $(head -c 400 "$evidence/theme.out")"
+"$cli" stage-layout show band > "$evidence/stage.out" 2>&1
+python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); parts=sorted(b["part"] for b in s.get("boxes",[])); sys.exit(0 if parts==["clock","current","next","notes"] else 1)' "$evidence/stage.out" \
+  && ok "Band keeps its current, next, clock and notes boxes" || fail "Band: $(head -c 400 "$evidence/stage.out")"
 
 "$cli" song show lamplit-shore > "$evidence/lamplit.out" 2>&1
 python3 -I - "$evidence/lamplit.out" > "$evidence/lamplit-check.txt" <<'PY'
@@ -174,7 +184,9 @@ python3 -I -c '
 import json, sys
 rows = {r["file"]: r["said"] for r in json.load(open(sys.argv[1]))}
 sys.exit(0 if rows.get("All Songs/Lamplit Shore") == "Lamplit Shore is already in Songs, so it was left as it is"
-         and rows.get("Playlists › Midweek") == "Midweek is already in Playlists, so it was left as it is" else 1)' "$evidence/again.out" \
+         and rows.get("Playlists › Midweek") == "Midweek is already in Playlists, so it was left as it is"
+         and rows.get("Themes/Plain Theme") == "Plain Theme is already in Themes, so it was left as it is"
+         and rows.get("Stage/Band") == "Band is already in stage layouts, so it was left as it is" else 1)' "$evidence/again.out" \
   && ok "naming the workspace's folder brings the same library, and a second run leaves what was brought as it is" || fail "the second run: $(head -c 400 "$evidence/again.out")"
 "$cli" media list > "$evidence/media-again.out" 2>&1
 python3 -I -c 'import json,sys; sys.exit(0 if len(json.load(open(sys.argv[1]))["media"]) == 2 else 1)' "$evidence/media-again.out" \

@@ -33,8 +33,15 @@ mod design;
 mod moves;
 pub mod playlists;
 mod pro6;
+mod stages;
+mod themes;
 #[cfg(feature = "bring")]
 mod workspace;
+
+pub use stages::{
+    StageRead, read_document as read_stage_document, read_layout as read_stage_layout,
+};
+pub use themes::{ThemeRead, read as read_theme};
 
 /// A song's `.pro` is tens of kilobytes; this leaves room for embedded album art.
 pub const PRO_FILE_MAX_BYTES: usize = 4 * 1024 * 1024;
