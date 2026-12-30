@@ -22,4 +22,8 @@ linux=x86_64-unknown-linux-gnu
 rustup target list --installed 2>/dev/null | grep -qx "$linux" \
   || rustup target add "$linux" >&2 \
   || { echo "setup: couldn't add the Rust target $linux, which pre-pr needs to compile the Linux-only crates when Cargo.lock changes; run: rustup target add $linux" >&2; exit 1; }
+if ! python3 -I -c 'import playwright.sync_api' 2>/dev/null; then
+  echo "setup: install Playwright, which the loops open the phone's page with: python3 -m pip install playwright && python3 -m playwright install webkit" >&2
+  exit 1
+fi
 echo "setup: hooks on; prove a change with scripts/pre-pr.sh before you push"

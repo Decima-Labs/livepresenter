@@ -2,6 +2,7 @@ use anyhow::{Context, Result};
 use clap::Subcommand;
 use livepresenter_api::client::Client;
 use livepresenter_api::{DeckLinkAudienceChoice, DeckLinkOverlayChoice, DeckLinkProfileChoice};
+use serde_json::{Value, json};
 
 #[derive(Debug, Subcommand)]
 pub enum OutputAction {
@@ -11,6 +12,15 @@ pub enum OutputAction {
     /// NDI, sent over the network with the NDI runtime the operator installs
     #[command(subcommand)]
     Ndi(NdiAction),
+    /// Change how an output's picture sits on what shows it
+    Fit {
+        #[arg(value_parser = ["audience", "stage", "ndi", "decklink"])]
+        output: String,
+        /// JSON naming only what changes among scale, x, y, crop, colour, wall, mask and blend,
+        /// such as {"scale": 90, "crop": {"left": 20}}; null fills the output again
+        #[arg(value_parser = |given: &str| serde_json::from_str::<Value>(given))]
+        change: Value,
+    },
 }
 
 #[derive(Debug, Subcommand)]
@@ -100,6 +110,11 @@ pub enum OverlayAction {
 pub fn run(action: OutputAction, client: &Client) -> Result<String> {
     let action = match action {
         OutputAction::Decklink(action) => action,
+        OutputAction::Fit { output, change } => {
+            let settings = [("outputs".to_owned(), json!({ output: change }))];
+            let settings = client.settings_change(&settings.into_iter().collect())?;
+            return Ok(serde_json::to_string(&settings.outputs)?);
+        }
         OutputAction::Ndi(NdiAction::Show) => return Ok(serde_json::to_string(&client.ndi()?)?),
         OutputAction::Ndi(NdiAction::Set {
             audience,

@@ -9,10 +9,12 @@ repository.workspace = true
 publish.workspace = true
 
 [dependencies]
+block2 = "0.6.2"
 core-foundation = "0.10.1"
 exacl = "0.13.0"
 libc = "0.2.191"
 libloading.workspace = true
+objc2 = "0.6.5"
 thiserror.workspace = true
 
 [lints.rust]

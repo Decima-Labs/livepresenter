@@ -1,8 +1,9 @@
 #!/bin/bash
 # Proves: Freezes the screens with `live freeze` and checks the audience and stream frames hold while the stage
 # follows the new words, a message still shows over the held frame, and a picture cued while frozen waits until `live
-# unfreeze`. Gives the stream a lower-third theme with `settings set --stream-theme`, which changes the stream frame
-# at once and across a restart while the room's stays, and goes back to the room's words without it. Sets each screen's look with `live look` and reads the frames: an audience screen showing only messages,
+# unfreeze`. Words cleared off a slide before or during a freeze stay off both held frames when another slide goes up,
+# and unfreezing shows the words of the slide put up meanwhile. Gives the stream a lower-third theme with `settings set --stream-theme`, which changes the stream frame
+# at once, as editing that theme does, and across a restart while the room's stays, and goes back to the room's words without it. Sets each screen's look with `live look` and reads the frames: an audience screen showing only messages,
 # a stream showing only slides that a picture doesn't reach until it shows media, an audience showing none that is
 # dark. Puts a note on the stage with `stage note`, which waits while the stage shows slides, replaces the live words
 # under notes, and goes with `stage clear-note`; a stage on audience mirrors the audience frame and a blank one is
@@ -160,6 +161,27 @@ quiet live show "After the freeze"
 after="$(shot after audience)"
 [ "$(parts "$after")" = "1 1 0" ] && [ "$(top "$after")" != "$(top "$before")" ] && ok "and then the new words" || fail "after unfreezing: $after"
 
+quiet message clear
+clear_words='{"area":"live","type":"set_look","words_cleared":{"audience":true,"stream":true}}'
+expect clear-words 0 '"words_cleared":{"audience":true,"stream":true}' "set_look clears the live words" run "$clear_words"
+blank="$(shot words-cleared audience)"
+[ "$(parts "$blank")" = "0 0 0" ] && ok "and the audience screen shows none" || fail "the cleared audience frame: $blank"
+quiet live freeze
+quiet live show "Put up behind the cleared frame"
+[ "$(shot cleared-held audience)" = "$blank" ] && [ "$(shot cleared-held-stream stream)" = "$blank" ] \
+  && ok "frozen after a clear, neither screen shows the old words when the next ones go live" || fail "a slide behind a cleared, frozen frame: audience $(shot cleared-held audience), stream $(shot cleared-held-stream stream), cleared $blank"
+quiet live unfreeze
+[ "$(parts "$(shot cleared-let-go audience)")" = "1 0 0" ] && [ "$(parts "$(shot cleared-let-go-stream stream)")" = "1 0 0" ] \
+  && ok "let go, both screens show the words put up meanwhile" || fail "unfrozen after a clear: audience $(shot cleared-let-go audience), stream $(shot cleared-let-go-stream stream)"
+quiet live freeze
+quiet live show "Second behind the freeze"
+quiet run "$clear_words"
+quiet live show "Third behind the freeze"
+[ "$(shot cleared-frozen audience)" = "$blank" ] && ok "words cleared off a frozen frame stay off it when another slide goes live" || fail "a slide after clearing a frozen frame: $(shot cleared-frozen audience), cleared $blank"
+quiet live unfreeze
+quiet live show "After the freeze"
+quiet message show car-lights
+
 expect look-audience 0 "" "live look --audience message" live look --audience message
 [ "$(parts "$(shot audience-message audience)")" = "0 1 0" ] && ok "the audience screen shows only the message band" || fail "audience with only messages: $(shot audience-message audience)"
 [ "$(parts "$(shot stream-all stream)")" = "1 1 0" ] && ok "while the stream screen still shows everything" || fail "the stream with everything: $(shot stream-all stream)"
@@ -183,12 +205,22 @@ expect stream-theme 0 '"stream_theme":"lower-third"' "settings set --stream-them
 lower="$(shot stream-lower stream)"
 [ "$(top "$lower")" != "$(top "$room")" ] && [ "$(parts "$lower")" = "0 1 0" ] && [ "$(top "$(shot room-kept audience)")" = "$(top "$room")" ] \
   && ok "the stream at once draws the words as a lower third while the room keeps them full screen" || fail "the stream theme: stream $lower, room $(shot room-kept audience) against $room"
+stream_theme() { setup_to "$files/stream.json" printf '{"format":"livepresenter-theme/1","theme":{"id":"stream-words","name":"Stream words","background":"#000080","text":{"color":"#ffffff","font":"sans","size":%s,"align":"center","position":"middle","margin":140}}}' "$1"; }
+stream_theme 100
+quiet theme import "$files/stream.json"
+quiet settings set --stream-theme stream-words
+stream_sum() { "$cli" frame --screen stream --out "$evidence/frame-$1.png" > /dev/null 2>> "$log"; shasum < "$evidence/frame-$1.png"; }
+unedited="$(stream_sum stream-unedited)"
+stream_theme 40
+expect stream-edit 0 "" "the stream's theme is edited" theme update "$files/stream.json"
+[ "$(stream_sum stream-edited)" != "$unedited" ] && ok "the stream draws its edited theme at once" || fail "the stream kept its theme's old look"
+quiet settings set --stream-theme lower-third
 stop_engine
 start_engine && ok "the engine restarts" || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 quiet live show "Sing it on the stream"
 [ "$(shot stream-restarted stream)" = "$lower" ] && ok "the stream keeps its theme across a restart" || fail "the stream after a restart: $(shot stream-restarted stream) against $lower"
 expect stream-theme-bad 3 "no theme is called" "a stream theme that doesn't exist is refused" settings set --stream-theme nowhere
-expect stream-theme-off 0 "" "settings set without a stream theme" settings set
+expect stream-theme-off 0 "" "settings set --clear stream-theme" settings set --clear stream-theme
 [ "$(top "$(shot stream-off stream)")" = "$(top "$room")" ] && ok "and without one the stream shows the room's words again" || fail "the stream after clearing its theme: $(shot stream-off stream) against $room"
 quiet live look --stream media,message
 

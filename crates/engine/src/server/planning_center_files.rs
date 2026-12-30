@@ -8,10 +8,12 @@ use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Instant;
 
 use livepresenter_api::library::{Cue, Label, MediaId, PlaylistId};
+use livepresenter_api::planning_center::PlanningCenterFileProblem;
 
 use super::Shared;
 use super::planning_center_routes::off_thread;
-use crate::planning_center::{Attachment, Refusal};
+use super::planning_center_sync::{note_file, one_at_a_time};
+use crate::planning_center::{Attachment, Refusal, at_once};
 
 /// A plan's item, for the files attached to it.
 #[derive(Debug, Clone)]
@@ -30,28 +32,22 @@ pub(super) struct Wanted {
 }
 
 /// The first file attached to each item the library could take, each as a media cue when the
-/// library already has it.
+/// library already has it, or why Planning Center didn't say by the deadline.
 pub(super) async fn attached(
     shared: &Shared,
     items: Vec<PlanItem>,
-) -> Vec<Option<(Wanted, Option<Cue>)>> {
+    deadline: Instant,
+) -> Vec<Result<Option<(Wanted, Option<Cue>)>, Refusal>> {
     let found = off_thread(shared.clone(), move |shared| {
-        Ok(items
-            .into_iter()
-            .map(|from| {
-                let deadline = Instant::now() + crate::planning_center::CALL_LIMIT;
-                let listed = shared
-                    .planning_center
-                    .attachment(&from.service_type, &from.plan, &from.item, deadline);
-                match listed {
-                    Ok(found) => found.map(|attachment| (from, attachment)),
-                    Err(refusal) => {
-                        tracing::info!(item = from.item, %refusal, "couldn't list a plan item's files");
-                        None
-                    }
-                }
-            })
-            .collect::<Vec<_>>())
+        Ok(at_once(items, |from| {
+            let listed = shared
+                .planning_center
+                .attachment(&from.service_type, &from.plan, &from.item, deadline)
+                .inspect_err(|refusal| {
+                    tracing::info!(item = from.item, %refusal, "couldn't list a plan item's files");
+                })?;
+            Ok(listed.map(|attachment| (from, attachment)))
+        }))
     })
     .await
     .unwrap_or_default();
@@ -65,17 +61,18 @@ pub(super) async fn attached(
     found
         .into_iter()
         .map(|found| {
-            let (from, attachment) = found?;
-            let media = MediaId::try_from(format!("pco-{}", attachment.id)).ok()?;
-            let cue = held.contains(&media).then(|| media_cue(media.clone()));
-            Some((
-                Wanted {
-                    from,
-                    attachment,
-                    media,
-                },
-                cue,
-            ))
+            Ok(found?.and_then(|(from, attachment)| {
+                let media = MediaId::try_from(format!("pco-{}", attachment.id)).ok()?;
+                let cue = held.contains(&media).then(|| media_cue(media.clone()));
+                Some((
+                    Wanted {
+                        from,
+                        attachment,
+                        media,
+                    },
+                    cue,
+                ))
+            }))
         })
         .collect()
 }
@@ -97,7 +94,8 @@ fn arriving() -> &'static Mutex<HashSet<MediaId>> {
 }
 
 /// Brings the file in, in the background, then puts it where the placeholder titled `title`
-/// stands. A file already arriving isn't fetched again.
+/// stands, or keeps why it didn't. A file already arriving isn't fetched again. The caller holds
+/// the turn.
 pub(super) fn bring_in(shared: &Shared, playlist: PlaylistId, title: Label, wanted: Wanted) {
     let fresh = arriving()
         .lock()
@@ -106,24 +104,41 @@ pub(super) fn bring_in(shared: &Shared, playlist: PlaylistId, title: Label, want
     if !fresh {
         return;
     }
+    note_file(shared, &playlist, &wanted.from.item, None);
     let shared = shared.clone();
     tokio::spawn(async move {
-        let media = wanted.media.clone();
+        let (media, item) = (wanted.media.clone(), wanted.from.item.clone());
         let brought = fetched(&shared, wanted).await;
         arriving()
             .lock()
             .unwrap_or_else(std::sync::PoisonError::into_inner)
             .remove(&media);
+        let _turn = one_at_a_time().await;
+        let missed = |problem: String| {
+            let missed = PlanningCenterFileProblem {
+                item: item.clone(),
+                title: title.clone(),
+                problem,
+            };
+            note_file(&shared, &playlist, &item, Some(missed));
+        };
         if let Err(refusal) = brought {
             tracing::warn!(media = %media, %refusal, "didn't bring in a file attached in Planning Center");
+            missed(refusal.to_string());
             return;
         }
-        let _turn = super::planning_center_sync::one_at_a_time().await;
+        let linked = shared.planning_center.link_of(&playlist);
         let placed = shared.songs.playlist_change(&playlist, |playlist| {
-            if let Some(item) = playlist.items.iter_mut().find(
-                |item| matches!(item, Cue::Placeholder { title: standing } if *standing == title),
-            ) {
-                *item = media_cue(media.clone());
+            let rows = linked.as_ref().map(|kept| kept.rows_of(&playlist.items));
+            let other = |at: usize| {
+                let id = linked.as_ref()?.id_of(rows.as_ref()?.get(at)?);
+                id.filter(|id| *id != item.as_str())
+            };
+            if let Some((_, cue)) = playlist.items.iter_mut().enumerate().find(|(at, cue)| {
+                matches!(cue, Cue::Placeholder { title: standing } if *standing == title)
+                    && other(*at).is_none()
+            }) {
+                *cue = media_cue(media.clone());
             }
             Ok(())
         });
@@ -133,6 +148,7 @@ pub(super) fn bring_in(shared: &Shared, playlist: PlaylistId, title: Label, want
             }
             Err(error) => {
                 tracing::warn!(playlist = %playlist, %error, "couldn't fill a placeholder with its file");
+                missed(error.to_string());
             }
         }
     });
