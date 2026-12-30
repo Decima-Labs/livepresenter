@@ -21,12 +21,32 @@ pub struct PlaylistAdd {
     pub at: Option<u32>,
 }
 
+/// Puts a cue in place of the one at a place in a playlist.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct PlaylistReplace {
+    pub cue: Cue,
+    /// The cue expected there; the change is refused when that place holds another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<Cue>,
+}
+
+/// What a removal can ask for beside its place.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PlaylistRemove {
+    pub was: Option<String>,
+}
+
 /// Moves the item at `from` to `to`, counting from 0; the items between shift to make room.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct PlaylistMove {
     pub from: u32,
     pub to: u32,
+    /// The cue expected at `from`; the move is refused when that place holds another.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<Cue>,
 }
 
 /// Gives a playlist a new name; its id, and so every link to it, stays as it was.
@@ -129,13 +149,29 @@ pub(crate) fn add_paths(
     );
     paths.insert(
         routes::PLAYLIST_ITEM.into(),
-        json!({ "delete": operation(
-            "playlist_remove",
-            "Take the cue at a place out of a playlist",
-            true,
-            "remove",
-            json!([id, at]),
-        ) }),
+        json!({
+            "delete": operation(
+                "playlist_remove",
+                "Take the cue at a place out of a playlist",
+                true,
+                "remove",
+                json!([id, at, {
+                    "name": "was", "in": "query", "required": false,
+                    "description": "The cue expected there, as JSON; the removal is refused when that place holds another",
+                    "schema": { "type": "string" },
+                }]),
+            ),
+            "put": with_body(
+                operation(
+                    "playlist_replace",
+                    "Put a cue in place of the one at a place in a playlist",
+                    true,
+                    "replace",
+                    json!([id, at]),
+                ),
+                generator.subschema_for::<PlaylistReplace>().to_value(),
+            ),
+        }),
     );
     let post = |name: &str, summary: &str, leaf: &str, schema: Value| json!({ "post": with_body(operation(name, summary, true, leaf, json!([id])), schema) });
     add_changes(paths, generator, &post);

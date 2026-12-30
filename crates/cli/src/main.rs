@@ -41,15 +41,17 @@ use livepresenter_api::screens::{Freeze, Unfreeze};
 use livepresenter_api::theme::{THEME_FILE_MAX_BYTES, file_fault};
 use livepresenter_api::{
     AllLayers, Back, Clear, ClearLayer, ClearLayers, Command, Grant, LiveCmd, NewToken, Next,
-    Pause, Play, ProblemCode, Seek, SetLoop, ShowCue, ShowText, SlideText, Stop, ThemeFile,
-    ThemeFileFormat, ThemeId, TokenKind, TokenName,
+    Pause, Play, ProblemCode, Seek, SetBackground, SetLoop, ShowCue, ShowText, SlideText, Stop,
+    ThemeFile, ThemeFileFormat, ThemeId, TokenKind, TokenName,
 };
+use serde_json::{Map, Value, json};
 
 #[derive(Debug, Parser)]
 #[command(
     name = "livepresenter",
     version,
-    about = "Drive a running engine from the command line"
+    about = "Drive a running engine from the command line",
+    after_help = "Exit codes: 0 done; 1 refused or failed; 2 wrong arguments; 3 no such item; 4 it clashes with what is there; 5 the token may not do it; 6 no engine answered, or not in time, so read the live status before trying again; 7 the engine did it, but its answer is from another version"
 )]
 struct Cli {
     #[arg(long, global = true, env = "LIVEPRESENTER_HOME")]
@@ -62,6 +64,10 @@ struct Cli {
         hide_env_values = true
     )]
     token: Option<String>,
+    /// Delete a stored item even while something, such as a playlist, uses it, or put back a song that
+    /// holds a video in a small slide box
+    #[arg(long, global = true)]
+    anyway: bool,
     #[command(subcommand)]
     action: Action,
 }
@@ -95,6 +101,8 @@ enum Action {
     /// The songs in the library
     #[command(subcommand)]
     Song(songs::SongAction),
+    /// List what uses a stored item, such as `uses songs amazing-grace`
+    Uses { shelf: String, id: String },
     /// Services' running orders
     #[command(subcommand)]
     Playlist(playlists::PlaylistAction),
@@ -152,10 +160,10 @@ enum Action {
     /// Following the singer: the sound input and channel the lead vocal arrives on, such as Dante
     #[command(subcommand)]
     Singer(singer::SingerAction),
-    /// Recording a screen, with the mixed sound, to a movie file on this Mac
+    /// Recording a screen, with only the sound LivePresenter plays (no microphone or sound desk), to a movie file on this Mac
     #[command(subcommand)]
     Record(record::RecordAction),
-    /// Streaming a screen, with the mixed sound, to an RTMP or RTMPS server
+    /// Streaming a screen, with only the sound LivePresenter plays (no microphone or sound desk), to an RTMP or RTMPS server
     #[command(subcommand)]
     Stream(stream::StreamAction),
     /// A backup Mac: follow the main Mac's live screens, and take over when it fails
@@ -183,6 +191,9 @@ enum Action {
         out: PathBuf,
         #[arg(long, value_enum, default_value_t)]
         screen: screens::Screen,
+        /// Wait until the screen has finished moving to the live slide
+        #[arg(long)]
+        settled: bool,
     },
     /// Print the `OpenAPI` 3.1 document for the engine's API
     Openapi,
@@ -235,29 +246,32 @@ enum MediaAction {
     /// Swap a media item's file with another item's of the same kind, each keeping its name and
     /// volume while a turn or flip goes with its file; the same swap again puts both back
     Swap { id: String, with: String },
-    /// Set how a picture or video fills the screen (fit, fill or stretch), where a video starts
-    /// and ends, in milliseconds, and whether it loops; a start or end left out plays from the
-    /// start or to the end, and a video without --loops stops at its end. --soft dissolves across
-    /// the loop point and is ignored without --loops
+    /// Change how a picture or video fills the screen (fit, fill or stretch), where a video starts
+    /// and ends, in milliseconds, and whether it loops; a setting left out stays as it is. --soft
+    /// dissolves across the loop point and is ignored when the video doesn't loop
     Settings {
         id: String,
-        #[arg(long, default_value = "fit")]
-        scaling: String,
-        /// Turn it clockwise on the screens: none, right, half or left
-        #[arg(long, default_value = "none")]
-        rotation: String,
-        /// Mirror it left to right, before any turn
         #[arg(long)]
-        flip: bool,
+        scaling: Option<String>,
+        /// Turn it clockwise on the screens: none, right, half or left
+        #[arg(long)]
+        rotation: Option<String>,
+        /// Mirror it left to right, before any turn; --flip=false stops
+        #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+        flip: Option<bool>,
         #[arg(long)]
         start_ms: Option<u64>,
         #[arg(long)]
         end_ms: Option<u64>,
+        /// Loop it; --loops=false stops it at its end
+        #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+        loops: Option<bool>,
+        /// Dissolve from the last frame into the first when the video loops; --soft=false cuts
+        #[arg(long, num_args = 0..=1, require_equals = true, default_missing_value = "true")]
+        soft: Option<bool>,
+        /// Play it from its start, or to its end, again
         #[arg(long)]
-        loops: bool,
-        /// Dissolve from the last frame into the first when the video loops
-        #[arg(long)]
-        soft: bool,
+        clear: Vec<MediaTrim>,
     },
     /// Put a media item in a folder on its shelf, or take it out of the one it's in with no folder
     Folder {
@@ -265,6 +279,12 @@ enum MediaAction {
         #[arg(long)]
         folder: Option<String>,
     },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum MediaTrim {
+    StartMs,
+    EndMs,
 }
 
 #[derive(Debug, Subcommand)]
@@ -284,34 +304,51 @@ enum BackupAction {
 enum SettingsAction {
     /// Print them as JSON
     Show,
-    /// Replace them; a setting left out goes back to its default, and the quick list of people
-    /// and the clear groups stay as they are unless given
+    /// Change the settings given and keep the rest; --clear puts one back to its default
     Set {
-        /// At most this many verses on a Bible slide; left out, as many as fit
+        /// At most this many verses on a Bible slide; cleared, as many as fit
         #[arg(long)]
         verses_per_slide: Option<std::num::NonZeroU8>,
+        /// The translation Scripture opens in, such as kjv
+        #[arg(long)]
+        bible: Option<String>,
         /// The church's CCLI copyright licence number, shown in a song's copyright line
         #[arg(long)]
         ccli_licence: Option<livepresenter_api::settings::LicenceNumber>,
         /// The theme the stream screen's words and the Words Overlay are drawn in, such as
-        /// lower-third; left out, the stream shows the room's words
+        /// lower-third; cleared, the stream shows the room's words
         #[arg(long)]
         stream_theme: Option<String>,
         /// The theme every song is shown in unless it has its own, such as a church's own theme;
-        /// left out, the starter lyrics theme
+        /// cleared, the starter lyrics theme
         #[arg(long)]
         song_theme: Option<String>,
         /// The church's logo, a picture from Media that F12 puts on every screen
         #[arg(long)]
         logo: Option<String>,
-        /// The theme lower thirds are set in; left out, the starter lower third
+        /// The theme lower thirds are set in; cleared, the starter lower third
         #[arg(long)]
         lower_third_theme: Option<String>,
         /// The clear groups as JSON, such as
         /// `'[{"name":"Words and props","icon":"words","layers":["slide","props"]}]'`; `[]` removes them
         #[arg(long)]
         clear_groups: Option<String>,
+        /// Put this setting back to its default; repeat it for more
+        #[arg(long)]
+        clear: Vec<Clearable>,
     },
+}
+
+#[derive(Debug, Clone, Copy, ValueEnum)]
+enum Clearable {
+    VersesPerSlide,
+    Bible,
+    CcliLicence,
+    StreamTheme,
+    SongTheme,
+    Logo,
+    LowerThirdTheme,
+    ClearGroups,
 }
 
 #[derive(Debug, Subcommand)]
@@ -356,7 +393,7 @@ enum LiveAction {
         /// Take live words off
         #[arg(long)]
         slide: bool,
-        /// Take a live picture or video off
+        /// Take a live picture or video off, or the one put behind live words
         #[arg(long)]
         media: bool,
         /// Take the message off
@@ -374,6 +411,13 @@ enum LiveAction {
         /// Take everything off, as ProPresenter's Clear All
         #[arg(long, conflicts_with_all = ["slide", "media", "message", "props", "lower_third", "audio"])]
         all: bool,
+    },
+    /// Put a picture or video behind the live words, which stay up; it holds while their item's
+    /// slides go by
+    Background {
+        /// The picture or video, from `livepresenter media list`; left out, the item's own
+        /// background comes back
+        media: Option<String>,
     },
     /// Play the video on the audience screens, from where it is
     Play,
@@ -513,9 +557,8 @@ fn main() -> ExitCode {
             },
         )
         .map(|()| None),
-        action => {
-            client(cli.home, cli.token.as_deref()).and_then(|client| run(action, &client).map(Some))
-        }
+        action => client(cli.home, cli.token.as_deref())
+            .and_then(|client| run(action, &client.anyway(cli.anyway)).map(Some)),
     };
     match printed {
         Ok(None) => ExitCode::SUCCESS,
@@ -552,15 +595,41 @@ impl std::fmt::Display for NotAnAgent {
 
 impl std::error::Error for NotAnAgent {}
 
+/// Something this program looked for itself and didn't find, as the engine's own 404s say.
+#[derive(Debug)]
+struct NotFound(String);
+
+impl std::fmt::Display for NotFound {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for NotFound {}
+
 fn mcp_serve(home: Option<PathBuf>, token: Option<&str>) -> Result<()> {
     let home = home_dir(home, token)?;
-    if Client::from_home(&home, token)?.me()?.grant.kind() != TokenKind::Agent {
+    if !token.is_some_and(|token| token.starts_with(livepresenter_api::AGENT_TOKEN)) {
         return Err(NotAnAgent.into());
     }
+    // An assistant often opens before LivePresenter does and starts this only once, so an engine
+    // that isn't up yet is left for each call to find.
+    match Client::from_home(&home, token).and_then(|client| client.me()) {
+        Ok(me) if me.grant.kind() != TokenKind::Agent => return Err(NotAnAgent.into()),
+        Ok(_)
+        | Err(
+            ClientError::NotRunning { .. }
+            | ClientError::Stale { .. }
+            | ClientError::Unanswered
+            | ClientError::Transport(_),
+        ) => {}
+        Err(failure) => return Err(failure.into()),
+    }
     livepresenter_mcp::serve(
+        &home,
         || Client::from_home(&home, token),
         std::io::stdin().lock(),
-        std::io::stdout().lock(),
+        std::io::stdout(),
     )
     .context("talking to the assistant")
 }
@@ -595,7 +664,7 @@ fn mcp_install(
         grant: grant(Kind::Agent, &scopes)?,
     })?;
     let program = std::env::current_exe().context("finding this program's own path")?;
-    let mut env = serde_json::Map::new();
+    let mut env = Map::new();
     env.insert("LIVEPRESENTER_TOKEN".into(), minted.token.into());
     if explicit_home {
         env.insert("LIVEPRESENTER_HOME".into(), serde_json::json!(home));
@@ -638,7 +707,11 @@ fn exit_code(error: &anyhow::Error) -> u8 {
     if error.is::<MalformedToken>() || error.is::<NotAnAgent>() {
         return 5;
     }
+    if error.is::<NotFound>() {
+        return 3;
+    }
     match error.downcast_ref::<ClientError>() {
+        Some(ClientError::Unreadable(_)) => 7,
         Some(ClientError::Refused { code, status, .. }) => match code {
             Some(
                 ProblemCode::Unauthorized
@@ -707,12 +780,47 @@ fn media_import(
     };
     let (id, name) = (MediaId::try_from(id)?, Label::try_from(name)?);
     if file.is_dir() {
-        let pictures = livepresenter_api::picture_folder::pictures(file)?;
-        return Ok(client.media_import_pictures(&id, &name, pictures)?);
+        let found = livepresenter_api::picture_folder::pictures(file)?;
+        let item = client.media_import_pictures(&id, &name, found.pictures)?;
+        if found.left_out > 0 {
+            writeln!(
+                std::io::stderr().lock(),
+                "{} in {}; only pictures come in",
+                match found.left_out {
+                    1 => "left out 1 file".to_owned(),
+                    many => format!("left out {many} files"),
+                },
+                file.display()
+            )?;
+        }
+        return Ok(item);
     }
     let opened =
         std::fs::File::open(file).with_context(|| format!("opening {}", file.display()))?;
     Ok(client.media_import(&id, &name, opened)?)
+}
+
+/// "Slides 2-4 and 6 lost parts…", for the slides of a .pptx deck that aren't as designed.
+fn loss(slides: &[u32]) -> String {
+    let runs: Vec<String> = slides
+        .chunk_by(|one, next| one + 1 == *next)
+        .filter_map(|run| match (run.first()?, run.last()?) {
+            (first, last) if first == last => Some(first.to_string()),
+            (first, last) => Some(format!("{first}-{last}")),
+        })
+        .collect();
+    let named = match runs.split_last() {
+        Some((last, rest)) if !rest.is_empty() => format!("{} and {last}", rest.join(", ")),
+        _ => runs.concat(),
+    };
+    let (plural, whose) = if slides.len() == 1 {
+        ("", "its")
+    } else {
+        ("s", "their")
+    };
+    format!(
+        "Slide{plural} {named} lost parts of {whose} design, such as colors, text styles, tables or logos. For an exact copy, export a PDF from PowerPoint and import the PDF."
+    )
 }
 
 fn write_new(path: &Path, bytes: &[u8]) -> Result<()> {
@@ -815,6 +923,11 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
             serde_json::to_string(&client.send(&command)?)?
         }
         LiveAction::Status => serde_json::to_string(&client.state()?)?,
+        LiveAction::Background { media } => {
+            let media = media.map(MediaId::try_from).transpose()?;
+            let command = Command::Live(LiveCmd::SetBackground(SetBackground { media }));
+            serde_json::to_string(&client.send(&command)?)?
+        }
         LiveAction::Cue {
             cue,
             slide,
@@ -850,40 +963,53 @@ fn backup(action: BackupAction, client: &Client) -> Result<String> {
     })
 }
 
+/// What to change: the settings `given` that aren't null, and each of `clear` as null, which puts it
+/// back to its default.
+fn changes(given: Value, clear: &[impl ValueEnum]) -> Result<Map<String, Value>> {
+    let mut change: Map<String, Value> = serde_json::from_value(given)?;
+    change.retain(|_, value| !value.is_null());
+    for option in clear.iter().filter_map(ValueEnum::to_possible_value) {
+        let option = option.get_name();
+        let cleared = change.insert(option.replace('-', "_"), Value::Null);
+        if cleared.is_some_and(|value| !value.is_null()) {
+            bail!("--{option} and --clear {option} can't both be given");
+        }
+    }
+    if change.is_empty() {
+        bail!("give at least one setting to change; --help lists them");
+    }
+    Ok(change)
+}
+
 fn settings(action: &SettingsAction, client: &Client) -> Result<String> {
     Ok(match action {
         SettingsAction::Show => serde_json::to_string(&client.settings()?)?,
         SettingsAction::Set {
             verses_per_slide,
+            bible,
             ccli_licence,
             stream_theme,
             song_theme,
             logo,
             lower_third_theme,
             clear_groups,
+            clear,
         } => {
-            let kept = client.settings()?;
-            let clear_groups = match clear_groups {
-                Some(groups) => serde_json::from_str(groups)?,
-                None => kept.clear_groups,
-            };
-            serde_json::to_string(
-                &client.settings_set(&livepresenter_api::settings::Settings {
-                    verses_per_slide: *verses_per_slide,
-                    ccli_licence: *ccli_licence,
-                    stream_theme: stream_theme.clone().map(ThemeId::try_from).transpose()?,
-                    song_theme: song_theme.clone().map(ThemeId::try_from).transpose()?,
-                    logo: logo.clone().map(MediaId::try_from).transpose()?,
-                    lower_third_theme: lower_third_theme
-                        .clone()
-                        .map(ThemeId::try_from)
-                        .transpose()?,
-                    people: kept.people,
-                    welcomed: kept.welcomed,
-                    outputs: kept.outputs,
-                    clear_groups,
-                })?,
-            )?
+            let clear_groups: Option<Vec<livepresenter_api::settings::ClearGroup>> = clear_groups
+                .as_deref()
+                .map(serde_json::from_str)
+                .transpose()?;
+            let given = json!({
+                "verses_per_slide": verses_per_slide,
+                "bible": bible,
+                "ccli_licence": ccli_licence,
+                "stream_theme": stream_theme,
+                "song_theme": song_theme,
+                "logo": logo,
+                "lower_third_theme": lower_third_theme,
+                "clear_groups": clear_groups,
+            });
+            serde_json::to_string(&client.settings_change(&changes(given, clear)?)?)?
         }
     })
 }
@@ -924,7 +1050,11 @@ fn media(action: MediaAction, client: &Client) -> Result<String> {
     Ok(match action {
         MediaAction::List => serde_json::to_string(&client.media()?)?,
         MediaAction::Import { file, id, name } => {
-            serde_json::to_string(&media_import(client, &file, id, name)?)?
+            let item = media_import(client, &file, id, name)?;
+            if !item.lossy_slides.is_empty() {
+                let _ = writeln!(std::io::stderr().lock(), "{}", loss(&item.lossy_slides));
+            }
+            serde_json::to_string(&item)?
         }
         MediaAction::Thumbnail { id, out } => {
             saved(&out, &client.media_thumbnail(&MediaId::try_from(id)?)?)?
@@ -959,19 +1089,19 @@ fn media(action: MediaAction, client: &Client) -> Result<String> {
             end_ms,
             loops,
             soft,
+            clear,
         } => {
-            let settings = livepresenter_api::library::MediaSettings {
-                scaling: serde_json::from_value(serde_json::Value::from(scaling))
-                    .context("scaling is fit, fill or stretch")?,
-                rotation: serde_json::from_value(serde_json::Value::from(rotation))
-                    .context("rotation is none, right, half or left")?,
-                flip,
-                start_ms,
-                end_ms,
-                loops,
-                soft,
-            };
-            serde_json::to_string(&client.media_settings(&MediaId::try_from(id)?, &settings)?)?
+            let given = json!({
+                "scaling": scaling,
+                "rotation": rotation,
+                "flip": flip,
+                "start_ms": start_ms,
+                "end_ms": end_ms,
+                "loops": loops,
+                "soft": soft,
+            });
+            let change = changes(given, &clear)?;
+            serde_json::to_string(&client.media_settings_change(&MediaId::try_from(id)?, &change)?)?
         }
         MediaAction::Delete { id } => {
             serde_json::to_string(&client.media_delete(&MediaId::try_from(id)?)?)?
@@ -1052,6 +1182,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Theme(ThemeAction::Delete { id }) => {
             serde_json::to_string(&client.theme_delete(&ThemeId::try_from(id)?)?)?
         }
+        Action::Uses { shelf, id } => serde_json::to_string(&client.uses(&shelf, &id)?)?,
         Action::Output(action) => decklink::run(action, client)?,
         Action::Run { json } => {
             let json = json.map_or_else(read_stdin, Ok)?;
@@ -1060,7 +1191,11 @@ fn run(action: Action, client: &Client) -> Result<String> {
             )?;
             serde_json::to_string(&client.send(&command)?)?
         }
-        Action::Frame { out, screen } => saved(&out, &screens::frame(screen, client)?)?,
+        Action::Frame {
+            out,
+            screen,
+            settled,
+        } => saved(&out, &screens::frame(screen, settled, client)?)?,
         Action::Openapi => serde_json::to_string_pretty(&livepresenter_api::openapi::document())?,
         Action::Install { dir } => install::install(&dir)?,
         Action::Mcp(McpAction::Serve | McpAction::Install { .. }) => {
@@ -1104,7 +1239,6 @@ fn grant(kind: Kind, scopes: &[String]) -> Result<Grant> {
         Kind::Device => "device",
         Kind::Agent => "agent",
     };
-    serde_json::from_value(serde_json::json!({ "kind": kind, "scopes": scopes })).with_context(
-        || format!("a {kind} token can't hold one of those scopes; agents never hold outputs:admin or admin"),
-    )
+    serde_json::from_value(serde_json::json!({ "kind": kind, "scopes": scopes }))
+        .with_context(|| format!("a {kind} token can't hold one of those scopes"))
 }

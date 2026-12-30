@@ -1,5 +1,7 @@
 //! The song library's routes.
 
+use std::collections::BTreeSet;
+
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{DefaultBodyLimit, Extension, Path, Query, State};
@@ -7,29 +9,43 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::{Json, Router};
 use livepresenter_api::duplicates::{MergeUndo, SongMerge};
-use livepresenter_api::library::SongId;
+use livepresenter_api::library::{MacroId, SongId};
 use livepresenter_api::propresenter::{self, PRO_FILE_MAX_BYTES, ProImport};
 use livepresenter_api::song_find::{SONG_HITS_DEFAULT, SONG_HITS_MAX, SongFind};
-use livepresenter_api::songs::Song;
+use livepresenter_api::songs::{Song, SongReplace};
 use livepresenter_api::songselect::{self, SongImport};
-use livepresenter_api::{ProblemCode, Scope, routes};
+use livepresenter_api::{LIBRARY_BODY_MAX_BYTES, ProblemCode, Scope, routes};
 
-use super::{Access, Shared, guarded, object_body, problem};
+use super::in_use::Anyway;
+use super::macro_routes::unpointable;
+use super::touches::{Item, Stored, Touches, refusal};
+use super::{Access, Shared, guarded, media_routes, object_body, problem};
 use crate::merge::MergeFault;
 use crate::shelf::StoreError;
 use crate::tokens::Caller;
+use crate::uses::Uses;
 use crate::words::Wanted;
 
 type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
 
 pub(super) fn routes() -> Router<Shared> {
-    let write = |route| guarded(Access::Scope(Scope::LibraryWrite), route);
+    let write = |touches, route| guarded(Access::Library(touches), route);
+    let whole = || DefaultBodyLimit::max(LIBRARY_BODY_MAX_BYTES);
     Router::new()
-        .route(routes::SONGS, write(post(add)))
-        .route(routes::SONGSELECT_IMPORT, write(post(import)))
+        .route(
+            routes::SONGS,
+            write(Touches::Body, post(add).layer(whole())),
+        )
+        .route(
+            routes::SONGSELECT_IMPORT,
+            write(Touches::Body, post(import)),
+        )
         .route(
             routes::PROPRESENTER_IMPORT,
-            write(post(import_pro).layer(DefaultBodyLimit::max(PRO_FILE_MAX_BYTES))),
+            write(
+                Touches::Body,
+                post(import_pro).layer(DefaultBodyLimit::max(PRO_FILE_MAX_BYTES)),
+            ),
         )
         .route(
             routes::SONG_FIND,
@@ -39,16 +55,21 @@ pub(super) fn routes() -> Router<Shared> {
             routes::SONG_DUPLICATES,
             guarded(Access::Scope(Scope::LibraryRead), get(duplicates)),
         )
-        .route(routes::SONG_MERGE, write(post(merge)))
-        .route(routes::SONG_MERGE_UNDO, write(post(merge_undo)))
+        .route(routes::SONG_MERGE, write(Touches::Body, post(merge)))
+        .route(
+            routes::SONG_MERGE_UNDO,
+            write(Touches::Body, post(merge_undo)),
+        )
         .route(
             routes::USAGE,
             guarded(Access::Scope(Scope::LibraryRead), get(usage)),
         )
         .route(
             routes::SONG,
-            guarded(Access::Scope(Scope::LibraryRead), get(show))
-                .merge(write(axum::routing::put(update).delete(delete))),
+            guarded(Access::Scope(Scope::LibraryRead), get(show)).merge(write(
+                Touches::Named(Stored::Song),
+                axum::routing::put(update).delete(delete).layer(whole()),
+            )),
         )
 }
 
@@ -83,7 +104,12 @@ async fn merge(
         Ok(asked) => asked,
         Err(response) => return *response,
     };
-    match shared.songs.merge(&asked) {
+    let mut songs = vec![Item::Song(asked.keep.clone())];
+    songs.extend(asked.merge.iter().cloned().map(Item::Song));
+    if let Some(refusal) = refusal(&shared, &caller, songs).await {
+        return refusal;
+    }
+    match shared.songs.merge(&asked, &shared.macros, &shared.timers) {
         Ok(merged) => {
             tracing::info!(by = caller.id, song = %merged.song.id, undo = %merged.undo, "merged songs");
             Json(merged).into_response()
@@ -101,7 +127,14 @@ async fn merge_undo(
         Ok(asked) => asked,
         Err(response) => return *response,
     };
-    match shared.songs.merge_undo(&asked.undo) {
+    let kept = shared.songs.merged_into(&asked.undo).map(Item::Song);
+    if let Some(refusal) = refusal(&shared, &caller, kept).await {
+        return refusal;
+    }
+    match shared
+        .songs
+        .merge_undo(&asked.undo, &shared.macros, &shared.timers)
+    {
         Ok(undone) => {
             tracing::info!(by = caller.id, song = %undone.song.id, undo = %asked.undo, "undid a song merge");
             Json(undone).into_response()
@@ -148,6 +181,17 @@ fn song_id(id: Result<Path<String>, PathRejection>) -> Result<SongId, Box<Respon
         .map_err(|error| Box::new(problem(ProblemCode::InvalidRequest, &error.to_string())))
 }
 
+/// The refusal for a slide box holding a video, which would show its first frame and never play.
+fn boxed_video(shared: &Shared, song: &Song, stored: Option<&Song>) -> Option<Response> {
+    let media = media_routes::boxed_video(shared, song, stored)?;
+    Some(problem(
+        ProblemCode::InvalidRequest,
+        &format!(
+            "{media} is a video; a slide's box places images and presentation pages, and a video goes behind the words as a background or a first box filling the screen; to put back a song that already held it there, pass anyway"
+        ),
+    ))
+}
+
 async fn show(State(shared): State<Shared>, id: Result<Path<String>, PathRejection>) -> Response {
     let id = match song_id(id) {
         Ok(id) => id,
@@ -162,15 +206,32 @@ async fn show(State(shared): State<Shared>, id: Result<Path<String>, PathRejecti
     }
 }
 
+/// The macros a song's slides run.
+fn macros(song: &Song) -> BTreeSet<MacroId> {
+    let mut uses = Uses::default();
+    uses.song(song);
+    uses.macros
+}
+
 async fn add(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
+    Anyway(anyway): Anyway,
     body: Body,
 ) -> Response {
     let song: Song = match object_body(body) {
         Ok(song) => song,
         Err(response) => return *response,
     };
+    if let Some(response) = unpointable(&shared, &caller, &macros(&song), &BTreeSet::new()) {
+        return response;
+    }
+    if let Some(refusal) = refusal(&shared, &caller, [Item::Song(song.id.clone())]).await {
+        return refusal;
+    }
+    if !anyway && let Some(refusal) = boxed_video(&shared, &song, None) {
+        return refusal;
+    }
     let added = shared.songs.add(song);
     if let Ok(song) = &added {
         tracing::info!(by = caller.id, song = %song.id, "added a song");
@@ -205,6 +266,9 @@ async fn import(
             );
         }
     };
+    if let Some(refusal) = refusal(&shared, &caller, [Item::Song(song.id.clone())]).await {
+        return refusal;
+    }
     let added = shared.songs.add(song);
     if let Ok(song) = &added {
         tracing::info!(by = caller.id, song = %song.id, "imported a song from SongSelect");
@@ -253,6 +317,9 @@ async fn import_pro(
             return problem(ProblemCode::SongStoreFailed, "see the engine log");
         }
     };
+    if let Some(refusal) = refusal(&shared, &caller, [Item::Song(song.id.clone())]).await {
+        return refusal;
+    }
     let added = shared.songs.add(song);
     if let Ok(song) = &added {
         tracing::info!(by = caller.id, song = %song.id, "imported a song from ProPresenter");
@@ -264,11 +331,18 @@ async fn update(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
     id: Result<Path<String>, PathRejection>,
+    query: Result<Query<SongReplace>, QueryRejection>,
     body: Body,
 ) -> Response {
     let id = match song_id(id) {
         Ok(id) => id,
         Err(response) => return *response,
+    };
+    let Ok(Query(SongReplace { was, anyway })) = query else {
+        return problem(
+            ProblemCode::InvalidRequest,
+            "the query takes only was, the digest of the song as it was read, and anyway, true or false",
+        );
     };
     let song: Song = match object_body(body) {
         Ok(song) => song,
@@ -280,7 +354,18 @@ async fn update(
             "the song's id must be the one in the path; to rename a song, add it under the new id and delete the old one",
         );
     }
-    let updated = shared.songs.update(song);
+    let standing = shared.songs.find(&id).as_ref().map(macros);
+    let standing = standing.unwrap_or_default();
+    if let Some(response) = unpointable(&shared, &caller, &macros(&song), &standing) {
+        return response;
+    }
+    if !anyway && let Some(refusal) = boxed_video(&shared, &song, shared.songs.find(&id).as_ref()) {
+        return refusal;
+    }
+    let updated = shared.songs.update(song, was.as_deref());
+    if let Err(StoreError::Exists(changed)) = &updated {
+        return problem(ProblemCode::SongChanged, changed);
+    }
     if updated.is_ok() {
         tracing::info!(by = caller.id, song = %id, "updated a song");
     }
@@ -290,6 +375,7 @@ async fn update(
 async fn delete(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
+    _: super::in_use::Unused,
     id: Result<Path<String>, PathRejection>,
 ) -> Response {
     let id = match song_id(id) {
@@ -329,7 +415,7 @@ pub(super) fn refused(error: &StoreError, codes: [ProblemCode; 4]) -> Response {
         StoreError::Invalid(why) => problem(ProblemCode::InvalidRequest, why),
         StoreError::Save(error) => {
             tracing::error!(error = format!("{error:#}"), "couldn't save a library file");
-            problem(failed, "see the engine log")
+            problem(failed, crate::home::unsaved(error))
         }
     }
 }

@@ -1,6 +1,7 @@
 //! Following a main Mac as its backup: the main's address and whether this Mac follows it, kept
 //! in follow.json, the main's key in the Keychain, and asking the main what it shows.
 
+use std::collections::BTreeSet;
 use std::path::PathBuf;
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant};
@@ -10,6 +11,7 @@ use livepresenter_api::follow::{FollowStatus, QUIET_AFTER_MS};
 use livepresenter_api::{Me, Scope, State, routes};
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
+use serde_json::Value;
 
 use crate::keychain::Item;
 use crate::settings::Store;
@@ -18,6 +20,9 @@ const SERVICE: &str = "LivePresenter backup";
 const ACCOUNT: &str = "main key";
 const ASK_TIMEOUT: Duration = Duration::from_secs(2);
 const ANSWER_MAX_BYTES: u64 = 1024 * 1024;
+/// How many fields one answer can hold that this build doesn't know.
+const NEW_FIELDS_MAX: usize = 1000;
+const LOCAL_NETWORK: &str = "; check that both Macs are on the same network, and that LivePresenter is on in System Settings › Privacy & Security › Local Network";
 const KEY_MAX_CHARS: usize = 200;
 const ADDRESS_MAX_CHARS: usize = 300;
 
@@ -112,7 +117,7 @@ impl Follow {
     pub fn set(&self, address: &str, key: &str) -> Result<FollowStatus, Refusal> {
         let address = checked_address(address).map_err(Refusal::Invalid)?;
         check_key(key).map_err(Refusal::Invalid)?;
-        let me: Me = ask(&address, key, routes::ME)?;
+        let (me, _) = ask::<Me>(&address, key, routes::ME)?;
         if me
             .grant
             .scopes()
@@ -123,7 +128,7 @@ impl Follow {
                 "that key can do more than watch; make one on the main with livepresenter tokens new --kind device --scope live:view \"Backup Mac\"".into(),
             ));
         }
-        let _: State = ask(&address, key, routes::LIVE)?;
+        ask::<State>(&address, key, routes::LIVE)?;
         self.key.store(key.as_bytes()).map_err(Refusal::Store)?;
         let kept = Kept {
             mode: Mode::Following,
@@ -169,11 +174,12 @@ impl Follow {
         Ok(FollowStatus::Off)
     }
 
-    /// What the main shows now. Blocks for up to two seconds.
+    /// What the main shows now, and what can't be shown of it because the main runs a newer
+    /// LivePresenter. Blocks for up to two seconds.
     ///
     /// # Errors
     /// Why the main's answer didn't come or couldn't be read, to show the operator.
-    pub fn fetch(&self) -> Result<State, String> {
+    pub fn fetch(&self) -> Result<(State, Option<String>), String> {
         let Some(address) = self.kept.get().address else {
             return Err("no main Mac is set".into());
         };
@@ -193,10 +199,15 @@ impl Follow {
             self.lock().key = Some(key.clone());
             key
         };
-        ask(&address, &key, routes::LIVE).map_err(|refusal| match refusal {
+        let (state, new) = ask(&address, &key, routes::LIVE).map_err(|refusal| match refusal {
             Refusal::Refused(why) | Refusal::Unreachable(why) | Refusal::Invalid(why) => why,
             Refusal::Off | Refusal::Store(_) => "the main couldn't be asked".into(),
-        })
+        })?;
+        let new = Vec::from_iter(new).join(", ");
+        let missing = format!(
+            "everything on the main, which runs a newer LivePresenter; update this Mac (new there: {new})"
+        );
+        Ok((state, (!new.is_empty()).then_some(missing)))
     }
 
     pub fn answered(&self) {
@@ -271,7 +282,77 @@ fn check_key(key: &str) -> Result<(), String> {
     }
 }
 
-fn ask<T: DeserializeOwned>(address: &str, key: &str, path: &str) -> Result<T, Refusal> {
+/// Whether the main couldn't be found at all, which macOS also says of a Mac on this network when
+/// it keeps this app off it.
+fn unfound(error: &ureq::Error) -> bool {
+    use std::io::ErrorKind::{HostUnreachable, NetworkUnreachable};
+    match error {
+        ureq::Error::HostNotFound | ureq::Error::Timeout(ureq::Timeout::Resolve) => true,
+        ureq::Error::Io(error) => {
+            matches!(error.kind(), HostUnreachable | NetworkUnreachable)
+                || error.to_string().contains("failed to lookup address")
+        }
+        _ => false,
+    }
+}
+
+/// Reads an answer from a main that may be newer, leaving out each field this build doesn't know
+/// and naming it. One is found by renaming it: the same refusal then gives its new name.
+fn read<T: DeserializeOwned>(mut answer: Value) -> Option<(T, BTreeSet<String>)> {
+    let mut new = BTreeSet::new();
+    for _ in 0..NEW_FIELDS_MAX {
+        let refusal = match T::deserialize(&answer) {
+            Ok(read) => return Some((read, new)),
+            Err(error) => error.to_string(),
+        };
+        let (field, _) = refusal.strip_prefix("unknown field `")?.split_once('`')?;
+        // Still sorted where it was, so another new field beside it isn't refused first.
+        let renamed = format!("{field}\0");
+        let told = refusal.replacen(&format!("`{field}`"), &format!("`{renamed}`"), 1);
+        let mut places = Vec::new();
+        holders(&answer, field, "", &mut places);
+        let place = places.into_iter().find(|place| {
+            let mut probe = answer.clone();
+            if let Some(Value::Object(object)) = probe.pointer_mut(place)
+                && let Some(value) = object.remove(field)
+            {
+                object.insert(renamed.clone(), value);
+            }
+            T::deserialize(&probe).is_err_and(|error| error.to_string() == told)
+        })?;
+        let holder = answer.pointer_mut(&place)?.as_object_mut()?;
+        holder.remove(field)?;
+        new.insert(field.to_owned());
+    }
+    None
+}
+
+/// Where each object in `value` with `field` is, as JSON pointers.
+fn holders(value: &Value, field: &str, at: &str, places: &mut Vec<String>) {
+    match value {
+        Value::Object(object) => {
+            if object.contains_key(field) {
+                places.push(at.to_owned());
+            }
+            for (name, value) in object {
+                holders(value, field, &format!("{at}/{name}"), places);
+            }
+        }
+        Value::Array(items) => {
+            for (index, value) in items.iter().enumerate() {
+                holders(value, field, &format!("{at}/{index}"), places);
+            }
+        }
+        _ => {}
+    }
+}
+
+/// What the main answered, and the fields of it this build doesn't know.
+fn ask<T: DeserializeOwned>(
+    address: &str,
+    key: &str,
+    path: &str,
+) -> Result<(T, BTreeSet<String>), Refusal> {
     let agent: ureq::Agent = ureq::Agent::config_builder()
         .https_only(false)
         .proxy(None)
@@ -290,11 +371,14 @@ fn ask<T: DeserializeOwned>(address: &str, key: &str, path: &str) -> Result<T, R
         .header("Accept", "application/json")
         .call()
         .map_err(|error| {
-            Refusal::Unreachable(if matches!(error, ureq::Error::Timeout(_)) {
-                "the main took over 2 seconds to answer".to_owned()
-            } else {
-                format!("the main couldn't be reached: {error}")
-            })
+            Refusal::Unreachable(
+                if matches!(error, ureq::Error::Timeout(_)) && !unfound(&error) {
+                    "the main took over 2 seconds to answer".to_owned()
+                } else {
+                    let hint = if unfound(&error) { LOCAL_NETWORK } else { "" };
+                    format!("the main couldn't be reached: {error}{hint}")
+                },
+            )
         })?;
     match response.status().as_u16() {
         200 => {}
@@ -310,7 +394,9 @@ fn ask<T: DeserializeOwned>(address: &str, key: &str, path: &str) -> Result<T, R
         .with_config()
         .limit(ANSWER_MAX_BYTES)
         .read_json()
-        .map_err(|_| {
+        .ok()
+        .and_then(read)
+        .ok_or_else(|| {
             Refusal::Unreachable(
                 "the main gave an answer this Mac can't read; are both on the same LivePresenter version?".into(),
             )

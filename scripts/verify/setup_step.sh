@@ -69,6 +69,19 @@ setup_into() {
   printf -v "$name" '%s' "$output"
 }
 
+# free_port: prints a port nothing holds, for a server the loop is about to start. macOS gives the ports from 49152 up to
+# every connection it opens and every bind to port 0, so one of those can be taken before the server binds it. These
+# are below them.
+free_port() {
+  python3 -I -c 'import random, socket
+while True:
+    port = random.randrange(20000, 49000)
+    with socket.socket() as s:
+        try: s.bind(("0.0.0.0", port))
+        except OSError: continue
+    print(port); break'
+}
+
 # A loaded Mac stretches every wait, so a loop waits for what it needs rather than a fixed time.
 #   wait_for [--within <seconds>] <what> <condition> [<show>]   evaluates the condition every 0.1 s for up to 30 s,
 #       and on timeout prints "waited 30s for <what>; last saw: ..." with <show>, or else the condition, and fails.
@@ -125,6 +138,12 @@ windows() {
   fi
   "$bin" "$1"
 }
+#   needs_playwright <loop>   stops the loop, saying what to install, on a Mac that can't open a page in WebKit
+needs_playwright() {
+  python3 -I -c 'import playwright.sync_api' 2> /dev/null && return 0
+  echo "$1: opening a page needs Playwright for Python; run python3 -m pip install playwright && python3 -m playwright install webkit" >&2
+  exit 2
+}
 #   no_cameras <folder>   makes empty camera and sound input lists in <folder> and points every engine
 #       started from here at them, so a loop never lists or opens the Mac's own cameras or microphones, and points
 #       the speech model's fetch at a closed loopback port, so no loop fetches it from the internet. An engine
@@ -164,9 +183,12 @@ keychain_item() {
 }
 no_keychain_dialogs() {
   [ -z "${keychain_watcher:-}" ] || return 0
+  # The agents already running are counted here, before this shell goes on, since a watcher that starts late on a
+  # busy Mac would count a dialog this shell had already raised as one that was there before
+  local before=" $(pgrep -x SecurityAgent | tr "\n" " ") "
   # Its own bash, so $$ there is the watcher, which it leaves out when it stops this shell's children
   bash -c '
-    before=" $(pgrep -x SecurityAgent | tr "\n" " ") "
+    before="$3"
     new() { for agent in $(pgrep -x SecurityAgent); do [[ "$before" == *" $agent "* ]] || echo "$agent"; done; }
     close() { for agent in $(new); do kill -KILL "$agent" 2> /dev/null; done; }
     while kill -0 "$1" 2> /dev/null; do
@@ -187,6 +209,6 @@ no_keychain_dialogs() {
       fi
       sleep 0.2
     done
-  ' keychain-watcher "$$" "${log:-}" > /dev/null &
+  ' keychain-watcher "$$" "${log:-}" "$before" > /dev/null &
   keychain_watcher=$!
 }

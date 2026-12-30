@@ -38,7 +38,8 @@ pub enum FollowStatus {
         /// The main hasn't answered for over 3 seconds. The backup offers to take over, and
         /// never does on its own.
         quiet: bool,
-        /// What the backup can't show yet, such as a video its library doesn't hold.
+        /// What the backup can't show yet, such as a video its library doesn't hold, or what only
+        /// the newer LivePresenter on the main has.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         waiting: Option<String>,
         /// Why the main's last answer didn't come or couldn't be read.

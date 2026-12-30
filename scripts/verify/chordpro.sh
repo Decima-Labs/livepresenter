@@ -1,10 +1,10 @@
 #!/bin/bash
-# Proves: Imports made-up ChordPro songs through the CLI: one marked with start_of_verse and start_of_chorus, one named
+# Proves: Imports made-up ChordPro songs through the CLI: one marked with start_of_verse, sot and labels, one named
 # by comment directives as SongSelect's ChordPro download is, and one of bare blocks. It checks each one's title,
 # authors, copyright, CCLI number, sections, the slide break inside a verse, the chorus that {chorus} repeats, that
 # no chord, tab or comment line reaches the words and that the chords are kept beside them, then cues one live. Moving
 # a song's chords by semitones keeps them as written and moves the live slide's chords, spelling sharps, flats, minor
-# keys and slash chords as charts do, and a move past 11 is refused. A song
+# keys and slash chords as charts do, C/Bb and Cm/Eb with flats, and a move past 11 is refused. A song
 # whose chords don't hold its words is refused. It refuses a ChordPro file with no title, one
 # with no words, words hiding a bidi override and a file over 32 KiB, each without quoting the file
 # Paths: ^crates/engine/
@@ -98,7 +98,7 @@ put("lanterns.cho", """{title: Lantern Hill}
 {key: G}
 # a note for the band TABLINE
 
-{start_of_verse}
+{start_of_verse: label="Verse 1"}
 [G]Up on the [C]hill the [G]lanterns burn
 [Em]Every [D]road will [G]turn
 
@@ -114,6 +114,9 @@ put("lanterns.cho", """{title: Lantern Hill}
 {start_of_tab}
 e|--3--2--0--TABLINE--|
 {end_of_tab}
+{sot}
+B|--1--1--0--TABLINE--|
+{eot}
 
 {start_of_verse: Verse 2}
 [G]Down in the [C]valley the [G]rivers run
@@ -211,6 +214,25 @@ expect add-slash 0 '"id":"slash-hill"' "a song with slash chords and a no-chord 
 expect cue-slash 0 "Shine, shine" "it goes live" live cue '{"kind":"song","song":"slash-hill"}'
 [ "$(live_chords cue-slash)" = "'[D]Shine, [A/C#]shine\\n[N.C.]Lantern on the [F/Db]hill'" ] \
   && ok "a slash chord's bass moves with it, spelled in its root's key, and N.C. stays" || fail "the slash song's live chords are $(live_chords cue-slash)"
+# The live chords of the slash song moved by $1 with $2 as the chords of its first section.
+bass() {
+  setup python3 -I - "$evidence" "$@" <<'PY'
+import json, os, sys
+d, steps, chords = sys.argv[1:]
+s = json.load(open(os.path.join(d, "slash-hill.json")))
+s.update(transpose=int(steps))
+s["sections"][0].update(text="Shine shine shine", chords=chords)
+json.dump(s, open(os.path.join(d, "slash-bass.json"), "w"))
+PY
+  "$cli" song update "$evidence/slash-bass.json" > /dev/null 2>> "$log"
+  "$cli" live cue '{"kind":"song","song":"slash-hill"}' > "$evidence/cue-bass.out" 2>> "$log"
+  live_chords cue-bass
+}
+got="$(bass 0 '[C/Bb]Shine [Gm/Bb]shine [Cm/Eb]shine')"
+[ "$got" = "'[C/Bb]Shine [Gm/Bb]shine [Cm/Eb]shine'" ] && ok "unmoved slash chords stay as the chart writes them" || fail "unmoved, the slash chords are $got"
+got="$(bass 3 '[Am/C]Shine [A/G]shine [E/G#]shine')"
+[ "$got" = "'[Cm/Eb]Shine [C/Bb]shine [G/B]shine'" ] && ok "a flat third or seventh in the bass of a natural chord is spelled as a flat" || fail "three up, the slash chords are $got"
+
 expect transpose-far 1 "move by -11 to 11 semitones" "moving chords twelve semitones is refused" song transpose lantern-hill 12
 expect after-far 0 '"id":"lantern-hill"' "the song reads after the refusal" song show lantern-hill
 song_is after-far "the refused move leaves the song as it was" 's.get("transpose") == -3'

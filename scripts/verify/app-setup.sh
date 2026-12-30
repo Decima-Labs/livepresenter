@@ -12,7 +12,7 @@
 # names the version, licence, source and NDI's trademark notice and never opens a link in a headless run, the NDI pane
 # without the runtime says why, offers the download and sends nothing, and with a fake runtime shows its version, sends
 # the screens named with their receivers, says in the footer which screen goes out under which name, and stops one whose
-# name is cleared, that SongSelect & CCLI keeps the church licence number, refuses 0 and clears it, lists the songs
+# name is cleared, that the NDI and Backup Mac panes say how to let LivePresenter use the local network, that SongSelect & CCLI keeps the church licence number, refuses 0 and clears it, lists the songs
 # shown live this quarter and exports CCLI's song usage report for a From and To range, refusing one that runs
 # backwards, that Cloud sync's Choose folder fills the folder field and never opens a picker headless, that it refuses a
 # file or the engine home as the folder, starts a shared library, names the folder with direction marks escaped and
@@ -25,7 +25,7 @@
 # first, then puts the library back as it was and offers Undo restore, which brings it back, and a restore while Cloud
 # sync is on says to leave it first, that Volunteer lock refuses differing passwords, hides Setup and importing while
 # playlist items, slides, Clear all, stored messages and timers still work, keeps only a salted hash in a 0600 file in
-# the home, stays locked across a restart, and opens only for the right password, and that Run comes back; and that
+# the home, waits for words not stored yet, shows a timer never shown before, refuses any other command, stays locked across a restart, and opens only for the right password; and that
 # Remote & Companion's phone remote turns on at the address it shows, Pair a phone shows a six-digit PIN that pairs one
 # phone to only watch, the pane then lists that phone and says it paired, Unpair unpairs it at once, and Turn off closes it.
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
@@ -44,6 +44,9 @@ start_engine LIVEPRESENTER_KEYCHAIN="$keychain" LIVEPRESENTER_NDI_LIBRARY="$scra
 "$cli" live show "Grace upon grace" > /dev/null 2>> "$log" < /dev/null
 setup_to "$scratch/harbour.json" printf '%s' '{"id":"harbour-lights","title":"Harbour Lights","ccli":1234567,"sections":[{"id":"verse-1","text":"Lanterns on the water"}]}'
 "$cli" song add "$scratch/harbour.json" > /dev/null 2>> "$log" < /dev/null
+setup_to "$scratch/copy.json" sed 's/"id":"harbour-lights"/"id":"harbour-copy"/' "$scratch/harbour.json"
+setup_to /dev/null "$cli" song add "$scratch/copy.json"
+setup_to /dev/null "$cli" live cue '{"kind":"song","song":"harbour-copy"}'
 "$cli" live cue '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log" < /dev/null
 "$cli" playlist create sunday "Sunday Morning" > /dev/null 2>> "$log" < /dev/null
 "$cli" playlist add sunday '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log" < /dev/null
@@ -69,7 +72,7 @@ ask layer 'd.$("#screenCards [data-screen=audience] [data-layer=message]").click
 [ "$(look 'l["audience"]')" = '{"slide": true, "media": true, "message": false, "props": true, "lower_third": true}' ] && [ "$(look 'l["stream"]["message"]')" = true ] \
   && ok "switching Messages off on the audience screen changes only the audience screen in the engine" || fail "the audience layer: engine $(look l), app $(cat "$evidence/layer.json")"
 
-ask stage 'const s=d.$("#screenCards [data-screen=stage] select:not([data-shows-on])");s.value="notes";s.dispatchEvent(new Event("change"));await d.until(s=>s.cards.endsWith("stage:notes"))'
+ask stage 'const s=d.$("#screenCards [data-screen=stage] select:not([data-shows-on])");s.value="notes";s.dispatchEvent(new Event("change"));await d.until(s=>s.cards.includes("stage:notes "))'
 [ "$(look 'l["stage"]')" = '"notes"' ] && ok "choosing the stage note on the stage card sets the stage screen in the engine" || fail "the stage choice: engine $(look l), app $(cat "$evidence/stage.json")"
 
 "$cli" live look --stream media,message > /dev/null 2>> "$log" < /dev/null
@@ -122,14 +125,19 @@ ask about 'd.$(".snav [data-pane=about]").click();await d.until(s=>s.about.inclu
 
 notice="$("$cli" output ndi show 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["notice"])')"
 ask ndi-off 'd.$(".snav [data-pane=ndi]").click();await d.until(s=>s.ndiPane&&s.ndiRuntime!=="");d.$("#pane-ndi [data-link=ndi-runtime]").click();await d.until(s=>s.linkErr!==""||!s.ndiPane);d.$("#ndiForm [data-feed=audience] input").value="Sanctuary";d.$("#ndiForm").requestSubmit();await d.until(s=>s.ndiErr!=="")'
-[ "$(ui ndi-off ndiRuntime)" = "Not installed" ] && [ "$(ui ndi-off ndiGet)" = True ] && [ "$(ui ndi-off ndiLinks)" = ndi-runtime,ndi ] \
+[ "$(ui ndi-off ndiRuntime)" = "Not installed" ] && [ "$(ui ndi-off ndiGet)" = True ] && [ "$(ui ndi-off ndiLinks)" = ndi-runtime,local-network-privacy,ndi ] \
   && [ "$(ui ndi-off ndiNotice)" = "$notice Visit ndi.video" ] && [ -n "$notice" ] && [[ "$(ui ndi-off ndiErr)" == *NDI* ]] \
   && [ "$("$cli" output ndi show 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print(len(json.load(sys.stdin)["senders"]))')" = 0 ] \
   && ok "without the NDI runtime the NDI pane says why, offers NDI's download and its notice and link, and sends nothing: $(ui ndi-off ndiErr)" || fail "the NDI pane without the runtime: $(cat "$evidence/ndi-off.json")"
+for pane in ndi follow; do
+  ask "local-$pane" 'd.$(".snav [data-pane='"$pane"']").click();const go=()=>d.$("#pane-'"$pane"' [data-link=local-network-privacy]");await d.until(()=>go()?.getClientRects().length>0&&go().closest("div").textContent.includes("choose Local Network and turn on LivePresenter"));d.$("#toastText").textContent="";go().click();await d.until(()=>d.$("#toastText").textContent.includes("headless"))'
+  [ -z "$(ui "local-$pane" error)" ] \
+    && ok "Setup › $pane says macOS may be blocking the local network and what to turn on, and its button goes to System Settings, which a headless run refuses" || fail "the local network row in $pane: $(cat "$evidence/local-$pane.json")"
+done
 
 ask ccli 'd.$(".snav [data-pane=ccli]").click();await d.until(s=>s.ccliPane&&s.usage!=="")'
 [ "$(ui ccli usage)" = "Harbour Lights=CCLI 1234567 · 1 day" ] && [[ "$(ui ccli ccli)" == "1 song shown since "*-01 ]] && [ "$(ui ccli look)" = False ] \
-  && ok "SongSelect & CCLI lists the song shown live this quarter, with its CCLI number and the days it was shown" || fail "the CCLI pane: engine $("$cli" usage list), app $(cat "$evidence/ccli.json")"
+  && ok "SongSelect & CCLI lists a song shown live this quarter once, though two copies of it were shown, with its CCLI number and the days it was shown" || fail "the CCLI pane: engine $("$cli" usage list), app $(cat "$evidence/ccli.json")"
 
 licence() { printf 'const i=d.$("#ccliLicence");i.value="%s";i.dispatchEvent(new Event("change"));' "$1"; }
 ask licence "$(licence 7654321)"'await d.until(s=>s.licenceNote==="Saved")'
@@ -225,7 +233,7 @@ ask remote 'd.$(".snav [data-pane=remote]").click();await d.until(s=>s.remote!==
   && ok "Remote & Companion gives the address a remote points at, and says no remote has a key yet" || fail "the Remote pane: $(cat "$evidence/remote.json")"
 
 phone() { "$cli" remote status 2>> "$log" < /dev/null; }
-phone_port=$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("",0)); print(s.getsockname()[1])')
+phone_port=$(free_port)
 # The PIN pairs a phone, so the loop reads it once and writes it nowhere: it is masked in the evidence at once.
 mask_pin() {
   python3 -I - "$1" "$evidence/report.jsonl" "$evidence/$2.json" <<'PY'
@@ -285,7 +293,7 @@ keys=$("$cli" tokens list 2>> "$log" < /dev/null)
 person=$("$cli" tokens new "Worship leader" --kind human --scope live:control 2>> "$log" < /dev/null | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["info"]["id"])')
 ask people 'await loadRemotes()'
 [ "$(ui people remotes)" = "Lobby screen=A remote that only watches" ] && ok "a person's key is not a remote's, so the pane doesn't list it" || fail "the remotes beside a person's key: $(cat "$evidence/people.json")"
-ask ownkey 'try{await invoke("remote_revoke",{id:"'"$person"'"})}catch(f){throw new Error(JSON.stringify(f))}'
+ask --throws ownkey 'try{await invoke("remote_revoke",{id:"'"$person"'"})}catch(f){throw new Error(JSON.stringify(f))}'
 [[ "$(ui ownkey error)" == *not_a_remote* ]] && [[ "$("$cli" tokens list 2>> "$log" < /dev/null)" == *"Worship leader"* ]] \
   && ok "the pane's revoke refuses a key that isn't a remote's and leaves it working" || fail "revoking a person's key through the pane: $(cat "$evidence/ownkey.json")"
 
@@ -301,11 +309,17 @@ lockfile="$home/volunteer-lock.json"
 ask lockbad 'd.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=lock]").click();d.$("#lockPass").value="psalm 23";d.$("#lockAgain").value="psalm 24";d.$("#lockForm").requestSubmit();await d.until(s=>s.lockErr!=="")'
 [ "$(ui lockbad lockErr)" = "The two passwords aren't the same." ] && [ "$(ui lockbad locked)" = False ] && [ ! -e "$lockfile" ] \
   && ok "Volunteer lock refuses two passwords that differ and stays unlocked" || fail "locking with differing passwords: $(cat "$evidence/lockbad.json")"
-ask lock 'd.$("#lockAgain").value="psalm 23";d.$("#lockForm").requestSubmit();await d.until(s=>s.locked)'
+# The song's save fails here as it does while the engine is down, until the next step.
+ask lockunsaved 'd.$(".modes [data-mode=run]").click();d.$("#shelves [data-shelf=playlists]").click();const item=()=>d.$$("#shelf .item").find(b=>b.querySelector(".t")?.textContent==="Harbour Lights");await d.until(()=>item());item().click();await d.until(()=>d.$$("#cueSlides .card").length>0&&app.slides?.song);d.$("#editBtn").click();await d.until(()=>app.edit);d.$("#edAsText").click();d.invoke=(c,a,o)=>c==="song_replace"?Promise.reject({kind:"not_running",detail:"The engine is down."}):window.__TAURI_INTERNALS__.invoke(c,a,o);d.type("#edText",d.$("#edText").value+" tonight");await d.until(()=>app.edit.unsent);d.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=lock]").click();d.$("#lockAgain").value="psalm 23";d.$("#lockForm").requestSubmit();await d.until(s=>s.locked||s.lockErr.startsWith("Lock"))'
+[ "$(ui lockunsaved lockErr)" = "Lock the app once the words typed in Harbour Lights are saved: The engine is down." ] && [ "$(ui lockunsaved locked)" = False ] && [ ! -e "$lockfile" ] \
+  && ok "the app won't lock over words the engine hasn't stored, and says whose" || fail "locking with words unsaved: $(cat "$evidence/lockunsaved.json")"
+ask lock 'delete d.invoke;d.$("#lockAgain").value="psalm 23";d.$("#lockForm").requestSubmit();await d.until(s=>s.locked)'
 [ "$(ui lock lockView)" = 0001111 ] && [ "$(ui lock run)" = True ] && [ "$(ui lock setup)" = False ] \
   && [ "$(stat -f %Lp "$lockfile" 2>/dev/null)" = 600 ] && ! /usr/bin/grep -q psalm "$lockfile" && /usr/bin/grep -q '"hash":"[0-9a-f]\{64\}"' "$lockfile" \
   && ok "Lock now goes to Run, hides Setup and importing, keeps Next, Back and Clear all, and keeps only a salted hash in a file only this user reads" \
   || fail "locking: file $(stat -f %Lp "$lockfile" 2>&1), app $(cat "$evidence/lock.json")"
+[[ "$("$cli" song show harbour-lights 2>> "$log" < /dev/null)" == *"Lanterns on the water tonight"* ]] \
+  && ok "locking stores the words typed while the engine was down" || fail "the words typed before the lock: $("$cli" song show harbour-lights 2>&1 < /dev/null)"
 ask lockedgo 'd.$(".modes [data-mode=setup]").click();d.$("[data-goto-screens]").click();d.$("#clearAll").click();await d.until(s=>s.locked&&s.run);await d.hold(500)'
 [ "$(ui lockedgo setup)" = False ] && [ "$(ui lockedgo run)" = True ] && [ "$(status 's["live"]["type"]')" = '"nothing"' ] \
   && ok "a locked app won't open Setup from any button, and Clear all still clears the screens" || fail "the locked app: engine $(status 's["live"]'), app $(cat "$evidence/lockedgo.json")"
@@ -315,6 +329,12 @@ wait_for "the slide to go live" '[ "$(status '"'"'s["live"]["type"]+" "+s["live"
 ask lockedmsg 'd.$("#pageBtn").click();await d.until(()=>d.$("#sheetPage").open&&!d.$("#pageShow").disabled);d.$("#pageShow").click();await d.until(()=>!d.$("#sheetPage").open);d.$("#timersBtn").click();const row=()=>d.$("#timerList > div[data-timer=main] [data-act=start_timer]");await d.until(()=>row());row().click();for(const x of d.$$("dialog[open]"))x.close()'
 wait_for "the message and timer to start" '[ "$(status '"'"'s.get("message",{}).get("text")'"'"')" = '"'"'"A fire drill starts soon"'"'"' ] && [ "$(status '"'"'[t["timer"] for t in s.get("timers",[]) if t["running"]]'"'"')" = '"'"'["main"]'"'"' ]' \
   && ok "a locked volunteer shows a stored message and starts a stored timer" || fail "messages and timers locked: engine $(status 's.get("message")') $(status 's.get("timers")'), app $(cat "$evidence/lockedmsg.json")"
+ask --throws lockedtimer 'd.$("#timersBtn").click();const show=()=>d.$("#timerList > div[data-timer=main] [data-act=show]");await d.until(()=>show()&&!show().disabled);show().click();await d.until(()=>app.message?.message==="main-countdown"||!d.$("#timerErr").hidden);const why=d.$("#timerErr").textContent;for(const x of d.$$("dialog[open]"))x.close();throw "said: "+why'
+[ "$(ui lockedtimer error)" = "said: " ] && [ "$(status 's.get("message",{}).get("message")')" = '"main-countdown"' ] \
+  && ok "a locked volunteer puts a timer on the screens that was never shown there before" || fail "showing a timer locked: engine $(status 's.get("message")'), app $(ui lockedtimer error)"
+ask --throws lockedcalls 'const said=[];for(const [c,a] of [["message_add",{name:"Mine",text:"Mine"}],["timer_delete",{id:"main"}],["song_delete",{id:"harbour-lights"}],["settings_set",{}],["a_later_command",{}]])said.push(await window.__TAURI_INTERNALS__.invoke(c,a).then(()=>"ran",f=>f.kind??"let through"));openWelcome();openDuplicates();await d.hold(500);throw "said: "+[...said,d.$("#sheetDupes").open,d.$("#toastText").textContent]'
+[ "$(ui lockedcalls error)" = "said: locked,locked,locked,locked,locked,false,The app is locked. Unlock it to change this." ] && [ "$(status '[t["timer"] for t in s.get("timers",[])]')" = '["main"]' ] \
+  && ok "a locked app refuses every command that isn't for running, one it has never heard of too, and says why" || fail "commands sent while locked: $(ui lockedcalls error)"
 start_app relocked || fail "the app never came back: $(tail -3 "$evidence/app.log")"
 ask relocked 'await d.until(s=>s.link==="up"&&s.locked)'
 [ "$(ui relocked locked)" = True ] && [ "$(ui relocked lockView)" = 0001111 ] \
@@ -325,6 +345,10 @@ ask wrongpw 'd.$("#lockChip").click();d.$("#unlockPass").value="psalm 24";d.$("#
 ask unlocked 'd.$("#unlockPass").value="psalm 23";d.$("#unlockForm").requestSubmit();await d.until(s=>!s.locked)'
 [ "$(ui unlocked lockView)" = 1111110 ] && [ ! -e "$lockfile" ] \
   && ok "the right password unlocks Setup and importing again" || fail "unlocking: $(cat "$evidence/unlocked.json")"
+setup_to "$lockfile" printf '{'
+ask --throws damaged 'await loadLock();const was=app.locked;d.$("#lockChip").click();d.$("#unlockPass").value="any";d.$("#unlockForm").requestSubmit();await d.until(s=>!s.locked);throw "said: "+[was,d.$("#toastText").textContent.includes("damaged")]'
+[ "$(ui damaged error)" = "said: true,true" ] && [ ! -e "$lockfile" ] \
+  && ok "a damaged lock file keeps the app locked, and unlocking it says the lock has to be set again" || fail "a damaged lock file: $(cat "$evidence/damaged.json")"
 
 d_setup='d.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=remote]").click();await d.until(s=>s.remote!=="")'
 ask beforegone "$d_setup"

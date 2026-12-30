@@ -51,6 +51,10 @@ pub struct BackupRestored {
     pub restored: BackupId,
     /// The library as it was just before; restore this one to undo.
     pub undo: BackupId,
+    /// What an older LivePresenter didn't put in this backup, such as "stage layouts", left as it
+    /// was; left out when everything was restored.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub left: Vec<String>,
 }
 
 pub(crate) fn add_paths(

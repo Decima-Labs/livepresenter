@@ -2,6 +2,7 @@
 //! church's CCLI report asks for.
 
 use std::borrow::Cow;
+use std::collections::{HashMap, HashSet};
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
@@ -147,26 +148,50 @@ pub fn between(used: &SongUse, from: Option<&Day>, to: Option<&Day>) -> bool {
     from.is_none_or(|from| used.day >= *from) && to.is_none_or(|to| used.day <= *to)
 }
 
+/// A song in the log, its details as last shown, with how many days it was shown.
+#[derive(Debug, Clone, Copy, Serialize)]
+pub struct SongDays<'a> {
+    #[serde(flatten)]
+    pub song: &'a SongUse,
+    pub days: usize,
+}
+
+/// The songs in the uses, most used first. A CCLI number is one song however many copies of it the library holds or
+/// has held, as before its duplicates were merged, and a day counts once whichever copies were shown on it.
+#[must_use]
+pub fn by_song(uses: &[SongUse]) -> Vec<SongDays<'_>> {
+    let numbers: HashMap<&SongId, u32> = uses
+        .iter()
+        .filter_map(|used| Some((&used.song, used.ccli?)))
+        .collect();
+    let mut shown: HashMap<Result<u32, &SongId>, (&SongUse, HashSet<&Day>)> = HashMap::new();
+    for used in uses {
+        let key = numbers.get(&used.song).copied().ok_or(&used.song);
+        let (song, days) = shown.entry(key).or_insert_with(|| (used, HashSet::new()));
+        *song = used;
+        days.insert(&used.day);
+    }
+    let mut songs: Vec<SongDays<'_>> = shown
+        .into_values()
+        .map(|(song, days)| SongDays {
+            song,
+            days: days.len(),
+        })
+        .collect();
+    songs.sort_by(|a, b| {
+        b.days
+            .cmp(&a.days)
+            .then_with(|| a.song.title.as_str().cmp(b.song.title.as_str()))
+            .then_with(|| a.song.song.cmp(&b.song.song))
+    });
+    songs
+}
+
 /// The uses as CCLI's song usage report: one row a song, its details as last shown, most used first.
 #[must_use]
 pub fn report(uses: &[SongUse]) -> String {
-    let mut songs: Vec<(&SongUse, usize)> = Vec::new();
-    for used in uses {
-        match songs.iter_mut().find(|(song, _)| song.song == used.song) {
-            Some((song, days)) => {
-                *song = used;
-                *days += 1;
-            }
-            None => songs.push((used, 1)),
-        }
-    }
-    songs.sort_by(|(a, a_days), (b, b_days)| {
-        b_days
-            .cmp(a_days)
-            .then_with(|| a.title.as_str().cmp(b.title.as_str()))
-    });
     let mut out = row(&REPORT_HEADINGS);
-    for (song, days) in songs {
+    for SongDays { song, days } in by_song(uses) {
         let ccli = song.ccli.map_or_default(|ccli| ccli.to_string());
         out.push('\n');
         out.push_str(&row(&[
