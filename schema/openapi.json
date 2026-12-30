@@ -10775,6 +10775,62 @@
           }
         ]
       },
+      "TcpOn": {
+        "additionalProperties": false,
+        "properties": {
+          "port": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
+      "TcpStatus": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "state": {
+                "const": "off",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "port": {
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "state": {
+                "const": "on",
+                "type": "string"
+              }
+            },
+            "required": [
+              "state",
+              "port",
+              "address"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "TextEffects": {
         "additionalProperties": false,
         "description": "What sets the words apart from a busy background, such as a moving video: a drop shadow, an\noutline round each letter and a soft glow behind them. Each is optional, and a theme without\nany leaves `effects` out.",
@@ -19440,6 +19496,106 @@
         "summary": "Sync the library with the folder now, rather than at the next pass; engines pass every 30 seconds",
         "x-cli": "sync now",
         "x-scope": "library:write"
+      }
+    },
+    "/v1/tcp": {
+      "delete": {
+        "description": "Only a person's admin token on this Mac may call this",
+        "operationId": "tcp_off",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TcpStatus"
+                }
+              }
+            },
+            "description": "Whether the line-delimited JSON TCP API is open"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Close the line-delimited JSON TCP control API",
+        "x-cli": "tcp off",
+        "x-people-only": true,
+        "x-scope": "admin"
+      },
+      "get": {
+        "operationId": "tcp_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TcpStatus"
+                }
+              }
+            },
+            "description": "Whether the line-delimited JSON TCP API is open"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Say whether the line-delimited JSON TCP control API is open",
+        "x-cli": "tcp status",
+        "x-scope": "admin"
+      },
+      "post": {
+        "description": "Only a person's admin token on this Mac may call this",
+        "operationId": "tcp_on",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TcpOn"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TcpStatus"
+                }
+              }
+            },
+            "description": "Whether the line-delimited JSON TCP API is open"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Open the line-delimited JSON TCP control API; it is off until a person turns it on",
+        "x-cli": "tcp on",
+        "x-people-only": true,
+        "x-scope": "admin"
       }
     }
   },

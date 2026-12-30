@@ -26,6 +26,7 @@ mod stage;
 mod stage_layouts;
 mod stream;
 mod sync;
+mod tcp;
 mod timers;
 mod usage;
 
@@ -161,6 +162,9 @@ enum Action {
     /// DMX out: Art-Net or sACN channel values and named lighting looks
     #[command(subcommand)]
     Dmx(dmx::DmxAction),
+    /// The line-delimited JSON TCP control API, off until a person turns it on
+    #[command(subcommand)]
+    Tcp(tcp::TcpAction),
     /// Following the singer: the sound input and channel the lead vocal arrives on, such as Dante
     #[command(subcommand)]
     Singer(singer::SingerAction),
@@ -1159,6 +1163,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Network(action) => network::run(&action, client)?,
         Action::Midi(action) => midi::run(&action, client)?,
         Action::Dmx(action) => dmx::run(&action, client)?,
+        Action::Tcp(action) => tcp::run(&action, client)?,
         Action::Singer(action) => singer::run(action, client)?,
         Action::Record(action) => record::run(action, client)?,
         Action::Stream(action) => stream::run(action, client)?,

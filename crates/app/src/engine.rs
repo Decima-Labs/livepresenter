@@ -53,6 +53,7 @@ use livepresenter_api::stream::StreamStatus;
 use livepresenter_api::sync::{
     SyncCode, SyncCreate, SyncCreated, SyncJoin, SyncPass, SyncPlace, SyncStatus,
 };
+use livepresenter_api::tcp::{TcpOn, TcpStatus};
 use livepresenter_api::theme::{THEME_FILE_MAX_BYTES, file_fault, starter_pack};
 use livepresenter_api::timers::{AtZero, Overrun, Timer, TimerKind, TimerList};
 use livepresenter_api::usage::{Day, between, by_song, report};
@@ -253,6 +254,7 @@ pub struct Remotes {
     tokens: Vec<TokenInfo>,
     phone: RemoteStatus,
     network: NetworkStatus,
+    tcp: TcpStatus,
 }
 
 /// Only device keys are remotes: listing a person's or an agent's key here would let the pane
@@ -271,7 +273,18 @@ pub fn remotes(engine: tauri::State<'_, Engine>) -> Result<Remotes, Fault> {
         address: client.base().to_owned(),
         phone: client.remote()?,
         network: client.network()?,
+        tcp: client.tcp()?,
     })
+}
+
+#[tauri::command(async)]
+pub fn tcp_on(engine: tauri::State<'_, Engine>, port: Option<u16>) -> Result<TcpStatus, Fault> {
+    Ok(engine.client()?.tcp_on(&TcpOn { port })?)
+}
+
+#[tauri::command(async)]
+pub fn tcp_off(engine: tauri::State<'_, Engine>) -> Result<TcpStatus, Fault> {
+    Ok(engine.client()?.tcp_off()?)
 }
 
 /// Lets Companion and other remotes on the church's network reach the engine, on its usual port,
