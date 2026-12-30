@@ -50,7 +50,8 @@ use livepresenter_api::record::RecordFeed;
 
 #[derive(Debug)]
 pub enum UserEvent {
-    Show(Live, Scene, Ticket, oneshot::Sender<State>),
+    Show(Live, Scene, u16, Ticket, oneshot::Sender<State>),
+    Build(u16, Ticket, oneshot::Sender<State>),
     /// Draws a slide offscreen as a PNG, leaving the screens as they are.
     /// Skipped once its caller has given up waiting.
     Preview(
@@ -136,6 +137,7 @@ impl UserEvent {
         matches!(
             self,
             Self::Show(..)
+                | Self::Build(..)
                 | Self::Screens(..)
                 | Self::Timer(..)
                 | Self::Landed(_)
@@ -366,6 +368,7 @@ pub struct App {
     ndi: Ndi,
     taps: Option<crate::stream::Taps>,
     looping: Arc<Looping>,
+    build_due: Option<Instant>,
     /// What the meter reads.
     levels: Arc<crate::audio::Levels>,
     walls: Option<Arc<crate::video::Walls>>,
@@ -464,6 +467,7 @@ impl App {
             ndi,
             taps: None,
             looping,
+            build_due: None,
             levels: Arc::default(),
             walls: None,
             displays: None,
@@ -828,9 +832,10 @@ impl App {
         })
     }
 
-    fn apply(&mut self, live: Live, mut scene: Scene) {
+    fn apply(&mut self, live: Live, mut scene: Scene, build: u16) {
         let was = self.state.backdrop().cloned();
         self.state.live = live;
+        self.state.build = build;
         self.state.background.clone_from(&scene.background);
         let carried = was.is_some() && was.as_ref() == self.state.backdrop();
         match self.behind.take() {
@@ -860,17 +865,43 @@ impl App {
             return;
         }
         if let Some(screen) = &mut self.screen {
+            screen.renderer.finish_motion();
             let moving = (!self.cut).then(|| {
                 let transitions = moved_by(self.state.screens.transitions, &self.state.live);
                 (leaving, transitions)
             });
             screen.renderer.set_live(&self.state.live, &scene, moving);
+            screen.renderer.set_build(self.state.build);
             self.shown = Some(Scene {
                 picture: None,
                 ..scene
             });
         }
+        self.arm_delay();
         self.redraw();
+    }
+
+    fn show_build(&mut self, step: u16) {
+        self.state.build = step;
+        if let Some(screen) = &mut self.screen {
+            screen.renderer.finish_motion();
+            screen.renderer.set_build(step);
+        }
+        self.arm_delay();
+        self.redraw();
+    }
+
+    fn arm_delay(&mut self) {
+        self.build_due = None;
+        let Some(scene) = &self.shown else {
+            return;
+        };
+        let Some(placed) = &scene.placed else {
+            return;
+        };
+        if let Some(ms) = livepresenter_api::builds::delay_after(&placed.items, self.state.build) {
+            self.build_due = Some(Instant::now() + Duration::from_millis(u64::from(ms)));
+        }
     }
 
     fn rescale(&mut self, media: &MediaId, scaling: Scaling, page: Option<Picture>) {
@@ -993,6 +1024,7 @@ impl App {
             return Err("the preview renderer isn't there".to_owned());
         };
         renderer.set_live(live, scene, None);
+        renderer.reveal_all();
         renderer
             .capture(
                 Draw::Feed(
@@ -1089,6 +1121,7 @@ impl App {
         } else if let Some(screen) = &mut self.screen {
             let moving = (!self.cut).then(|| (look, self.state.screens.transitions.dissolving()));
             screen.renderer.set_live(&self.state.live, &scene, moving);
+            screen.renderer.set_build(self.state.build);
             self.shown = Some(Scene {
                 picture: None,
                 ..scene
@@ -1111,6 +1144,7 @@ impl App {
                         let moving = (!self.cut)
                             .then(|| (held_look, moved_by(screens.transitions, &self.state.live)));
                         screen.renderer.set_live(&self.state.live, &scene, moving);
+                        screen.renderer.set_build(self.state.build);
                         self.shown = Some(Scene {
                             picture: None,
                             ..scene
@@ -1897,7 +1931,7 @@ impl App {
 
     /// Takes the live input off the screens, and puts `lost` back up once it sends again.
     fn input_gone(&mut self, lost: Option<ShowCue>) {
-        self.apply(Live::Nothing, Scene::default());
+        self.apply(Live::Nothing, Scene::default(), 0);
         self.state.lost_input = lost;
     }
 }
@@ -1925,8 +1959,12 @@ impl ApplicationHandler<UserEvent> for App {
         if due {
             self.redraw();
         }
+        if self.build_due.is_some_and(|at| Instant::now() >= at) {
+            let next = self.state.build.saturating_add(1);
+            self.show_build(next);
+        }
         let look = watching.then_some(self.next_look);
-        let look = look.into_iter().chain(next).min();
+        let look = look.into_iter().chain(self.build_due).chain(next).min();
         let drawn = self.drawn();
         let Some(screen) = &mut self.screen else {
             return;
@@ -2045,12 +2083,18 @@ impl ApplicationHandler<UserEvent> for App {
     fn user_event(&mut self, event_loop: &ActiveEventLoop, event: UserEvent) {
         let on_stage = event.changes_stage();
         match event {
-            UserEvent::Show(live, scene, ticket, reply) => {
+            UserEvent::Show(live, scene, build, ticket, reply) => {
                 if ticket.take() {
-                    self.apply(live, scene);
+                    self.apply(live, scene, build);
                     let _ = reply.send(self.snapshot());
                 } else {
                     tracing::warn!("skipped a command its caller had already given up on");
+                }
+            }
+            UserEvent::Build(step, ticket, reply) => {
+                if ticket.take() {
+                    self.show_build(step);
+                    let _ = reply.send(self.snapshot());
                 }
             }
             UserEvent::InputFailed(ticket, reply) => self.input_failed(&ticket, reply),

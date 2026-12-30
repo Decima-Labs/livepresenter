@@ -113,6 +113,7 @@ pub(super) async fn onward(
             cue: item.clone(),
             slide,
             from: Some(place.clone()),
+            build: 0,
         });
     }
     let items = shared.songs.playlist(&place.playlist)?.items;
@@ -135,6 +136,7 @@ pub(super) async fn onward(
                     at,
                     ..place.clone()
                 }),
+                build: 0,
             });
         }
     }

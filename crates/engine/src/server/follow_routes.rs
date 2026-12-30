@@ -388,6 +388,17 @@ fn steps(have: &LiveState, want: &LiveState) -> Vec<(&'static str, LiveCmd)> {
     let relaid = !same_live(&have.live, &want.live) || returns;
     if relaid {
         steps.push(("slide", shown(&want.live)));
+        if want.build > 0 {
+            steps.push((
+                "build",
+                LiveCmd::SetBuild(livepresenter_api::builds::SetBuild { step: want.build }),
+            ));
+        }
+    } else if have.build != want.build {
+        steps.push((
+            "build",
+            LiveCmd::SetBuild(livepresenter_api::builds::SetBuild { step: want.build }),
+        ));
     } else if let (Some(here), Some(there)) = (have.video, want.video) {
         if here.playing != there.playing {
             steps.push((
@@ -570,6 +581,7 @@ fn shown(live: &Live) -> LiveCmd {
             text: text.clone(),
             theme: Some(theme.clone()),
             layout: layout.clone(),
+            build: 0,
         }),
         Live::Cue {
             cue, index, from, ..
@@ -577,6 +589,7 @@ fn shown(live: &Live) -> LiveCmd {
             cue: cue.clone(),
             slide: *index,
             from: from.as_deref().cloned(),
+            build: 0,
         }),
     }
 }

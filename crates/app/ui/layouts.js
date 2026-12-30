@@ -276,6 +276,15 @@ function renderPanel() {
     button.addEventListener("click", run);
     return button;
   };
+  const build = item.build ?? { kind: "", start: "click", delay_ms: 500 };
+  const setBuild = (next) => {
+    if (!next.kind) delete item.build;
+    else item.build = next.start === "after_delay" ? { kind: next.kind, start: next.start, delay_ms: next.delay_ms ?? 500 } : { kind: next.kind, start: next.start };
+  };
+  parts.push(el("div", { className: "row4" },
+    field("Build", choose(build.kind, [["", "Always shown"], ["appear", "Appear"], ["leave", "Leave"]], (v) => setBuild({ ...build, kind: v }))),
+    field("When", choose(build.start, [["click", "On next"], ["with_previous", "With previous"], ["after_delay", "After delay"]], (v) => setBuild({ ...build, start: v }))),
+    field("Delay ms", (() => { const input = el("input", { className: "input", type: "number", min: 1, max: 60000, value: build.delay_ms ?? 500 }); input.dataset.key = "delay"; input.disabled = build.start !== "after_delay" || !build.kind; input.addEventListener("change", () => setBuild({ ...build, delay_ms: clamp(Number(input.value), 1, 60000) })); return input; })())));
   const last = lay.draft.items.length - 1;
   parts.push(el("div", { className: "row" }, act("Bring forward", () => moveBox(1), lay.chosen === last),
     act("Send back", () => moveBox(-1), lay.chosen === 0), el("span", { className: "spacer" }), act("Remove box", removeBox, false)));

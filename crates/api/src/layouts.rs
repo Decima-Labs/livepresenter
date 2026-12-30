@@ -54,6 +54,8 @@ pub struct LayoutList {
 pub struct Item {
     pub frame: Frame,
     pub content: Content,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub build: Option<crate::builds::Build>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -143,6 +145,8 @@ pub enum LayoutError {
     Frame,
     #[error("an opacity is 0 to 100 percent")]
     Opacity,
+    #[error("{0}")]
+    Build(#[from] crate::builds::BuildError),
 }
 
 /// A layout's items: 1 to 32, at most one of them the slide's words.
@@ -170,6 +174,11 @@ impl TryFrom<Vec<Item>> for Items {
             .count();
         if words > 1 {
             return Err(LayoutError::Words);
+        }
+        for item in &items {
+            if let Some(build) = item.build {
+                build.check()?;
+            }
         }
         Ok(Self(items))
     }

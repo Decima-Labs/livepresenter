@@ -6,6 +6,7 @@ mod audio;
 mod awake;
 mod backups;
 mod bibles;
+mod builds;
 mod bundles;
 mod decklink;
 mod displays;

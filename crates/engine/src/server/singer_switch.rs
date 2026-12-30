@@ -119,6 +119,7 @@ fn decide(shared: &Shared, live: &Live, last_words: &str) -> Option<ShowCue> {
             cue: item.clone(),
             slide: score.slide,
             from: Some(place),
+            build: 0,
         };
         if best_item
             .as_ref()
@@ -135,6 +136,7 @@ fn decide(shared: &Shared, live: &Live, last_words: &str) -> Option<ShowCue> {
         cue: cue.clone(),
         slide,
         from: Some((**from).clone()),
+        build: 0,
     })
 }
 

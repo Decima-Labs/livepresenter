@@ -388,6 +388,8 @@ enum LiveAction {
     Next,
     /// Put the live item's slide before the one showing on every audience screen
     Back,
+    /// Show the live slide at a build step, counting from 0
+    Build { step: u16 },
     /// Clear the audience screens: the live slide or media, unless layers are named
     Clear {
         /// Take live words off
@@ -865,6 +867,7 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
                 text,
                 theme,
                 layout,
+                build: 0,
             }));
             serde_json::to_string(&client.send(&command)?)?
         }
@@ -897,6 +900,9 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
             };
             serde_json::to_string(&client.send(&Command::Live(LiveCmd::Clear(Clear { layers })))?)?
         }
+        LiveAction::Build { step } => serde_json::to_string(&client.send(&Command::Live(
+            LiveCmd::SetBuild(livepresenter_api::builds::SetBuild { step }),
+        ))?)?,
         action @ (LiveAction::Next
         | LiveAction::Back
         | LiveAction::Play
@@ -943,7 +949,12 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
                 }),
                 _ => None,
             };
-            let command = Command::Live(LiveCmd::ShowCue(ShowCue { cue, slide, from }));
+            let command = Command::Live(LiveCmd::ShowCue(ShowCue {
+                cue,
+                slide,
+                from,
+                build: 0,
+            }));
             serde_json::to_string(&client.send(&command)?)?
         }
         LiveAction::Look(args) => screens::look(&args, client)?,

@@ -167,6 +167,7 @@ impl BibleTool {
                                 cue,
                                 slide,
                                 from: None,
+                                build: 0,
                             })))
                         }),
                 ),

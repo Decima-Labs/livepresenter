@@ -365,6 +365,7 @@ fn element(bytes: &[u8], canvas: &Canvas, look: &mut Look) -> Result<(), ProErro
                     fill,
                     opacity,
                 },
+                build: None,
             },
         );
     }
@@ -384,6 +385,7 @@ fn element(bytes: &[u8], canvas: &Canvas, look: &mut Look) -> Result<(), ProErro
         Item {
             frame,
             content: Content::Words { style },
+            build: None,
         },
     );
     Ok(())

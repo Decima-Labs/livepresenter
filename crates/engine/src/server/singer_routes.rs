@@ -110,6 +110,7 @@ async fn follow(shared: Shared) {
             cue: cue.clone(),
             slide,
             from: from.as_deref().cloned(),
+            build: 0,
         };
         if put_up(&shared, &screens.live, show).await {
             tracing::info!(

@@ -769,6 +769,7 @@ fn items_of(look: &design::Look, behind: Option<&MediaId>, colour: Option<Rgb>) 
                 height: u16::try_from(CANVAS_HEIGHT).ok()?,
             },
             content,
+            build: None,
         });
     }
     let boxed = |at: usize| {
@@ -777,6 +778,7 @@ fn items_of(look: &design::Look, behind: Option<&MediaId>, colour: Option<Rgb>) 
             (design::Place::Boxed { over, frame }, Some(id)) if over == at => Some(Item {
                 frame,
                 content: picture(id),
+                build: None,
             }),
             _ => None,
         })

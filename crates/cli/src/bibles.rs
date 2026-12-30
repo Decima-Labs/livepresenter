@@ -140,6 +140,7 @@ pub fn run(action: BibleAction, client: &Client) -> Result<String> {
                 cue,
                 slide,
                 from: None,
+                build: 0,
             })))?)?
         }
         BibleAction::Search { id, words, limit } => serde_json::to_string(&client.bible_search(

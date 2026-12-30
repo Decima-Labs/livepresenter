@@ -975,6 +975,7 @@ async fn go(
         slide: end_on(&shared, &cue, Step::Next).unwrap_or(0),
         cue,
         from: Some(PlaylistPlace { playlist, at }),
+        build: 0,
     };
     let shown = perform(
         &shared,

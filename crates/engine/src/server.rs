@@ -211,7 +211,7 @@ impl Server {
 }
 
 #[derive(Debug, Clone)]
-struct Shared {
+pub(crate) struct Shared {
     proxy: EventLoopProxy<UserEvent>,
     tokens: Arc<Tokens>,
     arm: Arc<Mutex<Option<Arm>>>,
@@ -1287,7 +1287,7 @@ fn play_behind(shared: &Shared, slide: &mut Slide) {
     }
 }
 
-fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
+pub(crate) fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
     let (code, detail) = match cue {
         Cue::Song {
             song,
@@ -2059,7 +2059,12 @@ async fn stepped(shared: &Shared, step: Step) -> Result<Reached, Stepless> {
         Step::Back => first_on(&off, (0..index.min(count)).rev()),
     };
     match (to, from) {
-        (Some(slide), from) => Ok(Reached::Slide(ShowCue { cue, slide, from })),
+        (Some(slide), from) => Ok(Reached::Slide(ShowCue {
+            cue,
+            slide,
+            from,
+            build: 0,
+        })),
         (None, Some(place)) => beyond(shared, &place, step)
             .await
             .ok_or(Stepless::PlaylistEdge(step)),
@@ -2107,6 +2112,7 @@ async fn back_to(shared: &Shared, back: ShowCue) -> Result<Reached, Stepless> {
         cue,
         slide: back.slide,
         from,
+        build: 0,
     }))
 }
 
@@ -2172,6 +2178,7 @@ async fn first_from(shared: &Shared, place: &PlaylistPlace, step: Step) -> Optio
                 cue,
                 slide,
                 from: Some(from),
+                build: 0,
             });
             if ready {
                 return Some(reached);
@@ -2274,9 +2281,21 @@ async fn resolved(shared: &Shared, command: Command) -> Result<Command, Response
                     media: Some(logo),
                 })));
             }
+            let state = ask(&shared.proxy, None, UserEvent::State).await?;
+            let items = crate::builds::items_of(shared, &state.live);
+            if let Some(step) = crate::builds::next_step(&state, items.as_ref()) {
+                return Ok(Command::Live(crate::builds::set(step)));
+            }
             Step::Next
         }
-        Command::Live(LiveCmd::Back(_)) => Step::Back,
+        Command::Live(LiveCmd::Back(_)) => {
+            let state = ask(&shared.proxy, None, UserEvent::State).await?;
+            let items = crate::builds::items_of(shared, &state.live);
+            if let Some(step) = crate::builds::back_step(&state, items.as_ref()) {
+                return Ok(Command::Live(crate::builds::set(step)));
+            }
+            Step::Back
+        }
         Command::Live(LiveCmd::Clear(Clear {
             layers: Some(layers),
         })) => return cleared(shared, &layers).await,
@@ -2303,7 +2322,12 @@ async fn resolved(shared: &Shared, command: Command) -> Result<Command, Response
         command @ Command::Live(_) => return Ok(command),
     };
     match stepped(shared, step).await {
-        Ok(Reached::Slide(show)) => Ok(Command::Live(LiveCmd::ShowCue(show))),
+        Ok(Reached::Slide(mut show)) => {
+            if matches!(step, Step::Back) {
+                show.build = crate::builds::last_of_slide(shared, &show.cue, show.slide);
+            }
+            Ok(Command::Live(LiveCmd::ShowCue(show)))
+        }
         Ok(Reached::Sound(place, media)) => Err(landed_on(shared, Some(place), media).await),
         Err(Stepless::Unanswered(response)) => Err(response),
         Err(stepless @ (Stepless::Edge(Step::Next) | Stepless::PlaylistEdge(Step::Next))) => {
@@ -2465,6 +2489,7 @@ async fn going_up(shared: &Shared, given: &LiveCmd) -> Result<(), Response> {
                 cue,
                 slide: index,
                 from: Some(*from),
+                build: 0,
             }),
             _ => remembered(&shared.set_aside),
         }
@@ -2547,6 +2572,7 @@ async fn perform_beside(shared: &Shared, command: LiveCmd, turn: &Turn) -> Respo
                 Err(response) => *response,
             }
         }
+        LiveCmd::SetBuild(set) => set_build(shared, set.step).await,
         LiveCmd::StartTimer(on) => timer_routes::start(shared, &on.timer).await,
         LiveCmd::StopTimer(on) => timer_routes::run(shared, &on.timer, TimerOp::Stop).await,
         LiveCmd::ResetTimer(on) => timer_routes::run(shared, &on.timer, TimerOp::Reset).await,
@@ -2688,12 +2714,16 @@ async fn set_off(
 async fn perform_now(shared: &Shared, command: Command, turn: Turn) -> Response {
     let shared = shared.clone();
     let shown = match command {
-        Command::Live(LiveCmd::ShowText(show)) => show_text(&shared, show),
-        Command::Live(LiveCmd::ShowCue(show)) => show_cue(&shared, show),
-        Command::Live(LiveCmd::Clear(_)) => Ok((Live::Nothing, None, None)),
+        Command::Live(LiveCmd::ShowText(show)) => {
+            show_text(&shared, show.clone()).map(|shown| (shown, show.build))
+        }
+        Command::Live(LiveCmd::ShowCue(show)) => {
+            show_cue(&shared, show.clone()).map(|shown| (shown, show.build))
+        }
+        Command::Live(LiveCmd::Clear(_)) => Ok(((Live::Nothing, None, None), 0)),
         Command::Live(other) => return perform_beside(&shared, other, &turn).await,
     };
-    let (live, look, layout) = match shown {
+    let ((live, look, layout), build) = match shown {
         Ok(shown) => shown,
         Err(response) => return *response,
     };
@@ -2748,7 +2778,7 @@ async fn perform_now(shared: &Shared, command: Command, turn: Turn) -> Response 
         background,
         ..framed(&shared, &live, look, picture, placed)
     };
-    let event = |reply| UserEvent::Show(live, scene, ticket.clone(), reply);
+    let event = |reply| UserEvent::Show(live, scene, build, ticket.clone(), reply);
     match ask(&shared.proxy, Some(&ticket), event).await {
         Ok(state) => {
             // While following, the main logs the song; logging it here too would count it twice.
@@ -2981,6 +3011,26 @@ async fn show_prop(shared: &Shared, show: ShowProp) -> Response {
                 "the media library couldn't read that picture; delete it and import it again",
             )
         }
+    }
+}
+
+async fn set_build(shared: &Shared, step: u16) -> Response {
+    let state = match ask(&shared.proxy, None, UserEvent::State).await {
+        Ok(state) => state,
+        Err(response) => return response,
+    };
+    let last = crate::builds::last_of(shared, &state.live);
+    if step > last {
+        return problem(
+            ProblemCode::InvalidRequest,
+            &format!("this slide has builds 0 to {last}"),
+        );
+    }
+    let ticket = Ticket::default();
+    let event = |reply| UserEvent::Build(step, ticket.clone(), reply);
+    match ask(&shared.proxy, Some(&ticket), event).await {
+        Ok(state) => Json::<State>(state).into_response(),
+        Err(response) => response,
     }
 }
 

@@ -199,6 +199,7 @@ async fn follow(shared: &Shared, follow: Follow) {
             cue: live,
             slide,
             from: from.clone().and_then(|place| placed(shared, place, &cue)),
+            build: 0,
         }));
         let response = perform(shared, show, turn).await;
         if !response.status().is_success() {

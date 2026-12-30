@@ -107,6 +107,7 @@ pub enum LiveCmd {
     StageNote(StageNote),
     ClearStageNote(ClearStageNote),
     SetStageLayout(SetStageLayout),
+    SetBuild(crate::builds::SetBuild),
     UseLook(UseLook),
     StartRecording(RecordStart),
     StopRecording(StopRecording),
@@ -125,6 +126,13 @@ pub struct ShowText {
     /// fill the theme's margins.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout: Option<LayoutId>,
+    #[serde(default, skip_serializing_if = "build_start")]
+    pub build: u16,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn build_start(step: &u16) -> bool {
+    *step == 0
 }
 
 /// Puts one slide of a song, passage or media item on the screens.
@@ -138,6 +146,8 @@ pub struct ShowCue {
     /// The playlist place it went up from, if any; Next and Back then run on through that playlist.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub from: Option<PlaylistPlace>,
+    #[serde(default, skip_serializing_if = "build_start")]
+    pub build: u16,
 }
 
 /// Puts the live item's next slide on the screens, as a clicker or Stream Deck's Next does; after a clear, the slide after the one it took off.
@@ -285,14 +295,21 @@ const NEXT: Operation = Operation {
     path: "/v1/live/next",
     scope: Scope::LiveControl,
     cli: "live next",
-    summary: "Put the live item's next slide on every audience screen",
+    summary: "Run the next build on the live slide, or put the next slide up when every build has run",
+};
+const SET_BUILD: Operation = Operation {
+    id: "live_set_build",
+    path: "/v1/live/set-build",
+    scope: Scope::LiveControl,
+    cli: "live build",
+    summary: "Show the live slide at a build step, counting from 0 at the start of the slide",
 };
 const BACK: Operation = Operation {
     id: "live_back",
     path: "/v1/live/back",
     scope: Scope::LiveControl,
     cli: "live back",
-    summary: "Put the live item's slide before the one showing on every audience screen",
+    summary: "Undo the last build on the live slide, or put the previous slide up fully built",
 };
 const SEEK: Operation = Operation {
     id: "live_seek",
@@ -347,6 +364,7 @@ impl Kind {
             Self::Live(LiveKind::StageNote) => screens::STAGE_NOTE,
             Self::Live(LiveKind::ClearStageNote) => screens::CLEAR_STAGE_NOTE,
             Self::Live(LiveKind::SetStageLayout) => stage_layouts::SET_STAGE_LAYOUT,
+            Self::Live(LiveKind::SetBuild) => SET_BUILD,
             Self::Live(LiveKind::UseLook) => screen_looks::USE_LOOK,
             Self::Live(LiveKind::StartRecording) => record::START_RECORDING,
             Self::Live(LiveKind::StopRecording) => record::STOP_RECORDING,
@@ -468,6 +486,7 @@ impl Kind {
                 LiveKind::StageNote => LiveCmd::StageNote(serde_json::from_str(body)?),
                 LiveKind::ClearStageNote => LiveCmd::ClearStageNote(serde_json::from_str(body)?),
                 LiveKind::SetStageLayout => LiveCmd::SetStageLayout(serde_json::from_str(body)?),
+                LiveKind::SetBuild => LiveCmd::SetBuild(serde_json::from_str(body)?),
                 LiveKind::UseLook => LiveCmd::UseLook(serde_json::from_str(body)?),
                 LiveKind::StartRecording => LiveCmd::StartRecording(serde_json::from_str(body)?),
                 LiveKind::StopRecording => LiveCmd::StopRecording(serde_json::from_str(body)?),
@@ -508,6 +527,7 @@ impl Kind {
             Self::Live(LiveKind::StageNote) => generator.subschema_for::<StageNote>(),
             Self::Live(LiveKind::ClearStageNote) => generator.subschema_for::<ClearStageNote>(),
             Self::Live(LiveKind::SetStageLayout) => generator.subschema_for::<SetStageLayout>(),
+            Self::Live(LiveKind::SetBuild) => generator.subschema_for::<crate::builds::SetBuild>(),
             Self::Live(LiveKind::UseLook) => generator.subschema_for::<UseLook>(),
             Self::Live(LiveKind::StartRecording) => generator.subschema_for::<RecordStart>(),
             Self::Live(LiveKind::StopRecording) => generator.subschema_for::<StopRecording>(),

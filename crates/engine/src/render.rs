@@ -151,6 +151,12 @@ pub struct Renderer {
     page: Option<Page>,
     /// A layout's shapes and pictures, drawn in order under the words.
     extras: Vec<Page>,
+    extra_at: Vec<usize>,
+    box_at: Vec<usize>,
+    words_at: Option<usize>,
+    items: Option<Items>,
+    build: u16,
+    reveal: bool,
     /// The words in the stream's style, for the Words Overlay and a stream with its own theme.
     keyed: TextBox,
     lower_third: TextStyle,
@@ -419,6 +425,12 @@ impl Renderer {
             pages,
             page: None,
             extras: Vec::new(),
+            extra_at: Vec::new(),
+            box_at: Vec::new(),
+            words_at: None,
+            items: None,
+            build: 0,
+            reveal: false,
             keyed,
             lower_third,
             stream: None,
@@ -598,14 +610,45 @@ impl Renderer {
             let at = scaled(self.scaling, picture.width, picture.height);
             self.pages.upload_at(&self.device, &self.queue, picture, at)
         });
+        self.reveal = false;
         self.lay_out_words(live, scene);
+    }
+
+    pub fn set_build(&mut self, step: u16) {
+        self.build = step;
+        self.reveal = false;
+    }
+
+    pub fn reveal_all(&mut self) {
+        self.reveal = true;
+    }
+
+    pub fn finish_motion(&mut self) {
+        self.fades.clear();
+    }
+
+    fn item_shown(&self, at: usize) -> bool {
+        if self.reveal {
+            return true;
+        }
+        let Some(items) = &self.items else {
+            return true;
+        };
+        items
+            .items()
+            .get(at)
+            .is_none_or(|item| livepresenter_api::builds::shown(item, items, self.build))
     }
 
     /// Lays out the words of what is live, and the layout's pictures, leaving the picture behind
     /// them as it is.
     pub fn lay_out_words(&mut self, live: &Live, scene: &Scene) {
         self.extras.clear();
+        self.extra_at.clear();
         self.boxes.clear();
+        self.box_at.clear();
+        self.words_at = None;
+        self.items = scene.placed.as_ref().map(|placed| placed.items.clone());
         let (text, beside, translation) = live_words(live, self.languages);
         let (Some(text), Some(look)) = (text, scene.look.as_ref()) else {
             self.background = BLANK;
@@ -653,41 +696,56 @@ impl Renderer {
             || text.to_owned(),
             |beside| format!("{text}\n\n{}", beside.as_str()),
         );
-        for item in placed.items.items() {
+        for (at, item) in placed.items.items().iter().enumerate() {
             let rect = placed::rect(item.frame);
             match &item.content {
-                Content::Words { style: over } => match translated {
-                    Some((second, shown)) => {
-                        let under = self.words.stack(
-                            fs,
-                            (&words, second.as_str()),
-                            style,
-                            (over, shown),
-                            rect,
-                        );
-                        self.boxes.push(under);
+                Content::Words { style: over } => {
+                    self.words_at = Some(at);
+                    match translated {
+                        Some((second, shown)) => {
+                            let under = self.words.stack(
+                                fs,
+                                (&words, second.as_str()),
+                                style,
+                                (over, shown),
+                                rect,
+                            );
+                            self.boxes.push(under);
+                            self.box_at.push(at);
+                        }
+                        None => self.words.lay_out(fs, &words, style, over, rect),
                     }
-                    None => self.words.lay_out(fs, &words, style, over, rect),
-                },
+                }
                 Content::Text { text, style: over } => {
                     let mut fixed = TextBox::new(fs);
                     fixed.lay_out(fs, text.as_str(), style, over, rect);
                     self.boxes.push(fixed);
+                    self.box_at.push(at);
                 }
                 Content::Shape { .. } | Content::Media { .. } => {}
             }
         }
-        // An imported slide's own backdrop is a box filling the slide, which would hide the
-        // background put behind its words.
-        self.extras = placed
-            .drawn
-            .iter()
-            .skip_while(|drawn| scene.background.is_some() && placed::hides_all(drawn))
-            .map(|(picture, place)| {
-                self.pages
-                    .upload_at(&self.device, &self.queue, picture, placed::clip(*place))
-            })
-            .collect();
+        let mut drawn = placed.drawn.iter();
+        let mut skip_backdrop = scene.background.is_some();
+        for (at, item) in placed.items.items().iter().enumerate() {
+            if !matches!(item.content, Content::Shape { .. } | Content::Media { .. }) {
+                continue;
+            }
+            let Some((picture, place)) = drawn.next() else {
+                break;
+            };
+            if skip_backdrop && placed::hides_all(&(picture.clone(), *place)) {
+                continue;
+            }
+            skip_backdrop = false;
+            self.extras.push(self.pages.upload_at(
+                &self.device,
+                &self.queue,
+                picture,
+                placed::clip(*place),
+            ));
+            self.extra_at.push(at);
+        }
     }
 
     /// Chooses which of a song's languages the audience and stream screens draw from the next
@@ -1575,13 +1633,24 @@ impl Renderer {
         let keyed = words == Words::Keyed;
         let own = words != Words::Room;
         let scale = f32_from(width) / canvas_width();
-        let boxes = match words {
-            Words::Room => self.boxes.as_slice(),
-            Words::Stream => self.keyed_credit.as_slice(),
-            Words::Keyed => &[],
-        };
         self.viewport
             .update(&self.queue, Resolution { width, height });
+        let mut laid = Vec::new();
+        if own {
+            laid.extend(self.keyed.areas(scale, width, height));
+            if let Some(credit) = &self.keyed_credit {
+                laid.extend(credit.areas(scale, width, height));
+            }
+        } else {
+            if self.words_at.is_none_or(|at| self.item_shown(at)) {
+                laid.extend(self.words.areas(scale, width, height));
+            }
+            for (index, text) in self.boxes.iter().enumerate() {
+                if self.box_at.get(index).is_none_or(|at| self.item_shown(*at)) {
+                    laid.extend(text.areas(scale, width, height));
+                }
+            }
+        }
         self.glyphs
             .prepare(
                 &self.device,
@@ -1589,9 +1658,7 @@ impl Renderer {
                 &mut self.font_system,
                 &mut self.atlas,
                 &self.viewport,
-                std::iter::once(if own { &self.keyed } else { &self.words })
-                    .chain(boxes)
-                    .flat_map(|words| words.areas(scale, width, height)),
+                laid,
                 &mut self.swash_cache,
             )
             .context("preparing the slide text")?;
@@ -1638,7 +1705,14 @@ impl Renderer {
                 pass.draw(0..4, 0..1);
             }
             if layers.slide {
-                for extra in self.extras.iter().filter(|_| !own) {
+                for (index, extra) in self.extras.iter().enumerate().filter(|_| !own) {
+                    if self
+                        .extra_at
+                        .get(index)
+                        .is_some_and(|at| !self.item_shown(*at))
+                    {
+                        continue;
+                    }
                     pass.set_pipeline(&self.pages.pipeline);
                     pass.set_bind_group(0, &extra.bind, &[]);
                     pass.draw(0..4, 0..1);

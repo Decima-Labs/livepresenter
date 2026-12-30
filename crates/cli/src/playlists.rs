@@ -133,6 +133,7 @@ pub fn run(action: PlaylistAction, client: &Client) -> Result<String> {
                 cue,
                 slide,
                 from: Some(PlaylistPlace { playlist, at }),
+                build: 0,
             }));
             return Ok(serde_json::to_string(&client.send(&command)?)?);
         }

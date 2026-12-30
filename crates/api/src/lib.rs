@@ -12,6 +12,7 @@ pub mod audio;
 pub mod auth;
 pub mod backups;
 pub mod bible;
+pub mod builds;
 pub mod bundles;
 mod chordpro;
 #[cfg(feature = "client")]
@@ -442,6 +443,7 @@ impl Live {
             cue: cue.clone(),
             slide: *index,
             from: from.as_deref().cloned(),
+            build: 0,
         })
     }
 }
@@ -494,6 +496,14 @@ pub struct State {
     /// The last macro an item or slide set off that didn't finish; absent while all have.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub macro_stopped: Option<macros::MacroStopped>,
+    /// How many builds of the live slide have run; absent at the start of a slide and when nothing is live.
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub build: u16,
+}
+
+#[allow(clippy::trivially_copy_pass_by_ref)]
+fn is_zero(step: &u16) -> bool {
+    *step == 0
 }
 
 impl State {
