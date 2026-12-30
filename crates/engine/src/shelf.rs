@@ -4,6 +4,7 @@
 use std::collections::BTreeMap;
 use std::fmt::Display;
 use std::path::PathBuf;
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
 use anyhow::{Context, Result, bail};
@@ -31,6 +32,7 @@ pub trait Shelved: Clone + std::fmt::Debug + Serialize + DeserializeOwned {
 pub struct Shelf<T: Shelved> {
     path: PathBuf,
     store: Mutex<Store<T>>,
+    generation: AtomicU64,
 }
 
 #[derive(Debug)]
@@ -78,7 +80,17 @@ impl<T: Shelved> Shelf<T> {
                 on_disk: on_disk.as_deref().map(digest_bytes),
                 unsaved: false,
             }),
+            generation: AtomicU64::new(1),
         })
+    }
+
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
+    fn bump(&self) {
+        self.generation.fetch_add(1, Ordering::AcqRel);
     }
 
     pub fn all(&self) -> Vec<T> {
@@ -153,6 +165,8 @@ impl<T: Shelved> Shelf<T> {
         let Some(item) = new else {
             store.items.remove(id);
             store.unsaved = true;
+            drop(store);
+            self.bump();
             return Ok(());
         };
         if &item.id() != id {
@@ -166,6 +180,8 @@ impl<T: Shelved> Shelf<T> {
         }
         store.items.insert(item.id(), item);
         store.unsaved = true;
+        drop(store);
+        self.bump();
         Ok(())
     }
 
@@ -199,6 +215,7 @@ impl<T: Shelved> Shelf<T> {
         store.on_disk = Some(digest);
         store.items = items;
         store.unsaved = false;
+        self.bump();
         Ok(())
     }
 

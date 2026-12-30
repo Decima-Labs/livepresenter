@@ -435,6 +435,8 @@ async fn serve(
         return;
     }
     tracing::info!(port, "API listening on 127.0.0.1");
+    let songs = Arc::clone(&shared.songs);
+    tokio::task::spawn_blocking(move || songs.warm_search());
     // Taken before anything is served, so the first command waits for what is put back.
     let turn = Arc::clone(&shared.live).lock_owned().await;
     let keeping = tokio::spawn(kept::every_change(shared.clone(), turn));

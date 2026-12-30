@@ -1,6 +1,7 @@
 //! The song library's routes.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use axum::body::Bytes;
 use axum::extract::rejection::{BytesRejection, JsonRejection, PathRejection, QueryRejection};
@@ -86,7 +87,18 @@ async fn find(State(shared): State<Shared>, body: Body) -> Response {
         );
     }
     match Wanted::parse(asked.words.as_str()) {
-        Ok(wanted) => Json(shared.songs.find_words(&wanted, usize::from(limit))).into_response(),
+        Ok(wanted) => {
+            let songs = Arc::clone(&shared.songs);
+            match tokio::task::spawn_blocking(move || songs.find_words(&wanted, usize::from(limit)))
+                .await
+            {
+                Ok(hits) => Json(hits).into_response(),
+                Err(error) => {
+                    tracing::error!(%error, "song search stopped before it finished");
+                    problem(ProblemCode::SongStoreFailed, "see the engine log")
+                }
+            }
+        }
         Err(error) => problem(ProblemCode::InvalidRequest, &error.to_string()),
     }
 }
