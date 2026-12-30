@@ -8,7 +8,7 @@
 # Runs alone: it times itself against the wall clock, so a loop beside it would slow it past its budget
 # Paths: ^crates/app/
 # Paths: ^crates/engine/src/(photo|media|pdf|render)\.rs$
-# Paths: ^crates/decklink-sys/src/photo\.rs$
+# Paths: ^crates/decklink-sys/src/photo(_elsewhere)?\.rs$
 loop=app-import-speed
 usage="usage: scripts/verify/app-import-speed.sh [--bin <dir>]: starts the engine on a scratch home and the operator app headless against it, imports 50 phone photos picked at once and proves each lands as a picture the right way up, within 3 s against a release engine"
 snap='return {tag,batch:!!($("#sheetBatch")||{}).open,batchH:($("#batchH")||{textContent:""}).textContent,batchDoneOff:!!($("#batchDone")||{}).disabled,failed:$$("#batchList [data-state=failed]").map(r=>r.textContent),perf:(window.__perf||{}).last||null}'

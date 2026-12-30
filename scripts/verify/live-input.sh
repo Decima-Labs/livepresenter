@@ -23,7 +23,7 @@
 # Stand-in feeds and a fake NDI runtime play in place of real cameras and sources, so no camera is opened
 # Owns: ^crates/engine/src/(inputs\.rs|server/input_routes\.rs)$
 # Owns: ^crates/cli/src/inputs\.rs$
-# Owns: ^crates/(engine|decklink-sys)/src/access\.rs$
+# Owns: ^crates/(engine|decklink-sys)/src/access(_elsewhere)?\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/decklink-sys/

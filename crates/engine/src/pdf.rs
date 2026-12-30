@@ -95,7 +95,9 @@ pub fn requested() -> bool {
 
 /// Draws the PDF on stdin to stdout as the engine asked, for this process to end with.
 pub fn serve() -> ExitCode {
-    livepresenter_decklink_sys::close_inherited();
+    if livepresenter_decklink_sys::close_inherited().is_err() {
+        return ExitCode::from(Refusal::Gone as u8);
+    }
     if livepresenter_decklink_sys::end_with_parent(MEMORY_EVERY).is_err() {
         return ExitCode::from(Refusal::Gone as u8);
     }

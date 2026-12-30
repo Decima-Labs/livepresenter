@@ -68,7 +68,9 @@ pub fn requested() -> Option<(Device, bool)> {
 
 /// Answers for the device, for this process to end with.
 pub fn serve(device: Device, ask: bool) -> ExitCode {
-    livepresenter_decklink_sys::close_inherited();
+    if livepresenter_decklink_sys::close_inherited().is_err() {
+        return ExitCode::FAILURE;
+    }
     if livepresenter_decklink_sys::end_with_parent(PARENT_EVERY).is_err() {
         return ExitCode::FAILURE;
     }
