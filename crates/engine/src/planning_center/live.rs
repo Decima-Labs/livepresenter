@@ -45,7 +45,7 @@ impl PlanningCenter {
         };
         let mut now = read(None)?;
         if now.items != items {
-            return Err(Refusal::NotFound(
+            return Err(Refusal::Unreachable(
                 "the plan changed since it was last read; Services LIVE moves once the next check reads it".into(),
             ));
         }

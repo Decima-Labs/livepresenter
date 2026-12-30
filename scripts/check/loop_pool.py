@@ -1,13 +1,13 @@
 #!/usr/bin/env python3
 """Runs one verification loop once the Mac has room for it, in a pool every pre-pr on this Mac shares.
 
-  python3 -I scripts/check/loop_pool.py --slots <dir> --run <pid> [--tell <fd>] [--load <load>] [--unless <file>] [--ran <file>] [--took <file>] [--go <file>] -- <loop> [<arg>...]
+  python3 -I scripts/check/loop_pool.py --slots <dir> --run <pid> [--tell <fd>] [--load <load>] [--unless <file>] [--ran <file>] [--took <file>] [--go <file>] [--alone] -- <loop> [<arg>...]
 
 A loop holds one of the six slot files in <dir> (run_loops.sh names one folder for every pre-pr on the Mac) while it
 runs, so the loops of every pre-pr on the Mac run six at most between them. A loop takes no slot while the Mac's
 1-minute load is over 28, under one load for each core of the 36-core Studio, as the Mac's other sessions and Houston's
 own timed checks need the rest; it waits, saying so each minute on file descriptor <fd>, the run's own output, as the loop's
-is kept until it ends. --load fixes the load it reads, for a test.
+is kept until it ends. With --alone it holds all six slots, so no loop of any pre-pr runs beside it. --load fixes the load it reads, for a test.
 
 Once it has a slot, it makes the --go file, then skips the loop if the --unless file exists, as it does once another
 loop of the same run has failed, and otherwise makes the --ran file and runs it, then writes the whole seconds it
@@ -79,8 +79,8 @@ def end_all() -> None:
     os.killpg(group, signal.SIGKILL)
 
 
-def take(slots: str, run: int, load: float | None, name: str, tell: int | None) -> IO[str] | None:
-    """Waits for a slot, holding the start lock so only one waiter on the Mac reads the load at a time; None once the
+def take(slots: str, run: int, load: float | None, name: str, tell: int | None, wanted: int) -> list[IO[str]] | None:
+    """Waits for as many slots as wanted, holding the start lock so only one waiter on the Mac reads the load at a time; None once the
     run has ended."""
     with open(os.path.join(slots, "start.lock"), "a") as start:
         while True:
@@ -92,17 +92,22 @@ def take(slots: str, run: int, load: float | None, name: str, tell: int | None) 
                     return None
                 time.sleep(0.5)
         said = 0.0
+        held: dict[int, IO[str]] = {}
         while alive(run):
             now = load if load is not None else os.getloadavg()[0]
             if now <= MAX_LOAD:
                 for k in range(1, SLOTS + 1):
+                    if k in held:
+                        continue
                     slot = open(os.path.join(slots, f"slot-{k}"), "a")
                     try:
                         fcntl.flock(slot, fcntl.LOCK_EX | fcntl.LOCK_NB)
                     except BlockingIOError:
                         slot.close()
                         continue
-                    return slot
+                    held[k] = slot
+                    if len(held) == wanted:
+                        return list(held.values())
             elif time.monotonic() - said >= SAY_EVERY:
                 said_now = f"pre-pr: {name} waits while this Mac's 1-minute load is {now:.0f}, over {MAX_LOAD:.0f}\n"
                 os.write(tell if tell is not None else 2, said_now.encode())
@@ -121,38 +126,38 @@ def main() -> int:
     parser.add_argument("--ran")
     parser.add_argument("--took")
     parser.add_argument("--go")
+    parser.add_argument("--alone", action="store_true")
     parser.add_argument("loop", nargs="+")
     args = parser.parse_args()
     os.makedirs(args.slots, exist_ok=True)
     name = os.path.basename(args.loop[0])
     asked = time.monotonic()
-    slot = take(args.slots, args.run, args.load, name, args.tell)
-    if slot is None:
+    held = take(args.slots, args.run, args.load, name, args.tell, SLOTS if args.alone else 1)
+    if held is None:
         return 1
     waited = time.monotonic() - asked
     if waited >= 1:
         print(f"pre-pr: {name} waited {waited:.0f}s for room on this Mac", file=sys.stderr, flush=True)
-    with slot:
-        if args.go:
-            open(args.go, "w").close()
-        if args.unless and os.path.exists(args.unless):
-            return 0
-        if args.ran:
-            open(args.ran, "w").close()
-        began = time.monotonic()
-        child = subprocess.Popen(args.loop)
-        for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
-            signal.signal(sig, lambda signum, _frame: child.send_signal(signum))
-        while True:
-            try:
-                status = child.wait(timeout=1)
-                break
-            except subprocess.TimeoutExpired:
-                if not alive(args.run):
-                    end_all()
-        if args.took:
-            with open(args.took, "w") as f:
-                f.write(f"{time.monotonic() - began:.0f}\n")
+    if args.go:
+        open(args.go, "w").close()
+    if args.unless and os.path.exists(args.unless):
+        return 0
+    if args.ran:
+        open(args.ran, "w").close()
+    began = time.monotonic()
+    child = subprocess.Popen(args.loop)
+    for sig in (signal.SIGTERM, signal.SIGINT, signal.SIGHUP):
+        signal.signal(sig, lambda signum, _frame: child.send_signal(signum))
+    while True:
+        try:
+            status = child.wait(timeout=1)
+            break
+        except subprocess.TimeoutExpired:
+            if not alive(args.run):
+                end_all()
+    if args.took:
+        with open(args.took, "w") as f:
+            f.write(f"{time.monotonic() - began:.0f}\n")
     return status if status >= 0 else 128 - status
 
 

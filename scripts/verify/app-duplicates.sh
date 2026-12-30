@@ -2,9 +2,10 @@
 # Proves: Launches the engine on a scratch home with a song and its copy, both in a playlist, and the operator app
 # headless against it, through `app_drive.sh`. It imports a batch holding a third copy, and checks that the import's
 # report offers to tidy the 2 duplicate songs, counting each copy past the first; that it opens the Duplicate songs
-# sheet with all three copies, the one most used first; that Merge keeps the copy picked, moves every playlist item to
-# it and leaves no duplicates; that Undo merge puts the songs and the playlist back exactly; that the Songs shelf's
-# Duplicates… button opens the sheet again; and that the native Library menu's Find Duplicate Songs… runs what opens it.
+# sheet with all three copies, the one most used first; that Merge keeps the copy picked, moves every playlist item and macro step to
+# it, says so and leaves no duplicates; that Undo merge puts the songs and the playlist back exactly; that the Songs shelf's
+# Duplicates… button opens the sheet again; and that the native Library menu's Find Duplicate Songs… runs what opens it; and
+# that merging one song keeps the copy picked for another.
 # Paths: ^crates/app/
 loop=app-duplicates
 usage="usage: scripts/verify/app-duplicates.sh [--bin <dir>]: starts the engine with a song and its copy in a playlist and the operator app headless against it, imports a batch holding a third copy, then checks the import's report offers to tidy the duplicate, that the Duplicate songs sheet lists all three with the most used first, that Merge keeps the picked copy, moves every playlist item to it and leaves no duplicates, that Undo merge puts the songs and playlist back exactly, that the Songs shelf's Duplicates… button opens the sheet, and that the native Library menu runs what opens it"
@@ -22,6 +23,8 @@ setup_to /dev/null "$cli" playlist create sunday "Sunday"
 for cue in '{"kind":"song","song":"harbour-lights"}' '{"kind":"song","song":"harbour-lights","theme":"lyrics"}' '{"kind":"song","song":"harbour-lights-2"}'; do
   setup_to /dev/null "$cli" playlist add sunday "$cue"
 done
+setup_to "$scratch/closing.json" printf '%s' '[{"area":"live","type":"show_cue","cue":{"kind":"song","song":"harbour-lights"}}]'
+"$cli" macro add closing "Closing" < "$scratch/closing.json" >> "$log" 2>&1 || fail "the macro didn't go in"
 start_app main && ok "the app loaded its UI and runs the loop's script" || { fail "the app never ran the loop's script: $(tail -3 "$evidence/app.log")"; exit 1; }
 
 # pick_many <file> <name> ...: hands several files to Import at once, as a multiple pick would.
@@ -48,8 +51,8 @@ ask open 'd.$("#batchDupes").click();await d.until(s=>s.dupes&&!s.batch&&s.group
 
 ask merge 'd.$("#dupesList input[value=harbour-lights-2]").click();d.$("#dupesList .dupes .btn").click();await d.until(s=>s.groups.length===0&&s.undo)'
 [ "$(songs)" = "harbour-lights-2 lone-pine" ] && [ "$(cued)" = "harbour-lights-2 harbour-lights-2 harbour-lights-2" ] \
-  && [ "$(ui merge said)" = "Merged 2 copies into Harbour Lights (2), moving 2 playlist items to it." ] \
-  && ok "Merge keeps the copy picked, moves every playlist item to it, and says so, with nothing left to merge" || fail "merging: songs $(songs), playlist $(cued), app $(cat "$evidence/merge.json")"
+  && [ "$(ui merge said)" = "Merged 2 copies into Harbour Lights (2), moving 2 playlist items and 1 macro step to it." ] \
+  && ok "Merge keeps the copy picked, moves every playlist item and macro step to it, and says so, with nothing left to merge" || fail "merging: songs $(songs), playlist $(cued), app $(cat "$evidence/merge.json")"
 
 ask undo 'd.$("#dupesUndo").click();await d.until(s=>s.groups.length===1&&!s.undo)'
 "$cli" playlist show sunday > "$evidence/playlist-after.json" 2>> "$log"
@@ -68,5 +71,10 @@ grep -q '"Find Duplicate Songs…"' "$root/crates/app/src/bundled.rs" && [ -n "$
   && ask menu "d.\$(\"#sheetDupes\").close();await d.until(s=>!s.dupes);$menu_call;await d.until(s=>s.dupes&&s.groups.length===1)" \
   && [ "$(ui menu groups)" = '[["harbour-lights", "harbour-lights-new", "harbour-lights-2"]]' ] \
   && ok "the Library menu's Find Duplicate Songs… runs $menu_call, which opens the sheet" || fail "the Library menu item: call '$menu_call', app $(cat "$evidence/menu.json" 2>/dev/null)"
+
+setup_to "$scratch/lone-pine-2.json" printf '%s' '{"id":"lone-pine-2","title":"Lone Pine (2)","sections":[{"id":"v1","text":"One tree on the hill"}]}'
+setup_to /dev/null "$cli" song add "$scratch/lone-pine-2.json"
+ask --throws pick-kept 'd.$("#sheetDupes").close();d.$("#dupesBtn").click();await d.until(s=>s.dupes&&s.groups.length===2);const [one,two]=d.$$("#dupesList > .dupes"),pick=[...one.querySelectorAll("input")].at(-1).value;d.$(`#dupesList input[value="${pick}"]`).click();two.querySelector(".btn").click();await d.until(s=>s.groups.length===1);throw "said: "+(d.$("#dupesList input:checked").value===pick)'
+[ "$(ui pick-kept error)" = "said: true" ] && ok "merging one song keeps the copy picked for another" || fail "a pick after another merge: $(cat "$evidence/pick-kept.json")"
 
 finish

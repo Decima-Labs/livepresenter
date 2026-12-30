@@ -20,6 +20,7 @@ pub struct Place {
     playlist: String,
     at: usize,
     key: String,
+    item: Option<String>,
 }
 
 fn path(engine: &Engine) -> Result<PathBuf, String> {

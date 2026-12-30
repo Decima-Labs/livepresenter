@@ -25,13 +25,17 @@ function canvasShape() {
 // The canvas takes the shape of the display the audience screen fills, so it's read each time the
 // editor opens rather than kept from launch.
 async function loadCanvasShape() {
+  const { width, height } = canvasShape();
   try {
     const { canvas } = await invoke("screen_displays");
     if (canvas?.width > 0 && canvas?.height > 0) app.canvas = canvas;
   } catch {
     // An engine that can't say keeps the shape last read, else 16:9.
   }
-  if (app.edit) renderEditor();
+  if (!app.edit || (canvasShape().width === width && canvasShape().height === height)) return;
+  const typing = !!document.activeElement?.closest("#canvas .txt");
+  renderEditor();
+  if (typing) $("#canvas .txt")?.focus();
 }
 
 // With no boxes of its own or its theme's, the engine sets the words inside the theme's margin.
@@ -85,9 +89,10 @@ function boxNode(e, item, at, here, theme, cqw) {
   box.dataset.at = at;
   frameBox(box, item.frame);
   if (content.kind === "words" || content.kind === "text") {
-    const words = el("div", { className: "txt", contentEditable: "true", spellcheck: true, style: boxStyle(theme, content.style, cqw) });
+    const words = el("div", { className: "txt", contentEditable: "plaintext-only", spellcheck: true, style: boxStyle(theme, content.style, cqw) });
     words.setAttribute("aria-label", content.kind === "words" ? "Slide words" : "Text box");
     words.textContent = content.kind === "words" ? here?.text ?? "" : content.text;
+    words.addEventListener("focus", () => { e.unpressed = true; pickTyped(e, at, theme); });
     words.addEventListener("input", () => typed(e, at, content.kind, words, theme));
     box.append(fitting(words));
   } else if (content.kind === "shape") {
@@ -99,8 +104,32 @@ function boxNode(e, item, at, here, theme, cqw) {
     box.append(picture);
     pickable(e, box, at, named("media", content.media)?.name ?? "Picture");
   }
-  if (e.box === at) box.append(...HANDLES.map((hd) => el("span", { className: "hd", "data-hd": hd })));
+  if (e.box === at && !(at === 0 && playsBehind([item]))) box.append(...handles());
   return box;
+}
+
+const handles = () => HANDLES.map((hd) => el("span", { className: "hd", "data-hd": hd }));
+
+// The caret in a box's words picks that box, with the words left in place under the caret.
+function pickTyped(e, at, theme) {
+  if (e.box === at) return;
+  e.box = at;
+  for (const node of $$("#canvas .hd")) node.remove();
+  for (const box of $$("#canvas .bx")) {
+    const on = Number(box.dataset.at) === at;
+    box.setAttribute("aria-current", String(on));
+    if (box.hasAttribute("aria-pressed")) box.setAttribute("aria-pressed", String(on));
+    if (on) box.append(...handles());
+  }
+  $("#canvas .fmt").replaceChildren(...formatBar(e, theme, slideItems(e, theme)));
+}
+
+// Draws the slide ready to type on: its words picked, with the caret in them.
+function typeOnSlide(e) {
+  const at = slideItems(e, themeById(shownTheme(e))).findIndex((item) => item.content.kind === "words");
+  e.box = at < 0 ? null : at;
+  renderEditor();
+  ($("#canvas .bx.words .txt") ?? $("#canvas .txt"))?.focus();
 }
 
 // A shape or picture box is a button too, so the keyboard picks it as a click does; a words box picks with its words.
@@ -135,7 +164,7 @@ function typed(e, at, kind, words, theme) {
     ownItems(e, theme)[at].content.text = text;
   }
   fitText(words);
-  saveEdit(400);
+  saveEdit(e);
 }
 
 function slideCanvas(e, here) {
@@ -176,12 +205,14 @@ function slideAdd(e, theme, kind, media) {
   });
 }
 
-// Later boxes draw over earlier ones, so the front is the end of the list.
+// Later boxes draw over earlier ones, so the front is the end of the list. A video playing behind the
+// slide stays at the very back, since it would stop anywhere else.
 function slideRestack(e, theme, front) {
   changeBoxes(e, theme, (items) => {
     const [item] = items.splice(e.box, 1);
-    if (front) items.push(item); else items.unshift(item);
-    e.box = front ? items.length - 1 : 0;
+    const to = front ? items.length : Number(playsBehind(items));
+    items.splice(to, 0, item);
+    e.box = to;
   });
 }
 
@@ -212,25 +243,27 @@ function formatBar(e, theme, items) {
     node.addEventListener("click", run);
     return node;
   };
-  const choose = (key, value, options, set) => {
+  const choose = (key, name, value, options, set) => {
     const node = el("select", { className: "input", "data-fmt": key }, ...options.map(([v, label]) => el("option", { value: v }, label)));
+    node.setAttribute("aria-label", name);
     node.value = value;
     node.addEventListener("change", () => set(node.value));
     return node;
   };
   const full = items.length >= BOXES_MOST;
   const images = (app.library.media?.list ?? []).filter((item) => item.kind === "image");
-  const image = choose("image", "", [["", images.length ? "+ Image" : "No images in Media"], ...images.map((item) => [item.id, item.name])],
+  const image = choose("image", "Add a picture", "", [["", images.length ? "+ Image" : "No images in Media"], ...images.map((item) => [item.id, item.name])],
     (id) => { if (id) slideAdd(e, theme, "media", id); });
-  image.setAttribute("aria-label", "Add a picture");
   image.disabled = full || !images.length;
   const parts = [button("+ Text", () => slideAdd(e, theme, "text"), { disabled: full, "data-fmt": "text" }), image,
     button("+ Shape", () => slideAdd(e, theme, "shape"), { disabled: full, "data-fmt": "shape" })];
   const content = items[e.box]?.content;
   if (!content) return parts;
+  const plays = playsBehind(items);
+  const behind = plays && e.box === 0;
   parts.push(el("span", { className: "sep" }),
-    button("Front", () => slideRestack(e, theme, true), { disabled: e.box === items.length - 1, "data-fmt": "front", title: "Bring to front" }),
-    button("Back", () => slideRestack(e, theme, false), { disabled: e.box === 0, "data-fmt": "back", title: "Send to back" }),
+    button("Front", () => slideRestack(e, theme, true), { disabled: behind || e.box === items.length - 1, "data-fmt": "front", title: behind ? "A video plays only behind the whole slide" : "Bring to front" }),
+    button("Back", () => slideRestack(e, theme, false), { disabled: e.box <= Number(plays), "data-fmt": "back", title: "Send to back" }),
     button("Delete", () => slideRemove(e, theme), { disabled: content.kind === "words", "data-fmt": "delete", title: content.kind === "words" ? "The slide's words stay; size or move them instead" : "Delete this box" }));
   const colour = (value) => {
     const node = el("input", { className: "input", type: "color", value, "data-fmt": "color", title: "Colour" });
@@ -252,11 +285,11 @@ function formatBar(e, theme, items) {
     restyle(e, theme, "effects", next);
   });
   parts.push(el("span", { className: "sep" }),
-    choose("font", own.font ?? "", FONT_CHOICES, (v) => restyle(e, theme, "font", v)), size, colour(look.color),
+    choose("font", "Font", own.font ?? "", FONT_CHOICES, (v) => restyle(e, theme, "font", v)), size, colour(look.color),
     toggle("bold", "B", look.bold, () => restyle(e, theme, "bold", !look.bold), { title: "Bold", style: { fontWeight: "800" } }),
     toggle("italic", "I", look.italic, () => restyle(e, theme, "italic", !look.italic), { title: "Italic", style: { fontStyle: "italic" } }),
     ...ALIGN_CHOICES.map(([v, label]) => toggle(`align-${v}`, label, look.align === v, () => restyle(e, theme, "align", v))),
-    choose("spacing", String(own.line_spacing ?? ""), SPACING_CHOICES, (v) => restyle(e, theme, "line_spacing", v ? Number(v) : "")),
+    choose("spacing", "Line spacing", String(own.line_spacing ?? ""), SPACING_CHOICES, (v) => restyle(e, theme, "line_spacing", v ? Number(v) : "")),
     effect("Shadow"), effect("Outline"));
   return parts;
 }
@@ -328,6 +361,8 @@ function remember(e, typing = null) {
   if (e.undo.length > EDIT_HISTORY) e.undo.shift();
   e.redo = [];
   e.typing = typing;
+  $("#edUndo").disabled = false;
+  $("#edRedo").disabled = true;
 }
 
 function undoEdit(back) {
@@ -336,6 +371,7 @@ function undoEdit(back) {
   if (!from.length) return;
   to.push(editSnapshot(e));
   Object.assign(e, JSON.parse(from.pop()), { box: null, typing: null, sel: null, anchor: null });
+  e.back = true;
   renderEditor();
   saveEdit();
 }
@@ -393,18 +429,19 @@ function showGuides(face, guides) {
 }
 
 // A click picks a box, a second click without moving types in it, and once typing, a press in its
-// words places the caret as in any text.
+// words places the caret as in any text. Words the caret came to unpressed, as when the editor opens,
+// still move their box when dragged.
 function boxDown(e, face, theme, event) {
   const box = event.target.closest(".bx");
   const handle = event.target.closest(".hd")?.dataset.hd ?? "";
   const words = box?.querySelector(".txt");
+  const at = Number(box?.dataset.at);
   if (!box) {
     if (e.box !== null && e.box !== undefined) { e.box = null; renderEditor(); }
     return;
   }
-  if (!handle && words && words.contains(document.activeElement)) return;
+  if (!handle && words && words.contains(document.activeElement) && (e.typing || (e.box === at && !e.unpressed))) return;
   event.preventDefault();
-  const at = Number(box.dataset.at);
   const start = { ...slideItems(e, theme)[at].frame };
   const scale = canvasShape().width / face.getBoundingClientRect().width;
   const from = [event.clientX, event.clientY];
@@ -431,9 +468,12 @@ function boxDown(e, face, theme, event) {
       saveEdit();
     } else if (picked && words) {
       words.focus();
+      e.unpressed = false;
       const caret = document.getSelection();
+      const spot = document.caretRangeFromPoint(...from);
       caret.selectAllChildren(words);
-      caret.collapseToEnd();
+      if (words.contains(spot?.startContainer)) caret.collapse(spot.startContainer, spot.startOffset);
+      else caret.collapseToEnd();
     } else renderEditor();
   };
   face.addEventListener("pointermove", move);

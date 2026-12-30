@@ -148,7 +148,7 @@ viewer="$(field "$evidence/mint-viewer.out" token 2>/dev/null)"
 code=$?
 [ "$code" = 5 ] && grep -qF "(scope_missing)" "$evidence/viewer.err" && ok "a token without library:read can't list the themes (exit 5)" || fail "a live:view token listing themes: exit $code $(head -c 300 "$evidence/viewer.err")"
 
-"$cli" tokens new "Assistant" --kind agent --scope library:read > "$evidence/mint-agent.out" 2>&1
+"$cli" tokens new "Assistant" --kind agent --scope library:read --scope live:control > "$evidence/mint-agent.out" 2>&1
 agent="$(field "$evidence/mint-agent.out" token 2>/dev/null)"
 printf '%s\n' \
   '{"jsonrpc":"2.0","id":0,"method":"initialize","params":{"protocolVersion":"2025-06-18","capabilities":{},"clientInfo":{"name":"loop","version":"1"}}}' \
@@ -197,7 +197,7 @@ print(" ".join(map(str, fine)))
 PY
 )"
 [ "$mcp" = "True True True True True True" ] && ok "an assistant reads, adds, changes and deletes a theme through MCP, and can't change a starter theme" || fail "MCP theme editing: $mcp $(head -c 300 "$evidence/mcp-edit.out") $(head -c 300 "$evidence/mcp-edit.err")"
-"$cli" theme list > "$evidence/list-after-mcp.json" 2>> "$log"
+setup_to "$evidence/list-after-mcp.json" "$cli" theme list
 grep -qF youth-night "$evidence/list-after-mcp.json" && fail "the theme an assistant deleted is still listed" || ok "the theme an assistant deleted is gone from theme list"
 
 if [ "$failures" -eq 0 ]; then

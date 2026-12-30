@@ -4,7 +4,7 @@
 # that the pane starts with the token form and nothing connected, that Connect with nothing pasted asks for both
 # parts and puts the cursor in the first, that a secret Planning Center refuses shows why and
 # keeps nothing in the Keychain, that the right one connects naming the church, empties the secret field and lists the
-# next plans with their service type, that Pull into a playlist makes the plan's playlist in the engine and says how
+# next plans with their service type, naming a service type that didn't answer, that Pull into a playlist makes the plan's playlist in the engine and says how
 # many songs matched and how many items aren't in the library, that Open the playlist goes to Run with its first
 # item that isn't a header open, that the playlist is badged with the placeholder to fill, which says to choose Fill with…,
 # that a song added while its header is open can't replace the header, that Disconnect asks first and Keep leaves it on, that
@@ -14,7 +14,7 @@
 # Paths: ^crates/app/
 loop=app-planning-center
 usage="usage: scripts/verify/app-planning-center.sh [--bin <dir>]: starts the engine against a stand-in Planning Center and the operator app headless, then in Setup › Planning Center refuses a wrong secret, connects with the right one, lists plans, pulls one into a playlist, and disconnects after asking"
-snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",setupBtn:!!$(".modes [data-mode=setup]"),pane:v("#pane-pco"),form:v("#pcoForm"),on:v("#pcoOn"),org:v("#pcoOn")?$("#pcoOrg").textContent:"",asking:v("#pcoAsk"),secretEmpty:$("#pcoSecret").value==="",secretHidden:$("#pcoSecret").type==="password",plans:[...document.querySelectorAll("#pcoPlans > div")].map(r=>r.dataset.plan+"="+r.children[0].textContent+"|"+r.children[1].textContent),err:v("#pcoErr")?$("#pcoErr").textContent:"",done:v("#pcoDone")?$("#pcoDone").textContent:"",empty:v("#pcoEmpty")?$("#pcoEmptyHead").textContent:"",mode:app.mode,shelf:app.shelf,picked:app.pick?.from?.playlist||"",at:app.pick?.from?.at??-1,kind:app.pick?.cue?.kind||"",badges:$$("#shelf .seg[data-playlist=\"planning-center-9001\"] .warn-badge").map(b=>b.textContent),why:v("#cueEmpty")?$("#cueEmptyWhy").textContent:"",fill:v("#fillBtn"),replace:$$("#plList > div[data-playlist=\"planning-center-9001\"] [data-replace]").map(b=>b.textContent),sheet:!!$("#sheetPlaylist").open,focus:document.activeElement?.id||""}'
+snap='const v=(s)=>{const e=$(s);return !!e&&!e.hidden};return {tag,link:$("#link").dataset.state||"",setupBtn:!!$(".modes [data-mode=setup]"),pane:v("#pane-pco"),form:v("#pcoForm"),on:v("#pcoOn"),org:v("#pcoOn")?$("#pcoOrg").textContent:"",asking:v("#pcoAsk"),secretEmpty:$("#pcoSecret").value==="",secretHidden:$("#pcoSecret").type==="password",plans:[...document.querySelectorAll("#pcoPlans > div")].map(r=>r.dataset.plan+"="+r.children[0].textContent+"|"+r.children[1].textContent),missing:v("#pcoMissing")?$("#pcoMissing").textContent:"",err:v("#pcoErr")?$("#pcoErr").textContent:"",done:v("#pcoDone")?$("#pcoDone").textContent:"",empty:v("#pcoEmpty")?$("#pcoEmptyHead").textContent:"",mode:app.mode,shelf:app.shelf,picked:app.pick?.from?.playlist||"",at:app.pick?.from?.at??-1,kind:app.pick?.cue?.kind||"",badges:$$("#shelf .seg[data-playlist=\"planning-center-9001\"] .warn-badge").map(b=>b.textContent),why:v("#cueEmpty")?$("#cueEmptyWhy").textContent:"",fill:v("#fillBtn"),replace:$$("#plList > div[data-playlist=\"planning-center-9001\"] [data-replace]").map(b=>b.textContent),sheet:!!$("#sheetPlaylist").open,focus:document.activeElement?.id||""}'
 source "$(git rev-parse --show-toplevel)/scripts/verify/app_drive.sh"
 
 keychain="$scratch/scratch.keychain-db"
@@ -27,7 +27,7 @@ in_keychain() { security find-generic-password -s "$service" "$keychain" > /dev/
 
 scratch_keychain "$keychain"
 
-# The stand-in Planning Center: one service type, two plans, and Easter's items: a song the library knows by CCLI
+# The stand-in Planning Center: a service type with two plans, one that never answers for its plans, and Easter's items: a song the library knows by CCLI
 # number and one it hasn't got.
 setup_to "$scratch/pco.py" cat <<'PY'
 import base64, http.server, json, os, sys
@@ -43,7 +43,7 @@ def item(id, sequence, title, song):
 
 ROUTES = {
     "/services/v2": {"data": res("Organization", "1", name="Grace Church")},
-    "/services/v2/service_types": {"data": [res("ServiceType", "111", name="Sunday Morning")]},
+    "/services/v2/service_types": {"data": [res("ServiceType", "111", name="Sunday Morning"), res("ServiceType", "222", name="Evening")]},
     "/services/v2/service_types/111/plans": {"data": [
         res("Plan", "9001", title="Easter", dates="April 5, 2026", sort_date="2026-04-05T10:00:00Z"),
         res("Plan", "9002", title=None, dates="April 12, 2026", sort_date="2026-04-12T10:00:00Z"),
@@ -104,6 +104,8 @@ ask connected "d.type(\"#pcoAppId\",\"$app_id\");d.type(\"#pcoSecret\",\"$secret
   && ok "the right secret connects, naming the church, and empties the secret field" || fail "connecting: $(cat "$evidence/connected.json")"
 [ "$(ui connected plans)" = '["9001=April 5, 2026 · Easter|Sunday Morning", "9002=April 12, 2026|Sunday Morning"]' ] \
   && ok "it lists the next plans, soonest first, with their service type" || fail "the plans: $(ui connected plans)"
+[ "$(ui connected missing)" = "Planning Center didn't list the plans of Evening. Open this page again to ask once more." ] \
+  && ok "and names the service type whose plans didn't come" || fail "the service type missing: $(ui connected missing)"
 in_keychain && ok "the token is in the Keychain" || fail "no Keychain item after connecting"
 
 ask pulled 'd.$("#pcoPlans [data-plan=\"9001\"] button").click();await d.until(s=>s.done!=="")'

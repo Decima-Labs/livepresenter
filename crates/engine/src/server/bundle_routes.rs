@@ -1,6 +1,7 @@
 //! A playlist's bundle, sent as it's written so a bundle of large videos is never held whole, and
 //! taken in as a file staged beside the media library before any of it is added.
 
+use std::collections::BTreeSet;
 use std::sync::Arc;
 
 use axum::Extension;
@@ -9,20 +10,22 @@ use axum::Router;
 use axum::body::{Body, Bytes};
 use axum::extract::rejection::PathRejection;
 use axum::extract::{Path, State};
-use axum::http::header;
+use axum::http::{HeaderName, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use http_body_util::channel::Channel;
+use livepresenter_api::bundles::{LEFT_OUT_HEADER, LeftOut, LeftOutKind};
+use livepresenter_api::library::Label;
 use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::playlist_routes::playlist_id;
+use super::touches::{Item, Touches, goes_on, refusal};
 use super::{
-    Access, Caller, Shared, UPLOAD_WITHIN, UPLOADS_AT_ONCE, guarded, import_refused, problem,
-    receive,
+    Access, CHUNKS_AHEAD, Caller, Shared, UPLOAD_WITHIN, UPLOADS_AT_ONCE, guarded, import_refused,
+    problem, receive,
 };
 use crate::bundles::{self, GatherError, ImportError};
-
-const CHUNKS_AHEAD: usize = 4;
+use crate::uses::Uses;
 
 pub(super) fn routes() -> Router<Shared> {
     Router::new()
@@ -32,8 +35,40 @@ pub(super) fn routes() -> Router<Shared> {
         )
         .route(
             routes::BUNDLES,
-            guarded(Access::Scope(Scope::LibraryWrite), post(import)),
+            guarded(Access::Library(Touches::Body), post(import)),
         )
+}
+
+/// The timers, layouts, macros and imported Bibles in `uses`, which stay on the Mac that made them.
+pub(super) fn left_out(shared: &Shared, uses: &Uses) -> Vec<LeftOut> {
+    let item = |kind, id: String, name: Option<Label>| LeftOut {
+        kind,
+        here: name.is_some(),
+        name: name.map_or(id, String::from),
+    };
+    let timers = uses.timers.iter().map(|id| {
+        let found = shared.timers.find(id).map(|timer| timer.name);
+        item(LeftOutKind::Timer, id.to_string(), found)
+    });
+    let layouts = uses.layouts.iter().map(|id| {
+        let found = shared.layouts.find(id).map(|layout| layout.name);
+        item(LeftOutKind::Layout, id.to_string(), found)
+    });
+    let macros = uses.macros.iter().map(|id| {
+        let found = shared.macros.find(id).map(|stored| stored.name);
+        item(LeftOutKind::Macro, id.to_string(), found)
+    });
+    let held = shared.bibles.list().bibles;
+    let imported = uses
+        .bibles
+        .iter()
+        .filter(|id| !shared.bibles.is_bundled(id));
+    let bibles = imported.map(|id| {
+        let found = held.iter().find(|bible| bible.id == *id);
+        let found = found.map(|bible| bible.name.clone());
+        item(LeftOutKind::Bible, id.to_string(), found)
+    });
+    timers.chain(layouts).chain(macros).chain(bibles).collect()
 }
 
 async fn export(State(shared): State<Shared>, id: Result<Path<String>, PathRejection>) -> Response {
@@ -43,7 +78,8 @@ async fn export(State(shared): State<Shared>, id: Result<Path<String>, PathRejec
     };
     let library = shared.clone();
     let gathered = tokio::task::spawn_blocking(move || {
-        bundles::gather(&library.songs, &library.themes, &library.media, &id)
+        let (songs, themes) = (&library.songs, &library.themes);
+        bundles::gather(songs, themes, &library.layouts, &library.media, &id)
     })
     .await;
     let parts = match gathered {
@@ -67,6 +103,7 @@ async fn export(State(shared): State<Shared>, id: Result<Path<String>, PathRejec
         }
     };
     let size = parts.size();
+    let left_out = serde_json::to_string(&left_out(&shared, &parts.uses)).unwrap_or_default();
     let (mut sender, body) = Channel::<Bytes, std::io::Error>::new(CHUNKS_AHEAD);
     let handle = tokio::runtime::Handle::current();
     tokio::task::spawn_blocking(move || {
@@ -87,6 +124,7 @@ async fn export(State(shared): State<Shared>, id: Result<Path<String>, PathRejec
         [
             (header::CONTENT_TYPE, "application/zip".to_owned()),
             (header::CONTENT_LENGTH, size.to_string()),
+            (HeaderName::from_static(LEFT_OUT_HEADER), left_out),
         ],
         Body::new(body),
     )
@@ -124,19 +162,37 @@ async fn import(
     else {
         return problem(ProblemCode::MediaStoreFailed, "the engine is stopping");
     };
-    let library = shared.clone();
+    let (library, by) = (shared.clone(), caller.clone());
+    let handle = tokio::runtime::Handle::current();
     let imported = tokio::task::spawn_blocking(move || {
         let _held = (alone, arriving);
         bundles::import(
             &staging.path(),
             &library.songs,
             &library.themes,
+            &library.layouts,
             &library.media,
+            |playlist, uses, lacked| {
+                let id = &playlist.id;
+                let goes = playlist.items.iter().any(goes_on);
+                let items = [Item::Playlist(id.clone())]
+                    .into_iter()
+                    .chain(goes.then(|| Item::LivePlaylist(id.clone())))
+                    .chain(lacked.songs.into_iter().map(Item::Song))
+                    .chain(lacked.themes.into_iter().map(Item::Theme))
+                    .chain(lacked.layouts.into_iter().map(Item::Layout))
+                    .chain(lacked.media.into_iter().map(Item::Media));
+                super::macro_routes::unpointable(&library, &by, &uses.macros, &BTreeSet::new())
+                    .or_else(|| handle.block_on(refusal(&library, &by, items)))
+                    .map_or(Ok(()), |response| Err(Box::new(response)))
+            },
         )
     })
     .await;
     match imported {
-        Ok(Ok(imported)) => {
+        Ok(Ok((mut imported, uses))) => {
+            imported.lacks = left_out(&shared, &uses);
+            imported.lacks.retain(|item| !item.here);
             tracing::info!(by = caller.id, playlist = %imported.playlist.id, "imported a bundle");
             Json(imported).into_response()
         }
@@ -147,6 +203,7 @@ async fn import(
             problem(ProblemCode::PlaylistExists, &error.to_string())
         }
         Ok(Err(ImportError::Media(error))) => import_refused(error),
+        Ok(Err(ImportError::Refused(response))) => *response,
         Ok(Err(ImportError::Failed(error))) => {
             tracing::error!(error = format!("{error:#}"), "couldn't import a bundle");
             problem(ProblemCode::MediaStoreFailed, "see the engine log")

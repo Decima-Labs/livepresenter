@@ -113,7 +113,7 @@
             <div class="seg-ctl" role="group" aria-label="When it ends"><button type="button" data-loop="1" aria-pressed="false">Loop</button><button type="button" data-loop="0" aria-pressed="true">Stop at end</button><button type="button" data-loop="next" aria-pressed="false" title="Plays as it goes up, and when it ends the playlist's next item goes up, kept with this playlist item">Next</button></div>
           </div>
         </div>
-        <div class="empty-state" id="cueEmpty" hidden><b id="cueEmptyHead"></b><span id="cueEmptyWhy"></span><button class="btn sm primary" type="button" id="relinkBtn" hidden>Relink…</button><button class="btn sm" type="button" id="relinkAllBtn" hidden>Find missing files…</button><button class="btn sm primary" type="button" id="fillBtn" hidden>Fill with…</button><div id="fillPick" hidden><input class="input" id="fillFind" type="search" placeholder="Find in the library" aria-label="Find a song, presentation or picture to fill it with" autocomplete="off" spellcheck="false"><div id="fillList" role="list"></div></div><input type="file" id="relinkFile" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.mp4,.mov,.m4v,.pptx,.pdf" hidden><input type="file" id="relinkFolder" webkitdirectory multiple hidden><input type="file" id="replaceFile" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff,.mp4,.mov,.m4v,.pptx,.pdf" hidden></div>
+        <div class="empty-state" id="cueEmpty" hidden><b id="cueEmptyHead"></b><span id="cueEmptyWhy"></span><button class="btn sm primary" type="button" id="relinkBtn" hidden>Relink…</button><button class="btn sm" type="button" id="relinkAllBtn" hidden>Find missing files…</button><button class="btn sm primary" type="button" id="fillBtn" hidden>Fill with…</button><div id="fillPick" hidden><input class="input" id="fillFind" type="search" placeholder="Find in the library" aria-label="Find a song, presentation or picture to fill it with" autocomplete="off" spellcheck="false"><div id="fillList" role="list"></div></div><input type="file" id="relinkFile" hidden><input type="file" id="relinkFolder" webkitdirectory multiple hidden><input type="file" id="replaceFile" accept=".png,.jpg,.jpeg,.heic,.heif,.webp,.bmp,.tif,.tiff,.mp4,.mov,.m4v,.pptx,.pdf" hidden></div>
         <div class="player" id="soundCue" hidden>
           <div class="ploptions"><button class="btn primary" type="button" id="soundPlay">Play</button><button class="btn" type="button" id="soundAll" hidden title="Plays every sound in this playlist from this one, each dissolving into the next, round and round"></button><button class="btn" type="button" id="soundFade">Fade out</button><span class="grow small" id="soundNow"></span></div>
         </div>
@@ -182,9 +182,9 @@
       <div class="livehead">
         <h2>Live</h2>
         <span class="onair off" id="onair">UNKNOWN</span>
-        <button class="logotog" type="button" id="logoBtn" aria-label="Logo" aria-pressed="false" disabled><span class="pic" id="logoPic" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><path d="M12 3.5 19 7v5.5c0 4-3 7-7 8.5-4-1.5-7-4.5-7-8.5V7z"/></svg></span><span class="wide">Logo <kbd>F12</kbd></span></button><input type="file" id="logoFile" accept=".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" hidden>
-        <span class="recpill" id="recPill" role="status" hidden><span class="recdot" aria-hidden="true"></span><span id="recPillTime"></span></span>
-        <span class="recpill" id="strPill" role="status" hidden><span class="recdot" aria-hidden="true"></span><span id="strPillTime"></span></span>
+        <button class="logotog" type="button" id="logoBtn" aria-label="Logo" aria-pressed="false" disabled><span class="pic" id="logoPic" aria-hidden="true"><svg class="i" viewBox="0 0 24 24"><path d="M12 3.5 19 7v5.5c0 4-3 7-7 8.5-4-1.5-7-4.5-7-8.5V7z"/></svg></span><span class="wide">Logo <kbd>F12</kbd></span></button><input type="file" id="logoFile" accept=".png,.jpg,.jpeg,.heic,.heif,.webp,.bmp,.tif,.tiff" hidden>
+        <span class="recpill" id="recPill" hidden><span class="recdot" aria-hidden="true"></span><span id="recPillTime"></span></span>
+        <span class="recpill" id="strPill" hidden><span class="recdot" aria-hidden="true"></span><span id="strPillTime"></span></span>
         <span class="onchip statechip" id="lookChip" hidden><span class="k" id="lookChipText"></span><button class="x" type="button" id="lookChipX" title="Back to Everything" aria-label="Back to Everything">×</button></span>
         <span class="onchip statechip" id="frozenChip" hidden><span class="k">Frozen</span><button class="x" type="button" id="frozenChipX" title="Unfreeze (U)" aria-label="Unfreeze">×</button></span>
         <button class="btn sm runfrom" type="button" id="runFromBtn" hidden><span id="runFromText"></span></button>
@@ -207,12 +207,12 @@
         </div>
       </div>
       <div class="nowplaying" id="nowPlaying" aria-label="Playing now"></div>
-      <div class="heard" id="heard" role="status" aria-label="What the lead vocal is singing" hidden><span class="k">Heard</span><span class="n" id="heardWords"></span><span class="sure" id="heardSure" title="How sure the speech model is of these words"></span><button class="check" type="button" id="singerSwitch" aria-pressed="false" title="When on, a clearer match in this playlist's songs goes live from the words heard, or another group of the live song when the singer skips" hidden>Switch</button></div>
-      <div class="onairstrip" id="onAirStrip" role="status" aria-label="On air besides the slide"></div>
+      <div class="heard" id="heard" role="group" aria-label="What the lead vocal is singing" hidden><span class="k">Heard</span><span class="n" id="heardWords"></span><span class="sure" id="heardSure" title="How sure the speech model is of these words"></span><button class="check" type="button" id="singerSwitch" aria-pressed="false" title="When on, a clearer match in this playlist's songs goes live from the words heard, or another group of the live song when the singer skips" hidden>Switch</button></div>
+      <div class="onairstrip" id="onAirStrip" role="group" aria-label="On air besides the slide"></div>
       <section class="clears" id="clears" aria-label="Clear" data-whole>
         <button class="clearall" type="button" id="clearAll" disabled title="Every screen to its blank look (F1, or Esc twice); Z puts it back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m9.5 9.5 5 5M14.5 9.5l-5 5"/></svg><span class="two"><span>Clear all</span><small id="clearAllMusic" hidden>and fades music</small></span><kbd>F1</kbd></button>
         <button class="layer" type="button" id="clearWords" disabled title="Take the words off and keep the background (F2); Z brings them back"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="M7 10h10M7 14h7"/></svg><span>Clear words</span><kbd>F2</kbd></button>
-        <button class="layer" type="button" id="clearMediaBtn" disabled title="Take the picture or video off and keep the words (F3)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/><circle cx="16" cy="9.5" r="1.3"/></svg><span>Clear media</span><kbd>F3</kbd></button>
+        <button class="layer" type="button" id="clearMediaBtn" disabled title="Take the picture or video off, or the background put behind the words, and keep the words (F3)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="2"/><path d="m3 16 5-5 4 4 3-3 6 6"/><circle cx="16" cy="9.5" r="1.3"/></svg><span>Clear media</span><kbd>F3</kbd></button>
         <button class="layer" type="button" id="clearPropBtn" disabled title="Take the props off (F4)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3.5l2.5 5.2 5.7.7-4.2 3.9 1.1 5.6L12 16.1l-5.1 2.8 1.1-5.6-4.2-3.9 5.7-.7z"/></svg><span>Clear props</span><kbd>F4</kbd></button>
         <button class="layer" type="button" id="clearAudioBtn" disabled title="Fade the music out over two seconds (F5)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9.5v5h3.5L12 18V6L7.5 9.5z"/><path d="M15.5 9a4 4 0 0 1 0 6M18 6.5a7.5 7.5 0 0 1 0 11"/></svg><span>Fade audio</span><kbd>F5</kbd></button>
         <button class="layer" type="button" id="clearMsgBtn" disabled title="Take the message off (F6)"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 6h16v10H8l-4 4z"/></svg><span>Clear message</span><kbd>F6</kbd></button>
@@ -274,6 +274,7 @@
         <button class="btn primary sm" type="button" id="edDone">Done</button>
       </div>
       <div class="banner toolong" id="edFitNote" role="status" hidden><span class="warn-badge">Too long</span><span id="edFitText"></span></div>
+      <div class="banner toolong" id="edFault" role="alert" hidden><span class="grow" id="edFaultText"></span><button class="btn sm" type="button" id="edKeep">Keep mine</button><button class="btn sm" type="button" id="edTheirs">Use the other version</button></div>
       <div class="canvas" id="canvas"></div>
       <textarea class="edtext" id="edText" spellcheck="true" aria-label="The whole song as text" hidden></textarea>
       <label class="edtr"><span class="small" id="edTrLabel"></span><textarea class="input" id="edTr" rows="4" maxlength="2000" spellcheck="false" placeholder="The same words in a second language. A blank line starts its next slide."></textarea></label>
@@ -391,6 +392,7 @@
         <p class="lead">Send screens over the network to a vision mixer or streaming software. The words overlay goes with a clear background, ready to key over the stream.</p>
         <div class="kvlist boxed">
           <div><span class="k grow">NDI runtime</span><span class="v" id="ndiRuntime"></span><button class="btn sm" type="button" data-link="ndi-runtime" id="ndiGet" hidden>Get the NDI runtime</button></div>
+          <div><span class="grow"><span class="k">Local network</span><br><span class="v">If no NDI sources show up, or a mixer can't find these screens, macOS may be blocking the network. Open Privacy &amp; Security, choose Local Network and turn on LivePresenter.</span></span><button class="btn sm" type="button" data-link="local-network-privacy">Open System Settings</button></div>
         </div>
         <form class="kvlist boxed" id="ndiForm">
           <div data-feed="audience"><span class="k grow">Audience</span><span class="v small" data-state></span><input class="input" autocomplete="off" spellcheck="false" maxlength="64" placeholder="Not sent" aria-label="The audience screen's NDI name"></div>
@@ -403,36 +405,37 @@
       </section>
       <section class="spane" id="pane-record" hidden>
         <h1>Record &amp; stream</h1>
-        <p class="lead">Keep a copy of the service: a screen and everything you play, with the room's sound mix, saved as a movie on this Mac.</p>
+        <p class="lead">Keep a copy of the service: a screen and everything you play, saved as a movie on this Mac or a drive connected to it. Its only sound is LivePresenter's own, the walk-in music and videos it plays. There is no microphone or sound desk in it, so preaching and singing won't be heard.</p>
         <div class="kvlist boxed">
           <div><span class="k grow">Screen</span><select class="input" id="recFeed" aria-label="The screen to record"><option value="audience">Audience</option><option value="stream">Stream</option></select></div>
           <div><span class="k grow">Quality</span><select class="input" id="recFormat" aria-label="How the movie is saved"><option value="h264">H.264, plays anywhere</option><option value="hevc">HEVC, half the space</option><option value="prores">ProRes 422 HQ, for editing</option></select></div>
-          <div><span class="grow"><span class="k">Saved in</span><br><span class="v small" id="recFolder"></span></span><span class="v" id="recDisk"></span></div>
+          <div><span class="grow"><span class="k">Saved in</span><br><span class="v small" id="recFolder"></span></span><span class="v"><span id="recDisk"></span><button class="btn sm" type="button" id="recMovies" hidden>Use Movies</button><button class="btn sm" type="button" id="recChoose">Choose folder</button></span></div>
         </div>
+        <p class="err" id="recFolderErr" role="status" hidden></p>
         <div class="row recrow"><button class="btn primary" type="button" id="recBtn">Record</button><span class="rectime" id="recTime" role="timer" aria-live="off">0:00:00</span><span class="small" id="recSize"></span></div>
         <p class="small" id="recLast" hidden></p>
         <span class="err" id="recErr" role="alert" hidden></span>
         <h2>Stream</h2>
-        <p class="small">Send the stream screen and the sound mix live to a service such as YouTube or Facebook. The stream key goes into this Mac's Keychain and isn't shown again.</p>
+        <p class="small">Send the stream screen live to a service such as YouTube or Facebook. As in a recording, the only sound is LivePresenter's own, with no microphone or sound desk, so preaching and singing won't be heard. The stream key goes into this Mac's Keychain and isn't shown again.</p>
         <form class="kvlist boxed" id="strForm">
           <div class="fields"><div class="field"><label for="strUrl">Server</label><input class="input" id="strUrl" placeholder="rtmps://a.rtmps.youtube.com/live2" autocomplete="off" spellcheck="false" maxlength="512"></div>
             <div class="field"><label for="strKey">Stream key</label><input class="input" id="strKey" type="password" autocomplete="off" spellcheck="false" maxlength="512"></div>
             <button class="btn" type="submit" id="strSave">Save</button><button class="btn sm" type="button" id="strForget" hidden>Forget</button></div>
         </form>
-        <div class="row recrow"><button class="btn primary" type="button" id="strBtn">Go live</button><span class="small" id="strHealth" role="status"></span></div>
+        <div class="row recrow"><select class="input" id="strKbps" aria-label="The stream's quality"><option value="6000">Best picture, 6 Mbps</option><option value="4500">Good, 4.5 Mbps</option><option value="2500">Slow internet, 2.5 Mbps</option></select><select class="input" id="strFeed" aria-label="The screen to stream"><option value="stream">Stream screen</option><option value="audience">Audience screen</option></select><button class="btn primary" type="button" id="strBtn">Go live</button><span class="small" id="strHealth" role="status"></span></div>
         <span class="err" id="strErr" role="alert" hidden></span>
       </section>
       <section class="spane" id="pane-sound" hidden>
         <h1>Sound</h1>
-        <p class="lead">Choose where walk-in music and video sound play, such as the sound desk, or send video sound to the stream's desk apart from the music. A change takes effect the next time something starts playing.</p>
+        <p class="lead">Choose where walk-in music and video sound play, such as the sound desk, or send video sound to the stream's desk apart from the music. A change moves what is playing at once.</p>
         <div class="kvlist boxed">
           <div><span class="k grow">Sound output</span><span class="v small" id="soundState"></span><select class="input" id="soundOutput" aria-label="The sound output"></select><select class="input" id="soundPair" aria-label="The sound output's channels" hidden></select></div>
           <div><span class="k grow">Video sound</span><span class="v small" id="videoSoundState"></span><select class="input" id="videoSoundOutput" aria-label="Video sound's output"></select><select class="input" id="videoSoundPair" aria-label="Video sound's channels" hidden></select></div>
         </div>
         <span class="err" id="soundErr" role="alert" hidden></span>
         <div class="kvlist boxed" id="singerForm" hidden>
-          <div><span class="k grow">Lead vocal</span><span class="v small" id="singerState"></span><select class="input" id="singerInput" aria-label="The sound input the lead vocal arrives on"></select><select class="input" id="singerChannel" aria-label="The lead vocal's channel" hidden></select></div>
-          <div><span class="v grow">Choose the Dante Virtual Soundcard or Dante Via channel the lead singer's mic arrives on, so LivePresenter can follow the words sung. It listens on this Mac only. In Run, Switch puts another playlist song or group up when the heard words clearly match it better than what's live.</span></div>
+          <div><span class="k grow">Lead vocal</span><span class="v small" id="singerState"></span><button class="btn sm" type="button" id="singerAllow" data-link="microphone-privacy" hidden>Open System Settings</button><select class="input" id="singerInput" aria-label="The sound input the lead vocal arrives on"></select><select class="input" id="singerChannel" aria-label="The lead vocal's channel" hidden></select></div>
+          <div><span class="v grow">Choose the Dante Virtual Soundcard or Dante Via channel the lead singer's mic arrives on, so LivePresenter can follow the words sung. It listens on this Mac only. The first time you choose one it downloads a 574 MB speech model, so do that before Sunday, on good internet. In Run, Switch puts another playlist song or group up when the heard words clearly match it better than what's live.</span></div>
           <div class="meter" id="singerMeter" hidden><span class="k grow">Level</span><div class="rail" role="meter" id="singerBar" aria-label="Lead vocal level" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-60"><div class="fill" id="singerFill"></div></div><span class="small db" id="singerDb">Silent</span></div>
         </div>
         <span class="err" id="singerErr" role="alert" hidden></span>
@@ -460,6 +463,7 @@
           <div id="pcoAsk" hidden><span class="v grow">This Mac forgets the token and takes it out of the Keychain. Playlists already pulled stay.</span><button class="btn sm danger" type="button" id="pcoAskYes">Disconnect</button><button class="btn sm" type="button" id="pcoAskNo">Keep</button></div>
         </div>
         <div class="kvlist boxed" id="pcoPlans" hidden></div>
+        <p class="small" id="pcoMissing" hidden></p>
         <form class="kvlist boxed" id="pcoForm" hidden>
           <div><span class="v grow">Make a personal access token at api.planningcenteronline.com, under Personal Access Tokens, and paste both parts here. The secret goes into this Mac's Keychain and isn't shown again.</span></div>
           <div class="fields"><div class="field"><label for="pcoAppId">Application ID</label><input class="input" id="pcoAppId" autocomplete="off" spellcheck="false"></div>
@@ -471,7 +475,7 @@
       </section>
       <section class="spane" id="pane-cloud" hidden>
         <h1>Cloud sync</h1>
-        <p class="lead">Keep the same songs, playlists and themes on every church Mac, through a folder you already sync, such as iCloud Drive. The show always runs from this Mac, even if sync stops.</p>
+        <p class="lead">Keep the same songs, playlists and themes on every church Mac, through a folder you already sync, such as iCloud Drive. Timers, layouts, macros and imported Bibles stay on each Mac. The show always runs from this Mac, even if sync stops.</p>
         <ol class="steps" id="cloudSteps" aria-label="How to set it up">
           <li><b aria-hidden="true">1</b><span><strong>Start on this Mac</strong>Pick the folder you sync</span></li>
           <li><b aria-hidden="true">2</b><span><strong>Save the pairing code</strong>Only it unlocks the library</span></li>
@@ -482,6 +486,7 @@
           <div><span class="dot off" id="cloudDot"></span><span class="k grow" id="cloudWhen"></span><span class="v" id="cloudMacs"></span></div>
           <div><span class="v grow" id="cloudConflict"></span></div>
           <div><span class="v grow" id="cloudFolder"></span></div>
+          <div hidden><span class="v grow" id="cloudLeftOut"></span></div>
           <div class="arriving" id="cloudMediaRow" hidden><span class="v" id="cloudMediaHead"></span><ul id="cloudMedia"></ul></div>
         </div>
         <div class="kvlist boxed" id="cloudCode" hidden>
@@ -507,7 +512,7 @@
       </section>
       <section class="spane" id="pane-backups" hidden>
         <h1>Backups</h1>
-        <p class="lead">Songs, playlists, themes, messages and settings are backed up each time LivePresenter starts and once a day, and the newest 20 are kept. Media files and imported Bibles aren't in a backup.</p>
+        <p class="lead">Songs, playlists, themes, messages, timers, macros, layouts, looks, stage layouts and settings are backed up each time LivePresenter starts and once a day, and the newest 20 are kept. Media files and imported Bibles aren't in a backup.</p>
         <div class="kvlist boxed" id="backupDone" role="status" hidden>
           <div><span class="v grow" id="backupDoneText"></span><button class="btn sm" type="button" id="backupUndo">Undo restore</button></div>
         </div>
@@ -519,7 +524,7 @@
       <section class="spane" id="pane-follow" hidden>
         <h1>Backup Mac</h1>
         <p class="lead">Make this Mac a backup to the one that runs the service. It shows what the main Mac shows, on its own screens. If the main fails, take over here with one click or <kbd>⇧⌘T</kbd> and carry on from the same slide. It never takes over on its own.</p>
-        <p class="small">On the main Mac, open its network with <code>livepresenter network on</code>. Then, in Setup › Remote &amp; Companion, add a remote that only watches. Both Macs need the same songs and media, so turn on Cloud sync on both.</p>
+        <p class="small">On the main Mac, in Setup › Remote &amp; Companion, turn on Let Companion and remotes connect, then add a remote that only watches. Both Macs need the same songs and media, so turn on Cloud sync on both.</p>
         <div class="empty-state" id="followEmpty" hidden><b id="followEmptyHead"></b><span id="followEmptyWhy"></span></div>
         <div class="kvlist boxed" id="followFacts" hidden>
           <div><span class="k grow">Status</span><span class="v" id="followState"></span></div>
@@ -533,6 +538,9 @@
             <button class="btn primary" type="submit" id="followGo">Follow</button></div>
         </form>
         <span class="err" id="followErr" role="alert" hidden></span>
+        <div class="kvlist boxed">
+          <div><span class="grow"><span class="k">Local network</span><br><span class="v">If this Mac can't reach the main Mac, macOS may be blocking the network. Open Privacy &amp; Security, choose Local Network and turn on LivePresenter.</span></span><button class="btn sm" type="button" data-link="local-network-privacy">Open System Settings</button></div>
+        </div>
       </section>
       <section class="spane" id="pane-remote" hidden>
         <h1>Remote &amp; Companion</h1>
@@ -639,7 +647,7 @@
       <div class="row" id="msgFields"></div>
       <p class="small" id="msgCounts" hidden></p>
       <p class="small" id="msgIdLine" hidden></p>
-      <div id="msgPrevWrap"><div class="lab">On the audience screen</div><div id="msgPrev"></div></div>
+      <div id="msgPrevWrap"><div class="lab">On the audience screen</div><div id="msgPrev"></div><div class="field"><label for="msgHide">Hide after, in seconds</label><input class="input" id="msgHide" type="number" min="1" max="300" placeholder="Stays"></div></div>
       <div class="empty-state" id="msgEmpty" hidden><b id="msgEmptyHead"></b><span id="msgEmptyWhy"></span><button class="btn sm" type="button" id="msgStarter" hidden>Add the Nursery message</button></div>
       <div id="msgNew" hidden>
         <div class="lab" id="msgNewLab">New message</div>
@@ -724,6 +732,12 @@
       </div>
     </div>
     <footer><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button></footer>
+  </dialog>
+
+  <dialog class="sheet" autofocus id="sheetUpdate" aria-labelledby="updateH">
+    <header><h2 id="updateH">Install the update before quitting?</h2></header>
+    <div class="body"><p>It's downloaded and checked. Nothing is live, so it can go in now. Any screen that's on goes dark, and LivePresenter opens as the new version next time.</p></div>
+    <footer><span class="err" id="updateErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn" type="button" id="updateQuit">Quit without installing</button><button class="btn primary" type="button" id="updateInstallQuit">Install and quit</button></footer>
   </dialog>
 
   <dialog class="sheet" autofocus id="sheetKeys" aria-labelledby="keysH">
@@ -927,9 +941,15 @@
     <header><h2 id="pptxH">Import a PowerPoint</h2><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
     <div class="body">
       <div class="banner file"><svg class="i" viewBox="0 0 24 24"><path d="M14 3H6v18h12V7zM14 3v4h4"/></svg><span><b id="pptxFileName"></b><br><span class="small" id="pptxFileSize"></span></span></div>
-      <p class="small" id="pptxWhy">Each slide comes in as a picture, exactly as designed. It goes in Media, ready to add to a playlist.</p>
+      <p class="small" id="pptxWhy">Each slide comes in as a picture. It goes in Media, ready to add to a playlist.</p>
     </div>
     <footer><span class="err" id="pptxErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" data-close>Cancel</button><button class="btn primary" type="button" id="pptxImport">Add to Media</button></footer>
+  </dialog>
+
+  <dialog class="sheet" autofocus id="sheetInUse" aria-labelledby="inUseH">
+    <header><h2 id="inUseH">Still in use</h2><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+    <div class="body"><p id="inUseWhere"></p></div>
+    <footer><span class="spacer"></span><button class="btn" type="button" data-close>Keep it</button><button class="btn danger" type="button" id="inUseGo" data-close="go">Delete anyway</button></footer>
   </dialog>
 
   <dialog class="sheet" autofocus id="sheetUnlock" aria-labelledby="unlockH">
@@ -977,11 +997,13 @@
   <p class="sr" id="said" role="status" aria-live="polite" aria-atomic="true"></p>
   <div class="toast" id="toast" role="status" aria-live="polite"><span id="toastText"></span><button type="button" id="toastUndo" hidden><span id="toastAct">Undo</span> <kbd>Z</kbd></button></div>
   <footer class="status" aria-label="Engine and outputs">
-    <span><span class="dot off" id="footDot"></span> <span id="footText">Starting the screens</span></span>
+    <span class="engine"><span class="dot off" id="footDot"></span> <span id="footText">Starting the screens</span></span>
     <button class="btn sm" type="button" id="restartEngine" hidden>Restart screens</button>
+    <button class="btn sm" type="button" id="troubleShow" title="Shows the file in the Finder, so you can move it to the Desktop" hidden>Show file</button>
     <button class="out" type="button" data-goto-screens data-out="audience"><span class="dot off"></span><span data-text>Audience · unknown</span></button>
     <button class="out" type="button" data-goto-screens data-out="stream"><span class="dot off"></span><span data-text>Words overlay · unknown</span></button>
     <button class="out lost" type="button" id="lostOut" hidden><span class="dot fail"></span><span data-text></span></button>
+    <button class="out lost" type="button" id="stoppedOut" hidden><span class="dot fail"></span><span data-text></span></button>
     <span class="right" id="syncText">Library sync: unknown</span>
   </footer>
 </div>

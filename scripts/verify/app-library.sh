@@ -10,8 +10,10 @@
 # in the editor on the live slide, its words ready to type, where typing on the canvas, + Slide, moving a slide to a new
 # group, picking a theme, a background picture or video from Media (shown as its thumbnail), one chosen from a file
 # (which goes into Media) or none, typing the whole
-# song as text with [Label] lines (keeping the chords of a group whose words didn't change), and importing a song file
-# into it each save the song to the engine, typing on the slide that's live says so and reaches the screen only on Update screen, Words
+# song as text with [Label] lines (each line keeping its chords, a changed one those over the words that stayed), and importing a song file
+# into it each save the song to the engine, typing on the slide that's live says so and reaches the screen only on Update screen, which
+# keeps cleared words off, and finds that slide again with a slide added before it, undone, moved in the song as text, or sung a second time, and is
+# off while it's deleted, and once its words are fixed there or by Quick edit and the editor is opened again, keeps to it and not a twin with its old words; Words
 # overlay shows the words in the stream's lower-third look, Stage shows the engine's stage screen for the slide being
 # edited and redraws for another, a PowerPoint is turned away there, and Done reopens it with the edits; that clicking a
 # slide sends live cue and the engine shows it, marked LIVE in the app with the slide after it marked NEXT and drawn on the Next monitor, whose button names its group, Back and Next not moving as that fills; that a
@@ -428,7 +430,7 @@ ask ref-live 'd.$$("#cueSlides .card")[0].click();await d.until(s=>s.live===0)'
   || fail "after clicking the passage the engine shows $(field "$evidence/after-ref.json" live cue) and the app $(ui ref-live liveRows)"
 # A library read that starts before the Per slide write and is answered after it holds the settings from before;
 # the drive harness holds the write 300 ms and each settings read's answer 1.5 s so the two always cross.
-ask per-one 'const real=window.__TAURI_INTERNALS__.invoke,late=(ms,v)=>d.hold(ms).then(()=>v);await d.until(()=>!app.libraryLoading);d.invoke=(c,a,o)=>c==="settings_set"?late(300).then(()=>real(c,a,o)):c==="settings"?real(c,a,o).then(v=>late(1500,v)):real(c,a,o);loadLibrary();d.$("#perSlide [data-per=\"1\"]").click();await d.hold(4000);delete d.invoke;const per=$("#perSlide [aria-pressed=true]")?.dataset.per;if(per!=="1")throw new Error("Per slide went back to "+JSON.stringify(per)+" when a library read crossed its write");await d.until(s=>s.slides.length===3);d.$$("#cueSlides .card")[1].click();await d.until(s=>s.live===1)'
+ask per-one 'const real=window.__TAURI_INTERNALS__.invoke,late=(ms,v)=>d.hold(ms).then(()=>v);await d.until(()=>!app.libraryLoading);d.invoke=(c,a,o)=>c==="settings_change"?late(300).then(()=>real(c,a,o)):c==="settings"?real(c,a,o).then(v=>late(1500,v)):real(c,a,o);loadLibrary();d.$("#perSlide [data-per=\"1\"]").click();await d.hold(4000);delete d.invoke;const per=$("#perSlide [aria-pressed=true]")?.dataset.per;if(per!=="1")throw new Error("Per slide went back to "+JSON.stringify(per)+" when a library read crossed its write");await d.until(s=>s.slides.length===3);d.$$("#cueSlides .card")[1].click();await d.until(s=>s.live===1)'
 "$cli" live status > "$evidence/after-per.json" 2>> "$log"
 [ "$(ui per-one slides)" = '["1Made-up verse 16 of the third chapter, written for the loop and nothing else.", "2Made-up verse 17 of the third chapter, written for the loop and nothing else.", "3Made-up verse 18 of the third chapter, written for the loop and nothing else."]' ] \
   && [[ "$(field "$evidence/after-per.json" live cue)" == *'"verses_per_slide": 1}' ]] \
@@ -458,7 +460,7 @@ ask stacked 'd.$("#bibleLayout [data-layout=\"stacked\"]").click();await d.until
 [[ "$(field "$evidence/after-stacked.json" live cue)" == *'"parallel": {"bible": "two", "layout": "stacked"}, '* ]] && [[ "$(field "$evidence/after-stacked.json" live slide text)" == "Made-up verse 16"*"Second verse 16"*"John 3:16 LOOP · TWO" ]] \
   && ok "Stacked puts the second translation under the first, on the cards and live" \
   || fail "Stacked: the engine shows $(field "$evidence/after-stacked.json" live cue): $(field "$evidence/after-stacked.json" live slide text), the app $(cat "$evidence/stacked.json")"
-ask second-off 'd.$("#bibleLayout [data-layout=\"side_by_side\"]").click();d.$("#bibleWith").value="";d.$("#bibleWith").dispatchEvent(new Event("change"));await d.until(s=>s.slides.length===6&&/^1(,1)*$/.test('"$columns"')&&d.$("#bibleLayout").hidden)'
+ask second-off 'd.$("#bibleLayout [data-layout=\"side_by_side\"]").click();d.$("#bibleWith").value="";d.$("#bibleWith").dispatchEvent(new Event("change"));await d.until(s=>s.slides.length===3&&/^1(,1)*$/.test('"$columns"')&&d.$("#bibleLayout").hidden)'
 ask switch "$(pick "Second Made-Up Translation")"'await d.until(s=>s.meta.startsWith("John 3:16-18 TWO")&&s.slides.length>0)'
 [ "$(ui switch ref)" = "John 3:16-18" ] && [[ "$(ui switch meta)" == "John 3:16-18 TWO · "* ]] \
   && ok "picking another translation keeps the typed passage and opens it in that translation" \
@@ -481,8 +483,9 @@ ask edit-type 'd.$$("#elist .erow")[1].click();const t=d.$("#canvas .txt");t.foc
 [[ "$(song_parts)" == "verse-1='Lanterns on the harbour wall\nCalling every boat home\n\nTide is turning, hear us call\nNo one sails alone'; "* ]] \
   && ok "typing on the canvas saves the slide's words into its section" || fail "after typing the engine has $(song_parts), the app $(cat "$evidence/edit-type.json")"
 song_chords() { "$cli" song show harbour-lights | python3 -I -c 'import json,sys; print([x.get("chords") for x in json.load(sys.stdin)["sections"]])'; }
-[ "$(song_chords)" = "[None, '[C]Bring us in, [G]bring us in\\nTo the [D]light upon the [G]shore', None]" ] \
-  && ok "the edit drops the changed section's chords and keeps the chorus's" || fail "after typing the sections' chords are $(song_chords)"
+kept_chords="'[G]Lanterns on the [C]harbour wall\\nCalling every [D]boat home\\n\\n[G]Tide is turning, [C]hear us call\\nNo one [D]sails a[G]lone', '[C]Bring us in, [G]bring us in\\nTo the [D]light upon the [G]shore'"
+[ "$(song_chords)" = "[$kept_chords, None]" ] \
+  && ok "the edit keeps every chord, the changed line's over the words that stayed" || fail "after typing the sections' chords are $(song_chords)"
 live_words() { "$cli" live status | python3 -I -c 'import json,sys; print(repr(json.load(sys.stdin)["live"].get("slide",{}).get("text")))'; }
 typed="'Tide is turning, hear us call\\nNo one sails alone'"
 ask edit-held 'await d.hold(800)'
@@ -491,6 +494,31 @@ ask edit-update 'd.$("#edUpdate").click();await d.hold(300)'
 wait_for "Update screen to show the typing" '[ "$(live_words)" = "$typed" ]' live_words
 [ "$(ui edit-open liveSay)" = True ] && [ "$(ui edit-type liveSay)" = True ] && [ "$(ui edit-type edUpdate)" = False ] && [ "$held" = "'Tide is turning, hear the call\\nNo one sails alone'" ] && [ "$(live_words)" = "$typed" ] \
   && ok "editing the slide that's live says so, the saved typing stays off the screens, and Update screen shows it" || fail "editing the live slide: note $(ui edit-open liveSay) then $(ui edit-type liveSay), update off $(ui edit-type edUpdate), the engine showed $held then $(live_words)"
+live_at() { "$cli" live status | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["live"].get("index"))'; }
+update_to() { wait_for --within 10 "Update screen to show $2" '[ "$(live_words) $(live_at)" = "$typed '"$1"'" ]' 'echo "$(live_words) $(live_at)"'; }
+new_slide='d.$("#addSlide").click();const n=d.$("#canvas .txt");n.textContent="New slide";n.dispatchEvent(new Event("input",{bubbles:true}));'
+ask edit-insert 'd.$$("#elist .erow")[0].click();'"$new_slide"'await d.until(s=>s.edRows.length===5&&s.saved==="Saved");d.$$("#elist .erow")[2].click();d.$("#edUpdate").click();await d.hold(300)'
+update_to 2 "the live slide after one added before it" && [ "$(ui edit-insert liveSay)" = True ] \
+  && ok "with a slide added before the live one, Update screen keeps the live slide up and marks it, not the one now in its old place" \
+  || fail "Update screen after a slide was added before the live one: the engine shows $(live_words) at $(live_at), the note $(ui edit-insert liveSay)"
+ask edit-insert-undo 'd.$("#edUndo").click();d.$("#edUndo").click();await d.until(s=>s.edRows.length===4&&s.saved==="Saved");d.$("#edUpdate").click();await d.hold(300)'
+update_to 1 "the live slide after an undo" && ok "undoing that slide, Update screen still shows the live one" || fail "Update screen after an undo: the engine shows $(live_words) at $(live_at)"
+ask edit-moved 'const t=d.$("#edText"),put=(v)=>{t.value=v;t.dispatchEvent(new Event("input",{bubbles:true}))};d.$("#edAsText").click();const all=t.value,one="Tide is turning, hear us call\nNo one sails alone\n\n";put(all.replace(one,""));put(all.replace(one,"").replace("[Verse 1]\n","[Verse 1]\n"+one));await d.until(s=>s.saved==="Saved");d.$("#edUpdate").click();await d.hold(300)'
+update_to 0 "the live slide cut and pasted first" && ok "the live slide cut and pasted in the song as text is the one Update screen shows" || fail "Update screen after a cut and paste as text: the engine shows $(live_words) at $(live_at), the app $(ui edit-moved edRows)"
+ask edit-moved-undo 'd.$("#edUndo").click();if(d.$("#edAsText").getAttribute("aria-pressed")==="true")d.$("#edAsText").click();await d.until(s=>s.saved==="Saved"&&s.edRows[1].includes("Tide"))'
+"$cli" live cue '{"kind":"song","song":"harbour-lights"}' --slide 4 >> "$log" 2>&1
+ask edit-again 'await d.until(()=>liveCue()?.index===4);d.$("#edUpdate").click();await d.hold(500)'
+[ "$(live_at)" = 4 ] && ok "Update screen on a chorus sung a second time keeps the second one live, not the first" || fail "Update screen on the second chorus put slide $(live_at) live"
+words_off() { "$cli" live status | python3 -I -c 'import json,sys; print(sorted(k for k, v in json.load(sys.stdin).get("screens", {}).get("look", {}).get("words_cleared", {}).items() if v))'; }
+setup_to /dev/null "$cli" run '{"area":"live","type":"set_look","words_cleared":{"audience":true,"stream":true}}'
+ask edit-cleared 'await d.until(()=>wordsCleared());d.$("#edUpdate").click();await d.hold(500)'
+wait_for --within 10 "the words to stay cleared" '[ "$(words_off)" = "['"'audience', 'stream'"']" ]' words_off \
+  && ok "Update screen leaves words that were cleared off the screens" || fail "Update screen with the words cleared: off on $(words_off)"
+"$cli" live cue '{"kind":"song","song":"harbour-lights"}' --slide 1 >> "$log" 2>&1
+ask edit-gone 'await d.until(()=>liveCue()?.index===1);d.$$("#elist .erow")[1].click();document.activeElement?.blur();document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Delete",bubbles:true}));await d.until(s=>s.edRows.length===3&&s.saved==="Saved")'
+ask edit-gone-undo 'd.$("#edUndo").click();await d.until(s=>s.edRows.length===4&&s.saved==="Saved");d.$$("#elist .erow")[1].click()'
+[ "$(ui edit-gone edUpdate)" = True ] && [ "$(ui edit-gone-undo edUpdate)" = False ] && [ "$(live_at) $(live_words)" = "1 $typed" ] \
+  && ok "with the live slide deleted Update screen is off, and it's back on once that's undone" || fail "deleting the live slide: Update off $(ui edit-gone edUpdate) then $(ui edit-gone-undo edUpdate), the engine shows $(live_words) at $(live_at)"
 ask edit-words 'd.$("#edScreens [data-ls=words]").click();await d.until(s=>s.edScreen==="Words overlay")'
 [ "$(ui edit-type edScreen)" = Audience ] && [ "$(ui edit-words edLook)" = "flex-end 3.333333cqw true" ] && [ "$(ui edit-words canvas)" = $'Tide is turning, hear us call\nNo one sails alone' ] && [[ "$(ui edit-words edNote)" == "Words only"* ]] \
   && ok "Words overlay shows the slide's words as the stream gets them, in the lower-third look over a checkerboard" || fail "the Words overlay view: $(cat "$evidence/edit-words.json")"
@@ -501,7 +529,7 @@ ask edit-stage-next 'const was=d.snap("x").stageView;d.$$("#elist .erow")[0].cli
   || fail "the Stage view: $(head -c 400 "$evidence/edit-stage.json") then $(head -c 400 "$evidence/edit-stage-next.json")"
 ask edit-stage-back 'd.$$("#elist .erow")[1].click();await d.until(s=>s.stageView!=="")'
 ask edit-audience 'd.$("#edScreens [data-ls=audience]").click();await d.until(s=>s.edScreen==="Audience")'
-ask edit-group 'd.$("#addSlide").click();await d.until(s=>s.saved==="Saved");d.$$("#edGroups .gbtn").find(b=>b.textContent==="Bridge").click();await d.until(s=>s.saved==="Saved")'
+ask edit-group "$new_slide"'await d.until(s=>s.saved==="Saved");d.$$("#edGroups .gbtn").find(b=>b.textContent==="Bridge").click();await d.until(s=>s.saved==="Saved")'
 [[ "$(song_parts)" == *"; bridge='New slide' ['verse-1', 'chorus', 'verse-2', 'chorus', 'bridge'] "* ]] && [ "$(ui edit-group edRows)" = '["Verse 1|Lanterns on the harbour wall\nCalling every boat home", "Verse 1|Tide is turning, hear us call\nNo one sails alone", "Chorus|Bring us in, bring us in\nTo the light upon the shore", "Verse 2|Morning breaks on quiet sails\nRopes are coiled and stowed", "Bridge|New slide"]' ] \
   && ok "+ Slide adds one, and moving it to Bridge starts that group at the end of the arrangement" || fail "after adding a slide and moving it to Bridge the engine has $(song_parts), the app $(ui edit-group edRows)"
 ask edit-theme 'd.$$("#edThemes .theme").find(b=>b.getAttribute("aria-pressed")!=="true").click();await d.until(s=>s.saved==="Saved")'
@@ -541,8 +569,8 @@ ask text-type 'const t=d.$("#edText");t.focus();t.value="[Verse 1]\nLanterns on 
 [[ "$(song_parts)" == "verse-1='Lanterns on the harbour wall\nCalling every boat home\n\nTide is turning, hear us call\nNo one sails alone'; chorus='Bring us in, bring us in\nTo the light upon the shore'; verse-2='Morning breaks on quiet water\nRopes are coiled and stowed\n\nGulls are calling overhead'; tag='Home at last'; verse-3='Gulls are crying over the bay\nLanterns lead the way' ['verse-1', 'chorus', 'verse-2', 'chorus', 'verse-3', 'tag'] "* ]] \
   && ok "typing the song as text rebuilds its slides and groups: a blank line starts a slide, [Tag] starts a group, and a dropped group leaves the arrangement" \
   || fail "after typing the song as text the engine has $(song_parts), the app $(ui text-type edRows)"
-[ "$(song_chords)" = "[None, '[C]Bring us in, [G]bring us in\\nTo the [D]light upon the [G]shore', None, None, None]" ] \
-  && ok "the chorus, whose words didn't change, keeps its chords" || fail "after typing the song as text the sections' chords are $(song_chords)"
+[ "$(song_chords)" = "[$kept_chords, None, None, None]" ] \
+  && ok "the verse and the chorus keep their chords" || fail "after typing the song as text the sections' chords are $(song_chords)"
 ask text-off 'd.$("#edAsText").click();await d.until(s=>s.edText===""&&s.canvas!=="")'
 ask edit-done 'd.$("#edDone").click();await d.until(s=>!s.edit&&s.slides.length===8)'
 [ "$(ui edit-done labels)" = '["Verse 1", "Verse 1", "Chorus", "Verse 2", "Verse 2", "Chorus", "Verse 3", "Tag"]' ] && [[ "$(ui edit-done slides)" == '["1Lanterns on the harbour wall", "2Tide is turning, hear us call", '* ]] \
@@ -550,7 +578,7 @@ ask edit-done 'd.$("#edDone").click();await d.until(s=>!s.edit&&s.slides.length=
 
 # A volunteer finds a deleted picture before the service does: the shelf badges it and its playlist,
 # opening it says the file is missing, and Relink… brings the picked file back under its own id.
-"$cli" media delete red > /dev/null 2>> "$log"
+"$cli" media delete red --anyway > /dev/null 2>> "$log"
 start_app missing -- -AppleLanguages "(en-US)" -AppleLocale en_US
 ask missing "$(shelf playlists)await d.until(s=>s.rows.length>0&&s.segBadges.length>0);"
 [ "$(ui missing segBadges)" = '["1 missing"]' ] && [ "$(ui missing badges)" = '["", "", "Missing", ""]' ] \
@@ -589,6 +617,9 @@ start_app fill -- -AppleLanguages "(en-US)" -AppleLocale en_US
 ask fill-offer "$(shelf playlists)await d.until(s=>s.groups.includes(\"Easter Plan2 to fill\"));$(pick "Sermon")"'await d.until(s=>s.fillBtn);d.$("#fillBtn").click();await d.until(s=>s.fills.length>0);d.report({tag:"dom-fill",html:document.documentElement.outerHTML,w:innerWidth,h:innerHeight})'
 [[ "$(ui fill-offer fills)" == '["Sermon.pptx · Media", '* ]] \
   && ok "Fill with… on the Sermon placeholder offers the library with Sermon.pptx first" || fail "the fill offer: $(cat "$evidence/fill-offer.json")"
+ask fill-find 'd.type("#fillFind","harb");await d.until(s=>s.fills.length===1)'
+[ "$(ui fill-find fills)" = '["Harbour Lights · Song"]' ] && ok "and typing in its Find leaves only what matches" || fail "finding in the fill offer: $(cat "$evidence/fill-find.json")"
+ask fill-all 'd.type("#fillFind","");await d.until(s=>s.fills.length>1)'
 ask filled 'd.$("#fillList button").click();await d.until(s=>s.cueEmpty===""&&s.toast.startsWith("Filled"));d.report({tag:"dom-filled",html:document.documentElement.outerHTML,w:innerWidth,h:innerHeight})'
 plan_items() { "$cli" playlist show plan < /dev/null 2>> "$log" | python3 -I -c 'import json,sys; print([(c["kind"], c.get("media") or c.get("title")) for c in json.load(sys.stdin)["items"]])'; }
 [ "$(plan_items)" = "[('placeholder', 'Unknown Hymn'), ('media', 'sermon')]" ] && [ "$(ui filled toast)" = "Filled Sermon with Sermon.pptx" ] \
@@ -625,8 +656,8 @@ print("same" if len(old) == 1 and len(new) == 1 and new[0]["id"] != "last-week" 
 start_app per-kept
 ask per-kept 'await d.until(s=>s.link==="up"&&s.per==="1")'
 ask per-fit 'd.$("#perSlide [data-per=\"\"]").click();await d.until(s=>s.per==="")'
-wait_for 'the engine to clear Per slide' '[ "$("$cli" settings show 2>> "$log")" = "{\"logo\":\"red\"}" ]'
-[ "$(cat "$evidence/settings-one.json")" = '{"verses_per_slide":1,"logo":"red"}' ] && [ "$(ui per-kept per)" = 1 ] && [ "$("$cli" settings show 2>> "$log")" = '{"logo":"red"}' ] \
+wait_for 'the engine to clear Per slide' '[ "$("$cli" settings show 2>> "$log")" = "{\"bible\":\"loop\",\"logo\":\"red\"}" ]'
+[ "$(cat "$evidence/settings-one.json")" = '{"verses_per_slide":1,"bible":"loop","logo":"red"}' ] && [ "$(ui per-kept per)" = 1 ] && [ "$("$cli" settings show 2>> "$log")" = '{"bible":"loop","logo":"red"}' ] \
   && ok "Per slide is kept in the engine's settings: 1 verse comes back pressed after a restart, and As many as fit clears it, leaving the logo" \
   || fail "Per slide setting: the engine kept $(cat "$evidence/settings-one.json"), after a restart the app pressed $(ui per-kept per), then $("$cli" settings show 2>&1)"
 
@@ -647,5 +678,21 @@ song = json.load(open(sys.argv[1]))
 assert song["title"] == "Morning Lantern", song
 assert song["sections"] == [{"id": "verse-1", "text": "Light the morning\nLead us home\n\nSecond made-up slide"}], song
 PY
+
+# The same chorus typed twice as two groups: once the live one is fixed, only the other has the words on screen.
+setup python3 -I -c 'import json,sys; json.dump({"id":"twice","title":"Twice Song","sections":[{"id":"chorus-1","text":"Bring us inn"},{"id":"verse-1","text":"Verse words"},{"id":"chorus-2","text":"Bring us inn"}]},open(sys.argv[1],"w"))' "$files/twice.json"
+setup_to /dev/null "$cli" song add "$files/twice.json"
+typed="'Bring us in'"
+fix='const t=d.$("#canvas .txt");t.focus();t.textContent="Bring us in";t.dispatchEvent(new Event("input",{bubbles:true}));await d.until(s=>s.saved==="Saved");'
+reopen='d.$("#edDone").click();await d.until(s=>!s.edit&&s.slides.length>2);d.$("#editBtn").click();await d.until(s=>s.edit&&s.edRows.length>2);'
+ask twin-edit "$(shelf songs)"'await d.until(s=>s.rows.some(r=>r.startsWith("Twice Song")));'"$(pick "Twice Song")"'await d.until(s=>s.slides.length===3);d.$$("#cueSlides .card")[0].click();await d.until(s=>s.live===0);d.$("#editBtn").click();await d.until(s=>s.edRows.length===3);'"$fix$reopen"'d.$("#edUpdate").click();await d.hold(300)'
+update_to 0 "the fixed chorus after reopening the editor" && [ "$(ui twin-edit liveSay)" = True ] \
+  && ok "with the live chorus fixed and the editor opened again, Update screen shows it, not its twin" || fail "Update screen on a reopened song: the engine shows $(live_words) at $(live_at), the app $(cat "$evidence/twin-edit.json")"
+ask twin-quick 'd.$("#edDone").click();const song=await invoke("song",{id:"twice"});song.sections[0].text="Bring us inn";await invoke("song_replace",{song});loadSlides(app.pick.cue);await d.until(s=>!s.edit&&s.slides[0]==="1Bring us inn");d.$$("#cueSlides .card")[0].click();await d.until(s=>s.live===0&&liveCue().slide.text==="Bring us inn");quickEdit(0);d.type("#quickText","Bring us in");d.$("#quickLater").click();await d.until(s=>s.slides[0]==="1Bring us in");d.$("#editBtn").click();await d.until(s=>s.edit&&s.edRows.length===3);d.$$("#elist .erow")[0].click();'"$new_slide"'await d.until(s=>s.edRows.length===4&&s.saved==="Saved");'"$reopen"'d.$("#edUpdate").click();await d.hold(300)'
+update_to 0 "the chorus fixed by Quick edit" \
+  && ok "with it fixed by Quick edit and a slide added after it in the editor, Update screen still shows it, not its twin" || fail "Update screen after a Quick edit: the engine shows $(live_words) at $(live_at), the app $(cat "$evidence/twin-quick.json")"
+ask twin-gone 'd.$$("#elist .erow")[0].click();document.activeElement?.blur();document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"Delete",bubbles:true}));await d.until(s=>s.edRows.length===3&&s.saved==="Saved");'"$reopen"
+[ "$(ui twin-gone edUpdate)" = True ] && [ "$(ui twin-gone liveSay)" = False ] \
+  && ok "with the live chorus deleted and the editor opened again, Update screen is off rather than aimed at another slide" || fail "reopening after the live slide was deleted: $(cat "$evidence/twin-gone.json")"
 
 finish

@@ -8,7 +8,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::command::{Command, LiveCmd};
-use crate::library::{Label, MacroId};
+use crate::library::{Cue, Label, MacroId};
 use crate::routes;
 
 pub const MACROS_MAX: usize = 100;
@@ -27,6 +27,17 @@ pub struct Macro {
 #[serde(deny_unknown_fields)]
 pub struct MacroList {
     pub macros: Vec<Macro>,
+}
+
+/// A macro an item or slide set off as it went live that didn't finish.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct MacroStopped {
+    pub r#macro: MacroId,
+    /// Which step was refused and why, or that the macro is gone.
+    pub detail: String,
+    /// How many have stopped since the engine started, so the same one stopping again shows.
+    pub count: u32,
 }
 
 /// The macro a `run_macro` runs.
@@ -53,6 +64,17 @@ impl MacroSteps {
     #[must_use]
     pub fn commands(&self) -> &[Command] {
         &self.0
+    }
+
+    /// The items its steps put up, each with its step's place.
+    pub fn cues_mut(&mut self) -> impl Iterator<Item = (usize, &mut Cue)> {
+        self.0
+            .iter_mut()
+            .enumerate()
+            .filter_map(|(at, command)| match command {
+                Command::Live(LiveCmd::ShowCue(show)) => Some((at, &mut show.cue)),
+                Command::Live(_) => None,
+            })
     }
 }
 
