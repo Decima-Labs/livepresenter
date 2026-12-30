@@ -13,6 +13,8 @@ use livepresenter_api::{Live, State, client::Client, client::ClientError};
 use serde::Serialize;
 use tauri::AppHandle;
 
+pub const CHECK: &str = "check-updates";
+
 const QUIET: Duration = Duration::from_secs(30);
 const ENGINE_STOP: Duration = Duration::from_secs(20);
 
@@ -29,6 +31,8 @@ pub struct Updates {
 }
 
 pub fn start(_app: &AppHandle) {}
+
+pub async fn check(_app: &AppHandle, _asked: bool) {}
 
 #[tauri::command]
 pub fn update_status(updates: tauri::State<'_, Updates>) -> Status {
