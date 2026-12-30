@@ -19,7 +19,9 @@ use livepresenter_api::{LIBRARY_BODY_MAX_BYTES, ProblemCode, Scope, routes};
 use super::in_use::Anyway;
 use super::macro_routes::unpointable;
 use super::touches::{Item, Stored, Touches, refusal};
-use super::{Access, Shared, forbidden, guarded, media_routes, object_body, problem};
+use super::{
+    Access, Shared, guarded, media_routes, object_body, problem, timeline_action_forbidden,
+};
 use crate::merge::MergeFault;
 use crate::shelf::StoreError;
 use crate::tokens::Caller;
@@ -217,7 +219,7 @@ fn timeline_actions(shared: &Shared, caller: &Caller, song: &Song) -> Option<Res
     song.timeline.as_ref()?.cues.iter().find_map(|cue| {
         cue.action
             .as_ref()
-            .and_then(|command| forbidden(shared, caller, command))
+            .and_then(|command| timeline_action_forbidden(shared, caller, command))
     })
 }
 

@@ -1940,12 +1940,20 @@ async fn or_waiting(
 }
 
 /// Why the caller's token may not send the command, if it may not.
-pub(super) fn forbidden(shared: &Shared, caller: &Caller, command: &Command) -> Option<Response> {
+fn forbidden(shared: &Shared, caller: &Caller, command: &Command) -> Option<Response> {
     let scope = command.required_scope();
     if !caller.grant.allows(scope) {
         return Some(scope_missing(caller, scope));
     }
     unarmed_agent(shared, caller, scope.agents_need_arm()?)
+}
+
+pub(super) fn timeline_action_forbidden(
+    shared: &Shared,
+    caller: &Caller,
+    command: &Command,
+) -> Option<Response> {
+    forbidden(shared, caller, command)
 }
 
 /// Refuses a command while this Mac follows its main, whose screens it shows until a person takes over.

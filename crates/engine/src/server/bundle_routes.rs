@@ -188,7 +188,9 @@ async fn import(
                             song.timeline.as_ref()?.cues.iter().find_map(|cue| {
                                 cue.action
                                     .as_ref()
-                                    .and_then(|command| super::forbidden(&library, &by, command))
+                                    .and_then(|command| {
+                                        super::timeline_action_forbidden(&library, &by, command)
+                                    })
                             })
                         })
                     })

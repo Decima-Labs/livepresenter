@@ -358,7 +358,6 @@ async fn tick(shared: &Shared, turn: Option<&Turn>) {
                 inner.fired_through = None;
                 inner.audio_origin_ms = 0;
                 inner.timecode_ms = Some(0);
-                position_ms = 0;
                 looped = true;
             } else {
                 inner.transport.pause(clock);
