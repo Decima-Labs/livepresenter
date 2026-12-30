@@ -295,6 +295,7 @@
       <div class="edlabel"><h3><label for="edLabel">Label</label></h3><input class="input" id="edLabel" maxlength="200" spellcheck="true" placeholder="Such as Bridge ×2 or Key change"><span class="small">Shown on this slide in Run, never on a screen.</span></div>
       <div class="edlabel"><h3><label for="edNote">Stage notes</label></h3><textarea class="input" id="edNote" rows="3" maxlength="2000" spellcheck="true" placeholder="Such as Band drops out or Pastor prays"></textarea><span class="small">Shown in the stage screen's Notes box while this slide is live, never to the audience.</span></div>
       <div class="edlabel"><h3><label for="edMacro">Macro</label></h3><select class="input" id="edMacro"><option value="">No macro</option></select><span class="small">Runs each time this slide goes live, such as starting the sermon timer.</span></div>
+      <div class="edlabel"><h3><label for="edDmxLook">Lighting look</label></h3><input class="input" id="edDmxLook" autocomplete="off" spellcheck="false" placeholder="No look"><span class="small">Recalled over Art-Net or sACN each time this slide goes live. A missing node never holds the slide.</span></div>
       <div class="edlabel"><h3>MIDI</h3><div class="fields"><div class="field"><label for="edMidiKind">Message</label><select class="input" id="edMidiKind"><option value="">None</option><option value="note_on">Note on</option><option value="note_off">Note off</option><option value="program">Program change</option><option value="control">Control change</option><option value="mmc">MMC</option></select></div><div class="field"><label for="edMidiNumber">Number</label><input class="input" type="number" id="edMidiNumber" min="0" max="127"></div><div class="field"><label for="edMidiChannel">Channel</label><input class="input" type="number" id="edMidiChannel" min="1" max="16" placeholder="1"></div><div class="field"><label for="edMidiValue">Value</label><input class="input" type="number" id="edMidiValue" min="0" max="127"></div><div class="field"><label for="edMidiMmc">MMC</label><select class="input" id="edMidiMmc"><option value="play">Play</option><option value="stop">Stop</option><option value="pause">Pause</option><option value="record">Record</option><option value="rewind">Rewind</option><option value="fast_forward">Fast forward</option></select></div></div><span class="small">Sent to the chosen MIDI output each time this slide goes live. A missing or slow device never holds the slide.</span></div>
       <div><label class="small"><input type="checkbox" id="edOff"> Disable this slide</label><p class="small">It stays in the song, dimmed in Run. Next and Back skip it.</p></div>
       <div><h3>Group</h3><div class="groups" id="edGroups"></div></div>
@@ -593,6 +594,18 @@
             <button class="btn sm primary" type="submit" id="midiAdd">Add</button></div>
         </form>
         <span class="err" id="midiErr" role="alert" hidden></span>
+        <form class="kvlist boxed" id="dmxForm">
+          <div><span class="k grow">DMX</span><span class="v">Art-Net or sACN, off until a host is set</span></div>
+          <div class="fields"><div class="field"><label for="dmxProtocol">Protocol</label><select class="input" id="dmxProtocol"><option value="artnet">Art-Net</option><option value="sacn">sACN</option></select></div>
+            <div class="field"><label for="dmxHost">Host</label><input class="input" id="dmxHost" autocomplete="off" spellcheck="false" placeholder="192.168.1.20"></div>
+            <div class="field"><label for="dmxUniverse">Universe</label><input class="input" type="number" id="dmxUniverse" min="0" max="32767" placeholder="0"></div>
+            <button class="btn sm primary" type="submit" id="dmxSave">Save</button></div>
+          <div class="fields"><div class="field"><label for="dmxLook">Look</label><input class="input" id="dmxLook" autocomplete="off" spellcheck="false" placeholder="verse"></div>
+            <div class="field"><label for="dmxChannel">Channel</label><input class="input" type="number" id="dmxChannel" min="1" max="512"></div>
+            <div class="field"><label for="dmxValue">Value</label><input class="input" type="number" id="dmxValue" min="0" max="255"></div>
+            <button class="btn sm" type="button" id="dmxLookAdd">Add look</button></div>
+        </form>
+        <span class="err" id="dmxErr" role="alert" hidden></span>
         <div class="kvlist boxed" id="bandForm" hidden>
           <div><span class="k grow">Band tracks</span><span class="v" id="bandState"></span><button class="btn sm" type="button" id="bandToggle">Turn off</button></div>
           <div><span class="v grow">Playback, Prime or Ableton Live, set up to run ProPresenter's slides from its MIDI Map at note 0, runs these unchanged. Send its MIDI here over a network session or the IAC bus.</span></div>

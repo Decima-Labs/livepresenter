@@ -564,6 +564,22 @@ impl Client {
         .read_json()?)
     }
 
+    pub fn dmx(&self) -> Result<crate::dmx::DmxSettings, ClientError> {
+        self.get_json(routes::DMX)
+    }
+
+    pub fn dmx_set(
+        &self,
+        settings: &crate::dmx::DmxSettings,
+    ) -> Result<crate::dmx::DmxSettings, ClientError> {
+        Ok(accept(
+            self.authorized(self.agent.put(format!("{}{}", self.base, routes::DMX)))
+                .send_json(settings)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
     pub fn follow(&self) -> Result<crate::follow::FollowStatus, ClientError> {
         self.get_json(routes::FOLLOW)
     }

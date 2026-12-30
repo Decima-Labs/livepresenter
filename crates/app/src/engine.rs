@@ -407,6 +407,19 @@ pub fn midi(engine: tauri::State<'_, Engine>) -> Result<MidiStatus, Fault> {
 }
 
 #[tauri::command(async)]
+pub fn dmx(engine: tauri::State<'_, Engine>) -> Result<livepresenter_api::dmx::DmxSettings, Fault> {
+    Ok(engine.client()?.dmx()?)
+}
+
+#[tauri::command(async)]
+pub fn dmx_set(
+    engine: tauri::State<'_, Engine>,
+    settings: livepresenter_api::dmx::DmxSettings,
+) -> Result<livepresenter_api::dmx::DmxSettings, Fault> {
+    Ok(engine.client()?.dmx_set(&settings)?)
+}
+
+#[tauri::command(async)]
 pub fn midi_set(
     engine: tauri::State<'_, Engine>,
     triggers: MidiTriggers,

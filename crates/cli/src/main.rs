@@ -3,6 +3,7 @@
 mod audio;
 mod bibles;
 mod decklink;
+mod dmx;
 mod follow;
 mod inputs;
 mod install;
@@ -157,6 +158,9 @@ enum Action {
     /// MIDI in: a note or program change from a pad or keyboard on this Mac runs a stored macro
     #[command(subcommand)]
     Midi(midi::MidiAction),
+    /// DMX out: Art-Net or sACN channel values and named lighting looks
+    #[command(subcommand)]
+    Dmx(dmx::DmxAction),
     /// Following the singer: the sound input and channel the lead vocal arrives on, such as Dante
     #[command(subcommand)]
     Singer(singer::SingerAction),
@@ -1154,6 +1158,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Remote(action) => remote::run(&action, client)?,
         Action::Network(action) => network::run(&action, client)?,
         Action::Midi(action) => midi::run(&action, client)?,
+        Action::Dmx(action) => dmx::run(&action, client)?,
         Action::Singer(action) => singer::run(action, client)?,
         Action::Record(action) => record::run(action, client)?,
         Action::Stream(action) => stream::run(action, client)?,

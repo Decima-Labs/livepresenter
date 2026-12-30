@@ -1940,6 +1940,75 @@
                 "type": "object"
               },
               {
+                "properties": {
+                  "channels": {
+                    "items": {
+                      "$ref": "#/components/schemas/DmxChannel"
+                    },
+                    "type": "array"
+                  },
+                  "host": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "port": {
+                    "format": "uint16",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "protocol": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/DmxProtocol"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "type": {
+                    "const": "send_dmx",
+                    "type": "string"
+                  },
+                  "universe": {
+                    "format": "uint16",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "type",
+                  "channels"
+                ],
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "look": {
+                    "$ref": "#/components/schemas/Label"
+                  },
+                  "type": {
+                    "const": "recall_look",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "look"
+                ],
+                "type": "object"
+              },
+              {
                 "description": "Holds the audience and stream screens on the frame they show now.",
                 "properties": {
                   "type": {
@@ -3439,6 +3508,104 @@
           "windows",
           "canvas"
         ],
+        "type": "object"
+      },
+      "DmxChannel": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "format": "uint16",
+            "maximum": 512,
+            "minimum": 1,
+            "type": "integer"
+          },
+          "value": {
+            "format": "uint8",
+            "maximum": 255,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "channel",
+          "value"
+        ],
+        "type": "object"
+      },
+      "DmxLook": {
+        "additionalProperties": false,
+        "properties": {
+          "channels": {
+            "items": {
+              "$ref": "#/components/schemas/DmxChannel"
+            },
+            "type": "array"
+          },
+          "id": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "channels"
+        ],
+        "type": "object"
+      },
+      "DmxProtocol": {
+        "enum": [
+          "artnet",
+          "sacn"
+        ],
+        "type": "string"
+      },
+      "DmxSettings": {
+        "additionalProperties": false,
+        "properties": {
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "looks": {
+            "items": {
+              "$ref": "#/components/schemas/DmxLook"
+            },
+            "type": "array"
+          },
+          "port": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "protocol": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DmxProtocol"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "universe": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
         "type": "object"
       },
       "Duplex": {
@@ -7190,6 +7357,18 @@
         "minimum": 5,
         "type": "integer"
       },
+      "RecallLook": {
+        "additionalProperties": false,
+        "properties": {
+          "look": {
+            "$ref": "#/components/schemas/Label"
+          }
+        },
+        "required": [
+          "look"
+        ],
+        "type": "object"
+      },
       "RecordFeed": {
         "description": "The screen a recording takes its picture from.",
         "oneOf": [
@@ -7769,6 +7948,12 @@
             ],
             "description": "The colour of the group's label in the editor and on the operator's slides."
           },
+          "dmx": {
+            "items": {
+              "$ref": "#/components/schemas/SlideDmx"
+            },
+            "type": "array"
+          },
           "id": {
             "$ref": "#/components/schemas/SectionId"
           },
@@ -7883,6 +8068,55 @@
         },
         "required": [
           "position_ms"
+        ],
+        "type": "object"
+      },
+      "SendDmx": {
+        "additionalProperties": false,
+        "properties": {
+          "channels": {
+            "items": {
+              "$ref": "#/components/schemas/DmxChannel"
+            },
+            "type": "array"
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "port": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "protocol": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/DmxProtocol"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "universe": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "channels"
         ],
         "type": "object"
       },
@@ -8873,6 +9107,37 @@
             "type": "object"
           }
         ]
+      },
+      "SlideDmx": {
+        "additionalProperties": false,
+        "properties": {
+          "channels": {
+            "items": {
+              "$ref": "#/components/schemas/DmxChannel"
+            },
+            "type": "array"
+          },
+          "look": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Label"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "slide": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slide"
+        ],
+        "type": "object"
       },
       "SlideLabel": {
         "additionalProperties": false,
@@ -12002,6 +12267,74 @@
         "summary": "Send the audience screen, the stream screen and the keyed Words Overlay over NDI under the names given, and stop sending any left out; the choice is kept across restarts",
         "x-cli": "output ndi set",
         "x-scope": "outputs:admin"
+      }
+    },
+    "/v1/dmx": {
+      "get": {
+        "operationId": "dmx_status",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DmxSettings"
+                }
+              }
+            },
+            "description": "The DMX output and lighting looks"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Read the DMX output and the named lighting looks",
+        "x-cli": "dmx status",
+        "x-scope": "library:read"
+      },
+      "put": {
+        "operationId": "dmx_set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DmxSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DmxSettings"
+                }
+              }
+            },
+            "description": "The DMX output and lighting looks"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Replace the DMX output and the named lighting looks; they are kept across restarts",
+        "x-cli": "dmx set",
+        "x-scope": "library:write"
       }
     },
     "/v1/follow": {
@@ -16184,6 +16517,46 @@
         "x-scope": "live:control"
       }
     },
+    "/v1/live/recall-look": {
+      "post": {
+        "operationId": "live_recall_look",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecallLook"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Queue a named lighting look over Art-Net or sACN; the screens do not wait for the node",
+        "x-cli": "dmx recall",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/live/reset-timer": {
       "post": {
         "operationId": "live_reset_timer",
@@ -16301,6 +16674,46 @@
         },
         "summary": "Move the video on the audience screens to a point in it",
         "x-cli": "live seek",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/send-dmx": {
+      "post": {
+        "operationId": "live_send_dmx",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendDmx"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Queue DMX channel values over Art-Net or sACN; the screens do not wait for the node",
+        "x-cli": "dmx send",
         "x-scope": "live:control"
       }
     },

@@ -9,6 +9,7 @@ mod bibles;
 mod bundles;
 mod decklink;
 mod displays;
+mod dmx;
 mod duplicates;
 mod ffmpeg;
 mod follow;

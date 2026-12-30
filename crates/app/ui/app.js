@@ -4620,6 +4620,8 @@ const MACRO_STEP_KINDS = [
   // Screen + cut/dissolve (and the other Live column styles), as Screens' Transition popover sends.
   { type: "set_transition", label: "Set transition", needs: "screen" },
   { type: "send_midi", label: "Send MIDI", needs: "midi" },
+  { type: "send_dmx", label: "Send DMX", needs: "dmx" },
+  { type: "recall_look", label: "Recall lighting look", needs: "dmxlook" },
 ];
 
 function macroStepKind(type) {
@@ -4688,6 +4690,8 @@ function stepCommand(step) {
     if (command.kind === "note_on" || command.kind === "control") command.value = step.value ?? 127;
     if (step.device) command.device = step.device;
   }
+  if (kind.needs === "dmx") command.channels = step.channels ?? [{ channel: 1, value: 255 }];
+  if (kind.needs === "dmxlook") command.look = step.look ?? "";
   if (kind.needs === "layer") {
     // Match LiveCmd ClearLayers: `"all"`, or a one-layer list for slide / media / audio.
     if (step.layers !== "stored") command.layers = step.layers === "all" ? "all" : [step.layers];
@@ -5015,6 +5019,12 @@ async function addMacroStep() {
     step.channel = 1;
     step.number = 60;
     step.value = 127;
+  }
+  if (kind.needs === "dmx") {
+    step.channels = [{ channel: 1, value: 255 }];
+  }
+  if (kind.needs === "dmxlook") {
+    step.look = "";
   }
   app.macDraft.steps = [...app.macDraft.steps, step];
   app.drawn.macros = "";
