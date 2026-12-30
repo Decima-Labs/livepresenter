@@ -65,7 +65,7 @@ def pro6(attributes, lead="", nested=0, root_ns=0, siblings=0, title="Flood Hymn
     opens = "".join(f'<e xmlns:p{i}="u">' for i in range(nested))
     return (
         f'<?xml version="1.0" encoding="utf-8"?>\n{lead}<RVPresentationDocument height="768" width="1024" versionNumber="600" '
-        f'CCLISongTitle="{title}" selectedArrangementID="" {many} {root}>' 
+        f'CCLISongTitle="{title}" selectedArrangementID="" {many} {root}>'
         '<array rvXMLIvarName="groups"><RVSlideGrouping name="Verse 1" uuid="G-1" color="0 0 0 0"><array rvXMLIvarName="slides">'
         '<RVDisplaySlide backgroundColor="0 0 0 1" UUID="S-1" notes="" label=""><array rvXMLIvarName="cues"/>'
         '<array rvXMLIvarName="displayElements"><RVTextElement displayName="Default" UUID="E-1" typeID="0">'
