@@ -341,7 +341,7 @@ async fn tick(shared: &Shared, turn: Option<&Turn>) {
         let Some(timeline) = inner.timeline.clone() else {
             return;
         };
-        let mut position_ms = position_at(shared, &inner, clock);
+        let position_ms = position_at(shared, &inner, clock);
         let fired =
             livepresenter_api::timelines::due(&timeline.cues, inner.fired_through, position_ms)
                 .into_iter()
