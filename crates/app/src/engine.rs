@@ -27,7 +27,7 @@ use livepresenter_api::follow::{FollowSet, FollowStatus};
 use livepresenter_api::library::{
     BibleId, BibleList, Cue, LIBRARY_ID_MAX_CHARS, Label, MEDIA_FILE_MAX_BYTES,
     MEDIA_PDF_MAX_BYTES, MacroId, MediaId, MediaList, MediaSummary, MessageId, Playlist,
-    PlaylistId, PlaylistList, SlideList, SongId, SongList, TimerId, UsedBy,
+    PlaylistId, PlaylistList, SlideList, SongId, SongList, TemplateId, TimerId, UsedBy,
 };
 use livepresenter_api::looks::looks;
 use livepresenter_api::macros::{Macro, MacroList, MacroSteps};
@@ -39,6 +39,7 @@ use livepresenter_api::planning_center::{
     PlanningCenterImported, PlanningCenterLinks, PlanningCenterLive, PlanningCenterPlans,
     PlanningCenterStatus,
 };
+use livepresenter_api::playlist_templates::{PlaylistTemplateList, TemplateSave, TemplateUse};
 use livepresenter_api::playlists::{
     PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistName, PlaylistReplace, PlaylistTheme,
 };
@@ -1203,6 +1204,75 @@ fn id_stem(name: &str, fallback: &str) -> String {
     } else {
         stem.to_owned()
     }
+}
+
+#[tauri::command(async)]
+pub fn playlist_templates(engine: tauri::State<'_, Engine>) -> Result<PlaylistTemplateList, Fault> {
+    Ok(engine.client()?.playlist_templates()?)
+}
+
+#[tauri::command(async)]
+pub fn playlist_template_save(
+    engine: tauri::State<'_, Engine>,
+    playlist: PlaylistId,
+    name: String,
+) -> Result<livepresenter_api::playlist_templates::PlaylistTemplate, Fault> {
+    let name = label(name, "a template's name")?;
+    let client = engine.client()?;
+    let taken = client
+        .playlist_templates()?
+        .templates
+        .into_iter()
+        .map(|template| template.id.into())
+        .collect();
+    let id =
+        TemplateId::try_from(fresh_id(name.as_str(), &taken, "template")).map_err(|error| {
+            Fault::BadName {
+                detail: error.to_string(),
+            }
+        })?;
+    Ok(client.playlist_template_save(
+        &playlist,
+        &TemplateSave {
+            id,
+            name: Some(name),
+        },
+    )?)
+}
+
+#[tauri::command(async)]
+pub fn playlist_template_use(
+    engine: tauri::State<'_, Engine>,
+    template: TemplateId,
+    name: String,
+    folder: Option<String>,
+) -> Result<Playlist, Fault> {
+    let folder = folder
+        .map(|folder| label(folder, "a folder's name"))
+        .transpose()?;
+    let name = label(name, "a playlist's name")?;
+    let client = engine.client()?;
+    let taken = client
+        .playlists()?
+        .playlists
+        .into_iter()
+        .map(|playlist| playlist.id.into())
+        .collect();
+    let id =
+        PlaylistId::try_from(fresh_id(name.as_str(), &taken, "playlist")).map_err(|error| {
+            Fault::BadName {
+                detail: error.to_string(),
+            }
+        })?;
+    Ok(client.playlist_template_use(&template, &TemplateUse { id, name, folder })?)
+}
+
+#[tauri::command(async)]
+pub fn playlist_template_delete(
+    engine: tauri::State<'_, Engine>,
+    id: TemplateId,
+) -> Result<livepresenter_api::playlist_templates::PlaylistTemplate, Fault> {
+    Ok(engine.client()?.playlist_template_delete(&id)?)
 }
 
 /// Makes a playlist from the name the operator typed, holding `items`, in `folder` when given,

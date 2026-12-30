@@ -8,7 +8,10 @@ use anyhow::Result;
 use livepresenter_api::layouts::Items;
 use livepresenter_api::library::{
     Cue, Label, MacroId, MediaId, Playlist, PlaylistId, PlaylistList, PlaylistPlace, Slide, SongId,
-    SongList,
+    SongList, TemplateId,
+};
+use livepresenter_api::playlist_templates::{
+    PlaylistTemplate, PlaylistTemplateList, TEMPLATES_MAX, TemplateSave, TemplateUse,
 };
 use livepresenter_api::playlists::{
     PLAYLIST_ITEMS_MAX, PLAYLISTS_MAX, PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistReplace,
@@ -115,6 +118,7 @@ pub struct Songs {
     lyrics: ThemeId,
     library: Shelf<Song>,
     playlists: Shelf<Playlist>,
+    templates: Shelf<PlaylistTemplate>,
     pub(crate) places: Places,
     usage: Shelf<SongUse>,
     pub(crate) merges: Shelf<crate::merge::MergeRecord>,
@@ -146,6 +150,22 @@ impl Shelved for Playlist {
     fn fault(&self) -> Option<String> {
         (self.items.len() > PLAYLIST_ITEMS_MAX)
             .then(|| format!("a playlist holds at most {PLAYLIST_ITEMS_MAX} items"))
+    }
+}
+
+impl Shelved for PlaylistTemplate {
+    type Id = TemplateId;
+    const NOUN: &'static str = "playlist template";
+    const KEY: &'static str = "templates";
+    const MAX: usize = TEMPLATES_MAX;
+
+    fn id(&self) -> TemplateId {
+        self.id.clone()
+    }
+
+    fn fault(&self) -> Option<String> {
+        (self.items.len() > PLAYLIST_ITEMS_MAX)
+            .then(|| format!("a playlist template holds at most {PLAYLIST_ITEMS_MAX} items"))
     }
 }
 
@@ -182,6 +202,7 @@ impl Songs {
             lyrics: ThemeId::try_from(LYRICS_THEME.to_owned())?,
             library: Shelf::open(home.join(home::SONGS_FILE))?,
             playlists: Shelf::open(home.join(home::PLAYLISTS_FILE))?,
+            templates: Shelf::open(home.join(home::PLAYLIST_TEMPLATES_FILE))?,
             places: Places::default(),
             usage: Shelf::open(home.join(home::USAGE_FILE))?,
             merges: Shelf::open(home.join(home::SONG_MERGES_FILE))?,
@@ -430,9 +451,9 @@ impl Songs {
         (&self.library, &self.playlists)
     }
 
-    /// The files a backup holds: the songs, the playlists and the usage log.
-    pub fn kept(&self) -> [&dyn crate::backups::Kept; 3] {
-        [&self.library, &self.playlists, &self.usage]
+    /// The files a backup holds: the songs, the playlists, the templates and the usage log.
+    pub fn kept(&self) -> [&dyn crate::backups::Kept; 4] {
+        [&self.library, &self.playlists, &self.templates, &self.usage]
     }
 
     pub fn usage(&self) -> UsageList {
@@ -477,6 +498,63 @@ impl Songs {
 
     pub fn playlist_create(&self, playlist: Playlist) -> Result<Playlist, StoreError> {
         self.playlists.add(playlist)
+    }
+
+    pub fn templates(&self) -> PlaylistTemplateList {
+        PlaylistTemplateList {
+            templates: self.templates.all(),
+        }
+    }
+
+    pub fn template(&self, id: &TemplateId) -> Option<PlaylistTemplate> {
+        self.templates.find(id)
+    }
+
+    pub fn template_create(
+        &self,
+        template: PlaylistTemplate,
+    ) -> Result<PlaylistTemplate, StoreError> {
+        self.templates.add(template)
+    }
+
+    pub fn template_delete(&self, id: &TemplateId) -> Result<PlaylistTemplate, StoreError> {
+        self.templates.delete(id)
+    }
+
+    pub fn template_save(
+        &self,
+        playlist: &PlaylistId,
+        save: TemplateSave,
+    ) -> Result<PlaylistTemplate, StoreError> {
+        let playlist = self.playlist(playlist).ok_or_else(|| {
+            StoreError::Unknown(format!(
+                "no playlist is called {playlist}; see livepresenter playlist list"
+            ))
+        })?;
+        self.templates.add(PlaylistTemplate {
+            id: save.id,
+            name: save.name.unwrap_or(playlist.name),
+            items: playlist.items,
+            folder: playlist.folder,
+        })
+    }
+
+    pub fn template_use(
+        &self,
+        template: &TemplateId,
+        used: TemplateUse,
+    ) -> Result<Playlist, StoreError> {
+        let template = self.template(template).ok_or_else(|| {
+            StoreError::Unknown(format!(
+                "no playlist template is called {template}; see livepresenter playlist template list"
+            ))
+        })?;
+        self.playlists.add(Playlist {
+            id: used.id,
+            name: used.name,
+            items: template.items,
+            folder: used.folder.or(template.folder),
+        })
     }
 
     /// Changes the playlist in place; `change` refusing leaves it as it was.

@@ -90,6 +90,7 @@ mod planning_center_live;
 mod planning_center_routes;
 mod planning_center_sync;
 mod playlist_routes;
+mod playlist_template_routes;
 mod pro_midi;
 mod pro_remote;
 mod record_routes;
@@ -576,6 +577,7 @@ fn router(shared: Shared, door: Door) -> Router {
             ),
         );
     router = playlist_routes::routes(library_routes(router).merge(song_routes::routes()));
+    router = router.merge(playlist_template_routes::routes());
     router = router.merge(media_routes::routes());
     router = router.merge(pattern_routes::routes().merge(in_use::routes()));
     router = timer_routes::routes(message_routes::routes(bible_routes::routes(router)));
