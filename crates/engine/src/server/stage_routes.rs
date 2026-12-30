@@ -152,13 +152,17 @@ pub(super) async fn view(
         .stage_layout_of(screen)
         .and_then(|id| shared.stage_layouts.find(id));
     let timer = timer.or_else(|| layout.as_ref().and_then(|layout| layout.timer.clone()));
-    let timer = state
-        .timers
-        .into_iter()
-        .find(|reading| timer.as_ref().is_none_or(|id| *id == reading.timer));
+    let timers = state.timers.clone();
+    let timer = timers
+        .iter()
+        .find(|reading| timer.as_ref().is_none_or(|id| *id == reading.timer))
+        .cloned();
     let clock = jiff::ZonedDateTime::now().strftime("%-I:%M %p").to_string();
     let up_next = up_next(shared, &state.live);
     let video_left = video_left(shared, &state.live, state.video.as_ref());
+    let group = group_name(shared, &state.live);
+    let slides_left = slides_left(shared, &state.live);
+    let (pco_timer, pco_seconds) = pco_timer(shared, &state.live);
     Ok(StageView {
         current,
         next,
@@ -170,8 +174,72 @@ pub(super) async fn view(
         notes,
         up_next,
         video_left,
+        group,
+        slides_left,
+        timers,
+        pco_timer,
+        pco_seconds,
         boxes: layout.map(|layout| layout.boxes),
     })
+}
+
+fn group_name(shared: &Shared, live: &Live) -> Option<String> {
+    let Live::Cue { cue, index, .. } = live else {
+        return None;
+    };
+    match cue {
+        Cue::Song {
+            song, arrangement, ..
+        } => shared
+            .songs
+            .section_at(song, arrangement.as_ref(), *index)
+            .map(|section| {
+                let mut name = section.as_str().replace('-', " ");
+                if let Some(first) = name.get_mut(..1) {
+                    first.make_ascii_uppercase();
+                }
+                name
+            }),
+        Cue::Scripture { passage, .. } => Some(crate::bibles::write_passage(passage)),
+        Cue::Media { .. }
+        | Cue::Layout { .. }
+        | Cue::Input { .. }
+        | Cue::Timer { .. }
+        | Cue::Placeholder { .. }
+        | Cue::Header { .. } => None,
+    }
+}
+
+fn slides_left(shared: &Shared, live: &Live) -> Option<u32> {
+    let Live::Cue { cue, index, .. } = live else {
+        return None;
+    };
+    let count = u32::try_from(super::cue_slides(shared, cue).ok()?.len()).ok()?;
+    Some(count.saturating_sub(index.saturating_add(1)))
+}
+
+fn pco_timer(shared: &Shared, live: &Live) -> (Option<String>, Option<i64>) {
+    let Live::Cue {
+        from: Some(from), ..
+    } = live
+    else {
+        return (None, None);
+    };
+    let Some(ends) = shared
+        .planning_center
+        .link_of(&from.playlist)
+        .and_then(|linked| linked.ends)
+    else {
+        return (None, None);
+    };
+    let Ok(ends) = ends.parse::<jiff::Timestamp>() else {
+        return (None, None);
+    };
+    let seconds = ends.as_second() - jiff::Timestamp::now().as_second();
+    (
+        Some(livepresenter_api::timers::clock_text(seconds)),
+        Some(seconds),
+    )
 }
 
 /// The name of the playlist's item after the live one, stepping over headers.

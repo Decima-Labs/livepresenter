@@ -50,6 +50,16 @@ pub struct StageView {
     /// length isn't known.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video_left: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub group: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub slides_left: Option<u32>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub timers: Vec<TimerReading>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pco_timer: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub pco_seconds: Option<i64>,
     /// Where each part sits, from the stage layout in use; absent, the stage screen's own
     /// arrangement.
     #[serde(default, skip_serializing_if = "Option::is_none")]

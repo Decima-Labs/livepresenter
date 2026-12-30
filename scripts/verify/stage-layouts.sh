@@ -1,13 +1,15 @@
 #!/bin/bash
-# Proves: Stage layouts place the stage screen's parts where they are drawn. A made-up layout with the clock and a timer
-# top right, the live words and the next words down the left and the message to the stage bottom right goes on the
-# stage with `stage-layout use`: `stage show` carries its boxes, and the captured frame has ink in every box and none
-# in the top left, where the stage's own arrangement puts the clock. Moving the clock there with `stage-layout update`
-# moves it on the frame at once. A layout placing one part twice or a box past the stage's right edge is refused, and
-# so is using a layout that isn't stored (exit 3). `stage-layout use` with no id puts the stage's own arrangement back,
-# deleting the layout in use does the same, and the layouts are still there after the engine restarts. The timer box
-# shows the first started timer until the layout picks one, then that one, and a layout picking a timer that isn't
-# stored is refused (exit 3).
+# Proves: Stage layouts place the stage screen's parts where they are drawn. An old saved layout, with only a part and
+# a frame on each box, is read from the home file. A made-up layout with the clock and a timer top right, the live
+# words and the next words down the left and the message to the stage bottom right goes on the stage with
+# `stage-layout use`: `stage show` carries its boxes, and the captured frame has ink in every box and none in the top
+# left, where the stage's own arrangement puts the clock. Moving the clock there with `stage-layout update` moves it
+# on the frame at once. A layout may place the same part twice; a box past the stage's right edge is refused, and so
+# is using a layout that isn't stored (exit 3). A layout with chords, group, slides left, static text, a named timer,
+# a Planning Center timer and an audience preview is stored. `stage-layout use` with no id puts the stage's own
+# arrangement back, deleting the layout in use does the same, and the layouts are still there after the engine
+# restarts. The timer box shows the first started timer until the layout picks one, then that one, and a layout
+# picking a timer that isn't stored is refused (exit 3).
 # Paths: ^crates/engine/src/server/stage_layout_routes\.rs$
 # Paths: ^crates/engine/src/(render|stage_layouts)\.rs$
 # Paths: ^crates/cli/src/stage_layouts\.rs$
@@ -122,8 +124,10 @@ picked() {
 regions=(0,0,1240,280 1300,40,580,160 1300,240,580,160 40,300,1200,440 40,780,1200,260 1300,460,580,580)
 
 setup_to "$files/song.json" printf '%s' '{"id":"harbour-lights","title":"Harbour Lights","sections":[{"id":"verse","text":"Out past the breakers\nThe lanterns are low"},{"id":"chorus","text":"Bring us in, bring us in\nTo the light upon the shore"}]}'
+setup_to "$home/stage-layouts.json" printf '%s' '{"layouts":[{"id":"kept","name":"Kept","boxes":[{"part":"clock","frame":{"x":40,"y":40,"width":580,"height":160}},{"part":"current","frame":{"x":40,"y":240,"width":1840,"height":600}}]}]}'
 
 start_engine && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
+expect kept-old 0 '"id":"kept"' "an old saved layout is read from the home file" stage-layout show kept
 "$cli" song add "$files/song.json" > /dev/null 2>> "$log"
 "$cli" live cue '{"kind":"song","song":"harbour-lights"}' --slide 0 > /dev/null 2>> "$log"
 "$cli" timer add main "Main" --countdown 5:00 > /dev/null 2>> "$log"
@@ -132,8 +136,10 @@ start_engine && ok "engine ready (pid $engine_pid)" || { fail "the engine never 
 [ "$(inked own "${regions[0]}")" = 1 ] && ok "the stage's own arrangement puts the clock in the top left" || fail "the own arrangement's top left: $(inked own "${regions[0]}")"
 
 given "$(band "$clock_right")" add 0 '"id":"band"' "stage-layout add stores a made-up layout" stage-layout add
-given "{\"id\":\"twice\",\"name\":\"Twice\",\"boxes\":[$clock_right,$clock_left]}" twice 1 "each part at most once" "a layout placing the clock twice is refused" stage-layout add
+given "{\"id\":\"twice\",\"name\":\"Twice\",\"boxes\":[$clock_right,$clock_left]}" twice 0 '"id":"twice"' "a layout placing the clock twice is stored" stage-layout add
 given "{\"id\":\"wide\",\"name\":\"Wide\",\"boxes\":[$(box clock 1800 40 580 160)]}" wide 1 "inside the 1920 by 1080 stage screen" "a box past the stage's right edge is refused" stage-layout add
+given '{"id":"full","name":"Full","boxes":[{"part":"chords","frame":{"x":40,"y":40,"width":900,"height":200}},{"part":"group","frame":{"x":40,"y":260,"width":400,"height":80}},{"part":"slides_left","frame":{"x":460,"y":260,"width":480,"height":80}},{"part":"text","frame":{"x":40,"y":360,"width":900,"height":80},"text":"Band only","size":48,"color":"#ffffff","align":"center","fit":"shrink"},{"part":"timer","frame":{"x":980,"y":40,"width":400,"height":120},"timer":"main"},{"part":"pco_timer","frame":{"x":1400,"y":40,"width":480,"height":120}},{"part":"preview","frame":{"x":980,"y":200,"width":900,"height":500},"screen":"audience","fit":"fit"}]}' full 0 '"part":"preview"' "a layout with the new parts is stored" stage-layout add
+expect full-show 0 '"part":"pco_timer"' "the stored layout keeps the Planning Center timer part" stage-layout show full
 expect unknown 3 "(stage_layout_not_found)" "using a stage layout that isn't stored exits 3" stage-layout use nowhere
 
 expect use 0 '"stage_layout":"band"' "stage-layout use puts the layout on the stage" stage-layout use band

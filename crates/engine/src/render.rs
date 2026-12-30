@@ -27,11 +27,11 @@ use livepresenter_api::screens::{
     Languages, Layers, Look, MovingScreen, NoteText, OutputFit, OutputName, Pattern, StageShows,
     Transition, TransitionKind, TransitionMs, Transitions,
 };
+use livepresenter_api::stage::{PerStage, StageScreen, StageView};
+use livepresenter_api::stage_layouts::{PreviewScreen, StageBoxes, StageFit, StagePart as Part};
 
 /// How long a soft loop dissolves into the video's first frame.
 const SOFT_LOOP_MS: u16 = 400;
-use livepresenter_api::stage::{PerStage, StageScreen, StageView};
-use livepresenter_api::stage_layouts::{StageBoxes, StagePart as Part};
 use livepresenter_api::theme::{
     Align, CANVAS_HEIGHT, CANVAS_WIDTH, FontSize, LINE_SPACING, Position, Rgb, TextStyle, Theme,
     canvas_width_for,
@@ -1786,6 +1786,7 @@ impl Renderer {
         let (stage_width, stage_height) = STAGE_SIZE;
         let scale = f32_from(size.0) / f32_from(stage_width);
         let width = f32_from(stage_width) - 2.0 * STAGE_MARGIN;
+        let previews = self.stage_previews(stage, scale)?;
         let fs = &mut self.font_system;
         let laid = match &stage.boxes {
             Some(boxes) => stage_boxed(fs, stage, boxes, width),
@@ -1846,6 +1847,15 @@ impl Renderer {
             if stage.boxes.is_none() && stage_notes(stage).is_some() {
                 self.draw_stage_page(&mut pass, size);
             }
+            for (page, left, top, width, height) in &previews {
+                pass.set_viewport(*left, *top, *width, *height, 0.0, 1.0);
+                pass.set_pipeline(&self.pages.pipeline);
+                pass.set_bind_group(0, &page.bind, &[]);
+                pass.draw(0..4, 0..1);
+            }
+            if !previews.is_empty() {
+                pass.set_viewport(0.0, 0.0, f32_from(size.0), f32_from(size.1), 0.0, 1.0);
+            }
             self.glyphs
                 .render(&self.atlas, &self.viewport, &mut pass)
                 .context("drawing the stage text")?;
@@ -1860,6 +1870,66 @@ impl Renderer {
 }
 
 impl Renderer {
+    fn stage_previews(
+        &mut self,
+        stage: &StageView,
+        scale: f32,
+    ) -> Result<Vec<(Page, f32, f32, f32, f32)>> {
+        let Some(boxes) = &stage.boxes else {
+            return Ok(Vec::new());
+        };
+        let mut shots: PerStagePreview = PerStagePreview::default();
+        let mut drawn = Vec::new();
+        for placed in boxes.boxes() {
+            if placed.part != Part::Preview {
+                continue;
+            }
+            let screen = placed.screen.unwrap_or_default();
+            let picture = match screen {
+                PreviewScreen::Audience => {
+                    if shots.audience.is_none() {
+                        shots.audience = Some(self.feed_picture(MovingScreen::Audience)?);
+                    }
+                    shots.audience.clone()
+                }
+                PreviewScreen::Stream => {
+                    if shots.stream.is_none() {
+                        shots.stream = Some(self.feed_picture(MovingScreen::Stream)?);
+                    }
+                    shots.stream.clone()
+                }
+            };
+            let Some(picture) = picture else {
+                continue;
+            };
+            let frame = placed.frame;
+            let fit = placed.fit.unwrap_or(StageFit::Fit);
+            let (left, top, width, height) =
+                preview_place(frame, picture.width, picture.height, fit, scale);
+            let page = self.pages.upload(&self.device, &self.queue, &picture);
+            drawn.push((page, left, top, width, height));
+        }
+        Ok(drawn)
+    }
+
+    fn feed_picture(&mut self, screen: MovingScreen) -> Result<Picture> {
+        let output = match screen {
+            MovingScreen::Audience => Some(OutputName::Audience),
+            MovingScreen::Stream => None,
+        };
+        let (pixels, bgra) = self.render_offscreen(
+            STAGE_SIZE,
+            Draw::Feed(Layers::default(), Some(screen)),
+            output,
+            None,
+        )?;
+        Ok(Picture {
+            width: STAGE_SIZE.0,
+            height: STAGE_SIZE.1,
+            rgba: if bgra { swap_red_blue(pixels) } else { pixels },
+        })
+    }
+
     /// The live page, small in the stage screen's corner above its notes.
     fn draw_stage_page(&self, pass: &mut wgpu::RenderPass<'_>, size: (u32, u32)) {
         let Some(page) = &self.page else {
@@ -1907,8 +1977,6 @@ fn stage_arranged(fs: &mut FontSystem, stage: &StageView, width: f32, height: u3
     laid
 }
 
-/// The stage screen's text in a stage layout's boxes, each part shrunk until it fits its box. A layout with no box for
-/// the message to the stage still shows it, where the stage's own arrangement does, so a message is never lost.
 fn stage_boxed(
     fs: &mut FontSystem,
     stage: &StageView,
@@ -1920,7 +1988,8 @@ fn stage_boxed(
         .up_next
         .as_ref()
         .map(|name| format!("Up next: {name}"));
-    if boxes.frame(Part::Message).is_none() {
+    let slides_left = stage.slides_left.map(|left| format!("{left} left"));
+    if !boxes.has(Part::Message) {
         laid.extend(
             stage
                 .note
@@ -1929,65 +1998,196 @@ fn stage_boxed(
         );
     }
     for placed in boxes.boxes() {
+        if placed.part == Part::Preview {
+            continue;
+        }
         let frame = placed.frame;
         let [left, top, width, height] =
             [frame.x, frame.y, frame.width, frame.height].map(f32::from);
-        let (text, most, font, color) = match placed.part {
+        let (text, most, font, mut color) = match placed.part {
             Part::Current => {
                 if let Some(chords) = stage_chords(stage) {
                     laid.extend(chord_sheet(fs, chords, [left, top, width, top + height]));
                     continue;
                 }
                 (
-                    stage.current.as_ref().map_or("", SlideText::as_str),
+                    stage
+                        .current
+                        .as_ref()
+                        .map_or("", SlideText::as_str)
+                        .to_owned(),
                     STAGE_WORDS,
                     SANS,
                     STAGE_LIGHT,
                 )
             }
             Part::Next => (
-                stage.next.as_ref().map_or("", SlideText::as_str),
+                stage.next.as_ref().map_or("", SlideText::as_str).to_owned(),
                 STAGE_NEXT,
                 SANS,
                 STAGE_DIM,
             ),
-            Part::Clock => (stage.clock.as_str(), height, MONOSPACE, STAGE_LIGHT),
-            Part::Timer => match &stage.timer {
-                Some(timer) if timer.seconds < 0 => {
-                    (timer.text.as_str(), height, MONOSPACE, STAGE_OVER)
-                }
-                Some(timer) => (timer.text.as_str(), height, MONOSPACE, STAGE_TIMER),
-                None => ("", height, MONOSPACE, STAGE_TIMER),
-            },
+            Part::Clock => (stage.clock.clone(), height, MONOSPACE, STAGE_LIGHT),
+            Part::Timer => timer_text(stage, placed.timer.as_ref(), height),
             Part::Notes => (
-                stage.notes.as_ref().map_or("", NoteText::as_str),
+                stage.notes.as_ref().map_or("", NoteText::as_str).to_owned(),
                 STAGE_NEXT,
                 SANS,
                 STAGE_LIGHT,
             ),
             Part::Message => (
-                stage.note.as_ref().map_or("", NoteText::as_str),
+                stage.note.as_ref().map_or("", NoteText::as_str).to_owned(),
                 STAGE_WORDS,
                 SANS,
                 STAGE_MESSAGE,
             ),
             Part::UpNext => (
-                up_next.as_deref().unwrap_or_default(),
+                up_next.clone().unwrap_or_default(),
                 STAGE_NEXT,
                 SANS,
                 STAGE_LIGHT,
             ),
             Part::VideoLeft => (
-                stage.video_left.as_deref().unwrap_or_default(),
+                stage.video_left.clone().unwrap_or_default(),
                 height,
                 MONOSPACE,
                 STAGE_TIMER,
             ),
+            Part::Chords => (
+                stage
+                    .chords
+                    .as_ref()
+                    .map_or("", SlideText::as_str)
+                    .to_owned(),
+                STAGE_WORDS,
+                SANS,
+                STAGE_CHORD,
+            ),
+            Part::Group => (
+                stage.group.clone().unwrap_or_default(),
+                STAGE_NEXT,
+                SANS,
+                STAGE_LIGHT,
+            ),
+            Part::SlidesLeft => (
+                slides_left.clone().unwrap_or_default(),
+                STAGE_NEXT,
+                MONOSPACE,
+                STAGE_LIGHT,
+            ),
+            Part::Text => (
+                placed
+                    .text
+                    .as_ref()
+                    .map_or("", SlideText::as_str)
+                    .to_owned(),
+                STAGE_NEXT,
+                SANS,
+                STAGE_LIGHT,
+            ),
+            Part::Preview => continue,
+            Part::PcoTimer => match (stage.pco_timer.as_deref(), stage.pco_seconds) {
+                (Some(text), Some(seconds)) if seconds < 0 => {
+                    (text.to_owned(), height, MONOSPACE, STAGE_OVER)
+                }
+                (Some(text), _) => (text.to_owned(), height, MONOSPACE, STAGE_TIMER),
+                _ => (String::new(), height, MONOSPACE, STAGE_TIMER),
+            },
         };
-        let buffer = fit_box(fs, text, font, None, most, [width, height]);
+        if let Some(own) = placed.color {
+            color = own.0;
+        }
+        let size = placed.size.map_or(most, |size| f32::from(size.get()));
+        let align = placed.align.map(stage_align);
+        let fit = placed.fit.unwrap_or(StageFit::Shrink);
+        let buffer = lay_stage(fs, &text, font, align, size, [width, height], fit);
         laid.push((buffer, left, top, top + height, color));
     }
     laid
+}
+
+fn timer_text(
+    stage: &StageView,
+    named: Option<&livepresenter_api::library::TimerId>,
+    height: f32,
+) -> (String, f32, &'static str, [u8; 3]) {
+    let reading = named
+        .and_then(|id| stage.timers.iter().find(|reading| reading.timer == *id))
+        .or(stage.timer.as_ref());
+    match reading {
+        Some(timer) if timer.seconds < 0 => (timer.text.clone(), height, MONOSPACE, STAGE_OVER),
+        Some(timer) => (timer.text.clone(), height, MONOSPACE, STAGE_TIMER),
+        None => (String::new(), height, MONOSPACE, STAGE_TIMER),
+    }
+}
+
+fn stage_align(align: livepresenter_api::theme::Align) -> glyphon::cosmic_text::Align {
+    match align {
+        livepresenter_api::theme::Align::Left => glyphon::cosmic_text::Align::Left,
+        livepresenter_api::theme::Align::Center => glyphon::cosmic_text::Align::Center,
+        livepresenter_api::theme::Align::Right => glyphon::cosmic_text::Align::Right,
+    }
+}
+
+fn lay_stage(
+    fs: &mut FontSystem,
+    text: &str,
+    font: &str,
+    align: Option<glyphon::cosmic_text::Align>,
+    size: f32,
+    room: [f32; 2],
+    fit: StageFit,
+) -> Buffer {
+    match fit {
+        StageFit::Shrink | StageFit::Fit | StageFit::Fill => {
+            fit_box(fs, text, font, align, size, room)
+        }
+        StageFit::Wrap | StageFit::Clip => {
+            let mut buffer = Buffer::new(fs, Metrics::new(size, size * LINE_SPACING));
+            buffer.set_size(Some(room[0]), Some(room[1]));
+            buffer.set_text(
+                text,
+                &Attrs::new().family(Family::Name(font)),
+                Shaping::Advanced,
+                align,
+            );
+            buffer.shape_until_scroll(fs, false);
+            buffer
+        }
+    }
+}
+
+#[derive(Default)]
+struct PerStagePreview {
+    audience: Option<Picture>,
+    stream: Option<Picture>,
+}
+
+fn preview_place(
+    frame: livepresenter_api::layouts::Frame,
+    picture_width: u32,
+    picture_height: u32,
+    fit: StageFit,
+    scale: f32,
+) -> (f32, f32, f32, f32) {
+    let left = f32::from(frame.x) * scale;
+    let top = f32::from(frame.y) * scale;
+    let width = f32::from(frame.width) * scale;
+    let height = f32::from(frame.height) * scale;
+    if !matches!(fit, StageFit::Fit) {
+        return (left, top, width, height);
+    }
+    let picture_width = f32_from(picture_width).max(1.0);
+    let picture_height = f32_from(picture_height).max(1.0);
+    let fit_scale = (width / picture_width).min(height / picture_height);
+    let fitted_width = picture_width * fit_scale;
+    let fitted_height = picture_height * fit_scale;
+    (
+        left + (width - fitted_width) / 2.0,
+        top + (height - fitted_height) / 2.0,
+        fitted_width,
+        fitted_height,
+    )
 }
 
 /// `text` wrapped to its room's width at the largest size up to `most` whose lines fit its height.
