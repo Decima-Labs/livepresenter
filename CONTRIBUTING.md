@@ -11,7 +11,7 @@ brew install rustup gitleaks cargo-deny cargo-audit sccache
 scripts/setup.sh        # turns on the commit and push hooks
 ```
 
-`scripts/setup.sh` sets `core.hooksPath` to the relative path `.githooks`, so each worktree resolves its own hooks. An absolute path in the shared git config (left by a worktree rewrite) breaks the others and pre-pr; run setup again to put the relative path back. `rust-toolchain.toml` pins the compiler, so rustup installs the right one on the first build. Export `RUSTC_WRAPPER=sccache` to share compiled crates across worktrees.
+`scripts/setup.sh` sets `core.hooksPath` to the relative path `.githooks`, so each worktree resolves its own hooks. An absolute path in the shared git config (left by a worktree rewrite) breaks the others and pre-pr; run setup again to put the relative path back. It also adds the Rust target `x86_64-unknown-linux-gnu` (`rustup target add`), which pre-pr uses to compile the crates that only build on Linux whenever `Cargo.lock` changes; without it, pre-pr stops with one line telling you to run setup again. `rust-toolchain.toml` pins the compiler, so rustup installs the right one on the first build. Export `RUSTC_WRAPPER=sccache` to share compiled crates across worktrees.
 
 ## Make a change
 
