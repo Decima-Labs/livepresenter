@@ -58,14 +58,14 @@ done
 setup python3 -I - "$files" <<'PY'
 import base64, os, sys
 
-def pro6(attributes, lead="", nested=0, root_ns=0, siblings=0):
+def pro6(attributes, lead="", nested=0, root_ns=0, siblings=0, title="Flood Hymn"):
     root = " ".join(f'xmlns:p{i}="u"' for i in range(root_ns))
     kids = '<e xmlns:q="u"/>' * siblings
     many = " ".join(f'a{i}="0"' for i in range(attributes))
     opens = "".join(f'<e xmlns:p{i}="u">' for i in range(nested))
     return (
         f'<?xml version="1.0" encoding="utf-8"?>\n{lead}<RVPresentationDocument height="768" width="1024" versionNumber="600" '
-        f'CCLISongTitle="Flood Hymn" selectedArrangementID="" {many} {root}>' 
+        f'CCLISongTitle="{title}" selectedArrangementID="" {many} {root}>' 
         '<array rvXMLIvarName="groups"><RVSlideGrouping name="Verse 1" uuid="G-1" color="0 0 0 0"><array rvXMLIvarName="slides">'
         '<RVDisplaySlide backgroundColor="0 0 0 1" UUID="S-1" notes="" label=""><array rvXMLIvarName="cues"/>'
         '<array rvXMLIvarName="displayElements"><RVTextElement displayName="Default" UUID="E-1" typeID="0">'
@@ -80,7 +80,7 @@ for name, kw in (
     ("flood-comment", dict(attributes=80_000, lead="<!--'-->")),
     ("nested-namespaces", dict(attributes=0, nested=4000)),
     ("sibling-namespaces", dict(attributes=0, root_ns=32, siblings=190_000)),
-    ("sibling-namespaces-within", dict(attributes=0, root_ns=15, siblings=1000)),
+    ("sibling-namespaces-within", dict(attributes=0, root_ns=15, siblings=1000, title="Sibling Hymn")),
     ("within", dict(attributes=250)),
 ):
     with open(os.path.join(sys.argv[1], f"{name}.pro6"), "wb") as out:
@@ -123,7 +123,7 @@ nesting="nest more than 100 deep"
 namespaces="more than 32 namespaces"
 refused_fast pptx-flood "$attributes" "a deck with an element of 80000 attributes" media import "$files/flood.pptx" --id flood
 refused_fast pptx-flood-comment "$attributes" "a deck with an element of 80000 attributes behind a comment holding a quote" media import "$files/flood-comment.pptx" --id flood-comment
-refused_fast pptx-nested "$nesting" "a deck with 4000 nested elements each declaring a new namespace prefix" media import "$files/nested-namespaces.pptx" --id nested-namespaces
+refused_fast pptx-nested "$namespaces" "a deck with 4000 nested elements each declaring a new namespace prefix" media import "$files/nested-namespaces.pptx" --id nested-namespaces
 refused_fast pptx-wide "$namespaces" "a deck with 100 levels of 255 namespace declarations each" media import "$files/wide-namespaces.pptx" --id wide-namespaces
 refused_fast pptx-siblings "$namespaces" "a deck whose root declares 32 namespace prefixes, followed by 190000 siblings each declaring a namespace prefix" media import "$files/sibling-namespaces.pptx" --id sibling-namespaces
 refused_fast pptx-deep "$nesting" "a deck with elements nested 1000 deep" media import "$files/deep-xml-plain.pptx" --id deep-xml-plain
@@ -131,7 +131,7 @@ refused_fast pptx-deep-comment "$nesting" "a deck with elements nested 1000 deep
 [ ! -e "$home/media/flood" ] && [ ! -e "$home/media/flood-comment" ] && [ ! -e "$home/media/nested-namespaces" ] && [ ! -e "$home/media/wide-namespaces" ] && [ ! -e "$home/media/sibling-namespaces" ] && [ ! -e "$home/media/deep-xml-plain" ] && [ ! -e "$home/media/deep-xml-comment" ] && ok "no refused deck was kept" || fail "a refused deck was kept"
 refused_fast pro6-flood "$attributes" "a .pro6 with an element of 80000 attributes" song import-pro "$files/flood.pro6"
 refused_fast pro6-flood-comment "$attributes" "a .pro6 with an element of 80000 attributes behind a comment holding a quote" song import-pro "$files/flood-comment.pro6"
-refused_fast pro6-nested "$nesting" "a .pro6 with 4000 nested elements each declaring a new namespace prefix" song import-pro "$files/nested-namespaces.pro6"
+refused_fast pro6-nested "$namespaces" "a .pro6 with 4000 nested elements each declaring a new namespace prefix" song import-pro "$files/nested-namespaces.pro6"
 refused_fast pro6-siblings "$namespaces" "a .pro6 whose root declares 32 namespace prefixes, followed by 190000 siblings each declaring a namespace prefix" song import-pro "$files/sibling-namespaces.pro6"
 
 "$cli" media import "$files/good.pptx" --id good > "$evidence/import-good.json" 2> "$evidence/import-good.err"
@@ -158,7 +158,7 @@ code=$?
   && ok "an OpenLyrics song with 100 attributes on its root still imports" || fail "the OpenLyrics song with 100 attributes: exit $code $(head -c 300 "$evidence/lyrics-within.out") $(head -c 300 "$evidence/lyrics-within.err")"
 
 "$cli" song list > "$evidence/songs.json" 2> "$evidence/songs.err"
-[ "$(python3 -I -c 'import json,sys; print(" ".join(sorted(s["id"] for s in json.load(open(sys.argv[1]))["songs"])))' "$evidence/songs.json" 2> /dev/null)" = "flood-hymn lyrics-flood" ] \
+[ "$(python3 -I -c 'import json,sys; print(" ".join(sorted(s["id"] for s in json.load(open(sys.argv[1]))["songs"])))' "$evidence/songs.json" 2> /dev/null)" = "flood-hymn lyrics-flood sibling-hymn" ] \
   && ok "only the song within the limit was kept" || fail "the songs kept: $(head -c 300 "$evidence/songs.json") $(head -c 300 "$evidence/songs.err")"
 
 "$cli" live status > /dev/null 2>> "$log" && kill -0 "$engine_pid" 2>/dev/null \
