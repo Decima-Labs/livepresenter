@@ -6,8 +6,10 @@ usage: slow_engine.py <engine home> <proxy home> <delay seconds>
 
 While <proxy home>/slow exists, each GET /v1/live, or each "METHOD /path" the file lists when it
 isn't empty, is fetched from the engine at once and answered after the delay, and
-<proxy home>/reading exists while one is held. While <proxy home>/newer exists, each GET /v1/live is
-answered with a live state no version yet knows. Runs until killed.
+<proxy home>/reading exists while one is held. While <proxy home>/fail exists, each GET /v1/live is
+answered 500 with a problem body instead, as an engine whose state read broke would. While
+<proxy home>/newer exists, each GET /v1/live is answered with a live state no version yet knows.
+Runs until killed.
 """
 
 import fcntl
@@ -51,6 +53,14 @@ class Proxy(http.server.BaseHTTPRequestHandler):
     def forward(self):
         if not ROUTE.fullmatch(self.path):
             self.send_error(400, "not an engine route")
+            return
+        if self.command == "GET" and self.path == "/v1/live" and os.path.exists(os.path.join(home, "fail")):
+            data = json.dumps({"title": "the state read failed", "status": 500}).encode()
+            self.send_response(500)
+            self.send_header("Content-Type", "application/problem+json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
             return
         body = self.rfile.read(int(self.headers.get("Content-Length") or 0))
         conn = http.client.HTTPConnection("127.0.0.1", upstream, timeout=10)
