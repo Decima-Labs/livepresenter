@@ -223,6 +223,30 @@ function slideRemove(e, theme) {
   });
 }
 
+const PLACE = {
+  left: (frame, width) => ({ ...frame, x: 0 }),
+  centre: (frame, width) => ({ ...frame, x: Math.round((width - frame.width) / 2) }),
+  right: (frame, width) => ({ ...frame, x: width - frame.width }),
+  top: (frame, _width, height) => ({ ...frame, y: 0 }),
+  middle: (frame, _width, height) => ({ ...frame, y: Math.round((height - frame.height) / 2) }),
+  bottom: (frame, _width, height) => ({ ...frame, y: height - frame.height }),
+};
+
+function alignedFrame(frame, edge) {
+  const { width, height } = canvasShape();
+  return PLACE[edge](frame, width, height);
+}
+
+function slideAlign(e, theme, edge) {
+  const item = slideItems(e, theme)[e.box];
+  if (!item) return;
+  const next = alignedFrame(item.frame, edge);
+  if (next.x === item.frame.x && next.y === item.frame.y) return;
+  changeBoxes(e, theme, (items) => {
+    items[e.box].frame = next;
+  });
+}
+
 // Whatever a box's style leaves out is its theme's, so choosing the theme's again removes the key.
 function restyle(e, theme, key, value) {
   changeBoxes(e, theme, (items) => {
@@ -265,6 +289,18 @@ function formatBar(e, theme, items) {
     button("Front", () => slideRestack(e, theme, true), { disabled: behind || e.box === items.length - 1, "data-fmt": "front", title: behind ? "A video plays only behind the whole slide" : "Bring to front" }),
     button("Back", () => slideRestack(e, theme, false), { disabled: e.box <= Number(plays), "data-fmt": "back", title: "Send to back" }),
     button("Delete", () => slideRemove(e, theme), { disabled: content.kind === "words", "data-fmt": "delete", title: content.kind === "words" ? "The slide's words stay; size or move them instead" : "Delete this box" }));
+  const frame = items[e.box].frame;
+  const place = (edge, label, title) => {
+    const next = alignedFrame(frame, edge);
+    return button(label, () => slideAlign(e, theme, edge), { "aria-pressed": String(next.x === frame.x && next.y === frame.y), "data-fmt": `place-${edge}`, title });
+  };
+  parts.push(el("span", { className: "sep" }),
+    place("left", "Align left", "Align the box to the left of the slide"),
+    place("centre", "Align centre", "Align the box to the horizontal centre of the slide"),
+    place("right", "Align right", "Align the box to the right of the slide"),
+    place("top", "Align top", "Align the box to the top of the slide"),
+    place("middle", "Align middle", "Align the box to the vertical middle of the slide"),
+    place("bottom", "Align bottom", "Align the box to the bottom of the slide"));
   const colour = (value) => {
     const node = el("input", { className: "input", type: "color", value, "data-fmt": "color", title: "Colour" });
     node.addEventListener("change", () => restyle(e, theme, "color", node.value));
