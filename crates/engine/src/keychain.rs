@@ -124,11 +124,21 @@ mod imp {
         bail!("{} needs the macOS Keychain", item.service)
     }
 
-    pub(super) fn find(_: &Item) -> Result<Option<Vec<u8>>> {
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "the Mac keychain can fail, and callers use the same Result"
+    )]
+    pub(super) fn find(item: &Item) -> Result<Option<Vec<u8>>> {
+        let _ = (&item.keychain, item.account);
         Ok(None)
     }
 
-    pub(super) fn forget(_: &Item) -> Result<()> {
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "the Mac keychain can fail, and callers use the same Result"
+    )]
+    pub(super) fn forget(item: &Item) -> Result<()> {
+        let _ = (&item.keychain, item.account);
         Ok(())
     }
 }

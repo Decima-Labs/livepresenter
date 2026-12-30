@@ -25,6 +25,7 @@ mod rows;
 pub use files::Attachment;
 pub use rows::{Origin, Row, key};
 
+#[cfg(target_os = "macos")]
 const SERVICE: &str = "LivePresenter Planning Center";
 const ACCOUNT: &str = "personal-access-token";
 const HOST: &str = "https://api.planningcenteronline.com";
@@ -1110,10 +1111,18 @@ mod keychain {
         bail!("Planning Center needs the macOS Keychain")
     }
 
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "the Mac keychain can fail, and callers use the same Result"
+    )]
     pub(super) fn load(_: Option<&Path>, _: &str) -> Result<Option<Vec<u8>>> {
         Ok(None)
     }
 
+    #[expect(
+        clippy::unnecessary_wraps,
+        reason = "the Mac keychain can fail, and callers use the same Result"
+    )]
     pub(super) fn forget(_: Option<&Path>, _: &str) -> Result<()> {
         Ok(())
     }
