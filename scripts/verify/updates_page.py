@@ -20,6 +20,7 @@ FAKE = """([state]) => {
   window.__TAURI_INTERNALS__ = { invoke: (cmd) => {
     if (cmd === "update_status") return Promise.resolve({ state });
     if (cmd === "app_version") return Promise.resolve("0.9.0");
+    if (cmd === "lock_state") return Promise.resolve(false);
     return Promise.reject({ kind: "refused", status: 404, detail: "not in this harness" });
   } };
 }"""
