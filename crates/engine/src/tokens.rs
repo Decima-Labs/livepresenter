@@ -29,6 +29,8 @@ pub struct Tokens {
 struct Store {
     tokens: BTreeMap<String, TokenInfo>,
     on_disk: Option<String>,
+    /// The ids revoked since the file was last saved, which it still holds.
+    unsaved: BTreeSet<String>,
 }
 
 #[derive(Debug, Serialize, Deserialize)]
@@ -83,6 +85,7 @@ impl Tokens {
             store: Mutex::new(Store {
                 tokens,
                 on_disk: on_disk.as_deref().map(digest_bytes),
+                unsaved: BTreeSet::new(),
             }),
         })
     }
@@ -125,7 +128,7 @@ impl Tokens {
         let prefix = match new.grant.kind() {
             TokenKind::Human => "lp_hum_",
             TokenKind::Device => "lp_dev_",
-            TokenKind::Agent => "lp_agt_",
+            TokenKind::Agent => livepresenter_api::AGENT_TOKEN,
         };
         let token = format!("{prefix}{}", random_hex(32)?);
         let info = TokenInfo {
@@ -152,9 +155,10 @@ impl Tokens {
             let mut store = self.lock();
             let before = store.tokens.len();
             store.tokens.retain(|_, info| info.id != id);
-            if store.tokens.len() == before {
+            if store.tokens.len() == before && !store.unsaved.contains(id) {
                 return Err(RevokeError::Unknown(id.to_owned()));
             }
+            store.unsaved.insert(id.to_owned());
             let mut next = store.clone();
             self.save(&mut next).map_err(RevokeError::Unsaved)?;
             *store = next;
@@ -179,6 +183,7 @@ impl Tokens {
             store.on_disk.as_deref(),
             &bytes,
         )?);
+        store.unsaved.clear();
         Ok(())
     }
 

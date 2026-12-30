@@ -17,7 +17,6 @@ pub(crate) enum SongTool {
     Show,
     Add,
     Update,
-    Delete,
     Import,
 }
 
@@ -33,13 +32,20 @@ struct WithSong {
     song: Song,
 }
 
+#[derive(Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+struct Replacing {
+    song: Song,
+    /// The song exactly as `song` last returned it, before your changes
+    was: Option<Song>,
+}
+
 impl SongTool {
-    pub(crate) const ALL: [Self; 6] = [
+    pub(crate) const ALL: [Self; 5] = [
         Self::List,
         Self::Show,
         Self::Add,
         Self::Update,
-        Self::Delete,
         Self::Import,
     ];
 
@@ -49,7 +55,6 @@ impl SongTool {
             Self::Show => "song",
             Self::Add => "song_add",
             Self::Update => "song_update",
-            Self::Delete => "song_delete",
             Self::Import => "song_import",
         }
     }
@@ -63,7 +68,7 @@ impl SongTool {
             .into_generator();
         let (description, schema, read_only) = match self {
             Self::List => (
-                "List the songs in the library: id, title and CCLI number",
+                "List every song in the library: id, title and CCLI number. Use song_find to look for one",
                 json!({ "type": "object", "properties": {}, "additionalProperties": false }),
                 true,
             ),
@@ -78,17 +83,13 @@ impl SongTool {
                 false,
             ),
             Self::Update => (
-                "Replace a song in the library, keeping its id",
-                generator.root_schema_for::<WithSong>().to_value(),
-                false,
-            ),
-            Self::Delete => (
-                "Delete a song from the library",
-                generator.root_schema_for::<ById>().to_value(),
+                "Replace a song in the library, keeping its id. Read it first and pass it back unchanged as was: the change is then refused, rather than lost, when a person has edited the song meanwhile",
+                generator.root_schema_for::<Replacing>().to_value(),
                 false,
             ),
             Self::Import => (
-                "Add a song from the text of a CCLI SongSelect lyrics .txt or .usr file",
+                super::operations::by_id("song_import")
+                    .map_or("", |import| import.summary.as_str()),
                 generator.root_schema_for::<SongImport>().to_value(),
                 false,
             ),
@@ -99,7 +100,7 @@ impl SongTool {
             "inputSchema": schema,
             "annotations": {
                 "readOnlyHint": read_only,
-                "destructiveHint": self == Self::Delete,
+                "destructiveHint": matches!(self, Self::Update),
                 "openWorldHint": false,
             },
         })
@@ -111,7 +112,7 @@ impl SongTool {
             refused(&format!(
                 "those aren't {}'s arguments: {}",
                 self.name(),
-                livepresenter_api::songs::file_fault(&failure)
+                livepresenter_api::problem::json_fault(&failure)
             ))
         };
         match self {
@@ -121,14 +122,16 @@ impl SongTool {
                 }
                 as_text(client.songs())
             }
-            Self::Show | Self::Delete => match serde_json::from_str::<ById>(&text) {
-                Ok(ById { id }) if self == Self::Show => as_text(client.song(&id)),
-                Ok(ById { id }) => as_text(client.song_delete(&id)),
+            Self::Show => match serde_json::from_str::<ById>(&text) {
+                Ok(ById { id }) => as_text(client.song(&id)),
                 Err(failure) => wrong(failure),
             },
-            Self::Add | Self::Update => match serde_json::from_str::<WithSong>(&text) {
-                Ok(WithSong { song }) if self == Self::Add => as_text(client.song_add(&song)),
-                Ok(WithSong { song }) => as_text(client.song_update(&song)),
+            Self::Add => match serde_json::from_str::<WithSong>(&text) {
+                Ok(WithSong { song }) => as_text(client.song_add(&song)),
+                Err(failure) => wrong(failure),
+            },
+            Self::Update => match serde_json::from_str::<Replacing>(&text) {
+                Ok(Replacing { song, was }) => as_text(client.song_update(&song, was.as_ref())),
                 Err(failure) => wrong(failure),
             },
             Self::Import => match serde_json::from_str::<SongImport>(&text) {

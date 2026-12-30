@@ -14,11 +14,11 @@ use livepresenter_api::audio::{
     AudioOutputChoice, AudioPause, AudioPlay, AudioStatus, AudioStop, TRACKS_MAX,
 };
 use livepresenter_api::library::MediaId;
-use livepresenter_api::{ProblemCode, Scope, routes};
+use livepresenter_api::{ArmedScope, ProblemCode, Scope, routes};
 
 use super::{Access, Shared, guarded, object_body, problem, unarmed_agent};
-use crate::audio::Track;
-use crate::sound_outputs::{self, KeptOutput};
+use crate::audio::{Destination, Track};
+use crate::sound_outputs::{self, KeptOutput, Outlet};
 use crate::tokens::Caller;
 
 pub(super) fn routes() -> Router<Shared> {
@@ -46,8 +46,17 @@ pub(super) fn routes() -> Router<Shared> {
         )
 }
 
+/// What the music is doing, and whether the room can hear it.
+pub(super) fn now(shared: &Shared) -> AudioStatus {
+    AudioStatus {
+        output_lost: shared.media.levels().output_lost(false),
+        video_output_lost: shared.media.levels().output_lost(true),
+        ..shared.audio.status()
+    }
+}
+
 async fn status(State(shared): State<Shared>) -> Response {
-    Json(shared.audio.status()).into_response()
+    Json(now(&shared)).into_response()
 }
 
 async fn play(
@@ -55,7 +64,7 @@ async fn play(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LiveControl) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::LiveControl) {
         return refusal;
     }
     let mut request: AudioPlay = match object_body(body) {
@@ -104,6 +113,7 @@ pub(super) async fn start(
     crossfade: Duration,
     repeat: bool,
 ) -> Result<AudioStatus, Box<Response>> {
+    let turn = shared.audio.turn();
     let refuse = |code, detail: &str| Err(Box::new(problem(code, detail)));
     let mut tracks = Vec::with_capacity(media.len());
     for id in media {
@@ -133,22 +143,16 @@ pub(super) async fn start(
         );
     };
     let audio = shared.audio.clone();
-    let kept = shared.sound.get();
-    let levels = shared.media.levels();
-    let bus = Arc::clone(&shared.bus);
+    let to = Destination {
+        outlet: Some(Outlet {
+            kept: Arc::clone(&shared.sound),
+            video: false,
+        }),
+        bus: Some(Arc::clone(&shared.bus)),
+        levels: shared.media.levels(),
+    };
     let started = tokio::task::spawn_blocking(move || {
-        let device = sound_outputs::route(&tools, kept.chosen.as_ref())?;
-        audio.play(
-            &tools,
-            tracks,
-            crossfade,
-            repeat,
-            crate::audio::Destination {
-                device,
-                bus: Some(bus),
-            },
-            &levels,
-        )
+        audio.play(turn, &tools, tracks, crossfade, repeat, to)
     })
     .await;
     match started {
@@ -166,7 +170,7 @@ async fn stop(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LiveControl) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::LiveControl) {
         return refusal;
     }
     let request: AudioStop = match object_body(body) {
@@ -189,7 +193,7 @@ async fn pause(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LiveControl) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::LiveControl) {
         return refusal;
     }
     let request: AudioPause = match object_body(body) {
@@ -229,7 +233,7 @@ async fn choose(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::OutputsAdmin) {
         return refusal;
     }
     let request: AudioOutputChoice = match object_body(body) {

@@ -14,8 +14,9 @@
 # toast's Undo, which brings it back turned as it was, and goes after it.
 # Paths: ^crates/app/ui/(app\.js|index\.html|app\.css)$
 # Paths: ^crates/app/src/(engine|main)\.rs$
+# Owns: ^crates/engine/src/video\.rs$
 # Paths: ^crates/engine/src/(media|ffmpeg|app|video)\.rs$
-# Paths: ^crates/engine/src/server/media_routes\.rs$
+# Owns: ^crates/engine/src/server/media_routes\.rs$
 # Paths: ^crates/cli/src/main\.rs$
 # Paths: ^crates/api/src/(library|client|lib|openapi)\.rs$
 # Paths: ^scripts/verify/app-media-turn\.sh$
@@ -195,7 +196,7 @@ ask broken "await d.until(()=>!onScreen(\"media\").includes(\"board\"));$(replac
 ask kind "await d.until(()=>!onScreen(\"media\").includes(\"board\"));$(replace "$film")"'await d.until(s=>s.toast!=="");d.report({tag:"kind-accept",accept:d.accept});'
 swap="$("$cli" media swap board clip 2>&1)"
 [ "$(ui kind toast)" = "board is a picture, so only a picture can replace it." ] \
-  && [ "$(grep -m1 '"tag":"kind-accept"' "$report" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["accept"])')" = ".png,.jpg,.jpeg,.webp,.bmp,.tif,.tiff" ] \
+  && [ "$(grep -m1 '"tag":"kind-accept"' "$report" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["accept"])')" = ".png,.jpg,.jpeg,.heic,.heif,.webp,.bmp,.tif,.tiff" ] \
   && [[ "$swap" == *"only a file of the same kind can take an item's place"* ]] && [ "$(media board kind)" = image ] \
   && ok "Replace… offers only pictures for a picture and refuses a video, saying why, and the engine refuses to swap a picture's file with a video's" \
   || fail "Replace… with another kind: engine $(media board kind), swap said $swap, app $(cat "$evidence/kind.json") $(grep -m1 '"tag":"kind-accept"' "$report")"

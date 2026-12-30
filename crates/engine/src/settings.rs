@@ -50,7 +50,20 @@ impl<T: Serialize + DeserializeOwned + Default + Clone> Store<T> {
     /// # Errors
     /// The file couldn't be written, or was changed outside the engine.
     pub fn set(&self, settings: T) -> Result<T> {
+        self.keep(&mut self.lock(), settings)
+    }
+
+    /// Keeps what `next` makes of the settings kept now, with nothing else changing them meanwhile.
+    ///
+    /// # Errors
+    /// `next` refused, or inside it, the file couldn't be written, or was changed outside the engine.
+    pub fn change<E>(&self, next: impl FnOnce(&T) -> Result<T, E>) -> Result<Result<T>, E> {
         let mut state = self.lock();
+        let settings = next(&state.0)?;
+        Ok(self.keep(&mut state, settings))
+    }
+
+    fn keep(&self, state: &mut (T, Option<String>), settings: T) -> Result<T> {
         let bytes = serde_json::to_vec_pretty(&settings)?;
         let digest = replace_own_file(&self.path, state.1.as_deref(), &bytes)?;
         *state = (settings.clone(), Some(digest));

@@ -6,7 +6,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, put};
 use axum::{Json, Router};
 use livepresenter_api::displays::{DisplayChoice, Placement, display_id_fault};
-use livepresenter_api::{ProblemCode, Scope, routes};
+use livepresenter_api::{ArmedScope, ProblemCode, Scope, routes};
 
 use super::{Access, Shared, ask, guarded, object_body, problem, unarmed_agent};
 use crate::app::UserEvent;
@@ -29,7 +29,7 @@ async fn choose(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::OutputsAdmin) {
         return refusal;
     }
     let choice: DisplayChoice = match object_body(body) {

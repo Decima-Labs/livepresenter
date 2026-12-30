@@ -17,6 +17,7 @@ pub enum ProblemCode {
     UnsupportedMediaType,
     BodyTooLarge,
     NotFound,
+    InUse,
     MethodNotAllowed,
     RendererTimeout,
     ShuttingDown,
@@ -35,6 +36,7 @@ pub enum ProblemCode {
     SlideNotFound,
     LastSlide,
     SongExists,
+    SongChanged,
     SongLibraryFull,
     SongStoreFailed,
     PlaylistNotFound,
@@ -105,6 +107,7 @@ pub enum ProblemCode {
     DisplayNotFound,
     AudioListFailed,
     InputNotConnected,
+    CameraNotAllowed,
     InputFailed,
     InputListFailed,
     BundleIncomplete,
@@ -174,10 +177,12 @@ impl ProblemCode {
             | Self::PhoneNotFound
             | Self::DisplayNotFound => 404,
             Self::MethodNotAllowed => 405,
-            Self::ThemeExists
+            Self::InUse
+            | Self::ThemeExists
             | Self::ThemeReadOnly
             | Self::LibraryFull
             | Self::SongExists
+            | Self::SongChanged
             | Self::SongLibraryFull
             | Self::PlaylistExists
             | Self::PlaylistLibraryFull
@@ -206,6 +211,7 @@ impl ProblemCode {
             | Self::MediaNotMissing
             | Self::MediaArriving
             | Self::InputNotConnected
+            | Self::CameraNotAllowed
             | Self::BundleIncomplete
             | Self::PlaceholderCue
             | Self::HeaderCue
@@ -342,6 +348,7 @@ impl ProblemCode {
             Self::UnsupportedMediaType => "The body must be application/json",
             Self::BodyTooLarge => "The body is larger than the engine accepts",
             Self::NotFound => "No such route",
+            Self::InUse => "Something still uses that; pass anyway to delete it regardless",
             Self::MethodNotAllowed => "This route doesn't take that method",
             Self::RendererTimeout => "The renderer didn't answer in time; nothing was changed",
             Self::ShuttingDown => "The engine is shutting down",
@@ -360,6 +367,7 @@ impl ProblemCode {
             Self::SlideNotFound => "The cue has no slide with that number",
             Self::LastSlide => "Nothing comes after the live slide",
             Self::SongExists => "A song already has that id; nothing was changed",
+            Self::SongChanged => "The song has changed since it was read; nothing was changed",
             Self::SongStoreFailed => "The song library couldn't be saved; nothing was changed",
             Self::PlaylistNotFound => "No playlist has that id",
             Self::PlaylistExists => "A playlist already has that id; nothing was changed",
@@ -466,9 +474,10 @@ impl ProblemCode {
             | Self::AudioNoOutput
             | Self::AudioNoInput
             | Self::AudioListFailed => self.audio_title(),
-            Self::InputNotConnected | Self::InputFailed | Self::InputListFailed => {
-                self.input_title()
-            }
+            Self::InputNotConnected
+            | Self::CameraNotAllowed
+            | Self::InputFailed
+            | Self::InputListFailed => self.input_title(),
         }
     }
 
@@ -517,6 +526,7 @@ impl ProblemCode {
             Self::InputNotConnected => {
                 "That camera or capture card isn't connected; nothing was changed"
             }
+            Self::CameraNotAllowed => "macOS doesn't allow the camera yet; nothing was changed",
             Self::InputFailed => "The camera or capture card didn't start; the screens show black",
             _ => "The Mac's cameras and capture cards couldn't be read",
         }

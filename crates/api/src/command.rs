@@ -3,14 +3,16 @@ use serde::{Deserialize, Serialize};
 use strum::{EnumDiscriminants, EnumIter, IntoEnumIterator};
 
 use crate::SlideText;
-use crate::library::{Cue, LayoutId, PlaylistPlace};
+use crate::library::{Cue, LayoutId, MediaId, PlaylistPlace};
 use crate::lower_thirds::{self, ClearLowerThird, ShowLowerThird};
 use crate::macros::MacroRef;
 use crate::messages::{ClearMessage, ShowMessage};
 use crate::props::{self, ClearProp, ShowProp};
+use crate::record::{self, RecordStart, StopRecording};
 use crate::screen_looks::{self, UseLook};
 use crate::screens::{self, ClearStageNote, Freeze, SetLook, SetTransition, StageNote, Unfreeze};
 use crate::stage_layouts::{self, SetStageLayout};
+use crate::stream::{self, StopStream, StreamStart};
 use crate::theme::ThemeId;
 use crate::timers::TimerRef;
 
@@ -35,15 +37,33 @@ pub enum Scope {
 }
 
 impl Scope {
+    /// The scope as one an agent may use only while a person has armed AI, if it is one.
     #[must_use]
-    pub fn agents_need_arm(self) -> bool {
+    pub fn agents_need_arm(self) -> Option<ArmedScope> {
         match self {
-            Self::LiveControl | Self::OutputsAdmin => true,
+            Self::LiveControl => Some(ArmedScope::LiveControl),
+            Self::OutputsAdmin => Some(ArmedScope::OutputsAdmin),
             Self::LibraryRead
             | Self::LibraryWrite
             | Self::LiveView
             | Self::LiveCue
-            | Self::Admin => false,
+            | Self::Admin => None,
+        }
+    }
+}
+
+/// The scopes an agent may use only while a person has armed AI.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArmedScope {
+    LiveControl,
+    OutputsAdmin,
+}
+
+impl From<ArmedScope> for Scope {
+    fn from(scope: ArmedScope) -> Self {
+        match scope {
+            ArmedScope::LiveControl => Self::LiveControl,
+            ArmedScope::OutputsAdmin => Self::OutputsAdmin,
         }
     }
 }
@@ -64,6 +84,7 @@ pub enum LiveCmd {
     Next(Next),
     Back(Back),
     Clear(Clear),
+    SetBackground(SetBackground),
     Play(Play),
     Pause(Pause),
     Stop(Stop),
@@ -87,6 +108,10 @@ pub enum LiveCmd {
     ClearStageNote(ClearStageNote),
     SetStageLayout(SetStageLayout),
     UseLook(UseLook),
+    StartRecording(RecordStart),
+    StopRecording(StopRecording),
+    StartStream(StreamStart),
+    StopStream(StopStream),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -149,7 +174,8 @@ pub enum AllLayers {
 }
 
 /// One layer `clear` can take off: `slide` takes live words off, `media` a live picture or video,
-/// `audio` fades the music out over two seconds. `"all"` leaves the music as it is.
+/// or the background `live_set_background` put behind live words, which stay up, and `audio` fades
+/// the music out over two seconds. `"all"` leaves the music as it is.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum ClearLayer {
@@ -169,6 +195,17 @@ impl ClearLayers {
             Self::Some(layers) => layers.contains(&layer),
         }
     }
+}
+
+/// Puts a picture or video behind the live words in place of their own background. It stays as the
+/// item's other slides go up, until it is changed or cleared or another item goes live, and the
+/// stored item isn't changed.
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SetBackground {
+    /// The picture or video, from `GET /v1/library/media`; left out, the item's own background comes back.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub media: Option<MediaId>,
 }
 
 /// Plays the live video from where it is, or from its start once it has ended.
@@ -235,6 +272,14 @@ impl Command {
     }
 }
 
+const STOP: Operation = Operation {
+    id: "live_stop",
+    path: "/v1/live/stop",
+    scope: Scope::LiveControl,
+    cli: "live stop",
+    summary: "Stop the video on the audience screens and show its first frame",
+};
+
 const NEXT: Operation = Operation {
     id: "live_next",
     path: "/v1/live/next",
@@ -262,6 +307,13 @@ const SHOW_TEXT: Operation = Operation {
     scope: Scope::LiveControl,
     cli: "live show",
     summary: "Put words on every audience screen",
+};
+const SET_BACKGROUND: Operation = Operation {
+    id: "live_set_background",
+    path: "/v1/live/set-background",
+    scope: Scope::LiveControl,
+    cli: "live background",
+    summary: "Put a picture or video behind the live words, which stay up; left out, the item's own background comes back",
 };
 const SET_LOOP: Operation = Operation {
     id: "live_set_loop",
@@ -296,6 +348,10 @@ impl Kind {
             Self::Live(LiveKind::ClearStageNote) => screens::CLEAR_STAGE_NOTE,
             Self::Live(LiveKind::SetStageLayout) => stage_layouts::SET_STAGE_LAYOUT,
             Self::Live(LiveKind::UseLook) => screen_looks::USE_LOOK,
+            Self::Live(LiveKind::StartRecording) => record::START_RECORDING,
+            Self::Live(LiveKind::StopRecording) => record::STOP_RECORDING,
+            Self::Live(LiveKind::StartStream) => stream::START_STREAM,
+            Self::Live(LiveKind::StopStream) => stream::STOP_STREAM,
             Self::Live(LiveKind::ShowText) => SHOW_TEXT,
             Self::Live(LiveKind::ShowCue) => Operation {
                 id: "live_show_cue",
@@ -313,6 +369,7 @@ impl Kind {
                 cli: "live clear",
                 summary: "Clear the audience screens",
             },
+            Self::Live(LiveKind::SetBackground) => SET_BACKGROUND,
             Self::Live(LiveKind::Play) => Operation {
                 id: "live_play",
                 path: "/v1/live/play",
@@ -327,13 +384,7 @@ impl Kind {
                 cli: "live pause",
                 summary: "Pause the video on the audience screens",
             },
-            Self::Live(LiveKind::Stop) => Operation {
-                id: "live_stop",
-                path: "/v1/live/stop",
-                scope: Scope::LiveControl,
-                cli: "live stop",
-                summary: "Stop the video on the audience screens and show its first frame",
-            },
+            Self::Live(LiveKind::Stop) => STOP,
             Self::Live(LiveKind::Seek) => SEEK,
             Self::Live(LiveKind::SetLoop) => SET_LOOP,
             Self::Live(LiveKind::ShowMessage) => Operation {
@@ -394,6 +445,7 @@ impl Kind {
                 LiveKind::Next => LiveCmd::Next(serde_json::from_str(body)?),
                 LiveKind::Back => LiveCmd::Back(serde_json::from_str(body)?),
                 LiveKind::Clear => LiveCmd::Clear(serde_json::from_str(body)?),
+                LiveKind::SetBackground => LiveCmd::SetBackground(serde_json::from_str(body)?),
                 LiveKind::Play => LiveCmd::Play(serde_json::from_str(body)?),
                 LiveKind::Pause => LiveCmd::Pause(serde_json::from_str(body)?),
                 LiveKind::Stop => LiveCmd::Stop(serde_json::from_str(body)?),
@@ -417,6 +469,10 @@ impl Kind {
                 LiveKind::ClearStageNote => LiveCmd::ClearStageNote(serde_json::from_str(body)?),
                 LiveKind::SetStageLayout => LiveCmd::SetStageLayout(serde_json::from_str(body)?),
                 LiveKind::UseLook => LiveCmd::UseLook(serde_json::from_str(body)?),
+                LiveKind::StartRecording => LiveCmd::StartRecording(serde_json::from_str(body)?),
+                LiveKind::StopRecording => LiveCmd::StopRecording(serde_json::from_str(body)?),
+                LiveKind::StartStream => LiveCmd::StartStream(serde_json::from_str(body)?),
+                LiveKind::StopStream => LiveCmd::StopStream(serde_json::from_str(body)?),
             }),
         })
     }
@@ -429,6 +485,7 @@ impl Kind {
             Self::Live(LiveKind::Next) => generator.subschema_for::<Next>(),
             Self::Live(LiveKind::Back) => generator.subschema_for::<Back>(),
             Self::Live(LiveKind::Clear) => generator.subschema_for::<Clear>(),
+            Self::Live(LiveKind::SetBackground) => generator.subschema_for::<SetBackground>(),
             Self::Live(LiveKind::Play) => generator.subschema_for::<Play>(),
             Self::Live(LiveKind::Pause) => generator.subschema_for::<Pause>(),
             Self::Live(LiveKind::Stop) => generator.subschema_for::<Stop>(),
@@ -452,6 +509,10 @@ impl Kind {
             Self::Live(LiveKind::ClearStageNote) => generator.subschema_for::<ClearStageNote>(),
             Self::Live(LiveKind::SetStageLayout) => generator.subschema_for::<SetStageLayout>(),
             Self::Live(LiveKind::UseLook) => generator.subschema_for::<UseLook>(),
+            Self::Live(LiveKind::StartRecording) => generator.subschema_for::<RecordStart>(),
+            Self::Live(LiveKind::StopRecording) => generator.subschema_for::<StopRecording>(),
+            Self::Live(LiveKind::StartStream) => generator.subschema_for::<StreamStart>(),
+            Self::Live(LiveKind::StopStream) => generator.subschema_for::<StopStream>(),
         }
     }
 }

@@ -7,7 +7,7 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::{Mutex, MutexGuard, PoisonError};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, anyhow, bail};
 use livepresenter_api::backups::{BACKUPS_KEPT, Backup, BackupList, BackupReason, BackupRestored};
 use livepresenter_api::library::BackupId;
 use serde::{Deserialize, Serialize};
@@ -47,7 +47,7 @@ pub enum RestoreError {
     #[error("{0:#}")]
     Invalid(anyhow::Error),
     #[error(transparent)]
-    Failed(anyhow::Error),
+    Failed(#[from] anyhow::Error),
 }
 
 #[derive(Debug)]
@@ -104,11 +104,12 @@ impl Backups {
     }
 
     /// Checks every file in the backup loads, backs up the library as it is, then replaces each
-    /// store with the backup's file.
+    /// store with the backup's file. A store that wasn't backed up yet when it was taken is left
+    /// as it is.
     ///
     /// # Errors
-    /// The backup doesn't exist, holds a file that wouldn't load, or a store couldn't be saved;
-    /// after the backup taken first, the answer names it so the restore can be undone.
+    /// The backup doesn't exist, lost a file since it was taken, holds one that wouldn't load, or
+    /// a store couldn't be saved; after the backup taken first, the answer names it so the restore can be undone.
     pub fn restore(
         &self,
         kept: &[&dyn Kept],
@@ -116,27 +117,33 @@ impl Backups {
     ) -> Result<BackupRestored, RestoreError> {
         let _held = self.lock();
         let folder = self.dir.join(id.to_string());
-        if self.manifest(id).is_none() {
+        let Some(manifest) = self.manifest(id) else {
             return Err(RestoreError::NotFound(id.clone()));
-        }
+        };
         let mut files = Vec::with_capacity(kept.len());
+        let mut left = Vec::new();
         for store in kept {
-            let path = folder.join(store.file_name());
-            let bytes = read_if_present(&path)
-                .and_then(|bytes| bytes.with_context(|| format!("it has no {}", store.file_name())))
-                .and_then(|bytes| {
+            let name = store.file_name();
+            match read_if_present(&folder.join(name)).map_err(RestoreError::Invalid)? {
+                Some(bytes) => {
                     store
                         .check(&bytes)
-                        .with_context(|| format!("its {} won't load", store.file_name()))?;
-                    Ok(bytes)
-                })
-                .map_err(RestoreError::Invalid)?;
-            files.push(bytes);
+                        .with_context(|| format!("its {name} won't load"))
+                        .map_err(RestoreError::Invalid)?;
+                    files.push((*store, bytes));
+                }
+                None => left.push(name),
+            }
+        }
+        if let Some(name) = left.first()
+            && manifest.digest != digest(&files)
+        {
+            return Err(RestoreError::Invalid(anyhow!("it has no {name}")));
         }
         let undo = self
             .take_held(kept, BackupReason::BeforeRestore)
             .map_err(RestoreError::Failed)?;
-        for (store, bytes) in kept.iter().zip(&files) {
+        for (store, bytes) in &files {
             store.restore(bytes).map_err(|error| {
                 RestoreError::Failed(error.context(format!(
                     "restoring {} from {id}; restore {} to undo what was restored",
@@ -148,22 +155,22 @@ impl Backups {
         Ok(BackupRestored {
             restored: id.clone(),
             undo: undo.id,
+            left: left
+                .iter()
+                .map(|name| name.trim_end_matches(".json").replace('-', " "))
+                .collect(),
         })
     }
 
     fn take_held(&self, kept: &[&dyn Kept], reason: BackupReason) -> Result<Backup> {
         let mut files = Vec::with_capacity(kept.len());
-        let mut whole = Vec::new();
         for store in kept {
             let bytes = store
                 .snapshot()
                 .with_context(|| format!("reading {}", store.file_name()))?;
-            whole.extend_from_slice(store.file_name().as_bytes());
-            whole.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
-            whole.extend_from_slice(&bytes);
-            files.push((store.file_name(), bytes));
+            files.push((*store, bytes));
         }
-        let digest = digest_bytes(&whole);
+        let digest = digest(&files);
         if let Some(newest) = self.list().backups.into_iter().next()
             && self
                 .manifest(&newest.id)
@@ -176,8 +183,8 @@ impl Backups {
         let staging = self.dir.join(TAKING_DIR);
         remove_dir(&staging)?;
         create_private_dir(&staging)?;
-        for (name, bytes) in &files {
-            write_private(&staging.join(name), bytes)?;
+        for (store, bytes) in &files {
+            write_private(&staging.join(store.file_name()), bytes)?;
         }
         let manifest = Manifest {
             taken: now.to_string(),
@@ -247,6 +254,16 @@ impl Backups {
     fn lock(&self) -> MutexGuard<'_, ()> {
         self.lock.lock().unwrap_or_else(PoisonError::into_inner)
     }
+}
+
+fn digest(files: &[(&dyn Kept, Vec<u8>)]) -> String {
+    let mut whole = Vec::new();
+    for (store, bytes) in files {
+        whole.extend_from_slice(store.file_name().as_bytes());
+        whole.extend_from_slice(&(bytes.len() as u64).to_le_bytes());
+        whole.extend_from_slice(bytes);
+    }
+    digest_bytes(&whole)
 }
 
 fn remove_dir(dir: &Path) -> Result<()> {

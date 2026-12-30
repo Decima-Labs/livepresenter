@@ -215,10 +215,12 @@ fn start(shared: &Shared, (listener, socket): (TcpListener, UdpSocket), port: u1
     static OPENED: AtomicU64 = AtomicU64::new(0);
     let number = OPENED.fetch_add(1, Ordering::Relaxed);
     let (stop, stopped) = oneshot::channel::<()>();
+    let listener = capped(listener);
     let app = super::router(shared.clone(), Door::Network(number))
+        .layer(Extension(Arc::clone(&listener.waiting)))
         .into_make_service_with_connect_info::<SocketAddr>();
     // axum gives peer addresses only to its own listeners and to tapped ones.
-    let listener = capped(listener).tap_io(|_| {});
+    let listener = listener.tap_io(|_| {});
     tokio::spawn(async move {
         let served = axum::serve(listener, app)
             .with_graceful_shutdown(async move {

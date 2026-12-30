@@ -17,9 +17,12 @@ use livepresenter_api::library::{
 };
 use livepresenter_api::theme::ThemeId;
 
-use crate::media::{Media, PAGE_FILE_MAX_BYTES};
+use crate::home::{file_format, from_newer};
+use crate::layouts::Layouts;
+use crate::media::{Media, PAGE_FILE_MAX_BYTES, Revised};
 use crate::songs::Songs;
 use crate::themes::Themes;
+use crate::uses::Uses;
 
 const CHUNK_BYTES: usize = 1 << 20;
 const LOCAL_HEADER_BYTES: u64 = 30;
@@ -33,7 +36,7 @@ const DOS_DATE: u16 = 0x21;
 pub enum GatherError {
     #[error("no playlist is called {0}; see livepresenter playlist list")]
     NotFound(PlaylistId),
-    #[error("the playlist names {0}, which the library doesn't hold; relink or remove it first")]
+    #[error("the playlist uses {0}, which the library doesn't hold; relink or remove it first")]
     Incomplete(String),
     #[error("the playlist's media comes to {0} bytes, more than a bundle holds")]
     TooLarge(u64),
@@ -46,62 +49,56 @@ pub enum GatherError {
 pub struct Parts {
     manifest: Vec<u8>,
     files: Vec<(String, PathBuf, u64)>,
+    pub uses: Uses,
 }
 
-/// Gathers the playlist, the songs it names, the imported themes they're set in and the media
-/// they show, refusing a playlist that names something the library lacks.
+/// Gathers the playlist, the songs and layouts it names, the imported themes they're set in and
+/// the media they all show or play, refusing a playlist that names something the library lacks.
 ///
 /// # Errors
 /// The playlist isn't there or is incomplete, its media is too large, or a file can't be read.
 pub fn gather(
     songs: &Songs,
     themes: &Themes,
+    layouts: &Layouts,
     media: &Media,
     id: &PlaylistId,
 ) -> Result<Parts, GatherError> {
     let playlist = songs
         .playlist(id)
         .ok_or_else(|| GatherError::NotFound(id.clone()))?;
-    let mut kept_songs = BTreeMap::new();
-    let mut theme_ids = BTreeSet::new();
-    let mut media_ids = BTreeSet::new();
+    let mut uses = Uses::default();
     for cue in &playlist.items {
-        match cue {
-            Cue::Song {
-                song,
-                theme,
-                background,
-                ..
-            } => {
-                let found = songs
-                    .find(song)
-                    .ok_or_else(|| GatherError::Incomplete(format!("the song {song}")))?;
-                theme_ids.extend(found.theme.clone());
-                media_ids.extend(found.background.clone());
-                theme_ids.extend(theme.clone());
-                media_ids.extend(background.clone());
-                kept_songs.insert(song.clone(), found);
-            }
-            Cue::Scripture { theme, .. } => theme_ids.extend(theme.clone()),
-            Cue::Media { media, .. } => {
-                media_ids.insert(media.clone());
-            }
-            Cue::Timer { background, .. } => media_ids.extend(background.clone()),
-            Cue::Input { .. }
-            | Cue::Placeholder { .. }
-            | Cue::Header { .. }
-            | Cue::Layout { .. } => {}
-        }
+        uses.cue(cue);
+    }
+    let mut kept_songs = Vec::new();
+    for song in std::mem::take(&mut uses.songs) {
+        let found = songs
+            .find(&song)
+            .ok_or_else(|| GatherError::Incomplete(format!("the song {song}")))?;
+        uses.song(&found);
+        kept_songs.push(found);
+    }
+    let mut kept_layouts = Vec::new();
+    for layout in std::mem::take(&mut uses.layouts) {
+        let found = layouts
+            .find(&layout)
+            .ok_or_else(|| GatherError::Incomplete(format!("the layout {layout}")))?;
+        uses.items(&found.items);
+        kept_layouts.push(found);
     }
     let themes: Vec<_> = themes
         .imported()
         .into_iter()
-        .filter(|theme| theme_ids.contains(&theme.id))
+        .filter(|theme| uses.themes.contains(&theme.id))
         .collect();
+    for theme in &themes {
+        uses.theme(theme);
+    }
     let mut bundled = Vec::new();
     let mut files = Vec::new();
-    for media_id in &media_ids {
-        let (item, item_files) = media
+    for media_id in &uses.media {
+        let (item, _, item_files) = media
             .bundled(media_id)
             .ok_or_else(|| GatherError::Incomplete(format!("the media item {media_id}")))?;
         for (name, path) in item_files {
@@ -116,12 +113,17 @@ pub fn gather(
     let manifest = serde_json::to_vec_pretty(&BundleManifest {
         format: BUNDLE_FORMAT,
         playlist,
-        songs: kept_songs.into_values().collect(),
+        songs: kept_songs,
         themes,
+        layouts: kept_layouts,
         media: bundled,
     })
     .map_err(|error| GatherError::Failed(error.into()))?;
-    let parts = Parts { manifest, files };
+    let parts = Parts {
+        manifest,
+        files,
+        uses,
+    };
     let size = parts.size();
     if size > BUNDLE_MAX_BYTES || parts.files.len() >= ENTRIES_MAX {
         return Err(GatherError::TooLarge(size));
@@ -265,6 +267,8 @@ pub enum ImportError {
     PlaylistExists(PlaylistId),
     #[error(transparent)]
     Media(crate::media::ImportError),
+    #[error("the token may not run a macro it names")]
+    Refused(Box<axum::response::Response>),
     #[error(transparent)]
     Failed(anyhow::Error),
 }
@@ -361,6 +365,9 @@ fn parts(file: &File) -> Result<PartMap, ImportError> {
             .and_then(|name| std::str::from_utf8(name).ok())
             .ok_or_else(|| invalid("a part's name isn't readable"))?
             .to_owned();
+        if !crate::zip::safe_name(&name) {
+            return Err(invalid("a part's name points outside the bundle"));
+        }
         at += 46 + name_len + skip;
         if flags & !0x0800 != 0 || method != 0 || packed != size {
             return Err(invalid(format!("{name} is compressed or encrypted")));
@@ -434,38 +441,66 @@ fn read_manifest(file: &File, parts: &PartMap) -> Result<BundleManifest, ImportE
         Ok(())
     })
     .map_err(|error| invalid(format!("{error:#}")))?;
-    serde_json::from_slice(&bytes).map_err(|error| invalid(format!("its bundle.json: {error}")))
+    let format = file_format(&bytes);
+    if let Some(format) = format
+        && format != BUNDLE_FORMAT
+    {
+        return Err(invalid(format!(
+            "it's format {format}, and this LivePresenter reads format {BUNDLE_FORMAT}; update it"
+        )));
+    }
+    serde_json::from_slice(&bytes).map_err(|error| {
+        invalid(if format.is_some() && from_newer(&error) {
+            "a newer LivePresenter made it, with something this one doesn't know; update this one"
+                .to_owned()
+        } else {
+            format!("its bundle.json: {error}")
+        })
+    })
 }
 
 /// Imports the bundle at `path`: checks all of it first, then adds what the library lacks, and
 /// takes back what it added when anything fails partway. What the library already holds is kept.
+/// Answers with what the playlist and its new songs use too, for the caller to fill in `lacks`.
 ///
 /// # Errors
-/// The bundle doesn't check out, the playlist's id is taken, or the library couldn't keep it.
+/// The bundle doesn't check out, the playlist's id is taken, `may_add` refuses the playlist, what
+/// it and its new songs use, or what the library lacks of the rest, or the library couldn't keep it.
 pub fn import(
     path: &Path,
     songs: &Songs,
     themes: &Themes,
+    layouts: &Layouts,
     media: &Media,
-) -> Result<BundleImported, ImportError> {
+    may_add: impl Fn(&Playlist, &Uses, Uses) -> Result<(), Box<axum::response::Response>>,
+) -> Result<(BundleImported, Uses), ImportError> {
     let file = File::open(path).map_err(|error| ImportError::Failed(error.into()))?;
     let parts = parts(&file)?;
     let manifest = read_manifest(&file, &parts)?;
-    let plan = check(&manifest, &parts, songs, themes, media)?;
+    let library = (songs, themes, layouts, media);
+    let plan = check(&manifest, &parts, library)?;
+    let mut uses = Uses::default();
+    manifest.playlist.items.iter().for_each(|cue| uses.cue(cue));
+    let new_songs = plan.songs.iter().filter_map(|at| manifest.songs.get(*at));
+    new_songs.for_each(|song| uses.song(song));
+    may_add(&manifest.playlist, &uses, plan.lacked(&manifest)).map_err(ImportError::Refused)?;
     let mut added = BundleItems::default();
-    let library = (songs, themes, media);
     match add(&manifest, &plan, &file, &parts, library, &mut added) {
         Ok(playlist) => {
             let kept = BundleItems {
                 songs: kept(&manifest.songs, |s| &s.id, &added.songs),
                 themes: kept(&manifest.themes, |t| &t.id, &added.themes),
                 media: kept(&manifest.media, |m| &m.id, &added.media),
+                layouts: kept(&manifest.layouts, |l| &l.id, &added.layouts),
             };
-            Ok(BundleImported {
+            let lacks = Vec::new();
+            let imported = BundleImported {
                 playlist,
                 added,
                 kept,
-            })
+                lacks,
+            };
+            Ok((imported, uses))
         }
         Err(error) => {
             for id in &added.songs {
@@ -474,19 +509,42 @@ pub fn import(
             for id in &added.themes {
                 let _ = themes.delete(id);
             }
+            for id in &added.layouts {
+                let _ = layouts.delete(id);
+            }
             for id in &added.media {
-                let _ = media.delete(id);
+                let _ = media.delete(id, false);
             }
             Err(error)
         }
     }
 }
 
-/// Which of the bundle's songs, themes and media the library lacks, by their place in it.
+type Library<'a> = (&'a Songs, &'a Themes, &'a Layouts, &'a Media);
+
+/// Which of the bundle's items the library lacks, by their place in it.
 struct Plan {
     songs: Vec<usize>,
     themes: Vec<usize>,
+    layouts: Vec<usize>,
     media: Vec<usize>,
+}
+
+impl Plan {
+    fn lacked(&self, manifest: &BundleManifest) -> Uses {
+        let songs = self.songs.iter().filter_map(|at| manifest.songs.get(*at));
+        let themes = self.themes.iter().filter_map(|at| manifest.themes.get(*at));
+        let layouts = self.layouts.iter();
+        let layouts = layouts.filter_map(|at| manifest.layouts.get(*at));
+        let media = self.media.iter().filter_map(|at| manifest.media.get(*at));
+        Uses {
+            songs: songs.map(|song| song.id.clone()).collect(),
+            themes: themes.map(|theme| theme.id.clone()).collect(),
+            layouts: layouts.map(|layout| layout.id.clone()).collect(),
+            media: media.map(|item| item.id.clone()).collect(),
+            ..Uses::default()
+        }
+    }
 }
 
 /// The ids in `all` that weren't `added`, which the library already held.
@@ -552,10 +610,18 @@ fn missing(
                     .filter(|id| !has_media(id))
                     .map(|id| format!("the media item {id}"))
             }),
-        Cue::Scripture { theme, .. } => theme
+        Cue::Scripture {
+            theme, background, ..
+        } => theme
             .as_ref()
             .filter(|id| !has_theme(id))
-            .map(|id| format!("the theme {}", id.as_str())),
+            .map(|id| format!("the theme {}", id.as_str()))
+            .or_else(|| {
+                background
+                    .as_ref()
+                    .filter(|id| !has_media(id))
+                    .map(|id| format!("the media item {id}"))
+            }),
         Cue::Media { media: id, .. }
         | Cue::Timer {
             background: Some(id),
@@ -574,16 +640,8 @@ fn missing(
 fn check(
     manifest: &BundleManifest,
     parts: &PartMap,
-    songs: &Songs,
-    themes: &Themes,
-    media: &Media,
+    (songs, themes, layouts, media): Library<'_>,
 ) -> Result<Plan, ImportError> {
-    if manifest.format != BUNDLE_FORMAT {
-        return Err(invalid(format!(
-            "it's format {}, and this LivePresenter reads format {BUNDLE_FORMAT}; update it",
-            manifest.format
-        )));
-    }
     let playlist = &manifest.playlist;
     if songs.playlist(&playlist.id).is_some() {
         return Err(ImportError::PlaylistExists(playlist.id.clone()));
@@ -597,6 +655,7 @@ fn check(
         manifest.media.iter().map(|m| m.id.to_string()),
         "media item",
     )?;
+    unique(manifest.layouts.iter().map(|l| l.id.to_string()), "layout")?;
     let has_theme = |id: &ThemeId| theme_ids.contains(id.as_str()) || themes.find(id).is_some();
     let has_media = |id: &MediaId| media_ids.contains(&id.to_string()) || media.holds(id);
     let has_song = |id: &SongId| song_ids.contains(&id.to_string()) || songs.find(id).is_some();
@@ -644,6 +703,7 @@ fn check(
     let plan = Plan {
         songs: lacking(&manifest.songs, |s| songs.find(&s.id).is_none()),
         themes: lacking(&manifest.themes, |t| themes.find(&t.id).is_none()),
+        layouts: lacking(&manifest.layouts, |l| layouts.find(&l.id).is_none()),
         media: lacking(&manifest.media, |m| !media.holds(&m.id)),
     };
     if plan.media.len() > media.room() {
@@ -683,7 +743,7 @@ fn add(
     plan: &Plan,
     file: &File,
     parts: &PartMap,
-    (songs, themes, media): (&Songs, &Themes, &Media),
+    (songs, themes, layouts, media): Library<'_>,
     added: &mut BundleItems,
 ) -> Result<Playlist, ImportError> {
     let failed = |what: String, error: &dyn std::fmt::Display| {
@@ -691,7 +751,7 @@ fn add(
     };
     for item in plan.media.iter().filter_map(|&at| manifest.media.get(at)) {
         let mut damaged = None;
-        let adopted = media.adopt(item.clone(), |dir| {
+        let adopted = media.adopt(item.clone(), Revised::OWN, |dir| {
             fill_media(file, parts, &item.id, dir).inspect_err(|error| {
                 damaged = Some(format!("{error:#}"));
             })
@@ -708,6 +768,13 @@ fn add(
             .import(theme.clone())
             .map_err(|error| invalid(format!("the theme {}: {error}", theme.id.as_str())))?;
         added.themes.push(theme.id.clone());
+    }
+    let lacked = plan.layouts.iter();
+    for layout in lacked.filter_map(|&at| manifest.layouts.get(at)) {
+        layouts
+            .add(layout.clone())
+            .map_err(|error| failed(format!("the layout {}", layout.id), &error))?;
+        added.layouts.push(layout.id.clone());
     }
     for song in plan.songs.iter().filter_map(|&at| manifest.songs.get(at)) {
         songs

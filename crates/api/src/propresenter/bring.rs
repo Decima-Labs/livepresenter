@@ -2,23 +2,67 @@
 //! point at the songs just brought. What each song left out is said beside it. The library is
 //! either the workspace `ProPresenter` keeps in Application Support or a folder of files.
 
-use std::collections::{HashMap, HashSet};
-use std::io::Read;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::io::{Read, Seek};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
 use serde::Serialize;
+use sha2::{Digest, Sha256};
 
+use super::design::Onto;
 use super::playlists::{ProItem, ProPlaylist, is_media, playlists};
-use super::workspace::{self, DeckCue, Workspace};
-use super::{PRO_FILE_MAX_BYTES, ProError, ProImport, read_with};
+use super::workspace::{self, Workspace};
+use super::{
+    PRO_FILE_MAX_BYTES, Presentation, ProError, ProImport, ProRead, design, media_in, read_finding,
+};
 use crate::client::{Client, ClientError};
-use crate::library::{Cue, Label, MediaId, Playlist, PlaylistId, SongId};
+use crate::library::{
+    AdvanceSeconds, Cue, LIBRARY_ID_MAX_CHARS, Label, MediaId, Playlist, PlaylistId, SongId,
+};
+use crate::playlists::PLAYLIST_ITEMS_MAX;
+use crate::songs::Song;
+use crate::songselect::{hashed, slug};
 
 /// A church's library is hundreds of songs; this bounds a folder that is something else.
 const FILES_MAX: usize = 5000;
 const ENTRIES_MAX: usize = 50_000;
 const DEPTH_MAX: usize = 8;
+
+/// One cue of a presentation with no words, or of a playlist: its name, the file it puts up and
+/// how long before it moves on by itself, and where to.
+type DeckCue = (String, PathBuf, Option<(AdvanceSeconds, Onto)>);
+
+/// Whether a file is a sound, which plays without going on the screens.
+fn is_sound(path: &Path) -> bool {
+    let extension = path.extension().and_then(|extension| extension.to_str());
+    extension.is_some_and(|extension| {
+        ["mp3", "m4a", "wav", "aiff"].contains(&extension.to_lowercase().as_str())
+    })
+}
+
+/// The picture or video each cue of a presentation with no words puts up, in the order it plays
+/// them, as a walk-in loop or a sermon's slides do. A cue that puts up none, or is switched off,
+/// is passed over.
+fn deck(bytes: &[u8]) -> Result<Vec<DeckCue>, ProError> {
+    let file = Presentation::read(bytes)?;
+    let on = file.switched_on();
+    let shown = file.played(&file.groups).into_iter().filter(|cue| on(cue));
+    let cues = shown.filter_map(|cue| {
+        let look = file.looks.get(cue)?;
+        let mut media = look.media.iter().filter(|media| is_media(&media.path));
+        let sound = media.clone().next();
+        let media = media.find(|media| !is_sound(&media.path)).or(sound)?;
+        let after = look.follows.unwrap_or(file.every);
+        let after = (after > 0.0).then(|| design::whole(after, 3600).max(1));
+        Some((
+            look.label.clone().map_or_default(String::from),
+            media.path.clone(),
+            after.and_then(|time| Some((AdvanceSeconds::try_from(time).ok()?, look.onto))),
+        ))
+    });
+    Ok(cues.collect())
+}
 
 /// What happened to one file, or to one playlist in a playlist file.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize)]
@@ -45,42 +89,47 @@ pub enum Opens {
     Media,
 }
 
-/// How far a bring has got through the library's songs, for another thread to show, and that
-/// thread's request to stop after the song under way.
+/// How far a bring has got through the library's songs, then its playlists, for another thread to
+/// show, and that thread's request to stop.
 #[derive(Debug, Default)]
 pub struct Progress {
     done: AtomicUsize,
     total: AtomicUsize,
-    playlists: AtomicBool,
-    whole: AtomicBool,
+    playlists_done: AtomicUsize,
+    playlists: AtomicUsize,
     stop: AtomicBool,
 }
 
-/// The songs a bring has finished, of all it found, whether playlists come after them, and
-/// whether it went through all of it.
+/// The songs and playlists a bring has finished, of all it found.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 pub struct Songs {
     pub done: usize,
     pub total: usize,
-    /// The library holds playlists, which come over once every song has.
-    pub playlists: bool,
-    /// The bring went through every song and playlist: false while it runs, and once it stops
-    /// short, leaving the rest for another bring.
+    pub playlists_done: usize,
+    /// The playlists the library holds, which come over once every song has.
+    pub playlists: usize,
+    /// The bring went through every song and playlist: false once it stops short, leaving the
+    /// rest for another bring.
     pub whole: bool,
 }
 
 impl Progress {
     #[must_use]
     pub fn songs(&self) -> Songs {
+        let read = |count: &AtomicUsize| count.load(Ordering::Relaxed);
+        let (done, total) = (read(&self.done), read(&self.total));
+        let (playlists_done, playlists) = (read(&self.playlists_done), read(&self.playlists));
         Songs {
-            done: self.done.load(Ordering::Relaxed),
-            total: self.total.load(Ordering::Relaxed),
-            playlists: self.playlists.load(Ordering::Relaxed),
-            whole: self.whole.load(Ordering::Relaxed),
+            done,
+            total,
+            playlists_done,
+            playlists,
+            whole: (done, playlists_done) == (total, playlists),
         }
     }
 
-    /// Asks the bring to stop once the song under way has landed, and to bring no playlists.
+    /// Asks the bring to stop once the song, playlist or media file under way has landed. A song
+    /// or playlist still waiting for its media is left whole for another bring.
     pub fn stop(&self) {
         self.stop.store(true, Ordering::Relaxed);
     }
@@ -89,10 +138,10 @@ impl Progress {
         self.stop.load(Ordering::Relaxed)
     }
 
-    /// The bring reached the end of the library.
-    fn finished(&self, said: Vec<Brought>) -> Vec<Brought> {
-        self.whole.store(true, Ordering::Relaxed);
-        said
+    /// Counts the playlists to come, one in each file that can't be read.
+    fn expect<'a>(&self, lists: impl Iterator<Item = &'a Result<Vec<ProPlaylist>, String>>) {
+        let count = lists.map(|lists| lists.as_ref().map_or(1, Vec::len)).sum();
+        self.playlists.store(count, Ordering::Relaxed);
     }
 }
 
@@ -141,8 +190,8 @@ pub fn usual_folders() -> Vec<PathBuf> {
 
 /// Imports every song in the library at `folder` that isn't already stored, then each playlist
 /// that isn't, and says what happened to each: from its workspace if it holds one, or else from
-/// each `.pro` file under it and each document in its `Playlists` folders. `progress` counts the
-/// songs as they land, and once stopped the bring keeps what landed and stops there.
+/// each `.pro` file under it and each document in its `Playlists` folders. `progress` counts them
+/// as they land, and once stopped the bring keeps what landed and stops there.
 ///
 /// # Errors
 /// The library can't be read or holds too much, or the engine can't list what it has.
@@ -164,28 +213,29 @@ pub fn bring(
     found.playlists.sort();
 
     let mut run = Run::new(client, std::mem::take(&mut found.media), progress)?;
+    let name = |path: &Path| Some(path.file_stem()?.to_str()?.to_owned());
+    let names = found.songs.iter().filter_map(|path| name(path));
+    run.names = names.map(|name| own_id("song", &name)).collect();
     progress.total.store(found.songs.len(), Ordering::Relaxed);
-    progress
-        .playlists
-        .store(!found.playlists.is_empty(), Ordering::Relaxed);
+    let read = |path: &Path| playlists(&file_bytes(path)?).map_err(|error| error.to_string());
+    let lists = found.playlists.iter();
+    let lists = lists.map(|path| (relative(folder, path), read(path)));
+    let lists: Vec<_> = lists.collect();
+    progress.expect(lists.iter().map(|(_, lists)| lists));
+    let songs = found.songs.iter();
+    run.settle(songs.map(|path| (relative(folder, path), name(path), file_bytes(path))))?;
     for path in &found.songs {
         if progress.stopped() {
             return Ok(run.said);
         }
-        let name = path.file_stem().and_then(|stem| stem.to_str());
-        run.song(relative(folder, path), name, file_bytes(path), || {
-            Ok(Vec::new())
-        });
+        let file = relative(folder, path);
+        run.song(file, name(path), file_bytes(path));
     }
-    for path in &found.playlists {
-        if progress.stopped() {
-            return Ok(run.said);
-        }
-        let lists =
-            file_bytes(path).and_then(|bytes| playlists(&bytes).map_err(|error| error.to_string()));
-        run.playlists(relative(folder, path), lists);
+    run.shared = shared(lists.iter().filter_map(|(_, lists)| lists.as_ref().ok()));
+    for (file, lists) in lists {
+        run.playlists(file, lists);
     }
-    Ok(progress.finished(run.said))
+    Ok(run.said)
 }
 
 /// Each presentation the workspace lists by its library and name, then its playlists.
@@ -202,35 +252,111 @@ fn from_workspace(
         return Err(BringError::TooMany);
     }
     let mut run = Run::new(client, HashMap::new(), progress)?;
+    run.media.show.clone_from(&workspace.folder);
+    let names = presentations.iter().map(|song| own_id("song", song.name()));
+    run.names = names.collect();
     let lists = workspace.playlists();
+    run.shared = shared(lists.iter());
     progress.total.store(presentations.len(), Ordering::Relaxed);
-    progress.playlists.store(
-        lists.as_ref().is_ok_and(|lists| !lists.is_empty()),
-        Ordering::Relaxed,
-    );
+    progress.expect(std::iter::once(&lists));
+    let name = |presentation: &workspace::Presentation| Some(presentation.name().to_owned());
+    let songs = presentations.iter();
+    run.settle(songs.map(|song| (song.path.clone(), name(song), workspace.pro(song))))?;
     for presentation in &presentations {
         if progress.stopped() {
             return Ok(run.said);
         }
         run.song(
             presentation.path.clone(),
-            Some(presentation.name()),
+            name(presentation),
             workspace.pro(presentation),
-            || workspace.deck(presentation),
         );
     }
     run.playlists("Playlists".to_owned(), lists);
-    Ok(progress.finished(run.said))
+    Ok(run.said)
 }
+
+/// The id `name` spells, or one made from its hash when it has no Latin letter or digit.
+fn own_id(kind: &str, name: &str) -> String {
+    Some(slug(name, LIBRARY_ID_MAX_CHARS))
+        .filter(|id| !id.is_empty())
+        .unwrap_or_else(|| hashed(kind, name))
+}
+
+/// The ids and names something may be kept under: those of `names`, then the last one numbered.
+fn spelled<T: TryFrom<String>>(kind: &str, names: [String; 2]) -> impl Iterator<Item = (T, Label)> {
+    let [_, last] = names.clone();
+    let room = LIBRARY_ID_MAX_CHARS - 5;
+    let id: String = own_id(kind, &last).chars().take(room).collect();
+    let numbered = (2..FILES_MAX).map(move |n| (format!("{id}-{n}"), format!("{last} ({n})")));
+    names
+        .map(|name| (own_id(kind, &name), name))
+        .into_iter()
+        .chain(numbered)
+        .filter_map(|(id, name)| Some((T::try_from(id).ok()?, Label::try_from(name).ok()?)))
+}
+
+/// The ids and titles a song may be kept under: its own, its file's, then its library's.
+fn titles(song: &Song, file: &str, library: &str) -> impl Iterator<Item = (SongId, Label)> {
+    let within = format!("{} ({library})", song.title.as_str());
+    std::iter::once((song.id.clone(), song.title.clone()))
+        .chain(spelled("song", [file.to_owned(), within]))
+}
+
+/// How alike two songs are: the thousandths of their words that both have, whatever their case
+/// and lines, or more when nothing but id and title differs.
+fn alike(one: &Song, other: &Song) -> usize {
+    let words = |song: &Song| -> HashSet<String> {
+        let texts = song.sections.iter().map(|part| part.text.as_str());
+        let words = texts.flat_map(|text| text.split(|c: char| !c.is_alphanumeric()));
+        words.map(str::to_lowercase).collect()
+    };
+    let mut named = other.clone();
+    (named.id, named.title) = (one.id.clone(), one.title.clone());
+    if named == *one {
+        return 1001;
+    }
+    let (ours, theirs) = (words(one), words(other));
+    ours.intersection(&theirs).count() * 1000 / ours.union(&theirs).count().max(1)
+}
+
+/// The library folder a presentation is filed in.
+pub(super) fn library_of(file: &str) -> &str {
+    file.rsplit('/').nth(1).unwrap_or_default()
+}
+
+/// The ids that the names of more than one playlist spell.
+fn shared<'a>(lists: impl Iterator<Item = &'a Vec<ProPlaylist>>) -> HashSet<String> {
+    let mut seen = HashSet::new();
+    lists
+        .flatten()
+        .map(|list| own_id("playlist", list.name.trim()))
+        .filter(|id| !seen.insert(id.clone()))
+        .collect()
+}
+
+type Files = BTreeMap<(String, String), Option<Named>>;
 
 /// One bring under way: what the library holds, what this run brought, and each row said.
 struct Run<'a> {
     client: &'a Client,
     stored: HashSet<SongId>,
-    /// What each presentation brought, by the lowercased name of the file it came from.
-    by_file: HashMap<String, Named>,
-    media: MediaFiles,
-    taken: HashSet<PlaylistId>,
+    given: HashSet<SongId>,
+    /// The song held already that each file brought before, by the file.
+    held: HashMap<String, (SongId, Label)>,
+    /// The ids the names of this library's song files spell.
+    names: HashSet<String>,
+    /// The songs brought, by file name and all they hold: one filed in two libraries is one song.
+    same: HashMap<(String, String), (SongId, Label)>,
+    /// What each presentation brought, if anything, by the lowercased library and name of the
+    /// file it came from.
+    by_file: Files,
+    media: MediaFiles<'a>,
+    /// The playlists the library held before the run and the folder each is in.
+    taken: HashMap<PlaylistId, Option<Label>>,
+    given_lists: HashSet<PlaylistId>,
+    /// The ids that the names of more than one of this library's playlists spell.
+    shared: HashSet<String>,
     said: Vec<Brought>,
     progress: &'a Progress,
 }
@@ -238,9 +364,10 @@ struct Run<'a> {
 impl<'a> Run<'a> {
     fn new(
         client: &'a Client,
-        media: HashMap<String, PathBuf>,
+        media: HashMap<String, Vec<PathBuf>>,
         progress: &'a Progress,
     ) -> Result<Self, ClientError> {
+        let held = client.media()?.media;
         Ok(Self {
             client,
             progress,
@@ -250,37 +377,87 @@ impl<'a> Run<'a> {
                 .into_iter()
                 .map(|song| song.id)
                 .collect(),
-            by_file: HashMap::new(),
+            given: HashSet::new(),
+            held: HashMap::new(),
+            names: HashSet::new(),
+            same: HashMap::new(),
+            by_file: BTreeMap::new(),
             media: MediaFiles {
                 by_name: media,
-                stored: client
-                    .media()?
-                    .media
-                    .into_iter()
-                    .map(|media| media.id)
-                    .collect(),
+                show: PathBuf::new(),
+                stored: held.iter().map(|media| media.id.clone()).collect(),
+                names: held.into_iter().map(|media| media.name.into()).collect(),
                 brought: HashMap::new(),
+                saved: HashMap::new(),
+                refused: HashSet::new(),
+                progress,
+                cut: false,
             },
             taken: client
                 .playlists()?
                 .playlists
                 .into_iter()
-                .map(|playlist| playlist.id)
+                .map(|playlist| (playlist.id, playlist.folder))
                 .collect(),
+            given_lists: HashSet::new(),
+            shared: HashSet::new(),
             said: Vec::new(),
         })
     }
 
-    /// One song's `.pro` bytes, or why there are none, from the file `file` named `name`. One
-    /// with no words is the pictures and videos `deck` gives, when it gives any.
-    fn song(
+    /// Reads a song's `.pro` bytes, one with no title of its own taking `name`, the file's, with
+    /// the pictures and videos that are on this Mac.
+    fn read(&mut self, bytes: &[u8], name: Option<&str>) -> Result<ProRead, ProError> {
+        let title = name.map(str::to_owned);
+        let about = ProImport { id: None, title };
+        read_finding(bytes, &about, &mut |saved| self.media.known(saved))
+    }
+
+    /// Settles which file brought each song held already, before a new song can take its id: of
+    /// those spelling that id, the most like it, if they share a quarter of their words. When two
+    /// are as like it as each other both come over beside it, so that neither's words are lost.
+    fn settle(
         &mut self,
-        file: String,
-        name: Option<&str>,
-        bytes: Result<Vec<u8>, String>,
-        deck: impl FnOnce() -> Result<Vec<DeckCue>, String>,
-    ) {
-        let read = bytes.and_then(|bytes| song(self.client, &bytes, name, &mut self.stored));
+        files: impl Iterator<Item = (String, Option<String>, Result<Vec<u8>, String>)>,
+    ) -> Result<(), ClientError> {
+        let mut found = Vec::new();
+        for (file, name, bytes) in files {
+            if self.stored.is_empty() || self.progress.stopped() {
+                return Ok(());
+            }
+            let Some(Ok(read)) = bytes.ok().map(|bytes| self.read(&bytes, name.as_deref())) else {
+                continue;
+            };
+            let name = name.unwrap_or_default();
+            let ids = titles(&read.song, &name, library_of(&file)).enumerate();
+            let ids = ids.take_while(|(at, (id, _))| *at < 3 || self.stored.contains(id));
+            for (_, (id, title)) in ids.filter(|(_, (id, _))| self.stored.contains(id)) {
+                let alike = alike(&self.client.song(&id)?, &read.song);
+                if alike >= 250 {
+                    found.push((alike, file.clone(), id, title, read.song.sections.clone()));
+                }
+            }
+        }
+        found.sort_by_key(|(alike, ..)| std::cmp::Reverse(*alike));
+        for (alike, file, id, title, sections) in found.iter().chain(&found) {
+            let tied = found.iter().any(|(other, rival, theirs, _, words)| {
+                let differs = words != sections && !self.held.contains_key(rival);
+                differs && (other, theirs) == (alike, id)
+            });
+            if !tied && !self.held.contains_key(file) && self.given.insert(id.clone()) {
+                self.held.insert(file.clone(), (id.clone(), title.clone()));
+            }
+        }
+        Ok(())
+    }
+
+    /// One song's `.pro` bytes, or why there are none, from the file `file` named `name`. One
+    /// with no words is the pictures and videos it plays, when it plays any.
+    fn song(&mut self, file: String, name: Option<String>, bytes: Result<Vec<u8>, String>) {
+        let read = bytes
+            .as_ref()
+            .map_err(Clone::clone)
+            .and_then(|bytes| song(self, bytes, name.as_deref(), &file));
         let (landed, named) = match read {
             Ok(Opened::Song(from_file, landed)) => (
                 Ok(Came {
@@ -291,14 +468,18 @@ impl<'a> Run<'a> {
                 }),
                 Some(Named::Song(from_file)),
             ),
-            Ok(Opened::NoWords(said)) => match deck() {
+            Ok(Opened::NoWords(said)) => match deck(&bytes.unwrap_or_default()) {
                 Ok(cues) if !cues.is_empty() => (self.deck(&cues), Some(Named::Deck(cues))),
                 _ => (Err(said), None),
             },
             Err(said) => (Err(said), None),
         };
-        if let (Some(name), Some(named)) = (name, named) {
-            self.by_file.insert(name.to_lowercase(), named);
+        if self.media.cut {
+            return;
+        }
+        if let Some(name) = name {
+            let at = (library_of(&file).to_lowercase(), name.to_lowercase());
+            self.by_file.insert(at, named);
         }
         self.said.push(Brought::from(file, landed));
         self.progress.done.fetch_add(1, Ordering::Relaxed);
@@ -309,13 +490,7 @@ impl<'a> Run<'a> {
     fn deck(&mut self, cues: &[DeckCue]) -> Landed {
         let mut tally = Tally::default();
         for cue in cues {
-            media_cue(
-                self.client,
-                &mut self.media,
-                &mut tally,
-                &cue.name,
-                &cue.file,
-            );
+            media_cue(self.client, &mut self.media, &mut tally, cue);
         }
         if tally.brought == 0 {
             return Err(
@@ -334,8 +509,12 @@ impl<'a> Run<'a> {
         })
     }
 
-    /// The playlists one document or workspace holds, or why they couldn't be read.
+    /// The playlists one document or workspace holds, or why they couldn't be read, as far as the
+    /// bring gets before it's stopped.
     fn playlists(&mut self, file: String, lists: Result<Vec<ProPlaylist>, String>) {
+        if self.progress.stopped() {
+            return;
+        }
         let lists = match lists {
             Ok(lists) if !lists.is_empty() => lists,
             Ok(_) => {
@@ -348,19 +527,21 @@ impl<'a> Run<'a> {
             }
             Err(said) => {
                 self.said.push(Brought::from(file, Err(said)));
+                self.progress.playlists_done.fetch_add(1, Ordering::Relaxed);
                 return;
             }
         };
         for list in lists {
+            if self.progress.stopped() {
+                return;
+            }
             let file = format!("{file} › {}", list.name.trim());
-            let landed = playlist(
-                self.client,
-                list,
-                &self.by_file,
-                &mut self.media,
-                &mut self.taken,
-            );
+            let landed = playlist(self, list);
+            if self.media.cut {
+                return;
+            }
             self.said.push(Brought::from(file, landed));
+            self.progress.playlists_done.fetch_add(1, Ordering::Relaxed);
         }
     }
 }
@@ -369,67 +550,124 @@ impl<'a> Run<'a> {
 struct Found {
     songs: Vec<PathBuf>,
     playlists: Vec<PathBuf>,
-    /// Each media file under the folder by its lowercased name, the first found of a name.
-    media: HashMap<String, PathBuf>,
+    /// The media files under the folder by their lowercased name.
+    media: HashMap<String, Vec<PathBuf>>,
 }
 
-/// Where a playlist's media cues find their files, and what this run has already brought.
-struct MediaFiles {
-    by_name: HashMap<String, PathBuf>,
+/// Where slides and media cues find their files, and what this run has already brought.
+struct MediaFiles<'a> {
+    by_name: HashMap<String, Vec<PathBuf>>,
+    /// The workspace's folder, where a path with no root starts.
+    show: PathBuf,
     stored: HashSet<MediaId>,
+    /// The names of the items in Media.
+    names: HashSet<String>,
     brought: HashMap<PathBuf, MediaId>,
+    /// Where each picture and video of the slides is saved.
+    saved: HashMap<MediaId, PathBuf>,
+    /// What a slide shows that Media couldn't take.
+    refused: HashSet<MediaId>,
+    progress: &'a Progress,
+    /// The bring was stopped before a file went to Media, so what shows it isn't stored without it.
+    cut: bool,
 }
 
-impl MediaFiles {
+impl MediaFiles<'_> {
     /// The file a cue plays: at the path `ProPresenter` saved when it's still there, or else the
-    /// file of the same name under the folder being brought, as when the library moved Macs.
+    /// file of the same name under the folder being brought, as when the library moved Macs: of
+    /// several, the one whose folders are most like those of the path saved.
     fn find(&self, saved: &Path) -> Option<PathBuf> {
         let here = |path: &Path| {
             std::fs::symlink_metadata(path)
                 .is_ok_and(|meta| meta.is_file() && why_unreadable(bsd_flags(&meta)).is_none())
         };
-        if here(saved) {
-            return Some(saved.to_path_buf());
+        let shown = self.show.join(saved);
+        if shown.is_absolute() && here(&shown) {
+            return Some(shown);
         }
         let name = saved.file_name()?.to_str()?.to_lowercase();
-        self.by_name.get(&name).filter(|path| here(path)).cloned()
+        let alike = |path: &&PathBuf| {
+            let pairs = path.components().rev().zip(saved.components().rev());
+            pairs.take_while(|(one, other)| one == other).count()
+        };
+        let files = self.by_name.get(&name)?.iter();
+        files.filter(|path| here(path)).max_by_key(alike).cloned()
     }
 
-    /// The library's id for the cue's file, sending it to Media the first time it's needed. A
-    /// file whose name's id is in Media already, as on a second run, is taken to be that one.
-    fn bring(&mut self, client: &Client, saved: &Path) -> Result<MediaId, Missing> {
+    /// The library's id for the cue's file, sending it to Media the first time a `client` is given.
+    /// The id is made from what the file holds, so another file of the same name is never taken for it.
+    fn bring(&mut self, client: Option<&Client>, saved: &Path) -> Result<MediaId, Missing> {
         let path = self.find(saved).ok_or(Missing::NotFound)?;
-        if let Some(id) = self.brought.get(&path) {
+        let brought = self.brought.get(&path);
+        if let Some(id) = brought.filter(|id| client.is_none() || self.stored.contains(*id)) {
             return Ok(id.clone());
         }
-        let stem = path
-            .file_stem()
-            .and_then(|stem| stem.to_str())
-            .ok_or(Missing::Refused)?;
-        let name = Label::try_from(stem.trim().to_owned()).map_err(|_| Missing::Refused)?;
-        let slug = crate::songselect::slug(stem, crate::library::LIBRARY_ID_MAX_CHARS);
-        let id = MediaId::try_from(if slug.is_empty() {
-            "media".to_owned()
-        } else {
-            slug
-        })
-        .map_err(|_| Missing::Refused)?;
-        if !self.stored.contains(&id) {
-            let file = std::fs::File::open(&path).map_err(|_| Missing::Refused)?;
+        if client.is_some() && self.progress.stopped() {
+            self.cut = true;
+            return Err(Missing::Refused);
+        }
+        let stem = path.file_stem().and_then(|stem| stem.to_str());
+        let stem = stem.ok_or(Missing::Refused)?.trim();
+        let mut file = std::fs::File::open(&path).map_err(|_| Missing::Refused)?;
+        let holds = holds(&mut file).map_err(|_| Missing::Refused)?;
+        let id = slug(stem, LIBRARY_ID_MAX_CHARS - holds.len() - 1);
+        let id = if id.is_empty() { "media" } else { &id };
+        let id = MediaId::try_from(format!("{id}-{holds}")).map_err(|_| Missing::Refused)?;
+        if let Some(client) = client
+            && !self.stored.contains(&id)
+        {
+            let folder = path.parent().and_then(Path::file_name).unwrap_or_default();
+            let within = format!("{stem} ({})", folder.to_string_lossy());
+            let (_, name) = spelled::<MediaId>("media", [stem.to_owned(), within])
+                .find(|(_, name)| !self.names.contains(name.as_str()))
+                .ok_or(Missing::Refused)?;
             client
                 .media_import(&id, &name, file)
                 .map_err(|_| Missing::Refused)?;
             self.stored.insert(id.clone());
+            self.names.insert(name.into());
         }
         self.brought.insert(path, id.clone());
         Ok(id)
     }
+
+    /// The id a slide's picture or video has or will have in Media, unless Media couldn't take it.
+    fn known(&mut self, saved: &Path) -> Option<MediaId> {
+        let id = self.bring(None, saved).ok()?;
+        self.saved.insert(id.clone(), saved.to_path_buf());
+        (!self.refused.contains(&id)).then_some(id)
+    }
+
+    /// Whether Media couldn't take a slide's picture or video, sending it there.
+    fn refuses(&mut self, client: &Client, id: &MediaId) -> bool {
+        let saved = self.saved.get(id).cloned().unwrap_or_default();
+        self.bring(Some(client), &saved).is_err()
+    }
+}
+
+/// The start of a hash of all a file holds, leaving it to be read from its start again.
+fn holds(file: &mut std::fs::File) -> std::io::Result<String> {
+    let mut hash = Sha256::new();
+    let mut chunk = vec![0; 1 << 20];
+    loop {
+        match file.read(&mut chunk)? {
+            0 => break,
+            read => hash.update(chunk.get(..read).unwrap_or_default()),
+        }
+    }
+    file.rewind()?;
+    let hash = hash.finalize();
+    let start = hash.first_chunk().copied().unwrap_or_default();
+    Ok(format!("{:016x}", u64::from_be_bytes(start)))
 }
 
 enum Missing {
     NotFound,
     Refused,
 }
+
+/// Why a song or playlist still waiting for its media when the bring stopped has no row.
+const CUT: &str = "the bring stopped before all it shows was in Media";
 
 /// Collects song files anywhere under the folder and playlist documents in any `Playlists`
 /// folder, never following a link or entering a hidden folder.
@@ -468,7 +706,8 @@ fn walk(
                 Some("pro" | "pro6") => found.songs.push(path),
                 None if in_playlists => found.playlists.push(path),
                 _ if is_media(&path) => {
-                    found.media.entry(name.to_lowercase()).or_insert(path);
+                    let same_name = found.media.entry(name.to_lowercase()).or_default();
+                    same_name.push(path);
                 }
                 _ => {}
             }
@@ -541,29 +780,38 @@ fn file_bytes(path: &Path) -> Result<Vec<u8>, String> {
     Ok(bytes)
 }
 
-/// Imports one song's `.pro` bytes unless a song with its id is stored, giving the id it is kept
-/// under. A song with no title of its own takes `name`.
-fn song(
-    client: &Client,
-    bytes: &[u8],
-    name: Option<&str>,
-    stored: &mut HashSet<SongId>,
-) -> Result<Opened, String> {
-    let about = ProImport {
-        id: None,
-        title: name.map(str::to_owned),
-    };
-    let read = match read_with(bytes, &about) {
+/// Imports one song's `.pro` bytes unless the library holds it, giving the id it is kept under. A
+/// song whose title is another file's name or another song's takes the name of its own `file`. The
+/// pictures and videos it shows go to Media first, and it comes over without any Media can't take.
+fn song(run: &mut Run<'_>, bytes: &[u8], name: Option<&str>, file: &str) -> Result<Opened, String> {
+    let mut read = match run.read(bytes, name) {
         Ok(read) => read,
         Err(error @ ProError::NoWords) => return Ok(Opened::NoWords(error.to_string())),
         Err(error) => return Err(error.to_string()),
     };
+    let titled = name;
+    let name = name.unwrap_or_default();
+    let whole = serde_json::to_string(&read.song).map_err(|error| error.to_string())?;
+    let same = (name.to_lowercase(), whole);
+    let own = own_id("song", name);
+    let held = run.same.get(&same).or_else(|| run.held.get(file)).cloned();
+    let already = held.is_some();
+    let free = |id: &SongId| {
+        let spelled = String::from(id.clone());
+        !run.stored.contains(id) && (spelled == own || !run.names.contains(&spelled))
+    };
+    let mut ids = titles(&read.song, name, library_of(file));
+    let new = || ids.find(|(id, _)| free(id) && run.given.insert(id.clone()));
+    let kept = held.or_else(new).ok_or("too many songs have its title")?;
+    drop(ids);
+    (read.song.id, read.song.title) = kept.clone();
+    run.same.insert(same, kept.clone());
     let title = read.song.title.as_str().to_owned();
     let from_file = FromFile {
         song: read.song.id.clone(),
         arrangements: read.arrangements,
     };
-    if stored.contains(&from_file.song) {
+    if already {
         return Ok(Opened::Song(
             from_file,
             Came::already(format!(
@@ -571,10 +819,18 @@ fn song(
             )),
         ));
     }
-    let song = client
-        .song_import_pro(&about, bytes)
-        .map_err(|error| error.to_string())?;
-    stored.insert(song.id.clone());
+    let mut shown: HashSet<MediaId> = media_in(&read.song).into_iter().cloned().collect();
+    shown.retain(|id| run.media.refuses(run.client, id));
+    if run.media.cut {
+        return Err(CUT.to_owned());
+    }
+    if !shown.is_empty() {
+        run.media.refused.extend(shown);
+        read = run.read(bytes, titled).map_err(|error| error.to_string())?;
+        (read.song.id, read.song.title) = kept;
+    }
+    let song = run.client.song_add(&read.song);
+    let song = song.map_err(|error| error.to_string())?;
     let added = format!("Added {} to Songs", song.title.as_str());
     Ok(Opened::Song(
         FromFile {
@@ -671,27 +927,38 @@ enum Named {
     Deck(Vec<DeckCue>),
 }
 
-/// Stores one playlist under an id made from its name, each presentation pointing at the song
-/// brought from its file, or a placeholder holding its place when there is none.
-fn playlist(
-    client: &Client,
-    list: ProPlaylist,
-    by_file: &HashMap<String, Named>,
-    media: &mut MediaFiles,
-    taken: &mut HashSet<PlaylistId>,
-) -> Landed {
+/// What was brought from the presentation `file` in `library`, or in any library when that one
+/// has none.
+fn filed<'a>(files: &'a Files, library: &str, file: &str) -> Option<&'a Named> {
+    let at = (library.to_lowercase(), file.to_lowercase());
+    let mut brought = files.iter().filter(|(_, named)| named.is_some());
+    let same_name = || Some(brought.find(|((_, name), _)| *name == at.1)?.1);
+    files.get(&at).or_else(same_name)?.as_ref()
+}
+
+/// Stores one playlist under an id made from its name, and its folder's when this library has
+/// another of that name, each presentation pointing at the song brought from its file, or a
+/// placeholder holding its place when there is none. One with a name of its own is found again
+/// whatever folder it was filed in since.
+fn playlist(run: &mut Run<'_>, list: ProPlaylist) -> Landed {
+    let client = run.client;
+    let media = &mut run.media;
     let Ok(name) = Label::try_from(list.name.trim().to_owned()) else {
         return Err("its name can't be a playlist's name".to_owned());
     };
-    let slug = crate::songselect::slug(name.as_str(), crate::library::LIBRARY_ID_MAX_CHARS);
-    let Ok(id) = PlaylistId::try_from(if slug.is_empty() {
-        "playlist".to_owned()
-    } else {
-        slug
-    }) else {
-        return Err("its name makes no playlist id".to_owned());
-    };
-    if taken.contains(&id) {
+    let folder = list
+        .folder
+        .and_then(|folder| Label::try_from(folder.trim().to_owned()).ok());
+    let within = folder.as_ref().map_or("Playlist", Label::as_str);
+    let plain = name.as_str();
+    let names = [plain.to_owned(), format!("{within} {plain}")];
+    let alone = !run.shared.contains(&own_id("playlist", plain));
+    let taken = &run.taken;
+    let free = |id: &PlaylistId| taken.get(id).is_none_or(|at| alone || *at == folder);
+    let (id, _) = spelled("playlist", names)
+        .find(|(id, _)| free(id) && run.given_lists.insert(id.clone()))
+        .ok_or("its name makes no playlist id")?;
+    if run.taken.contains_key(&id) {
         return Ok(Came::already(format!(
             "{} is already in Playlists, so it was left as it is",
             name.as_str()
@@ -699,17 +966,21 @@ fn playlist(
     }
     let mut tally = Tally::default();
     let mut items = Vec::new();
+    let played = |item: &&ProItem| !matches!(item, ProItem::Header { .. });
+    let alone = list.items.iter().filter(played).count() == 1;
     for item in list.items {
         match item {
             ProItem::Presentation {
                 name,
+                library,
                 file,
                 arrangement,
             } => {
-                match by_file.get(&file.to_lowercase()) {
-                    Some(Named::Deck(cues)) => items.extend(cues.iter().filter_map(|cue| {
-                        media_cue(client, media, &mut tally, &cue.name, &cue.file)
-                    })),
+                let brought = filed(&run.by_file, &library, &file);
+                match brought {
+                    Some(Named::Deck(cues)) => {
+                        deck_items(client, media, &mut tally, &mut items, cues, alone);
+                    }
                     Some(Named::Song(from_file)) => items.push(Cue::song(
                         from_file.song.clone(),
                         arrangement.and_then(|chosen| {
@@ -734,32 +1005,29 @@ fn playlist(
                 None => tally.others += 1,
             },
             ProItem::Media { name, file } => {
-                items.extend(media_cue(client, media, &mut tally, &name, &file));
+                items.extend(media_cue(client, media, &mut tally, &(name, file, None)));
             }
             ProItem::Header { name, color } => items.extend(header(&name, color, &mut tally)),
             ProItem::Other { .. } => tally.others += 1,
         }
     }
+    if media.cut {
+        return Err(CUT.to_owned());
+    }
+    tally.past += items.split_off(items.len().min(PLAYLIST_ITEMS_MAX)).len();
     let count = items.len();
     let stored = Playlist {
         id: id.clone(),
         name,
         items,
-        folder: list
-            .folder
-            .and_then(|folder| Label::try_from(folder.trim().to_owned()).ok()),
+        folder,
     };
     match client.playlist_create(&stored) {
         Ok(playlist) => {
-            taken.insert(id.clone());
             let items = super::counted(count, "item", "", &[]);
-            let media = if tally.brought > 0 {
-                format!(
-                    ", {} in Media",
-                    super::counted(tally.brought, "media cue", "", &[])
-                )
-            } else {
-                String::new()
+            let media = match tally.brought {
+                0 => String::new(),
+                cues => format!(", {} in Media", super::counted(cues, "media cue", "", &[])),
             };
             let added = format!(
                 "Added playlist {} with {items}{media}",
@@ -774,23 +1042,62 @@ fn playlist(
     }
 }
 
+/// Adds a presentation's pictures and videos to a playlist's `items`, as many as there is room
+/// for, none leaving the presentation by itself. A timed item goes on to the playlist's next, or
+/// from its last round to its first, so one that would put up the song after a walk-in loop
+/// stays up instead. A loop `alone` in its playlist goes round.
+fn deck_items(
+    client: &Client,
+    media: &mut MediaFiles<'_>,
+    tally: &mut Tally,
+    items: &mut Vec<Cue>,
+    cues: &[DeckCue],
+    alone: bool,
+) {
+    let mut deck = Vec::new();
+    for cue in cues {
+        if let Some(item) = media_cue(client, media, tally, cue) {
+            deck.push((item, cue));
+        }
+    }
+    let room = PLAYLIST_ITEMS_MAX.saturating_sub(items.len());
+    tally.past += deck.split_off(deck.len().min(room)).len();
+    let last = deck
+        .iter()
+        .rposition(|(item, (_, file, _))| matches!(item, Cue::Media { .. }) && !is_sound(file));
+    for (at, (mut item, (_, _, timed))) in deck.into_iter().enumerate() {
+        let last = last == Some(at);
+        let (stays, left) = match timed {
+            Some((_, Onto::First)) => (!(alone && last), &mut tally.loops),
+            Some((_, Onto::Another)) => (true, &mut tally.leaps),
+            Some((_, Onto::Next)) | None => (last, &mut tally.leaps),
+        };
+        if let Cue::Media { advance_s, .. } = &mut item
+            && stays
+            && advance_s.take().is_some()
+        {
+            *left += 1;
+        }
+        items.push(item);
+    }
+}
+
 /// A media cue as a media item when its file is found and Media takes it, or else a placeholder
 /// named after the cue, counted either way; with no name for one, counted as left out.
 fn media_cue(
     client: &Client,
-    media: &mut MediaFiles,
+    media: &mut MediaFiles<'_>,
     tally: &mut Tally,
-    name: &str,
-    file: &Path,
+    (name, file, timed): &DeckCue,
 ) -> Option<Cue> {
-    match media.bring(client, file) {
+    match media.bring(Some(client), file) {
         Ok(id) => {
             tally.brought += 1;
             Some(Cue::Media {
                 media: id,
                 transition: None,
                 r#macro: None,
-                advance_s: None,
+                advance_s: timed.map(|(time, _)| time),
                 play: false,
                 then_next: false,
             })
@@ -831,12 +1138,18 @@ struct Tally {
     brought: usize,
     not_found: usize,
     refused: usize,
+    /// Timed pictures that would go back to their presentation's first, which stay up instead.
+    loops: usize,
+    /// Timed pictures that would go anywhere else but their presentation's next, which stay up.
+    leaps: usize,
+    past: usize,
 }
 
 impl Tally {
     /// What the playlist left out, each as a phrase, in the order a row says them.
     fn left(&self) -> Vec<String> {
         const KEPT: &str = ", so a placeholder keeps its place";
+        const STAYS: &str = "so the picture before it stays up until someone moves on";
         [
             (self.headers, "header", " with no name".to_owned()),
             (self.others, "media or other cue", String::new()),
@@ -850,6 +1163,21 @@ impl Tally {
                 self.refused,
                 "media file",
                 format!(" Media couldn't take{KEPT}"),
+            ),
+            (
+                self.loops,
+                "loop",
+                format!(" back to a presentation's first picture, {STAYS}"),
+            ),
+            (
+                self.leaps,
+                "timed move",
+                format!(" past a presentation's last picture or out of its order, {STAYS}"),
+            ),
+            (
+                self.past,
+                "item",
+                format!(" past the {PLAYLIST_ITEMS_MAX} a playlist holds"),
             ),
         ]
         .into_iter()

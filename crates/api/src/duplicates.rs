@@ -60,11 +60,13 @@ pub struct DuplicateSong {
 pub struct SongMerge {
     /// The song kept.
     pub keep: SongId,
-    /// 1 to 20 other songs folded into it and taken out of the library. Their sections whose
-    /// words the kept song lacks are added to it, a translation the kept song lacks is copied
-    /// onto its section, and each order they're sung in that the kept song lacks becomes one of
-    /// its named arrangements. Every playlist item that cued them cues the kept song instead, in
-    /// the same order of sections.
+    /// 1 to 20 other songs folded into it and taken out of the library. A CCLI number, author,
+    /// copyright, notes, theme or background the kept song lacks comes from the first that has
+    /// one. Their sections whose words the kept song lacks are added to it, chords and a
+    /// translation it lacks are copied onto the section they fit, or added with a section of
+    /// their own when they fit none, and each order they're sung in that the kept song lacks becomes one of
+    /// its named arrangements. Every playlist item, macro step and countdown that cued them cues
+    /// the kept song instead, in the same order of sections.
     #[schemars(length(min = 1, max = 20))]
     pub merge: Vec<SongId>,
 }
@@ -76,7 +78,10 @@ pub struct SongMerged {
     pub song: Song,
     /// How many playlist items now cue the kept song in place of a merged one.
     pub moved: u32,
-    /// Sent to `POST /v1/library/song-merge/undo`, puts the songs and playlist items back.
+    /// How many macro steps now cue the kept song in place of a merged one.
+    #[serde(default)]
+    pub macro_steps: u32,
+    /// Sent to `POST /v1/library/song-merge/undo`, puts back the songs and what cued them.
     pub undo: MergeId,
 }
 
@@ -90,12 +95,19 @@ pub struct MergeUndo {
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct MergeUndone {
-    /// The kept song as it was before the merge.
+    /// The kept song as it now is: as before the merge, unless it was edited since.
     pub song: Song,
     /// The merged songs, back in the library.
     pub back: Vec<SongId>,
     /// How many playlist items cue their old song again; an item changed since the merge stays.
     pub moved: u32,
+    /// How many macro steps cue their old song again; a step changed since the merge stays.
+    #[serde(default)]
+    pub macro_steps: u32,
+    /// Set when the kept song was edited after the merge, so it stays as edited, with what came
+    /// from the merged songs still in it.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub edited: bool,
 }
 
 pub(crate) fn add_paths(
@@ -122,7 +134,7 @@ pub(crate) fn add_paths(
         routes::SONG_MERGE.into(),
         json!({ "post": {
             "operationId": "song_merge",
-            "summary": "Fold copies of a song into the one kept, moving every playlist item over and keeping their other arrangements and translations",
+            "summary": "Fold copies of a song into the one kept, moving every playlist item and macro step over and keeping their other arrangements and translations",
             "x-scope": "library:write",
             "x-cli": "song merge",
             "requestBody": { "required": true, "content": { "application/json": {
@@ -140,7 +152,7 @@ pub(crate) fn add_paths(
         routes::SONG_MERGE_UNDO.into(),
         json!({ "post": {
             "operationId": "song_merge_undo",
-            "summary": "Take back a merge of songs: the kept song as it was, the merged songs back and their playlist items cueing them again",
+            "summary": "Take back a merge of songs: the kept song as it was, the merged songs back and their playlist items and macro steps cueing them again",
             "x-scope": "library:write",
             "x-cli": "song merge-undo",
             "requestBody": { "required": true, "content": { "application/json": {
