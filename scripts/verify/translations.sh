@@ -215,8 +215,7 @@ python3 -I -c 'import json,sys; v=json.loads(sys.argv[1]); m=140/1920; sys.exit(
 "$cli" theme export duo --out "$files/duo-out.json" > /dev/null 2>> "$log"
 [ "$(python3 -I -c 'import json,sys; print(json.dumps(json.load(open(sys.argv[1]))["theme"].get("translation"), sort_keys=True))' "$files/duo-out.json" 2>> "$log")" = '{"color": "#ff0000", "size": 60}' ] \
   && ok "theme export gives the translation style back" || fail "the exported style: $(head -c 300 "$files/duo-out.json")"
-theme_file huge 300
-sed -i '' 's/"huge"/"zzplanted"/' "$files/theme-huge.json"
+theme_file zzplanted 300
 "$cli" theme import "$files/theme-huge.json" > "$evidence/import-huge.out" 2> "$evidence/import-huge.err"
 code=$?
 [ "$code" != 0 ] && ! grep -q zzplanted "$evidence/import-huge.out" "$evidence/import-huge.err" \
