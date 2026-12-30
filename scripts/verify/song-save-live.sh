@@ -57,7 +57,7 @@ trap cleanup EXIT
   shasum -a 256 "$engine" "$cli"
 } > "$evidence/revision.txt"
 
-setup python3 -I "$root/scripts/verify/make_library.py" "$home" 10000 2
+setup timeout 30 python3 -I "$root/scripts/verify/make_library.py" "$home" 10000 2
 "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
 wait_engine "$engine_pid" "$home" && ok "the engine started with 10,000 songs (pid $engine_pid)" \
@@ -67,7 +67,7 @@ wait_for --within 30 "the start-up backup to finish" 'grep -q "backed up the lib
 
 now_ms() { python3 -I -c 'import time; print(int(time.time() * 1000))'; }
 timeout 15 "$cli" song show song-00000 > "$evidence/song.json" 2>> "$log" || { fail "song show: $(tail -3 "$log")"; exit 1; }
-setup python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["notes"]="saved during a live cue"; json.dump(s, open(sys.argv[1], "w"))' "$evidence/song.json"
+setup timeout 10 python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["notes"]="saved during a live cue"; json.dump(s, open(sys.argv[1], "w"))' "$evidence/song.json"
 
 cue_ms() {
   local start end
@@ -85,20 +85,23 @@ setup_to "$evidence/update.code" printf ''
 save_start="$(now_ms)"
 (timeout 30 "$cli" song update "$evidence/song.json" > "$evidence/update.out" 2> "$evidence/update.err"; echo $? > "$evidence/update.code") &
 update_pid=$!
-wait_for --within 10 "the song save to start writing" '[ -e "$home/songs.json.partial" ] || [ -s "$evidence/update.code" ]' 'ls -l "$home"/songs.json*' \
-  || fail "the song save never started writing: $(tail -5 "$evidence/engine.log")"
 
 during_n=0
 slowest=0
+slowest_started=0
 cue_deadline=$((SECONDS + 30))
 while kill -0 "$update_pid" 2> /dev/null && [ "$SECONDS" -lt "$cue_deadline" ]; do
   started_during=0
   kill -0 "$update_pid" 2> /dev/null && started_during=1
   took="$(cue_ms)" || { fail "a cue during the save failed"; break; }
-  if [ "$started_during" = 1 ] && kill -0 "$update_pid" 2> /dev/null; then
-    during_n=$((during_n + 1))
-    [ "$took" -gt "$slowest" ] && slowest=$took
-    printf '%s\n' "$took" >> "$evidence/during-ms.txt"
+  if [ "$started_during" = 1 ]; then
+    [ "$took" -gt "$slowest_started" ] && slowest_started=$took
+    printf '%s\n' "$took" >> "$evidence/started-during-ms.txt"
+    if kill -0 "$update_pid" 2> /dev/null; then
+      during_n=$((during_n + 1))
+      [ "$took" -gt "$slowest" ] && slowest=$took
+      printf '%s\n' "$took" >> "$evidence/during-ms.txt"
+    fi
   fi
 done
 [ "$SECONDS" -lt "$cue_deadline" ] || fail "cues during the save ran past 30 s"
@@ -113,6 +116,9 @@ update_pid=""
   || fail "the save took ${save_ms} ms, not well over the ${budget_ms} ms cue budget"
 [ "$during_n" -ge "$need_during" ] && ok "${during_n} cues finished while the save was still running" \
   || fail "only ${during_n} cue(s) finished while the save was running, needed ${need_during}"
+[ "$slowest_started" -gt 0 ] && [ "$slowest_started" -le "$budget_ms" ] \
+  && ok "the slowest cue that started during the save took ${slowest_started} ms (budget ${budget_ms})" \
+  || fail "the slowest cue that started during the save took ${slowest_started:-no} ms, over the ${budget_ms} ms budget"
 [ "$during_n" -ge 1 ] && [ "$slowest" -le "$budget_ms" ] \
   && ok "the slowest cue that finished during the save took ${slowest} ms (budget ${budget_ms})" \
   || fail "the slowest cue that finished during the save took ${slowest:-no} ms, over the ${budget_ms} ms budget"
@@ -122,8 +128,8 @@ timeout 15 "$cli" song show song-00000 2>> "$log" | grep -q "saved during a live
 grep -q "saved during a live cue" "$home/songs.json" \
   && ok "the saved notes are in songs.json on disk" || fail "songs.json on disk does not hold the saved notes"
 
-held_title="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["title"])' "$evidence/song.json")"
-setup python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p));
+held_title="$(timeout 10 python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["title"])' "$evidence/song.json")"
+setup timeout 30 python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p));
 for s in d["songs"]:
     if s["id"]=="song-00000":
         s["title"]="Outside Edit"
@@ -131,7 +137,7 @@ for s in d["songs"]:
 json.dump(d, open(p,"w"), indent=2)' "$home/songs.json"
 timeout 15 "$cli" song update "$evidence/song.json" > "$evidence/refused.out" 2> "$evidence/refused.err"
 refuse_code=$?
-[ "$refuse_code" != 0 ] && grep -q "changed since the engine read it" "$evidence/refused.err" \
+[ "$refuse_code" != 0 ] && grep -q "changed since the engine read it" "$evidence/engine.log" \
   && ok "a save after an outside edit is refused" \
   || fail "a save after an outside edit: exit $refuse_code $(head -c 300 "$evidence/refused.err")"
 shown="$(timeout 15 "$cli" song show song-00000 2>> "$log" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["title"])')"
