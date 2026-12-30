@@ -281,6 +281,7 @@ impl Draft {
             arrangements: Vec::new(),
             transpose: 0,
             unfollowed: false,
+            timeline: None,
         })?)
     }
 }

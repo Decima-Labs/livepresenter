@@ -449,6 +449,26 @@ enum LiveAction {
     },
     /// Print what is live
     Status,
+    TimelinePlay,
+    TimelinePause,
+    TimelineSeek {
+        position_ms: u64,
+    },
+    TimelineLoop {
+        #[arg(value_enum)]
+        switch: Switch,
+    },
+    TimelineTimecode {
+        position_ms: u64,
+        #[arg(value_enum)]
+        source: TimecodeArg,
+    },
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum TimecodeArg {
+    Ltc,
+    Mtc,
 }
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
@@ -923,6 +943,36 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
             serde_json::to_string(&client.send(&command)?)?
         }
         LiveAction::Status => serde_json::to_string(&client.state()?)?,
+        LiveAction::TimelinePlay => serde_json::to_string(&client.send(&Command::Live(
+            LiveCmd::TimelinePlay(livepresenter_api::timelines::TimelinePlay {}),
+        ))?)?,
+        LiveAction::TimelinePause => serde_json::to_string(&client.send(&Command::Live(
+            LiveCmd::TimelinePause(livepresenter_api::timelines::TimelinePause {}),
+        ))?)?,
+        LiveAction::TimelineSeek { position_ms } => {
+            serde_json::to_string(&client.send(&Command::Live(LiveCmd::TimelineSeek(
+                livepresenter_api::timelines::TimelineSeek { position_ms },
+            )))?)?
+        }
+        LiveAction::TimelineLoop { switch } => {
+            serde_json::to_string(&client.send(&Command::Live(LiveCmd::TimelineLoop(
+                livepresenter_api::timelines::TimelineLoop {
+                    on: matches!(switch, Switch::On),
+                },
+            )))?)?
+        }
+        LiveAction::TimelineTimecode {
+            position_ms,
+            source,
+        } => serde_json::to_string(&client.send(&Command::Live(LiveCmd::TimelineTimecode(
+            livepresenter_api::timelines::TimelineTimecode {
+                position_ms,
+                source: match source {
+                    TimecodeArg::Ltc => livepresenter_api::timelines::TimecodeSource::Ltc,
+                    TimecodeArg::Mtc => livepresenter_api::timelines::TimecodeSource::Mtc,
+                },
+            },
+        )))?)?,
         LiveAction::Background { media } => {
             let media = media.map(MediaId::try_from).transpose()?;
             let command = Command::Live(LiveCmd::SetBackground(SetBackground { media }));

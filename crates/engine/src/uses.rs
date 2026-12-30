@@ -80,6 +80,16 @@ impl Uses {
     pub fn song(&mut self, song: &Song) {
         self.themes.extend(song.theme.clone());
         self.media.extend(song.background.clone());
+        if let Some(timeline) = &song.timeline {
+            if let livepresenter_api::timelines::TimelineClock::Audio { media } = &timeline.clock {
+                self.media.insert(media.clone());
+            }
+            for cue in &timeline.cues {
+                if let Some(action) = &cue.action {
+                    self.command(action);
+                }
+            }
+        }
         for section in &song.sections {
             self.themes.extend(section.theme.clone());
             self.macros
