@@ -3,8 +3,8 @@ Berean Standard Bible (bsb.lpb)
 Licence: public domain.
 
 Source: https://ebible.org/Scriptures/engbsb_usfm.zip
-sha256 75ca91d5a5c69ca4cbdeabdb03ea1a458db20cf3966abe15d86df086acf7fbc4,
-source files dated 30 Oct 2026.
+sha256 8395a360cc148d4fb79ec5cb1dfa58d0b5972c0c848d8b443067ccac91baec1c,
+source files dated 25 Dec 2026.
 
 The licence, as copr.htm in that zip states it:
 

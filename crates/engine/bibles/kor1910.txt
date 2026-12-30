@@ -1,11 +1,11 @@
 한국어 성경 1910, the Korean Bible of 1910 (kor1910.lpb)
 
 Licence: public domain. eBible.org's page for it, https://ebible.org/Scriptures/details.php?id=kor,
-read on 3 Dec 2026, says "Public Domain" and sets no conditions.
+read on 12 Dec 2026, says "Public Domain" and sets no conditions.
 
 Source: https://ebible.org/Scriptures/kor_usfm.zip
-sha256 287f2192323d34d65e2713a3adb24c4ab0f86e9e85430156cf630c5f1a55602e,
-source files dated 1 Oct 2026.
+sha256 bd1893cdd2658f16832d22eb8270c5bed50cd2e1974a1faa8f6f25d7ecedbf54,
+source files dated 25 Dec 2026.
 
 The licence, as copr.htm in that zip states it:
 
