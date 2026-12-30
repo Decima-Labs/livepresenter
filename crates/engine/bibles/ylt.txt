@@ -3,8 +3,8 @@ Young's Literal Translation (ylt.lpb)
 Licence: public domain.
 
 Source: https://ebible.org/Scriptures/engylt_usfm.zip
-sha256 634cd89957c680f808b661ddff68f49524351989c8e68fc72ecc07a8a73777f3,
-source files dated 12 Dec 2025.
+sha256 702d80d3813aab83a15a14549713000c8cda98e6ad13bf129722817129700f57,
+source files dated 25 Dec 2026.
 
 The licence, as copr.htm in that zip states it:
 

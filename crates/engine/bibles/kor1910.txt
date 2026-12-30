@@ -4,8 +4,8 @@ Licence: public domain. eBible.org's page for it, https://ebible.org/Scriptures/
 read on 12 Dec 2026, says "Public Domain" and sets no conditions.
 
 Source: https://ebible.org/Scriptures/kor_usfm.zip
-sha256 a596d2137afaa9608016ae4a9e59cf735136ec9e78a8efcad9abccf5f32f000e,
-source files dated 1 Oct 2026.
+sha256 bd1893cdd2658f16832d22eb8270c5bed50cd2e1974a1faa8f6f25d7ecedbf54,
+source files dated 25 Dec 2026.
 
 The licence, as copr.htm in that zip states it:
 

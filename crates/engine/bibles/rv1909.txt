@@ -5,8 +5,8 @@ in its 1909 revision. eBible.org's page for it, https://ebible.org/Scriptures/de
 read on 12 Dec 2026, says "Public Domain" and "Dominio Público" and sets no conditions.
 
 Source: https://ebible.org/Scriptures/spaRV1909_usfm.zip
-sha256 25da82e20aafba5a1c4e7bc3ab4805e098a72fcbe2ded4c05dc17539c9e7dfc1,
-source files dated 10 Aug 2015.
+sha256 0f98eb3defc663ec8fb4db8182da27462f921077076848bbe7f4a2f34cb483d4,
+source files dated 25 Dec 2026.
 
 The licence, as copr.htm in that zip states it:
 
