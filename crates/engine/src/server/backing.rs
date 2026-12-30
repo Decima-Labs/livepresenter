@@ -7,10 +7,10 @@ use std::time::Duration;
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 
 use livepresenter_api::command::{Command, LiveCmd, ShowCue};
-use livepresenter_api::library::{BackingTrack, Cue, PlaylistPlace};
+use livepresenter_api::library::{BackingTrack, Cue, Label, MediaId, PlaylistPlace, SongId};
 use livepresenter_api::{Live, ProblemCode};
 
-use super::{Shared, UserEvent, ask, holding, no_turn, perform};
+use super::{Shared, UserEvent, ask, holding, not_held, perform, placed};
 
 /// How often a following song checks where its track is.
 const LOOK: Duration = Duration::from_millis(25);
@@ -50,37 +50,35 @@ pub(super) async fn run(shared: Shared, mut follows: UnboundedReceiver<Follow>) 
     }
 }
 
-/// Why a song's track can't lead its `slides`, if it can't.
+/// Why a song's track can't lead its slides, if it can't.
 pub(super) fn fault(
     shared: &Shared,
     track: &BackingTrack,
-    slides: usize,
+    song: &SongId,
+    arrangement: Option<&Label>,
 ) -> Option<(ProblemCode, String)> {
-    let media = &track.media;
+    let slides = shared.songs.slide_count(song, arrangement);
+    unplayable(shared, &track.media)
+        .or_else(|| misfit(track, slides).map(|detail| (ProblemCode::InvalidRequest, detail)))
+}
+
+fn unplayable(shared: &Shared, media: &MediaId) -> Option<(ProblemCode, String)> {
     match shared.media.slides(media) {
-        None => {
-            return Some((
-                ProblemCode::MediaNotFound,
-                format!(
-                    "nothing in the media library is called {media}; see livepresenter media list"
-                ),
-            ));
-        }
-        Some(pictures) if !pictures.is_empty() => {
-            return Some((
-                ProblemCode::InvalidRequest,
-                format!("{media} has pictures; a backing track is a sound item"),
-            ));
-        }
-        Some(_) => {}
-    }
-    if track.slides_ms.len() >= slides {
-        return Some((
+        None => Some(not_held(shared, media)),
+        Some(pictures) if !pictures.is_empty() => Some((
             ProblemCode::InvalidRequest,
-            format!(
-                "the song has {slides} slides, so at most {} times for the slides after the first",
-                slides.saturating_sub(1)
-            ),
+            format!("{media} has pictures; a backing track is a sound item"),
+        )),
+        Some(_) => None,
+    }
+}
+
+/// Why the track's times don't fit a song of `slides` slides, as after a verse is taken out.
+fn misfit(track: &BackingTrack, slides: usize) -> Option<String> {
+    if track.slides_ms.len() >= slides {
+        return Some(format!(
+            "the song has {slides} slides, so at most {} times for the slides after the first",
+            slides.saturating_sub(1)
         ));
     }
     if track
@@ -89,10 +87,7 @@ pub(super) fn fault(
         .zip(track.slides_ms.iter().skip(1))
         .any(|(was, next)| next <= was)
     {
-        return Some((
-            ProblemCode::InvalidRequest,
-            "each slide's time comes after the one before's".to_owned(),
-        ));
+        return Some("each slide's time comes after the one before's".to_owned());
     }
     None
 }
@@ -116,19 +111,32 @@ pub(super) async fn wanted(shared: &Shared, live: &Live) -> Option<(Cue, Option<
     Some((cue.clone(), from.as_deref().cloned()))
 }
 
-/// Starts the song's track and has its slides follow it.
+/// Starts the song's track and has its slides follow it. A track that is gone, or whose times no
+/// longer fit the song, leaves the slides to Next.
 pub(super) async fn start(shared: &Shared, cue: Cue, from: Option<PlaylistPlace>) {
     let Cue::Song {
-        track: Some(track), ..
+        song,
+        arrangement,
+        track: Some(track),
+        ..
     } = &cue
     else {
         return;
     };
+    if let Some((_, detail)) = unplayable(shared, &track.media) {
+        tracing::warn!(%detail, %song, "the song went up without its backing track; its slides wait for Next");
+        return;
+    }
+    let misfit = misfit(track, shared.songs.slide_count(song, arrangement.as_ref()));
     let generation = shared.backing.generation.fetch_add(1, Ordering::AcqRel) + 1;
     if let Err(response) =
         super::audio_routes::start(shared, vec![track.media.clone()], Duration::ZERO, false).await
     {
         tracing::warn!(status = %response.status(), media = %track.media, "the song's backing track didn't start; its slides wait for Next");
+        return;
+    }
+    if let Some(detail) = misfit {
+        tracing::warn!(%detail, %song, "the backing track's times don't fit the song; its slides wait for Next");
         return;
     }
     let track = track.clone();
@@ -140,8 +148,8 @@ pub(super) async fn start(shared: &Shared, cue: Cue, from: Option<PlaylistPlace>
     });
 }
 
-/// Puts each slide up at its time in the track while the track plays, no other song's track has
-/// started and the song is still live.
+/// Puts each slide up at its time in the track, the last of any due together, while the track
+/// plays, no other song's track has started and the song is still live.
 async fn follow(shared: &Shared, follow: Follow) {
     let Follow {
         generation,
@@ -158,13 +166,16 @@ async fn follow(shared: &Shared, follow: Follow) {
         }) else {
             break;
         };
-        let due = times
-            .peek()
-            .filter(|(at, _)| playing.position_ms >= u64::from(*at))
-            .map(|(_, slide)| *slide);
-        let turn = match due {
-            Some(_) => holding(std::sync::Arc::clone(&shared.live).lock_owned().await),
-            None => no_turn(),
+        let due =
+            std::iter::from_fn(|| times.next_if(|(at, _)| playing.position_ms >= u64::from(*at)))
+                .last()
+                .map(|(_, slide)| slide);
+        let due = match due {
+            Some(slide) => Some((
+                slide,
+                holding(std::sync::Arc::clone(&shared.live).lock_owned().await),
+            )),
+            None => None,
         };
         let Ok(state) = ask(&shared.proxy, None, UserEvent::State).await else {
             break;
@@ -178,17 +189,16 @@ async fn follow(shared: &Shared, follow: Follow) {
         if !live.same_item(&cue) {
             break;
         }
-        let Some(slide) = due else {
+        let Some((slide, turn)) = due else {
             continue;
         };
-        times.next();
         if index >= slide {
             continue;
         }
         let show = Command::Live(LiveCmd::ShowCue(ShowCue {
             cue: live,
             slide,
-            from: from.clone(),
+            from: from.clone().and_then(|place| placed(shared, place, &cue)),
         }));
         let response = perform(shared, show, turn).await;
         if !response.status().is_success() {

@@ -8,6 +8,7 @@ use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 
 use crate::SlideText;
+use crate::songs::SectionId;
 use crate::theme::ThemeId;
 
 pub const LIBRARY_ID_MAX_CHARS: usize = 64;
@@ -357,6 +358,9 @@ pub enum Cue {
         /// A second translation of the same verses on each slide.
         #[serde(default, skip_serializing_if = "Option::is_none")]
         parallel: Option<Parallel>,
+        /// The picture or video behind every slide of the item.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        background: Option<MediaId>,
         /// How the screens go to this item's slides and between them, in place of each screen's
         /// own transition; left out, each screen's own.
         #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -514,56 +518,73 @@ impl Cue {
     /// playing or macro each asks for.
     #[must_use]
     pub fn same_item(&self, other: &Self) -> bool {
-        let bare = |cue: &Self| {
-            let mut cue = cue.clone();
-            match &mut cue {
-                Self::Song { track, .. } => *track = None,
-                Self::Media {
-                    play, then_next, ..
-                } => (*play, *then_next) = (false, false),
-                _ => {}
+        self.bare() == other.bare()
+    }
+
+    /// The item without what [`Self::same_item`] looks past.
+    #[must_use]
+    pub fn bare(&self) -> Self {
+        let mut cue = self.clone();
+        match &mut cue {
+            Self::Song { track, .. } => *track = None,
+            Self::Media {
+                play, then_next, ..
+            } => (*play, *then_next) = (false, false),
+            _ => {}
+        }
+        match &mut cue {
+            Self::Song {
+                transition,
+                advance_s,
+                ..
             }
-            match &mut cue {
-                Self::Song {
-                    transition,
-                    advance_s,
-                    ..
-                }
-                | Self::Scripture {
-                    transition,
-                    advance_s,
-                    ..
-                }
-                | Self::Media {
-                    transition,
-                    advance_s,
-                    ..
-                }
-                | Self::Input {
-                    transition,
-                    advance_s,
-                    ..
-                }
-                | Self::Layout {
-                    transition,
-                    advance_s,
-                    ..
-                } => (*transition, *advance_s) = (None, None),
-                Self::Timer { transition, .. } => *transition = None,
-                Self::Placeholder { .. } | Self::Header { .. } => {}
+            | Self::Scripture {
+                transition,
+                advance_s,
+                ..
             }
-            match &mut cue {
-                Self::Song { r#macro, .. }
-                | Self::Scripture { r#macro, .. }
-                | Self::Media { r#macro, .. }
-                | Self::Input { r#macro, .. }
-                | Self::Layout { r#macro, .. }
-                | Self::Timer { r#macro, .. } => *r#macro = None,
-                Self::Placeholder { .. } | Self::Header { .. } => {}
+            | Self::Media {
+                transition,
+                advance_s,
+                ..
             }
-            cue
-        };
-        bare(self) == bare(other)
+            | Self::Input {
+                transition,
+                advance_s,
+                ..
+            }
+            | Self::Layout {
+                transition,
+                advance_s,
+                ..
+            } => (*transition, *advance_s) = (None, None),
+            Self::Timer { transition, .. } => *transition = None,
+            Self::Placeholder { .. } | Self::Header { .. } => {}
+        }
+        match &mut cue {
+            Self::Song { r#macro, .. }
+            | Self::Scripture { r#macro, .. }
+            | Self::Media { r#macro, .. }
+            | Self::Input { r#macro, .. }
+            | Self::Layout { r#macro, .. }
+            | Self::Timer { r#macro, .. } => *r#macro = None,
+            Self::Placeholder { .. } | Self::Header { .. } => {}
+        }
+        cue
+    }
+
+    /// Whether the two show the same song, passage or timer, or are the same item, whatever
+    /// arrangement, translation, theme or background each asks for.
+    #[must_use]
+    pub fn same_subject(&self, other: &Self) -> bool {
+        match (self, other) {
+            (Self::Song { song, .. }, Self::Song { song: other, .. }) => song == other,
+            (Self::Scripture { passage, .. }, Self::Scripture { passage: other, .. }) => {
+                passage == other
+            }
+            (Self::Timer { timer, .. }, Self::Timer { timer: other, .. }) => timer == other,
+            _ => self.same_item(other),
+        }
     }
 }
 
@@ -866,6 +887,10 @@ pub struct MediaSummary {
     /// else.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub soft_loop: Option<bool>,
+    /// The slides of a .pptx deck, counted from 1, that came in without parts of their design, such
+    /// as theme colours or tables. Only the import itself answers this; it isn't kept.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub lossy_slides: Vec<u32>,
 }
 
 /// How a picture or video fills a screen of another shape.
@@ -1063,16 +1088,32 @@ pub struct MediaList {
     pub media: Vec<MediaSummary>,
 }
 
-/// Where a playlist, layout or macro names a media item.
+/// Where a playlist, song, layout or macro names a media item.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum MediaUse {
     /// A playlist's cue, counting from 0.
     Playlist { playlist: PlaylistId, at: u32 },
+    /// The background behind a song's words.
+    Song { song: SongId },
+    /// A picture on one of a song's slides, counting its section's slides from 0.
+    Slide {
+        song: SongId,
+        section: SectionId,
+        slide: u16,
+    },
     /// A picture a layout places, counting its items from 0.
     Layout { layout: LayoutId, item: u32 },
-    /// A macro's step that shows a cue, counting from 0.
+    /// A macro's step that shows it, counting from 0.
     Macro { r#macro: MacroId, step: u32 },
+}
+
+/// What a stored item is called, and everything that names it, such as "the playlist Sunday".
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct UsedBy {
+    pub name: String,
+    pub used_by: Vec<String>,
 }
 
 /// A media id the library doesn't hold, and everything that still names it.
@@ -1080,6 +1121,12 @@ pub enum MediaUse {
 #[serde(deny_unknown_fields)]
 pub struct MissingMedia {
     pub media: MediaId,
+    /// The kinds of file that can fill every place naming it: a background is never sound, and a
+    /// backing track always is.
+    pub kinds: Vec<MediaKind>,
+    /// The kind it was while the library held it; absent when the library doesn't know.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub was: Option<MediaKind>,
     pub uses: Vec<MediaUse>,
 }
 

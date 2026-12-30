@@ -1,5 +1,6 @@
 #![forbid(unsafe_code)]
 
+mod access;
 mod app;
 mod audio;
 mod awake;
@@ -23,10 +24,13 @@ mod messages;
 mod midi;
 mod ndi;
 mod openlyrics;
+mod output_window;
 mod pdf;
 mod photo;
 mod pictures;
+mod places;
 mod planning_center;
+mod pointer;
 mod pptx;
 mod record;
 mod remote;
@@ -47,6 +51,7 @@ mod sync;
 mod themes;
 mod timers;
 mod tokens;
+mod uses;
 mod video;
 mod words;
 mod zip;
@@ -93,6 +98,9 @@ fn main() -> Result<ExitCode> {
     }
     if photo::requested() {
         return Ok(photo::serve());
+    }
+    if let Some((device, ask)) = access::requested() {
+        return Ok(access::serve(device, ask));
     }
     run().map(|()| ExitCode::SUCCESS)
 }
@@ -162,7 +170,10 @@ fn run() -> Result<()> {
         event_loop.create_proxy(),
     )?;
     let decklink_feed = decklink.feed();
-    let ndi = ndi::Ndi::start(home.dir().join(livepresenter_api::home::NDI_FILE))?;
+    let ndi = ndi::Ndi::start(
+        home.dir().join(livepresenter_api::home::NDI_FILE),
+        event_loop.create_proxy(),
+    )?;
     let taps = stream::Taps::open(home.dir())?;
     let media = media::Media::open(home.dir())?;
     let levels = media.levels();
@@ -184,10 +195,7 @@ fn run() -> Result<()> {
             layouts: shelf::Shelf::open(dir.join(livepresenter_api::home::LAYOUTS_FILE))?,
             stage_layouts: shelf::Shelf::open(dir.join(STAGE_LAYOUTS_FILE))?,
             looks: shelf::Shelf::open(dir.join(livepresenter_api::home::LOOKS_FILE))?,
-            sync: sync::Sharing::open(
-                dir.join(livepresenter_api::home::SYNC_FILE),
-                dir.join(livepresenter_api::home::SYNC_STATE_FILE),
-            )?,
+            sync: sync::Sharing::open(dir)?,
             backups: backups::Backups::open(dir.join(livepresenter_api::home::BACKUPS_DIR))?,
             planning_center: planning_center::PlanningCenter::open(dir.join(PLANNING_CENTER_FILE))?,
             settings: settings::Store::open(dir.join(SETTINGS_FILE))?,
@@ -218,6 +226,7 @@ fn run() -> Result<()> {
         settings::Store::open(home.dir().join(DISPLAYS_FILE))?,
         server.staging(),
     )
+    .pressing(server.presses())
     .metering(levels)
     .walling(walls)
     .recording(taps.clone());

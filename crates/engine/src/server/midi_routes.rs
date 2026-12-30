@@ -12,9 +12,10 @@ use livepresenter_api::auth::Grant;
 use livepresenter_api::command::{Command, LiveCmd};
 use livepresenter_api::macros::MacroRef;
 use livepresenter_api::midi::{MidiHeard, MidiKind, MidiStatus, MidiTriggers, ProAction};
-use livepresenter_api::{ProblemCode, Scope, routes};
+use livepresenter_api::{ArmedScope, ProblemCode, Scope, routes};
 use tokio::sync::mpsc::UnboundedReceiver;
 
+use super::touches::{Touches, unless_armed};
 use super::{Access, Shared, guarded, object_body, problem};
 use crate::midi::Heard;
 use crate::tokens::{Caller, LOCAL_ID};
@@ -25,7 +26,7 @@ pub(super) fn routes() -> Router<Shared> {
     Router::new().route(
         routes::MIDI,
         guarded(Access::Scope(Scope::LibraryRead), get(status)).merge(guarded(
-            Access::Scope(Scope::LibraryWrite),
+            Access::Library(Touches::Body),
             axum::routing::put(set),
         )),
     )
@@ -57,10 +58,12 @@ async fn set(
     if let Some(fault) = triggers.fault() {
         return problem(ProblemCode::InvalidRequest, &fault);
     }
+    // A trigger kept as it was may name a macro deleted since, so the rest can still be changed.
+    let held = shared.midi.get().triggers;
     if let Some(missing) = triggers
         .triggers
         .iter()
-        .find(|trigger| shared.macros.find(&trigger.r#macro).is_none())
+        .find(|trigger| !held.contains(trigger) && shared.macros.find(&trigger.r#macro).is_none())
     {
         return problem(
             ProblemCode::MacroNotFound,
@@ -69,6 +72,24 @@ async fn set(
                 missing.r#macro
             ),
         );
+    }
+    let held = shared.midi.get();
+    let new = triggers
+        .triggers
+        .iter()
+        .filter(|on| !held.triggers.contains(on));
+    let macros = new.map(|on| on.r#macro.clone()).collect();
+    if let Some(refusal) =
+        super::macro_routes::unpointable(&shared, &caller, &macros, &BTreeSet::new())
+    {
+        return refusal;
+    }
+    let map = triggers.propresenter_map;
+    if map.is_some() && map != held.propresenter_map {
+        let what = "ProPresenter's MIDI map lets any note run the screens";
+        if let Some(refusal) = unless_armed(&shared, &caller, ArmedScope::LiveControl, what) {
+            return refusal;
+        }
     }
     match shared.midi.set(triggers) {
         Ok(kept) => {
@@ -89,9 +110,9 @@ async fn set(
     }
 }
 
-/// A MIDI device may do what a remote that runs the screens may, and no more, so a macro that
+/// A MIDI device, or a key pressed in an output's window, may do what a remote that runs the screens may, and no more, so a macro that
 /// changes the outputs doesn't run from a pad.
-fn pad() -> Caller {
+pub(super) fn pad() -> Caller {
     Caller {
         id: LOCAL_ID.to_owned(),
         grant: Grant::Device {
@@ -139,7 +160,7 @@ pub(super) async fn run(shared: Shared, mut heard: UnboundedReceiver<Heard>) {
         let command = Command::Live(LiveCmd::RunMacro(MacroRef {
             r#macro: id.clone(),
         }));
-        let response = super::run(State(shared.clone()), Extension(pad()), command).await;
+        let response = super::run_on(State(shared.clone()), Extension(pad()), command).await;
         if response.status().is_success() {
             tracing::info!(device = message.device, r#macro = %id, "a MIDI message ran a macro");
         } else {

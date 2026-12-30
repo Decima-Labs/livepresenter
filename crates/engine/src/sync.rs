@@ -14,16 +14,19 @@ mod pass;
 
 use anyhow::{Context, Result, bail};
 use hmac::{Hmac, KeyInit, Mac};
+use livepresenter_api::home;
 use livepresenter_api::sync::{
-    LIBRARY_FOLDER, SyncCode, SyncConflict, SyncCreated, SyncLastPass, SyncMedia, SyncPass,
-    SyncStatus,
+    LIBRARY_FOLDER, SyncCode, SyncConflict, SyncCreated, SyncKind, SyncLastPass, SyncMedia,
+    SyncNewer, SyncPass, SyncStatus,
 };
 use rustix::fs::{AtFlags, Mode, OFlags, RenameFlags};
 use rustix::io::Errno;
 use serde::{Deserialize, Serialize};
 use sha2::Sha256;
 
-use crate::home::{parse_own_file, replace_own_file};
+pub(crate) use carry::used;
+
+use crate::home::{file_format, from_newer, parse_own_file, replace_own_file};
 use crate::media::Media;
 use crate::songs::Songs;
 use crate::themes::Themes;
@@ -55,6 +58,7 @@ struct Report {
     conflicts: Vec<SyncConflict>,
     macs: Option<u32>,
     arriving: Vec<SyncMedia>,
+    newer: Vec<SyncNewer>,
 }
 
 /// Never prints the key.
@@ -105,7 +109,9 @@ pub enum Refusal {
 impl Sharing {
     /// # Errors
     /// `sync.json` can't be read, or isn't one this engine wrote.
-    pub fn open(path: PathBuf, memory_path: PathBuf) -> Result<Self> {
+    pub fn open(dir: &Path) -> Result<Self> {
+        let path = dir.join(home::SYNC_FILE);
+        let memory_path = dir.join(home::SYNC_STATE_FILE);
         let move_aside = || {
             format!(
                 "{} isn't a valid sync file; move it aside to stop sharing the library",
@@ -121,13 +127,23 @@ impl Sharing {
             ),
             None => None,
         };
-        let memory = pass::Memory::load_or_rebuild(&memory_path);
+        let mut memory = pass::Memory::load_or_rebuild(&memory_path);
+        let missing = |kind| {
+            let file = match kind {
+                SyncKind::Song => home::SONGS_FILE,
+                SyncKind::Playlist => home::PLAYLISTS_FILE,
+                SyncKind::Theme => home::THEMES_FILE,
+            };
+            !dir.join(file).exists()
+        };
+        memory.take_back(missing, &memory_path);
         let report = Report {
             library: memory.library().to_owned(),
             last: None,
             conflicts: memory.conflicts.iter().cloned().collect(),
             macs: memory.macs(),
             arriving: Vec::new(),
+            newer: memory.newer(),
         };
         Ok(Self {
             path,
@@ -155,14 +171,15 @@ impl Sharing {
             Ok(done) => (Some(done.clone()), None),
             Err(refusal) => (None, Some(format!("{refusal:#}"))),
         };
-        let (conflicts, macs, arriving) = if memory.library() == joined.library {
+        let (conflicts, macs, arriving, newer) = if memory.library() == joined.library {
             (
                 memory.conflicts.iter().cloned().collect(),
                 memory.macs(),
                 memory.arriving.clone(),
+                memory.newer(),
             )
         } else {
-            (Vec::new(), None, Vec::new())
+            (Vec::new(), None, Vec::new(), Vec::new())
         };
         *self.report.lock().unwrap_or_else(PoisonError::into_inner) = Report {
             library: joined.library,
@@ -174,6 +191,7 @@ impl Sharing {
             conflicts,
             macs,
             arriving,
+            newer,
         };
         result
     }
@@ -189,7 +207,7 @@ impl Sharing {
             library: joined.library.clone(),
             device: joined.device.clone(),
             folder: joined.folder.display().to_string(),
-            last_pass: report.last.clone().filter(|_| ours),
+            last_pass: report.last.clone().filter(|_| ours).map(Box::new),
             conflicts: if ours {
                 report.conflicts.clone()
             } else {
@@ -201,6 +219,8 @@ impl Sharing {
             } else {
                 Vec::new()
             },
+            left_out: Vec::new(),
+            newer: report.newer.iter().filter(|_| ours).cloned().collect(),
         }
     }
 
@@ -235,7 +255,7 @@ impl Sharing {
         let key = random::<KEY_BYTES>().map_err(Refusal::Store)?;
         let joined = Joined {
             library: hex(&random::<16>().map_err(Refusal::Store)?),
-            device: hex(&random::<8>().map_err(Refusal::Store)?),
+            device: device_id().map_err(Refusal::Store)?,
             folder,
             key: hex(&key),
         };
@@ -285,7 +305,7 @@ impl Sharing {
         }
         let joined = Joined {
             library: header.library,
-            device: hex(&random::<8>().map_err(Refusal::Store)?),
+            device: device_id().map_err(Refusal::Store)?,
             folder,
             key: hex(&key),
         };
@@ -365,6 +385,8 @@ impl Joined {
             conflicts: Vec::new(),
             macs: None,
             media: Vec::new(),
+            left_out: Vec::new(),
+            newer: Vec::new(),
         }
     }
 
@@ -570,15 +592,25 @@ fn read_header(library: &OwnedFd) -> Result<Header, Refusal> {
     if bytes.len() as u64 > HEADER_MAX_BYTES {
         return Err(foreign());
     }
-    let header: Header = parse_own_file(&bytes).map_err(|_| foreign())?;
-    if header.format < FORMAT {
-        return Err(foreign());
-    }
-    if header.format != FORMAT {
+    let format = file_format(&bytes);
+    if let Some(format) = format
+        && format > FORMAT
+    {
         return Err(Refusal::Folder(format!(
-            "that library was made by a newer LivePresenter (format {}); update this one first",
-            header.format
+            "that library was made by a newer LivePresenter (format {format}); update this one first"
         )));
+    }
+    let header: Header = serde_json::from_slice(&bytes).map_err(|error| {
+        if format.is_some() && from_newer(&error) {
+            Refusal::Folder(
+                "that library was made by a newer LivePresenter; update this one first".to_owned(),
+            )
+        } else {
+            foreign()
+        }
+    })?;
+    if header.format != FORMAT {
+        return Err(foreign());
     }
     if unhex::<16>(&header.library).is_none() {
         return Err(foreign());
@@ -603,6 +635,15 @@ fn check(key: &[u8; KEY_BYTES], library: &str) -> [u8; 32] {
     mac.update(CHECK_LABEL);
     mac.update(library.as_bytes());
     mac.finalize().into_bytes().into()
+}
+
+/// Lower the later it is made, since the higher id wins a tie: a Mac that joins with its own item
+/// under a shared item's id loses to the one that shared it first. Nearly every id that older
+/// versions picked at random is higher still.
+fn device_id() -> Result<String> {
+    let now = u32::try_from(jiff::Timestamp::now().as_second())?;
+    let left = u32::MAX - now;
+    Ok(format!("00{left:08x}{}", hex(&random::<3>()?)))
 }
 
 /// The key as people type it: base32 in groups of four, such as ABCD-EFGH-….

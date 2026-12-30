@@ -76,6 +76,24 @@ pub struct VideoInputs {
     pub inputs: Vec<VideoInput>,
 }
 
+/// Whether macOS lets LivePresenter use a device.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum Access {
+    Allowed,
+    /// Nobody has been asked yet; macOS asks once.
+    Undecided,
+    /// Turned off in System Settings › Privacy & Security.
+    Blocked,
+}
+
+/// Whether macOS lets LivePresenter use the cameras and capture cards.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct CameraAccess {
+    pub access: Access,
+}
+
 pub(crate) fn add_paths(
     paths: &mut Map<String, Value>,
     generator: &mut SchemaGenerator,
@@ -94,5 +112,29 @@ pub(crate) fn add_paths(
                 "default": problems,
             },
         }}),
+    );
+    let access = generator.subschema_for::<CameraAccess>().to_value();
+    let ok = json!({
+        "200": { "description": "What macOS says now", "content": { "application/json": { "schema": access } } },
+        "default": problems,
+    });
+    paths.insert(
+        routes::INPUT_ACCESS.into(),
+        json!({
+            "get": {
+                "operationId": "input_access",
+                "summary": "Whether macOS lets LivePresenter use the cameras and capture cards",
+                "x-scope": "live:view",
+                "x-cli": "input access",
+                "responses": ok.clone(),
+            },
+            "post": {
+                "operationId": "input_ask",
+                "summary": "Have macOS ask whoever is at the Mac to allow the cameras and capture cards, if nobody has been asked yet",
+                "x-scope": "outputs:admin",
+                "x-cli": "input ask",
+                "responses": ok,
+            },
+        }),
     );
 }

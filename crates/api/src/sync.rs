@@ -6,6 +6,7 @@ use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::bundles::LeftOut;
 use crate::routes;
 
 /// The folder made inside the chosen one to hold the library.
@@ -82,7 +83,7 @@ pub enum SyncStatus {
         /// The folder holding the library.
         folder: String,
         /// The last pass since the engine started, or None before its first.
-        last_pass: Option<SyncLastPass>,
+        last_pass: Option<Box<SyncLastPass>>,
         /// Items two engines changed at once, newest first, the last 20. Each kept one edit
         /// and dropped the other, on every engine alike.
         conflicts: Vec<SyncConflict>,
@@ -94,7 +95,26 @@ pub enum SyncStatus {
         /// once it has arrived, and the rest of the playlist goes live meanwhile.
         #[serde(default)]
         media: Vec<SyncMedia>,
+        /// The timers, layouts, macros and imported Bibles the shared songs and playlists use,
+        /// which don't sync; absent when they use none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        left_out: Vec<LeftOut>,
+        /// Items changed on a newer LivePresenter in a way this one can't read. This Mac keeps its
+        /// own copy of each, and shares no change to it, until it is updated; left out when there
+        /// are none.
+        #[serde(default, skip_serializing_if = "Vec::is_empty")]
+        newer: Vec<SyncNewer>,
     },
+}
+
+/// An item waiting for this Mac to be updated.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct SyncNewer {
+    pub kind: SyncKind,
+    pub id: String,
+    /// Its title or name when this Mac last synced it, or the new one when it never had it.
+    pub title: Option<String>,
 }
 
 /// A picture or video still arriving from the shared folder.
@@ -108,6 +128,9 @@ pub struct SyncMedia {
     pub bytes: Option<u64>,
     /// How much of it is on this Mac, kept across restarts.
     pub have: u64,
+    /// Why this Mac can't take it in now, such as a full disk; left out while it is only arriving.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub problem: Option<String>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -163,13 +186,13 @@ pub struct SyncJoin {
     pub code: String,
 }
 
-/// The new library, and its code, shown only here.
+/// The new library, and its code.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SyncCreated {
     pub status: SyncStatus,
     /// Type it on each other engine to join; anyone with it and the folder can read and change
-    /// the whole library. It is never shown again.
+    /// the whole library. `sync_code` gives it again to a person's admin token.
     pub code: String,
 }
 
@@ -181,7 +204,7 @@ pub struct SyncCode {
 }
 
 /// What one sync pass did. Songs, playlists and imported themes sync, with the pictures and videos
-/// they use; the usage log, tokens, Bibles and other media stay on each Mac.
+/// they use; timers, layouts, macros, the usage log, tokens, Bibles and other media stay on each Mac.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SyncPass {
@@ -189,9 +212,9 @@ pub struct SyncPass {
     pub pushed: u32,
     /// Changes from other engines, taken into this library.
     pub applied: u32,
-    /// Files in the folder that didn't open with the key, weren't where they were written, or
-    /// held something this library refuses; none of them changed anything, and each is tried
-    /// again next pass in case it was only half synced.
+    /// Files in the folder that couldn't be read, didn't open with the key, weren't where they
+    /// were written, or need a newer LivePresenter; none of them changed anything. Each is read
+    /// again once it changes, and an item that needs a newer LivePresenter counts on every pass.
     pub refused: u32,
 }
 
@@ -234,7 +257,7 @@ pub(crate) fn add_paths(
         routes::SYNC_CREATE.into(),
         json!({ "post": {
             "operationId": "sync_create",
-            "summary": "Start a shared library in a folder this Mac syncs, and show the code other engines join it with, once",
+            "summary": "Start a shared library in a folder this Mac syncs, and show the code other engines join it with",
             "description": people_only,
             "x-scope": "admin",
             "x-people-only": true,

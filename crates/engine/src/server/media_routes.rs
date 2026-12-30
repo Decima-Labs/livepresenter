@@ -1,4 +1,4 @@
-//! The media that playlists, layouts and macros name but the library no longer holds, such as an
+//! The media that playlists, songs, layouts and macros name but the library no longer holds, such as an
 //! item deleted after it was put in a playlist, and pointing them at an item it does hold; and how
 //! loud a video or sound item plays.
 
@@ -14,19 +14,26 @@ use livepresenter_api::Live;
 use livepresenter_api::command::{Command, LiveCmd};
 use livepresenter_api::layouts::{Content, Items};
 use livepresenter_api::library::{
-    Cue, MediaFolder, MediaId, MediaName, MediaRelink, MediaRelinked, MediaSettings, MediaSwap,
-    MediaUse, MediaVolume, MissingMedia, MissingMediaList, Slide,
+    Cue, MediaFolder, MediaId, MediaKind, MediaName, MediaRelink, MediaRelinked, MediaSettings,
+    MediaSwap, MediaUse, MediaVolume, MissingMedia, MissingMediaList, Slide,
 };
 use livepresenter_api::macros::MacroSteps;
-use livepresenter_api::{ProblemCode, Scope, routes};
+use livepresenter_api::songs::Song;
+use livepresenter_api::{ArmedScope, ProblemCode, Scope, routes};
 
+use super::macro_routes::unpointable;
 use super::song_routes::refused;
-use super::{Access, Shared, ask, guarded, media_id, object_body, problem, unarmed_agent};
+use super::touches::{Item, Stored, Touches, refusal};
+use super::{
+    Access, Shared, ask, guarded, json_refused, media_id, merged, object_body, problem, trusted,
+    unarmed_agent,
+};
 use crate::app::{Turned, UserEvent};
 use crate::media::{SettingsError, SwapError, VolumeError};
-use crate::render::{Picture, Placed};
+use crate::render::{Levels, Picture, Placed, fills_canvas};
 use crate::shelf::StoreError;
 use crate::tokens::Caller;
+use crate::uses::Uses;
 
 type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
 
@@ -38,7 +45,7 @@ pub(super) fn routes() -> Router<Shared> {
         )
         .route(
             routes::MEDIA_RELINK,
-            guarded(Access::Scope(Scope::LibraryWrite), post(relink)),
+            guarded(Access::Library(Touches::Body), post(relink)),
         )
         .route(
             routes::MEDIA_VOLUME,
@@ -46,19 +53,22 @@ pub(super) fn routes() -> Router<Shared> {
         )
         .route(
             routes::MEDIA_FOLDER,
-            guarded(Access::Scope(Scope::LibraryWrite), post(file)),
+            guarded(Access::Library(Touches::Nothing), post(file)),
         )
         .route(
             routes::MEDIA_NAME,
-            guarded(Access::Scope(Scope::LibraryWrite), post(rename)),
+            guarded(Access::Library(Touches::Nothing), post(rename)),
         )
         .route(
             routes::MEDIA_SETTINGS,
-            guarded(Access::Scope(Scope::LibraryWrite), post(settings)),
+            guarded(
+                Access::Library(Touches::Named(Stored::Media)),
+                post(settings).patch(change_settings),
+            ),
         )
         .route(
             routes::MEDIA_SWAP,
-            guarded(Access::Scope(Scope::LibraryWrite), post(swap)),
+            guarded(Access::Library(Touches::Body), post(swap)),
         )
 }
 
@@ -68,9 +78,6 @@ async fn swap(
     id: Result<Path<String>, PathRejection>,
     body: Body,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LibraryWrite) {
-        return refusal;
-    }
     let id = match media_id(id) {
         Ok(id) => id,
         Err(response) => return *response,
@@ -79,6 +86,10 @@ async fn swap(
         Ok(request) => request,
         Err(response) => return *response,
     };
+    let both = [&id, &with].map(|id| Item::Media(id.clone()));
+    if let Some(refusal) = refusal(&shared, &caller, both).await {
+        return refusal;
+    }
     match shared.media.swap(&id, &with) {
         Ok(item) => {
             tracing::info!(by = caller.id, media = %id, %with, "swapped two media items' files");
@@ -100,40 +111,65 @@ async fn swap(
     }
 }
 
+/// Sets every setting, as the operator app does with the ones it read.
 async fn settings(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
     id: Result<Path<String>, PathRejection>,
     body: Body,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LibraryWrite) {
-        return refusal;
+    match object_body::<MediaSettings>(body) {
+        Ok(settings) => keep_settings(&shared, &caller, id, |_| Ok(settings)).await,
+        Err(response) => *response,
     }
+}
+
+/// Changes the settings the body names and keeps the rest.
+async fn change_settings(
+    State(shared): State<Shared>,
+    Extension(caller): Extension<Caller>,
+    id: Result<Path<String>, PathRejection>,
+    body: Body,
+) -> Response {
+    match object_body(body) {
+        Ok(change) => keep_settings(&shared, &caller, id, |kept| merged(kept, change)).await,
+        Err(response) => *response,
+    }
+}
+
+async fn keep_settings(
+    shared: &Shared,
+    caller: &Caller,
+    id: Result<Path<String>, PathRejection>,
+    next: impl FnOnce(&MediaSettings) -> Result<MediaSettings, serde_json::Error>,
+) -> Response {
     let id = match media_id(id) {
         Ok(id) => id,
         Err(response) => return *response,
     };
-    let settings: MediaSettings = match object_body(body) {
-        Ok(request) => request,
-        Err(response) => return *response,
-    };
     let was = shared.media.orientation(&id);
-    match shared.media.set_settings(&id, settings) {
-        Ok(item) => {
+    match shared.media.set_settings(&id, next) {
+        Ok((item, settings)) => {
             tracing::info!(by = caller.id, media = %id, ?settings, "set a media item's settings");
-            let page = live_page(&shared, &id).await;
+            // Should it have gone up since it was found off the screens, it takes the change the
+            // next time it goes up.
+            if !trusted(shared, caller, ArmedScope::LiveControl) {
+                return Json(item).into_response();
+            }
+            let page = live_page(shared, &id).await;
             let _ = shared
                 .proxy
                 .send_event(UserEvent::Rescale(id.clone(), settings.scaling, page));
             if shared.media.orientation(&id) != was {
-                turn_playing(&shared, &id).await;
-                show_turned(&shared, &id).await;
+                turn_playing(shared, &id).await;
+                show_turned(shared, &id).await;
             }
             Json(item).into_response()
         }
         Err(error @ SettingsError::Unknown(_)) => {
             problem(ProblemCode::MediaNotFound, &error.to_string())
         }
+        Err(SettingsError::Unread(error)) => json_refused(&error),
         Err(
             error @ (SettingsError::Unshown(_) | SettingsError::Still(_) | SettingsError::Span(_)),
         ) => problem(ProblemCode::InvalidRequest, &error.to_string()),
@@ -153,9 +189,6 @@ async fn file(
     id: Result<Path<String>, PathRejection>,
     body: Body,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LibraryWrite) {
-        return refusal;
-    }
     let id = match media_id(id) {
         Ok(id) => id,
         Err(response) => return *response,
@@ -189,9 +222,6 @@ async fn rename(
     id: Result<Path<String>, PathRejection>,
     body: Body,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LibraryWrite) {
-        return refusal;
-    }
     let id = match media_id(id) {
         Ok(id) => id,
         Err(response) => return *response,
@@ -219,15 +249,130 @@ async fn rename(
     }
 }
 
-/// Every place a playlist, layout or macro names media, with the id it names.
-fn uses(shared: &Shared) -> Vec<(MediaId, MediaUse)> {
+/// What can take the place of a media item a cue names: a playlist plays sound as well as slides,
+/// a background is only ever seen and a backing track only ever heard.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Takes {
+    Any,
+    Slides,
+    /// A box on a layout or a slide, which plays no video.
+    Stills,
+    /// A prop, which is one picture.
+    Picture,
+    Sound,
+}
+
+impl Takes {
+    fn fits(self, kind: MediaKind) -> bool {
+        match self {
+            Self::Any => true,
+            Self::Slides => kind != MediaKind::Audio,
+            Self::Stills => matches!(kind, MediaKind::Image | MediaKind::Presentation),
+            Self::Picture => kind == MediaKind::Image,
+            Self::Sound => kind == MediaKind::Audio,
+        }
+    }
+
+    fn needs(self) -> &'static str {
+        match self {
+            Self::Any => "any media",
+            Self::Slides => "a picture, a presentation or a video",
+            Self::Stills => "a picture or a presentation",
+            Self::Picture => "a picture",
+            Self::Sound => "sound",
+        }
+    }
+}
+
+fn cue_media(cue: &mut Cue, alone: Takes) -> Vec<(&mut MediaId, Takes)> {
+    match cue {
+        Cue::Media { media, .. } => vec![(media, alone)],
+        Cue::Song {
+            background, track, ..
+        } => {
+            let heard = track.iter_mut().map(|t| (&mut t.media, Takes::Sound));
+            let shown = background.iter_mut().map(|media| (media, Takes::Slides));
+            shown.chain(heard).collect()
+        }
+        Cue::Scripture { background, .. } | Cue::Timer { background, .. } => {
+            let shown = background.iter_mut();
+            shown.map(|media| (media, Takes::Slides)).collect()
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn command_media(command: &mut Command) -> Vec<(&mut MediaId, Takes)> {
+    match command {
+        Command::Live(LiveCmd::ShowCue(show)) => cue_media(&mut show.cue, Takes::Slides),
+        Command::Live(LiveCmd::SetBackground(set)) => {
+            let shown = set.media.iter_mut();
+            shown.map(|media| (media, Takes::Slides)).collect()
+        }
+        Command::Live(LiveCmd::ShowProp(show)) => vec![(&mut show.media, Takes::Picture)],
+        Command::Live(_) => Vec::new(),
+    }
+}
+
+/// Every place a song names media: its background, then each picture on a slide. One filling the
+/// screen behind a slide's words is a background too, so it may be a video.
+fn song_media(song: &Song) -> Vec<(MediaId, Takes, MediaUse)> {
+    let behind = song.background.iter().map(|media| {
+        let song = song.id.clone();
+        (media.clone(), Takes::Slides, MediaUse::Song { song })
+    });
+    let looks = song
+        .sections
+        .iter()
+        .flat_map(|section| section.looks.iter().map(move |look| (section, look)));
+    let placed = looks.flat_map(|(section, look)| {
+        look.items
+            .items()
+            .iter()
+            .enumerate()
+            .filter_map(|(at, item)| {
+                let Content::Media { media, .. } = &item.content else {
+                    return None;
+                };
+                let place = MediaUse::Slide {
+                    song: song.id.clone(),
+                    section: section.id.clone(),
+                    slide: look.slide,
+                };
+                let behind = at == 0 && fills_canvas(item.frame);
+                let takes = if behind { Takes::Slides } else { Takes::Stills };
+                Some((media.clone(), takes, place))
+            })
+    });
+    behind.chain(placed).collect()
+}
+
+/// The video a slide's box would hold still. One `stored` already holds still is let by, so a song
+/// saved before they were refused can still have its words changed; one that plays there isn't.
+pub(super) fn boxed_video(shared: &Shared, song: &Song, stored: Option<&Song>) -> Option<MediaId> {
+    let had: BTreeSet<MediaId> = stored
+        .into_iter()
+        .flat_map(song_media)
+        .filter(|(_, takes, _)| *takes == Takes::Stills)
+        .map(|(media, ..)| media)
+        .collect();
+    song_media(song)
+        .into_iter()
+        .filter(|(media, takes, _)| *takes == Takes::Stills && !had.contains(media))
+        .find(|(media, ..)| shared.media.is_video(media))
+        .map(|(media, ..)| media)
+}
+
+/// Every place a playlist, song, layout or macro names media, with the id it names.
+fn uses(shared: &Shared) -> Vec<(MediaId, Takes, MediaUse)> {
     let mut found = Vec::new();
     for playlist in shared.songs.playlists().playlists {
-        for (at, cue) in playlist.items.iter().enumerate() {
-            if let Cue::Media { media, .. } = cue {
+        for (at, mut cue) in playlist.items.into_iter().enumerate() {
+            for (media, takes) in cue_media(&mut cue, Takes::Any) {
                 let at = count(at);
                 found.push((
                     media.clone(),
+                    takes,
                     MediaUse::Playlist {
                         playlist: playlist.id.clone(),
                         at,
@@ -236,12 +381,16 @@ fn uses(shared: &Shared) -> Vec<(MediaId, MediaUse)> {
             }
         }
     }
+    for song in shared.songs.synced().0.all() {
+        found.extend(song_media(&song));
+    }
     for layout in shared.layouts.all() {
         for (item, placed) in layout.items.items().iter().enumerate() {
             if let Content::Media { media, .. } = &placed.content {
                 let item = count(item);
                 found.push((
                     media.clone(),
+                    Takes::Stills,
                     MediaUse::Layout {
                         layout: layout.id.clone(),
                         item,
@@ -252,12 +401,11 @@ fn uses(shared: &Shared) -> Vec<(MediaId, MediaUse)> {
     }
     for stored in shared.macros.all() {
         for (step, command) in stored.commands.commands().iter().enumerate() {
-            if let Command::Live(LiveCmd::ShowCue(show)) = command
-                && let Cue::Media { media, .. } = &show.cue
-            {
+            for (media, takes) in command_media(&mut command.clone()) {
                 let step = count(step);
                 found.push((
                     media.clone(),
+                    takes,
                     MediaUse::Macro {
                         r#macro: stored.id.clone(),
                         step,
@@ -267,6 +415,10 @@ fn uses(shared: &Shared) -> Vec<(MediaId, MediaUse)> {
         }
     }
     found
+}
+
+pub(super) fn named(shared: &Shared, id: &MediaId) -> bool {
+    uses(shared).iter().any(|(media, ..)| media == id)
 }
 
 fn count(n: usize) -> u32 {
@@ -285,17 +437,29 @@ fn held(shared: &Shared) -> BTreeSet<MediaId> {
 
 async fn missing(State(shared): State<Shared>) -> Response {
     let held = held(&shared);
-    let mut missing: BTreeMap<MediaId, Vec<MediaUse>> = BTreeMap::new();
-    for (media, place) in uses(&shared) {
-        if !held.contains(&media) {
-            missing.entry(media).or_default().push(place);
+    let mut missing: BTreeMap<MediaId, MissingMedia> = BTreeMap::new();
+    for (media, takes, place) in uses(&shared) {
+        if held.contains(&media) {
+            continue;
         }
+        let gone = missing
+            .entry(media.clone())
+            .or_insert_with(|| MissingMedia {
+                was: shared.media.was(&media),
+                media,
+                kinds: vec![
+                    MediaKind::Video,
+                    MediaKind::Image,
+                    MediaKind::Presentation,
+                    MediaKind::Audio,
+                ],
+                uses: Vec::new(),
+            });
+        gone.kinds.retain(|kind| takes.fits(*kind));
+        gone.uses.push(place);
     }
     Json(MissingMediaList {
-        missing: missing
-            .into_iter()
-            .map(|(media, uses)| MissingMedia { media, uses })
-            .collect(),
+        missing: missing.into_values().collect(),
     })
     .into_response()
 }
@@ -315,38 +479,47 @@ async fn relink(
             &format!("{from} is in the media library; see livepresenter media missing"),
         );
     }
-    let Some(slides) = shared.media.slides(&to) else {
+    let listed = shared.media.list().media;
+    let Some(kind) = listed
+        .iter()
+        .find(|item| item.id == to)
+        .map(|item| item.kind)
+    else {
         return problem(
             ProblemCode::MediaNotFound,
             &format!("no media is called {to}; see livepresenter media list"),
         );
     };
-    let places: Vec<MediaUse> = uses(&shared)
+    let (takes, places): (Vec<Takes>, Vec<MediaUse>) = uses(&shared)
         .into_iter()
-        .filter_map(|(media, place)| (media == from).then_some(place))
-        .collect();
+        .filter_map(|(media, takes, place)| (media == from).then_some((takes, place)))
+        .unzip();
     if places.is_empty() {
         return problem(
             ProblemCode::MediaNotFound,
             &format!("nothing names {from}; see livepresenter media missing"),
         );
     }
-    if slides.is_empty() {
-        return problem(
-            ProblemCode::InvalidRequest,
-            &format!("{to} is sound, which plays as walk-in music rather than on a slide"),
-        );
+    let macros = places.iter().filter_map(|place| match place {
+        MediaUse::Macro { r#macro, .. } => Some(r#macro.clone()),
+        _ => None,
+    });
+    let used = unpointable(&shared, &caller, &macros.collect(), &BTreeSet::new());
+    if let Some(refusal) = used.or(refusal(&shared, &caller, [Item::Media(from.clone())]).await) {
+        return refusal;
     }
-    let still = matches!(slides.as_slice(), [Slide::Page { .. }, ..]);
-    if !still
-        && places
-            .iter()
-            .any(|place| matches!(place, MediaUse::Layout { .. }))
-    {
+    if let Some(takes) = takes.iter().find(|takes| !takes.fits(kind)) {
         return problem(
             ProblemCode::InvalidRequest,
             &format!(
-                "{to} is a video; a layout that names {from} places images and presentation pages"
+                "{to} is {}, and a place naming {from} takes {}",
+                match kind {
+                    MediaKind::Image => "a picture",
+                    MediaKind::Video => "a video",
+                    MediaKind::Presentation => "a presentation",
+                    MediaKind::Audio => "sound",
+                },
+                takes.needs()
             ),
         );
     }
@@ -373,6 +546,17 @@ async fn relink(
     .into_response()
 }
 
+/// The boxes with `swap` run on each picture they place.
+fn swapped(items: &Items, swap: impl Fn(&mut MediaId)) -> Result<Items, StoreError> {
+    let mut items = items.items().to_vec();
+    for item in &mut items {
+        if let Content::Media { media, .. } = &mut item.content {
+            swap(media);
+        }
+    }
+    Items::try_from(items).map_err(|error| StoreError::Invalid(error.to_string()))
+}
+
 fn repoint(
     shared: &Shared,
     place: &MediaUse,
@@ -389,7 +573,7 @@ fn repoint(
             .songs
             .playlist_change(playlist, |playlist| {
                 for cue in &mut playlist.items {
-                    if let Cue::Media { media, .. } = cue {
+                    for (media, _) in cue_media(cue, Takes::Any) {
                         swap(media);
                     }
                 }
@@ -397,17 +581,27 @@ fn repoint(
             })
             .map(drop)
             .map_err(|error| (error, ProblemCode::PlaylistStoreFailed)),
+        MediaUse::Song { song } | MediaUse::Slide { song, .. } => shared
+            .songs
+            .synced()
+            .0
+            .change(song, |song| {
+                song.background.iter_mut().for_each(swap);
+                let looks = song
+                    .sections
+                    .iter_mut()
+                    .flat_map(|section| &mut section.looks);
+                for look in looks {
+                    look.items = swapped(&look.items, swap)?;
+                }
+                Ok(())
+            })
+            .map(drop)
+            .map_err(|error| (error, ProblemCode::SongStoreFailed)),
         MediaUse::Layout { layout, .. } => shared
             .layouts
             .change(layout, |layout| {
-                let mut items = layout.items.items().to_vec();
-                for item in &mut items {
-                    if let Content::Media { media, .. } = &mut item.content {
-                        swap(media);
-                    }
-                }
-                layout.items = Items::try_from(items)
-                    .map_err(|error| StoreError::Invalid(error.to_string()))?;
+                layout.items = swapped(&layout.items, swap)?;
                 Ok(())
             })
             .map(drop)
@@ -416,12 +610,8 @@ fn repoint(
             .macros
             .change(r#macro, |stored| {
                 let mut commands = stored.commands.commands().to_vec();
-                for command in &mut commands {
-                    if let Command::Live(LiveCmd::ShowCue(show)) = command
-                        && let Cue::Media { media, .. } = &mut show.cue
-                    {
-                        swap(media);
-                    }
+                for (media, _) in commands.iter_mut().flat_map(command_media) {
+                    swap(media);
                 }
                 stored.commands = MacroSteps::try_from(commands)
                     .map_err(|error| StoreError::Invalid(error.to_string()))?;
@@ -438,7 +628,7 @@ async fn volume(
     id: Result<Path<String>, PathRejection>,
     body: Body,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LiveControl) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::LiveControl) {
         return refusal;
     }
     let id = match media_id(id) {
@@ -497,6 +687,30 @@ async fn turn_playing(shared: &Shared, media: &MediaId) {
     }
 }
 
+/// Has a change from another Mac wait while a screen shows the item or it plays, in the live item,
+/// behind its words, in a box, as a prop or as walk-in music. An engine that doesn't answer waits.
+pub(super) fn watch_use(shared: &Shared) {
+    let runtime = tokio::runtime::Handle::current();
+    let (proxy, audio) = (shared.proxy.clone(), Arc::clone(&shared.audio));
+    let (player, walls) = (Arc::clone(&shared.player), Arc::clone(&shared.walls));
+    shared.media.wait_while(move |media| {
+        let asked = ask(&proxy, None, |reply| {
+            UserEvent::Showing(media.clone(), reply)
+        });
+        let shown = runtime.block_on(asked).map_or(true, |showing| {
+            let mut live = Uses::default();
+            if let Live::Cue { cue, .. } = &showing.live {
+                live.cue(cue);
+            }
+            live.media.contains(media)
+                || showing.background
+                || showing.layout.is_some()
+                || showing.prop
+        });
+        shown || player.runs(media) || walls.runs(media) || audio.status().media.contains(media)
+    });
+}
+
 /// Reads a turned item again wherever else the screens show it: behind the live words, in a box
 /// of the live layout, or as a prop. A video behind the words takes its turn as it starts again.
 async fn show_turned(shared: &Shared, media: &MediaId) {
@@ -524,24 +738,13 @@ async fn show_turned(shared: &Shared, media: &MediaId) {
             })
             .and_then(Result::ok);
         let placed = layout.map(|items| Placed::new(items, |boxed| library.page(boxed, 0)));
-        (still, placed)
+        let prop = still.as_ref().filter(|_| prop).cloned().map(Levels::of);
+        (still.filter(|_| behind), placed, prop)
     })
     .await;
-    let Ok((still, placed)) = read else {
+    let Ok((background, placed, prop)) = read else {
         tracing::warn!(%media, "reading a turned picture again stopped");
         return;
-    };
-    let (background, prop) = match (behind, prop) {
-        (true, true) => {
-            let copy = still.as_ref().map(|picture| Picture {
-                width: picture.width,
-                height: picture.height,
-                rgba: picture.rgba.clone(),
-            });
-            (still, copy)
-        }
-        (true, false) => (still, None),
-        (false, _) => (None, still),
     };
     let _ = shared.proxy.send_event(UserEvent::Turned(Box::new(Turned {
         media: media.clone(),
