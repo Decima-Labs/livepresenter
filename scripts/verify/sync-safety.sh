@@ -182,7 +182,7 @@ setup mkdir "$items"
 check "an engine joining before the songs' folders arrive shares its own" "4 0 0" "$(sync "$e")"
 song "$e" early "e early again"
 sync "$e" > /dev/null
-setup cp -R "$files/items/" "$items/"
+setup cp -R "$files/items/." "$items/"
 setup mv "$record" "$files/first"
 sync "$e" > /dev/null
 setup mv "$files/first" "$record"
