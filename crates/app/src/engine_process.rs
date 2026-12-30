@@ -43,7 +43,7 @@ static WATCHER: OnceLock<std::thread::Thread> = OnceLock::new();
 
 #[cfg_attr(
     not(target_os = "macos"),
-    expect(
+    allow(
         dead_code,
         reason = "only a Mac holds the engine while an update installs"
     )
@@ -483,7 +483,7 @@ impl Started {
 
 #[cfg_attr(
     not(target_os = "macos"),
-    expect(dead_code, reason = "only a Mac reads the app bundle")
+    allow(dead_code, reason = "only a Mac reads the app bundle")
 )]
 pub fn bundle_dir() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
@@ -498,7 +498,7 @@ pub fn bundle_dir() -> Option<PathBuf> {
 
 #[cfg_attr(
     not(target_os = "macos"),
-    expect(dead_code, reason = "only a Mac reads the app bundle's version")
+    allow(dead_code, reason = "only a Mac reads the app bundle's version")
 )]
 pub fn version_of(app: &Path) -> Option<semver::Version> {
     #[cfg(target_os = "macos")]
