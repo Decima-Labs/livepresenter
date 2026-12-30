@@ -380,7 +380,10 @@ fn stop_held() {
 }
 
 fn clock_ms(_shared: &Shared) -> u64 {
-    if let Ok(path) = std::env::var(CLOCK_ENV)
+    let headless = std::env::var_os(livepresenter_api::HEADLESS_ENV)
+        .is_some_and(|value| !value.is_empty() && value != "0");
+    if headless
+        && let Ok(path) = std::env::var(CLOCK_ENV)
         && let Ok(text) = std::fs::read_to_string(path)
         && let Ok(ms) = text.trim().parse()
     {
