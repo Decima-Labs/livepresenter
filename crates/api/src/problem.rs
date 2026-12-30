@@ -414,7 +414,7 @@ impl ProblemCode {
             Self::MacroExists => "A macro already has that id; nothing was changed",
             Self::MacroLibraryFull => "There are as many macros as there can be; delete one first",
             Self::MacroStoreFailed => "The macros couldn't be saved; nothing was changed",
-            Self::MacroStopped => "A macro step was refused; the remaining steps still ran",
+            Self::MacroStopped => "One or more macro steps were refused",
             Self::LayoutNotFound => "No layout has that id",
             Self::LayoutExists => "A layout already has that id; nothing was changed",
             Self::LayoutLibraryFull => "The layouts are as many as can be kept; delete one first",

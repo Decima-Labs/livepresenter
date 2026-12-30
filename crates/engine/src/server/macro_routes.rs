@@ -2,7 +2,7 @@
 
 use std::collections::BTreeSet;
 use std::pin::Pin;
-use std::sync::{Arc, Mutex, PoisonError};
+use std::sync::Arc;
 
 use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::extract::{Extension, Path, State};
@@ -30,30 +30,6 @@ type Id = Result<Path<String>, PathRejection>;
 /// The most of a refused step's problem that is read back to say which step it was.
 const STEP_PROBLEM_BYTES: usize = 64 * 1024;
 
-static RUNNING: Mutex<BTreeSet<MacroId>> = Mutex::new(BTreeSet::new());
-
-fn enter(id: &MacroId) -> bool {
-    RUNNING
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .insert(id.clone())
-}
-
-fn leave(id: &MacroId) {
-    RUNNING
-        .lock()
-        .unwrap_or_else(PoisonError::into_inner)
-        .remove(id);
-}
-
-struct Held(MacroId);
-
-impl Drop for Held {
-    fn drop(&mut self) {
-        leave(&self.0);
-    }
-}
-
 pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
     let write = |touches, route| guarded(Access::Library(touches), route);
     router
@@ -68,12 +44,6 @@ pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
         )
 }
 
-/// Runs a stored macro's commands in order with the turn held throughout, so no other command
-/// lands between them. A refused step is reported and the remaining steps still run. Every step
-/// is checked against the caller's token before the first runs, so a missing scope runs none of
-/// them. A step that shows a camera, or starts or stops a recording or the stream, lets the turn
-/// go meanwhile, then takes it again for any steps after. A macro already running is refused, so
-/// it can't start itself.
 pub(super) async fn run(
     shared: Shared,
     caller: &Caller,
@@ -121,8 +91,6 @@ pub(super) fn unpointable(
     })
 }
 
-/// Runs a macro's commands in order, for `by`. A refused step is kept and the rest still run.
-/// The slides they put up run no macros of their own. `turn` is shared so a camera start can let it go.
 pub(super) fn steps<'a>(
     shared: &'a Shared,
     stored: &'a Macro,
@@ -130,10 +98,6 @@ pub(super) fn steps<'a>(
     turn: Turn,
 ) -> Pin<Box<dyn Future<Output = Response> + Send + 'a>> {
     Box::pin(cue_macros::stepping(async move {
-        if !enter(&stored.id) {
-            return problem(ProblemCode::InvalidRequest, "a macro can't run itself");
-        }
-        let _held = Held(stored.id.clone());
         let steps = stored.commands.commands();
         let mut last = None;
         let mut failed = Vec::new();
@@ -146,15 +110,35 @@ pub(super) fn steps<'a>(
                     index + 1,
                     steps.len()
                 ));
+                reclaim(shared, &turn).await;
                 continue;
             }
             let response = performed(shared, command.clone(), Arc::clone(&turn)).await;
             if response.status().is_success() {
-                reclaim(shared, &turn).await;
                 last = Some(response);
             } else {
-                failed.push(step_detail(response, index + 1, steps.len(), operation).await);
+                let (code, detail) = problem_of(response).await;
+                if matches!(
+                    code,
+                    ProblemCode::RendererTimeout
+                        | ProblemCode::ShuttingDown
+                        | ProblemCode::Following
+                ) {
+                    reclaim(shared, &turn).await;
+                    failed.push(format!(
+                        "step {} of {} ({operation}) stopped the macro: {detail}; the remaining steps didn't run",
+                        index + 1,
+                        steps.len()
+                    ));
+                    return problem(ProblemCode::MacroStopped, &failed.join("; "));
+                }
+                failed.push(format!(
+                    "step {} of {} ({operation}) was refused: {detail}",
+                    index + 1,
+                    steps.len()
+                ));
             }
+            reclaim(shared, &turn).await;
         }
         if failed.is_empty() {
             last.unwrap_or_else(|| problem(ProblemCode::MacroStopped, "the macro has no commands"))
@@ -166,16 +150,18 @@ pub(super) fn steps<'a>(
 
 /// Why a macro's answer says it stopped.
 pub(super) async fn refusal(response: Response) -> String {
+    problem_of(response).await.1
+}
+
+async fn problem_of(response: Response) -> (ProblemCode, String) {
     let bytes = axum::body::to_bytes(response.into_body(), STEP_PROBLEM_BYTES).await;
     bytes
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Problem>(&bytes).ok())
-        .map_or_else(|| "see the engine log".to_owned(), |problem| problem.detail)
-}
-
-async fn step_detail(response: Response, step: usize, steps: usize, operation: &str) -> String {
-    let detail = refusal(response).await;
-    format!("step {step} of {steps} ({operation}) was refused: {detail}")
+        .map_or(
+            (ProblemCode::MacroStopped, "see the engine log".to_owned()),
+            |problem| (problem.code, problem.detail),
+        )
 }
 
 fn not_found(id: &MacroId) -> Response {
