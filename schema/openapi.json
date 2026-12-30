@@ -16374,7 +16374,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Run a stored macro's commands in order, stopping at the first that is refused",
+        "summary": "Run a stored macro's commands in order; a refused step is reported and the rest still run",
         "x-cli": "macro run",
         "x-scope": "live:control"
       }
