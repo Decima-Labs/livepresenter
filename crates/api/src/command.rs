@@ -427,7 +427,7 @@ impl Kind {
                 path: "/v1/live/run-macro",
                 scope: Scope::LiveControl,
                 cli: "macro run",
-                summary: "Run a stored macro's commands in order, stopping at the first that is refused",
+                summary: "Run a stored macro's commands in order; a refused step is reported and the rest still run",
             },
         }
     }
