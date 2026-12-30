@@ -23,6 +23,10 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::{Error, Update, UpdaterExt};
 
 /// The menu item's id.
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "only a Mac shows the update menu")
+)]
 pub const CHECK: &str = "check-updates";
 /// Where `stable.json` and `beta.json` are: assets on the `updates` release, which
 /// scripts/release.sh replaces with each release.
