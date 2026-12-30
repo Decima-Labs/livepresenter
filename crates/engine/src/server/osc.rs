@@ -68,6 +68,14 @@ async fn take(
 }
 
 fn command(address: &str, body: Option<&str>) -> Result<Command, String> {
+    if let Some(body) = body
+        && body.len() > livepresenter_api::BODY_MAX_BYTES
+    {
+        return Err(format!(
+            "the command is larger than {} bytes",
+            livepresenter_api::BODY_MAX_BYTES
+        ));
+    }
     if address == routes::COMMANDS {
         let body = body.ok_or("/v1/commands needs the command as its second argument")?;
         return serde_json::from_str(body).map_err(|error| json_fault(&error));
@@ -87,7 +95,7 @@ async fn run(
     peer: IpAddr,
 ) -> Result<(), String> {
     let id = command.kind().operation().id;
-    let response = super::run(State(shared.clone()), Extension(caller), command).await;
+    let response = super::run_on(State(shared.clone()), Extension(caller), command).await;
     if response.status().is_success() {
         tracing::info!(command = id, %peer, "ran an OSC command");
         Ok(())

@@ -182,6 +182,10 @@ pub struct Draft {
     pub copyright: Option<String>,
     /// Each section's heading and lines, in the order they are sung.
     pub sections: Vec<(String, Vec<String>)>,
+    /// Each of `sections` in a second language, a part to a slide; one past the end has none.
+    pub translations: Vec<Option<SlideText>>,
+    /// The slides switched off in each of `sections`, counted from 0; one past the end has none.
+    pub off: Vec<Vec<u16>>,
     /// The lines hold `[chord]`s, which the words leave out and the section's chords keep.
     pub chorded: bool,
 }
@@ -234,11 +238,15 @@ impl Draft {
             let wanted = SectionId::try_from(slug(&name, SECTION_ID_MAX_CHARS))
                 .or_else(|_| SectionId::try_from(format!("part-{}", place + 1)))?;
             let candidate = Section::plain(wanted.clone(), text.clone(), chords);
+            let slides = candidate.slides().count();
+            let translation = self.translations.get(place).cloned().flatten();
+            let mut off = self.off.get(place).cloned().unwrap_or_default();
+            off.retain(|slide| usize::from(*slide) < slides);
             let chords = candidate.chords_fit().then_some(candidate.chords).flatten();
-            if let Some(same) = sections
-                .iter()
-                .find(|s| s.id == wanted && s.text == text && s.chords == chords)
-            {
+            if let Some(same) = sections.iter().find(|s| {
+                (&s.id, &s.text, &s.chords, &s.translation, &s.off)
+                    == (&wanted, &text, &chords, &translation, &off)
+            }) {
                 arrangement.push(same.id.clone());
                 continue;
             }
@@ -249,7 +257,11 @@ impl Draft {
                 .find(|candidate| sections.iter().all(|s| &s.id != candidate))
                 .ok_or(SongError::Sections)?;
             arrangement.push(id.clone());
-            sections.push(Section::plain(id, text, chords));
+            sections.push(Section {
+                translation,
+                off,
+                ..Section::plain(id, text, chords)
+            });
         }
         if sections.is_empty() {
             return Err(ImportError::NotSongSelect);
@@ -295,14 +307,19 @@ fn unspelled_id(title: &str, ccli: Option<u32>) -> String {
     if let Some(number) = ccli {
         return format!("song-{number}");
     }
-    let hash = title
+    hashed("song", title)
+}
+
+/// An id made from a hash of `text`.
+pub(crate) fn hashed(kind: &str, text: &str) -> String {
+    let hash = text
         .nfc()
         .collect::<String>()
         .bytes()
         .fold(0xcbf2_9ce4_8422_2325_u64, |hash, byte| {
             (hash ^ u64::from(byte)).wrapping_mul(0x0100_0000_01b3)
         });
-    format!("song-{:08x}", hash >> 32)
+    format!("{kind}-{:08x}", hash >> 32)
 }
 
 /// Lowercase letters, digits and single dashes, at most `max` long, with accents dropped, so
@@ -398,6 +415,13 @@ const LOCAL_SECTION_WORDS: [(&str, &str); 40] = [
     ("반복", "refrain"),
 ];
 
+/// The words that number or repeat a heading, as in "Verse Two" or "Coro bis".
+const NUMBER_WORDS: [&str; 30] = [
+    "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "uno", "dos",
+    "tres", "cuatro", "um", "dois", "três", "quatro", "due", "tre", "quattro", "un", "deux",
+    "trois", "quatre", "eins", "zwei", "drei", "vier", "bis",
+];
+
 /// A section's heading in English, such as "verse 1" for "Verso 1" or the Korean "1절"; None for
 /// a line that isn't one.
 fn heading(line: &str) -> Option<String> {
@@ -407,7 +431,8 @@ fn heading(line: &str) -> Option<String> {
     let rest: Vec<&str> = words.collect();
     let short = |word: &str| {
         let word = word.trim_start_matches('(').trim_end_matches(')');
-        word.len() <= 3 && word.chars().all(|c| c.is_ascii_alphanumeric())
+        NUMBER_WORDS.contains(&word)
+            || word.len() <= 3 && word.chars().all(|c| c.is_ascii_alphanumeric())
     };
     if !rest.iter().all(|word| short(word)) {
         return None;
@@ -434,6 +459,21 @@ fn heading(line: &str) -> Option<String> {
     )
 }
 
+/// Whether what follows a heading's first word only numbers or repeats it, as in "Verse 2",
+/// "Verse Two", "Verse 2nd", "Chorus B" or "Chorus x2", so a lyric such as "Bridge the gap" stays a line of the song.
+fn only_numbered(line: &str) -> bool {
+    line.to_lowercase().split_whitespace().skip(1).all(|word| {
+        let word = word.trim_start_matches('(').trim_end_matches(')');
+        let after = word
+            .trim_start_matches('x')
+            .trim_start_matches(|c: char| c.is_ascii_digit());
+        after.chars().count() <= 1
+            || word.chars().all(|c| matches!(c, 'i' | 'v' | 'x'))
+            || after.len() < word.len() && matches!(after, "st" | "nd" | "rd" | "th")
+            || NUMBER_WORDS.contains(&word)
+    })
+}
+
 /// A song from words typed or pasted into New song: a line like "Verse 1", "[Chorus]" or
 /// "Bridge:" starts a section and isn't sung, a blank line starts a slide, and words before any
 /// heading are the first verse.
@@ -450,11 +490,10 @@ pub fn typed(id: SongId, title: &str, words: &str) -> Result<Song, ImportError> 
     }
     let mut sections: Vec<(String, Vec<String>)> = Vec::new();
     for line in words.lines().map(str::trim_end) {
-        let bare = line
-            .trim()
-            .trim_start_matches('[')
-            .trim_end_matches([']', ':']);
-        if let Some(name) = heading(bare) {
+        let whole = line.trim();
+        let bare = whole.trim_start_matches('[').trim_end_matches([']', ':']);
+        let marked = bare.len() < whole.len();
+        if let Some(name) = heading(bare).filter(|_| marked || only_numbered(bare)) {
             sections.push((name, Vec::new()));
             continue;
         }

@@ -1,5 +1,6 @@
 //! Words someone looks for: each matches a word that starts with it, ignoring case, punctuation
 //! apostrophes and accents, so "lords" finds "LORD’S", "love" finds "loved" and "amo" finds "amó".
+//! Chinese, Japanese, Thai and other writing without spaces between words matches anywhere.
 
 use livepresenter_api::bible::SEARCH_WORDS_MAX;
 use unicode_normalization::UnicodeNormalization;
@@ -35,7 +36,8 @@ impl Wanted {
         Ok(Self(wanted))
     }
 
-    /// Whether `text` has a word starting with each wanted word.
+    /// Whether `text` has a word starting with each wanted word, or holding one written without
+    /// spaces.
     pub fn in_text(&self, text: &str) -> bool {
         if text.is_ascii() {
             return self
@@ -43,9 +45,12 @@ impl Wanted {
                 .iter()
                 .all(|want| ascii_has(text.as_bytes(), want.as_bytes()));
         }
-        self.0
-            .iter()
-            .all(|want| split(text).any(|word| starts_with(word, want)))
+        self.0.iter().all(|want| {
+            let unspaced = want.starts_with(is_unspaced);
+            split(text).any(|word| {
+                starts_with(word, want) || unspaced && fold(word).collect::<String>().contains(want)
+            })
+        })
     }
 }
 
@@ -84,6 +89,15 @@ fn fold(word: &str) -> impl Iterator<Item = char> {
         .flat_map(char::to_lowercase)
         .nfd()
         .filter(|&c| !is_combining_mark(c))
+}
+
+/// Whether a letter is of a script that runs its words together: Thai, Lao, Burmese, Khmer, kana
+/// or Han.
+fn is_unspaced(c: char) -> bool {
+    matches!(c,
+        '\u{E00}'..='\u{EFF}' | '\u{1000}'..='\u{109F}' | '\u{1780}'..='\u{17FF}'
+        | '\u{3005}'..='\u{3007}' | '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{4DBF}'
+        | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{20000}'..='\u{3FFFF}')
 }
 
 fn is_apostrophe(c: char) -> bool {

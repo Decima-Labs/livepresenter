@@ -15,6 +15,10 @@ pub struct Settings {
     /// fit.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub verses_per_slide: Option<NonZeroU8>,
+    /// The translation Scripture opens in, the last one picked; without it, or once it is gone,
+    /// `kjv`, then the library's first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub bible: Option<crate::library::BibleId>,
     /// The church's CCLI copyright licence number, shown on song slides whose theme carries the
     /// copyright line.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -198,6 +202,17 @@ pub(crate) fn add_paths(
                 "requestBody": { "required": true, "content": { "application/json": { "schema": schema } } },
                 "responses": {
                     "200": { "description": "The settings, as kept", "content": { "application/json": { "schema": schema } } },
+                    "default": problems,
+                },
+            },
+            "patch": {
+                "operationId": "settings_change",
+                "summary": "Change the operator's settings the body names and keep the rest; null clears one. A change inside an output keeps the rest of that output, and a list, a back wall or a mask is changed whole. An assistant changes outputs or stream_theme, which change the live screens, only with the scope for them and while a person lets AI run the screens",
+                "x-scope": "library:write",
+                "x-cli": "settings set",
+                "requestBody": { "required": true, "content": { "application/json": { "schema": schema } } },
+                "responses": {
+                    "200": { "description": "Every setting, as kept", "content": { "application/json": { "schema": schema } } },
                     "default": problems,
                 },
             },

@@ -22,6 +22,9 @@ pub enum AudioAction {
         /// Stop after the last track rather than starting the list again
         #[arg(long)]
         once: bool,
+        /// Play the list in a new order each time through
+        #[arg(long)]
+        shuffle: bool,
     },
     /// Fade the walk-in music out and stop it
     Stop {
@@ -35,8 +38,8 @@ pub enum AudioAction {
     Resume,
     /// List the Mac's sound outputs and the one walk-in music and video sound play through, as JSON
     Outputs,
-    /// Choose the sound output walk-in music, and video sound until it has its own, play through
-    /// from its next start
+    /// Choose the sound output walk-in music, and video sound until it has its own, play
+    /// through, moving what is playing
     Output {
         /// A `device` from `livepresenter audio outputs`
         #[arg(required_unless_present = "default", conflicts_with = "default")]
@@ -49,7 +52,7 @@ pub enum AudioAction {
         pair: Option<u16>,
     },
     /// Choose a sound output for video sound apart from walk-in music, such as the stream's desk,
-    /// from the next video played
+    /// moving a video that is playing
     VideoOutput {
         /// A `device` from `livepresenter audio outputs`
         #[arg(
@@ -73,6 +76,7 @@ pub fn run(action: AudioAction, client: &Client) -> Result<String> {
             media,
             crossfade_ms,
             once,
+            shuffle,
         } => {
             let play = AudioPlay {
                 media: media
@@ -81,7 +85,7 @@ pub fn run(action: AudioAction, client: &Client) -> Result<String> {
                     .collect::<Result<_, _>>()?,
                 crossfade_ms: FadeMs::try_from(crossfade_ms)?,
                 repeat: !once,
-                shuffle: false,
+                shuffle,
             };
             serde_json::to_string(&client.audio_play(&play)?)?
         }
