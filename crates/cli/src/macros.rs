@@ -17,7 +17,7 @@ pub enum MacroAction {
     Update(MacroArgs),
     /// Delete a stored macro
     Delete { id: String },
-    /// Run a macro's commands in order, stopping at the first that is refused
+    /// Run a macro's commands in order; a refused step is reported and the rest still run
     Run { id: String },
 }
 
