@@ -212,7 +212,7 @@ fn data_at(file: &File, local: u64, name_len: usize) -> Result<u64> {
 }
 
 /// Whether a zip entry's name stays inside the file wherever it's unpacked.
-fn safe_name(name: &str) -> bool {
+pub(crate) fn safe_name(name: &str) -> bool {
     !name.is_empty()
         && !name.starts_with('/')
         && !name.contains(['\\', '\0', ':'])

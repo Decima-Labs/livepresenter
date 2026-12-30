@@ -17,16 +17,33 @@ pub struct Home {
     _lock: File,
 }
 
+/// Space the engine gives back to itself to start with when the disk is full.
+const RESERVE: &str = "reserve";
+const RESERVE_BYTES: usize = 1 << 20;
+
 impl Home {
     pub fn open(dir: PathBuf) -> Result<Self> {
         create_private_dir(&dir)?;
         let lock = take_lock(&dir)?;
         remove_if_present(&dir.join(livepresenter_api::home::ENGINE_FILE))?;
         let token = new_token()?;
-        write_private(
-            &dir.join(livepresenter_api::home::TOKEN_FILE),
-            token.as_bytes(),
-        )?;
+        let token_file = dir.join(livepresenter_api::home::TOKEN_FILE);
+        let reserve = dir.join(RESERVE);
+        match write_private(&token_file, token.as_bytes()) {
+            Err(error) if crate::media::disk_full(&error) => {
+                tracing::warn!("the disk is full; starting on the space kept back for it");
+                remove_if_present(&reserve)?;
+                write_private(&token_file, token.as_bytes())?;
+            }
+            written => {
+                written?;
+                if !reserve.exists()
+                    && let Err(error) = write_private(&reserve, &vec![0; RESERVE_BYTES])
+                {
+                    tracing::warn!(error = format!("{error:#}"), "couldn't keep space back");
+                }
+            }
+        }
         Ok(Self {
             dir,
             token,
@@ -47,14 +64,16 @@ impl Home {
     }
 
     /// Tidies up as the engine stops with `result`. Stopped on purpose, it also forgets what was
-    /// live and the recording that was going, so its next start begins with clear screens and
-    /// records nothing; a crashed engine's next start puts them back.
+    /// live and the recording and stream that were going, so its next start begins with clear
+    /// screens and neither records nor streams; a crashed engine's next start puts them back, or
+    /// says it couldn't.
     pub fn stopped(&self, result: Result<()>) -> Result<()> {
         self.remove_engine_file();
         if result.is_ok() {
             for file in [
                 livepresenter_api::home::LIVE_FILE,
                 livepresenter_api::home::RECORDING_FILE,
+                livepresenter_api::home::STREAMING_FILE,
             ] {
                 if let Err(error) = remove_if_present(&self.dir.join(file)) {
                     tracing::warn!(%error, file, "couldn't forget it as the engine stopped");
@@ -69,6 +88,15 @@ impl Home {
         if let Err(error) = fs::remove_file(&path) {
             tracing::warn!(path = %path.display(), %error, "couldn't remove the engine file");
         }
+    }
+}
+
+/// What to tell whoever made a change that `error` kept from being saved.
+pub(crate) fn unsaved(error: &anyhow::Error) -> &'static str {
+    if crate::media::disk_full(error) {
+        "this Mac's disk is full; free some space and try again"
+    } else {
+        "see the engine log"
     }
 }
 
@@ -160,6 +188,26 @@ pub(crate) fn parse_own_file<T: serde::de::DeserializeOwned>(bytes: &[u8]) -> Re
             error.column()
         )
     })
+}
+
+/// The `format` a file from another LivePresenter gives, whatever else it holds: a newer one's can
+/// hold fields this engine refuses.
+pub(crate) fn file_format(bytes: &[u8]) -> Option<u32> {
+    #[derive(serde::Deserialize)]
+    struct Versioned {
+        format: u32,
+    }
+    serde_json::from_slice::<Versioned>(bytes)
+        .ok()
+        .map(|file| file.format)
+}
+
+/// Whether a file failed to parse on something only a newer LivePresenter would have written.
+pub(crate) fn from_newer(error: &serde_json::Error) -> bool {
+    let message = error.to_string();
+    ["unknown field `", "unknown variant `"]
+        .iter()
+        .any(|start| message.starts_with(start))
 }
 
 fn stage_private(path: &Path, bytes: &[u8]) -> Result<PathBuf> {

@@ -1,8 +1,10 @@
 //! In-app updates. The app looks for a newer release on its channel when it opens, once a day and
 //! from Help › Check for Updates…, and offers it on the update chip. One press downloads it,
-//! checks its signature and Developer ID, waits until nothing is on screen or playing, stops the
-//! engine, swaps the app in place and opens the new one. The library, settings and keychain items
-//! live outside the app, so they stay as they are.
+//! checks its signature and Developer ID, waits until nothing is live and every output is off,
+//! stops the engine, swaps the app in place and opens the new one. Another press puts a waiting
+//! update off, keeping what was downloaded. Quitting with nothing live offers to install it, even
+//! with a projector on, which goes dark with the app's quit either way. The library, settings and
+//! keychain items live outside the app, so they stay as they are.
 #![expect(
     clippy::needless_pass_by_value,
     reason = "tauri hands commands their arguments by value"
@@ -12,13 +14,13 @@ use std::collections::HashSet;
 use std::ffi::OsStr;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, Instant, SystemTime};
 
-use livepresenter_api::{EngineFile, Live, State, client::Client, client::ClientError};
+use livepresenter_api::{Live, State, client::Client, client::ClientError};
 use serde::Serialize;
 use tauri::{AppHandle, Manager};
-use tauri_plugin_updater::{Update, UpdaterExt};
+use tauri_plugin_updater::{Error, Update, UpdaterExt};
 
 /// The menu item's id.
 pub const CHECK: &str = "check-updates";
@@ -31,6 +33,9 @@ const DEVELOPER_ID: &str = "identifier \"org.decimalabs.livepresenter\" and anch
 const DAILY: Duration = Duration::from_hours(24);
 /// How often the daily check looks at the clock; a Mac asleep overnight doesn't count the night.
 const WAKE: Duration = Duration::from_mins(10);
+/// How long a check or download goes on without hearing anything. The whole download has no limit,
+/// since a slow line can need longer than any that would fit a fast one.
+const STALL: Duration = Duration::from_mins(1);
 const SETTLE: Duration = Duration::from_secs(1);
 /// How long nothing must be on screen or playing before the update installs, so it doesn't take
 /// the engine down in the moment between one song and the next.
@@ -62,8 +67,12 @@ pub enum Status {
     Verifying {
         version: String,
     },
-    /// Downloaded and checked; it installs once nothing is on screen or playing.
+    /// Downloaded and checked; it installs once nothing is live and every output is off.
     Waiting {
+        version: String,
+    },
+    /// Downloaded and checked, and put off until the operator presses again or quits.
+    PutOff {
         version: String,
     },
     Installing {
@@ -87,10 +96,18 @@ impl Status {
     }
 }
 
+/// An update whose archive was downloaded and checked.
+#[derive(Clone)]
+struct Ready {
+    update: Update,
+    bytes: Arc<Vec<u8>>,
+}
+
 #[derive(Default)]
 pub struct Updates {
     status: Mutex<Status>,
     offer: Mutex<Option<Update>>,
+    ready: Mutex<Option<Ready>>,
     checked: Mutex<Option<SystemTime>>,
 }
 
@@ -110,25 +127,85 @@ impl Updates {
     /// What a check found, unless a download started while it looked.
     fn found(&self, status: Status, offer: Option<Update>) {
         let mut now = held(&self.status);
+        if now.busy() {
+            return;
+        }
+        let mut ready = held(&self.ready);
+        *ready = ready.take().filter(|ready| {
+            offer
+                .as_ref()
+                .is_some_and(|offer| same(&ready.update, offer))
+        });
+        *now = ready.as_ref().map_or(status, Ready::put_off);
+        *held(&self.offer) = offer;
+    }
+
+    /// A check that couldn't be made, unless a download started while it tried. An update offered
+    /// before is kept.
+    fn failed(&self, reason: String) {
+        let mut now = held(&self.status);
         if !now.busy() {
-            *held(&self.offer) = offer;
-            *now = status;
+            *now = Status::Failed { reason };
         }
     }
 
-    /// The offered update, marked as downloading, unless one already is.
-    fn take(&self) -> Option<Update> {
+    /// The offered update, with its download when that is already here, marked as downloading or
+    /// waiting, unless one already is.
+    fn take(&self) -> Option<(Update, Option<Ready>)> {
         let mut now = held(&self.status);
         if now.busy() {
             return None;
         }
         let update = held(&self.offer).clone()?;
-        *now = Status::Downloading {
-            version: update.version.clone(),
-            percent: Some(0),
+        let ready = held(&self.ready).clone();
+        let version = update.version.clone();
+        *now = if ready.is_some() {
+            Status::Waiting { version }
+        } else {
+            Status::Downloading {
+                version,
+                percent: Some(0),
+            }
         };
-        Some(update)
+        Some((update, ready))
     }
+
+    fn put_off(&self) {
+        let mut now = held(&self.status);
+        if let Status::Waiting { version } = &*now {
+            *now = Status::PutOff {
+                version: version.clone(),
+            };
+        }
+    }
+
+    fn waiting(&self) -> bool {
+        matches!(self.status(), Status::Waiting { .. })
+    }
+
+    /// Marks a downloaded update as installing and gives back what it was, unless it was put off,
+    /// which only a quit goes past, or is installing already.
+    fn begin(&self, quitting: bool) -> Option<Status> {
+        let mut now = held(&self.status);
+        let version = match &*now {
+            Status::Waiting { version } => version.clone(),
+            Status::PutOff { version } if quitting => version.clone(),
+            _ => return None,
+        };
+        Some(std::mem::replace(&mut *now, Status::Installing { version }))
+    }
+}
+
+impl Ready {
+    fn put_off(&self) -> Status {
+        Status::PutOff {
+            version: self.update.version.clone(),
+        }
+    }
+}
+
+fn same(one: &Update, other: &Update) -> bool {
+    one.version == other.version && one.signature == other.signature
 }
 
 /// A debug build takes the feed, key and signer from the environment, so a loop can serve its
@@ -141,16 +218,22 @@ fn debug_env(name: &str) -> Option<String> {
     }
 }
 
+fn debug_secs(name: &str, shipped: Duration) -> Duration {
+    debug_env(name)
+        .and_then(|seconds| seconds.parse().ok())
+        .map_or(shipped, Duration::from_secs)
+}
+
 /// Whether this app can update itself: it runs from LivePresenter.app, and when it's a debug
 /// build, a loop named a feed, so other loops never reach the real one.
 fn enabled() -> bool {
-    crate::bundled::bundle_dir().is_some()
+    crate::engine_process::bundle_dir().is_some()
         && (!cfg!(debug_assertions) || debug_env(FEED_ENV).is_some())
 }
 
 const FEED_ENV: &str = "LIVEPRESENTER_UPDATE_FEED";
 
-/// Checks on launch, then once a day while the app runs.
+/// Checks on launch, again until one gets through, then once a day while the app runs.
 pub fn start(app: &AppHandle) {
     if !enabled() {
         return;
@@ -163,7 +246,7 @@ pub fn start(app: &AppHandle) {
             if due {
                 tauri::async_runtime::block_on(check(&app, false));
             }
-            std::thread::sleep(WAKE);
+            std::thread::sleep(debug_secs("LIVEPRESENTER_UPDATE_WAKE", WAKE));
         }
     });
 }
@@ -177,8 +260,11 @@ pub async fn check(app: &AppHandle, asked: bool) {
     if asked {
         updates.set(Status::Checking);
     }
-    *held(&updates.checked) = Some(SystemTime::now());
-    match find(app).await {
+    let found = find(app).await;
+    if found.is_ok() {
+        *held(&updates.checked) = Some(SystemTime::now());
+    }
+    match found {
         Ok(Some(update)) => updates.found(
             Status::Available {
                 version: update.version.clone(),
@@ -195,12 +281,7 @@ pub async fn check(app: &AppHandle, asked: bool) {
             },
             None,
         ),
-        Err(reason) if asked => updates.found(
-            Status::Failed {
-                reason: format!("Couldn't check for updates: {reason}"),
-            },
-            held(&updates.offer).clone(),
-        ),
+        Err(reason) if asked => updates.failed(format!("Couldn't check for updates: {reason}")),
         Err(_) => {}
     }
 }
@@ -212,11 +293,12 @@ async fn find(app: &AppHandle) -> Result<Option<Update>, String> {
     let feed = debug_env(FEED_ENV).unwrap_or_else(|| FEED.to_owned());
     let url = format!("{feed}/{}.json", if beta { "beta" } else { "stable" });
     let url = url.parse().map_err(|error| format!("{url}: {error}"))?;
+    let stall = debug_secs("LIVEPRESENTER_UPDATE_STALL", STALL);
     let mut builder = app
         .updater_builder()
         .endpoints(vec![url])
         .map_err(|error| error.to_string())?
-        .timeout(Duration::from_secs(120))
+        .configure_client(move |client| client.connect_timeout(stall).read_timeout(stall))
         .version_comparator(move |current, release| {
             release.version > current && (beta || release.version.pre.is_empty())
         });
@@ -241,22 +323,81 @@ pub fn update_check(app: AppHandle) {
     tauri::async_runtime::spawn(async move { check(&app, true).await });
 }
 
+/// The waiting chip's one press: the update doesn't install until it is pressed again.
+#[tauri::command]
+pub fn update_put_off(updates: tauri::State<'_, Updates>) {
+    updates.put_off();
+}
+
+/// Whether closing the window or quitting waits: a downloaded update is offered first when it can
+/// install now, and one that is installing quits the app itself.
+pub fn holds_quit(app: &AppHandle) -> bool {
+    match app.state::<Updates>().status() {
+        Status::Installing { .. } => true,
+        Status::Waiting { .. } | Status::PutOff { .. } => {
+            let app = app.clone();
+            tauri::async_runtime::spawn(async move {
+                let window = app.get_webview_window("main");
+                if !quiet(app.state::<crate::engine::Engine>().home(), true).await
+                    || window.is_none_or(|window| window.eval("openUpdateQuit()").is_err())
+                {
+                    app.exit(0);
+                }
+            });
+            true
+        }
+        _ => false,
+    }
+}
+
+/// Quits, first installing the downloaded update when `install` says so.
+#[tauri::command]
+pub async fn update_quit(app: AppHandle, install: bool) -> Result<(), String> {
+    let ready = held(&app.state::<Updates>().ready).clone();
+    if install && let Some(ready) = ready {
+        match install_now(&app, &ready, true).await {
+            Ok(true) => {}
+            Ok(false) => {
+                return Err("Something is live or an output is on, so it can't install now".into());
+            }
+            Err(reason) => {
+                crate::engine_process::hold_engine(false);
+                app.state::<Updates>().set(ready.put_off());
+                return Err(reason);
+            }
+        }
+    }
+    app.exit(0);
+    Ok(())
+}
+
 /// The update chip's one press: installs the offered update and opens the new app.
 #[tauri::command]
 pub fn update_install(app: AppHandle) {
     tauri::async_runtime::spawn(async move {
         let updates = app.state::<Updates>();
-        let Some(update) = updates.take() else {
+        let Some((update, ready)) = updates.take() else {
             return;
         };
-        if let Err(reason) = install(&app, update).await {
+        if let Err(reason) = install(&app, update, ready).await {
             crate::engine_process::hold_engine(false);
             updates.set(Status::Failed { reason });
         }
     });
 }
 
-async fn install(app: &AppHandle, update: Update) -> Result<(), String> {
+async fn install(app: &AppHandle, update: Update, ready: Option<Ready>) -> Result<(), String> {
+    let ready = match ready {
+        Some(ready) => ready,
+        None => download(app, update).await?,
+    };
+    if install_when_clear(app, &ready).await? {
+        relaunch(app)?;
+    }
+    Ok(())
+}
+
+async fn download(app: &AppHandle, update: Update) -> Result<Ready, String> {
     let updates = app.state::<Updates>();
     let version = update.version.clone();
     let mut got = 0_u64;
@@ -279,58 +420,85 @@ async fn install(app: &AppHandle, update: Update) -> Result<(), String> {
             },
         )
         .await
-        .map_err(|error| {
-            format!("The update didn't download or isn't signed by LivePresenter: {error}")
+        .map_err(|error| match error {
+            Error::Reqwest(_) | Error::Network(_) | Error::Io(_) => format!(
+                "The update didn't finish downloading; check this Mac's internet connection, then try again: {error}"
+            ),
+            error => format!("The update isn't signed by LivePresenter: {error}"),
         })?;
-    let checked = bytes.clone();
+    let bytes = Arc::new(bytes);
+    let checked = Arc::clone(&bytes);
     let signed = version.clone();
     tauri::async_runtime::spawn_blocking(move || developer_id(&checked, &signed))
         .await
         .map_err(|error| error.to_string())??;
-    let bundle = crate::bundled::bundle_dir()
-        .and_then(|dir| dir.parent()?.parent().map(Path::to_path_buf))
-        .ok_or("LivePresenter isn't running from its app, so it can't update itself")?;
+    let ready = Ready { update, bytes };
+    *held(&updates.ready) = Some(ready.clone());
+    updates.set(Status::Waiting { version });
+    Ok(ready)
+}
+
+/// Installs the update once everything has been quiet long enough, and whether it did: one put off
+/// meanwhile doesn't.
+async fn install_when_clear(app: &AppHandle, ready: &Ready) -> Result<bool, String> {
+    let updates = app.state::<Updates>();
     let home = app.state::<crate::engine::Engine>().home();
-    let quiet_for = debug_env("LIVEPRESENTER_UPDATE_QUIET")
-        .and_then(|seconds| seconds.parse().ok())
-        .map_or(QUIET, Duration::from_secs);
+    let quiet_for = quiet_for();
     let mut quiet_since: Option<Instant> = None;
-    loop {
-        updates.set(Status::Waiting {
-            version: version.clone(),
-        });
-        if quiet(home.clone()).await {
-            if quiet_since.get_or_insert_with(Instant::now).elapsed() >= quiet_for {
-                refuse_unless_replaceable(&bundle)?;
-                updates.set(Status::Installing {
-                    version: version.clone(),
-                });
-                crate::engine_process::hold_engine(true);
-                // The last look, as close to stopping the engine as it can be
-                if quiet(home.clone()).await {
-                    break;
-                }
-                crate::engine_process::hold_engine(false);
-            }
-        } else {
+    while updates.waiting() {
+        if !quiet(home.clone(), false).await {
             quiet_since = None;
+        } else if quiet_since.get_or_insert_with(Instant::now).elapsed() >= quiet_for
+            && install_now(app, ready, false).await?
+        {
+            return Ok(true);
         }
         pause(SETTLE).await;
+    }
+    Ok(false)
+}
+
+/// Swaps the app for the update, and whether it did: not while anything is live, nor, unless the
+/// operator is quitting, while an output is on.
+async fn install_now(app: &AppHandle, ready: &Ready, quitting: bool) -> Result<bool, String> {
+    let updates = app.state::<Updates>();
+    let home = app.state::<crate::engine::Engine>().home();
+    let bundle = crate::engine_process::bundle_dir()
+        .and_then(|dir| dir.parent()?.parent().map(Path::to_path_buf))
+        .ok_or("LivePresenter isn't running from its app, so it can't update itself")?;
+    let Some(was) = updates.begin(quitting) else {
+        return Ok(false);
+    };
+    refuse_unless_replaceable(&bundle)?;
+    crate::engine_process::hold_engine(true);
+    // The last look, as close to stopping the engine as it can be
+    if !quiet(home.clone(), quitting).await {
+        crate::engine_process::hold_engine(false);
+        updates.set(was);
+        return Ok(false);
     }
     if let Some(home) = &home {
         stop_engine(home).await?;
     }
-    tauri::async_runtime::spawn_blocking(move || update.install(bytes))
+    let ready = ready.clone();
+    tauri::async_runtime::spawn_blocking(move || ready.update.install(ready.bytes.as_slice()))
         .await
         .map_err(|error| error.to_string())?
         .map_err(|error| format!("The update didn't install: {error}"))?;
-    relaunch(app)
+    Ok(true)
 }
 
-async fn quiet(home: Option<PathBuf>) -> bool {
-    tauri::async_runtime::spawn_blocking(move || home.as_deref().is_none_or(clear))
-        .await
-        .unwrap_or(false)
+/// How long nothing must be on screen or playing before the engine is replaced.
+pub fn quiet_for() -> Duration {
+    debug_secs("LIVEPRESENTER_UPDATE_QUIET", QUIET)
+}
+
+async fn quiet(home: Option<PathBuf>, quitting: bool) -> bool {
+    tauri::async_runtime::spawn_blocking(move || {
+        home.as_deref().is_none_or(|home| clear(home, quitting))
+    })
+    .await
+    .unwrap_or(false)
 }
 
 /// Stops before the engine does when the update can't go in: the app's folder is one this Mac
@@ -382,9 +550,11 @@ async fn pause(time: Duration) {
     let _ = tauri::async_runtime::spawn_blocking(move || std::thread::sleep(time)).await;
 }
 
-/// Whether nothing is on any screen or playing: no slide, video, message, prop, lower third,
-/// started timer, walk-in music or sound. An engine that isn't running shows nothing.
-fn clear(home: &Path) -> bool {
+/// Whether nothing is on any screen, playing or going out: no slide, video, message, prop, lower
+/// third, started timer, stage note, test pattern, frozen screen, walk-in music, sound, recording
+/// or stream. Unless the operator is quitting, every output is off too, as the room sees one drop
+/// out for the new engine. An engine that isn't running shows nothing.
+pub fn clear(home: &Path, quitting: bool) -> bool {
     let client = match Client::from_home(home, None) {
         Ok(client) => client,
         Err(
@@ -402,22 +572,44 @@ fn clear(home: &Path) -> bool {
             && state.lower_third.is_none()
             && state.timers.is_empty()
             && state.sound.is_none()
+            && !state.screens.frozen
+            && state.screens.note.is_none()
+            && state.screens.patterns.is_none()
     };
     client.state().is_ok_and(|state| quiet(&state))
         && client
             .audio_status()
             .is_ok_and(|audio| audio.playing.is_none() && !audio.fading_out)
+        && client
+            .record()
+            .is_ok_and(|record| record.recording.is_none())
+        && client
+            .stream()
+            .is_ok_and(|stream| stream.streaming.is_none())
+        && (quitting || outputs_off(&client))
+}
+
+/// Whether no screen is on a display, a `DeckLink` card or NDI. A choice that is kept but isn't
+/// going out, as with its card unplugged, is nothing to drop.
+fn outputs_off(client: &Client) -> bool {
+    client
+        .screen_displays()
+        .is_ok_and(|displays| displays.screens.iter().all(|screen| screen.on.is_none()))
+        && client.decklink_status().is_ok_and(|cards| {
+            !cards.audience.is_some_and(|output| output.running)
+                && !cards.overlay.is_some_and(|output| output.running)
+        })
+        && client
+            .ndi()
+            .is_ok_and(|ndi| ndi.senders.iter().all(|sender| sender.problem.is_some()))
 }
 
 /// Stops the engine so the new app starts the new one; the app's watch is held off meanwhile.
-async fn stop_engine(home: &Path) -> Result<(), String> {
-    let file = home.join(livepresenter_api::home::ENGINE_FILE);
-    if let Ok(text) = std::fs::read(&file)
-        && let Ok(engine) = serde_json::from_slice::<EngineFile>(&text)
-    {
+pub async fn stop_engine(home: &Path) -> Result<(), String> {
+    if let Some(pid) = crate::engine_process::engine_pid(home) {
         let _ = Command::new("/bin/kill")
             .arg("-TERM")
-            .arg(engine.pid.to_string())
+            .arg(pid.to_string())
             .status();
     }
     let started = Instant::now();
@@ -513,7 +705,7 @@ fn signed(app: &Path, version: &str) -> Result<(), String> {
                 .to_owned(),
         );
     }
-    match crate::bundled::version_of(app) {
+    match crate::engine_process::version_of(app) {
         Some(inside) if inside.to_string() == version => Ok(()),
         _ => Err(format!(
             "The update says it's {version}, but the app inside isn't"

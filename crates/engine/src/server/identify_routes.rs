@@ -10,7 +10,7 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::post;
 use axum::{Json, Router};
 use livepresenter_api::screens::{IDENTIFY_MS, Identified};
-use livepresenter_api::{Scope, routes};
+use livepresenter_api::{ArmedScope, Scope, routes};
 
 use super::{Access, Shared, ask, guarded, unarmed_agent};
 use crate::app::{Names, UserEvent};
@@ -27,7 +27,7 @@ pub(super) fn routes() -> Router<Shared> {
 }
 
 async fn identify(State(shared): State<Shared>, Extension(caller): Extension<Caller>) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::LiveControl) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::LiveControl) {
         return refusal;
     }
     let mut names = Names::default();

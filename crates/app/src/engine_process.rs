@@ -1,7 +1,8 @@
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::time::Duration;
+use std::sync::{Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 
 use livepresenter_api::client::{Client, ClientError};
 
@@ -11,6 +12,8 @@ use std::os::windows::process::CommandExt as _;
 const ENGINE: &str = "livepresenterd";
 const HELPERS: &str = "Helpers";
 const WATCH: Duration = Duration::from_secs(1);
+const SLOWEST: Duration = Duration::from_secs(8);
+const LOG_BYTES: u64 = 10_000_000;
 const NOT_STOPPED: &str = "The screens couldn't be stopped; quit LivePresenter and open it again";
 const NOT_SHIPPED: &str = "Quit LivePresenter and open it again";
 
@@ -19,22 +22,66 @@ const NO_CONSOLE_WINDOW: u32 = 0x0800_0000;
 
 static HELD: AtomicBool = AtomicBool::new(false);
 
-const FAILURE_REPEAT: Duration = Duration::from_secs(60);
+#[derive(Debug, Clone, Default, serde::Serialize)]
+pub struct Notice {
+    trouble: Option<String>,
+    old: bool,
+    #[serde(skip)]
+    file: Option<PathBuf>,
+}
 
-static LAST_FAILURE: std::sync::Mutex<Option<(String, std::time::Instant)>> =
-    std::sync::Mutex::new(None);
+static NOTICE: Mutex<Notice> = Mutex::new(Notice {
+    trouble: None,
+    old: false,
+    file: None,
+});
+
+static WATCHER: OnceLock<std::thread::Thread> = OnceLock::new();
 
 pub fn hold_engine(held: bool) {
     HELD.store(held, Ordering::SeqCst);
+}
+
+pub fn notice() -> Notice {
+    NOTICE
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner)
+        .clone()
+}
+
+fn tell(notice: Notice) {
+    *NOTICE.lock().unwrap_or_else(PoisonError::into_inner) = notice;
+}
+
+pub fn show_trouble(home: &Path) -> bool {
+    let shown = notice().file.unwrap_or_else(|| home.to_path_buf());
+    #[cfg(target_os = "macos")]
+    {
+        Command::new("/usr/bin/open")
+            .arg("-R")
+            .arg(shown)
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+    #[cfg(target_os = "linux")]
+    {
+        Command::new("xdg-open")
+            .arg(shown.parent().unwrap_or(shown.as_path()))
+            .status()
+            .is_ok_and(|status| status.success())
+    }
+    #[cfg(windows)]
+    {
+        let mut command = system_tool("explorer.exe");
+        command.arg(format!("/select,{}", shown.display()));
+        command.status().is_ok_and(|status| status.success())
+    }
 }
 
 fn engine_name() -> String {
     format!("{ENGINE}{}", std::env::consts::EXE_SUFFIX)
 }
 
-/// The bundled engine, in `Contents/Helpers` with the FFmpeg and DeckLink shim it runs. In
-/// `Contents/MacOS` macOS would list it as the app it shares the bundle with, a regular app, and
-/// flash a second LivePresenter in the Dock each time it starts.
 fn engine_program() -> Option<PathBuf> {
     #[cfg(target_os = "macos")]
     let helpers = crate::bundled::bundle_dir()?.with_file_name(HELPERS);
@@ -57,25 +104,95 @@ pub fn start_engine(home: Option<PathBuf>) {
     let (Some(program), Some(home)) = (engine_program(), home) else {
         return;
     };
-    std::thread::spawn(move || {
-        let mut ours: Option<Child> = None;
+    let watch = std::thread::spawn(move || {
+        let mut ours: Option<Started> = None;
+        let mut wait = WATCH;
+        let mut old = runs_replaced(&program, &home);
+        let mut quiet_since: Option<Instant> = None;
         loop {
-            // An engine this app started is reaped once it dies, as a zombie would still look alive.
-            if !HELD.load(Ordering::SeqCst)
-                && ours
-                    .as_mut()
-                    .is_none_or(|child| !matches!(child.try_wait(), Ok(None)))
-            {
-                ours = absent(&home)
-                    .then(|| spawn_engine(&program, &home))
-                    .flatten();
-                if ours.is_some() {
-                    clear_start_failure();
+            if !HELD.load(Ordering::SeqCst) {
+                let stopped = ours.as_mut().and_then(Started::stopped);
+                if let Some(status) = stopped
+                    && let Some(engine) = ours.take()
+                    && !engine.answered
+                {
+                    tell(engine.trouble(&home, &status));
+                    wait = (wait * 2).min(SLOWEST);
+                }
+                if !absent(&home) {
+                    wait = WATCH;
+                    if let Some(engine) = ours.as_mut() {
+                        engine.answered = true;
+                    }
+                    tell(Notice {
+                        old,
+                        ..Notice::default()
+                    });
+                } else if ours.is_none() {
+                    old = false;
+                    match Started::spawn(&program, &home) {
+                        Ok(engine) => ours = Some(engine),
+                        Err(error) => tell(Notice {
+                            trouble: Some(format!(
+                                "part of LivePresenter is missing or damaged; install it again ({error})"
+                            )),
+                            ..Notice::default()
+                        }),
+                    }
+                }
+                if !old || !crate::updates::clear(&home, false) {
+                    quiet_since = None;
+                } else if quiet_since.get_or_insert_with(Instant::now).elapsed()
+                    >= crate::updates::quiet_for()
+                {
+                    let _ = tauri::async_runtime::block_on(crate::updates::stop_engine(&home));
+                    quiet_since = None;
                 }
             }
-            std::thread::sleep(WATCH);
+            std::thread::park_timeout(wait);
         }
     });
+    let _ = WATCHER.set(watch.thread().clone());
+}
+
+fn runs_replaced(program: &Path, home: &Path) -> bool {
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::unix::fs::MetadataExt;
+        let Some((pid, runs)) = running(home) else {
+            return false;
+        };
+        let Ok(now) = std::fs::metadata(program) else {
+            return false;
+        };
+        let Ok(open) = Command::new("/usr/sbin/lsof")
+            .args(["-a", "-w", "-d", "txt", "-Fi", "-p", &pid])
+            .output()
+        else {
+            return false;
+        };
+        let open = String::from_utf8_lossy(&open.stdout);
+        let mut files = open.lines().filter_map(|line| line.strip_prefix('i'));
+        let first = files.next();
+        runs == program && first.is_some_and(|inode| inode != now.ino().to_string())
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (program, home);
+        false
+    }
+}
+
+pub fn engine_pid(home: &Path) -> Option<u32> {
+    let text = std::fs::read(home.join(livepresenter_api::home::ENGINE_FILE)).ok()?;
+    let engine: livepresenter_api::EngineFile = serde_json::from_slice(&text).ok()?;
+    Some(engine.pid)
+}
+
+fn running(home: &Path) -> Option<(String, PathBuf)> {
+    let pid = engine_pid(home)?;
+    let named = process_name(pid)?;
+    Some((pid.to_string(), PathBuf::from(named)))
 }
 
 pub fn absent(home: &Path) -> bool {
@@ -91,20 +208,17 @@ pub fn restart_engine(home: &Path) -> Result<(), String> {
     if engine_program().is_none() {
         return Err(NOT_SHIPPED.to_owned());
     }
-    let Some(pid) = std::fs::read(home.join(livepresenter_api::home::ENGINE_FILE))
-        .ok()
-        .and_then(|text| serde_json::from_slice::<livepresenter_api::EngineFile>(&text).ok())
-        .map(|engine| engine.pid)
-    else {
+    let name = engine_name();
+    let Some(pid) = engine_pid(home).filter(|pid| {
+        process_name(*pid)
+            .and_then(|named| Path::new(&named).file_name().map(std::ffi::OsStr::to_owned))
+            .is_some_and(|named| same_name(&named, &name))
+    }) else {
+        if let Some(watch) = WATCHER.get() {
+            watch.unpark();
+        }
         return Ok(());
     };
-    let name = engine_name();
-    let ours = process_name(pid)
-        .and_then(|named| Path::new(&named).file_name().map(std::ffi::OsStr::to_owned))
-        .is_some_and(|named| same_name(&named, &name));
-    if !ours {
-        return Ok(());
-    }
     if kill(pid) {
         Ok(())
     } else {
@@ -150,13 +264,17 @@ fn process_name(pid: u32) -> Option<String> {
 
 #[cfg(unix)]
 fn kill(pid: u32) -> bool {
-    use rustix::io::Errno;
     use rustix::process::{Pid, Signal, kill_process};
 
     i32::try_from(pid)
         .ok()
         .and_then(Pid::from_raw)
-        .is_some_and(|pid| matches!(kill_process(pid, Signal::KILL), Ok(()) | Err(Errno::SRCH)))
+        .is_some_and(|pid| {
+            matches!(
+                kill_process(pid, Signal::KILL),
+                Ok(()) | Err(rustix::io::Errno::SRCH)
+            )
+        })
 }
 
 #[cfg(windows)]
@@ -180,83 +298,140 @@ fn system_tool(name: &str) -> Command {
     command
 }
 
-#[cfg(target_os = "macos")]
 fn log_dir() -> Option<PathBuf> {
-    std::env::var_os("HOME").map(|user| PathBuf::from(user).join("Library/Logs/LivePresenter"))
+    #[cfg(target_os = "macos")]
+    {
+        std::env::var_os("HOME").map(|user| PathBuf::from(user).join("Library/Logs/LivePresenter"))
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let set = |name| {
+            std::env::var_os(name)
+                .filter(|value| !value.is_empty())
+                .map(PathBuf::from)
+        };
+        let base = if cfg!(windows) {
+            set("LOCALAPPDATA")
+        } else {
+            set("XDG_STATE_HOME").or_else(|| set("HOME").map(|home| home.join(".local/state")))
+        };
+        base.map(|dir| dir.join(livepresenter_api::PRODUCT_NAME).join("Logs"))
+    }
 }
 
-#[cfg(not(target_os = "macos"))]
-fn log_dir() -> Option<PathBuf> {
-    let set = |name| {
-        std::env::var_os(name)
-            .filter(|value| !value.is_empty())
-            .map(PathBuf::from)
-    };
-    let base = if cfg!(windows) {
-        set("LOCALAPPDATA")
-    } else {
-        set("XDG_STATE_HOME").or_else(|| set("HOME").map(|home| home.join(".local/state")))
-    };
-    base.map(|dir| dir.join(livepresenter_api::PRODUCT_NAME).join("Logs"))
-}
-
-fn engine_log() -> Option<std::fs::File> {
+fn engine_log() -> Option<PathBuf> {
     let logs = log_dir()?;
     std::fs::create_dir_all(&logs).ok()?;
-    std::fs::OpenOptions::new()
-        .create(true)
-        .append(true)
-        .open(logs.join("engine.log"))
-        .ok()
+    Some(logs.join("engine.log"))
 }
 
-fn spawn_engine(program: &Path, home: &Path) -> Option<Child> {
-    let (out, err) = match engine_log().and_then(|file| Some((file.try_clone().ok()?, file))) {
-        Some((out, err)) => (Stdio::from(out), Stdio::from(err)),
-        None => (Stdio::null(), Stdio::null()),
-    };
-    // The engine still stays offscreen when LIVEPRESENTER_HEADLESS is set.
-    let mut engine = Command::new(program);
-    engine
-        .arg("--home")
-        .arg(home)
-        .arg("--audience-window")
-        .stdin(Stdio::null())
-        .stdout(out)
-        .stderr(err);
-    #[cfg(windows)]
-    engine.creation_flags(NO_CONSOLE_WINDOW);
-    match engine.spawn() {
-        Ok(child) => Some(child),
-        Err(error) => {
-            log_start_failure(&format!("couldn't start {}: {error}", program.display()));
-            None
+struct Started {
+    child: Child,
+    answered: bool,
+    log: Option<PathBuf>,
+    from: u64,
+}
+
+impl Started {
+    fn spawn(program: &Path, home: &Path) -> std::io::Result<Self> {
+        let log = engine_log();
+        let size = |log: &PathBuf| std::fs::metadata(log).map_or(0, |file| file.len());
+        if let Some(log) = log.as_ref().filter(|log| size(log) > LOG_BYTES) {
+            let _ = std::fs::rename(log, log.with_file_name("engine.old.log"));
+        }
+        let from = log.as_ref().map_or(0, size);
+        let open = |log: &PathBuf| {
+            let mut options = std::fs::OpenOptions::new();
+            options.create(true).append(true).open(log).ok()
+        };
+        let (out, err) = match log
+            .as_ref()
+            .and_then(open)
+            .and_then(|file| Some((file.try_clone().ok()?, file)))
+        {
+            Some((out, err)) => (Stdio::from(out), Stdio::from(err)),
+            None => (Stdio::null(), Stdio::null()),
+        };
+        let mut command = Command::new(program);
+        command
+            .arg("--home")
+            .arg(home)
+            .arg("--audience-window")
+            .stdin(Stdio::null())
+            .stdout(out)
+            .stderr(err);
+        #[cfg(windows)]
+        command.creation_flags(NO_CONSOLE_WINDOW);
+        let child = command.spawn()?;
+        Ok(Self {
+            child,
+            answered: false,
+            log,
+            from,
+        })
+    }
+
+    fn stopped(&mut self) -> Option<String> {
+        match self.child.try_wait() {
+            Ok(None) => None,
+            Ok(Some(status)) => Some(status.to_string()),
+            Err(error) => Some(error.to_string()),
+        }
+    }
+
+    fn trouble(&self, home: &Path, status: &str) -> Notice {
+        let said = self
+            .log
+            .as_ref()
+            .and_then(|log| std::fs::read(log).ok())
+            .and_then(|log| Some(log.get(usize::try_from(self.from).ok()?..)?.to_vec()))
+            .unwrap_or_default();
+        let said = format!("\n{}", String::from_utf8_lossy(&said));
+        let error = said.rsplit_once("\nError: ").map_or("", |(_, error)| error);
+        let error = error.replace(&format!("{}/", home.display()), "");
+        let first = error.lines().next().unwrap_or_default();
+        let named = first.split(' ').next().filter(|name| !name.is_empty());
+        let file = named.map(|name| home.join(name)).filter(|at| at.exists());
+        let why = if error.contains("(os error 28)") {
+            "this computer's disk is full. Free some space and they start by themselves".to_owned()
+        } else if first.contains("already serving") {
+            "another copy of them is still running. Restart this computer".to_owned()
+        } else if error.contains("a field or value isn't one the file can hold") {
+            format!("{first}. If a newer LivePresenter saved it, update this one instead")
+        } else if first.is_empty() {
+            format!(
+                "their engine stopped as it opened ({status}). Restart this computer, then install LivePresenter again if they still can't"
+            )
+        } else {
+            first.to_owned()
+        };
+        Notice {
+            trouble: Some(why),
+            old: false,
+            file,
         }
     }
 }
 
-fn clear_start_failure() {
-    if let Ok(mut last) = LAST_FAILURE.lock() {
-        *last = None;
+pub fn bundle_dir() -> Option<PathBuf> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::bundled::bundle_dir()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
     }
 }
 
-fn log_start_failure(line: &str) {
-    let Ok(mut last) = LAST_FAILURE.lock() else {
-        return;
-    };
-    let due = last
-        .as_ref()
-        .is_none_or(|(previous, at)| previous != line || at.elapsed() >= FAILURE_REPEAT);
-    if due {
-        log_line(line);
-        *last = Some((line.to_owned(), std::time::Instant::now()));
+pub fn version_of(app: &Path) -> Option<semver::Version> {
+    #[cfg(target_os = "macos")]
+    {
+        crate::bundled::version_of(app)
     }
-}
-
-fn log_line(line: &str) {
-    use std::io::Write as _;
-    if let Some(mut log) = engine_log() {
-        let _ = writeln!(log, "livepresenter-app: {line}");
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        None
     }
 }

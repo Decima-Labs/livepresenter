@@ -8,7 +8,6 @@
  *   unterminated             one endpoint whose model name has no NUL
  *   bad-duplex               one endpoint with a duplex value outside the ABI
  *   bad-keying               one endpoint with a keying bit outside the ABI
- *   bad-profile              one card that lists a profile outside the ABI
  *   same-place               two endpoints in one place on one card
  *   mixed-card               one card whose endpoints disagree about its model
  *   spoofed-name             a model name with a direction override and a zero-width space
@@ -26,7 +25,10 @@
  *                            bits, KEY the keying bits (none when left out)
  *
  * A card of two sub-devices offers the profiles of two half duplex or one full duplex, and one of
- * four offers four half, two full or one full; the first is active until another is, and the
+ * four offers four half, two full or one full. A model naming Duo 2 or Quad 2 splits its connectors
+ * in pairs instead, as Blackmagic's do: each pair is two half duplex or one full duplex. A card lists
+ * every sub-device under every profile, those the profile turns off as inactive, and always gives
+ * its full number of them. The first profile is active until another is, and the
  * choice is kept in LIVEPRESENTER_DECKLINK_FAKE_FRAMES/<group id in hex>.profile when that is set.
  * Every endpoint lists the HD modes, NTSC too on SDI, and UHD when its model names 4K or 8K. A
  * model naming YUV outputs only YUV. Output started on an endpoint is written, frame by frame, to
@@ -36,17 +38,21 @@
  * start take that long, LIVEPRESENTER_DECKLINK_FAKE_FRAME_ERROR makes every frame after an output's
  * second return that error code, and LIVEPRESENTER_DECKLINK_FAKE_STOP_FAILS makes stop fail. Sound
  * played on an output is counted in LIVEPRESENTER_DECKLINK_FAKE_FRAMES/<persistent id in hex>.frame.sound:
- * one line of "frames peak_left peak_right" since the output started.
+ * one line of "frames peak_left peak_right most_at_once" since the output started. A file named
+ * stall beside the frames holds up the next sound for a second, once, and cards.calls there
+ * counts the listings of the cards.
  * LIVEPRESENTER_DECKLINK_FAKE_DROP_EVERY=N drops every Nth frame, counting it in the output's
  * health and leaving the frame file as it was. An output's reference is none on a card with SDI and
  * unsupported on one without, unless LIVEPRESENTER_DECKLINK_FAKE_REFERENCE says "unlocked",
  * "locked:CODE" with a four-letter mode code, or "bogus" for a value outside the ABI.
  * LIVEPRESENTER_DECKLINK_FAKE_HEALTH_SECONDS makes each health reading take that long, and each
  * reading's number is written to health.calls beside the frames. LIVEPRESENTER_DECKLINK_FAKE_LIE
- * stands in for a card that lies: "profile" reports the active profile as four half duplex,
+ * stands in for a card that lies: "profile" lists a profile outside the ABI on a card in pairs,
  * "activate" says yes to a profile without changing it, "huge" counts more frames than a card
  * could, and "backwards" counts fewer frames each reading. LIVEPRESENTER_DECKLINK_FAKE_UNCOUNTED
  * stands in for a card that can't say which frames were late or dropped, as the real shim's is.
+ * A file named replug beside the frames unplugs every card and plugs it back in, once: it is there
+ * to list and start, but no output runs until it is started again.
  *
  * Build: cc -dynamiclib -o liblivepresenter_decklink.dylib fake.c
  * Add -DLP_FAKE_ABI=N to build one that claims another ABI version.
@@ -79,6 +85,7 @@ static int32_t profile_total;
 static struct {
     uint64_t group;
     uint32_t subs;
+    int paired;
 } cards[FAKE_MAX];
 static int card_total;
 static struct {
@@ -92,6 +99,7 @@ static struct {
     uint32_t connection, display_mode, pixel_format, keying, width, height;
     uint64_t frames, dropped, sounded;
     float peak[2];
+    uint32_t most;
 } outputs[FAKE_MAX];
 
 static const struct {
@@ -131,8 +139,8 @@ uint32_t lp_dl_abi_version(void) {
 }
 
 /* The profiles a card of `subs` sub-devices offers, the default first; returns how many. */
-static int offered_profiles(uint32_t subs, uint32_t *out) {
-    if (subs == 2) {
+static int offered_profiles(uint32_t subs, int paired, uint32_t *out) {
+    if (subs == 2 || paired) {
         out[0] = LP_DL_PROFILE_TWO_HALF, out[1] = LP_DL_PROFILE_ONE_FULL;
         return 2;
     }
@@ -200,13 +208,16 @@ static void keep_profile(uint64_t group, uint32_t profile) {
 
 static void add_card(const char *model, uint64_t group, uint32_t subs, uint32_t connections,
                      uint32_t keying) {
-    uint32_t offered[PROFILES_MAX];
-    int count = offered_profiles(subs, offered);
+    uint32_t offered[PROFILES_MAX], on = subs;
+    int paired = strstr(model, "Duo 2") != NULL || strstr(model, "Quad 2") != NULL;
+    int count = offered_profiles(subs, paired, offered);
     uint32_t duplex = subs > 1 ? LP_DL_DUPLEX_HALF : LP_DL_DUPLEX_FULL;
-    if (card_total < FAKE_MAX) cards[card_total].group = group, cards[card_total++].subs = subs;
+    if (card_total < FAKE_MAX) {
+        cards[card_total].group = group, cards[card_total].subs = subs, cards[card_total++].paired = paired;
+    }
     if (count > 0) {
         uint32_t active = active_profile(group, offered, count);
-        subs = (active >> 24) - '0';
+        on = ((active >> 24) - '0') * (paired ? subs / 2 : 1);
         duplex = ((active >> 8) & 0xff) == 'f' ? LP_DL_DUPLEX_FULL : LP_DL_DUPLEX_HALF;
     }
     for (uint32_t i = 0; i < subs && endpoint_total < FAKE_MAX; i++) {
@@ -219,7 +230,7 @@ static void add_card(const char *model, uint64_t group, uint32_t subs, uint32_t 
         e->sub_device_index = i;
         e->sub_device_count = subs;
         e->output_connections = connections;
-        e->duplex = duplex;
+        e->duplex = i < on ? duplex : LP_DL_DUPLEX_INACTIVE;
         e->keying = keying;
     }
 }
@@ -253,10 +264,6 @@ static int32_t fill(void) {
     }
     if (fake_is("bad-keying")) {
         add_card("Odd Keying", 0x24, 1, LP_DL_CONNECTION_SDI, 1u << 5);
-        return endpoint_total;
-    }
-    if (fake_is("bad-profile")) {
-        add_card("Odd Profile", 0x28, 2, LP_DL_CONNECTION_SDI, 0);
         return endpoint_total;
     }
     if (fake_is("stuck")) stall();
@@ -309,6 +316,11 @@ static int32_t fill(void) {
 }
 
 int32_t lp_dl_endpoint_count(void) {
+    static int listed;
+    char path[1024];
+    const char *dir = getenv("LIVEPRESENTER_DECKLINK_FAKE_FRAMES");
+    FILE *calls = dir != NULL && snprintf(path, sizeof path, "%s/cards.calls", dir) < (int)sizeof path ? private_file(path) : NULL;
+    if (calls != NULL && (fprintf(calls, "%d\n", ++listed) < 0 || fclose(calls) != 0)) return LP_DL_ERR_FAILED;
     return fill();
 }
 
@@ -378,10 +390,18 @@ static int frame_path(char *path, size_t size, uint64_t id, const char *suffix) 
 
 static int32_t write_frame(int i, uint64_t persistent_id, const uint8_t *bgra, uint32_t row_bytes);
 
+static void replug(void) {
+    char path[1024];
+    const char *dir = getenv("LIVEPRESENTER_DECKLINK_FAKE_FRAMES");
+    if (dir == NULL || snprintf(path, sizeof path, "%s/replug", dir) >= (int)sizeof path || unlink(path) != 0) return;
+    for (int i = 0; i < FAKE_MAX; i++) outputs[i].running = 0;
+}
+
 int32_t lp_dl_output_start(uint64_t persistent_id, uint32_t connection, uint32_t display_mode,
                            uint32_t pixel_format, uint32_t keying) {
     int i = find(persistent_id);
     if (i < 0) return LP_DL_ERR_OUT_OF_RANGE;
+    if (endpoints[i].duplex == LP_DL_DUPLEX_INACTIVE) return LP_DL_ERR_FAILED;
     if (connection == 0 || (connection & (connection - 1)) != 0) return LP_DL_ERR_UNSUPPORTED;
     if (pixel_format == 0 || (pixel_format & (pixel_format - 1)) != 0) return LP_DL_ERR_UNSUPPORTED;
     if ((keying & (keying - 1)) != 0 || (keying & ~endpoints[i].keying) != 0) return LP_DL_ERR_UNSUPPORTED;
@@ -401,7 +421,7 @@ int32_t lp_dl_output_start(uint64_t persistent_id, uint32_t connection, uint32_t
         outputs[i].height = modes[m].height;
         outputs[i].frames = 0;
         outputs[i].dropped = 0;
-        outputs[i].sounded = 0;
+        outputs[i].sounded = outputs[i].most = 0;
         outputs[i].peak[0] = outputs[i].peak[1] = 0;
         return write_frame(i, persistent_id, NULL, 0);
     }
@@ -429,6 +449,7 @@ static int32_t write_frame(int i, uint64_t persistent_id, const uint8_t *bgra, u
 
 int32_t lp_dl_output_frame(uint64_t persistent_id, const uint8_t *bgra, uint32_t width,
                            uint32_t height, uint32_t row_bytes) {
+    replug();
     int i = find(persistent_id);
     if (i < 0 || !outputs[i].running || bgra == NULL) return LP_DL_ERR_FAILED;
     if (width != outputs[i].width || height != outputs[i].height || row_bytes < width * 4) {
@@ -454,14 +475,17 @@ int32_t lp_dl_output_sound(uint64_t persistent_id, const float *stereo, uint32_t
         if (level > outputs[i].peak[n % 2]) outputs[i].peak[n % 2] = level;
     }
     outputs[i].sounded += frames;
+    if (frames > outputs[i].most) outputs[i].most = frames;
     char path[1024], staged[1040];
+    const char *dir = getenv("LIVEPRESENTER_DECKLINK_FAKE_FRAMES");
+    if (dir != NULL && snprintf(path, sizeof path, "%s/stall", dir) < (int)sizeof path && unlink(path) == 0) sleep(1);
     if (!frame_path(path, sizeof path, persistent_id, ".sound") ||
         !frame_path(staged, sizeof staged, persistent_id, ".sound.part")) {
         return LP_DL_OK;
     }
     FILE *f = private_file(staged);
     if (f == NULL) return LP_DL_ERR_FAILED;
-    fprintf(f, "%" PRIu64 " %.3f %.3f\n", outputs[i].sounded, outputs[i].peak[0], outputs[i].peak[1]);
+    fprintf(f, "%" PRIu64 " %.3f %.3f %" PRIu32 "\n", outputs[i].sounded, outputs[i].peak[0], outputs[i].peak[1], outputs[i].most);
     if (fclose(f) != 0 || rename(staged, path) != 0) return LP_DL_ERR_FAILED;
     return LP_DL_OK;
 }
@@ -486,30 +510,29 @@ static int find_card(uint64_t group) {
     return -1;
 }
 
-int32_t lp_dl_profile_count(uint64_t group_id) {
-    int c = find_card(group_id);
-    if (c < 0) return LP_DL_ERR_OUT_OF_RANGE;
-    uint32_t offered[PROFILES_MAX];
-    int count = offered_profiles(cards[c].subs, offered);
-    uint32_t active = active_profile(group_id, offered, count);
-    for (int i = 0; i < count; i++) {
-        profiles[i].profile_id = offered[i];
-        profiles[i].active = offered[i] == active;
-    }
-    if (fake_is("bad-profile")) profiles[1].profile_id = CODE('x', 'x', 'x', 'x');
-    profile_total = count;
-    return profile_total;
-}
-
 static int lie(const char *what) {
     const char *lie = getenv("LIVEPRESENTER_DECKLINK_FAKE_LIE");
     return lie != NULL && strcmp(lie, what) == 0;
 }
 
+int32_t lp_dl_profile_count(uint64_t group_id) {
+    int c = find_card(group_id);
+    if (c < 0) return LP_DL_ERR_OUT_OF_RANGE;
+    uint32_t offered[PROFILES_MAX];
+    int count = offered_profiles(cards[c].subs, cards[c].paired, offered);
+    uint32_t active = active_profile(group_id, offered, count);
+    for (int i = 0; i < count; i++) {
+        profiles[i].profile_id = offered[i];
+        profiles[i].active = offered[i] == active;
+    }
+    if (cards[c].paired && lie("profile")) profiles[1].profile_id = CODE('x', 'x', 'x', 'x');
+    profile_total = count;
+    return profile_total;
+}
+
 int32_t lp_dl_profile_get(uint32_t index, lp_dl_profile *out) {
     if (out == NULL || index >= (uint32_t)profile_total) return LP_DL_ERR_OUT_OF_RANGE;
     *out = profiles[index];
-    if (out->active && lie("profile")) out->profile_id = LP_DL_PROFILE_FOUR_HALF;
     return LP_DL_OK;
 }
 
@@ -517,11 +540,11 @@ int32_t lp_dl_profile_activate(uint64_t group_id, uint32_t profile_id) {
     int c = find_card(group_id);
     if (c < 0) return LP_DL_ERR_OUT_OF_RANGE;
     uint32_t offered[PROFILES_MAX];
-    int count = offered_profiles(cards[c].subs, offered);
+    int count = offered_profiles(cards[c].subs, cards[c].paired, offered);
     for (int i = 0; i < count; i++) {
         if (offered[i] != profile_id) continue;
         if (lie("activate")) return LP_DL_OK;
-        uint32_t keeps = (profile_id >> 24) - '0';
+        uint32_t keeps = ((profile_id >> 24) - '0') * (cards[c].paired ? cards[c].subs / 2 : 1);
         for (int e = 0; e < endpoint_total; e++) {
             if (endpoints[e].group_id == group_id && endpoints[e].sub_device_index >= keeps) {
                 lp_dl_output_stop(endpoints[e].persistent_id);
@@ -534,6 +557,7 @@ int32_t lp_dl_profile_activate(uint64_t group_id, uint32_t profile_id) {
 }
 
 int32_t lp_dl_output_health(uint64_t persistent_id, lp_dl_health *out) {
+    replug();
     int i = find(persistent_id);
     if (i < 0 || out == NULL || !outputs[i].running) return LP_DL_ERR_FAILED;
     static unsigned long long calls;

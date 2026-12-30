@@ -1,6 +1,7 @@
 //! A zip of pictures, as the CLI and app pack a folder, turned into one page per picture in name
 //! order. The zip is read by `crate::zip`, which refuses zip bombs and names outside the file;
-//! each picture is decoded by the LGPL FFmpeg as a still only, fitted inside the canvas and
+//! each picture is decoded by the LGPL FFmpeg as a still only, or by the photo reader when it's an
+//! iPhone's HEIC, fitted inside the canvas and
 //! centred on black, so every page is the canvas's size.
 
 use std::path::Path;
@@ -10,7 +11,7 @@ use anyhow::{Result, anyhow, ensure};
 use livepresenter_api::library::{Label, MEDIA_PAGES_MAX};
 use livepresenter_api::theme::{CANVAS_HEIGHT, CANVAS_WIDTH};
 
-use crate::ffmpeg::{IMAGE_CODECS, Tools};
+use crate::ffmpeg::{IMAGE_CODECS, Probe, Tools};
 use crate::zip::Zip;
 
 const PICTURE_MAX_BYTES: u64 = 64 << 20;
@@ -49,11 +50,19 @@ pub fn render(
         );
         let picture = |zip: &mut Zip| -> Result<Vec<u8>> {
             crate::home::write_private(scratch, &zip.read(name, PICTURE_MAX_BYTES)?)?;
-            let probe = tools.probe(scratch)?;
-            ensure!(
-                probe.format.ends_with("_pipe") && IMAGE_CODECS.contains(&probe.codec.as_str()),
-                "it isn't a picture LivePresenter reads"
-            );
+            let still = |probe: &Probe| {
+                probe.format.ends_with("_pipe") && IMAGE_CODECS.contains(&probe.codec.as_str())
+            };
+            let mut probed = tools.probe(scratch);
+            if !probed.as_ref().is_ok_and(still)
+                && crate::photo::is_photo(scratch)
+                && let Some((rgba, w, h)) = crate::photo::picture(scratch, stop)?
+            {
+                crate::home::write_private(scratch, &crate::render::encode_png(&rgba, w, h)?)?;
+                probed = tools.probe(scratch);
+            }
+            let probe = probed?;
+            ensure!(still(&probe), "it isn't a picture LivePresenter reads");
             let (w, h) = fitted(probe.width, probe.height, width, height)
                 .ok_or_else(|| anyhow!("it has no size"))?;
             let rgba = tools.picture(scratch, w, h)?;

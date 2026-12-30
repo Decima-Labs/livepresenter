@@ -4,6 +4,7 @@
 # slide's words with their chords, the stage message, the timer with its name and time, and the playlist's item up
 # next. In headless WebKit, at a phone's size and an iPad's, the page shows each chord over the words it falls on, the
 # message and the timer, and keeps a PNG of each. Clearing the message takes it off /state and off the page.
+# While nothing changes the page rewrites nothing a screen reader would say again.
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^scripts/verify/phone_page\.py$
@@ -20,6 +21,7 @@ while [ "$#" -gt 0 ]; do
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
 source "$root/scripts/verify/setup_step.sh"
+needs_playwright phone-stage
 bin="$(cd "$bin" && pwd)" || { echo "phone-stage: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
@@ -56,7 +58,6 @@ trap cleanup EXIT
 
 # Reads stdin's JSON and prints the expression $1 of it, called v.
 jq_() { python3 -I -c 'import json,sys; v=json.load(sys.stdin); print(eval(sys.argv[1]))' "$1"; }
-free_port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1])'; }
 quiet() { "$cli" "$@" > /dev/null 2>> "$log" < /dev/null; }
 lan() {
   local name="$1" method="$2" path="$3"
@@ -112,7 +113,8 @@ nothing="$(band_reads idle '[v.get("chords"), v.get("message"), v.get("timer"), 
 [ "$nothing" = "[None, None, None, None]" ] && ok "with nothing up, /state has no chords, message, timer or item up next" \
   || fail "idle /state: $nothing"
 
-code="$(post go /go --data-binary '{"playlist":"sunday","at":0}' -H "$(with "$desk")")"
+lan list GET '/playlist?playlist=sunday' -H "$(with "$desk")" > /dev/null
+code="$(post go /go --data-binary "$(jq_ 'json.dumps({"playlist": "sunday", "at": 0, "item": v["items"][0]["item"]})' < "$evidence/list.body")" -H "$(with "$desk")")"
 [ "$code" = 200 ] && ok "the desk phone puts the chorded song live from the playlist" || fail "go: $code $(head -c 300 "$evidence/go.body")"
 quiet stage note "Two more songs" && quiet timer add main "Main" --countdown 5:00 && quiet timer start main \
   && ok "a stage message is set and a 5:00 countdown runs" || fail "the stage message or timer: $(tail -c 300 "$log")"
@@ -132,8 +134,8 @@ for device in phone ipad; do
   size="a phone's"; [ "$device" = phone ] || size="an iPad's"
   page "band-$device" "$device" "$shows"
   case $? in
-    0) ok "in WebKit at $size size, each chord sits over its words, with the message and the timer (band-$device.png)" ;;
-    3) note "skip the page in WebKit: Playwright for Python with its WebKit isn't installed (pip install playwright && playwright install webkit)" ;;
+    0) ok "in WebKit at $size size, each chord sits over its words, with the message and the timer (band-$device.png)"
+       [ "$(jq_ 'v["rewrites"]' < "$evidence/band-$device.json")" = "[]" ] && ok "and a screen reader isn't told them again on every poll" || fail "rewritten while nothing changed: $(jq_ 'v["rewrites"]' < "$evidence/band-$device.json")" ;;
     *) fail "the page at $size size: $(cat "$evidence/band-$device.json" 2>/dev/null)" ;;
   esac
 done
@@ -144,7 +146,6 @@ cleared="$(band_reads cleared 'v.get("message")')"
 page cleared phone 's.message === null && s.chords !== null'
 case $? in
   0) ok "and the page drops the message" ;;
-  3) ;;
   *) fail "the page after clearing: $(cat "$evidence/cleared.json" 2>/dev/null)" ;;
 esac
 

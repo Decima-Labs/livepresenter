@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
 use crate::audio::FadeMs;
-use crate::library::{Label, PlaylistPlace, TimerId};
+use crate::library::{Cue, Label, PlaylistPlace, TimerId};
 use crate::routes;
 
 pub const TIMERS_MAX: usize = 50;
@@ -54,6 +54,10 @@ pub struct AtZero {
     /// The playlist item that goes up, such as the service's first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub go: Option<PlaylistPlace>,
+    /// The item at `go`, which goes up wherever it stands in the playlist by then. The engine
+    /// fills it in for a place past the first; without it, whatever stands at `go` goes up.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub item: Option<Cue>,
     /// How long the walk-in music takes to fade out; left out, it plays on.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub fade_music_ms: Option<FadeMs>,

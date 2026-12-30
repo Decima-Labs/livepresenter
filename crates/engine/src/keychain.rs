@@ -47,7 +47,7 @@ impl Item {
 #[cfg(target_os = "macos")]
 pub(crate) mod imp {
     use std::path::Path;
-    use std::sync::OnceLock;
+    use std::sync::{Mutex, PoisonError};
 
     use anyhow::{Context, Result};
     use security_framework::os::macos::keychain::{KeychainUserInteractionLock, SecKeychain};
@@ -67,9 +67,11 @@ pub(crate) mod imp {
         // with interaction off, a locked or untrusting keychain fails at once instead. The setting
         // is process-wide, so the lock is kept for the engine's life rather than per call, where
         // one call's drop would turn dialogs back on under another.
-        static NO_DIALOGS: OnceLock<KeychainUserInteractionLock> = OnceLock::new();
-        if NO_DIALOGS.get().is_none() {
-            let _ = NO_DIALOGS.set(
+        // It's taken once: a second lock taken beside the first would turn them on when dropped.
+        static NO_DIALOGS: Mutex<Option<KeychainUserInteractionLock>> = Mutex::new(None);
+        let mut held = NO_DIALOGS.lock().unwrap_or_else(PoisonError::into_inner);
+        if held.is_none() {
+            *held = Some(
                 SecKeychain::disable_user_interaction().context("turning off Keychain dialogs")?,
             );
         }
