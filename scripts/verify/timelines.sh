@@ -50,8 +50,8 @@ wait_for "the loop to wrap" '[ "$(at | cut -d" " -f1)" = 0 ] && [ "$(at | cut -d
 [ "$(at | cut -d" " -f2)" -lt 2000 ] && ok "loop from slide 2 wraps the position to $(at | cut -d' ' -f2) ms" || fail "loop left $(at)"
 cli live timeline-loop off > /dev/null 2>> "$log" || fail "loop off"
 cli live cue '{"kind":"song","song":"timed"}' > /dev/null 2>> "$log"; set_clock 0; cli live timeline-seek 0 > /dev/null 2>> "$log"; cli live timeline-play > /dev/null 2>> "$log"
-set_clock 2000; wait_for "the last cue" '[ "$(at | cut -d" " -f1)" = 2 ]' at; set_clock 2600; hold 0.2
-[ "$(at | cut -d" " -f1)" = 2 ] && ok "a tick past the last cue still shows that cue's slide" || fail "past the last cue: $(at)"
+set_clock 2600; wait_for "the jump past the last cue" '[ "$(at | cut -d" " -f1)" = 2 ]' at
+[ "$(at | cut -d" " -f1)" = 2 ] && [ "$(at | cut -d" " -f3)" = False ] && ok "a jump from below 2000 to 2600 shows slide 2 and stops" || fail "jump past the last cue: $(at)"
 setup_to "$files/tc.json" printf '%s' '{"id":"coded","title":"Coded Song","sections":[{"id":"verse-1","text":"A"},{"id":"verse-2","text":"B","macros":[{"slide":0,"macro":"slide-macro"}]}],"timeline":{"clock":{"kind":"timecode","source":"ltc"},"cues":[{"at_ms":0,"slide":0},{"at_ms":500,"slide":1}]}}'
 cli song add "$files/tc.json" > /dev/null 2>> "$log" || fail "adding the timecode song"
 cli live cue '{"kind":"song","song":"coded"}' > /dev/null 2>> "$log"; cli live timeline-play > /dev/null 2>> "$log"; cli live timeline-timecode 500 ltc > /dev/null 2>> "$log" || fail "feeding LTC"
@@ -61,6 +61,29 @@ cli live timeline-timecode 480 ltc > /dev/null 2>> "$log" || fail "a small LTC s
 cli live timeline-pause > /dev/null 2>> "$log" || fail "pausing during timecode"
 cli live timeline-timecode 0 ltc > /dev/null 2>> "$log" || fail "LTC after pause"
 [ "$(at | cut -d" " -f3)" = False ] && ok "a pause during timecode holds" || fail "timecode resumed after pause: $(at)"
+cli live timeline-play > /dev/null 2>> "$log" || fail "playing again after the timecode pause"
+cli live timeline-timecode 500 ltc > /dev/null 2>> "$log" || fail "LTC after play"
+[ "$(at | cut -d" " -f2)" = 500 ] && [ "$(at | cut -d" " -f3)" = True ] && ok "after pause and play, timecode follows again" || fail "timecode did not follow after play: $(at)"
+cli live timeline-timecode 500 mtc > "$files/wrong.out" 2> "$files/wrong.err" < /dev/null; wrong=$?
+[ "$wrong" != 0 ] && ok "the wrong timecode source is refused" || fail "MTC was accepted on an LTC timeline"
+cli live timeline-loop on > "$files/loop-tc.out" 2> "$files/loop-tc.err" < /dev/null; loop_tc=$?
+[ "$loop_tc" != 0 ] && ok "looping a timecode timeline is refused" || fail "timecode loop was accepted"
+cli live timeline-timecode 800 ltc > /dev/null 2>> "$log" || fail "LTC past the last cue"
+cli live timeline-timecode 900 ltc > /dev/null 2>> "$log" || fail "a second LTC past the last cue"
+cli live timeline-timecode 1000 ltc > /dev/null 2>> "$log" || fail "a third LTC past the last cue"
+hold 0.2
+[ "$(at | cut -d" " -f3)" = True ] && [ "$(at | cut -d" " -f2)" -ge 800 ] && ! at | grep -q '^0 ' && ok "past the last cue the last slide stays up and timecode keeps following" || fail "past the last cue: $(at)"
+cli live timeline-timecode 0 ltc > /dev/null 2>> "$log" || fail "LTC jump back to 0"
+wait_for "the first slide after the rewind" '[ "$(at | cut -d" " -f1)" = 0 ]' at; ok "a source jump back to 0 puts the first slide up without play"
+cli message add once Once Once > /dev/null 2>> "$log" || true
+setup_to "$files/jitter-action.json" printf '%s' '{"id":"jittered","title":"Jittered","sections":[{"id":"verse-1","text":"A"},{"id":"verse-2","text":"B"}],"timeline":{"clock":{"kind":"timecode","source":"ltc"},"cues":[{"at_ms":0,"slide":0},{"at_ms":1000,"slide":1},{"at_ms":1000,"action":{"area":"live","type":"show_message","message":"once"}}]}}'
+cli song add "$files/jitter-action.json" > /dev/null 2>> "$log" || fail "adding the jitter action song"
+cli live cue '{"kind":"song","song":"jittered"}' > /dev/null 2>> "$log"; cli live timeline-play > /dev/null 2>> "$log"
+cli live timeline-timecode 1000 ltc > /dev/null 2>> "$log"; wait_for "the action once" 'cli live status | grep -q once' at
+cli message clear > /dev/null 2>> "$log" || fail "clearing the once message"
+cli live timeline-timecode 999 ltc > /dev/null 2>> "$log"; cli live timeline-timecode 1000 ltc > /dev/null 2>> "$log"; cli live timeline-timecode 999 ltc > /dev/null 2>> "$log"; cli live timeline-timecode 1000 ltc > /dev/null 2>> "$log"
+hold 0.2; cli live status > "$evidence/jitter.json" 2>> "$log" < /dev/null
+python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); sys.exit(0 if not s.get("message") else 1)' "$evidence/jitter.json" && ok "timecode jitter around a cue runs its action once" || fail "the action ran again: $(head -c 200 "$evidence/jitter.json")"
 cli live cue '{"kind":"song","song":"timed"}' > /dev/null 2>> "$log"; set_clock 0; cli live timeline-play > /dev/null 2>> "$log"; set_clock 1000; cli live timeline-seek 2000 > /dev/null 2>> "$log" || fail "seeking while cues fire"
 [ "$(at | cut -d" " -f1)" = 2 ] && ok "a seek while cues fire lands on slide 2" || fail "seek during cues left $(at)"
 cli live timeline-pause > "$evidence/pause-a.out" 2>> "$log" < /dev/null & pause_pid=$!
@@ -89,9 +112,21 @@ wait "$play_pid" || true
 cli live status > "$evidence/batch.json" 2>> "$log" < /dev/null
 python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); live=s.get("live",{}); sys.exit(0 if live.get("cue",{}).get("song")=="plain" else 1)' "$evidence/batch.json" && ok "a manual change during the batch stays up" || fail "the batch overrode the manual change: $(head -c 200 "$evidence/batch.json")"
 cli live cue '{"kind":"song","song":"many"}' > /dev/null 2>> "$log"; set_clock 0; cli live timeline-play > /dev/null 2>> "$log"
-cli live cue '{"kind":"song","song":"plain"}' > /dev/null 2>> "$log" || fail "moving to a song without a timeline"
-cli live status > "$evidence/moved.json" 2>> "$log" < /dev/null
+cli live show "Typed words" > /dev/null 2>> "$log" || fail "moving to typed text"; cli live status > "$evidence/moved.json" 2>> "$log" < /dev/null
 python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); sys.exit(0 if not s.get("timeline") else 1)' "$evidence/moved.json" && ok "moving to a non-song timeline item stops the timeline" || fail "timeline kept running after the move"
+setup_to "$files/texted.json" printf '%s' '{"id":"texted","title":"Texted","sections":[{"id":"verse-1","text":"One"},{"id":"verse-2","text":"Two"}],"timeline":{"clock":{"kind":"free"},"cues":[{"at_ms":0,"slide":0},{"at_ms":500,"action":{"area":"live","type":"show_text","text":"Timeline text"}}]}}'
+cli song add "$files/texted.json" > /dev/null 2>> "$log" || fail "adding the texted song"; cli live cue '{"kind":"song","song":"texted"}' > /dev/null 2>> "$log"; set_clock 0; cli live timeline-play > /dev/null 2>> "$log"; set_clock 500
+wait_for "the timeline text" 'at | grep -q "Timeline text"' at; cli live timeline-seek 0 > /dev/null 2>> "$log" || fail "seeking back after the timeline text"
+[ "$(at | cut -d" " -f1)" = 0 ] && ok "seek back after the timeline's own text puts slide 0 up" || fail "seek after timeline text left $(at)"
+cli live cue '{"kind":"song","song":"texted"}' > /dev/null 2>> "$log"; set_clock 0; cli live timeline-seek 0 > /dev/null 2>> "$log"; cli live timeline-play > /dev/null 2>> "$log"; set_clock 200; wait_for "the clock before Next" '[ "$(at | cut -d" " -f2)" -ge 200 ]' at; held="$(at | cut -d" " -f2)"; cli live next > /dev/null 2>> "$log" || fail "pressing Next"
+[ "$(at | cut -d" " -f3)" = True ] && [ "$(at | cut -d" " -f2)" -ge "$held" ] && ok "Next leaves the timeline playing at $(at | cut -d' ' -f2) ms" || fail "Next stopped or rewound the timeline: $(at)"
+cli message add once Once Once > /dev/null 2>> "$log" || true
+setup_to "$files/acted.json" printf '%s' '{"id":"acted","title":"Acted","sections":[{"id":"verse-1","text":"One"},{"id":"verse-2","text":"Two"}],"timeline":{"clock":{"kind":"free"},"cues":[{"at_ms":0,"action":{"area":"live","type":"show_message","message":"once"}},{"at_ms":2000,"slide":1}]}}'
+cli song add "$files/acted.json" > /dev/null 2>> "$log" || fail "adding the acted song"; cli live cue '{"kind":"song","song":"acted"}' > /dev/null 2>> "$log"; set_clock 0; cli live timeline-play > /dev/null 2>> "$log"
+wait_for "the first action" 'cli live status | grep -q once' at; cli message clear > /dev/null 2>> "$log" || fail "clearing the message"
+setup_to "$files/acted-edit.json" printf '%s' '{"id":"acted","title":"Acted Edited","sections":[{"id":"verse-1","text":"One"},{"id":"verse-2","text":"Two"}],"timeline":{"clock":{"kind":"free"},"cues":[{"at_ms":0,"action":{"area":"live","type":"show_message","message":"once"}},{"at_ms":2000,"slide":1}]}}'
+cli song update "$files/acted-edit.json" > /dev/null 2>> "$log" || fail "editing the song after its action fired"; hold 0.2; cli live status > "$evidence/edited.json" 2>> "$log" < /dev/null
+python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); sys.exit(0 if not s.get("message") else 1)' "$evidence/edited.json" && ok "editing a playing song does not fire an action that already fired" || fail "the edit fired the earlier action again: $(head -c 200 "$evidence/edited.json")"
 cli tokens new "Library laptop" --kind device --scope library:read --scope library:write > "$evidence/mint-writer.out" 2>&1 < /dev/null
 writer="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["token"])' "$evidence/mint-writer.out")"
 setup_to "$files/action.json" printf '%s' '{"id":"actioned","title":"Actioned","sections":[{"id":"verse-1","text":"One"}],"timeline":{"clock":{"kind":"free"},"cues":[{"at_ms":0,"action":{"area":"live","type":"clear"}}]}}'

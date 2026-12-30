@@ -179,10 +179,7 @@ pub fn check(timeline: &Timeline, slides: usize) -> Result<(), &'static str> {
         if cue.action.as_ref().is_some_and(timeline_command) {
             return Err("a timeline cue can't run a timeline command");
         }
-        if matches!(
-            cue.action,
-            Some(Command::Live(LiveCmd::RunMacro(_)))
-        ) {
+        if matches!(cue.action, Some(Command::Live(LiveCmd::RunMacro(_)))) {
             return Err("a timeline cue can't run a macro");
         }
     }
