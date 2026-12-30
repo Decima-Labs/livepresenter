@@ -12,11 +12,15 @@
 # control-character, overlong, over 253 bytes, space-edged and blank names without quoting them, tokens without
 # `outputs:admin`, an unarmed assistant, a hand-edited `ndi.json`, a malformed one at start and a choice made without
 # the runtime, and checks a runtime that takes 3 s a frame holds up neither the screens nor shutdown, that a source it
-# hasn't started yet says so, and that 640 PUTs changing nothing don't delay the words. The fake runtime writes its
-# log readable only by its owner.
+# hasn't started yet says so, and that 640 PUTs changing nothing don't delay the words. With no DeckLink output, a
+# dissolve goes out over NDI at more than 45 frames a second. The fake runtime writes its log readable only by its
+# owner. A runtime installed while the engine runs is taken up without a restart, one slow to start gets the slide that
+# went live meanwhile, and one that is slow to list sources or to close its finder holds up neither the screens nor
+# shutdown.
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/mcp/
+# Paths: ^scripts/lgpl-ffmpeg\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/ndi.sh [--bin <dir>]: builds a fake NDI runtime, launches the built engine with it on a scratch home and proves the runtime's version, the trademark notice and the links through the CLI and MCP, sends the audience and stream screens as opaque BGRX and the Words Overlay as straight-alpha BGRA under the names chosen, resent while still, with receiver counts, renames, drops and a choice kept across restarts, refuses duplicate, hostile and overlong names, tokens without outputs:admin, a hand-edited or malformed ndi.json and a choice made without the runtime, and keeps the screens and shutdown quick with a slow runtime, finds it in NDI's own runtime folder, and checks that a missing, writable, non-file, non-library, incomplete or failing runtime leaves the engine up, says why and points at the download, that a hostile version string is shown as printable text, and that a token without live:view can't read it"
@@ -36,6 +40,7 @@ cli="$bin/livepresenter"
 for binary in "$engine" "$cli"; do
   [ -x "$binary" ] || { echo "ndi: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 done
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { echo "ndi: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
 command -v cc > /dev/null || { echo "ndi: no C compiler; run xcode-select --install" >&2; exit 2; }
 
 evidence="$root/evidence/ndi/$(date +%Y%m%d-%H%M%S)-$$"
@@ -46,6 +51,7 @@ setup_into runtimes mktemp -d "${scratch%/}/ndi-runtimes.XXXXXX"
 chmod 755 "$runtimes"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_NDI_LIBRARY NDI_RUNTIME_DIR_V6 NDI_RUNTIME_DIR_V5
 unset LP_FAKE_NDI_LOG LP_FAKE_NDI_INIT_FAIL LP_FAKE_NDI_SLOW_MS LP_FAKE_NDI_CONNECTIONS LP_FAKE_NDI_VERSION
+unset LP_FAKE_NDI_START_SLOW_MS LP_FAKE_NDI_FIND_SLOW_MS
 export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
 failures=0
@@ -70,7 +76,7 @@ field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := 
 shim_src="$root/crates/decklink-sys/shim"
 build() {
   local out="$1"; shift
-  cc -dynamiclib -Wall -Werror "$@" -o "$out" 2>> "$evidence/cc.log"
+  cc -O2 -dynamiclib -Wall -Werror "$@" -o "$out" 2>> "$evidence/cc.log"
 }
 build "$runtimes/libndi.dylib" "$shim_src/fake_ndi.c" || { fail "the fake NDI runtime doesn't compile: $(tail -c 300 "$evidence/cc.log")"; exit 1; }
 build "$runtimes/nosend.dylib" -DLP_FAKE_NDI_NO_SEND "$shim_src/fake_ndi.c" || fail "the incomplete fake doesn't compile"
@@ -260,12 +266,22 @@ threads = [threading.Thread(target=put) for _ in range(16)]
 [t.join() for t in threads]
 print("done")
 PY
-  before="$(frames_sent "Main Hall" "$sent")"
-  start=$(python3 -I -c 'import time; print(time.monotonic())')
-  "$cli" live show "After the burst" > /dev/null 2>> "$log"
-  until [ "$(frames_sent "Main Hall" "$sent")" -gt "$before" ] || python3 -I -c "import sys,time; sys.exit(0 if time.monotonic() - $start > 5 else 1)"; do hold 0.05; done
-  took=$(python3 -I -c "import time; print(round(time.monotonic() - $start, 2))")
-  [ "$(cat "$evidence/burst.out")" = done ] && python3 -I -c "import sys; sys.exit(0 if $took < 0.6 else 1)" \
+  # One process sends the words, watches for their frame and keeps the time, so what a busy Mac takes to start others isn't counted.
+  took=$(python3 -I - "$port" "$token" "$sent" 2>> "$log" <<'PY'
+import json, sys, time, urllib.request
+port, token, sent = sys.argv[1:]
+def frames():
+    with open(sent, errors="replace") as lines:
+        return sum(line.startswith("frame Main Hall ") for line in lines)
+request = urllib.request.Request(f"http://127.0.0.1:{port}/v1/live/show-text", json.dumps({"text": "After the burst"}).encode(), headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json"})
+before, start = frames(), time.monotonic()
+urllib.request.urlopen(request, timeout=10).read()
+while frames() == before and time.monotonic() - start < 5:
+    time.sleep(0.01)
+print(round(time.monotonic() - start, 2))
+PY
+)
+  [ "$(cat "$evidence/burst.out")" = done ] && [ -n "$took" ] && python3 -I -c "import sys; sys.exit(0 if $took < 0.6 else 1)" \
     && ok "after 640 PUTs that change nothing, new words still reach NDI in ${took}s" || fail "after a burst of unchanged PUTs the words took ${took}s: $(head -c 300 "$evidence/burst.out")"
   "$cli" tokens new "Booth monitor" --kind device --scope live:view > "$evidence/mint-send-viewer.out" 2>&1
   tok="$(field "$evidence/mint-send-viewer.out" token 2>/dev/null)" refused send-viewer 5 scope_missing "a live:view token changing NDI" --audience "Elsewhere"
@@ -285,6 +301,32 @@ PY
     && ok "stopping the engine takes every source off the network and shuts the runtime down" || fail "on stop the runtime logged $(tail -c 300 "$sent")"
 else
   fail "the engine didn't start to send over NDI; $(tail -c 300 "$evidence/engine-send.log")"
+fi
+
+moving="$evidence/runtime-moving.log"
+if start_engine moving LIVEPRESENTER_CUT=0 LP_FAKE_NDI_LOG="$moving" LIVEPRESENTER_NDI_LIBRARY="$runtimes/libndi.dylib"; then
+  show moving
+  ndi_set moving-set output ndi set --audience "Sanctuary"
+  setup_to /dev/null "$cli" live transition audience cut
+  setup_to /dev/null "$cli" live transition clear dissolve --ms 3000
+  setup_to /dev/null "$cli" live show "Lanterns on the water"
+  hold 1
+  setup_to /dev/null "$cli" live clear
+  hold 0.3
+  pace="$(python3 -I - "$moving" <<'PY'
+import sys, time
+def sent():
+    return open(sys.argv[1], encoding="utf-8").read().count("frame Sanctuary ")
+before, began = sent(), time.monotonic()
+time.sleep(2)
+print(round((sent() - before) / (time.monotonic() - began)))
+PY
+)"
+  [ "$pace" -gt 45 ] && ok "with only NDI going out a dissolve sends $pace frames a second" || fail "with only NDI going out a dissolve sends $pace frames a second, not more than 45"
+  ndi_set moving-back output ndi set --audience "Sanctuary" --overlay "Lower Third"
+  stop_engine
+else
+  fail "the engine didn't start to dissolve over NDI; $(tail -c 300 "$evidence/engine-moving.log")"
 fi
 
 slow="$evidence/runtime-slow.log"
@@ -307,6 +349,56 @@ if start_engine slow LP_FAKE_NDI_LOG="$slow" LP_FAKE_NDI_SLOW_MS=3000 LIVEPRESEN
   python3 -I -c "import sys; sys.exit(0 if $took < 8 else 1)" && ok "the engine still stops in ${took}s with the runtime mid-frame" || fail "stopping with a slow runtime took ${took}s"
 else
   fail "the engine didn't start with a slow runtime; $(tail -c 300 "$evidence/engine-slow.log")"
+fi
+
+late="$evidence/runtime-late.log"
+if start_engine late LP_FAKE_NDI_LOG="$late" LIVEPRESENTER_NDI_LIBRARY="$runtimes/late.dylib"; then
+  show late-before
+  setup cp "$runtimes/libndi.dylib" "$runtimes/late.new"
+  setup mv "$runtimes/late.new" "$runtimes/late.dylib"
+  wait_for "the runtime installed while the engine runs to load" '"$cli" output ndi show > "$evidence/late.out"; [ "$(field "$evidence/late.out" runtime available)" = True ]' 'cat "$evidence/late.out"' 2> /dev/null
+  [[ "$(field "$evidence/late-before.out" runtime problem)" == *"isn't installed"* ]] && [ "$(field "$evidence/late.out" runtime available)" = True ] && [ "$(grep -c "NDI output is off" "$evidence/engine-late.log")" = 1 ] \
+    && ok "a runtime installed while the engine runs is taken up by itself, and the log says it was missing once" || fail "a runtime installed late: $(head -c 300 "$evidence/late.out")"
+  stop_engine
+else
+  fail "the engine didn't start before its runtime was installed; $(tail -c 300 "$evidence/engine-late.log")"
+fi
+
+starting="$evidence/runtime-starting.log"
+if start_engine starting LP_FAKE_NDI_LOG="$starting" LP_FAKE_NDI_START_SLOW_MS=6000 LIVEPRESENTER_NDI_LIBRARY="$runtimes/libndi.dylib"; then
+  "$cli" live show "While NDI starts" > /dev/null 2>> "$log"
+  "$cli" output ndi show > "$evidence/starting-before.out" 2>> "$log"
+  show starting
+  got="$(wait_frame Sanctuary "1920x1080 BGRX *" "$starting")"
+  shown=$?
+  [ "$(field "$evidence/starting-before.out" runtime available)" = False ] && [ "$shown" = 0 ] \
+    && ok "a slide put live before the runtime is ready goes out once it is, with no other change ($got)" || fail "a slide live before the runtime was ready: $got $(head -c 300 "$evidence/starting-before.out")"
+  stop_engine
+else
+  fail "the engine didn't start with a runtime slow to start; $(tail -c 300 "$evidence/engine-starting.log")"
+fi
+
+setup mkdir -p "$evidence/no-cameras"
+setup touch "$evidence/no-cameras/ffmpeg.txt"
+if start_engine finder LIVEPRESENTER_VIDEO_INPUTS="$evidence/no-cameras" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" LP_FAKE_NDI_LOG="$evidence/runtime-finder.log" LP_FAKE_NDI_FIND_SLOW_MS=10000 LIVEPRESENTER_NDI_LIBRARY="$runtimes/libndi.dylib"; then
+  show finder
+  "$cli" input list > "$evidence/finder-inputs.out" 2>&1 &
+  lister=$!
+  hold 2
+  start=$(python3 -I -c 'import time; print(time.monotonic())')
+  "$cli" live show "While NDI looks" > /dev/null 2>> "$log"
+  "$cli" frame --out "$evidence/finder.png" > /dev/null 2>> "$log"
+  "$cli" output ndi show > /dev/null 2>> "$log"
+  took=$(python3 -I -c "import time; print(round(time.monotonic() - $start, 1))")
+  kill -0 "$lister" 2>/dev/null && python3 -I -c "import sys; sys.exit(0 if $took < 5 else 1)" \
+    && ok "a runtime slow to list its sources doesn't hold up the screens: new words, their frame and the status took ${took}s" || fail "while the runtime listed its sources, new words, their frame and the status took ${took}s"
+  wait_for --within 30 "the inputs to be listed" '! kill -0 "$lister" 2> /dev/null'
+  start=$(python3 -I -c 'import time; print(time.monotonic())')
+  stop_engine
+  took=$(python3 -I -c "import time; print(round(time.monotonic() - $start, 1))")
+  python3 -I -c "import sys; sys.exit(0 if $took < 8 else 1)" && ok "the engine stops in ${took}s with the runtime slow to close its finder" || fail "stopping with the runtime slow to close its finder took ${took}s"
+else
+  fail "the engine didn't start with a slow finder; $(tail -c 300 "$evidence/engine-finder.log")"
 fi
 
 if start_engine hand-edit LP_FAKE_NDI_LOG="$evidence/runtime-hand-edit.log" LIVEPRESENTER_NDI_LIBRARY="$runtimes/libndi.dylib"; then

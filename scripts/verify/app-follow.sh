@@ -8,8 +8,8 @@
 # unlocks the controls, and Next runs on from there. Follow again shows the main's slide again, and Stop being a
 # backup forgets the main. No log or evidence holds the key, and no keychain dialog opens during the run.
 # Paths: ^crates/app/
-# Paths: ^crates/engine/src/follow\.rs$
-# Paths: ^crates/engine/src/server/follow_routes\.rs$
+# Owns: ^crates/engine/src/follow\.rs$
+# Owns: ^crates/engine/src/server/follow_routes\.rs$
 export LIVEPRESENTER_HEADLESS=1
 loop=app-follow
 usage="usage: scripts/verify/app-follow.sh [--bin <dir>]: starts a main and a backup engine on scratch homes and the operator app headless against the backup, follows the main from Setup › Backup Mac, and checks the Run banner, the locked controls, the offer when the main goes quiet, taking over with ⇧⌘T, following again and stopping"
@@ -45,7 +45,7 @@ for at in "$main" "$home"; do
   on "$at" playlist create sunday "Sunday Morning" > /dev/null
   on "$at" playlist add sunday '{"kind":"song","song":"harbour-lights"}' > /dev/null
 done
-port="$(python3 -I -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1])')"
+port="$(free_port)"
 on "$main" network on --port "$port" > /dev/null
 on "$main" tokens new "Backup Mac" --kind device --scope live:view > "$scratch/watcher.json"
 watcher="$(pick token < "$scratch/watcher.json")"

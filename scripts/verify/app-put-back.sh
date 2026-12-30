@@ -4,8 +4,9 @@
 # says "Showing Way Home, slide 1. Z puts back Harbour Lights, slide 3." with an Undo; Z then puts the first song's
 # third slide back with its playlist place, and Shift-Z shows the second song again. A message shown from the CLI,
 # and a lower third with it, come down with Z and go back up with Shift-Z, the words cleared with F2 come back with
-# Z, and the Put back button under Back does what Z does. Z reaches five changes back and no further, the button
-# going dim once there is nothing left; Cmd-Z puts back as Z does, and a Z typed into a text box is only typed.
+# Z, which also puts back a cleared slide still cleared, and the Put back button under Back does what Z does. Z reaches five changes back and no further, the button
+# going dim once there is nothing left; Cmd-Z puts back as Z does, and a Z typed into a text box is only typed. A message
+# set to hide itself, put back up with Z, hides itself again.
 # Owns: ^scripts/verify/app-put-back\.sh$
 # Paths: ^crates/app/ui/(app\.js|index\.html)$
 loop=app-put-back
@@ -65,10 +66,18 @@ ask lower-down 'd.$("#putBackBtn").click();await d.until(s=>!s.lower)'
 seen "way-home 0 sunday/1 msg:parking lower:-" && ok "the Put back button under Back takes the lower third down, as Z would" || fail "Put back after a lower third: $(now)"
 
 ask words-off "$(key F2)"'await d.hold(600)'
-words_off="$("$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("screens", {}).get("look", {}).get("audience", {}).get("slide", True))')"
+words_off="$("$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; l=json.load(sys.stdin).get("screens", {}).get("look", {}); print(l.get("audience", {}).get("slide", True) and not l.get("words_cleared", {}).get("audience"))')"
 ask words-on "$(key z)"'await d.hold(600)'
-words_on="$("$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; print(json.load(sys.stdin).get("screens", {}).get("look", {}).get("audience", {}).get("slide", True))')"
+words_on="$("$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; l=json.load(sys.stdin).get("screens", {}).get("look", {}); print(l.get("audience", {}).get("slide", True) and not l.get("words_cleared", {}).get("audience"))')"
 [ "$words_off" = False ] && [ "$words_on" = True ] && ok "the words cleared with F2 come back with Z" || fail "F2 then Z: words $words_off then $words_on"
+cleared() { "$cli" live status 2>> "$log" | python3 -I -c 'import json,sys; print(all(json.load(sys.stdin).get("screens", {}).get("look", {}).get("words_cleared", {"none": False}).values()))'; }
+ask past-cleared "$(row 'Way Home')$(key F2)await d.hold(400);$(card 1)await d.hold(400)"
+past="$(cleared)"
+ask to-cleared "$(key z)"'await d.until(s=>s.live===0);await d.hold(600)'
+seen "way-home 0 sunday/1 msg:parking lower:-" && [ "$past" = False ] && [ "$(cleared)" = True ] \
+  && ok "Z after the next slide puts back the slide before it, its words still cleared" || fail "Z back to a cleared slide: cleared $past then $(cleared), $(now)"
+ask uncleared "$(key z)"'await d.hold(600)'
+[ "$(cleared)" = False ] || fail "Z after that: the words are still cleared"
 
 ask typed 'd.$("#words").focus();d.$("#words").dispatchEvent(new KeyboardEvent("keydown",{key:"z",bubbles:true,cancelable:true}));d.$("#words").dispatchEvent(new KeyboardEvent("keydown",{key:"z",metaKey:true,bubbles:true,cancelable:true}));await d.hold(600)'
 seen "way-home 0 sunday/1 msg:parking lower:-" && ok "Z and Cmd-Z typed into a text box leave the screens as they are" || fail "Z in a text box: $(now)"
@@ -84,5 +93,11 @@ fifth="$(now)"
 ask none "$(key z)"'await d.hold(800)'
 [ "$fifth" = "way-home 0 sunday/1 msg:- lower:-" ] && [ "$(now)" = "$fifth" ] && [ "$(ui four putBackOff)" = True ] \
   && ok "Z reaches five changes back, to the second song before its message, then does nothing more, and the button goes dim" || fail "five deep: after five $fifth, after a sixth $(now), app $(cat "$evidence/four.json")"
+
+setup_to /dev/null "$cli" message show parking --hide-after 4
+ask timed-gone 'await d.until(s=>s.msg);await d.until(s=>!s.msg)'
+ask timed-back "$(key z)"'await d.until(s=>s.msg);await d.until(s=>!s.msg)'
+[ "$(ui timed-back msg)" = False ] && seen "way-home 0 sunday/1 msg:- lower:-" \
+  && ok "a message that hid itself, put back with Z, hides itself again" || fail "a timed message put back with Z: $(now), app $(cat "$evidence/timed-back.json")"
 
 finish

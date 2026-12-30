@@ -1,7 +1,8 @@
 //! Reads the references people type, such as "John 3:16-18", "jn 3 16", "1 Cor 13", "Ps 23.1", "Jude 3",
-//! "John 3:16-4:2" or "Rom 5:8; 6:23", into a passage. A fault never quotes the reference.
+//! "John 3:16-4:2", "Rom 5:8; 6:23" or "요 3장 16절", into a passage. A fault never quotes the reference.
 
 use livepresenter_api::library::{Book, Number, Passage, PassagePart, Verses};
+use unicode_normalization::UnicodeNormalization;
 
 use super::books;
 
@@ -45,7 +46,8 @@ pub fn parse(
     local: &[&[Box<str>]],
     verses_in: impl Fn(Book, u16) -> Option<u16>,
 ) -> Result<Passage, ReferenceError> {
-    let reference = reference.trim().trim_end_matches(['.', ';', ',', ' ']);
+    let reference = verses_marked(&plain(reference));
+    let reference = untagged(&reference).trim_end_matches(['.', ';', ',', ' ']);
     let numbers_at = reference
         .char_indices()
         .rev()
@@ -60,22 +62,132 @@ pub fn parse(
         (false, _) => (name, numbers),
     };
     let book = books::by_name(name.trim(), local).ok_or(ReferenceError::Book)?;
-    // ProPresenter reads "jn 3 16" as John 3:16, so a space between two numbers stands for the
-    // colon when none is written.
-    let spaced = !numbers.contains([':', '.', ';', ',']);
-    let mut gap = false;
+    let mut read = Reading {
+        book,
+        one_chapter: books::has_one_chapter(book),
+        verses_in,
+        parts: Vec::new(),
+    };
+    if numbers.trim().is_empty() {
+        if !read.one_chapter {
+            return Err(ReferenceError::Shape);
+        }
+        read.push(Number::MIN, None)?;
+        return read.passage();
+    }
+    for group in numbers.split(';') {
+        for (at, item) in group.split(',').enumerate() {
+            let after_verses =
+                at > 0 && read.parts.last().is_some_and(|part| part.verses.is_some());
+            read.item(&closed_up(item)?, after_verses)?;
+        }
+    }
+    read.passage()
+}
+
+/// The reference with its Korean counters and full-width marks written as "3:16-18" is, and
+/// without the letter that names part of a verse, as in "3:16a".
+fn plain(reference: &str) -> String {
     let mut written = String::new();
-    for c in numbers.trim().chars() {
+    let mut chars = reference.trim().nfc().peekable();
+    while let Some(c) = chars.next() {
+        let counts = written.trim_end().ends_with(|p: char| p.is_ascii_digit());
+        match c {
+            '장' | '편' if counts => {
+                while chars.next_if(|c| c.is_whitespace()).is_some() {}
+                if chars.peek().is_some_and(char::is_ascii_digit) {
+                    written.push(':');
+                }
+            }
+            '절' if counts => {}
+            'a'..='d'
+                if written.ends_with(|p: char| p.is_ascii_digit())
+                    && !chars.peek().is_some_and(|next| next.is_alphanumeric()) => {}
+            '：' => written.push(':'),
+            '；' => written.push(';'),
+            '，' => written.push(','),
+            '~' | '～' => written.push('-'),
+            c => written.push(c),
+        }
+    }
+    written
+}
+
+/// The reference with a verse written after its chapter as "V16", "vv. 16-18" or "verse 16" is
+/// written ":16".
+fn verses_marked(reference: &str) -> String {
+    let mut written = String::new();
+    let mut rest = reference;
+    while let Some(c) = rest.chars().next() {
+        if written.trim_end().ends_with(|p: char| p.is_ascii_digit())
+            && let Some(verse) = after_verse_mark(rest)
+        {
+            written.push(':');
+            rest = verse;
+        } else {
+            written.push(c);
+            rest = rest.strip_prefix(c).unwrap_or_default();
+        }
+    }
+    written
+}
+
+/// What follows the letters that say a verse comes next, from its number on.
+fn after_verse_mark(text: &str) -> Option<&str> {
+    let (mark, _) = text.split_once(|c: char| !c.is_ascii_alphabetic())?;
+    let after = text.strip_prefix(mark)?;
+    let after = after.strip_prefix('.').unwrap_or(after).trim_start();
+    (["v", "vv", "vs", "vss", "verse", "verses"]
+        .iter()
+        .any(|known| mark.eq_ignore_ascii_case(known))
+        && after.starts_with(|c: char| c.is_ascii_digit()))
+    .then_some(after)
+}
+
+/// The reference without the translation people write after its numbers, as in "John 3:16 NIV" or
+/// "John 3:16 (NIV)". What names verses stays, so it's refused rather than lost: a "V18" that
+/// [`verses_marked`] couldn't place, and the "FF" that means the verses after.
+fn untagged(reference: &str) -> &str {
+    let Some((before, last)) = reference.trim_end().rsplit_once(char::is_whitespace) else {
+        return reference;
+    };
+    let tag = [('(', ')'), ('[', ']')]
+        .into_iter()
+        .find_map(|(open, close)| last.strip_prefix(open)?.strip_suffix(close))
+        .unwrap_or(last);
+    let tagged = (2..=10).contains(&tag.len())
+        && tag.starts_with(|c: char| c.is_ascii_uppercase())
+        && tag
+            .bytes()
+            .all(|b| b.is_ascii_uppercase() || b.is_ascii_digit() || b == b'-')
+        && tag != "FF"
+        && after_verse_mark(tag).is_none();
+    let before = before.trim_end_matches([' ', ',', ';', '.']);
+    // "1 JOHN" has only its book's digit before the capitals.
+    if tagged
+        && before.ends_with(|c: char| c.is_ascii_digit())
+        && before.contains(char::is_alphabetic)
+    {
+        before
+    } else {
+        reference
+    }
+}
+
+/// One item between commas or semicolons without its spaces. ProPresenter reads "jn 3 16" as John
+/// 3:16, so a space between two numbers stands for the colon when their side of a range has none.
+fn closed_up(item: &str) -> Result<String, ReferenceError> {
+    let mut written = String::new();
+    let mut gap = false;
+    for c in item.trim().chars() {
         if c.is_whitespace() {
             gap = true;
             continue;
         }
-        if gap
-            && spaced
-            && c.is_ascii_digit()
-            && written.ends_with(|p: char| p.is_ascii_digit())
-            && !written.contains([':', '-'])
-        {
+        if gap && c.is_ascii_digit() && written.ends_with(|p: char| p.is_ascii_digit()) {
+            if written.rsplit('-').next().unwrap_or_default().contains(':') {
+                return Err(ReferenceError::Shape);
+            }
             written.push(':');
         }
         gap = false;
@@ -85,27 +197,7 @@ pub fn parse(
             c => c,
         });
     }
-    let mut read = Reading {
-        book,
-        one_chapter: books::has_one_chapter(book),
-        verses_in,
-        parts: Vec::new(),
-    };
-    if written.is_empty() {
-        if !read.one_chapter {
-            return Err(ReferenceError::Shape);
-        }
-        read.push(Number::MIN, None)?;
-        return read.passage();
-    }
-    for group in written.split(';') {
-        for (at, item) in group.split(',').enumerate() {
-            let after_verses =
-                at > 0 && read.parts.last().is_some_and(|part| part.verses.is_some());
-            read.item(item, after_verses)?;
-        }
-    }
-    read.passage()
+    Ok(written)
 }
 
 /// The parts read so far, and what reading the next needs.

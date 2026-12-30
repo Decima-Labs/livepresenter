@@ -1,12 +1,15 @@
 #!/usr/bin/env python3
 """Stands in front of a running engine as a second engine home whose reads of the live state can be
-made slow, so a loop can check what a client does when an answer arrives late.
+made slow, or answered as another version of the engine might, so a loop can check what a client does.
 
 usage: slow_engine.py <engine home> <proxy home> <delay seconds>
 
-While <proxy home>/slow exists, each GET /v1/live is fetched from the engine at once and answered
-after the delay, and <proxy home>/reading exists while one is held. While <proxy home>/fail exists, each
-GET /v1/live is answered 500 with a problem body instead, as an engine whose state read broke would. Runs until killed.
+While <proxy home>/slow exists, each GET /v1/live, or each "METHOD /path" the file lists when it
+isn't empty, is fetched from the engine at once and answered after the delay, and
+<proxy home>/reading exists while one is held. While <proxy home>/fail exists, each GET /v1/live is
+answered 500 with a problem body instead, as an engine whose state read broke would. While
+<proxy home>/newer exists, each GET /v1/live is answered with a live state no version yet knows.
+Runs until killed.
 """
 
 import fcntl
@@ -35,6 +38,14 @@ TYPES = {
 }
 
 
+def slow_routes():
+    try:
+        with open(os.path.join(home, "slow")) as f:
+            return f.read().splitlines() or ["GET /v1/live"]
+    except FileNotFoundError:
+        return []
+
+
 class Proxy(http.server.BaseHTTPRequestHandler):
     def log_message(self, *args):
         pass
@@ -57,8 +68,10 @@ class Proxy(http.server.BaseHTTPRequestHandler):
         conn.request(self.command, self.path, body=body or None, headers=headers)
         answer = conn.getresponse()
         data = answer.read()
-        if self.command == "GET" and self.path == "/v1/live" and os.path.exists(os.path.join(home, "slow")):
+        if f"{self.command} {self.path}" in slow_routes():
             self.hold()
+        if self.path == "/v1/live" and os.path.exists(os.path.join(home, "newer")):
+            data = b'{"live":{"type":"hologram"}}'
         self.send_response(answer.status)
         kind = answer.getheader("Content-Type")
         if kind in TYPES:
@@ -81,9 +94,15 @@ class Proxy(http.server.BaseHTTPRequestHandler):
 
     do_GET = forward
     do_POST = forward
+    do_DELETE = forward
 
 
-server = http.server.ThreadingHTTPServer(("127.0.0.1", 0), Proxy)
+class Server(http.server.ThreadingHTTPServer):
+    # The default queue of 5 cuts off callers that arrive together, which the engine's doesn't.
+    request_queue_size = 128
+
+
+server = Server(("127.0.0.1", 0), Proxy)
 os.makedirs(home, exist_ok=True)
 lock = open(os.path.join(home, "engine.lock"), "w")
 fcntl.flock(lock, fcntl.LOCK_EX)

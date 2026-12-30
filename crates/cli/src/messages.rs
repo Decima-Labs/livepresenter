@@ -4,6 +4,7 @@ use anyhow::{Context, Result, bail};
 use clap::Subcommand;
 use livepresenter_api::client::Client;
 use livepresenter_api::library::{Label, MessageId};
+use livepresenter_api::lower_thirds::HideAfter;
 use livepresenter_api::messages::{ClearMessage, Message, MessageText, ShowMessage, Values};
 use livepresenter_api::{Command, LiveCmd};
 
@@ -31,6 +32,9 @@ pub enum MessageAction {
         /// One blank's value, as its name, an equals sign and the value
         #[arg(long = "value", value_name = "BLANK=VALUE")]
         values: Vec<String>,
+        /// Take it down after this many seconds, 1 to 300; it stays until cleared without this
+        #[arg(long, value_name = "SECONDS")]
+        hide_after: Option<u16>,
     },
     /// Take the message off the audience screens, leaving what is live under it
     Clear,
@@ -55,10 +59,15 @@ pub fn run(action: MessageAction, client: &Client) -> Result<String> {
         MessageAction::Delete { id } => {
             serde_json::to_string(&client.message_delete(&MessageId::try_from(id)?)?)?
         }
-        MessageAction::Show { id, values } => {
+        MessageAction::Show {
+            id,
+            values,
+            hide_after,
+        } => {
             let command = Command::Live(LiveCmd::ShowMessage(ShowMessage {
                 message: MessageId::try_from(id)?,
                 values: values_of(values)?,
+                hide_after_s: hide_after.map(HideAfter::try_from).transpose()?,
             }));
             serde_json::to_string(&client.send(&command)?)?
         }

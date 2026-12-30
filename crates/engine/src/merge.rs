@@ -3,12 +3,14 @@
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use livepresenter_api::duplicates::{MERGE_MAX, MergeUndone, SongMerge, SongMerged};
-use livepresenter_api::library::{Cue, Label, MergeId, PlaylistId, SongId};
+use livepresenter_api::library::{Cue, Label, MacroId, MergeId, PlaylistId, SongId, TimerId};
 use livepresenter_api::songs::{NamedArrangement, Section, SectionId, Song};
 use serde::{Deserialize, Serialize};
 
+use crate::macros::Macros;
 use crate::shelf::{Shelved, StoreError};
 use crate::songs::Songs;
+use crate::timers::Timers;
 
 /// Merges kept to undo; the oldest goes when another is made.
 const MERGES_KEPT: usize = 100;
@@ -21,6 +23,8 @@ pub struct MergeRecord {
     keeper: Song,
     merged: Vec<Song>,
     moved: Vec<Moved>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    cued: Vec<Cued>,
 }
 
 /// A playlist item as it was before the merge pointed it at the kept song.
@@ -30,6 +34,82 @@ struct Moved {
     playlist: PlaylistId,
     at: usize,
     cue: Cue,
+}
+
+/// What a macro's step or a countdown cued before the merge pointed it at the kept song.
+#[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Cued {
+    by: CuedBy,
+    cue: Cue,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+enum CuedBy {
+    Step { r#macro: MacroId, at: usize },
+    Zero(TimerId),
+}
+
+impl CuedBy {
+    /// Cues `to` in place of a cue `was` picks; false when it's gone or cues something else by now.
+    fn swap(
+        &self,
+        macros: &Macros,
+        timers: &Timers,
+        was: impl Fn(&Cue) -> bool,
+        to: &Cue,
+    ) -> Result<bool, StoreError> {
+        let mut swapped = false;
+        let mut swap = |cue: &mut Cue| {
+            if was(cue) {
+                cue.clone_from(to);
+                swapped = true;
+            }
+        };
+        match self {
+            Self::Step { r#macro, at } if macros.find(r#macro).is_some() => {
+                macros.change(r#macro, |held| {
+                    if let Some((_, cue)) = held.commands.cues_mut().find(|(step, _)| step == at) {
+                        swap(cue);
+                    }
+                    Ok(())
+                })?;
+            }
+            Self::Zero(timer) if timers.find(timer).is_some() => {
+                timers.change(timer, |held| {
+                    if let Some(cue) = held.at_zero.as_mut().and_then(|zero| zero.item.as_mut()) {
+                        swap(cue);
+                    }
+                    Ok(())
+                })?;
+            }
+            Self::Step { .. } | Self::Zero(_) => {}
+        }
+        Ok(swapped)
+    }
+}
+
+/// Every cue a macro's step puts up or a countdown puts up at zero.
+fn all_cued(macros: &Macros, timers: &Timers) -> Vec<Cued> {
+    let mut cued = Vec::new();
+    for mut held in macros.all() {
+        let id = held.id.clone();
+        cued.extend(held.commands.cues_mut().map(|(at, cue)| Cued {
+            by: CuedBy::Step {
+                r#macro: id.clone(),
+                at,
+            },
+            cue: cue.clone(),
+        }));
+    }
+    cued.extend(timers.all().into_iter().filter_map(|timer| {
+        Some(Cued {
+            cue: timer.at_zero?.item?,
+            by: CuedBy::Zero(timer.id),
+        })
+    }));
+    cued
 }
 
 impl Shelved for MergeRecord {
@@ -73,8 +153,27 @@ impl Landing {
     }
 }
 
+/// The cue pointed at the kept song, when it cues a merged one.
+fn landed(cue: &Cue, keep: &SongId, landings: &HashMap<SongId, Landing>) -> Option<Cue> {
+    let mut now = cue.clone();
+    let Cue::Song {
+        song, arrangement, ..
+    } = &mut now
+    else {
+        return None;
+    };
+    *arrangement = landings.get(song)?.of(arrangement.as_ref());
+    song.clone_from(keep);
+    Some(now)
+}
+
 impl Songs {
-    pub fn merge(&self, asked: &SongMerge) -> Result<SongMerged, MergeFault> {
+    pub fn merge(
+        &self,
+        asked: &SongMerge,
+        macros: &Macros,
+        timers: &Timers,
+    ) -> Result<SongMerged, MergeFault> {
         let unique: HashSet<&SongId> = asked.merge.iter().collect();
         if !(1..=MERGE_MAX).contains(&asked.merge.len())
             || unique.len() != asked.merge.len()
@@ -91,42 +190,17 @@ impl Songs {
             .iter()
             .map(find)
             .collect::<Result<Vec<_>, _>>()?;
-        let mut song = keeper.clone();
-        let landings: HashMap<SongId, Landing> = merged
-            .iter()
-            .map(|other| (other.id.clone(), fold(&mut song, other)))
-            .collect();
-        let song: Song = serde_json::to_value(&song)
-            .and_then(serde_json::from_value)
-            .map_err(|error| {
-                MergeFault::Asked(format!("the songs together would break a rule: {error}"))
-            })?;
+        let (song, landings) = folded(&keeper, &merged).map_err(|error| {
+            MergeFault::Asked(format!("the songs together would break a rule: {error}"))
+        })?;
 
         let mut moved = Vec::new();
         let mut changes: BTreeMap<PlaylistId, Vec<(usize, Cue)>> = BTreeMap::new();
         for playlist in self.playlists().playlists {
             for (at, cue) in playlist.items.iter().enumerate() {
-                let Cue::Song {
-                    song: id,
-                    arrangement,
-                    ..
-                } = cue
-                else {
+                let Some(now) = landed(cue, &asked.keep, &landings) else {
                     continue;
                 };
-                let Some(landing) = landings.get(id) else {
-                    continue;
-                };
-                let mut now = cue.clone();
-                if let Cue::Song {
-                    song: id,
-                    arrangement: picked,
-                    ..
-                } = &mut now
-                {
-                    id.clone_from(&asked.keep);
-                    *picked = landing.of(arrangement.as_ref());
-                }
                 moved.push(Moved {
                     playlist: playlist.id.clone(),
                     at,
@@ -139,17 +213,22 @@ impl Songs {
             }
         }
 
+        let mut cued = all_cued(macros, timers);
+        cued.retain(|held| landed(&held.cue, &asked.keep, &landings).is_some());
+
         let record = MergeRecord {
             id: self.next_merge()?,
             keeper,
             merged,
             moved,
+            cued: cued.clone(),
         };
         let undo = record.id.clone();
         let count = u32::try_from(record.moved.len()).unwrap_or(u32::MAX);
         self.merges.add(record)?;
-        let song = self.update(song)?;
+        let song = self.update(song, None)?;
         for (id, items) in changes {
+            self.places.replaced(&id, &items);
             self.playlist_change(&id, |playlist| {
                 for (at, cue) in items {
                     if let Some(item) = playlist.items.get_mut(at) {
@@ -159,17 +238,37 @@ impl Songs {
                 Ok(())
             })?;
         }
+        let mut macro_steps = 0u32;
+        for held in &cued {
+            if let Some(now) = landed(&held.cue, &asked.keep, &landings)
+                && held.by.swap(macros, timers, |cue| *cue == held.cue, &now)?
+                && matches!(held.by, CuedBy::Step { .. })
+            {
+                macro_steps += 1;
+            }
+        }
         for id in &asked.merge {
             self.delete(id)?;
         }
         Ok(SongMerged {
             song,
             moved: count,
+            macro_steps,
             undo,
         })
     }
 
-    pub fn merge_undo(&self, id: &MergeId) -> Result<MergeUndone, MergeFault> {
+    /// The song the merge kept.
+    pub fn merged_into(&self, id: &MergeId) -> Option<SongId> {
+        Some(self.merges.find(id)?.keeper.id)
+    }
+
+    pub fn merge_undo(
+        &self,
+        id: &MergeId,
+        macros: &Macros,
+        timers: &Timers,
+    ) -> Result<MergeUndone, MergeFault> {
         let all = self.merges.all();
         let record = all.iter().find(|record| &record.id == id).ok_or_else(|| {
             MergeFault::Asked(
@@ -192,8 +291,13 @@ impl Songs {
         {
             return Err(MergeFault::Back(back.id.clone()));
         }
-        let song = match self.find(keep) {
-            Some(_) => self.update(record.keeper.clone())?,
+        let now = self.find(keep);
+        let edited = now.as_ref().is_some_and(|now| {
+            !folded(&record.keeper, &record.merged).is_ok_and(|(merged, _)| merged == *now)
+        });
+        let song = match now {
+            Some(now) if edited => now,
+            Some(_) => self.update(record.keeper.clone(), None)?,
             None => self.add(record.keeper.clone())?,
         };
         for merged in &record.merged {
@@ -203,29 +307,43 @@ impl Songs {
         for moved in &record.moved {
             by_playlist.entry(&moved.playlist).or_default().push(moved);
         }
+        let kept = |cue: &Cue| matches!(cue, Cue::Song { song, .. } if song == keep);
         let mut count = 0u32;
         for (playlist, items) in by_playlist {
-            if self.playlist(playlist).is_none() {
+            let Some(now) = self.playlist(playlist) else {
                 continue;
-            }
+            };
+            let back: Vec<(usize, Cue)> = items
+                .iter()
+                .filter(|moved| now.items.get(moved.at).is_some_and(kept))
+                .map(|moved| (moved.at, moved.cue.clone()))
+                .collect();
+            self.places.replaced(playlist, &back);
             self.playlist_change(playlist, |list| {
-                for moved in items {
-                    let item = list.items.get_mut(moved.at);
-                    if let Some(item) =
-                        item.filter(|item| matches!(item, Cue::Song { song, .. } if song == keep))
-                    {
-                        item.clone_from(&moved.cue);
+                for (at, cue) in back {
+                    if let Some(item) = list.items.get_mut(at).filter(|item| kept(item)) {
+                        *item = cue;
                         count += 1;
                     }
                 }
                 Ok(())
             })?;
         }
+        let mut macro_steps = 0u32;
+        for held in &record.cued {
+            if held.by.swap(macros, timers, kept, &held.cue)?
+                && matches!(held.by, CuedBy::Step { .. })
+            {
+                macro_steps += 1;
+            }
+        }
         self.merges.delete(id)?;
         Ok(MergeUndone {
             song,
             back: record.merged.iter().map(|song| song.id.clone()).collect(),
             moved: count,
+            edited,
+            macro_steps,
         })
     }
 
@@ -255,26 +373,62 @@ impl Songs {
     }
 }
 
-/// Folds `other` into `keeper`: its sections whose words the keeper lacks, a translation the
-/// keeper's matching section lacks, and its orders as named arrangements.
+/// `keeper` with every one of `merged` folded in, as it reads back from the library, and where
+/// each one's playlist items land on it.
+fn folded(
+    keeper: &Song,
+    merged: &[Song],
+) -> Result<(Song, HashMap<SongId, Landing>), serde_json::Error> {
+    let mut song = keeper.clone();
+    let landings = merged
+        .iter()
+        .map(|other| (other.id.clone(), fold(&mut song, other)))
+        .collect();
+    let song = serde_json::to_value(&song).and_then(serde_json::from_value)?;
+    Ok((song, landings))
+}
+
+fn fill<T: Clone>(kept: &mut Option<T>, copy: Option<&T>) {
+    if kept.is_none() {
+        *kept = copy.cloned();
+    }
+}
+
+/// Gives `kept` the chords and translation it lacks from `section`, or answers false, changing
+/// nothing, when their words differ or either doesn't fit.
+fn complete(kept: &mut Section, section: &Section) -> bool {
+    let mut whole = kept.clone();
+    fill(&mut whole.chords, section.chords.as_ref());
+    fill(&mut whole.translation, section.translation.as_ref());
+    let fits = words(&kept.text) == words(&section.text)
+        && whole.chords_fit()
+        && (whole.translation == kept.translation
+            || kept.slides().count() == section.slides().count())
+        && (section.translation.is_none() || whole.translation == section.translation);
+    if fits {
+        *kept = whole;
+    }
+    fits
+}
+
+/// Folds `other` into `keeper`: the details and look the keeper lacks, its sections whose words
+/// the keeper lacks, chords and a translation the keeper's matching section lacks, and its orders
+/// as named arrangements.
 fn fold(keeper: &mut Song, other: &Song) -> Landing {
+    fill(&mut keeper.ccli, other.ccli.as_ref());
+    fill(&mut keeper.author, other.author.as_ref());
+    fill(&mut keeper.copyright, other.copyright.as_ref());
+    fill(&mut keeper.notes, other.notes.as_ref());
+    fill(&mut keeper.theme, other.theme.as_ref());
+    fill(&mut keeper.background, other.background.as_ref());
     let own_before = sung(keeper);
     let mut map: HashMap<&SectionId, SectionId> = HashMap::new();
     for section in &other.sections {
-        let words = words(&section.text);
-        let fits = |kept: &&mut Section| {
-            self::words(&kept.text) == words
-                && (kept.translation.is_none()
-                    || section.translation.is_none()
-                    || kept.translation == section.translation)
-        };
-        if let Some(kept) = keeper.sections.iter_mut().find(fits) {
-            if kept.translation.is_none() {
-                kept.translation.clone_from(&section.translation);
-            }
-            if kept.chords.is_none() {
-                kept.chords.clone_from(&section.chords);
-            }
+        if let Some(kept) = keeper
+            .sections
+            .iter_mut()
+            .find_map(|kept| complete(kept, section).then_some(kept))
+        {
             map.insert(&section.id, kept.id.clone());
         } else {
             if keeper.arrangement.is_empty() {

@@ -11,12 +11,15 @@
 //!
 //! A book's stream holds UTF-8 lines: maybe `=` and the translation's names for the book separated
 //! by tabs, then its chapters' verse counts separated by spaces, then one line per verse in order.
-//! A verse the translation leaves out is an empty line.
+//! A verse the translation leaves out is an empty line, and one it prints joined to the verse
+//! before, such as the 5 of "4-5", is a line of `↑` alone.
 
 use std::io::Read;
 
 use livepresenter_api::SlideText;
-use livepresenter_api::library::{BibleSummary, Book, Label, VERSE_NUMBER_MAX};
+use livepresenter_api::library::{
+    BibleSummary, Book, Label, Number, Passage, PassagePart, VERSE_NUMBER_MAX, Verses,
+};
 
 use super::books::{self, CANON};
 
@@ -31,6 +34,8 @@ pub const VERSE_MAX_CHARS: usize = 1500;
 pub const VERSES_MAX: usize = 40_000;
 /// The most one translation's file holds, compressed.
 pub const TRANSLATION_MAX_BYTES: u64 = 4 * 1024 * 1024;
+/// Stands in the place of a verse whose words are joined to those of the verse before.
+const JOINED: &str = "\u{2191}";
 /// The most names a translation keeps for one book, such as its `\h` and `\toc` names in USFM.
 pub const NAMES_MAX: usize = 4;
 /// Longer than any book's full title, such as "El Santo Evangelio Según San Juan".
@@ -83,7 +88,63 @@ pub struct Text {
     slots: usize,
 }
 
+/// The words at a verse's own number: none for one left out, or joined to the verse before.
+pub fn words(verses: &[Box<str>], verse: u16) -> Option<&str> {
+    let words = &**verses.get(usize::from(verse).checked_sub(1)?)?;
+    (!words.is_empty() && words != JOINED).then_some(words)
+}
+
+/// The first and last verse numbers printed as one with this verse: its own twice, unless the
+/// translation joins it with others.
+pub fn printed(verses: &[Box<str>], verse: u16) -> (u16, u16) {
+    let joined = |n: &u16| {
+        usize::from(*n)
+            .checked_sub(1)
+            .and_then(|at| verses.get(at))
+            .is_some_and(|words| **words == *JOINED)
+    };
+    let first = (1..=verse).rev().find(|n| !joined(n)).unwrap_or(verse);
+    let last = (verse.saturating_add(1)..=VERSE_NUMBER_MAX)
+        .take_while(joined)
+        .last();
+    (first, last.unwrap_or(verse))
+}
+
 impl Text {
+    /// The passage with each part taking in the whole of any joined verses it starts or ends in.
+    pub fn widened(&self, passage: &Passage) -> Passage {
+        let wide = |chapter: Number, verses: Option<Verses>| {
+            let (Some(all), Some(Verses { first, last })) =
+                (self.chapter(passage.book, chapter.get()), verses)
+            else {
+                return verses;
+            };
+            let number = |n: u16, or: Number| Number::try_from(n).unwrap_or(or);
+            Some(Verses {
+                first: number(printed(all, first.get()).0, first),
+                last: number(printed(all, last.get()).1, last),
+            })
+        };
+        let mut widened = passage.clone();
+        widened.verses = wide(passage.chapter, passage.verses);
+        for part in &mut widened.more {
+            part.verses = wide(part.chapter, part.verses);
+        }
+        if widened != *passage {
+            // "John 1:4, 5" names one joined verse twice.
+            let mut before = PassagePart {
+                chapter: widened.chapter,
+                verses: widened.verses,
+            };
+            widened.more.retain(|part| {
+                let again = *part == before;
+                before = *part;
+                !again
+            });
+        }
+        widened
+    }
+
     /// The verses of one chapter, counting chapters from 1.
     pub fn chapter(&self, book: Book, chapter: u16) -> Option<&[Box<str>]> {
         let chapters = self.books.get(books::index(book))?.as_ref()?;
@@ -100,11 +161,10 @@ impl Text {
                 .flatten()
                 .zip(1_u16..)
                 .flat_map(move |(verses, chapter)| {
-                    verses
-                        .iter()
-                        .zip(1_u16..)
-                        .filter(|(text, _)| !text.is_empty())
-                        .map(move |(text, verse)| (info.book, chapter, verse, &**text))
+                    (1..)
+                        .zip(verses)
+                        .filter_map(|(verse, _)| Some((verse, words(verses, verse)?)))
+                        .map(move |(verse, text)| (info.book, chapter, verse, text))
                 })
         })
     }
@@ -118,11 +178,11 @@ impl Text {
     }
 
     /// Keeps a name the translation gives a book, such as "Juan" or "요한복음"; the first one kept
-    /// is how its references show the book. One that isn't a name is left out, and so is one the
-    /// English names already find, so an English translation's "Psalms" keeps the label "Psalm".
+    /// is how its references show the book. One that isn't a name is left out, and so is one of the
+    /// book's English names, so an English translation's "Psalms" keeps the label "Psalm".
     pub fn add_name(&mut self, book: Book, name: &str) {
         let name = name.split_whitespace().collect::<Vec<_>>().join(" ");
-        if !name_ok(&name) || books::by_name(&name, &[]) == Some(book) {
+        if !name_ok(&name) || books::is_english(book, &name) {
             return;
         }
         if self.names.len() < CANON.len() {
@@ -151,13 +211,14 @@ impl Text {
             .map_or(books::name(book), |name| &**name)
     }
 
-    /// Adds one verse. Its words are cleaned of runs of spaces; a verse given twice is an error,
-    /// except a later part of one, such as 3b, which `part` adds after the words it has.
+    /// Adds one verse, or several joined as one, by its first and last numbers. Its words are
+    /// cleaned of runs of spaces; a verse given twice is an error, except a later part of one, such
+    /// as 3b, which `part` adds after the words it has.
     pub fn insert(
         &mut self,
         book: Book,
         chapter: u16,
-        verse: u16,
+        (verse, last): (u16, u16),
         words: &str,
         part: bool,
     ) -> Result<(), InsertError> {
@@ -189,6 +250,7 @@ impl Text {
         };
         let chapters = chapters.get_or_insert_with(Vec::new);
         let (chapter, verse) = (usize::from(chapter), usize::from(verse));
+        let last = usize::from(last.min(VERSE_NUMBER_MAX)).max(verse);
         // A chapter without verses is stored as one empty verse, so it counts as one.
         if chapters.len() < chapter {
             self.slots += chapter - chapters.len();
@@ -200,15 +262,20 @@ impl Text {
         let Some(verses) = chapters.get_mut(chapter - 1) else {
             return Err(InsertError::Number);
         };
-        if verses.len() < verse {
-            self.slots += verse - verses.len().max(1);
+        if verses.len() < last {
+            self.slots += last - verses.len().max(1);
             if self.slots > VERSES_MAX {
                 return Err(InsertError::TooMany);
             }
-            verses.resize(verse, Box::from(""));
+            verses.resize(last, Box::from(""));
+        }
+        for slot in verses.get_mut(verse..last).unwrap_or_default() {
+            if slot.is_empty() {
+                *slot = JOINED.into();
+            }
         }
         match verses.get_mut(verse - 1) {
-            Some(slot) if slot.is_empty() => {
+            Some(slot) if slot.is_empty() || **slot == *JOINED => {
                 *slot = words.into();
                 Ok(())
             }
