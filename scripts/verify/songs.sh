@@ -8,10 +8,10 @@
 # gives it a background picture and sees it behind the words, deletes the picture and sees the song still go live on
 # the theme's colour, gives it a background video and sees it play and loop behind the words, carry on to the next
 # slide and stop when other words go
-# live, updates its theme and arrangement, then checks that an unknown arrangement section, two named arrangements
+# live, updates its theme and arrangement, sees `song update --was` refuse a song changed since it was read, then checks that an unknown arrangement section, two named arrangements
 # with one name, an empty one or one naming a missing section, repeated or badly formed section ids, an empty section,
 # CCLI 0, too many sections, bidi characters in a title or words, unknown or repeated keys, an id differing from the
-# path and a body over 64 KiB are refused without quoting the input, that `library:read` alone can't add or delete,
+# path and a body over 4 MiB are refused without quoting the input, that `library:read` alone can't add or delete,
 # that an assistant reads, adds and deletes songs over MCP and a bad song is an error, that songs survive a restart,
 # that a hand-edited songs file is never overwritten, that a broken or symlinked songs file stops the engine with a
 # fix that quotes nothing from it, and that delete returns the song and a second delete exits 3
@@ -173,7 +173,7 @@ expect update-backdrop 0 '"background":"backdrop"' "song update gives the song a
 backdrop_frame backdrop
 [ "$(field "$evidence/cue-backdrop.json" live slide background 2>/dev/null)" = backdrop ] && near "$(field "$evidence/frame-backdrop.json" background 2>/dev/null)" c03020 && [ "$(field "$evidence/frame-backdrop.json" ink_pixels 2>/dev/null)" -gt 4000 ] \
   && ok "the song's background picture shows behind its words: $(cat "$evidence/frame-backdrop.json")" || fail "the song's background: $(head -c 300 "$evidence/cue-backdrop.json") $(cat "$evidence/frame-backdrop.json")"
-expect delete-backdrop 0 "" "the background picture is deleted from the media library" media delete backdrop
+expect delete-backdrop 0 "" "the background picture is deleted from the media library" media delete backdrop --anyway
 backdrop_frame no-backdrop
 [ "$(field "$evidence/frame-no-backdrop.json" background 2>/dev/null)" = "#0b1d3a" ] && [ "$(field "$evidence/frame-no-backdrop.json" ink_pixels 2>/dev/null)" -gt 4000 ] \
   && ok "with its background picture deleted, the song still goes live, on the theme's colour" || fail "the song without its background: $(head -c 300 "$evidence/cue-no-backdrop.json") $(cat "$evidence/frame-no-backdrop.json")"
@@ -188,7 +188,7 @@ setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -y -f lav
 setup_to "$files/song-motion.json" python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["background"]="motion"; print(json.dumps(s))' "$files/song.json"
 expect import-motion 0 '"kind":"video"' "a video for a song's background imports into the media library" media import "$files/motion.mp4" --id motion
 expect update-motion 0 '"background":"motion"' "song update gives the song a moving background" song update "$files/song-motion.json"
-"$cli" live cue '{"kind":"song","song":"harbour-lights"}' --slide 2 > "$evidence/cue-motion.json" 2>> "$log"
+setup_to "$evidence/cue-motion.json" "$cli" live cue '{"kind":"song","song":"harbour-lights"}' --slide 2
 grep -qF '"video"' "$evidence/cue-motion.json" && fail "a moving background shows the video player: $(head -c 300 "$evidence/cue-motion.json")" || ok "a slide over a moving background is the song's slide, not a video the operator plays"
 first="$(moving motion-first)"
 wait_for "the background video to move on under the words" '[[ "$(moving motion-on)" =~ ^[0-9]+$ ]] && [ "$(moving motion-on)" -gt $((${first//[^0-9]/0} + 40)) ]' 'moving motion-on' \
@@ -241,6 +241,12 @@ expect cue-past 3 "(slide_not_found)" "cueing past the last slide exits 3, slide
 expect update 0 '"theme":"announcements"' "song update replaces the song" song update "$files/song-updated.json"
 "$cli" library slides '{"kind":"song","song":"harbour-lights"}' > "$evidence/slides-updated.json" 2>> "$log"
 [ "$(python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1]))["slides"]; print(len(s), s[0]["theme"], s[0]["text"].split(chr(10))[0])' "$evidence/slides-updated.json")" = "2 announcements Bring us in, bring us in" ] && ok "the updated song opens in its new arrangement and theme" || fail "updated slides: $(head -c 300 "$evidence/slides-updated.json")"
+setup python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["title"]="Harbour Lights Again"; json.dump(s, open(sys.argv[2], "w"))' "$files/song-updated.json" "$files/song-again.json"
+expect update-stale 4 "(song_changed)" "song update --was refuses to replace a song changed since it was read" song update "$files/song-again.json" --was "$files/song.json"
+expect update-kept 0 '"title":"Harbour Lights"' "the refused update changed nothing" song show harbour-lights
+setup_to "$files/song-read.json" "$cli" song show harbour-lights
+expect update-was 0 '"title":"Harbour Lights Again"' "song update --was replaces a song still as it was read" song update "$files/song-again.json" --was "$files/song-read.json"
+expect update-back 0 '"title":"Harbour Lights"' "song update without --was replaces it whatever it holds" song update "$files/song-updated.json"
 expect update-missing 3 "(song_not_found)" "updating a song the library lacks exits 3" song update "$files/other.json"
 
 port="$(field "$home/engine.json" port)"
@@ -276,9 +282,9 @@ code="$(api PUT /v1/library/songs/harbour-lights "$(cat "$files/other.json")" 12
 [ "$code" = 422 ] && grep -qF "must be the one in the path" "$evidence/api-12.json" && ok "an update whose body names another song is refused: 422" || fail "update with another id: $code $(head -c 300 "$evidence/api-12.json")"
 code="$(api GET "/v1/library/songs/..%2Fthemes" "" 13)"
 [ "$code" = 422 ] && ok "a song id that isn't one is refused: 422" || fail "odd id: $code $(head -c 300 "$evidence/api-13.json")"
-big="$(python3 -I -c 'print("x" * 70000)')"
-code="$(api POST /v1/library/songs "{\"id\":\"big\",\"title\":\"$big\"}" 14)"
-[ "$code" = 413 ] && ok "a body over 64 KiB is refused: 413" || fail "oversized body: $code"
+setup python3 -I -c 'import sys; open(sys.argv[1], "w").write("{\"id\":\"big\",\"title\":\"%s\"}" % ("x" * 4200000))' "$files/big.json"
+code="$(api POST /v1/library/songs "@$files/big.json" 14)"
+[ "$code" = 413 ] && ok "a body over 4 MiB is refused: 413" || fail "oversized body: $code"
 [ "$("$cli" song list | python3 -I -c 'import json,sys; print(" ".join(s["id"] for s in json.load(sys.stdin)["songs"]))')" = "harbour-lights" ] && ok "no refused request reached the library" || fail "the library changed after refusals"
 
 "$cli" tokens new "Lyrics laptop" --kind device --scope library:read > "$evidence/mint-reader.out" 2>&1
@@ -348,7 +354,7 @@ grep -qF "move it aside" "$evidence/engine-broken.log" && ! grep -qF "$marker" "
 setup cp "$files/real-songs.json" "$home/songs.json"
 start_engine third || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine-third.log")"; exit 1; }
 
-expect delete 0 '"id":"harbour-lights"' "song delete returns the deleted song" song delete harbour-lights
+expect delete 0 '"id":"harbour-lights"' "song delete returns the deleted song" song delete harbour-lights --anyway
 expect show-deleted 3 "(song_not_found)" "a deleted song is gone: exit 3" song show harbour-lights
 expect delete-again 3 "(song_not_found)" "deleting it again exits 3" song delete harbour-lights
 

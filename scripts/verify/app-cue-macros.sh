@@ -6,7 +6,8 @@
 # putting that same slide up again doesn't. The third slide's Back puts the second up without running its macro, so a
 # macro never sets off another. Then, with the operator app headless against it, picking Walk-in under Item options
 # stores it on the playlist item and the app's own click on the item's slide starts it, and picking Sermon as a slide's
-# Macro in the editor saves it on the engine's song
+# Macro in the editor saves it on the engine's song. Duplicate copies that slide with its macro, label and stage notes,
+# and duplicating the plain slide before it moves none of them
 # Paths: ^crates/app/ui/(app\.js|index\.html)$
 # Paths: ^crates/api/src/(songs|library|macros)\.rs$
 # Paths: ^crates/engine/src/(songs|macros)\.rs$
@@ -90,5 +91,15 @@ song() { "$cli" song show plain 2>> "$log" | python3 -I -c 'import json,sys; pri
 ask slide-macro 'd.$("#editBtn").click();await d.until(s=>s.canvas==="1920x1080");d.$$("#elist .erow")[1].click();await d.until(s=>s.field==="");const f=d.$("#edMacro");f.value="sermon";f.dispatchEvent(new Event("change"));await d.until(s=>s.saved==="Saved");'
 [ "$(song)" = '[[{"slide": 1, "macro": "sermon"}]]' ] && ok "picking Sermon as the second slide's Macro in the editor saves it on the engine's song" \
   || fail "the slide's macro pick: $(song) $(cat "$evidence/slide-macro.json")"
+
+# slides: the verse's words, then each slide's number with its macro, label and notes, as the engine has them.
+slides() { "$cli" song show plain 2>> "$log" | python3 -I -c '
+import json, sys
+verse = json.load(sys.stdin)["sections"][0]
+print(verse["text"].split("\n\n"), *[[one["slide"], one[key]] for lists, key in (("macros", "macro"), ("labels", "label"), ("notes", "note")) for one in verse.get(lists, [])])' 2>> "$log"; }
+ask duplicate 'const put=(at,v)=>{const f=d.$(at);f.value=v;f.dispatchEvent(new Event("input"))},twice=async(row,n)=>{d.$$("#elist .erow")[row].click();d.$("#dupSlide").click();await d.until(s=>d.$$("#elist .erow").length===n&&s.saved==="Saved")};put("#edLabel","Key change");put("#edNote","Band drops out");await d.until(s=>s.saved==="Saved");await twice(1,3);await twice(0,4)'
+[ "$(slides)" = "['One', 'One', 'Two', 'Two'] [2, 'sermon'] [3, 'sermon'] [2, 'Key change'] [3, 'Key change'] [2, 'Band drops out'] [3, 'Band drops out']" ] \
+  && ok "Duplicate copies a slide with its macro, label and stage notes, and leaves the other slides' own where they were" \
+  || fail "duplicating both slides: $(slides) $(cat "$evidence/duplicate.json")"
 
 finish

@@ -5,19 +5,22 @@
 # `/etc/passwd`, a text file, a repeated or climbing id, a missing name, an empty body and one declared over 4 GiB are
 # refused with nothing left behind. It checks that a picture's thumbnail is its page shrunk inside 640x360 with its
 # shape and colour kept, that a video's is its picture a second in past a black opening, that a missing item has none,
-# list, slides, delete, `library:read` reading thumbnails but refused import and delete, a restart, that `media
+# list, slides, delete, refused while something uses the item until told `--anyway`, `library:read` reading thumbnails but refused import and delete, a restart, that `media
 # missing` names a deleted item with the playlist cue, layout picture and macro step still naming it, and that `media
 # relink` points them all at another item while refusing an id the library holds, an item it lacks, a video for a
 # layout's picture and a `library:read` token, and that a GPL-configured or missing FFmpeg leaves the engine up and
 # refuses imports as `media_tools_missing`. It also checks that a three-page presentation opens as three pages, that a
 # half-done import is swept at start, and that a media file with an unknown key, a repeated id, the wrong page count,
-# a missing folder, a climbing id or no JSON stops the engine with a fix that quotes nothing from it. After the
+# a climbing id or no JSON stops the engine with a fix that quotes nothing from it, while an item whose folder is
+# missing is only left out until the folder is back. After the
 # security pass it also checks that a page comes from the stream that was checked, that a phone video or photo turned
 # a quarter is kept upright, that a blank name is refused, that twelve crawling uploads neither block an import nor let
 # a thirteenth in (`media_busy`), that a GPL ffprobe beside an LGPL ffmpeg is refused, a relative
 # `LIVEPRESENTER_FFMPEG_DIR` is refused before anything in the working folder runs, that an HFS+ home saves, and that
 # a media file claiming four billion pages or sizeless pages stops the engine. It also checks that on a disk full to
-# the last block, deleting a video frees its space and saves the library
+# the last block, deleting a video frees its space and saves the library.
+# A video plays only behind a whole slide: a song can't be added with one in a smaller box or updated so that a playing
+# one stops, while a song that already held one keeps it, and goes back after a delete with `--anyway`
 # Owns: ^crates/engine/src/server/media_routes\.rs$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -25,7 +28,7 @@
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/media.sh [--bin <dir>]: launches the built engine on a scratch home with the LGPL FFmpeg and drives the media library: importing generated images and video, refusing what isn't one, a GPL FFmpeg, a bad id and an oversized body, listing, slides, thumbnails, deleting, keeping the library across a restart, opening a presentation as its pages, a broken media file stopping the engine, turned phone media kept upright, a blank name, crawling uploads, a GPL ffprobe and an HFS+ home, and a delete on a full disk"
+usage="usage: scripts/verify/media.sh [--bin <dir>]: launches the built engine on a scratch home with the LGPL FFmpeg and drives the media library: importing generated images and video, refusing what isn't one, a GPL FFmpeg, a bad id and an oversized body, listing, slides, thumbnails, deleting, keeping the library across a restart, opening a presentation as its pages, a broken media file stopping the engine, an item whose folder is gone left out, turned phone media kept upright, a blank name, crawling uploads, a GPL ffprobe and an HFS+ home, and a delete on a full disk"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -100,7 +103,7 @@ near() { python3 -I -c 'import sys; a, b = (bytes.fromhex(x) for x in sys.argv[1
 make() { setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y "$@"; }
 make -f lavfi -i color=c=0xFF0000:s=640x360 -frames:v 1 "$files/red.png"
 make -f lavfi -i color=c=0x0000FF:s=5000x3000 -frames:v 1 -c:v mjpeg -q:v 3 "$files/wide.jpg"
-make -f lavfi -i color=c=0x00FF00:s=1280x720:r=30:d=2 -c:v h264_videotoolbox -b:v 2M "$files/green.mp4"
+make -f lavfi -i color=c=0x00FF00:s=1280x720:r=30:d=2 -vf scale=out_color_matrix=bt709 -c:v h264_videotoolbox -b:v 2M "$files/green.mp4"
 make -f lavfi -i testsrc=s=320x240:r=10:d=1 -c:v mpeg4 "$files/clip.avi"
 make -f lavfi -i "color=c=black:s=1280x720:r=30:d=2[a];color=c=0x0000FF:s=1280x720:r=30:d=2[b];[a][b]overlay=enable='gte(t,0.5)'" -c:v h264_videotoolbox -b:v 2M "$files/dusk.mp4"
 setup_to "$files/list.m3u8" printf '#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nfile:///etc/passwd\n#EXT-X-ENDLIST\n'
@@ -227,13 +230,17 @@ echo '[{"area":"live","type":"clear"},{"area":"live","type":"show_cue","cue":{"k
 [ "$(field "$evidence/missing-none.json" missing)" = "[]" ] && ok "media missing lists nothing while the library holds every item a playlist, layout or macro names" \
   || fail "media missing before a delete: $(head -c 300 "$evidence/missing-none.json") $(head -c 300 "$evidence/missing-none.err")"
 
-"$cli" media delete red > "$evidence/delete.json" 2> "$evidence/delete.err" && [ "$(field "$evidence/delete.json" id)" = red ] && [ ! -e "$home/media/red" ] \
+"$cli" media delete red > /dev/null 2> "$evidence/delete-used.err"
+code=$?
+[ "$code" = 4 ] && grep -qF "Red card is used by the playlist Service, the layout Card and the macro Opener" "$evidence/delete-used.err" && [ -e "$home/media/red" ] \
+  && ok "deleting an item in use exits 4 and names the playlist, layout and macro that use it" || fail "deleting an item in use: exit $code $(head -c 300 "$evidence/delete-used.err")"
+"$cli" media delete red --anyway > "$evidence/delete.json" 2> "$evidence/delete.err" && [ "$(field "$evidence/delete.json" id)" = red ] && [ ! -e "$home/media/red" ] \
   && ok "media delete removes the item and its folder" || fail "delete: $(head -c 300 "$evidence/delete.json") $(head -c 300 "$evidence/delete.err")"
 "$cli" media delete red > /dev/null 2> "$evidence/delete-again.err"
 code=$?
 [ "$code" = 3 ] && grep -qF "(media_not_found)" "$evidence/delete-again.err" && ok "deleting it again exits 3, media_not_found" || fail "a second delete: exit $code $(head -c 300 "$evidence/delete-again.err")"
 
-missing='[{"media": "red", "uses": [{"kind": "playlist", "playlist": "service", "at": 1}, {"kind": "layout", "layout": "card", "item": 1}, {"kind": "macro", "macro": "opener", "step": 1}]}]'
+missing='[{"media": "red", "kinds": ["image", "presentation"], "was": "image", "uses": [{"kind": "playlist", "playlist": "service", "at": 1}, {"kind": "layout", "layout": "card", "item": 1}, {"kind": "macro", "macro": "opener", "step": 1}]}]'
 "$cli" media missing > "$evidence/missing.json" 2> "$evidence/missing.err"
 [ "$(field "$evidence/missing.json" missing)" = "$missing" ] && ok "media missing names the deleted red and the playlist cue, layout picture and macro step that still name it" \
   || fail "media missing: $(head -c 400 "$evidence/missing.json") $(head -c 300 "$evidence/missing.err")"
@@ -264,6 +271,59 @@ print(relink["to"] == "wide" and len(relink["uses"]) == 3, after["missing"] == [
   "$evidence/relink.json" "$evidence/missing-after.json" "$evidence/relinked-playlist.json" "$evidence/relinked-layout.json" "$evidence/relinked-macros.json" 2>> "$log")"
 [ "$relinked" = "True True True True True" ] && ok "media relink red wide points the playlist cue, layout picture and macro step at wide, and nothing is missing after" \
   || fail "media relink: $relinked $(head -c 300 "$evidence/relink.json") $(head -c 300 "$evidence/relink.err")"
+
+# A song's own background, a picture on one of its slides and a macro's prop, all naming one picture that is then deleted.
+setup_to /dev/null "$cli" media import "$files/red.png" --id gone
+setup_to "$files/laden.json" echo '{"id":"laden","title":"Laden","background":"gone","sections":[{"id":"v1","text":"ONE\n\nTWO","looks":[{"slide":1,"items":[{"frame":{"x":0,"y":0,"width":400,"height":300},"content":{"kind":"media","media":"gone","fit":"fit"}}]}]}]}'
+setup_to /dev/null "$cli" song add "$files/laden.json"
+setup_to /dev/null "$cli" macro add badge Badge <<< '[{"area":"live","type":"show_prop","media":"gone"}]'
+setup_to /dev/null "$cli" media delete gone --anyway
+"$cli" media missing > "$evidence/missing-song.json" 2>> "$log"
+[ "$(field "$evidence/missing-song.json" missing 2>> "$log")" = '[{"media": "gone", "kinds": ["image"], "was": "image", "uses": [{"kind": "song", "song": "laden"}, {"kind": "slide", "song": "laden", "section": "v1", "slide": 1}, {"kind": "macro", "macro": "badge", "step": 0}]}]' ] \
+  && ok "media missing names a song's background, a slide's picture and a macro's prop" || fail "a song's missing media: $(head -c 500 "$evidence/missing-song.json")"
+"$cli" media relink gone green > /dev/null 2> "$evidence/relink-boxed.err" && fail "a video was relinked into a slide's box" \
+  || { grep -qF "green is a video, and a place naming gone takes a picture" "$evidence/relink-boxed.err" && ok "relinking them to a video is refused, saying why" || fail "relinking to a video: $(head -c 300 "$evidence/relink-boxed.err")"; }
+"$cli" media relink gone wide > /dev/null 2>> "$log"
+"$cli" song show laden > "$evidence/relinked-song.json" 2>> "$log"
+[ "$("$cli" media missing 2>> "$log")" = '{"missing":[]}' ] && [ "$(grep -o '"wide"' "$evidence/relinked-song.json" | wc -l | tr -d ' ')" = 2 ] \
+  && ok "relinking them to a picture mends the song, its slide and the macro" || fail "relinking the song: $(head -c 400 "$evidence/relinked-song.json")"
+
+# dusk is black for its first half second, then blue, so a box holding its first frame alone stays black.
+boxed() { setup_to "$files/$1.json" printf '{"id":"%s","title":"%s","sections":[{"id":"v1","text":"ONE","looks":[{"slide":0,"items":[{"frame":{"x":0,"y":0,"width":%s,"height":%s},"content":{"kind":"media","media":"boxed-dusk","fit":"fill"}}]}]}]}' "$1" "$1" "$2" "$3"; }
+boxed held 400 300
+# Added while the library holds no such item, held is as a song saved before boxes were checked.
+setup_to /dev/null "$cli" song add "$files/held.json"
+setup_to /dev/null "$cli" media import "$files/dusk.mp4" --id boxed-dusk
+boxed small 400 300
+boxed full 1920 1080
+"$cli" song add "$files/small.json" > /dev/null 2> "$evidence/boxed.err" && fail "a video went into a small slide box, where it never plays" \
+  || { grep -qF "boxed-dusk is a video" "$evidence/boxed.err" && ok "a video in a small box on a song slide is refused, saying where one goes" || fail "a video in a box: $(head -c 300 "$evidence/boxed.err")"; }
+setup_to /dev/null "$cli" song add "$files/full.json"
+"$cli" live cue '{"kind":"song","song":"full"}' > /dev/null 2>> "$log"
+moved() { "$cli" frame --out "$evidence/boxed-full.png" > /dev/null 2>> "$log" && near "$(band "$evidence/boxed-full.png" top)" 0000ff; }
+wait_for --within 20 "the full-screen video to move off its first frame" moved
+moved && ok "a video filling the screen behind a slide's words plays" || fail "a full-screen video stayed on its first frame: $(band "$evidence/boxed-full.png" top)"
+setup_to /dev/null "$cli" live clear
+stored() { "$cli" song show "$1" 2>> "$log"; }
+was="$(stored full)"
+boxed full 1900 1060
+setup_to "$files/restacked.json" sed 's/"items":\[/&{"frame":{"x":0,"y":0,"width":400,"height":300},"content":{"kind":"shape","shape":"rectangle","fill":"#000000","opacity":50}},/; s/1900/1920/; s/1060/1080/' "$files/full.json"
+for change in full restacked; do
+  "$cli" song update "$files/$change.json" > /dev/null 2> "$evidence/boxed-$change.err"
+  code=$?
+  [ "$code" = 1 ] && grep -qF "boxed-dusk is a video" "$evidence/boxed-$change.err" && [ "$(stored full)" = "$was" ] \
+    && ok "a playing video can't be updated into a box where it would stop ($change), and the song stays as it was" || fail "updating a playing video's box ($change): exit $code $(head -c 300 "$evidence/boxed-$change.err")"
+done
+setup_to "$files/held-words.json" sed 's/"text":"ONE"/"text":"TWO"/' "$files/held.json"
+"$cli" song update "$files/held-words.json" > /dev/null 2> "$evidence/held-words.err" && ok "a song already holding a video in a small box can still have its words changed" || fail "a held box's words: $(head -c 300 "$evidence/held-words.err")"
+was="$(stored held)"
+setup_to "$files/held-gone.json" "$cli" song delete held
+"$cli" song add "$files/held-gone.json" > /dev/null 2> "$evidence/held-plain.err"
+grep -qF "to put back a song that already held it there, pass anyway" "$evidence/held-plain.err" && ok "adding it again says how to put it back" || fail "adding it again: $(head -c 300 "$evidence/held-plain.err")"
+"$cli" song add "$files/held-gone.json" --anyway > /dev/null 2> "$evidence/held-back.err"
+[ -n "$was" ] && [ "$(stored held)" = "$was" ] && ok "and with --anyway a deleted song goes back as it was" || fail "putting a deleted song back: $(head -c 300 "$evidence/held-back.err")"
+for song in held laden full; do setup_to /dev/null "$cli" song delete "$song"; done
+for media in gone boxed-dusk; do "$cli" media delete "$media" --anyway > /dev/null 2>> "$log"; done
 
 stop_engine
 start_engine "$home" "$ffmpeg_cache/bin" engine-restart
@@ -400,11 +460,29 @@ start_engine "$deck" "$ffmpeg_cache/bin" engine-deck
 [ ! -e "$deck/media/.import-0123456789abcdef0123456789abcdef" ] && ok "an import a crash left half-done is swept away at start" || fail "a half-done import survived a start"
 stop_engine
 
+gone="$scratch/gone-home"
+library "$gone" "{\"media\":[$(item a "Kept away" image 1),$(item b Here image 1),$(item c Spare image 1)]}"
+setup mv "$gone/media/a" "$scratch/a-away"
+ids() { "$cli" --home "$gone" media list 2>> "$log" | python3 -I -c 'import json,sys; print(",".join(sorted(m["id"] for m in json.load(sys.stdin)["media"])))' 2>> "$log"; }
+start_engine "$gone" "$ffmpeg_cache/bin" engine-gone
+without="$(ids)"
+"$cli" --home "$gone" playlist create service "Service" > /dev/null 2>> "$log"
+"$cli" --home "$gone" playlist add service '{"kind":"media","media":"a"}' > /dev/null 2>> "$log"
+"$cli" --home "$gone" media missing > "$evidence/missing-away.json" 2>> "$log"
+"$cli" --home "$gone" media delete c > /dev/null 2>> "$log"
+stop_engine
+setup mv "$scratch/a-away" "$gone/media/a"
+start_engine "$gone" "$ffmpeg_cache/bin" engine-back
+python3 -I -c 'import json,sys; sys.exit([(m["media"], m["was"]) for m in json.load(open(sys.argv[1]))["missing"]] != [("a", "image")])' "$evidence/missing-away.json" \
+  && ok "an item whose folder is gone is listed as missing with the kind it was" || fail "missing with a's folder gone: $(head -c 300 "$evidence/missing-away.json")"
+[ "$without" = b,c ] && [ "$(ids)" = a,b ] \
+  && ok "an item whose folder is gone is left out, and is back once its folder is, even after a change in between" || fail "with a's folder gone the library held '$without', and '$(ids)' once it was back"
+stop_engine
+
 broken() {
   local name="$1" body="$2" what="$3"
   local bad="$scratch/broken-$name"
   library "$bad" "$body"
-  [ -n "${4:-}" ] && rm -rf "${bad:?}/media/${4:?}"
   "$engine" --home "$bad" > "$evidence/broken-$name.log" 2>&1 &
   local pid=$!
   if ! wait_gone "$pid"; then
@@ -419,7 +497,6 @@ broken unknown-key "{\"media\":[{\"id\":\"a\",\"name\":\"Secret\",\"kind\":\"ima
 broken twice "{\"media\":[$(item a Secret image 1),$(item a Secret image 1)]}" "an id listed twice"
 broken no-pages "{\"media\":[$(item a Secret presentation 0)]}" "a presentation with no pages"
 broken many-pages "{\"media\":[$(item a Secret image 2)]}" "an image with two pages"
-broken folder-gone "{\"media\":[$(item a Secret image 1)]}" "an item whose folder is gone" a
 broken climbing "{\"media\":[$(item ../tokens Secret image 1)]}" "an id that climbs out of the media folder"
 broken not-json "Secret {" "a file that isn't JSON"
 broken pages-max "{\"media\":[$(item a Secret presentation 4294967295)]}" "a presentation claiming four billion pages"

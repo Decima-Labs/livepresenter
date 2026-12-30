@@ -93,6 +93,7 @@ struct Output {
     uint64_t completed;
     bool sound = false;
     std::vector<int32_t> samples{};
+    uint64_t checked = 0;
 };
 
 std::vector<Device> devices;
@@ -492,21 +493,32 @@ LP_EXPORT int32_t lp_dl_profile_get(uint32_t index, lp_dl_profile *out) {
 
 LP_EXPORT int32_t lp_dl_profile_activate(uint64_t group_id, uint32_t profile_id) {
     return guarded([&] {
-        int32_t error = LP_DL_OK;
-        auto profiles_of = manager(group_id, &error);
-        if (error != LP_DL_OK) return error;
-        Ref<IDeckLinkProfile> profile;
-        if (!known_profile(profile_id) || !profiles_of || profiles_of->GetProfile(profile_id, profile.out()) != S_OK) {
-            return LP_DL_ERR_UNSUPPORTED;
+        int32_t found = enumerate();
+        if (found < 0) return found;
+        found = LP_DL_ERR_OUT_OF_RANGE;
+        // A profile changes only the sub-devices on the same connectors, so each pair of a Duo 2 or Quad 2
+        // takes its own.
+        for (Device &device : devices) {
+            if (device.info.group_id != group_id) continue;
+            if (found == LP_DL_ERR_OUT_OF_RANGE) found = LP_DL_ERR_UNSUPPORTED;
+            auto profiles_of = query<IDeckLinkProfileManager>(device.link.get(), IID_IDeckLinkProfileManager);
+            Ref<IDeckLinkProfile> profile;
+            if (!known_profile(profile_id) || !profiles_of ||
+                profiles_of->GetProfile(profile_id, profile.out()) != S_OK) {
+                continue;
+            }
+            found = LP_DL_OK;
+            bool active = false;
+            if (profile->IsActive(&active) == S_OK && active) continue;
+            ProfileWait *waiting = new ProfileWait();
+            bool changed = profiles_of->SetCallback(waiting) == S_OK && profile->SetActive() == S_OK &&
+                           (waiting->wait(std::chrono::seconds(10)) ||
+                            (profile->IsActive(&active) == S_OK && active));
+            profiles_of->SetCallback(nullptr);
+            waiting->Release();
+            if (!changed) return LP_DL_ERR_FAILED;
         }
-        bool active = false;
-        if (profile->IsActive(&active) == S_OK && active) return LP_DL_OK;
-        ProfileWait *waiting = new ProfileWait();
-        bool changed = profiles_of->SetCallback(waiting) == S_OK && profile->SetActive() == S_OK &&
-                       waiting->wait(std::chrono::seconds(10));
-        profiles_of->SetCallback(nullptr);
-        waiting->Release();
-        return changed ? LP_DL_OK : LP_DL_ERR_FAILED;
+        return found;
     });
 }
 
@@ -514,6 +526,14 @@ LP_EXPORT int32_t lp_dl_output_health(uint64_t persistent_id, lp_dl_health *out)
     return guarded([&] {
         Output *output = running(persistent_id);
         if (output == nullptr || out == nullptr) return LP_DL_ERR_FAILED;
+        // A card that is gone only says so when it is handed a frame, so one that got none since the last
+        // reading is handed the frame it holds again.
+        IDeckLinkVideoFrame *held = output->conversion ? output->converted.get() : output->bgra.get();
+        if (output->completed > 0 && output->checked == output->completed &&
+            output->output->DisplayVideoFrameSync(held) != S_OK) {
+            return LP_DL_ERR_FAILED;
+        }
+        output->checked = output->completed;
         memset(out, 0, sizeof *out);
         // DisplayVideoFrameSync reports no completions, so a frame it accepted counts as shown on time,
         // and the card never says which frames were late or dropped.

@@ -159,6 +159,7 @@ impl BibleTool {
                                 verses_per_slide,
                                 theme,
                                 parallel,
+                                background: None,
                                 transition: None,
                                 advance_s: None,
                             };

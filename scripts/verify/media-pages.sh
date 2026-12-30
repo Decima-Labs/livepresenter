@@ -69,7 +69,7 @@ cue() { "$cli" live cue "{\"kind\":\"media\",\"media\":\"$1\"}" > "$evidence/cue
 
 make -f lavfi -i color=c=0xFF0000:s=640x360 -frames:v 1 "$files/wide.png"
 make -f lavfi -i color=c=0x0000FF:s=360x640 -frames:v 1 "$files/tall.png"
-make -f lavfi -i color=c=0x00FF00:s=1280x720:r=30:d=2 -c:v h264_videotoolbox -b:v 2M "$files/green.mp4"
+make -f lavfi -i color=c=0x00FF00:s=1280x720:r=30:d=2 -vf scale=out_color_matrix=bt709 -c:v h264_videotoolbox -b:v 2M "$files/green.mp4"
 make -f lavfi -i color=c=0xFFFF00:s=16x9 -frames:v 1 "$files/small.png"
 make -f lavfi -i color=c=0xFFFFFF:s=640x360 -frames:v 1 -pix_fmt gray "$files/gray.png"
 
