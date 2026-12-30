@@ -133,6 +133,9 @@ pub(super) fn showing(shared: &Shared, screens: &Screens) -> Option<(String, Str
                 && screens.look.stage == look.stage
                 && screens.stage_layout == look.stage_layout
                 && screens.stage_two_layout == look.stage_two_layout
+                && screens.audience_screens == look.audience_screens
+                && screens.audience_theme == look.audience_theme
+                && screens.stream_theme == look.stream_theme
         })
         .map(|look| (look.id.to_string(), String::from(look.name)))
         .or_else(|| {

@@ -17,6 +17,21 @@ pub fn looks(engine: tauri::State<'_, Engine>) -> Result<ScreenLookList, Fault> 
     Ok(engine.client()?.looks()?)
 }
 
+#[tauri::command(async)]
+pub fn audience_screen_add(
+    engine: tauri::State<'_, Engine>,
+    id: String,
+    name: String,
+) -> Result<livepresenter_api::State, Fault> {
+    let add = livepresenter_api::screens::AddAudienceScreen {
+        id: livepresenter_api::library::ScreenId::try_from(id)
+            .map_err(|error| refused(&error.to_string()))?,
+        name: livepresenter_api::library::Label::try_from(name)
+            .map_err(|error| refused(&error.to_string()))?,
+    };
+    Ok(engine.client()?.audience_screen_add(&add)?)
+}
+
 /// Stores `look` as `stage_layout_save` stores a stage layout: a new one takes the first id from
 /// its name that neither a built-in look nor a stored one has, and an opened one is stored only
 /// while the engine still holds it as it was opened.

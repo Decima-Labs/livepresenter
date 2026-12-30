@@ -194,6 +194,7 @@ macro_rules! handler {
             looks::looks,
             looks::look_save,
             looks::look_delete,
+            looks::audience_screen_add,
             updates::update_status,
             updates::update_check,
             updates::update_install,

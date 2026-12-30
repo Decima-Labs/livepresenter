@@ -381,6 +381,9 @@ fn steps(have: &LiveState, want: &LiveState) -> Vec<(&'static str, LiveCmd)> {
                 audience_languages: Some(audience_languages),
                 stage_languages: Some(stage_languages),
                 words_cleared: Some(here.look.words_cleared),
+                audience_screens: Some(there.audience_screens.clone()),
+                audience_theme: there.audience_theme.clone(),
+                stream_theme: there.stream_theme.clone(),
             }),
         ));
     }

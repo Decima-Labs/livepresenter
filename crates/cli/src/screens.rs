@@ -121,6 +121,29 @@ pub enum ScreensAction {
         #[arg(long)]
         off: bool,
     },
+    /// Extra audience screens, each with its own layers and theme
+    #[command(subcommand)]
+    Audience(AudienceScreenAction),
+}
+
+#[derive(Debug, Clone, Subcommand)]
+pub enum AudienceScreenAction {
+    /// List the extra audience screens as JSON
+    List,
+    /// Add an audience screen
+    Add { id: String, name: String },
+    /// Take an audience screen away
+    Delete { id: String },
+    /// Save an extra audience screen as a PNG
+    Frame { id: String },
+    /// Put an extra audience screen in a window, or nowhere
+    Display {
+        id: String,
+        #[arg(long, conflicts_with = "off")]
+        window: bool,
+        #[arg(long)]
+        off: bool,
+    },
 }
 
 #[derive(Debug, Clone, Copy, ValueEnum)]
@@ -184,6 +207,7 @@ pub fn run(action: ScreensAction, client: &Client) -> Result<String> {
         ScreensAction::Pattern {
             screen, pattern, ..
         } => (screen, pattern),
+        ScreensAction::Audience(action) => return audience(action, client),
     };
     let screen = match screen {
         PatternScreen::Audience => ScreenName::Audience,
@@ -214,6 +238,9 @@ pub fn look(args: &LookArgs, client: &Client) -> Result<String> {
         audience_languages: args.audience_languages.map(Languages::from),
         stage_languages: args.stage_languages.map(Languages::from),
         words_cleared: None,
+        audience_screens: None,
+        audience_theme: None,
+        stream_theme: None,
     };
     if change == SetLook::default() {
         bail!(
@@ -263,6 +290,42 @@ pub fn frame(screen: Screen, settled: bool, client: &Client) -> Result<Vec<u8>> 
     })
 }
 
+fn audience(action: AudienceScreenAction, client: &Client) -> Result<String> {
+    Ok(match action {
+        AudienceScreenAction::List => serde_json::to_string(&client.audience_screens()?)?,
+        AudienceScreenAction::Add { id, name } => {
+            let add = livepresenter_api::screens::AddAudienceScreen {
+                id: livepresenter_api::library::ScreenId::try_from(id)?,
+                name: livepresenter_api::library::Label::try_from(name)?,
+            };
+            serde_json::to_string(&client.audience_screen_add(&add)?)?
+        }
+        AudienceScreenAction::Delete { id } => serde_json::to_string(
+            &client.audience_screen_delete(&livepresenter_api::library::ScreenId::try_from(id)?)?,
+        )?,
+        AudienceScreenAction::Frame { id } => {
+            let png = client.audience_screen_frame(
+                &livepresenter_api::library::ScreenId::try_from(id)?,
+                false,
+                None,
+            )?;
+            format!("{} bytes", png.len())
+        }
+        AudienceScreenAction::Display { id, window, off } => {
+            let id = livepresenter_api::library::ScreenId::try_from(id)?;
+            let choice = livepresenter_api::displays::AudienceScreenChoice {
+                id: id.clone(),
+                placement: if off || !window {
+                    livepresenter_api::displays::Placement::Off
+                } else {
+                    livepresenter_api::displays::Placement::Window
+                },
+            };
+            serde_json::to_string(&client.audience_screen_choose(&choice)?)?
+        }
+    })
+}
+
 fn layers(given: &str) -> Result<Layers, String> {
     let mut layers = Layers {
         slide: false,
@@ -270,6 +333,7 @@ fn layers(given: &str) -> Result<Layers, String> {
         message: false,
         props: false,
         lower_third: false,
+        announcements: false,
     };
     if given == "none" {
         return Ok(layers);
@@ -281,9 +345,10 @@ fn layers(given: &str) -> Result<Layers, String> {
             "message" => &mut layers.message,
             "props" => &mut layers.props,
             "lower-third" => &mut layers.lower_third,
+            "announcements" => &mut layers.announcements,
             _ => {
                 return Err(
-                    "name slide, media, message, props and lower-third, joined by commas, or none"
+                    "name slide, media, message, props, lower-third and announcements, joined by commas, or none"
                         .into(),
                 );
             }

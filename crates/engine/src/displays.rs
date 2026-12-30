@@ -38,6 +38,17 @@ pub struct Kept {
     pub stage_two: KeptPlacement,
     #[serde(default = "off")]
     pub stream: KeptPlacement,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audience_screens: Vec<ExtraKept>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ExtraKept {
+    pub id: livepresenter_api::library::ScreenId,
+    pub name: livepresenter_api::library::Label,
+    #[serde(default = "off")]
+    pub placement: KeptPlacement,
 }
 
 impl Default for Kept {
@@ -47,6 +58,7 @@ impl Default for Kept {
             stage: off(),
             stage_two: off(),
             stream: off(),
+            audience_screens: Vec::new(),
         }
     }
 }
@@ -482,6 +494,66 @@ impl Kept {
         };
         ScreenDisplay {
             screen,
+            chosen,
+            shown,
+            on,
+            full_screen,
+        }
+    }
+
+    #[must_use]
+    pub fn extra_plan(&self, extra: &ExtraKept, displays: &[Display]) -> Plan {
+        match &extra.placement {
+            KeptPlacement::Unchosen | KeptPlacement::Window => Plan::Window,
+            KeptPlacement::Off => Plan::Hidden,
+            KeptPlacement::Display {
+                display,
+                full_screen,
+            } => displays
+                .iter()
+                .find(|now| now.id == display.id)
+                .map_or(Plan::Hidden, |found| Plan::On {
+                    display: found.id.clone(),
+                    full_screen: *full_screen,
+                }),
+        }
+    }
+
+    #[must_use]
+    pub fn extra_report(
+        &self,
+        extra: &ExtraKept,
+        displays: &[Display],
+    ) -> livepresenter_api::displays::AudienceScreenDisplay {
+        let chosen = match &extra.placement {
+            KeptPlacement::Unchosen | KeptPlacement::Window => {
+                livepresenter_api::displays::Chosen::Window
+            }
+            KeptPlacement::Off => livepresenter_api::displays::Chosen::Off,
+            KeptPlacement::Display {
+                display,
+                full_screen,
+            } => {
+                let found = displays.iter().find(|now| now.id == display.id);
+                livepresenter_api::displays::Chosen::Display {
+                    display: found.map_or_else(|| display.id.clone(), |d| d.id.clone()),
+                    name: display.name.clone(),
+                    full_screen: *full_screen,
+                    connected: found.is_some(),
+                }
+            }
+        };
+        let (shown, on, full_screen) = match self.extra_plan(extra, displays) {
+            Plan::Hidden => (false, None, false),
+            Plan::Window => (true, None, false),
+            Plan::On {
+                display,
+                full_screen,
+            } => (true, Some(display), full_screen),
+        };
+        livepresenter_api::displays::AudienceScreenDisplay {
+            id: extra.id.clone(),
+            name: extra.name.clone(),
             chosen,
             shown,
             on,

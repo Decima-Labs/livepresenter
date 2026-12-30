@@ -339,6 +339,53 @@ impl Client {
         self.get_json(routes::SCREEN_DISPLAYS)
     }
 
+    pub fn audience_screens(&self) -> Result<State, ClientError> {
+        self.get_json(routes::AUDIENCE_SCREENS)
+    }
+
+    pub fn audience_screen_add(
+        &self,
+        add: &crate::screens::AddAudienceScreen,
+    ) -> Result<State, ClientError> {
+        self.post_json(routes::AUDIENCE_SCREENS, add)
+    }
+
+    pub fn audience_screen_choose(
+        &self,
+        choice: &crate::displays::AudienceScreenChoice,
+    ) -> Result<State, ClientError> {
+        Ok(accept(
+            self.authorized(self.agent.put(format!(
+                "{}{}",
+                self.base,
+                routes::AUDIENCE_SCREEN.replace("{id}", &choice.id.to_string())
+            )))
+            .send_json(choice)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
+    pub fn audience_screen_delete(
+        &self,
+        id: &crate::library::ScreenId,
+    ) -> Result<State, ClientError> {
+        self.delete_json(&routes::AUDIENCE_SCREEN.replace("{id}", &id.to_string()))
+    }
+
+    pub fn audience_screen_frame(
+        &self,
+        id: &crate::library::ScreenId,
+        settled: bool,
+        wide: Option<u32>,
+    ) -> Result<Vec<u8>, ClientError> {
+        self.png(&frame_path(
+            &routes::AUDIENCE_SCREEN_FRAME.replace("{id}", &id.to_string()),
+            settled,
+            wide,
+        ))
+    }
+
     /// Puts a screen on a display, in a window, or nowhere, and keeps the choice.
     pub fn screen_display_choose(
         &self,

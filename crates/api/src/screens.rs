@@ -28,6 +28,9 @@ pub struct Layers {
     /// The lower third, where it was put; shown when left out, as before lower thirds.
     #[serde(default = "shown")]
     pub lower_third: bool,
+    /// The announcements layer; hidden when left out, as before announcements were a layer.
+    #[serde(default)]
+    pub announcements: bool,
 }
 
 fn shown() -> bool {
@@ -42,6 +45,7 @@ impl Default for Layers {
             message: true,
             props: true,
             lower_third: true,
+            announcements: false,
         }
     }
 }
@@ -130,7 +134,7 @@ pub struct Look {
 }
 
 /// Changes part of the look; a screen left out keeps what it shows.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetLook {
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -147,6 +151,12 @@ pub struct SetLook {
     /// up, or puts them back. Left out, naming a screen's layers puts back that screen's words.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub words_cleared: Option<WordsCleared>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience_screens: Option<Vec<AudienceScreen>>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience_theme: Option<crate::theme::ThemeId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_theme: Option<crate::theme::ThemeId>,
 }
 
 impl Look {
@@ -367,11 +377,42 @@ pub struct SetTransition {
     pub ms: Option<TransitionMs>,
 }
 
+/// One more audience screen besides the room and the stream: its layers and, when set, its theme.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AudienceScreen {
+    pub id: crate::library::ScreenId,
+    pub name: crate::library::Label,
+    pub layers: Layers,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub theme: Option<crate::theme::ThemeId>,
+}
+
+/// The most extra audience screens a church can add beside the room and the stream.
+pub const AUDIENCE_SCREENS_MAX: usize = 6;
+
+/// Adds an extra audience screen, which starts showing every layer the room shows.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AddAudienceScreen {
+    pub id: crate::library::ScreenId,
+    pub name: crate::library::Label,
+}
+
 /// How the screens stand now.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Screens {
     pub look: Look,
+    /// Extra audience screens, each with its own layers and theme; empty when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audience_screens: Vec<AudienceScreen>,
+    /// The theme the audience screen's words use; the song's or the church's when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience_theme: Option<crate::theme::ThemeId>,
+    /// The theme the stream screen's words use; the settings stream theme when left out.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_theme: Option<crate::theme::ThemeId>,
     /// How the audience and stream screens go from one slide to the next.
     #[serde(default)]
     pub transitions: Transitions,
@@ -1018,6 +1059,63 @@ pub(crate) fn add_paths(
                 "responses": ok,
             },
         }),
+    );
+    let extra_id = json!([{ "name": "id", "in": "path", "required": true, "schema": generator.subschema_for::<crate::library::ScreenId>().to_value() }]);
+    paths.insert(
+        routes::AUDIENCE_SCREENS.into(),
+        json!({
+            "get": {
+                "operationId": "audience_screens",
+                "summary": "List the extra audience screens, each with the layers and theme it shows",
+                "x-scope": "live:view",
+                "x-cli": "screens audience list",
+                "responses": ok,
+            },
+            "post": {
+                "operationId": "audience_screen_add",
+                "summary": "Add an audience screen that a look can send its own layers and theme to",
+                "x-scope": "outputs:admin",
+                "x-cli": "screens audience add",
+                "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<AddAudienceScreen>().to_value() } } },
+                "responses": ok,
+            },
+        }),
+    );
+    paths.insert(
+        routes::AUDIENCE_SCREEN.into(),
+        json!({
+            "put": {
+                "operationId": "audience_screen_choose",
+                "summary": "Put an extra audience screen on a display, in a window, or nowhere",
+                "x-scope": "outputs:admin",
+                "x-cli": "screens audience display",
+                "parameters": extra_id,
+                "requestBody": { "required": true, "content": { "application/json": { "schema": generator.subschema_for::<crate::displays::AudienceScreenChoice>().to_value() } } },
+                "responses": ok,
+            },
+            "delete": {
+                "operationId": "audience_screen_delete",
+                "summary": "Take an extra audience screen away; looks that named it keep their other screens",
+                "x-scope": "outputs:admin",
+                "x-cli": "screens audience delete",
+                "parameters": extra_id,
+                "responses": ok,
+            },
+        }),
+    );
+    paths.insert(
+        routes::AUDIENCE_SCREEN_FRAME.into(),
+        json!({ "get": {
+            "operationId": "audience_screen_frame",
+            "summary": "Capture an extra audience screen as it looks now",
+            "x-scope": "live:view",
+            "x-cli": "screens audience frame",
+            "parameters": extra_id.as_array().cloned().into_iter().flatten().chain(frame_queries().as_array().cloned().into_iter().flatten()).collect::<Vec<_>>(),
+            "responses": {
+                "200": { "description": "The frame", "content": { "image/png": { "schema": { "type": "string", "contentMediaType": "image/png" } } } },
+                "default": problems,
+            },
+        }}),
     );
     paths.insert(
         routes::SCREENS_IDENTIFY.into(),

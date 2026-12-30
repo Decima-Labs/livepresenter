@@ -121,6 +121,29 @@ pub struct Displays {
     /// The size every audience slide is drawn at: 1080 high, and as wide as the shape of the
     /// display the audience screen fills, or 1920 in a window.
     pub canvas: Canvas,
+    /// Extra audience screens and where each goes; empty when there are none.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audience_screens: Vec<AudienceScreenDisplay>,
+}
+
+/// An extra audience screen's name and where it goes.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AudienceScreenDisplay {
+    pub id: crate::library::ScreenId,
+    pub name: crate::library::Label,
+    pub chosen: Chosen,
+    pub shown: bool,
+    pub on: Option<String>,
+    pub full_screen: bool,
+}
+
+/// Puts an extra audience screen on a display, in a window, or nowhere.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct AudienceScreenChoice {
+    pub id: crate::library::ScreenId,
+    pub placement: Placement,
 }
 
 /// A canvas's size in pixels.

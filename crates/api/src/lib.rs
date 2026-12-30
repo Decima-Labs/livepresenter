@@ -95,6 +95,9 @@ pub mod routes {
     pub const SCREEN_PATTERN: &str = "/v1/screens/{screen}/pattern";
     pub const SCREENS_IDENTIFY: &str = "/v1/screens/identify";
     pub const SCREEN_DISPLAYS: &str = "/v1/screens/displays";
+    pub const AUDIENCE_SCREENS: &str = "/v1/screens/audience-screens";
+    pub const AUDIENCE_SCREEN: &str = "/v1/screens/audience-screens/{id}";
+    pub const AUDIENCE_SCREEN_FRAME: &str = "/v1/screens/audience-screens/{id}/frame.png";
     pub const AUDIO: &str = "/v1/audio";
     pub const AUDIO_PLAY: &str = "/v1/audio/play";
     pub const AUDIO_STOP: &str = "/v1/audio/stop";

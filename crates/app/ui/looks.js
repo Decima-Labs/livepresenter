@@ -113,6 +113,9 @@ function newLook() {
     id: "", name: "", place: 0, audience: { ...screens.look.audience }, stream: { ...screens.look.stream }, stage: screens.look.stage,
     ...(screens.stage_layout ? { stage_layout: screens.stage_layout } : {}),
     ...(screens.stage_two_layout ? { stage_two_layout: screens.stage_two_layout } : {}),
+    audience_screens: (screens.audience_screens ?? []).map((screen) => ({ ...screen, layers: { ...screen.layers } })),
+    ...(screens.audience_theme ? { audience_theme: screens.audience_theme } : {}),
+    ...(screens.stream_theme ? { stream_theme: screens.stream_theme } : {}),
   };
   $("#lookName").value = "";
   sheetError($("#lookFormErr"), null);
@@ -188,6 +191,12 @@ function renderLooks() {
   $("#lookFormLab").textContent = own.opened ? `Change ${own.opened.name}` : "New look";
   layerChecks($("#lookAudience"), draft.audience);
   layerChecks($("#lookStream"), draft.stream);
+  const extras = $("#lookScreens");
+  extras.replaceChildren(...(draft.audience_screens ?? []).map((screen) => {
+    const box = el("div", { className: "checks", role: "group", ariaLabel: `${screen.name} shows` });
+    layerChecks(box, screen.layers);
+    return el("div", { className: "field" }, el("span", { className: "lab" }, screen.name), box);
+  }));
   const stage = $("#lookStage");
   if (stage.options.length !== Object.keys(STAGE_SHOWS).length) {
     stage.replaceChildren(...Object.entries(STAGE_SHOWS).map(([value, words]) => el("option", { value }, words)));
@@ -207,7 +216,8 @@ async function saveLook() {
     look.id = idFor(look.name);
     look.place = Math.min(65535, Math.max(-1, ...ownLooks().map((one) => one.place)) + 1);
   }
-  for (const key of ["stage_layout", "stage_two_layout"]) if (!look[key]) delete look[key];
+  for (const key of ["stage_layout", "stage_two_layout", "audience_theme", "stream_theme"]) if (!look[key]) delete look[key];
+  if (!look.audience_screens?.length) delete look.audience_screens;
   own.busy = true;
   renderLooks();
   try {
@@ -254,6 +264,15 @@ async function deleteLook(look) {
   renderLooks();
 }
 
+$("#addScreenBtn")?.addEventListener("click", async () => {
+  const name = "Lobby";
+  const id = idFor(name + "-" + Date.now().toString(36));
+  try {
+    await invoke("audience_screen_add", { id, name });
+  } catch (fault) {
+    showError(faultText(fault));
+  }
+});
 $("#looksBtn").addEventListener("click", openLooks);
 $("#lookChipX").addEventListener("click", () => send({ area: "live", type: "use_look", look: "everything" }));
 $("#lookSave").addEventListener("click", saveLook);

@@ -340,6 +340,7 @@
         <p class="lead">Choose what each screen shows. Changes go out live, and nothing goes black while you change them.</p>
         <div class="row identify"><button class="btn sm" type="button" id="identifyBtn" title="Put each screen's and output's name on it for a few seconds">Identify screens</button><span class="small" id="identifyNote" role="status" hidden></span></div>
         <div class="screens" id="screenCards"></div>
+        <div class="row"><button class="btn sm" type="button" id="addScreenBtn">Add audience screen</button></div>
         <h2 class="fit-head">Adjust each output</h2>
         <p class="lead">Pick an output to line its picture up with a projector, change its colour, trim its edges, and choose what fills the space around it.</p>
         <div class="fits" id="outputFits"></div>
@@ -840,6 +841,7 @@
         <input class="input" id="lookName" aria-label="Look name" placeholder="Band out" maxlength="100" autocomplete="off" spellcheck="false">
         <div class="field"><span class="lab" id="lookAudienceHead">Audience screen</span><div class="checks" id="lookAudience" role="group" aria-labelledby="lookAudienceHead"></div></div>
         <div class="field"><span class="lab" id="lookStreamHead">Stream</span><div class="checks" id="lookStream" role="group" aria-labelledby="lookStreamHead"></div></div>
+        <div class="field" id="lookScreens"></div>
         <label class="field"><span class="lab">Stage screen shows</span><select class="input" id="lookStage"></select></label>
         <div class="lookpicks">
           <label class="field"><span class="lab">Stage layout</span><select class="input" id="lookStageLayout"></select></label>

@@ -39,7 +39,7 @@ const BOOKS = ("Gen:Genesis Exod:Exodus Lev:Leviticus Num:Numbers Deut:Deuterono
   + "1Pet:1_Peter 2Pet:2_Peter 1John:1_John 2John:2_John 3John:3_John Jude Rev:Revelation")
   .split(" ").map((entry) => { const [id, name = id] = entry.split(":"); return { id, name: name.replaceAll("_", " ") }; });
 
-const ALL_LAYERS = { slide: true, media: true, message: true, props: true, lower_third: true };
+const ALL_LAYERS = { slide: true, media: true, message: true, props: true, lower_third: true, announcements: false };
 const PLAIN_SCREENS = { look: { audience: ALL_LAYERS, stream: ALL_LAYERS, stage: "slides" }, frozen: false };
 
 const app = {
@@ -3609,7 +3609,7 @@ function renderScreenControls() {
 }
 
 function sameLayers(one, other) {
-  return Object.keys(LAYER_NAMES).every((layer) => one[layer] === other[layer]);
+  return Object.keys(LAYER_NAMES).every((layer) => !!one[layer] === !!other[layer]);
 }
 
 // Each picture on the props shelf is a tile, with every one up pressed. A prop put up from
@@ -10938,9 +10938,9 @@ function renderSync() {
   renderCloudStatus(status);
 }
 
-const LAYER_NAMES = { slide: "Slides", media: "Media", message: "Messages", props: "Props", lower_third: "Lower thirds" };
-const EVERY_LAYER = { slide: true, media: true, message: true, props: true, lower_third: true };
-const NO_LAYER = { slide: false, media: false, message: false, props: false, lower_third: false };
+const LAYER_NAMES = { slide: "Slides", media: "Media", message: "Messages", props: "Props", lower_third: "Lower thirds", announcements: "Announcements" };
+const EVERY_LAYER = { slide: true, media: true, message: true, props: true, lower_third: true, announcements: false };
+const NO_LAYER = { slide: false, media: false, message: false, props: false, lower_third: false, announcements: false };
 const WORDS_LAYERS = { ...NO_LAYER, slide: true, message: true, lower_third: true };
 // The four built-in looks: which layers the audience and stream screens each show. The stage keeps its own view.
 // The engine holds the same four; a church's own follow them, from looks.js.

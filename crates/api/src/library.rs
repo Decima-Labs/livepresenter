@@ -87,6 +87,14 @@ library_id!(MacroId, "a macro", "sermon");
 library_id!(LayoutId, "a layout", "welcome-card");
 library_id!(StageLayoutId, "a stage layout", "worship-band");
 library_id!(LookId, "a look", "band-out");
+library_id!(ScreenId, "an audience screen", "lobby");
+
+impl ScreenId {
+    #[must_use]
+    pub fn as_str(&self) -> &str {
+        &self.0
+    }
+}
 library_id!(BackupId, "a backup of the library", "20261202-093000");
 library_id!(
     MergeId,
