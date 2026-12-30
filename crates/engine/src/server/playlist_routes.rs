@@ -1,6 +1,7 @@
 //! The playlists' routes: a service's running order, built and reordered a cue at a time.
 
 use std::collections::BTreeSet;
+use std::sync::Arc;
 
 use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
 use axum::extract::{DefaultBodyLimit, Extension, Path, Query, State};
@@ -15,7 +16,7 @@ use livepresenter_api::playlists::{
 use livepresenter_api::{LIBRARY_BODY_MAX_BYTES, ProblemCode, Scope, routes};
 
 use super::macro_routes::unpointable;
-use super::song_routes::refused;
+use super::song_routes::{refused, saved};
 use super::touches::{Item, Stored, Touches, goes_on, refusal};
 use super::{Access, Shared, guarded, object_body, problem};
 use crate::shelf::StoreError;
@@ -120,8 +121,15 @@ async fn create(
         return refusal;
     }
     let none = BTreeSet::new();
-    unpointable(&shared, &caller, &macros(&playlist.items), &none)
-        .unwrap_or_else(|| logged(&caller, "created", shared.songs.playlist_create(playlist)))
+    if let Some(response) = unpointable(&shared, &caller, &macros(&playlist.items), &none) {
+        return response;
+    }
+    let songs = Arc::clone(&shared.songs);
+    logged(
+        &caller,
+        "created",
+        saved(move || songs.playlist_create(playlist)).await,
+    )
 }
 
 async fn remove(
@@ -131,7 +139,14 @@ async fn remove(
     id: Id,
 ) -> Response {
     match playlist_id(id.map(|Path(id)| id)) {
-        Ok(id) => logged(&caller, "deleted", shared.songs.playlist_delete(&id)),
+        Ok(id) => {
+            let songs = Arc::clone(&shared.songs);
+            logged(
+                &caller,
+                "deleted",
+                saved(move || songs.playlist_delete(&id)).await,
+            )
+        }
         Err(response) => *response,
     }
 }
@@ -153,8 +168,15 @@ async fn add(
                 return refusal;
             }
             let named = macros(items);
-            unpointable(&shared, &caller, &named, &BTreeSet::new())
-                .unwrap_or_else(|| logged(&caller, "added to", shared.songs.playlist_add(&id, add)))
+            if let Some(response) = unpointable(&shared, &caller, &named, &BTreeSet::new()) {
+                return response;
+            }
+            let songs = Arc::clone(&shared.songs);
+            logged(
+                &caller,
+                "added to",
+                saved(move || songs.playlist_add(&id, add)).await,
+            )
         }
         Err(response) => *response,
     }
@@ -179,10 +201,11 @@ async fn take_out(
     let Ok(was) = was.map(|was| serde_json::from_str::<Cue>(&was)).transpose() else {
         return problem(ProblemCode::InvalidRequest, "was isn't a cue as JSON");
     };
+    let songs = Arc::clone(&shared.songs);
     logged(
         &caller,
         "removed from",
-        shared.songs.playlist_remove(&id, at, was.as_ref()),
+        saved(move || songs.playlist_remove(&id, at, was.as_ref())).await,
     )
 }
 
@@ -204,11 +227,16 @@ async fn replace(
             }
             let named = macros(items);
             let standing = shared.songs.playlist(&id).map(|held| macros(&held.items));
-            unpointable(&shared, &caller, &named, &standing.unwrap_or_default()).unwrap_or_else(
-                || {
-                    let outcome = shared.songs.playlist_replace(&id, at, to);
-                    logged(&caller, "changed an item in", outcome)
-                },
+            if let Some(response) =
+                unpointable(&shared, &caller, &named, &standing.unwrap_or_default())
+            {
+                return response;
+            }
+            let songs = Arc::clone(&shared.songs);
+            logged(
+                &caller,
+                "changed an item in",
+                saved(move || songs.playlist_replace(&id, at, to)).await,
             )
         }
         Err(response) => *response,
@@ -236,7 +264,14 @@ async fn reorder(
         Err(response) => return *response,
     };
     match object_body::<PlaylistMove>(body) {
-        Ok(step) => logged(&caller, "reordered", shared.songs.playlist_move(&id, &step)),
+        Ok(step) => {
+            let songs = Arc::clone(&shared.songs);
+            logged(
+                &caller,
+                "reordered",
+                saved(move || songs.playlist_move(&id, &step)).await,
+            )
+        }
         Err(response) => *response,
     }
 }
@@ -252,7 +287,14 @@ async fn dress(
         Err(response) => return *response,
     };
     match object_body::<PlaylistTheme>(body) {
-        Ok(to) => logged(&caller, "themed", shared.songs.playlist_theme(&id, &to)),
+        Ok(to) => {
+            let songs = Arc::clone(&shared.songs);
+            logged(
+                &caller,
+                "themed",
+                saved(move || songs.playlist_theme(&id, &to)).await,
+            )
+        }
         Err(response) => *response,
     }
 }
@@ -268,7 +310,14 @@ async fn file(
         Err(response) => return *response,
     };
     match object_body::<PlaylistFolder>(body) {
-        Ok(to) => logged(&caller, "filed", shared.songs.playlist_file(&id, to)),
+        Ok(to) => {
+            let songs = Arc::clone(&shared.songs);
+            logged(
+                &caller,
+                "filed",
+                saved(move || songs.playlist_file(&id, to)).await,
+            )
+        }
         Err(response) => *response,
     }
 }
@@ -284,11 +333,14 @@ async fn rename(
         Err(response) => return *response,
     };
     match object_body::<PlaylistName>(body) {
-        Ok(to) => logged(
-            &caller,
-            "renamed",
-            shared.songs.playlist_rename(&id, to.name),
-        ),
+        Ok(to) => {
+            let songs = Arc::clone(&shared.songs);
+            logged(
+                &caller,
+                "renamed",
+                saved(move || songs.playlist_rename(&id, to.name)).await,
+            )
+        }
         Err(response) => *response,
     }
 }

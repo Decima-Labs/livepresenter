@@ -149,7 +149,13 @@ pub(crate) fn replace_own_file(path: &Path, on_disk: Option<&str>, bytes: &[u8])
         remove_if_present(&staging)?;
         return Err(changed());
     }
-    remove_if_present(&staging)?;
+    if let Err(error) = remove_if_present(&staging) {
+        tracing::warn!(
+            error = format!("{error:#}"),
+            path = %staging.display(),
+            "couldn't remove the leftover file after saving"
+        );
+    }
     Ok(digest_bytes(bytes))
 }
 
