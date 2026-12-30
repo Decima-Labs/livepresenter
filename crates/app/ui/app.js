@@ -3469,6 +3469,9 @@ function renderLink() {
   };
   $("#restartEngine").hidden = !app.restarts || (!["down", "lost", "otherVersion"].includes(app.link) && !old);
   $("#troubleShow").hidden = !why;
+  $("#troubleShow").title = navigator.platform.startsWith("Mac")
+    ? "Shows the file in the Finder, so you can move it to the Desktop"
+    : "Shows the file so you can move it to the Desktop";
   if (why) app.hearing = true;
   if (why) announce("trouble", `The screens can't start: ${why}`, true);
   else heard.delete("trouble");

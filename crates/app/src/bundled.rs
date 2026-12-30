@@ -1,6 +1,3 @@
-//! What the app does only when it runs from LivePresenter.app: link the command-line tool onto the
-//! PATH and add its menus.
-
 use std::path::{Path, PathBuf};
 use std::process::Command;
 

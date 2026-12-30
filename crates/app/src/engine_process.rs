@@ -13,6 +13,7 @@ const ENGINE: &str = "livepresenterd";
 const HELPERS: &str = "Helpers";
 const WATCH: Duration = Duration::from_secs(1);
 const SLOWEST: Duration = Duration::from_secs(8);
+const FAILURE_REPEAT: Duration = Duration::from_secs(60);
 const LOG_BYTES: u64 = 10_000_000;
 const NOT_STOPPED: &str = "The screens couldn't be stopped; quit LivePresenter and open it again";
 const NOT_SHIPPED: &str = "Quit LivePresenter and open it again";
@@ -21,6 +22,8 @@ const NOT_SHIPPED: &str = "Quit LivePresenter and open it again";
 const NO_CONSOLE_WINDOW: u32 = 0x0800_0000;
 
 static HELD: AtomicBool = AtomicBool::new(false);
+
+static LAST_FAILURE: Mutex<Option<(String, Instant)>> = Mutex::new(None);
 
 #[derive(Debug, Clone, Default, serde::Serialize)]
 pub struct Notice {
@@ -65,16 +68,24 @@ pub fn show_trouble(home: &Path) -> bool {
     }
     #[cfg(target_os = "linux")]
     {
+        let open = if shown.is_file() {
+            shown.parent().unwrap_or(shown.as_path())
+        } else {
+            shown.as_path()
+        };
         Command::new("xdg-open")
-            .arg(shown.parent().unwrap_or(shown.as_path()))
+            .arg(open)
             .status()
             .is_ok_and(|status| status.success())
     }
     #[cfg(windows)]
     {
-        let mut command = system_tool("explorer.exe");
-        command.arg(format!("/select,{}", shown.display()));
-        command.status().is_ok_and(|status| status.success())
+        let root = std::env::var_os("SystemRoot")
+            .filter(|root| !root.is_empty())
+            .map_or_else(|| PathBuf::from(r"C:\Windows"), PathBuf::from);
+        let mut command = Command::new(root.join("explorer.exe"));
+        command.raw_arg(format!("/select,\"{}\"", shown.display()));
+        command.spawn().is_ok()
     }
 }
 
@@ -131,13 +142,23 @@ pub fn start_engine(home: Option<PathBuf>) {
                 } else if ours.is_none() {
                     old = false;
                     match Started::spawn(&program, &home) {
-                        Ok(engine) => ours = Some(engine),
-                        Err(error) => tell(Notice {
-                            trouble: Some(format!(
-                                "part of LivePresenter is missing or damaged; install it again ({error})"
-                            )),
-                            ..Notice::default()
-                        }),
+                        Ok(engine) => {
+                            clear_start_failure();
+                            ours = Some(engine);
+                        }
+                        Err(error) => {
+                            log_start_failure(&format!(
+                                "couldn't start {}: {error}",
+                                program.display()
+                            ));
+                            wait = (wait * 2).min(SLOWEST);
+                            tell(Notice {
+                                trouble: Some(format!(
+                                    "part of LivePresenter is missing or damaged; install it again ({error})"
+                                )),
+                                ..Notice::default()
+                            });
+                        }
                     }
                 }
                 if !old || !crate::updates::clear(&home, false) {
@@ -220,6 +241,9 @@ pub fn restart_engine(home: &Path) -> Result<(), String> {
         return Ok(());
     };
     if kill(pid) {
+        if let Some(watch) = WATCHER.get() {
+            watch.unpark();
+        }
         Ok(())
     } else {
         Err(NOT_STOPPED.to_owned())
@@ -319,6 +343,34 @@ fn log_dir() -> Option<PathBuf> {
     }
 }
 
+fn clear_start_failure() {
+    *LAST_FAILURE.lock().unwrap_or_else(PoisonError::into_inner) = None;
+}
+
+fn log_start_failure(line: &str) {
+    let mut last = LAST_FAILURE.lock().unwrap_or_else(PoisonError::into_inner);
+    let due = last
+        .as_ref()
+        .is_none_or(|(previous, at)| previous != line || at.elapsed() >= FAILURE_REPEAT);
+    if due {
+        log_line(line);
+        *last = Some((line.to_owned(), Instant::now()));
+    }
+}
+
+fn log_line(line: &str) {
+    use std::io::Write as _;
+
+    if let Some(log) = engine_log()
+        && let Ok(mut file) = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(log)
+    {
+        let _ = writeln!(file, "livepresenter-app: {line}");
+    }
+}
+
 fn engine_log() -> Option<PathBuf> {
     let logs = log_dir()?;
     std::fs::create_dir_all(&logs).ok()?;
@@ -388,7 +440,9 @@ impl Started {
             .unwrap_or_default();
         let said = format!("\n{}", String::from_utf8_lossy(&said));
         let error = said.rsplit_once("\nError: ").map_or("", |(_, error)| error);
-        let error = error.replace(&format!("{}/", home.display()), "");
+        let error = error
+            .replace(&format!("{}/", home.display()), "")
+            .replace(&format!("{}\\", home.display()), "");
         let first = error.lines().next().unwrap_or_default();
         let named = first.split(' ').next().filter(|name| !name.is_empty());
         let file = named.map(|name| home.join(name)).filter(|at| at.exists());
