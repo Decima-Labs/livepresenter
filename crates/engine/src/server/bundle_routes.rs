@@ -186,11 +186,9 @@ async fn import(
                     .or_else(|| {
                         songs.iter().find_map(|song| {
                             song.timeline.as_ref()?.cues.iter().find_map(|cue| {
-                                cue.action
-                                    .as_ref()
-                                    .and_then(|command| {
-                                        super::timeline_action_forbidden(&library, &by, command)
-                                    })
+                                cue.action.as_ref().and_then(|command| {
+                                    super::timeline_action_forbidden(&library, &by, command)
+                                })
                             })
                         })
                     })

@@ -958,8 +958,6 @@ select.input { -webkit-appearance: none; appearance: none; font: inherit; color:
 .input::-webkit-inner-spin-button, .input::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 #phonePort, #midiNumber, #midiChannel { width: 9em; flex: none; }
 #lowerHow { align-items: flex-end; }
-.tlcue { display: flex; gap: var(--s-4); align-items: center; }
-.tlcue .input.sm { min-width: var(--s-32); }
 #msgFields:empty { display: none; }
 .input::placeholder, .edtext::placeholder { color: var(--text-3); opacity: 1; }
 /* A control set in a line of words keeps clear of them. */

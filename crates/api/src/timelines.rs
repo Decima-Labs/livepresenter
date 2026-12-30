@@ -1,19 +1,15 @@
-use schemars::JsonSchema;
-use serde::{Deserialize, Serialize};
-
 use crate::command::{Command, LiveCmd};
 use crate::library::{MediaId, SongId};
-
+use schemars::JsonSchema;
+use serde::{Deserialize, Serialize};
 pub const CUES_MAX: usize = 1000;
 pub const CLOCK_ENV: &str = "LIVEPRESENTER_CLOCK_MS";
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum TimecodeSource {
     Ltc,
     Mtc,
 }
-
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum TimelineClock {
@@ -26,7 +22,6 @@ pub enum TimelineClock {
         source: TimecodeSource,
     },
 }
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TimelineCue {
@@ -36,7 +31,6 @@ pub struct TimelineCue {
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub action: Option<Command>,
 }
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct Timeline {
@@ -47,33 +41,22 @@ pub struct Timeline {
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub cues: Vec<TimelineCue>,
 }
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TimelinePlay {}
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TimelinePause {}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TimelineSeek {
     pub position_ms: u64,
 }
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TimelineLoop {
     pub on: bool,
 }
-
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
-#[serde(deny_unknown_fields)]
-pub struct TimelineTimecode {
-    pub position_ms: u64,
-    pub source: TimecodeSource,
-}
-
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct TimelineReading {
@@ -83,7 +66,6 @@ pub struct TimelineReading {
     pub position_ms: u64,
     pub clock: TimelineClock,
 }
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
 pub struct Transport {
     pub playing: bool,
@@ -91,7 +73,6 @@ pub struct Transport {
     pub held_ms: u64,
     pub started_at: Option<u64>,
 }
-
 impl Transport {
     #[must_use]
     pub fn position(self, clock_ms: u64) -> u64 {
@@ -102,20 +83,17 @@ impl Transport {
             _ => self.held_ms,
         }
     }
-
     pub fn play(&mut self, clock_ms: u64) {
         if !self.playing {
             self.started_at = Some(clock_ms);
             self.playing = true;
         }
     }
-
     pub fn pause(&mut self, clock_ms: u64) {
         self.held_ms = self.position(clock_ms);
         self.playing = false;
         self.started_at = None;
     }
-
     pub fn seek(&mut self, position_ms: u64, clock_ms: u64) {
         self.held_ms = position_ms;
         if self.playing {
@@ -123,7 +101,6 @@ impl Transport {
         }
     }
 }
-
 #[must_use]
 pub fn slide_at(cues: &[TimelineCue], position_ms: u64) -> u32 {
     cues.iter()
@@ -132,7 +109,6 @@ pub fn slide_at(cues: &[TimelineCue], position_ms: u64) -> u32 {
         .next_back()
         .unwrap_or(0)
 }
-
 #[must_use]
 pub fn due(
     cues: &[TimelineCue],
@@ -145,7 +121,6 @@ pub fn due(
         })
         .collect()
 }
-
 #[must_use]
 pub fn end_ms(cues: &[TimelineCue]) -> u64 {
     cues.iter()
@@ -153,7 +128,6 @@ pub fn end_ms(cues: &[TimelineCue]) -> u64 {
         .max()
         .unwrap_or(0)
 }
-
 pub fn check(timeline: &Timeline, slides: usize) -> Result<(), &'static str> {
     if timeline.cues.len() > CUES_MAX {
         return Err("a timeline holds at most 1000 cues");
@@ -179,16 +153,12 @@ pub fn check(timeline: &Timeline, slides: usize) -> Result<(), &'static str> {
         if cue.action.as_ref().is_some_and(timeline_command) {
             return Err("a timeline cue can't run a timeline command");
         }
-        if matches!(
-            cue.action,
-            Some(Command::Live(LiveCmd::RunMacro(_)))
-        ) {
+        if matches!(cue.action, Some(Command::Live(LiveCmd::RunMacro(_)))) {
             return Err("a timeline cue can't run a macro");
         }
     }
     Ok(())
 }
-
 fn timeline_command(command: &Command) -> bool {
     matches!(
         command,
@@ -197,7 +167,6 @@ fn timeline_command(command: &Command) -> bool {
                 | LiveCmd::TimelinePause(_)
                 | LiveCmd::TimelineSeek(_)
                 | LiveCmd::TimelineLoop(_)
-                | LiveCmd::TimelineTimecode(_)
         )
     )
 }

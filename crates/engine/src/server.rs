@@ -2577,7 +2577,6 @@ async fn perform_beside(shared: &Shared, command: LiveCmd, turn: &Turn) -> Respo
         LiveCmd::TimelinePause(_) => timeline::pause(shared).await,
         LiveCmd::TimelineSeek(to) => timeline::seek(shared, to, turn).await,
         LiveCmd::TimelineLoop(set) => timeline::set_loop(shared, &set).await,
-        LiveCmd::TimelineTimecode(at) => timeline::timecode(shared, at, turn).await,
     }
 }
 

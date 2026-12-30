@@ -458,17 +458,6 @@ enum LiveAction {
         #[arg(value_enum)]
         switch: Switch,
     },
-    TimelineTimecode {
-        position_ms: u64,
-        #[arg(value_enum)]
-        source: TimecodeArg,
-    },
-}
-
-#[derive(Debug, Clone, Copy, clap::ValueEnum)]
-enum TimecodeArg {
-    Ltc,
-    Mtc,
 }
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
@@ -930,8 +919,7 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
         action @ (LiveAction::TimelinePlay
         | LiveAction::TimelinePause
         | LiveAction::TimelineSeek { .. }
-        | LiveAction::TimelineLoop { .. }
-        | LiveAction::TimelineTimecode { .. }) => timeline_live(&action, client)?,
+        | LiveAction::TimelineLoop { .. }) => timeline_live(&action, client)?,
         LiveAction::Background { media } => {
             let media = media.map(MediaId::try_from).transpose()?;
             let command = Command::Live(LiveCmd::SetBackground(SetBackground { media }));
@@ -993,9 +981,7 @@ fn transport_live(action: &LiveAction, client: &Client) -> Result<String> {
 }
 
 fn timeline_live(action: &LiveAction, client: &Client) -> Result<String> {
-    use livepresenter_api::timelines::{
-        TimecodeSource, TimelineLoop, TimelinePause, TimelinePlay, TimelineSeek, TimelineTimecode,
-    };
+    use livepresenter_api::timelines::{TimelineLoop, TimelinePause, TimelinePlay, TimelineSeek};
     let command = Command::Live(match action {
         LiveAction::TimelinePlay => LiveCmd::TimelinePlay(TimelinePlay {}),
         LiveAction::TimelinePause => LiveCmd::TimelinePause(TimelinePause {}),
@@ -1004,16 +990,6 @@ fn timeline_live(action: &LiveAction, client: &Client) -> Result<String> {
         }),
         LiveAction::TimelineLoop { switch } => LiveCmd::TimelineLoop(TimelineLoop {
             on: matches!(switch, Switch::On),
-        }),
-        LiveAction::TimelineTimecode {
-            position_ms,
-            source,
-        } => LiveCmd::TimelineTimecode(TimelineTimecode {
-            position_ms: *position_ms,
-            source: match source {
-                TimecodeArg::Ltc => TimecodeSource::Ltc,
-                TimecodeArg::Mtc => TimecodeSource::Mtc,
-            },
         }),
         _ => bail!("that isn't a timeline command"),
     });

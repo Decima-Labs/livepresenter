@@ -1,25 +1,20 @@
-use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
-use std::sync::{Arc, Mutex, OnceLock, PoisonError};
-use std::time::{Duration, Instant};
-
+use super::{Shared, Turn, UserEvent, ask, holding, perform_now, problem};
+use crate::audio::{Destination, Track};
+use crate::sound_outputs::Outlet;
 use axum::Json;
 use axum::response::{IntoResponse, Response};
 use livepresenter_api::command::{Command, LiveCmd, ShowCue};
 use livepresenter_api::library::{Cue, SongId};
 use livepresenter_api::songs::Song;
 use livepresenter_api::timelines::{
-    CLOCK_ENV, Timeline, TimelineClock, TimelineLoop, TimelineReading, TimelineSeek,
-    TimelineTimecode, Transport, slide_at,
+    CLOCK_ENV, Timeline, TimelineClock, TimelineLoop, TimelineReading, TimelineSeek, Transport,
+    slide_at,
 };
 use livepresenter_api::{Live, ProblemCode, State};
-
-use super::{Shared, Turn, UserEvent, ask, holding, perform_now, problem};
-use crate::audio::{Destination, Track};
-use crate::sound_outputs::Outlet;
-
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::{Arc, Mutex, OnceLock, PoisonError};
+use std::time::{Duration, Instant};
 const LOOK: Duration = Duration::from_millis(25);
-const JITTER_MS: u64 = 80;
-
 #[derive(Debug)]
 struct Timelines {
     inner: Mutex<Inner>,
@@ -29,7 +24,6 @@ struct Timelines {
     own: AtomicBool,
     generation: AtomicU64,
 }
-
 #[derive(Debug, Default)]
 struct Inner {
     song: Option<SongId>,
@@ -43,7 +37,6 @@ struct Inner {
     pending_back: Option<u64>,
     audio_origin_ms: u64,
 }
-
 impl Timelines {
     pub(super) fn new() -> Self {
         Self {
@@ -62,12 +55,10 @@ impl Timelines {
         self.generation.fetch_add(1, Ordering::AcqRel);
     }
 }
-
 fn timelines() -> &'static Timelines {
     static HELD: OnceLock<Timelines> = OnceLock::new();
     HELD.get_or_init(Timelines::new)
 }
-
 pub(super) async fn run(shared: Shared) {
     loop {
         tokio::time::sleep(LOOK).await;
@@ -78,11 +69,9 @@ pub(super) async fn run(shared: Shared) {
         tick(&shared, None).await;
     }
 }
-
 pub(super) fn armed(_shared: &Shared) -> bool {
     timelines().armed.load(Ordering::Acquire)
 }
-
 pub(super) fn reading(shared: &Shared) -> Option<TimelineReading> {
     if !armed(shared) {
         return None;
@@ -96,7 +85,6 @@ pub(super) fn reading(shared: &Shared) -> Option<TimelineReading> {
         clock: inner.timeline.as_ref()?.clock.clone(),
     })
 }
-
 pub(super) fn attach(shared: &Shared, live: &Live) {
     if timelines().own.load(Ordering::Acquire) {
         if let Live::Cue {
@@ -160,7 +148,6 @@ pub(super) fn attach(shared: &Shared, live: &Live) {
         tokio::spawn(run(shared.clone()));
     }
 }
-
 pub(super) fn song_changed(shared: &Shared, song: &Song) {
     if !armed(shared) || timelines().lock().song.as_ref() != Some(&song.id) {
         return;
@@ -174,13 +161,11 @@ pub(super) fn song_changed(shared: &Shared, song: &Song) {
     inner.fired_through = None;
     timelines().bump();
 }
-
 pub(super) fn song_gone(_shared: &Shared, id: &SongId) {
     if timelines().lock().song.as_ref() == Some(id) {
         stop_held();
     }
 }
-
 pub(super) async fn play(shared: &Shared) -> Response {
     if shared.follow.mode() == crate::follow::Mode::Following {
         return problem(ProblemCode::Following, "this Mac is following its main");
@@ -192,7 +177,6 @@ pub(super) async fn play(shared: &Shared) -> Response {
     timelines().lock().transport.play(clock_ms(shared));
     answer(shared).await
 }
-
 pub(super) async fn pause(shared: &Shared) -> Response {
     let clock = clock_ms(shared);
     {
@@ -208,7 +192,6 @@ pub(super) async fn pause(shared: &Shared) -> Response {
     shared.audio.pause(true);
     answer(shared).await
 }
-
 pub(super) async fn seek(shared: &Shared, to: TimelineSeek, turn: &Turn) -> Response {
     let clock = clock_ms(shared);
     let (cue, from, slide, audio) = {
@@ -255,7 +238,6 @@ pub(super) async fn seek(shared: &Shared, to: TimelineSeek, turn: &Turn) -> Resp
     }
     answer(shared).await
 }
-
 pub(super) async fn set_loop(shared: &Shared, set: &TimelineLoop) -> Response {
     {
         let mut inner = timelines().lock();
@@ -269,64 +251,6 @@ pub(super) async fn set_loop(shared: &Shared, set: &TimelineLoop) -> Response {
     }
     answer(shared).await
 }
-
-pub(super) async fn timecode(shared: &Shared, at: TimelineTimecode, turn: &Turn) -> Response {
-    let back = {
-        let mut inner = timelines().lock();
-        let Some(timeline) = inner.timeline.as_ref() else {
-            return missing();
-        };
-        match timeline.clock {
-            TimelineClock::Timecode { source } if source == at.source => {}
-            TimelineClock::Timecode { .. } => {
-                return problem(
-                    ProblemCode::InvalidRequest,
-                    "that timecode source isn't the one this timeline follows",
-                );
-            }
-            _ => {
-                return problem(
-                    ProblemCode::InvalidRequest,
-                    "this timeline isn't following timecode",
-                );
-            }
-        }
-        if !inner.transport.playing {
-            None
-        } else {
-            let last = inner.timecode_ms.unwrap_or(inner.transport.held_ms);
-            if at.position_ms < last
-                && last - at.position_ms <= JITTER_MS
-                && inner.pending_back.is_none()
-            {
-                inner.pending_back = Some(at.position_ms);
-                None
-            } else {
-                inner.pending_back = None;
-                let back = at.position_ms < last;
-                inner.timecode_ms = Some(at.position_ms);
-                inner.transport.held_ms = at.position_ms;
-                Some(back)
-            }
-        }
-    };
-    let Some(back) = back else {
-        return answer(shared).await;
-    };
-    if back {
-        return seek(
-            shared,
-            TimelineSeek {
-                position_ms: at.position_ms,
-            },
-            turn,
-        )
-        .await;
-    }
-    tick(shared, Some(turn)).await;
-    answer(shared).await
-}
-
 async fn tick(shared: &Shared, turn: Option<&Turn>) {
     if !armed(shared) || shared.follow.mode() == crate::follow::Mode::Following {
         return;
@@ -420,7 +344,6 @@ async fn tick(shared: &Shared, turn: Option<&Turn>) {
         }
     }
 }
-
 async fn hold(shared: &Shared, turn: Option<&Turn>) -> Option<Turn> {
     if let Some(turn) = turn {
         if turn
@@ -435,7 +358,6 @@ async fn hold(shared: &Shared, turn: Option<&Turn>) -> Option<Turn> {
     }
     Some(holding(Arc::clone(&shared.live).lock_owned().await))
 }
-
 async fn start_clock(shared: &Shared, from_ms: Option<u64>) {
     let clock = timelines()
         .lock()
@@ -487,30 +409,25 @@ async fn start_clock(shared: &Shared, from_ms: Option<u64>) {
         timelines().lock().audio_origin_ms = from.as_millis().try_into().unwrap_or(u64::MAX);
     }
 }
-
 async fn fire(shared: &Shared, command: Command, turn: &Turn) -> Response {
     timelines().own.store(true, Ordering::Release);
     let response = Box::pin(perform_now(shared, command, Arc::clone(turn))).await;
     timelines().own.store(false, Ordering::Release);
     response
 }
-
 fn missing() -> Response {
     problem(ProblemCode::InvalidRequest, "the live song has no timeline")
 }
-
 fn stop_if_armed(shared: &Shared) {
     if armed(shared) {
         stop_held();
     }
 }
-
 fn stop_held() {
     *timelines().lock() = Inner::default();
     timelines().armed.store(false, Ordering::Release);
     timelines().bump();
 }
-
 fn clock_ms(shared: &Shared) -> u64 {
     if shared.headless
         && let Ok(path) = std::env::var(CLOCK_ENV)
@@ -521,7 +438,6 @@ fn clock_ms(shared: &Shared) -> u64 {
     }
     u64::try_from(timelines().origin.elapsed().as_millis()).unwrap_or(u64::MAX)
 }
-
 fn position_at(shared: &Shared, inner: &Inner, clock: u64) -> u64 {
     let Some(timeline) = inner.timeline.as_ref() else {
         return 0;
@@ -538,14 +454,12 @@ fn position_at(shared: &Shared, inner: &Inner, clock: u64) -> u64 {
         _ => inner.transport.position(clock),
     }
 }
-
 async fn answer(shared: &Shared) -> Response {
     match ask(&shared.proxy, None, UserEvent::State).await {
         Ok(state) => Json::<State>(with_reading(shared, state)).into_response(),
         Err(response) => response,
     }
 }
-
 pub(super) fn with_reading(shared: &Shared, mut state: State) -> State {
     state.timeline = reading(shared);
     state

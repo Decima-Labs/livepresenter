@@ -3536,7 +3536,6 @@ function renderLive() {
   renderMessage();
   renderTimers();
   renderMacros();
-  if (typeof paintTimeline === "function") paintTimeline();
   renderPageFill();
   renderStage();
   renderWordsMini();
