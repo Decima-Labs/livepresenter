@@ -12,6 +12,7 @@
 # left-out report, and the old blanket "design left out" line is gone. Each slide's transition comes in as its own:
 # a dissolve, a wipe, a fade through black and a push cut to our 5 s, with the presentation's dissolve on a slide
 # with none; a cube and a fade through white, which we can't draw, and the shortened push are named in the report.
+# Words typed small in a box set to all caps are kept as typed and drawn as capitals.
 # On an engine that moves as the screens say, the pushed slide is read mid-push 1.5 s after its cue, then settled
 # Paths: ^crates/api/src/propresenter
 # Paths: ^crates/engine/src/server/song_routes\.rs$
@@ -118,10 +119,10 @@ def rtf(words, font, half_points, rgb, align, bold=False, italic=False):
             + b"\\pard\\" + b(align) + b"\\f0" + (b"\\b" if bold else b"") + (b"\\i" if italic else b"")
             + b"\\fs%d \\cf2 " % half_points + b(words) + b"}")
 
-def text_box(name, bounds, rtf_data, vertical=0, shadow=None, outline=None):
-    attributes = b""
+def text_box(name, bounds, rtf_data, vertical=0, shadow=None, outline=None, caps=False):
+    attributes = vi(2, 1) if caps else b""
     if outline:
-        attributes = f64(11, outline[0]) + color(12, outline[1])
+        attributes += f64(11, outline[0]) + color(12, outline[1])
     text = ld(3, attributes) + ld(5, rtf_data) + (vi(6, vertical) if vertical else b"")
     if shadow:
         angle, offset, rgb = shadow
@@ -173,7 +174,7 @@ two = slide_action("C-2", [
     text_box("Words", (40, 40, 600, 200), rtf("Second made up line", "Menlo", 96, white, "ql", italic=True)),
 ], 1280, 720)
 three = slide_action("C-3", [
-    text_box("Words", (0, 0, 1920, 1080), rtf("Rise", "Avenir Next", 600, white, "qr"), vertical=1),
+    text_box("Words", (0, 0, 1920, 1080), rtf("rise", "Avenir Next", 600, white, "qr"), vertical=1, caps=True),
 ], 1920, 1080, label=("Long " + "made up " * 30, (200, 10, 10)), moves=("Wipe", 0.75))
 four = slide_action("C-4", [
     text_box("Words", (0, 0, 1920, 1080), rtf("lll", "Georgia", 400, white, "qc", bold=True), vertical=1),
@@ -222,7 +223,7 @@ expect = {
             {"slide": 0, "items": [
                 fill(navy),
                 words(canvas, color=hexed(white), font="sans", size=240, align="right", position="middle",
-                      bold=False, italic=False, effects=none),
+                      bold=False, italic=False, all_caps=True, effects=none),
             ]},
             {"slide": 1, "items": [
                 fill(navy),
@@ -250,7 +251,7 @@ expect = {
         {"slide": 0, "background": green, "at": [20, 20], "shape": [red, [1700, 110]], "words": [yellow, [100, 600, 1820, 1000]],
          "align": "center", "shadow": magenta, "outline": cyan, "size": 72},
         {"slide": 1, "background": navy, "at": [1900, 1060], "words": [white, [60, 60, 960, 360]], "align": "left", "size": 72},
-        {"slide": 2, "background": navy, "at": [20, 20], "words": [white, [0, 0, 1920, 1080]], "align": "right", "size": 240},
+        {"slide": 2, "background": navy, "at": [20, 20], "words": [white, [0, 0, 1920, 1080]], "align": "right", "size": 240, "caps": True},
         {"slide": 3, "background": navy, "at": [20, 20], "words": [white, [0, 0, 1920, 1080]], "align": "center", "size": 200,
          "serif": True},
         {"slide": 4, "background": navy, "at": [1900, 20], "words": [white, [0, 0, 1920, 1080]], "align": "left", "size": 120,
@@ -353,6 +354,9 @@ inked = lambda y: [x for x in range(width) if near(rows[y][x * 4:x * 4 + 3], wan
 if out["words"] and want.get("serif"):
     x0, y0, x1, y1 = out["words"]
     out["serif"] = [len(inked(y1 - 3)), len(inked((y0 + y1) // 2))]
+if out["words"] and want.get("caps"):
+    x0, y0, x1, y1 = out["words"]
+    out["caps"] = min(inked(y0 + (y1 - y0) // 10)) - x0
 if out["words"] and want.get("mono"):
     x0, y0, x1, y1 = out["words"]
     lines, line = [], []
@@ -416,6 +420,8 @@ if want.get("serif"):
     foot, stem = got.get("serif") or [0, 0]
     if foot < 1.5 * stem:
         bad.append(f"bold serif words drawn without serifs: {foot} inked at the foot, {stem} at the stem")
+if want.get("caps") and not got.get("caps", 99) <= 20:
+    bad.append(f"the first letter of words in all caps starts {got.get('caps')} px in near the top, so it is drawn small")
 if want.get("mono"):
     lines = got.get("mono") or []
     if len(lines) < 2 or not 0.85 <= max(lines[:-1]) / max(lines[-1], 1) <= 1.15:

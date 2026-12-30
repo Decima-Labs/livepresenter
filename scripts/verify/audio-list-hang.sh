@@ -4,9 +4,10 @@
 # within five seconds with the device, instead of waiting for FFmpeg to exit and timing the request out, and leaves
 # no FFmpeg running. With an FFmpeg that prints no list and exits at once, listing says it couldn't, in under five
 # seconds.
-# Paths: ^crates/engine/src/(ffmpeg|sound_outputs)\.rs$
-# Paths: ^crates/engine/src/server/audio_routes\.rs$
-# Paths: ^crates/cli/src/audio\.rs$
+# Paths: ^crates/engine/src/ffmpeg\.rs$
+# Owns: ^crates/engine/src/sound_outputs\.rs$
+# Owns: ^crates/engine/src/server/audio_routes\.rs$
+# Owns: ^crates/cli/src/audio\.rs$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/audio-list-hang.sh [--bin <dir>]: starts the built engine on a scratch home with an FFmpeg that prints its sound device list and then hangs, and proves audio outputs lists the device within five seconds and leaves no FFmpeg behind, and that an FFmpeg that prints no list is refused within five seconds"

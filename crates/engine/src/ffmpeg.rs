@@ -3,7 +3,7 @@
 //! engine needs no `unsafe`. Every run reads one local file through a short list of containers
 //! and codecs, so a playlist or reference can't reach another file or the network.
 
-use std::io::Read;
+use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::mpsc::{self, RecvTimeoutError};
@@ -15,7 +15,8 @@ use serde::{Deserialize, Serialize};
 
 macro_rules! sound_codecs {
     () => {
-        "aac,mp3,mp3float,flac,alac,opus,vorbis,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le"
+        "aac,mp3,mp3float,flac,alac,opus,vorbis,pcm_s16le,pcm_s24le,pcm_s32le,pcm_f32le,\
+         pcm_s16be,pcm_s24be,pcm_s32be,pcm_f32be,ac3,eac3"
     };
 }
 
@@ -48,12 +49,19 @@ pub const VIDEO_CODECS: [&str; 8] = [
     "mpeg2video",
 ];
 /// Sound is read through its own lists, so a sound file can't pass for a picture.
-const SOUND_FORMATS: &str = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,wav,flac,aac,ogg";
+const SOUND_FORMATS: &str = "mov,mp4,m4a,3gp,3g2,mj2,matroska,webm,mp3,wav,aiff,flac,aac,ogg";
 const SOUND_CODECS: &str = sound_codecs!();
 /// The mix's samples per second; every decoder and the output run at it, in stereo `f32`.
 pub const SOUND_RATE: u32 = 48_000;
+/// Starts a video sought to a point with the frame showing there: the last one due by then, or within
+/// the millisecond a position is rounded to. An accurate seek gives only the frames after the point,
+/// so a still would show the next frame early, and nothing at all past the last one.
+const SHOWING: &str = "split[before][after];\
+    [before]setpts=PTS-0.001/TB,tpad=stop=-1:stop_mode=clone,fps=1000:start_time=0:round=up,trim=end_frame=1[now];\
+    [after]select='gt(t,0.001)'[rest];[now][rest]interleave,";
 /// Wider or taller than 8K is refused before any frame is decoded.
 pub const MAX_SIDE: u32 = 8192;
+const HD_SIDE: u32 = 1280;
 const MAX_PIXELS: &str = "67108864";
 const PROBE_WITHIN: Duration = Duration::from_secs(20);
 const CONVERT_WITHIN: Duration = Duration::from_secs(60);
@@ -95,6 +103,66 @@ pub struct Probe {
     pub seconds: Option<f64>,
     /// Whether it has a soundtrack in a codec LivePresenter plays.
     pub sound: bool,
+    pub conversion: Conversion,
+}
+
+/// What a video's frames need before a screen shows them.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Conversion {
+    pub interlaced: bool,
+    pub colour: Colour,
+}
+
+#[derive(Debug, Clone, Copy, Default, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum Colour {
+    #[default]
+    AsTagged,
+    /// HLG or PQ, as phones record.
+    Hdr,
+    /// HD that doesn't name its matrix, which FFmpeg would read as standard definition.
+    UntaggedHd,
+}
+
+impl Conversion {
+    fn of(stream: &Stream, width: u32, height: u32) -> Self {
+        let untagged = matches!(stream.color_space.as_deref(), None | Some("unknown"));
+        Self {
+            interlaced: matches!(
+                stream.field_order.as_deref(),
+                Some("tt" | "bb" | "tb" | "bt")
+            ),
+            colour: match stream.color_transfer.as_deref() {
+                Some("arib-std-b67" | "smpte2084") => Colour::Hdr,
+                _ if untagged && width.max(height) >= HD_SIDE => Colour::UntaggedHd,
+                _ => Colour::AsTagged,
+            },
+        }
+    }
+
+    /// The filter that makes one picture of an interlaced frame's two fields, with its comma.
+    fn deinterlace(self) -> &'static str {
+        if self.interlaced {
+            "bwdif=mode=send_frame:deint=interlaced,"
+        } else {
+            ""
+        }
+    }
+
+    /// The filters that scale to `width` x `height` by `flags` as 8-bit RGBA in the screens' colours.
+    /// HDR is converted after scaling, as each pixel converted costs far more than one scaled.
+    fn scale(self, width: u32, height: u32, flags: &str) -> String {
+        let (matrix, convert) = match self.colour {
+            Colour::AsTagged => ("", ""),
+            Colour::Hdr => (
+                "",
+                "format=rgba64le,scale=out_primaries=bt709:out_transfer=bt709,",
+            ),
+            Colour::UntaggedHd => (":in_color_matrix=bt709", ""),
+        };
+        format!("scale={width}:{height}:flags={flags}{matrix},{convert}format=rgba")
+    }
 }
 
 impl Tools {
@@ -191,7 +259,7 @@ impl Tools {
         command.args(["-loglevel", "error"]).args(input_options());
         command.args([
             "-show_entries",
-            "format=format_name,duration:stream=codec_type,codec_name,width,height,avg_frame_rate,nb_frames",
+            "format=format_name,duration:stream=codec_type,codec_name,width,height,avg_frame_rate,nb_frames,sample_aspect_ratio,field_order,color_space,color_transfer",
             "-of",
             "json",
         ]);
@@ -217,25 +285,46 @@ impl Tools {
             }
             _ => bail!("its picture isn't 1 to {MAX_SIDE} pixels on each side"),
         };
+        let (width, conversion) = if stream
+            .codec_name
+            .as_deref()
+            .is_some_and(|codec| VIDEO_CODECS.contains(&codec))
+        {
+            let width = square_width(&stream, width);
+            (width, Conversion::of(&stream, width, height))
+        } else {
+            (width, Conversion::default())
+        };
         Ok(Probe {
             format: report.format.format_name.unwrap_or_default(),
             codec: stream.codec_name.unwrap_or_default(),
             width,
             height,
-            frame_rate: stream.avg_frame_rate.as_deref().and_then(ratio),
+            frame_rate: stream
+                .avg_frame_rate
+                .as_deref()
+                .and_then(|rate| ratio(rate, '/')),
             frames: stream.nb_frames.and_then(|n| n.parse().ok()),
             seconds: report.format.duration.and_then(|s| s.parse().ok()),
             sound,
+            conversion,
         })
     }
 
     /// The first picture in `file`, scaled to `width` x `height`, as 8-bit RGBA rows.
     pub fn picture(&self, file: &Path, width: u32, height: u32) -> Result<Vec<u8>> {
-        self.still(file, Duration::ZERO, width, height)
+        self.still(file, Duration::ZERO, (width, height), Conversion::default())
     }
 
-    /// The picture `at` a point in `file`, scaled to `width` x `height`, as 8-bit RGBA rows.
-    pub fn still(&self, file: &Path, at: Duration, width: u32, height: u32) -> Result<Vec<u8>> {
+    /// The picture `at` a point in `file`, converted as its probe says and scaled to `width` x
+    /// `height`, as 8-bit RGBA rows.
+    pub fn still(
+        &self,
+        file: &Path,
+        at: Duration,
+        (width, height): (u32, u32),
+        conversion: Conversion,
+    ) -> Result<Vec<u8>> {
         let mut command = quiet(&self.ffmpeg);
         command
             .args(["-nostdin", "-loglevel", "error"])
@@ -247,7 +336,11 @@ impl Tools {
             .arg("-i")
             .arg(file_url(file)?)
             .args(["-map", "0:v:0", "-frames:v", "1", "-vf"])
-            .arg(format!("scale={width}:{height}:flags=lanczos,format=rgba"))
+            .arg(format!(
+                "{}{}",
+                conversion.deinterlace(),
+                conversion.scale(width, height, "lanczos")
+            ))
             .args(["-f", "rawvideo", "pipe:1"]);
         let size = u64::from(width) * u64::from(height) * 4;
         let rgba = run(command, CONVERT_WITHIN, size)?;
@@ -258,22 +351,29 @@ impl Tools {
     }
 
     /// Starts decoding `file`'s first video stream, with `VideoToolbox` where the Mac can, as
-    /// `width` x `height` RGBA frames at a steady `rate` on the child's standard output, starting
-    /// `from` a point in it, mirrored left to right when `flip` and then turned by `rotation`.
+    /// `width` x `height` RGBA frames no faster than `rate` on the child's standard output, starting
+    /// `from` a point in it with the frame showing there, mirrored left to right when `flip` and then
+    /// turned by `rotation`. Before each frame, a line on its standard error says how many microseconds
+    /// after `from` it's due.
     pub fn stream(
         &self,
         file: &Path,
-        (width, height): (u32, u32),
+        ((width, height), conversion): ((u32, u32), Conversion),
         (rotation, flip): (Rotation, bool),
         rate: (u32, u32),
         from: Duration,
         until: Option<Duration>,
     ) -> Result<Child> {
         let mut command = quiet(&self.ffmpeg);
+        let (seek, showing) = if from.is_zero() {
+            ("-accurate_seek", "")
+        } else {
+            ("-noaccurate_seek", SHOWING)
+        };
         command
-            .args(["-nostdin", "-loglevel", "error", "-hwaccel", "videotoolbox"])
+            .args(["-nostdin", "-loglevel", "quiet", "-hwaccel", "videotoolbox"])
             .args(input_options())
-            .arg("-ss")
+            .args([seek, "-ss"])
             .arg(format!("{:.3}", from.as_secs_f64()))
             .arg("-i")
             .arg(file_url(file)?)
@@ -281,14 +381,17 @@ impl Tools {
             // Frames that come faster than the rate are dropped, but none are made up: filling a
             // jump in a file's timestamps with copies lets a small file queue gigabytes of frames.
             .arg(format!(
-                "select='isnan(prev_selected_t)+gte(t-prev_selected_t,{:.6})',{}scale={width}:{height}:flags=bilinear,format=rgba",
+                "{}{showing}select='isnan(prev_selected_t)+gte(t-prev_selected_t,{:.6})',{}{}",
+                conversion.deinterlace(),
                 0.9 * f64::from(rate.1) / f64::from(rate.0),
                 turn_filters(rotation, flip),
+                conversion.scale(width, height, "bilinear"),
             ));
         played_until(&mut command, from, until);
         command
-            .args(["-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"])
-            .stderr(Stdio::null());
+            .args(["-fps_mode", "passthrough", "-enc_time_base", "1:1000000"])
+            .args(["-stats_enc_pre:v", "pipe:2", "-stats_enc_pre_fmt:v"])
+            .args(["{pts}", "-f", "rawvideo", "pipe:1"]);
         command.spawn().context("starting FFmpeg")
     }
 
@@ -426,8 +529,14 @@ impl Tools {
                 ]);
             }
         }
+        // A plain mov has no index until it is closed, so a power cut or a full disk would lose all
+        // of it. In fragments, two seconds at a time, it plays up to the last one written; closed
+        // properly it is an ordinary mov. Unflushed, a still picture's fragments stay in memory;
+        // without `delay_moov` the first frame lasts 44 ms longer.
         command
-            .args(["-c:a", "aac_at", "-b:a", "192k", "-f", "mov", "-y"])
+            .args(["-c:a", "aac_at", "-b:a", "192k", "-f", "mov"])
+            .args(["-movflags", "+hybrid_fragmented+delay_moov"])
+            .args(["-frag_duration", "2000000", "-flush_packets", "1", "-y"])
             .arg(file);
         command.spawn().context("starting FFmpeg to record")
     }
@@ -558,9 +667,9 @@ impl Tools {
 
     /// Starts FFmpeg sending `channels` of `f32` samples at [`SOUND_RATE`], written to its
     /// standard input, to the first channels of the sound output at `device` in
-    /// [`Self::sound_devices`]' list, or the Mac's default for none.
-    pub fn speaker(&self, device: Option<u32>, channels: u16) -> Result<Child> {
-        let mut command = quiet(&self.ffmpeg);
+    /// [`Self::sound_devices`]' list, or the Mac's default for none. `run` stands in for FFmpeg.
+    pub fn speaker(&self, run: Option<&Path>, device: Option<u32>, channels: u16) -> Result<Child> {
+        let mut command = quiet(run.unwrap_or(&self.ffmpeg));
         command
             .args(["-loglevel", "error", "-f", "f32le", "-ac"])
             .arg(channels.to_string())
@@ -850,6 +959,10 @@ struct Stream {
     height: Option<u32>,
     avg_frame_rate: Option<String>,
     nb_frames: Option<String>,
+    sample_aspect_ratio: Option<String>,
+    field_order: Option<String>,
+    color_space: Option<String>,
+    color_transfer: Option<String>,
     disposition: Option<Disposition>,
 }
 
@@ -882,8 +995,21 @@ struct Format {
     duration: Option<String>,
 }
 
-fn ratio(text: &str) -> Option<(u32, u32)> {
-    let (num, den) = text.split_once('/')?;
+/// How wide the picture is once its pixels are square, as a screen's are.
+fn square_width(stream: &Stream, width: u32) -> u32 {
+    stream
+        .sample_aspect_ratio
+        .as_deref()
+        .and_then(|shape| ratio(shape, ':'))
+        .and_then(|(num, den)| {
+            let square = (u64::from(width) * u64::from(num)).div_ceil(u64::from(den));
+            u32::try_from(square).ok()
+        })
+        .map_or(width, |square| square.clamp(1, MAX_SIDE))
+}
+
+fn ratio(text: &str, between: char) -> Option<(u32, u32)> {
+    let (num, den) = text.split_once(between)?;
     let (num, den) = (num.parse().ok()?, den.parse().ok()?);
     (num > 0 && den > 0).then_some((num, den))
 }
@@ -913,8 +1039,7 @@ fn voice_output(command: &mut Command, channel: u16) {
             channel.saturating_sub(1),
             crate::singer::RATE
         ))
-        .args(["-f", "s16le", "-acodec", "pcm_s16le", "pipe:1"])
-        .stderr(Stdio::null());
+        .args(["-f", "s16le", "-acodec", "pcm_s16le", "pipe:1"]);
 }
 
 /// A live picture fitted inside `width` x `height` and bordered in black to fill it, as RGBA
@@ -925,8 +1050,7 @@ fn live_output(command: &mut Command, width: u32, height: u32) {
         .arg(format!(
             "scale={width}:{height}:force_original_aspect_ratio=decrease:flags=bilinear,pad={width}:{height}:(ow-iw)/2:(oh-ih)/2,format=rgba"
         ))
-        .args(["-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"])
-        .stderr(Stdio::null());
+        .args(["-fps_mode", "passthrough", "-f", "rawvideo", "pipe:1"]);
 }
 
 /// The filters that mirror a picture left to right when `flip` and then turn it by `rotation`,
@@ -1025,7 +1149,10 @@ pub(crate) fn finish_named(
         }
         let _ = err_tx.send(bytes);
     });
-    let status = wait(&mut child, program, started, deadline);
+    let status = wait(
+        &mut child,
+        deadline.saturating_duration_since(Instant::now()),
+    );
     let left = deadline.saturating_duration_since(Instant::now());
     let stdout = out_rx.recv_timeout(left).ok();
     let stderr = err_rx
@@ -1050,23 +1177,36 @@ fn overrun(program: &str, waited: Duration) -> String {
     }
 }
 
-fn wait(
-    child: &mut Child,
-    program: &str,
-    started: Instant,
-    deadline: Instant,
-) -> Result<std::process::ExitStatus> {
+/// Reads all a running FFmpeg logs, so it never waits to log more, and gives the first line once
+/// it ends: the lines after it say less, such as only that the input couldn't be opened.
+pub(crate) fn complaint(log: std::process::ChildStderr) -> std::thread::JoinHandle<Option<String>> {
+    std::thread::spawn(move || {
+        let mut first = None;
+        for line in BufReader::new(log).split(b'\n').map_while(Result::ok) {
+            let line = String::from_utf8_lossy(&line);
+            let said = line
+                .rsplit_once("] ")
+                .map_or(&*line, |(_, said)| said)
+                .trim();
+            if first.is_none() && !said.is_empty() {
+                first = Some(said.to_owned());
+            }
+        }
+        first
+    })
+}
+
+pub(crate) fn wait(child: &mut Child, within: Duration) -> Result<std::process::ExitStatus> {
+    let started = Instant::now();
+    let deadline = started + within;
     loop {
-        if let Some(status) = child
-            .try_wait()
-            .with_context(|| format!("waiting for {program}"))?
-        {
+        if let Some(status) = child.try_wait().context("waiting for FFmpeg")? {
             return Ok(status);
         }
         if Instant::now() >= deadline {
             let _ = child.kill();
             let _ = child.wait();
-            bail!("{}", overrun(program, started.elapsed()));
+            bail!("{}", overrun("FFmpeg", started.elapsed()));
         }
         std::thread::sleep(Duration::from_millis(20));
     }

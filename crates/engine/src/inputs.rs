@@ -2,10 +2,11 @@
 //! network, shown live on the media layer. macOS's unique id names each camera, and `ndi:` and its
 //! name each NDI source, so a cue finds the same one again after a restart.
 
+use std::collections::BTreeMap;
 use std::io::{Read, Write};
 use std::path::PathBuf;
 use std::process::{Child, ChildStdin};
-use std::sync::{Arc, mpsc};
+use std::sync::{Arc, Mutex, PoisonError, mpsc};
 use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, anyhow, bail};
@@ -15,7 +16,7 @@ use livepresenter_decklink_sys::ndi::{Picture, Receiver};
 
 use crate::ffmpeg::{Tools, VIDEO_DEVICES};
 use crate::ndi::Ndi;
-use crate::video::Stream;
+use crate::video::{Decoder, Stream};
 
 /// A folder holding `ffmpeg.txt`, read in place of asking the Mac, and `<index>.mp4` for each
 /// input listed there, played in place of opening it: the loops never open a real camera.
@@ -23,6 +24,8 @@ pub const INPUTS_ENV: &str = "LIVEPRESENTER_VIDEO_INPUTS";
 /// A camera offers only some rates and FFmpeg won't start on any other, so the common ones are
 /// tried in turn.
 const RATES: [&str; 6] = ["30", "29.97", "60", "59.94", "25", "50"];
+/// The rate each camera last started at, tried first, as each it refuses holds up a cut to it.
+static WORKED: Mutex<BTreeMap<String, &str>> = Mutex::new(BTreeMap::new());
 /// Long enough for a capture card to lock onto its signal.
 const FIRST_FRAME_WITHIN: Duration = Duration::from_secs(10);
 /// An NDI source sends as soon as it is connected, and a cue waiting longer outlasts the 10
@@ -77,6 +80,11 @@ fn listed(tools: &Tools) -> Result<Vec<Listed>> {
         .collect())
 }
 
+/// Whether `input` arrives over the network rather than from a camera macOS guards.
+pub fn is_ndi(input: &InputId) -> bool {
+    input.as_str().starts_with(NDI)
+}
+
 /// Whether `input` is connected now, or found on the network.
 ///
 /// # Errors
@@ -105,25 +113,39 @@ pub fn start(tools: &Tools, ndi: &Ndi, input: &InputId, wanted: &Wanted) -> Resu
     let (width, height) = (CANVAS_WIDTH, CANVAS_HEIGHT);
     if let Some(dir) = seam()? {
         let child = tools.feed(&dir.join(format!("{}.mp4", found.index)), width, height)?;
-        return first_frame(child, 30.0, width, height, wanted);
+        return first_frame(child, width, height, wanted);
     }
-    for rate in RATES {
+    let worked = |rates: &BTreeMap<_, _>| rates.get(input.as_str()).copied();
+    let known = worked(&WORKED.lock().unwrap_or_else(PoisonError::into_inner));
+    let others = RATES.into_iter().filter(|rate| Some(*rate) != known);
+    let mut why = None;
+    for rate in known.into_iter().chain(others) {
         if !wanted() {
             bail!(REPLACED);
         }
         let child = tools.camera(input.as_str(), rate, width, height)?;
-        match first_frame(child, rate.parse()?, width, height, wanted) {
+        match first_frame(child, width, height, wanted) {
             Ok(stream) => {
                 tracing::info!(name = %found.input.name, rate, "the input is live");
+                let mut rates = WORKED.lock().unwrap_or_else(PoisonError::into_inner);
+                rates.insert(input.as_str().to_owned(), rate);
                 return Ok(stream);
             }
-            Err(error) => tracing::debug!(rate, "the input didn't start: {error:#}"),
+            Err(error) => {
+                tracing::debug!(rate, "the input didn't start: {error:#}");
+                // A camera refuses most rates only for lacking them, which says nothing of why
+                // the one it has didn't start.
+                why = why
+                    .filter(|kept: &String| !kept.contains("framerate"))
+                    .or_else(|| Some(format!("{error:#}")));
+            }
         }
     }
     bail!(
-        "{} didn't start at any of {} frames a second",
+        "{} didn't start at any of {} frames a second: {}",
         found.input.name,
-        RATES.join(", ")
+        RATES.join(", "),
+        why.unwrap_or_default()
     )
 }
 
@@ -164,7 +186,7 @@ fn start_ndi(tools: &Tools, ndi: &Ndi, name: &str, wanted: &Wanted) -> Result<St
         let _ = child.wait();
         return Err(error).context("starting the NDI input");
     }
-    let stream = first_frame(child, rate, width, height, &**wanted)?;
+    let stream = first_frame(child, width, height, &**wanted)?;
     tracing::info!(name, rate, "the NDI source is live");
     Ok(stream)
 }
@@ -209,7 +231,6 @@ fn wanted_ms() -> u32 {
 
 fn first_frame(
     mut child: Child,
-    rate: f64,
     width: u32,
     height: u32,
     wanted: &dyn Fn() -> bool,
@@ -218,6 +239,7 @@ fn first_frame(
         .stdout
         .take()
         .ok_or_else(|| anyhow!("FFmpeg has no output to read"))?;
+    let complaint = child.stderr.take().map(crate::ffmpeg::complaint);
     let bytes = usize::try_from(u64::from(width) * u64::from(height) * 4)?;
     let (tx, rx) = mpsc::channel();
     let reader = std::thread::spawn(move || {
@@ -244,19 +266,21 @@ fn first_frame(
         _ => {
             let _ = child.kill();
             let _ = child.wait();
-            bail!("it sent no picture");
+            let said = complaint.and_then(|said| said.join().ok().flatten());
+            let said = said.as_deref().unwrap_or("FFmpeg gave no reason");
+            bail!("it sent no picture: {said}");
         }
     };
     child.stdout = Some(stdout);
     Ok(Stream {
-        child,
+        child: Decoder(child),
         width,
         height,
         from: Duration::ZERO,
-        period: Duration::from_secs_f64(1.0 / rate),
+        start: Duration::ZERO,
+        end: None,
         sound: None,
         first: Some(frame),
-        live: true,
     })
 }
 

@@ -4,6 +4,7 @@
 # shelf's search finds an item by its folder's name, a tile dragged onto the loose tiles comes out again, and the
 # shelf ends in a drop zone for files from the Finder that lights while files are dragged over the window
 # Paths: ^crates/app/
+# Owns: ^crates/engine/src/server/media_routes\.rs$
 # Paths: ^crates/engine/src/(media\.rs|server/media_routes\.rs)$
 # Paths: ^crates/api/src/(library|client|openapi)\.rs$
 loop=app-media-folders

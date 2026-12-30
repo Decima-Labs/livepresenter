@@ -114,6 +114,7 @@ impl StageScreen {
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StageQuery {
+    /// The timer it shows; left out, the first started.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timer: Option<TimerId>,
     /// The stage screen; left out, the first.
@@ -145,12 +146,18 @@ pub(crate) fn add_paths(
     generator: &mut SchemaGenerator,
     problems: &Value,
 ) {
-    let timer = json!([{
+    let asked = json!([{
         "name": "timer",
         "in": "query",
         "required": false,
         "description": "The timer to show; the first started one when left out",
         "schema": generator.subschema_for::<TimerId>().to_value(),
+    }, {
+        "name": "screen",
+        "in": "query",
+        "required": false,
+        "description": "The stage screen; the first when left out",
+        "schema": generator.subschema_for::<StageScreen>().to_value(),
     }]);
     let read = |id: &str, summary: &str, leaf: &str, kind: &str, schema: Value| {
         json!({ "get": {
@@ -158,7 +165,7 @@ pub(crate) fn add_paths(
             "summary": summary,
             "x-scope": "live:view",
             "x-cli": format!("stage {leaf}"),
-            "parameters": timer,
+            "parameters": asked,
             "responses": {
                 "200": { "description": "The stage screen", "content": { kind: { "schema": schema } } },
                 "default": problems,

@@ -209,8 +209,10 @@ impl<T: Shelved> Shelf<T> {
 
 /// The same on every engine for the same item, so sync can tell whether it changed.
 pub fn digest_of<T: Serialize>(item: &T) -> String {
-    let value = serde_json::to_value(item).unwrap_or_default();
-    digest_bytes(value.to_string().as_bytes())
+    livepresenter_api::songs::digest_of(item).unwrap_or_else(|error| {
+        tracing::error!(%error, "couldn't digest a library item");
+        digest_bytes(b"livepresenter:unserializable")
+    })
 }
 
 fn unknown<T: Shelved>(id: &T::Id) -> StoreError {
