@@ -6,7 +6,7 @@
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::Arc;
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use anyhow::{Context, Result, bail};
 use livepresenter_api::audio::{AudioOutput, AudioOutputs, ChosenOutput};
@@ -21,6 +21,8 @@ use crate::settings::Store;
 pub const DEVICES_ENV: &str = "LIVEPRESENTER_AUDIO_DEVICES";
 const PROFILER: &str = "/usr/sbin/system_profiler";
 const PROFILER_WITHIN: Duration = Duration::from_secs(20);
+const LIST_WITHIN: Duration = Duration::from_millis(9000);
+const PROFILER_RESERVED: Duration = Duration::from_secs(2);
 const PROFILER_MAX_BYTES: u64 = 4 << 20;
 pub const DEVICE_MAX: usize = 255;
 
@@ -106,10 +108,18 @@ pub fn pair_fault(pair: u16, device: &AudioOutput) -> Option<String> {
 /// # Errors
 /// FFmpeg or macOS couldn't list them.
 pub fn list(tools: &Tools) -> Result<Vec<Device>> {
-    let ffmpeg = ffmpeg_list(tools)?;
+    let deadline = Instant::now() + LIST_WITHIN;
+    let ffmpeg = match made_up("ffmpeg.txt")? {
+        Some(made_up) => made_up,
+        None => tools.sound_devices(
+            deadline
+                .saturating_duration_since(Instant::now())
+                .saturating_sub(PROFILER_RESERVED),
+        )?,
+    };
     let profiler = match made_up("profiler.json")? {
         Some(made_up) => made_up,
-        None => profiler()?,
+        None => profiler_within(deadline.saturating_duration_since(Instant::now()))?,
     };
     let profiler: Value =
         serde_json::from_str(&profiler).context("macOS's list of sound devices isn't JSON")?;
@@ -178,7 +188,7 @@ pub fn list(tools: &Tools) -> Result<Vec<Device>> {
 
 /// FFmpeg's list of sound devices, inputs among them.
 fn ffmpeg_list(tools: &Tools) -> Result<String> {
-    made_up("ffmpeg.txt")?.map_or_else(|| tools.sound_devices(), Ok)
+    made_up("ffmpeg.txt")?.map_or_else(|| tools.sound_devices(LIST_WITHIN), Ok)
 }
 
 /// The list a loop made up in place of the Mac's, if one did.
@@ -274,15 +284,31 @@ fn read(path: &Path) -> Result<String> {
     std::fs::read_to_string(path).with_context(|| format!("reading {}", path.display()))
 }
 
+#[cfg(debug_assertions)]
+pub const PROFILER_ENV: &str = "LIVEPRESENTER_SYSTEM_PROFILER";
+
+fn profiler_program() -> PathBuf {
+    #[cfg(debug_assertions)]
+    if let Some(program) = std::env::var_os(PROFILER_ENV).filter(|p| !p.is_empty()) {
+        return PathBuf::from(program);
+    }
+    PathBuf::from(PROFILER)
+}
+
 pub(crate) fn profiler() -> Result<String> {
-    let mut command = Command::new(PROFILER);
+    profiler_within(PROFILER_WITHIN)
+}
+
+fn profiler_within(within: Duration) -> Result<String> {
+    let mut command = Command::new(profiler_program());
     command
         .args(["SPAudioDataType", "-json"])
         .stdin(Stdio::null())
         .stdout(Stdio::piped())
         .stderr(Stdio::piped());
-    let (status, out, _) = crate::ffmpeg::finish(command, PROFILER_WITHIN, PROFILER_MAX_BYTES)
-        .context("asking macOS for its sound devices")?;
+    let (status, out, _) =
+        crate::ffmpeg::finish_named("system_profiler", command, within, PROFILER_MAX_BYTES)
+            .context("asking macOS for its sound devices")?;
     if !status.success() || out.len() as u64 > PROFILER_MAX_BYTES {
         bail!("macOS couldn't list its sound devices");
     }
