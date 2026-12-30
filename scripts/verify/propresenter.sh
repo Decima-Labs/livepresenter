@@ -18,7 +18,8 @@
 # format characters, U+FFFC and runs of variation selectors are refused in slides, titles and songs added as JSON
 # while one selector still imports, and a query field holding escape codes isn't quoted back. Last, a `library:read`
 # token can't import. A ProPresenter 6 `.pro6`, written as XML, imports with its CCLI fields, groups, chosen
-# and named arrangements, plain-text and RTF slides and notes and the same left-out report, and one with an external entity,
+# and named arrangements, plain-text and RTF slides and notes, each slide's look, and a left-out report that names
+# the fonts and extra boxes it couldn't keep, and one with an external entity,
 # text that isn't base64, 1001 slides or no title is refused without quoting it, and one of 60000 attributes on an
 # element, whose comment holds an apostrophe, is refused within 2 s. Slides switched off stay
 # off, hidden text boxes stay out and are counted, and words kept as bytes of a Korean, Chinese, Japanese, Arabic or
@@ -515,11 +516,19 @@ PY
   && ok "its CCLI fields, groups, chosen and named arrangements, plain text and RTF slides, text boxes and notes are read, and hidden RTF and fonts stay out" \
   || fail "the .pro6 import: $(cat "$evidence/pro6-check.txt")"
 left="$(grep '^left out: ' "$evidence/import-pro6.err")"
-[ "$left" = "left out: the slides' design: fonts, colours, backgrounds and layout
+[ "$left" = "left out: 1 font shown in the nearest of ours: Helvetica
+left out: 1 more text box on a slide, its words shown in the slide's first
 left out: 1 group no arrangement uses: Tag
 left out: 1 slide with no words, such as a picture or video" ] \
-  && ok "the .pro6 import says what it left out: the design, the unused group and the wordless slide" \
+  && ok "the .pro6 import says what it left out: Helvetica, the extra text box, the unused group and the wordless slide" \
   || fail "the .pro6 left-out report: $left"
+python3 -I - "$evidence/import-pro6.out" > "$evidence/pro6-look.txt" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+looks = [look for section in s["sections"] for look in section.get("looks", [])]
+print("ok" if looks and all(look.get("items") for look in looks) else "no looks")
+PY
+[ "$(cat "$evidence/pro6-look.txt")" = ok ] && ok "the .pro6 slides keep their boxes on the canvas" || fail "the .pro6 looks: $(cat "$evidence/pro6-look.txt")"
 for case in "entity:ProPresenter 6 file:a .pro6 with a DOCTYPE naming an external entity" \
   "bad-base64:ProPresenter 6 file:a .pro6 slide whose text isn't base64" \
   "pro6-many:more than 1000 slides:a .pro6 of 1001 slides" \

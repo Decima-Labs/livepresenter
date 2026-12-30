@@ -1,5 +1,5 @@
 #!/bin/bash
-# Proves: A made-up ProPresenter 7 `.pro` whose slides carry their own design imports looking as it did. Written
+# Proves: A made-up ProPresenter 7 `.pro` and a made-up ProPresenter 6 `.pro6` whose slides carry their own design import looking as they did. Written
 # field by field in python, it holds fonts, sizes, colours, bold and italic, a text shadow and outline, text boxes
 # placed on 1920 and 1280 wide slides, a slide's own background colour, a presentation background behind the slides
 # with none, a coloured shape, group label colours, two slide labels, a picture on a slide and a media cue, and bold
@@ -460,6 +460,49 @@ measure "$pushing" && cp "$evidence/frame-$pushing.png" "$evidence/frame-$pushin
 wait_for --within 10 "slide $pushing pushed all the way in" "measure $pushing && [ \"\$(frame_check $pushing)\" = ok ]" "frame_check $pushing" \
   && ok "slide $pushing settles as its file has it once pushed in" \
   || fail "slide $pushing after its push: $(frame_check "$pushing" | head -c 400)"
+
+setup python3 -I - "$scratch" <<'PY'
+import base64, os, sys
+d = sys.argv[1]
+def b64(data):
+    return base64.b64encode(data if isinstance(data, bytes) else data.encode()).decode()
+rtf = (b"{\\rtf1\\ansi{\\fonttbl\\f0\\fnil\\fcharset0 Georgia;}{\\colortbl;\\red255\\green255\\blue255;\\red255\\green220\\blue0;}"
+       b"\\pard\\qc\\f0\\b\\fs144 \\cf2 Made up harbour line}")
+plain = b64("Made up harbour line")
+xml = f'''<?xml version="1.0" encoding="utf-8"?>
+<RVPresentationDocument height="1080" width="1920" versionNumber="600" CCLISongTitle="Harbour Six">
+<array rvXMLIvarName="groups"><RVSlideGrouping name="Verse 1" uuid="G-1" color="0.9019607843137255 0.2 0.2 1">
+<array rvXMLIvarName="slides"><RVDisplaySlide backgroundColor="0 0.47058823529411764 0.23529411764705882 1" drawingBackgroundColor="true" enabled="true" UUID="S-1" notes="Soft start" label="Intro">
+<array rvXMLIvarName="displayElements">
+<RVShapeElement UUID="E-0" drawingFill="true" fillColor="1 0 0 1" opacity="1"><RVRect3D rvXMLIvarName="position">{{1600 60 0 200 100}}</RVRect3D></RVShapeElement>
+<RVTextElement UUID="E-1" drawingShadow="true" drawingStroke="true" verticalAlignment="1">
+<RVRect3D rvXMLIvarName="position">{{100 600 0 1720 400}}</RVRect3D>
+<shadow rvXMLIvarName="shadow">10|1 0 1 1|{{7, 7}}</shadow>
+<dictionary rvXMLIvarName="stroke"><NSColor rvXMLIvarName="RVShapeElementStrokeColorKey">0 0.7843137254901961 1 1</NSColor>
+<NSNumber rvXMLIvarName="RVShapeElementStrokeWidthKey">4</NSNumber></dictionary>
+<NSString rvXMLIvarName="PlainText">{plain}</NSString><NSString rvXMLIvarName="RTFData">{b64(rtf)}</NSString>
+</RVTextElement></array></RVDisplaySlide></array></RVSlideGrouping></array></RVPresentationDocument>'''
+open(os.path.join(d, "look.pro6"), "w").write(xml)
+PY
+"$cli" song import-pro "$scratch/look.pro6" > "$evidence/import-pro6.out" 2> "$evidence/import-pro6.err" \
+  && ok "the designed .pro6 imports" || fail "the designed .pro6 import: $(head -c 300 "$evidence/import-pro6.err")"
+python3 -I - "$evidence/import-pro6.out" > "$evidence/pro6-look.txt" <<'PY'
+import json, sys
+s = json.load(open(sys.argv[1]))
+sec = s["sections"][0]
+want = [
+    {"frame": {"x": 0, "y": 0, "width": 1920, "height": 1080}, "content": {"kind": "shape", "shape": "rectangle", "fill": "#00783c", "opacity": 100}},
+    {"frame": {"x": 1600, "y": 60, "width": 200, "height": 100}, "content": {"kind": "shape", "shape": "rectangle", "fill": "#ff0000", "opacity": 100}},
+    {"frame": {"x": 100, "y": 600, "width": 1720, "height": 400}, "content": {"kind": "words", "style": {
+        "color": "#ffdc00", "font": "serif", "size": 72, "align": "center", "position": "top", "bold": True, "italic": False,
+        "effects": {"shadow": {"color": "#ff00ff", "x": 7, "y": 7}, "outline": {"color": "#00c8ff", "width": 4}}}}},
+]
+ok = (sec.get("color") == "#e63333" and sec.get("notes") == [{"slide": 0, "note": "Soft start"}]
+      and sec.get("labels") == [{"slide": 0, "label": "Intro"}] and sec.get("looks") == [{"slide": 0, "items": want}])
+print("ok" if ok else json.dumps({"color": sec.get("color"), "notes": sec.get("notes"), "labels": sec.get("labels"), "looks": sec.get("looks")}))
+PY
+[ "$(cat "$evidence/pro6-look.txt")" = ok ] && ok "the .pro6 keeps group colour, notes, label, background, shape, and words style" || fail "the .pro6 design: $(cat "$evidence/pro6-look.txt")"
+grep -qF "Georgia" "$evidence/import-pro6.err" && ok "the .pro6 left-out report names Georgia" || fail "the .pro6 left-out report: $(cat "$evidence/import-pro6.err")"
 
 note "evidence: $evidence"
 [ "$failures" = 0 ] && { note "propresenter-look: all checks passed"; exit 0; }

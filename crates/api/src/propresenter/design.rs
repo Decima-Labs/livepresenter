@@ -19,7 +19,7 @@ use crate::theme::{
 };
 
 /// Our own fonts, as a file might name them, which need no line in the report.
-const OURS: [&str; 6] = [
+pub(super) const OURS: [&str; 6] = [
     "monasans",
     "sourceserif4",
     "dmmono",
@@ -230,9 +230,16 @@ pub(super) fn rgb(bytes: &[u8]) -> Result<Option<Rgb>, ProError> {
 }
 
 /// The pieces of a `rv.data.Slide` read before its elements are placed.
-struct Canvas {
-    sx: f64,
-    sy: f64,
+pub(super) struct Canvas {
+    pub sx: f64,
+    pub sy: f64,
+}
+
+pub(super) fn canvas_of(width: f64, height: f64) -> Canvas {
+    Canvas {
+        sx: f64::from(CANVAS_WIDTH) / width.max(1.0),
+        sy: f64::from(CANVAS_HEIGHT) / height.max(1.0),
+    }
 }
 
 fn slide(bytes: &[u8], look: &mut Look) -> Result<(), ProError> {
@@ -256,10 +263,7 @@ fn slide(bytes: &[u8], look: &mut Look) -> Result<(), ProError> {
     if draws {
         look.background = colour;
     }
-    let canvas = Canvas {
-        sx: f64::from(CANVAS_WIDTH) / size.0,
-        sy: f64::from(CANVAS_HEIGHT) / size.1,
-    };
+    let canvas = canvas_of(size.0, size.1);
     each(bytes, |field, value| {
         if let (1, Field::Bytes(wrapped)) = (field, value) {
             each(wrapped, |field, value| {
@@ -420,7 +424,7 @@ fn shows_words(bytes: &[u8]) -> Result<bool, ProError> {
 }
 
 /// Adds an item, keeping a place for the background under the slide's boxes.
-fn place(look: &mut Look, item: Item) {
+pub(super) fn place(look: &mut Look, item: Item) {
     if look.items.len() + look.media.len() + 1 >= LAYOUT_ITEMS_MAX {
         look.left.crowded += 1;
     } else {
@@ -457,32 +461,6 @@ fn words_style(
         return Ok(None);
     }
     let run = first_run(rtf_bytes)?;
-    let font = run.font.or(attributes.font);
-    let (family, bold_named, italic_named) =
-        font.as_deref()
-            .map_or((FontFamily::Sans, false, false), |name| {
-                let (family, plain_name, bold, italic) = nearest(name);
-                let squashed: String = plain_name
-                    .chars()
-                    .filter(|c| !c.is_whitespace())
-                    .collect::<String>()
-                    .to_lowercase();
-                if !OURS.contains(&squashed.as_str()) && !left.fonts.contains(&plain_name) {
-                    left.fonts.push(plain_name);
-                }
-                (family, bold, italic)
-            });
-    let points = run
-        .half_points
-        .map(|half| f64::from(half) / 2.0)
-        .or(attributes.size)
-        .unwrap_or(72.0);
-    let pixels = whole(points * canvas.sy, u16::MAX);
-    if !(FONT_SIZE_MIN..=FONT_SIZE_MAX).contains(&pixels) {
-        left.sizes += 1;
-    }
-    let size = FontSize::try_from(pixels.clamp(FONT_SIZE_MIN, FONT_SIZE_MAX))
-        .map_err(|_| ProError::Malformed)?;
     let scale = canvas.sx.min(canvas.sy);
     let shadow = match shadow_of(shadow, scale)? {
         Some(shadow) => Some(shadow),
@@ -496,30 +474,89 @@ fn words_style(
         }),
         _ => None,
     };
-    Ok(Some(BoxStyle {
-        color: Some(
-            run.color
-                .or(attributes.color)
-                .unwrap_or(Rgb([255, 255, 255])),
-        ),
-        font: Some(family),
-        size: Some(size),
-        align: Some(run.align.or(attributes.align).unwrap_or(Align::Left)),
-        position: Some(match vertical {
-            1 => Position::Middle,
-            2 => Position::Bottom,
-            _ => Position::Top,
-        }),
-        bold: Some(run.bold.or(attributes.bold).unwrap_or(false) || bold_named),
-        italic: Some(run.italic.or(attributes.italic).unwrap_or(false) || italic_named),
-        all_caps: attributes.all_caps.then_some(true),
-        line_spacing: None,
-        effects: Some(TextEffects {
+    Ok(Some(style_from_run(
+        &run,
+        &StyleFallbacks {
+            font: attributes.font.as_deref(),
+            size: attributes.size,
+            color: attributes.color,
+            align: attributes.align,
+            bold: attributes.bold,
+            italic: attributes.italic,
+            all_caps: attributes.all_caps,
+            position: match vertical {
+                1 => Position::Middle,
+                2 => Position::Bottom,
+                _ => Position::Top,
+            },
             shadow,
             outline,
+        },
+        canvas,
+        left,
+    )?))
+}
+
+pub(super) struct StyleFallbacks<'a> {
+    pub font: Option<&'a str>,
+    pub size: Option<f64>,
+    pub color: Option<Rgb>,
+    pub align: Option<Align>,
+    pub bold: Option<bool>,
+    pub italic: Option<bool>,
+    pub all_caps: bool,
+    pub position: Position,
+    pub shadow: Option<Shadow>,
+    pub outline: Option<Outline>,
+}
+
+pub(super) fn style_from_run(
+    run: &Run,
+    fallback: &StyleFallbacks<'_>,
+    canvas: &Canvas,
+    left: &mut Left,
+) -> Result<BoxStyle, ProError> {
+    let font = run.font.as_deref().or(fallback.font);
+    let (family, bold_named, italic_named) =
+        font.map_or((FontFamily::Sans, false, false), |name| {
+            let (family, plain_name, bold, italic) = nearest(name);
+            let squashed: String = plain_name
+                .chars()
+                .filter(|c| !c.is_whitespace())
+                .collect::<String>()
+                .to_lowercase();
+            if !OURS.contains(&squashed.as_str()) && !left.fonts.contains(&plain_name) {
+                left.fonts.push(plain_name);
+            }
+            (family, bold, italic)
+        });
+    let points = run
+        .half_points
+        .map(|half| f64::from(half) / 2.0)
+        .or(fallback.size)
+        .unwrap_or(72.0);
+    let pixels = whole(points * canvas.sy, u16::MAX);
+    if !(FONT_SIZE_MIN..=FONT_SIZE_MAX).contains(&pixels) {
+        left.sizes += 1;
+    }
+    let size = FontSize::try_from(pixels.clamp(FONT_SIZE_MIN, FONT_SIZE_MAX))
+        .map_err(|_| ProError::Malformed)?;
+    Ok(BoxStyle {
+        color: Some(run.color.or(fallback.color).unwrap_or(Rgb([255, 255, 255]))),
+        font: Some(family),
+        size: Some(size),
+        align: Some(run.align.or(fallback.align).unwrap_or(Align::Left)),
+        position: Some(fallback.position),
+        bold: Some(run.bold.or(fallback.bold).unwrap_or(false) || bold_named),
+        italic: Some(run.italic.or(fallback.italic).unwrap_or(false) || italic_named),
+        all_caps: fallback.all_caps.then_some(true),
+        line_spacing: None,
+        effects: Some(TextEffects {
+            shadow: fallback.shadow,
+            outline: fallback.outline,
             glow: None,
         }),
-    }))
+    })
 }
 
 /// `Graphics.Text.Attributes.Capitalization`'s value for capitals throughout.
@@ -612,7 +649,7 @@ fn shadow_of(bytes: Option<&[u8]>, scale: f64) -> Result<Option<Shadow>, ProErro
 
 /// Our family nearest a font, the font's name without its PostScript face, and whether that
 /// face is bold or italic.
-fn nearest(name: &str) -> (FontFamily, String, bool, bool) {
+pub(super) fn nearest(name: &str) -> (FontFamily, String, bool, bool) {
     let (family_name, face) = name.split_once('-').unwrap_or((name, ""));
     let lower = family_name.to_lowercase();
     let family = if MONO.iter().any(|word| lower.contains(word)) {
@@ -633,13 +670,13 @@ fn nearest(name: &str) -> (FontFamily, String, bool, bool) {
 
 /// The style in force at the first character an RTF shows.
 #[derive(Default, Clone)]
-struct Run {
-    font: Option<String>,
-    half_points: Option<u16>,
-    color: Option<Rgb>,
-    bold: Option<bool>,
-    italic: Option<bool>,
-    align: Option<Align>,
+pub(super) struct Run {
+    pub font: Option<String>,
+    pub half_points: Option<u16>,
+    pub color: Option<Rgb>,
+    pub bold: Option<bool>,
+    pub italic: Option<bool>,
+    pub align: Option<Align>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -661,7 +698,7 @@ struct State {
     align: Option<Align>,
 }
 
-fn first_run(rtf: &[u8]) -> Result<Run, ProError> {
+pub(super) fn first_run(rtf: &[u8]) -> Result<Run, ProError> {
     let mut stack = vec![State {
         destination: Destination::Shown,
         font: None,
@@ -847,7 +884,7 @@ fn pair(bytes: &[u8]) -> Result<(f64, f64), ProError> {
 }
 
 /// An element's bounds on the canvas, cut at its edges; none when nothing of it is on it.
-fn frame((x, y, width, height): (f64, f64, f64, f64), canvas: &Canvas) -> Option<Frame> {
+pub(super) fn frame((x, y, width, height): (f64, f64, f64, f64), canvas: &Canvas) -> Option<Frame> {
     let wide = u16::try_from(CANVAS_WIDTH).ok()?;
     let high = u16::try_from(CANVAS_HEIGHT).ok()?;
     let left = whole(x * canvas.sx, wide);
@@ -874,7 +911,7 @@ pub(super) fn whole(value: f64, max: u16) -> u16 {
 
 /// `value` rounded into a shadow's reach.
 #[allow(clippy::cast_possible_truncation)]
-fn signed(value: f64) -> i16 {
+pub(super) fn signed(value: f64) -> i16 {
     let reach = f64::from(crate::theme::EFFECT_OFFSET_MAX);
     if value.is_finite() {
         value.round().clamp(-reach, reach) as i16
@@ -884,6 +921,6 @@ fn signed(value: f64) -> i16 {
 }
 
 /// A colour part from 0 to 1 as a byte.
-fn byte(part: f64) -> u8 {
+pub(super) fn byte(part: f64) -> u8 {
     u8::try_from(whole(part * 255.0, 255)).unwrap_or(u8::MAX)
 }
