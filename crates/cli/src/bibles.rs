@@ -132,6 +132,7 @@ pub fn run(action: BibleAction, client: &Client) -> Result<String> {
                 verses_per_slide,
                 theme,
                 parallel,
+                background: None,
                 transition: None,
                 advance_s: None,
             };

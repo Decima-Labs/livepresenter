@@ -1,11 +1,11 @@
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
-use ureq::http::Response;
+use ureq::http::{Method, Response};
 use ureq::{Body, RequestBuilder};
 
-use serde::Serialize;
 use serde::de::DeserializeOwned;
+use serde::{Deserialize, Serialize};
 
 use crate::bible::{BibleHits, BibleImport, BibleImported, BibleLookup, BibleSearch, BibleVerses};
 use crate::layouts::{Layout, LayoutList};
@@ -16,17 +16,17 @@ use crate::library::{
 use crate::library::{LayoutId, LookId, MacroId, MessageId, StageLayoutId, TimerId};
 use crate::macros::{Macro, MacroList};
 use crate::messages::{Message, MessageList};
-use crate::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistTheme};
+use crate::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistReplace, PlaylistTheme};
 use crate::propresenter::ProImport;
 use crate::screen_looks::{ScreenLook, ScreenLookList};
-use crate::songs::Song;
+use crate::songs::{Song, digest_of};
 use crate::songselect::SongImport;
 use crate::stage::{StageQuery, StageView};
 use crate::stage_layouts::{StageLayout, StageLayoutList};
 use crate::timers::{Timer, TimerList};
 use crate::{
-    AiArm, ArmRequest, Command, EngineFile, Health, Me, MintedToken, NewToken, Problem,
-    ProblemCode, State, TokenList, home, routes,
+    AiArm, ArmRequest, Command, EngineFile, Health, Me, MintedToken, NewToken, ProblemCode, State,
+    TokenList, home, routes,
 };
 
 const FRAME_LIMIT_BYTES: u64 = 64 * 1024 * 1024;
@@ -44,16 +44,15 @@ fn stage_path(route: &str, asked: &StageQuery) -> String {
         format!("{route}?{}", query.join("&"))
     }
 }
-fn frame_path(route: &str, settled: bool) -> String {
-    if settled {
-        format!("{route}?settled=true")
-    } else {
-        route.to_owned()
-    }
+fn frame_path(route: &str, settled: bool, width: Option<u32>) -> String {
+    let width = width.map_or_else(String::new, |width| format!("&width={width}"));
+    format!("{route}?settled={settled}{width}")
 }
 
 /// Long enough to send a large file and for the engine to check and convert it.
 const IMPORT_WITHIN: Duration = Duration::from_secs(600);
+/// The engine takes up to 30 seconds to finish a recording's file before it answers.
+const RECORD_STOP_WITHIN: Duration = Duration::from_secs(45);
 
 /// An agent for sending a whole file to import, which the engine may take longer than a
 /// command's deadline to receive and parse.
@@ -96,9 +95,13 @@ pub enum ClientError {
         detail: String,
     },
     #[error(
-        "the engine didn't answer within 10 seconds, so the request may or may not have taken effect; read the live status before trying again"
+        "the engine didn't answer in time, so the request may or may not have taken effect; before trying again, read what it would have changed, such as the live status, the playlist, or the sync or recording status"
     )]
     Unanswered,
+    #[error(
+        "the engine did what was asked, but its answer isn't one this version can read ({0}); don't send it again, read the live status, and update or restart whichever of LivePresenter and this program is older"
+    )]
+    Unreadable(serde_json::Error),
     #[error("couldn't reach the engine: {0}")]
     Transport(ureq::Error),
 }
@@ -107,9 +110,47 @@ impl From<ureq::Error> for ClientError {
     fn from(error: ureq::Error) -> Self {
         match error {
             ureq::Error::Timeout(_) => Self::Unanswered,
+            ureq::Error::Json(error) if !error.is_io() => Self::Unreadable(error),
             error => Self::Transport(error),
         }
     }
+}
+
+/// What `Client::call` sends: the method, and the body of one that takes a body.
+#[derive(Debug)]
+pub enum Request {
+    Get,
+    Delete,
+    Post(Sent),
+    Put(Sent),
+    Patch(Sent),
+}
+
+#[derive(Debug)]
+pub enum Sent {
+    Nothing,
+    Json(serde_json::Value),
+    /// A file's bytes as `media`, given the longer deadline an import needs.
+    File {
+        media: String,
+        file: std::fs::File,
+    },
+}
+
+/// What an operation answered through `Client::call`.
+#[derive(Debug)]
+pub enum Answer {
+    /// JSON, or `null` for an answer with no body.
+    Json(serde_json::Value),
+    Bytes {
+        media: String,
+        bytes: Vec<u8>,
+    },
+    /// Bytes written to the `save` the call was given.
+    Saved {
+        media: String,
+        size: u64,
+    },
 }
 
 #[derive(Debug)]
@@ -117,9 +158,22 @@ pub struct Client {
     base: String,
     authorization: String,
     agent: ureq::Agent,
+    anyway: bool,
 }
 
 impl Client {
+    /// Deletes stored items even while something names them, and stores songs with a video held still
+    /// in a slide's box, both of which the engine otherwise refuses.
+    #[must_use]
+    pub fn anyway(self, anyway: bool) -> Self {
+        Self { anyway, ..self }
+    }
+
+    pub fn uses(&self, kind: &str, id: &str) -> Result<crate::library::UsedBy, ClientError> {
+        let path = routes::USES.replace("{shelf}", &path_segment(kind));
+        self.get_json(&path.replace("{id}", &path_segment(id)))
+    }
+
     pub fn from_home(home_dir: &Path, token: Option<&str>) -> Result<Self, ClientError> {
         let engine_path = home_dir.join(home::ENGINE_FILE);
         if !engine_path.is_file() {
@@ -161,6 +215,7 @@ impl Client {
             base: format!("http://127.0.0.1:{port}"),
             authorization: format!("Bearer {token}"),
             agent,
+            anyway: false,
         }
     }
 
@@ -203,13 +258,24 @@ impl Client {
 
     /// The audience screen as it looks now or, with `settled`, only once it has finished moving
     /// to the slide that's live; while it still moves the engine answers `still_moving`.
-    pub fn audience_frame(&self, settled: bool) -> Result<Vec<u8>, ClientError> {
-        self.png(&frame_path(routes::AUDIENCE_FRAME, settled))
+    pub fn audience_frame(&self, settled: bool, wide: Option<u32>) -> Result<Vec<u8>, ClientError> {
+        self.png(&frame_path(routes::AUDIENCE_FRAME, settled, wide))
     }
 
     /// The stream screen, as `audience_frame` reads the audience screen.
-    pub fn stream_frame(&self, settled: bool) -> Result<Vec<u8>, ClientError> {
-        self.png(&frame_path(routes::STREAM_FRAME, settled))
+    pub fn stream_frame(&self, settled: bool, wide: Option<u32>) -> Result<Vec<u8>, ClientError> {
+        self.png(&frame_path(routes::STREAM_FRAME, settled, wide))
+    }
+
+    /// The audience screen once it has finished moving to the live slide, and whether it did before
+    /// the longest transition would have ended.
+    pub fn audience_frame_settled(&self) -> Result<(Vec<u8>, bool), ClientError> {
+        self.settled(routes::AUDIENCE_FRAME)
+    }
+
+    /// The stream screen, as `audience_frame_settled` reads the audience screen.
+    pub fn stream_frame_settled(&self) -> Result<(Vec<u8>, bool), ClientError> {
+        self.settled(routes::STREAM_FRAME)
     }
 
     /// Puts `pattern` on `screen` in place of what it draws, or takes it off with None.
@@ -258,6 +324,15 @@ impl Client {
 
     pub fn inputs(&self) -> Result<crate::inputs::VideoInputs, ClientError> {
         self.get_json(routes::INPUTS)
+    }
+
+    pub fn input_access(&self) -> Result<crate::inputs::CameraAccess, ClientError> {
+        self.get_json(routes::INPUT_ACCESS)
+    }
+
+    /// Has macOS ask for the camera, and answers before anyone at the Mac has.
+    pub fn input_ask(&self) -> Result<crate::inputs::CameraAccess, ClientError> {
+        self.post_json(routes::INPUT_ACCESS, &serde_json::json!({}))
     }
 
     pub fn screen_displays(&self) -> Result<crate::displays::Displays, ClientError> {
@@ -332,6 +407,20 @@ impl Client {
         .read_to_vec()?)
     }
 
+    fn settled(&self, route: &str) -> Result<(Vec<u8>, bool), ClientError> {
+        const EVERY_MS: u16 = 200;
+        for _ in 0..=crate::screens::TRANSITION_MAX_MS / EVERY_MS {
+            match self.png(&frame_path(route, true, None)) {
+                Err(ClientError::Refused {
+                    code: Some(ProblemCode::StillMoving),
+                    ..
+                }) => std::thread::sleep(Duration::from_millis(EVERY_MS.into())),
+                outcome => return Ok((outcome?, true)),
+            }
+        }
+        Ok((self.png(route)?, false))
+    }
+
     fn png(&self, path: &str) -> Result<Vec<u8>, ClientError> {
         Ok(accept(
             self.authorized(self.agent.get(format!("{}{path}", self.base)))
@@ -373,6 +462,14 @@ impl Client {
         )?
         .body_mut()
         .read_json()?)
+    }
+
+    /// Changes the settings `change` names and keeps the rest; null clears one.
+    pub fn settings_change(
+        &self,
+        change: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<crate::settings::Settings, ClientError> {
+        self.patch_json(routes::SETTINGS, change)
     }
 
     pub fn remote(&self) -> Result<crate::remote::RemoteStatus, ClientError> {
@@ -549,6 +646,21 @@ impl Client {
 
     pub fn record_stop(&self) -> Result<crate::record::RecordStatus, ClientError> {
         self.delete_json(routes::RECORD)
+    }
+
+    pub fn record_folder_set(
+        &self,
+        choice: &crate::record::RecordFolder,
+    ) -> Result<crate::record::RecordStatus, ClientError> {
+        Ok(accept(
+            self.authorized(
+                self.agent
+                    .put(format!("{}{}", self.base, routes::RECORD_FOLDER)),
+            )
+            .send_json(choice)?,
+        )?
+        .body_mut()
+        .read_json()?)
     }
 
     pub fn stream(&self) -> Result<crate::stream::StreamStatus, ClientError> {
@@ -768,7 +880,7 @@ impl Client {
     }
 
     pub fn song_add(&self, song: &Song) -> Result<Song, ClientError> {
-        self.post_json(routes::SONGS, song)
+        self.post_json(&format!("{}{}", routes::SONGS, self.asked()), song)
     }
 
     pub fn song_import(&self, import: &SongImport) -> Result<Song, ClientError> {
@@ -796,17 +908,20 @@ impl Client {
         .read_json()?)
     }
 
-    pub fn song_update(&self, song: &Song) -> Result<Song, ClientError> {
-        Ok(accept(
-            self.authorized(self.agent.put(format!(
-                "{}{}",
-                self.base,
-                routes::SONG.replace("{id}", &song.id.to_string())
-            )))
-            .send_json(song)?,
-        )?
-        .body_mut()
-        .read_json()?)
+    /// Replaces the song, refused when `was` is given and the library no longer holds that.
+    pub fn song_update(&self, song: &Song, was: Option<&Song>) -> Result<Song, ClientError> {
+        let mut request = self.authorized(self.agent.put(format!(
+            "{}{}",
+            self.base,
+            routes::SONG.replace("{id}", &song.id.to_string())
+        )));
+        if self.anyway {
+            request = request.query("anyway", "true");
+        }
+        if let Some(was) = was {
+            request = request.query("was", digest_of(was).map_err(ureq::Error::Json)?);
+        }
+        Ok(accept(request.send_json(song)?)?.body_mut().read_json()?)
     }
 
     pub fn song_delete(&self, id: &SongId) -> Result<Song, ClientError> {
@@ -1016,22 +1131,50 @@ impl Client {
         )
     }
 
-    pub fn playlist_remove(&self, id: &PlaylistId, at: u32) -> Result<Playlist, ClientError> {
-        self.delete_json(
-            &routes::PLAYLIST_ITEM
-                .replace("{id}", &id.to_string())
-                .replace("{at}", &at.to_string()),
-        )
+    pub fn playlist_replace(
+        &self,
+        id: &PlaylistId,
+        at: u32,
+        change: &PlaylistReplace,
+    ) -> Result<Playlist, ClientError> {
+        let request = self.agent.put(self.playlist_item(id, at));
+        Ok(accept(self.authorized(request).send_json(change)?)?
+            .body_mut()
+            .read_json()?)
+    }
+
+    /// Takes out the item at `at`, refused when `was` is given and isn't what that place holds.
+    pub fn playlist_remove(
+        &self,
+        id: &PlaylistId,
+        at: u32,
+        was: Option<&Cue>,
+    ) -> Result<Playlist, ClientError> {
+        let mut request = self.authorized(self.agent.delete(self.playlist_item(id, at)));
+        if let Some(was) = was {
+            request = request.query(
+                "was",
+                serde_json::to_string(was).map_err(ureq::Error::Json)?,
+            );
+        }
+        Ok(accept(request.call()?)?.body_mut().read_json()?)
+    }
+
+    fn playlist_item(&self, id: &PlaylistId, at: u32) -> String {
+        let path = routes::PLAYLIST_ITEM
+            .replace("{id}", &id.to_string())
+            .replace("{at}", &at.to_string());
+        format!("{}{path}", self.base)
     }
 
     pub fn playlist_move(
         &self,
         id: &PlaylistId,
-        step: PlaylistMove,
+        step: &PlaylistMove,
     ) -> Result<Playlist, ClientError> {
         self.post_json(
             &routes::PLAYLIST_MOVE.replace("{id}", &id.to_string()),
-            &step,
+            step,
         )
     }
 
@@ -1213,6 +1356,18 @@ impl Client {
         )
     }
 
+    /// Changes the settings `change` names and keeps the rest; null clears one.
+    pub fn media_settings_change(
+        &self,
+        id: &MediaId,
+        change: &serde_json::Map<String, serde_json::Value>,
+    ) -> Result<MediaSummary, ClientError> {
+        self.patch_json(
+            &routes::MEDIA_SETTINGS.replace("{id}", &id.to_string()),
+            change,
+        )
+    }
+
     pub fn missing_media(&self) -> Result<crate::library::MissingMediaList, ClientError> {
         self.get_json(routes::MISSING_MEDIA)
     }
@@ -1224,7 +1379,8 @@ impl Client {
         self.post_json(routes::MEDIA_RELINK, relink)
     }
 
-    /// Writes the playlist's bundle into `out` as the engine sends it, answering with its size.
+    /// Writes the playlist's bundle into `out` as the engine sends it, answering with its size
+    /// and what the playlist uses that it doesn't carry.
     ///
     /// # Errors
     /// The engine refused, or the bundle stopped before its end or couldn't be written.
@@ -1232,19 +1388,24 @@ impl Client {
         &self,
         id: &PlaylistId,
         out: &mut impl std::io::Write,
-    ) -> Result<u64, ClientError> {
+    ) -> Result<(u64, Vec<crate::bundles::LeftOut>), ClientError> {
         let url = format!(
             "{}{}",
             self.base,
             routes::PLAYLIST_BUNDLE.replace("{id}", &id.to_string())
         );
         let mut response = accept(self.authorized(importer().get(url)).call()?)?;
+        let left_out = response.headers().get(crate::bundles::LEFT_OUT_HEADER);
+        let left_out = left_out
+            .and_then(|list| serde_json::from_slice(list.as_bytes()).ok())
+            .unwrap_or_default();
         let mut body = response
             .body_mut()
             .with_config()
             .limit(crate::bundles::BUNDLE_MAX_BYTES)
             .reader();
-        std::io::copy(&mut body, out).map_err(|error| ClientError::from(ureq::Error::Io(error)))
+        let bytes = std::io::copy(&mut body, out).map_err(ureq::Error::Io)?;
+        Ok((bytes, left_out))
     }
 
     /// Sends a bundle file to import; waits longer than other requests.
@@ -1284,6 +1445,89 @@ impl Client {
         self.delete_json(&routes::TOKEN.replace("{id}", &path_segment(id)))
     }
 
+    /// Sends any operation in the API document by its path, query and body, and reads whatever
+    /// it answers: JSON, or another media type's bytes such as a PNG. Bytes of a type other
+    /// than a PNG go to `save` when one is given, since a bundle may be gigabytes.
+    ///
+    /// # Errors
+    /// The engine refused, or couldn't be reached, or its answer couldn't be read or saved.
+    pub fn call(
+        &self,
+        path_and_query: &str,
+        request: Request,
+        save: Option<&mut dyn std::io::Write>,
+    ) -> Result<Answer, ClientError> {
+        let url = format!("{}{path_and_query}", self.base);
+        let long = save.is_some()
+            || matches!(
+                request,
+                Request::Post(Sent::File { .. })
+                    | Request::Put(Sent::File { .. })
+                    | Request::Patch(Sent::File { .. })
+            );
+        let agent = if long { importer() } else { self.agent.clone() };
+        let response = match request {
+            Request::Get => self.authorized(agent.get(url)).call()?,
+            Request::Delete => self.authorized(agent.delete(url)).call()?,
+            Request::Post(sent) => self.sent(agent.post(url), sent)?,
+            Request::Put(sent) => self.sent(agent.put(url), sent)?,
+            Request::Patch(sent) => self.sent(agent.patch(url), sent)?,
+        };
+        let mut response = accept(response)?;
+        let media = response
+            .headers()
+            .get("content-type")
+            .and_then(|value| value.to_str().ok())
+            .unwrap_or_default()
+            .to_owned();
+        if media.starts_with("application/json") {
+            return Ok(Answer::Json(response.body_mut().read_json()?));
+        }
+        if media.starts_with("image/png") {
+            let bytes = response
+                .body_mut()
+                .with_config()
+                .limit(FRAME_LIMIT_BYTES)
+                .read_to_vec()?;
+            return Ok(Answer::Bytes { media, bytes });
+        }
+        if let Some(out) = save {
+            let mut body = response
+                .body_mut()
+                .with_config()
+                .limit(crate::bundles::BUNDLE_MAX_BYTES)
+                .reader();
+            let size = std::io::copy(&mut body, out)
+                .map_err(|error| ClientError::from(ureq::Error::Io(error)))?;
+            return Ok(Answer::Saved { media, size });
+        }
+        let bytes = response
+            .body_mut()
+            .with_config()
+            .limit(FRAME_LIMIT_BYTES)
+            .read_to_vec()?;
+        if bytes.is_empty() {
+            Ok(Answer::Json(serde_json::Value::Null))
+        } else {
+            Ok(Answer::Bytes { media, bytes })
+        }
+    }
+
+    fn sent(
+        &self,
+        request: RequestBuilder<ureq::typestate::WithBody>,
+        sent: Sent,
+    ) -> Result<Response<Body>, ureq::Error> {
+        match sent {
+            Sent::Nothing => self.authorized(request).send_empty(),
+            Sent::Json(value) => self.authorized(request).send_json(&value),
+            Sent::File { media, file } => self
+                .authorized(request)
+                .header("Content-Type", &media)
+                .send(file),
+        }
+    }
+
     fn get_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
         Ok(accept(
             self.authorized(self.agent.get(format!("{}{path}", self.base)))
@@ -1306,9 +1550,28 @@ impl Client {
         .read_json()?)
     }
 
-    fn delete_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
+    fn patch_json<T: DeserializeOwned>(
+        &self,
+        path: &str,
+        body: &impl Serialize,
+    ) -> Result<T, ClientError> {
         Ok(accept(
-            self.authorized(self.agent.delete(format!("{}{path}", self.base)))
+            self.authorized(self.agent.patch(format!("{}{path}", self.base)))
+                .send_json(body)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
+    /// The query that carries `anyway`.
+    fn asked(&self) -> &'static str {
+        if self.anyway { "?anyway=true" } else { "" }
+    }
+
+    fn delete_json<T: DeserializeOwned>(&self, path: &str) -> Result<T, ClientError> {
+        let anyway = self.asked();
+        Ok(accept(
+            self.authorized(self.agent.delete(format!("{}{path}{anyway}", self.base)))
                 .call()?,
         )?
         .body_mut()
@@ -1316,6 +1579,16 @@ impl Client {
     }
 
     fn authorized<B>(&self, request: RequestBuilder<B>) -> RequestBuilder<B> {
+        let path = request.uri_ref().map(ureq::http::Uri::path);
+        let within = match request.method_ref() {
+            Some(&Method::POST) if path == Some(routes::SYNC_NOW) => Some(IMPORT_WITHIN),
+            Some(&Method::DELETE) if path == Some(routes::RECORD) => Some(RECORD_STOP_WITHIN),
+            _ => None,
+        };
+        let request = match within {
+            Some(within) => request.config().timeout_global(Some(within)).build(),
+            None => request,
+        };
         request.header("Authorization", &self.authorization)
     }
 }
@@ -1325,10 +1598,18 @@ fn accept(mut response: Response<Body>) -> Result<Response<Body>, ClientError> {
         return Ok(response);
     }
     let status = response.status().as_u16();
-    let (code, detail) = response.body_mut().read_json::<Problem>().map_or_else(
-        |_| (None, "no problem details".to_owned()),
-        |problem| (Some(problem.code), problem.detail),
-    );
+    let problem = response
+        .body_mut()
+        .read_json::<serde_json::Value>()
+        .unwrap_or_default();
+    let code = problem
+        .get("code")
+        .and_then(|code| ProblemCode::deserialize(code).ok());
+    let detail = problem
+        .get("detail")
+        .and_then(serde_json::Value::as_str)
+        .unwrap_or("no problem details")
+        .to_owned();
     Err(ClientError::Refused {
         status,
         code,
@@ -1357,7 +1638,10 @@ fn read(path: &Path) -> Result<String, ClientError> {
     })
 }
 
-fn path_segment(id: &str) -> String {
+/// `id` as one segment of a path or a query value, every byte but a letter, digit, `_` or `-`
+/// escaped.
+#[must_use]
+pub fn path_segment(id: &str) -> String {
     id.bytes()
         .map(|b| {
             if b.is_ascii_alphanumeric() || b == b'_' || b == b'-' {

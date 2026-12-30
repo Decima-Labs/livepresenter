@@ -1,7 +1,7 @@
 #!/bin/bash
 # Proves: Lists the Mac's sound outputs from FFmpeg's device list, leaving out a microphone macOS reports as input only
 # and marking macOS's default; walk-in music plays through the default until an output is chosen, then FFmpeg is told
-# that output's place in the list; the choice is kept by macOS's device id across a restart, shown as not connected
+# that output's place in the list, without macOS's own list; of a mixer's input and output of one name only the output is listed; the choice is kept by macOS's device id across a restart, shown as not connected
 # with its name once the device goes, when play is refused rather than sent elsewhere, and cleared back to the
 # default; choosing refuses an id the Mac lacks, a blank, overlong or control-character id, an unknown field, a token
 # without `outputs:admin` and an unarmed assistant, leaving the choice as it was, while `live:view` may read the list
@@ -109,8 +109,11 @@ play_once default && [ "$(chosen_lines)" = 0 ] && ok "with no choice the music p
 "$cli" audio output "$desk" > "$evidence/choose.json" 2> "$evidence/choose.err"
 holds "$evidence/choose.json" "r['chosen'] == {'device': '$desk', 'name': 'Desk, Booth Mixer', 'connected': True, 'pair': 1}" && ok "the desk is chosen" \
   || fail "audio output $desk: $(head -c 300 "$evidence/choose.json") $(head -c 300 "$evidence/choose.err")"
+# macOS's list takes a quarter of a second or more, so a play goes by FFmpeg's alone.
+setup mv "$devices/profiler.json" "$scratch/profiler.json"
 play_once chosen && grep -q 'device=2 .*sound plays through the chosen output\|sound plays through the chosen output.*device=2' "$evidence/engine.log" \
   && ok "the music plays through the desk, at place 2 in FFmpeg's list" || fail "playing through the desk: $(head -c 300 "$evidence/play-chosen.err") $(grep 'chosen output' "$evidence/engine.log" | tail -n 2)"
+setup mv "$scratch/profiler.json" "$devices/profiler.json"
 
 stop_engine
 start_engine
@@ -165,6 +168,13 @@ lines="$(chosen_lines)"
 "$cli" audio output --default > "$evidence/default.json" 2>> "$log"
 holds "$evidence/default.json" "r['chosen'] is None" && play_once cleared && [ "$(chosen_lines)" = "$lines" ] \
   && ok "--default goes back to the Mac's default output" || fail "audio output --default: $(head -c 300 "$evidence/default.json") $(head -c 300 "$evidence/play-cleared.err")"
+
+# A USB mixer that is two devices of one name, its input listed first.
+setup_append "$devices/ffmpeg.txt" printf '%s\n' "[AudioToolbox @ 0x7a73808300] [3]  USB CODEC, usb-in" "[AudioToolbox @ 0x7a73808300] [4]  USB CODEC, usb-out"
+setup_to "$devices/inputs.txt" printf '%s\n' "[AVFoundation indev @ 0x1] AVFoundation audio devices:" "[AVFoundation indev @ 0x1] [0] USB CODEC  [uid:usb-in]"
+setup_to "$devices/profiler.json" printf '%s\n' '{ "SPAudioDataType": [ { "_items": [ { "_name": "USB CODEC", "coreaudio_device_input": 2 }, { "_name": "USB CODEC", "coreaudio_device_output": 4 } ] } ] }'
+outputs twins "r['outputs'] == [{'device': 'usb-out', 'name': 'USB CODEC', 'default': False, 'channels': 4}]" \
+  && ok "of a mixer's input and output of one name, only the output is listed" || fail "a mixer's two halves: $(head -c 400 "$evidence/outputs-twins.json")"
 
 if [ "$failures" -eq 0 ]; then
   note "audio-output: passed; evidence in ${evidence#"$root"/}"

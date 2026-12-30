@@ -14,10 +14,15 @@
 # symlink entry, a deflated zip bomb, an oversized page, a song or media item listed twice, a picture posing as the
 # video, a video posing as the sound, a picture carrying a volume and a JPEG posing as a PNG page; and a bundle carrying changed copies of a song
 # and media the library already holds keeps the library's copies byte for byte
+# and, for a playlist using all a cue, song, theme and layout can name, brings the backing track, the section's theme,
+# the slide's, theme's and layout's pictures, the layout, the video's trim, turn, mirroring and scaling and the speaker
+# notes; the export names the timer, macro and imported Bible it leaves out, but not the layout or a bundled Bible, and the import those the
+# second home lacks; refuses settings the media can't have; says a bundle from a newer version needs an update; and still imports a bundle an earlier version wrote without them.
 # Owns: ^crates/engine/src/(bundles\.rs|server/bundle_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^scripts/lgpl-ffmpeg\.sh$
+# Paths: ^scripts/bundled-bibles\.sh$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/playlist-bundle.sh [--bin <dir>]: launches the built engine on a scratch home with the LGPL FFmpeg, builds a playlist of a song set in an imported theme over a picture, a passage, a video and a sound file, and exports it as a bundle: the zip's parts and their CRCs, the manifest, the starter themes left out, and refusing an unknown or unreadable playlist and one naming a song the library lacks; then imports it into a second home that holds the theme: refusing a damaged bundle and one with a stray part with nothing left behind, adding the playlist, song and media byte for byte while keeping the theme, and refusing it a second time, and refusing bundles built to attack it: path traversal, symlinks, a zip bomb, an oversized page, repeated ids and media whose type isn't what it claims, while never overwriting what the library holds"
@@ -70,7 +75,7 @@ trap cleanup EXIT
 field() { python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); [v := v[k] for k in sys.argv[2:]]; print(v if not isinstance(v,(dict,list)) else json.dumps(v))' "$@"; }
 
 start_engine() {
-  LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
+  LIVEPRESENTER_BIBLES_DIR="$("$root/scripts/bundled-bibles.sh" --bin "$bin")" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
   engine_pid=$!
   wait_engine "$engine_pid" "$home" && { ok "engine ready (pid $engine_pid)"; return 0; }
   fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"
@@ -169,6 +174,35 @@ expect incomplete 4 "(bundle_incomplete)" "exporting a playlist naming a song th
 grep -qF "quiet-sails" "$evidence/incomplete.err" && [ ! -e "$files/evening.lpbundle" ] && [ ! -e "$files/evening.lpbundle.part" ] \
   && ok "the refusal names the missing song and leaves no file" \
   || fail "after the refusal: $(head -c 300 "$evidence/incomplete.err") $(ls "$files" | tr '\n' ' ')"
+# A service using everything a song, theme and layout can name, and items set up as a volunteer leaves them.
+for picture in moon:0xe8e4d0 boat:0x704214 pier:0x336655; do setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "color=c=${picture#*:}:s=320x180" -frames:v 1 "$files/${picture%:*}.png"; done
+setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i testsrc=s=320x240:r=10:d=3 -c:v mpeg4 "$files/waves.mp4"
+setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y -f lavfi -i "sine=frequency=330:sample_rate=48000:duration=2" -ac 2 -c:a aac "$files/carol.m4a"
+setup python3 -I "$root/scripts/verify/make_pptx.py" keynote-notes "$files/sermon.pptx"
+for item in moon.png boat.png pier.png waves.mp4 carol.m4a sermon.pptx; do expect "import-${item%.*}" 0 "" "$item is in the library" media import "$files/$item" --id "${item%.*}"; done
+expect set-waves 0 "" "the video is trimmed, turned, mirrored and made to fill" media settings waves --scaling fill --rotation right --flip --start-ms 1000 --end-ms 2000 --loops
+in_box() { printf '[{"frame":{"x":0,"y":0,"width":400,"height":300},"content":{"kind":"media","media":"%s","fit":"fit"}},{"frame":{"x":0,"y":400,"width":1900,"height":400},"content":{"kind":"words"}}]' "$1"; }
+setup python3 -I -c 'import json,sys; v=json.load(open(sys.argv[1])); v["theme"].update(id="night-theme", name="Night", items=json.loads(sys.argv[3])); json.dump(v, open(sys.argv[2],"w"))' "$files/theme.json" "$files/night.json" "$(in_box moon)"
+setup_to "$files/watch.json" printf '{"id":"night-watch","title":"Night Watch","sections":[{"id":"verse","text":"Keep the lamp alight","theme":"night-theme"},{"id":"chorus","text":"Until the morning","looks":[{"slide":0,"items":%s}]}]}' "$(in_box boat)"
+setup_to "$files/notices.json" printf '{"id":"notices","name":"Notices","items":%s}' "$(in_box pier)"
+expect night-theme 0 "" "a theme with a picture of its own is in the library" theme import "$files/night.json"
+expect watch 0 "" "a song with a section theme and a slide picture is in the library" song add "$files/watch.json"
+setup_to /dev/null "$cli" layout add < "$files/notices.json"
+setup_to "$files/made.usfm" printf '%s\n' '\id JHN' '\c 1' '\p' '\v 1 The boats came in at dusk and the nets were full.'
+expect made-bible 0 "" "a Bible of the church's own is in the library" bible import --id made --name "Made" --license "Made up for this loop" "$files/made.usfm"
+expect walk-in 0 "" "a timer is in the library" timer add walk-in "Walk-in" --countdown 5:00
+setup_to /dev/null "$cli" macro add doors "Doors open" <<< '[{"area":"live","type":"start_timer","timer":"walk-in"}]'
+expect create-vigil 0 "" "a third playlist is made" playlist create vigil "Vigil"
+for cue in '{"kind":"song","song":"night-watch","track":{"media":"carol","slides_ms":[1000]}}' '{"kind":"media","media":"waves"}' '{"kind":"media","media":"sermon"}' '{"kind":"layout","layout":"notices"}' '{"kind":"timer","timer":"walk-in","macro":"doors"}' '{"kind":"scripture","bible":"made","passage":{"book":"John","chapter":1,"verses":{"first":1,"last":1}},"parallel":{"bible":"kjv"}}'; do expect add-vigil 0 "" "$cue goes in" playlist add vigil "$cue"; done
+expect export-vigil 0 '"bytes"' "the third playlist exports" playlist export vigil --out "$files/vigil.lpbundle"
+[ "$(field "$evidence/export-vigil.out" left_out 2>/dev/null)" = '[{"here": true, "kind": "timer", "name": "Walk-in"}, {"here": true, "kind": "macro", "name": "Doors open"}, {"here": true, "kind": "bible", "name": "Made"}]' ] \
+  && ok "and names the timer, macro and Bible it doesn't carry" || fail "what the export left out: $(head -c 400 "$evidence/export-vigil.out")"
+# as_shown: how each of the third playlist's media items is set, and the notes on the presentation's slides.
+as_shown() {
+  "$cli" media list < /dev/null 2>> "$log" | python3 -I -c 'import json,sys; [print(json.dumps(m, sort_keys=True)) for m in json.load(sys.stdin)["media"] if m["id"] in ("waves", "sermon", "carol", "moon", "boat", "pier")]'
+  "$cli" library slides '{"kind":"media","media":"sermon"}' < /dev/null 2>> "$log" | python3 -I -c 'import json,sys; print([s.get("notes") for s in json.load(sys.stdin)["slides"]])'
+}
+as_shown > "$evidence/vigil-there.txt"
 setup_to "$evidence/sunday-there.json" "$cli" playlist show sunday-0900
 setup_to "$evidence/song-there.json" "$cli" song show harbour-lights
 
@@ -226,6 +260,12 @@ with zipfile.ZipFile(dst, "w") as z:
 }
 setup "$ffmpeg" -nostdin -hide_banner -loglevel error -y -i "$files/backdrop.png" -frames:v 1 "$files/backdrop.jpg"
 export LOOP_JPEG="$files/backdrop.jpg"
+remake "$files/newer-format.lpbundle" 'm["format"] = 2; m["songs"][0]["mood"] = "calm"'
+remake "$files/newer-field.lpbundle" 'm["songs"][0]["mood"] = "calm"'
+expect newer-format 1 "reads format 1; update it" "a bundle in a later format, with a setting this version doesn't know, says to update" playlist import "$files/newer-format.lpbundle"
+expect newer-field 1 "newer LivePresenter" "a bundle with a setting this version doesn't know says a newer LivePresenter made it" playlist import "$files/newer-field.lpbundle"
+grep -qF "(bundle_invalid)" "$evidence/newer-format.err" && [ "$(library)" = "0 0 0 0" ] \
+  && ok "neither newer bundle leaves anything behind" || fail "after the newer bundles: $(head -c 300 "$evidence/newer-format.err") $(library)"
 page='media/backdrop/page-0.png'
 remake "$files/dotdot.lpbundle" 'parts["media/clip/../../../../escape.png"] = parts["'$page'"]'
 remake "$files/absolute.lpbundle" 'parts["/tmp/livepresenter-bundle-escape.png"] = parts["'$page'"]'
@@ -287,6 +327,28 @@ cmp -s "$evidence/song-here.json" "$evidence/song-after-changed.json" && [ "$(sh
   && [ "$(cat "$evidence/changed-summary.txt")" = "{'songs': [], 'themes': [], 'media': []} {'songs': ['harbour-lights'], 'themes': ['youth-night'], 'media': ['backdrop', 'clip', 'tone']}" ] \
   && ok "and keeps the library's song and video byte for byte, saying it kept them" \
   || fail "the changed bundle overwrote the library: $(cat "$evidence/changed-summary.txt") $(diff "$evidence/song-here.json" "$evidence/song-after-changed.json" | head -c 300)"
+
+expect walk-in-here 0 "" "the second home has a timer of the same id" timer add walk-in "Walk-in" --countdown 5:00
+expect import-vigil 0 '"vigil"' "the third playlist's bundle imports" playlist import "$files/vigil.lpbundle"
+[ "$(field "$evidence/import-vigil.out" lacks 2>/dev/null)" = '[{"kind": "macro", "name": "doors", "here": false}, {"kind": "bible", "name": "made", "here": false}]' ] \
+  && ok "and names the macro and Bible it uses that this library lacks, not the timer it holds" || fail "what the import says is lacking: $(head -c 400 "$evidence/import-vigil.out")"
+python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["added"])' "$evidence/import-vigil.out" > "$evidence/vigil-summary.txt" 2>&1
+[ "$(cat "$evidence/vigil-summary.txt")" = "{'songs': ['night-watch'], 'themes': ['night-theme'], 'media': ['boat', 'carol', 'moon', 'pier', 'sermon', 'waves'], 'layouts': ['notices']}" ] \
+  && ok "it brings the backing track, the section's theme and its picture, the slide's picture, and the layout and its picture" \
+  || fail "what the third playlist brought: $(head -c 400 "$evidence/vigil-summary.txt")"
+as_shown > "$evidence/vigil-here.txt"
+grep -q "notes\|Welcome\|\['" "$evidence/vigil-there.txt" && cmp -s "$evidence/vigil-there.txt" "$evidence/vigil-here.txt" \
+  && ok "the video keeps its trim, turn, mirroring and scaling, and the presentation its speaker notes" \
+  || fail "the third playlist's media differs: $(diff "$evidence/vigil-there.txt" "$evidence/vigil-here.txt" | head -c 600)"
+for slide in 0:song 1:video 2:presentation 3:layout; do expect "go-vigil-${slide%:*}" 0 "" "its ${slide#*:} goes live here" playlist go vigil "${slide%:*}"; done
+"$cli" live clear > /dev/null 2>> "$log"
+reworked() { out="$files/vigil.lpbundle" remake "$files/$1.lpbundle" "waves = next(x for x in m['media'] if x['id'] == 'waves'); sermon = next(x for x in m['media'] if x['id'] == 'sermon'); m['playlist']['id'] = '$1'; waves['id'] = 'tide'; m['playlist']['items'][1]['media'] = 'tide'; [parts.__setitem__(n.replace('waves', 'tide'), parts.pop(n)) for n in list(parts) if '/waves/' in n]; $2"; }
+reworked late-end 'waves["end_ms"] = 999999'
+reworked sideways-deck 'sermon["id"] = "talk"; sermon["rotation"] = "right"; m["playlist"]["items"][2]["media"] = "talk"; [parts.__setitem__(n.replace("sermon", "talk"), parts.pop(n)) for n in list(parts) if "/sermon/" in n]'
+for bad in late-end sideways-deck; do expect "$bad" 1 "(media_unreadable)" "a bundle with settings its media can't have is refused ($bad)" playlist import "$files/$bad.lpbundle"; done
+# What an earlier version wrote for this playlist: no track, section theme, pictures, layout or settings.
+reworked earlier 'm["media"] = [x for x in m["media"] if x["id"] in ("tide", "sermon")]; m["playlist"]["items"][0]["track"]["media"] = "hymn"; m["songs"][0]["id"] = m["playlist"]["items"][0]["song"] = "day-watch"; m["songs"][0]["sections"][0]["theme"] = "day-theme"; m["themes"] = []; m.pop("layouts", 0); m["playlist"]["items"][3]["layout"] = "gone"; [x.pop(k, 0) for x in m["media"] for k in ("notes", "titles", "scaling", "rotation", "flip", "start_ms", "end_ms")]; [parts.pop(n) for n in list(parts) if n.split("/")[1:2] and n.split("/")[1] not in ("tide", "sermon")]'
+expect earlier 0 '"earlier"' "a bundle an earlier version wrote, without them, still imports" playlist import "$files/earlier.lpbundle"
 
 stop_engine
 if [ "$failures" -gt 0 ]; then

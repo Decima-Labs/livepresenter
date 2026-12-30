@@ -1,7 +1,8 @@
 //! Presentations in .pptx files, turned into one picture per slide without trusting the file. The
 //! zip is read by `crate::zip`, which refuses zip bombs and names outside the file; here links
-//! that climb out of the file or point at anything outside it are refused, and XML is parsed by
-//! `crate::xml`, with no DTD, no external entity and a node limit. Slides are drawn on the CPU
+//! that climb out of the file are refused, what the deck marks as kept outside it is left out and
+//! never opened, and XML is parsed by `crate::xml`, with no DTD, no external entity and its limits
+//! on nodes, attributes and depth. Slides are drawn on the CPU
 //! from their own shapes: fills, words, groups and pictures, with pictures decoded one at a time
 //! by the LGPL FFmpeg as stills only.
 
@@ -20,6 +21,8 @@ use crate::ffmpeg::{IMAGE_CODECS, Tools};
 use crate::render::SANS;
 use crate::xml::Error as XmlError;
 use crate::zip::Zip;
+
+mod loss;
 
 const XML_MAX_BYTES: u64 = 8 << 20;
 const XML_NODES_MAX: u32 = 200_000;
@@ -40,14 +43,14 @@ const NS_R: &str = "http://schemas.openxmlformats.org/officeDocument/2006/relati
 /// Draws each slide of the presentation at `source` as RGBA no larger than the canvas, handing
 /// each page to `page` in order with its speaker notes. Pictures are decoded through `tools`, using `scratch` as the
 /// one file they pass through, and left out without them. Gives up once `stop` says so. The
-/// page count and size.
+/// page count and size, and the slides, counted from 1, that lost parts of their design.
 pub fn render(
     source: &Path,
     tools: Option<&Tools>,
     scratch: &Path,
     stop: &dyn Fn() -> bool,
     mut page: impl FnMut(u32, &[u8], u32, u32, Option<String>) -> Result<()>,
-) -> Result<(u32, u32, u32)> {
+) -> Result<((u32, u32, u32), Vec<u32>)> {
     let started = Instant::now();
     let mut zip = Zip::open(source)?;
     let root = rels(&mut zip, "")?;
@@ -108,19 +111,23 @@ pub fn render(
         shapes: 0,
         covered: 0,
     };
+    let mut lossy = Vec::new();
     (0_u32..).zip(&slides).try_for_each(|(number, slide)| {
         drawing.go_on()?;
         let mut canvas = Canvas::new(width, height);
-        drawing
+        let complete = drawing
             .slide(slide, &mut canvas, scale)
             .with_context(|| format!("slide {}", number + 1))?;
+        if !complete {
+            lossy.push(number + 1);
+        }
         let notes = drawing
             .notes(slide)
             .with_context(|| format!("slide {}'s notes", number + 1))?;
         page(number, &canvas.rgba, width, height, notes)
     })?;
     let pages = u32::try_from(slides.len())?;
-    Ok((pages, width, height))
+    Ok(((pages, width, height), lossy))
 }
 
 struct Drawing<'t> {
@@ -247,7 +254,8 @@ impl Drawing<'_> {
         Ok(())
     }
 
-    fn slide(&mut self, part: &str, canvas: &mut Canvas, scale: f32) -> Result<()> {
+    /// Draws a slide, and says whether all of its design was drawn.
+    fn slide(&mut self, part: &str, canvas: &mut Canvas, scale: f32) -> Result<bool> {
         self.shapes = 0;
         self.covered = 0;
         let text = self.zip.text(part, XML_MAX_BYTES)?;
@@ -267,11 +275,13 @@ impl Drawing<'_> {
             }
             None => (None, None),
         };
+        let theme_text = master_part.as_deref().and_then(|m| self.theme(m));
         let master_text = master_part
             .map(|m| self.zip.text(&m, XML_MAX_BYTES))
             .transpose()?;
         let layout = layout_text.as_deref().map(parse).transpose()?;
         let master = master_text.as_deref().map(parse).transpose()?;
+        let theme = theme_text.as_deref().and_then(|text| parse(text).ok());
         let inherited = [&layout, &master];
         let background = std::iter::once(Some(&slide))
             .chain(inherited.iter().map(|doc| doc.as_ref()))
@@ -304,17 +314,35 @@ impl Drawing<'_> {
             chars <= SLIDE_TEXT_MAX_CHARS,
             "it holds more than {SLIDE_TEXT_MAX_CHARS} characters of words"
         );
-        let Some(shapes) = tree(slide.root_element()) else {
-            return Ok(());
-        };
         let place = Place {
             scale,
             left: 0.0,
             top: 0.0,
         };
-        self.shapes(shapes, &links, &places, canvas, place, 0)
+        let complete = match tree(slide.root_element()) {
+            Some(shapes) => self.shapes(shapes, &links, &places, canvas, place, 0)?,
+            None => true,
+        };
+        let go_on = || self.go_on();
+        let page = loss::Page::new(
+            &slide,
+            layout.as_ref(),
+            master.as_ref(),
+            theme.as_ref(),
+            &go_on,
+        );
+        Ok(complete && !page.lost()?)
     }
 
+    /// A master's theme, used only to tell what drawing without it loses, so one that can't be
+    /// read refuses nothing.
+    fn theme(&mut self, master: &str) -> Option<String> {
+        let links = rels(&mut self.zip, master).ok()?;
+        let theme = links.into_values().find(|rel| rel.kind == "theme")?;
+        self.zip.text(&theme.target, XML_MAX_BYTES).ok()
+    }
+
+    /// Draws the shapes of a slide or group, and says whether every picture came out.
     fn shapes(
         &mut self,
         tree: Node<'_, '_>,
@@ -323,7 +351,8 @@ impl Drawing<'_> {
         canvas: &mut Canvas,
         place: Place,
         depth: u32,
-    ) -> Result<()> {
+    ) -> Result<bool> {
+        let mut complete = true;
         ensure!(
             depth <= GROUP_DEPTH_MAX,
             "its groups nest more than {GROUP_DEPTH_MAX} deep"
@@ -359,27 +388,29 @@ impl Drawing<'_> {
                         .and_then(|blip| blip.attribute((NS_R, "embed")))
                         .and_then(|id| links.get(id))
                         .map(|rel| rel.target.clone());
-                    if let Some(target) = target {
-                        self.picture(&target, rect, canvas)?;
-                    }
+                    complete &= match target {
+                        Some(target) => self.picture(&target, rect, canvas)?,
+                        None => false,
+                    };
                 }
                 "grpSp" => {
                     let inner = child(shape, "grpSpPr")
                         .and_then(|p| child(p, "xfrm"))
                         .map_or(place, |xfrm| place.group(xfrm));
-                    self.shapes(shape, links, places, canvas, inner, depth + 1)?;
+                    complete &= self.shapes(shape, links, places, canvas, inner, depth + 1)?;
                 }
                 _ => {}
             }
         }
-        Ok(())
+        Ok(complete)
     }
 
     /// Draws a picture part stretched into `rect`. One FFmpeg can't read as a still, such as a
-    /// drawing kept as a vector, is left out rather than refusing the slide.
-    fn picture(&mut self, part: &str, rect: Rect, canvas: &mut Canvas) -> Result<()> {
+    /// drawing kept as a vector, is left out rather than refusing the slide; the answer says
+    /// whether it was drawn.
+    fn picture(&mut self, part: &str, rect: Rect, canvas: &mut Canvas) -> Result<bool> {
         let Some(tools) = self.tools else {
-            return Ok(());
+            return Ok(false);
         };
         self.pictures += 1;
         ensure!(
@@ -389,14 +420,14 @@ impl Drawing<'_> {
         let most = |side: u32| 2 * i64::from(side);
         let (w, h) = (whole(rect.w), whole(rect.h));
         let (Ok(w), Ok(h)) = (u32::try_from(w), u32::try_from(h)) else {
-            return Ok(());
+            return Ok(false);
         };
         if w == 0
             || h == 0
             || i64::from(w) > most(canvas.width)
             || i64::from(h) > most(canvas.height)
         {
-            return Ok(());
+            return Ok(false);
         }
         self.cover(rect, canvas)?;
         let bytes = self.zip.read(part, PICTURE_MAX_BYTES)?;
@@ -408,11 +439,11 @@ impl Drawing<'_> {
             );
             tools.picture(&self.picture_file, w, h)
         });
-        match decoded {
-            Ok(rgba) => canvas.blit((whole(rect.x), whole(rect.y)), (w, h), &rgba),
+        match &decoded {
+            Ok(rgba) => canvas.blit((whole(rect.x), whole(rect.y)), (w, h), rgba),
             Err(error) => tracing::warn!(%error, "left out a picture FFmpeg couldn't read"),
         }
-        Ok(())
+        Ok(decoded.is_ok())
     }
 
     /// Lays out a shape's paragraphs in the bundled sans, keeping each run's size, colour and
@@ -623,7 +654,8 @@ struct Rel {
 }
 
 /// The relationships of `part` ("" for the package), with each target resolved to a part name.
-/// Refuses one that leaves the file, except a hyperlink, which is never followed.
+/// One the deck marks as outside the file, such as a hyperlink or a linked picture, is left out,
+/// so nothing can open it; any other that leaves the file is refused.
 fn rels(zip: &mut Zip, part: &str) -> Result<HashMap<String, Rel>> {
     let (dir, file) = part.rsplit_once('/').unwrap_or(("", part));
     let name = if dir.is_empty() {
@@ -650,10 +682,6 @@ fn rels(zip: &mut Zip, part: &str) -> Result<HashMap<String, Rel>> {
             bail!("a link in it is incomplete");
         };
         if rel.attribute("TargetMode") == Some("External") {
-            ensure!(
-                kind == "hyperlink",
-                "it links to a file outside itself, which LivePresenter never opens"
-            );
             continue;
         }
         let target = resolve(dir, target)?;
@@ -803,9 +831,13 @@ fn background(root: Node<'_, '_>) -> Option<[u8; 3]> {
 
 /// The colour of a plain `srgbClr` fill; theme colours and gradients aren't drawn.
 fn solid_fill(props: Node<'_, '_>) -> Option<[u8; 3]> {
-    let value = child(props, "solidFill")
+    child(props, "solidFill")
         .and_then(|fill| child(fill, "srgbClr"))?
-        .attribute("val")?;
+        .attribute("val")
+        .and_then(hex)
+}
+
+fn hex(value: &str) -> Option<[u8; 3]> {
     if value.len() != 6 || !value.is_ascii() {
         return None;
     }
