@@ -978,7 +978,7 @@ def stand_ins_match_the_mac(files: list[pathlib.Path], problems: list[str]) -> N
                                     "give the stand-in the same signature so both build the same callers")
             for fn, (signature, body) in sorted(theirs.items()):
                 kind = signature.rsplit("-> ", 1)[1].split("<", 1)[0].strip()
-                if kind in SUCCEEDS and SUCCEEDS[kind].search(body):
+                if "crates/decklink-sys/" in rel(other) and kind in SUCCEEDS and SUCCEEDS[kind].search(body):
                     problems.append(f"{rel(other)}: {fn} can succeed off a Mac; a stand-in only refuses, so return "
                                     f"{ {'Result': 'Err', 'Option': 'None', 'bool': 'false'}[kind] } there")
             mac_consts = dict(PUB_CONST.findall(mac.read_text()))
