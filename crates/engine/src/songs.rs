@@ -577,6 +577,10 @@ impl Songs {
             }
             None => songs.retain(|held| held.id != *id),
         }
+        if self.library.generation() != generation {
+            cache.0 = 0;
+            return;
+        }
         cache.0 = generation;
     }
 
