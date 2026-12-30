@@ -104,6 +104,7 @@ mod stage_layout_routes;
 mod stage_routes;
 mod stream_routes;
 mod sync_routes;
+mod tcp_routes;
 mod timer_routes;
 mod touches;
 
@@ -249,6 +250,9 @@ struct Shared {
     midi_seen: Arc<crate::midi::Seen>,
     dmx: Arc<crate::settings::Store<livepresenter_api::dmx::DmxSettings>>,
     dmx_out: Arc<crate::dmx::Outbox>,
+    tcp: Arc<crate::settings::Store<tcp_routes::Kept>>,
+    tcp_open: Arc<tokio::sync::Mutex<Option<tcp_routes::Open>>>,
+    api_port: u16,
     /// The input and channel the lead vocal arrives on, and the ear that listens to it.
     singer: Arc<crate::settings::Store<crate::singer::Kept>>,
     ear: Arc<crate::singer::Ear>,
@@ -324,6 +328,11 @@ fn assemble_shared(
             livepresenter_api::home::DMX_FILE,
         ))?),
         dmx_out: Arc::new(crate::dmx::Outbox::default()),
+        tcp: Arc::new(crate::settings::Store::open(beside(
+            livepresenter_api::home::TCP_FILE,
+        ))?),
+        tcp_open: Arc::default(),
+        api_port: port,
         singer: Arc::new(crate::settings::Store::open(beside(SINGER_FILE))?),
         ear: Arc::default(),
         follow: Arc::new(crate::follow::Follow::open(beside(
@@ -473,6 +482,7 @@ async fn serve(
     let following = tokio::spawn(follow_routes::every_beat(shared.clone()));
     remote_routes::open_kept(&shared).await;
     network_routes::open_kept(&shared).await;
+    tcp_routes::open_kept(&shared).await;
     settings_routes::send_stream_theme(&shared);
     settings_routes::send_outputs(&shared).await;
     let router = router(shared, Door::Local);
@@ -608,6 +618,7 @@ fn router(shared: Shared, door: Door) -> Router {
         .merge(network_routes::routes())
         .merge(midi_routes::routes())
         .merge(dmx_routes::routes())
+        .merge(tcp_routes::routes())
         .merge(singer_routes::routes())
         .merge(follow_routes::routes())
         .merge(backup_routes::routes())

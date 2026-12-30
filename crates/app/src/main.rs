@@ -69,6 +69,8 @@ macro_rules! handler {
             engine::remotes,
             engine::network_on,
             engine::network_off,
+            engine::tcp_on,
+            engine::tcp_off,
             engine::phone_on,
             engine::phone_off,
             engine::phone_status,

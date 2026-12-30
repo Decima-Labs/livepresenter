@@ -564,6 +564,18 @@ impl Client {
         .read_json()?)
     }
 
+    pub fn tcp(&self) -> Result<crate::tcp::TcpStatus, ClientError> {
+        self.get_json(routes::TCP)
+    }
+
+    pub fn tcp_on(&self, on: &crate::tcp::TcpOn) -> Result<crate::tcp::TcpStatus, ClientError> {
+        self.post_json(routes::TCP, on)
+    }
+
+    pub fn tcp_off(&self) -> Result<crate::tcp::TcpStatus, ClientError> {
+        self.delete_json(routes::TCP)
+    }
+
     pub fn dmx(&self) -> Result<crate::dmx::DmxSettings, ClientError> {
         self.get_json(routes::DMX)
     }

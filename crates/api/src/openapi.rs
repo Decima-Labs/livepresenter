@@ -79,6 +79,7 @@ pub fn document() -> Value {
     add_auth(&mut paths, &mut generator, &problems);
     add_resources(&mut paths, &mut generator, &problems);
     crate::dmx::add_paths(&mut paths, &mut generator, &problems);
+    crate::tcp::add_paths(&mut paths, &mut generator, &problems);
     paths.insert(
         routes::AUDIENCE_FRAME.into(),
         json!({ "get": {

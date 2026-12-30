@@ -10560,6 +10560,11 @@ function networkTurn() {
   remoteDo(async () => ({ network: await invoke(on ? "network_on" : "network_off") }));
 }
 
+function tcpTurn() {
+  const on = $("#tcpOn").checked;
+  remoteDo(async () => ({ tcp: await invoke(on ? "tcp_on" : "tcp_off") }));
+}
+
 function remoteRevoke(id) {
   remoteDo(async () => ({ tokens: (await invoke("remote_revoke", { id })).tokens, revoking: null }));
 }
@@ -10697,6 +10702,14 @@ function renderRemotes() {
   $("#netHostRow").hidden = $("#netPortRow").hidden = !network;
   $("#netHost").textContent = network ? new URL(network.address).hostname : "";
   $("#netPort").textContent = network ? String(network.port) : "";
+  const tcp = remote?.tcp?.state === "on" ? remote.tcp : null;
+  $("#tcpOn").checked = !!tcp;
+  $("#tcpOn").disabled = !!remote?.busy;
+  $("#tcpNote").textContent = tcp
+    ? "A script on this Mac sends one JSON line per request, with the same key as the HTTP API."
+    : "Off until you turn it on. It listens on this Mac only, and uses the same keys as the HTTP API.";
+  $("#tcpPortRow").hidden = !tcp;
+  $("#tcpPort").textContent = tcp ? String(tcp.port) : "";
   $("#remoteNew").hidden = !remote?.minted;
   $("#remoteNewName").textContent = remote?.minted ? `Key for ${remote.minted.info.name}` : "";
   $("#remoteKey").textContent = remote?.minted?.token ?? "";
@@ -11568,6 +11581,7 @@ $("#syncShowCode").addEventListener("click", syncShowCode);
 $$("[data-pick]").forEach((button) => button.addEventListener("click", () => pickFolder(button.dataset.pick)));
 $("#remoteForm").addEventListener("submit", remoteAdd);
 $("#netOn").addEventListener("change", networkTurn);
+$("#tcpOn").addEventListener("change", tcpTurn);
 $("#remoteKeyDone").addEventListener("click", hideKey);
 $("#phoneForm").addEventListener("submit", phoneOn);
 $("#pairForm").addEventListener("submit", phonePair);
