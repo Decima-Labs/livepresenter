@@ -929,7 +929,6 @@ impl SealedShim {
     }
 }
 
-/// Never seals anything on Windows, where the shim isn't loaded.
 #[cfg(windows)]
 fn sealed_dylib(_bytes: &[u8]) -> Result<SealedShim, String> {
     Err("isn't loaded on Windows".to_owned())
@@ -992,14 +991,9 @@ const fn outcome(code: i32) -> Result<(), OutputError> {
 }
 
 mod mac_gate {
-    /// Proof that this is a Mac, the only system where a library's signature is checked before it
-    /// loads. Only [`mac_only`] makes one, and only on a Mac, so code that loads native code has to
-    /// hold one and can't load anything off a Mac.
     #[derive(Debug, Clone, Copy)]
     pub(crate) struct MacOnly(());
 
-    /// Whether native code may load here. Only a Mac checks a library's signature, so off a Mac
-    /// nothing loads, whoever owns it.
     #[cfg(target_os = "macos")]
     #[expect(
         clippy::unnecessary_wraps,
@@ -1061,7 +1055,6 @@ const TRUSTED_GROUPS: [u32; 2] = [ROOT, 80];
 #[cfg(all(unix, not(target_os = "macos")))]
 const TRUSTED_GROUPS: [u32; 1] = [ROOT];
 
-/// On Windows nothing is trusted until its access lists are checked.
 #[cfg(windows)]
 #[must_use]
 pub fn writable_by_others(
@@ -1111,7 +1104,7 @@ pub fn writable_by_others(
         | exacl::Perm::CHOWN;
     #[cfg(not(target_os = "macos"))]
     let changes = exacl::Perm::WRITE;
-    let Ok(entries) = exacl::getfacl(path, None) else {
+    let Ok(entries) = access_list(path, folder) else {
         return Some("its access list can't be read");
     };
     if entries
@@ -1127,9 +1120,26 @@ pub fn writable_by_others(
     None
 }
 
-/// Whether an access-list entry grants something beyond the mode bits already checked. macOS
-/// lists only those; Linux also lists the mode bits themselves as unnamed owner, group, other and
-/// mask entries.
+#[cfg(unix)]
+fn access_list(path: &Path, folder: bool) -> std::io::Result<Vec<exacl::AclEntry>> {
+    use std::os::fd::AsRawFd;
+    use std::os::unix::fs::OpenOptionsExt;
+
+    let mut options = std::fs::OpenOptions::new();
+    options.read(true);
+    let mut flags = libc::O_NOFOLLOW | libc::O_CLOEXEC;
+    if folder {
+        flags |= libc::O_DIRECTORY;
+    }
+    options.custom_flags(flags);
+    let opened = options.open(path)?;
+    #[cfg(target_os = "linux")]
+    let through = format!("/proc/self/fd/{}", opened.as_raw_fd());
+    #[cfg(not(target_os = "linux"))]
+    let through = format!("/dev/fd/{}", opened.as_raw_fd());
+    exacl::getfacl(through, None)
+}
+
 #[cfg(target_os = "macos")]
 const fn extended(_entry: &exacl::AclEntry) -> bool {
     true
@@ -1200,8 +1210,6 @@ pub fn hardened_runtime() -> bool {
     result != 0 || status & CS_RUNTIME != 0
 }
 
-/// Off a Mac there is no hardened runtime to ask about, so this counts as hardened, as a failed
-/// query does on a Mac.
 #[cfg(not(target_os = "macos"))]
 #[must_use]
 pub const fn hardened_runtime() -> bool {

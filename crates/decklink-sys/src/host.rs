@@ -724,7 +724,6 @@ pub(crate) fn take_health(bytes: &[u8]) -> Option<RawHealth> {
     r.end(raw)
 }
 
-/// On Windows the shim never loads, so there is never a host to start or to be.
 #[cfg(windows)]
 #[derive(Debug)]
 pub(crate) struct Host(std::convert::Infallible);
