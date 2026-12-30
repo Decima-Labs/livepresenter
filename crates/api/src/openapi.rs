@@ -78,6 +78,7 @@ pub fn document() -> Value {
     add_commands(&mut paths, &mut generator, &state_ok);
     add_auth(&mut paths, &mut generator, &problems);
     add_resources(&mut paths, &mut generator, &problems);
+    crate::playlist_templates::add_paths(&mut paths, &mut generator, &problems);
     paths.insert(
         routes::AUDIENCE_FRAME.into(),
         json!({ "get": {
@@ -309,7 +310,6 @@ fn add_resources(
     add_library(paths, generator, problems);
     add_songs(paths, generator, problems);
     crate::playlists::add_paths(paths, generator, problems);
-    crate::playlist_templates::add_paths(paths, generator, problems);
     crate::planning_center::add_paths(paths, generator, problems);
     crate::bible::add_paths(paths, generator, problems);
     crate::songselect::add_paths(paths, generator, problems);
@@ -362,13 +362,6 @@ fn add_library(paths: &mut Map<String, Value>, generator: &mut SchemaGenerator, 
             "List the playlists, each a service's running order",
             "playlist list",
             generator.subschema_for::<PlaylistList>(),
-        ),
-        (
-            routes::PLAYLIST_TEMPLATES,
-            "playlist_templates",
-            "List the playlist templates a new service can start from",
-            "playlist template list",
-            generator.subschema_for::<crate::playlist_templates::PlaylistTemplateList>(),
         ),
         (
             routes::BIBLES,

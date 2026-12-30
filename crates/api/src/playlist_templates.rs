@@ -64,6 +64,21 @@ pub(crate) fn add_paths(
         "name": "id", "in": "path", "required": true,
         "schema": generator.subschema_for::<PlaylistId>().to_value(),
     });
+    paths.insert(
+        routes::PLAYLIST_TEMPLATES.into(),
+        json!({
+            "get": {
+                "operationId": "playlist_templates",
+                "summary": "List the playlist templates a new service can start from",
+                "x-scope": "library:read",
+                "x-cli": "playlist template list",
+                "responses": responses(
+                    "The playlist templates",
+                    generator.subschema_for::<PlaylistTemplateList>().to_value(),
+                ),
+            },
+        }),
+    );
     if let Some(Value::Object(list)) = paths.get_mut(routes::PLAYLIST_TEMPLATES) {
         list.insert(
             "post".into(),
