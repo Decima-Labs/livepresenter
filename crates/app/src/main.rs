@@ -7,6 +7,7 @@ mod bundled;
 #[cfg(debug_assertions)]
 mod drive;
 mod engine;
+mod engine_process;
 mod layouts;
 mod lock;
 mod looks;
@@ -208,6 +209,10 @@ fn main() -> Result<(), tauri::Error> {
         clippy::disallowed_methods,
         reason = "tauri's generated context calls process::exit"
     )]
+    #[cfg_attr(
+        not(target_os = "macos"),
+        expect(unused_mut, reason = "only a Mac sets the version from its bundle")
+    )]
     let mut context = tauri::generate_context!();
     // The bundle's Info.plist holds the full version, a beta's included, which the updater compares
     #[cfg(target_os = "macos")]
@@ -215,8 +220,7 @@ fn main() -> Result<(), tauri::Error> {
         context.package_info_mut().version = version;
     }
     let engine = engine::Engine::from_env();
-    #[cfg(target_os = "macos")]
-    bundled::start_engine(engine.home());
+    engine_process::start_engine(engine.home());
     let builder = tauri::Builder::default()
         .plugin(tauri_plugin_updater::Builder::new().build())
         .manage(engine)

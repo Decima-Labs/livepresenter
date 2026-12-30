@@ -242,7 +242,7 @@ impl Engine {
     }
 
     fn pid(&self) -> Option<u32> {
-        crate::bundled::engine_pid(self.home.as_deref()?)
+        crate::engine_process::engine_pid(self.home.as_deref()?)
     }
 }
 
@@ -1776,35 +1776,24 @@ pub fn song_restore(engine: tauri::State<'_, Engine>, song: Song) -> Result<Song
     Ok(engine.client()?.song_add(&song)?)
 }
 
-/// Stores the song a picked file holds in place of the one with its id, as the preview showed it.
-/// Whether the app starts the screens again itself, as it does when it runs from LivePresenter.app.
 #[tauri::command]
 pub fn engine_restarts() -> bool {
-    #[cfg(target_os = "macos")]
-    return crate::bundled::bundle_dir().is_some();
-    #[cfg(not(target_os = "macos"))]
-    false
+    crate::engine_process::can_restart()
 }
 
 /// Why the screens can't start, or that they still run the version before; null when all is well.
 #[tauri::command]
 pub fn engine_notice() -> Option<serde_json::Value> {
-    #[cfg(target_os = "macos")]
-    return serde_json::to_value(crate::bundled::notice()).ok();
-    #[cfg(not(target_os = "macos"))]
-    None
+    serde_json::to_value(crate::engine_process::notice()).ok()
 }
 
 /// Shows the file the screens can't start with in the Finder, which a headless run never opens.
 #[tauri::command(async)]
 pub fn engine_trouble_show(engine: tauri::State<'_, Engine>) -> bool {
-    #[cfg(target_os = "macos")]
-    return !headless()
+    !headless()
         && engine
             .home()
-            .is_some_and(|home| crate::bundled::show_trouble(&home));
-    #[cfg(not(target_os = "macos"))]
-    engine.home().is_none()
+            .is_some_and(|home| crate::engine_process::show_trouble(&home))
 }
 
 /// Starts the screens again when they stopped answering.
@@ -1813,13 +1802,7 @@ pub fn engine_restart(engine: tauri::State<'_, Engine>) -> Result<(), String> {
     let home = engine
         .home()
         .ok_or("The app has no engine home to restart")?;
-    #[cfg(target_os = "macos")]
-    return crate::bundled::restart_engine(&home);
-    #[cfg(not(target_os = "macos"))]
-    Err(format!(
-        "Quit LivePresenter and open it again ({})",
-        home.display()
-    ))
+    crate::engine_process::restart_engine(&home)
 }
 
 /// Stores a song over the one with its id; `back` says it is an Undo, whose boxes the song held before.
