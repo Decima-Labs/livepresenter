@@ -41,7 +41,13 @@ static NOTICE: Mutex<Notice> = Mutex::new(Notice {
 
 static WATCHER: OnceLock<std::thread::Thread> = OnceLock::new();
 
-#[cfg(target_os = "macos")]
+#[cfg_attr(
+    not(target_os = "macos"),
+    expect(
+        dead_code,
+        reason = "only a Mac holds the engine while an update installs"
+    )
+)]
 pub fn hold_engine(held: bool) {
     HELD.store(held, Ordering::SeqCst);
 }
@@ -211,7 +217,13 @@ pub fn engine_pid(home: &Path) -> Option<u32> {
     Some(engine.pid)
 }
 
-#[cfg(target_os = "macos")]
+#[cfg_attr(
+    not(target_os = "macos"),
+    expect(
+        dead_code,
+        reason = "only a Mac checks whether the running engine was replaced"
+    )
+)]
 fn running(home: &Path) -> Option<(String, PathBuf)> {
     let pid = engine_pid(home)?;
     let named = process_name(pid)?;
@@ -469,12 +481,33 @@ impl Started {
     }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg_attr(
+    not(target_os = "macos"),
+    expect(dead_code, reason = "only a Mac reads the app bundle")
+)]
 pub fn bundle_dir() -> Option<PathBuf> {
-    crate::bundled::bundle_dir()
+    #[cfg(target_os = "macos")]
+    {
+        crate::bundled::bundle_dir()
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        None
+    }
 }
 
-#[cfg(target_os = "macos")]
+#[cfg_attr(
+    not(target_os = "macos"),
+    expect(dead_code, reason = "only a Mac reads the app bundle's version")
+)]
 pub fn version_of(app: &Path) -> Option<semver::Version> {
-    crate::bundled::version_of(app)
+    #[cfg(target_os = "macos")]
+    {
+        crate::bundled::version_of(app)
+    }
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = app;
+        None
+    }
 }
