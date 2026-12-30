@@ -255,7 +255,6 @@ impl Seen {
     }
 }
 
-/// A Mac stores a modification time's nanoseconds signed and Linux unsigned.
 fn nanoseconds(nanos: impl TryInto<i64>) -> i64 {
     nanos.try_into().unwrap_or(i64::MAX)
 }

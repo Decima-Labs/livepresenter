@@ -158,7 +158,6 @@ case "$checked" in
   *) fail "a pass with nothing changed opened chunks: ${checked:-no count logged}" ;;
 esac
 
-# A chunk overwritten in place twice within one second, the second time right after engine A wrote it again.
 inplace() { python3 -I -c 'import os,sys; f=open(sys.argv[1], "r+b"); f.write(os.urandom(os.path.getsize(sys.argv[1]))); f.close()' "$1"; }
 twice_tried=0
 for chunk in 0 1 2 4; do
@@ -194,7 +193,6 @@ print("same" if before == after else "next")' "$twice_chunk")
 done
 [ "$twice_tried" = 4 ] && ok "all 4 second overwrites landed in the same second" || fail "only $twice_tried of 4 second overwrites landed in the same second"
 
-# Two chunks of the same size swapped, each left with the modification time its place had, so only the inode tells.
 keep_times() { python3 -I -c 'import json,os,sys; print(json.dumps({p: os.stat(p).st_mtime_ns for p in sys.argv[1:]}))' "$@"; }
 put_times() { python3 -I -c 'import json,os,sys; [os.utime(p, ns=(t, t)) for p, t in json.loads(sys.argv[1]).items()]' "$1"; }
 hold 3

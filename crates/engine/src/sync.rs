@@ -448,9 +448,12 @@ fn path_of(handle: &OwnedFd) -> Option<PathBuf> {
 #[cfg(target_os = "linux")]
 fn path_of(handle: &OwnedFd) -> Option<PathBuf> {
     use std::os::fd::AsRawFd;
-    fs::read_link(format!("/proc/self/fd/{}", handle.as_raw_fd()))
-        .ok()
-        .filter(|path| path.to_str().is_some())
+    let path = fs::read_link(format!("/proc/self/fd/{}", handle.as_raw_fd())).ok()?;
+    let text = path.to_str()?;
+    if text.ends_with(" (deleted)") {
+        return None;
+    }
+    Some(path)
 }
 
 /// Everything in the library's folder is reached through this handle, never by path, so a link or

@@ -86,7 +86,7 @@ expect() {
     fail "$what: exit $code, want $want; $(head -c 300 "$evidence/$name.out") $(head -c 300 "$evidence/$name.err")"
   fi
 }
-mode() { stat -f %Lp "$1" 2>/dev/null || echo none; }
+mode() { stat -c %a "$1" 2>/dev/null || stat -f %Lp "$1" 2>/dev/null || echo none; }
 
 start_engine pid_a a "$home_a" && ok "engine A ready" || { fail "engine A never started; $(tail -c 300 "$evidence/engine-a.log")"; exit 1; }
 start_engine pid_b b "$home_b" && ok "engine B ready" || { fail "engine B never started; $(tail -c 300 "$evidence/engine-b.log")"; exit 1; }
@@ -171,7 +171,7 @@ expect "$home_b" code-agent 5 "" "an assistant's token can't show the library's 
 expect "$home_b" code-viewer 5 "(scope_missing)" "a live:view token can't show the library's code (exit 5)" --token "$viewer" sync code
 grep -qiE '"code" *: *"[a-z0-9]' "$evidence"/code-{device,agent,viewer}.out && fail "a refused token was given the code" || ok "no refused token saw the code"
 LIVEPRESENTER_HOME="$home_b" "$cli" sync code > "$files/code-again.json" 2>> "$log"
-[ "$(field "$files/code-again.json" code 2>/dev/null | tr -d ' -' | tr 'A-Z' 'a-z')" = "$(tr -d ' -\n' < "$files/code-lower")" ] \
+[ "$(field "$files/code-again.json" code 2>/dev/null | tr -d ' -' | tr 'A-Z' 'a-z')" = "$(tr -d ' -' < "$files/code-lower" | tr -d '\012')" ] \
   && ok "a person's admin token shows the same code again" || fail "sync code with a person's admin token: $(head -c 200 "$log")"
 device_a="$(field "$evidence/status-on.out" device 2>/dev/null)"
 device_b="$(field "$evidence/join.out" device 2>/dev/null)"
