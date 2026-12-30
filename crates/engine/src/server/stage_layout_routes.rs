@@ -49,13 +49,16 @@ pub(super) fn find(shared: &Shared, id: &StageLayoutId) -> Result<StageLayout, B
 /// The layout, if the timer its timer box shows is a stored one, so a mistyped id is caught
 /// when it is saved rather than as a blank box during the service.
 fn known_timer(shared: &Shared, layout: StageLayout) -> Result<StageLayout, Box<Response>> {
-    match &layout.timer {
-        Some(id) if shared.timers.find(id).is_none() => Err(Box::new(problem(
+    if let Some(id) = layout
+        .timer_ids()
+        .find(|id| shared.timers.find(id).is_none())
+    {
+        return Err(Box::new(problem(
             ProblemCode::TimerNotFound,
             &format!("no timer is called {id}; see livepresenter timer list"),
-        ))),
-        _ => Ok(layout),
+        )));
     }
+    Ok(layout)
 }
 
 fn layout_id(id: Id) -> Result<StageLayoutId, Box<Response>> {

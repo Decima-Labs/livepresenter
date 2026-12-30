@@ -1,21 +1,20 @@
-//! Stage layouts: where the current and next slides, the clock, a timer, the notes, the message,
-//! the playlist's next item and the video's time left sit on the stage screen, as ProPresenter's
-//! stage layouts place them. One is in use at a time; with none, the stage screen keeps its own
-//! arrangement.
-
 use std::borrow::Cow;
 
 use schemars::{JsonSchema, Schema, SchemaGenerator, json_schema};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::SlideText;
 use crate::command::{Operation, Scope};
 use crate::layouts::Frame;
 use crate::library::{Label, StageLayoutId, TimerId};
 use crate::routes;
-use crate::theme::{CANVAS_HEIGHT, CANVAS_WIDTH};
+use crate::theme::{Align, CANVAS_HEIGHT, CANVAS_WIDTH, Rgb};
 
 pub const STAGE_LAYOUTS_MAX: usize = 100;
+pub const STAGE_BOXES_MAX: usize = 32;
+pub const STAGE_FONT_MIN: u16 = 8;
+pub const STAGE_FONT_MAX: u16 = 400;
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -23,9 +22,19 @@ pub struct StageLayout {
     pub id: StageLayoutId,
     pub name: Label,
     pub boxes: StageBoxes,
-    /// The timer its timer box shows; left out, the first started one.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub timer: Option<TimerId>,
+}
+
+impl StageLayout {
+    pub fn timer_ids(&self) -> impl Iterator<Item = &TimerId> {
+        self.timer.iter().chain(
+            self.boxes
+                .boxes()
+                .iter()
+                .filter_map(|placed| placed.timer.as_ref()),
+        )
+    }
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -34,44 +43,119 @@ pub struct StageLayoutList {
     pub layouts: Vec<StageLayout>,
 }
 
-/// One part of the stage screen and the box it fills, in pixels of the 1920 by 1080 stage screen.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct StageBox {
     pub part: StagePart,
     pub frame: Frame,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub size: Option<StageFontSize>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub color: Option<Rgb>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub align: Option<Align>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub fit: Option<StageFit>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub text: Option<SlideText>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timer: Option<TimerId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub screen: Option<PreviewScreen>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
 pub enum StagePart {
-    /// The live slide's words, with their chords above them while the stage look is chords.
     Current,
-    /// The next slide's words, dimmed.
     Next,
-    /// The time of day.
     Clock,
-    /// The timer the stage shows, red once a countdown runs over.
     Timer,
-    /// The live slide's notes: a page's speaker notes or a song slide's own.
     Notes,
-    /// The message to the stage, such as "wrap up in 5".
     Message,
-    /// The playlist's next item, such as "Up next: Sermon".
     UpNext,
-    /// How long the live video has left.
     VideoLeft,
+    Chords,
+    Group,
+    SlidesLeft,
+    Text,
+    Preview,
+    PcoTimer,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum StageFit {
+    #[default]
+    Shrink,
+    Wrap,
+    Clip,
+    Fit,
+    Fill,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(rename_all = "snake_case")]
+pub enum PreviewScreen {
+    #[default]
+    Audience,
+    Stream,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(try_from = "u16", into = "u16")]
+pub struct StageFontSize(u16);
+
+impl StageFontSize {
+    #[must_use]
+    pub fn get(self) -> u16 {
+        self.0
+    }
+}
+
+impl TryFrom<u16> for StageFontSize {
+    type Error = StageLayoutError;
+
+    fn try_from(size: u16) -> Result<Self, StageLayoutError> {
+        if (STAGE_FONT_MIN..=STAGE_FONT_MAX).contains(&size) {
+            Ok(Self(size))
+        } else {
+            Err(StageLayoutError::Size)
+        }
+    }
+}
+
+impl From<StageFontSize> for u16 {
+    fn from(size: StageFontSize) -> Self {
+        size.0
+    }
+}
+
+impl JsonSchema for StageFontSize {
+    fn schema_name() -> Cow<'static, str> {
+        "StageFontSize".into()
+    }
+
+    fn json_schema(_: &mut SchemaGenerator) -> Schema {
+        json_schema!({
+            "type": "integer",
+            "minimum": STAGE_FONT_MIN,
+            "maximum": STAGE_FONT_MAX,
+            "description": "Pixels on the 1920 by 1080 stage screen",
+        })
+    }
 }
 
 #[derive(Debug, thiserror::Error, PartialEq, Eq)]
 pub enum StageLayoutError {
-    #[error("a stage layout places 1 to 8 boxes, each part at most once")]
+    #[error("a stage layout places 1 to {STAGE_BOXES_MAX} boxes")]
     Boxes,
     #[error("a stage box lies inside the {CANVAS_WIDTH} by {CANVAS_HEIGHT} stage screen")]
     Frame,
+    #[error("a stage font size is {STAGE_FONT_MIN} to {STAGE_FONT_MAX} pixels")]
+    Size,
 }
 
-/// A stage layout's boxes: 1 to 8, each part at most once, each inside the stage screen.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(try_from = "Vec<StageBox>", into = "Vec<StageBox>")]
 pub struct StageBoxes(Vec<StageBox>);
@@ -89,20 +173,24 @@ impl StageBoxes {
             .find(|placed| placed.part == part)
             .map(|placed| placed.frame)
     }
+
+    #[must_use]
+    pub fn has(&self, part: StagePart) -> bool {
+        self.0.iter().any(|placed| placed.part == part)
+    }
 }
 
 impl TryFrom<Vec<StageBox>> for StageBoxes {
     type Error = StageLayoutError;
 
     fn try_from(boxes: Vec<StageBox>) -> Result<Self, StageLayoutError> {
-        let parts: std::collections::HashSet<_> = boxes.iter().map(|placed| placed.part).collect();
-        if boxes.is_empty() || parts.len() != boxes.len() {
+        if boxes.is_empty() || boxes.len() > STAGE_BOXES_MAX {
             return Err(StageLayoutError::Boxes);
         }
-        if boxes
-            .iter()
-            .any(|placed| u32::from(placed.frame.x) + u32::from(placed.frame.width) > CANVAS_WIDTH)
-        {
+        if boxes.iter().any(|placed| {
+            u32::from(placed.frame.x) + u32::from(placed.frame.width) > CANVAS_WIDTH
+                || u32::from(placed.frame.y) + u32::from(placed.frame.height) > CANVAS_HEIGHT
+        }) {
             return Err(StageLayoutError::Frame);
         }
         Ok(Self(boxes))
@@ -126,20 +214,17 @@ impl JsonSchema for StageBoxes {
             "type": "array",
             "items": placed,
             "minItems": 1,
-            "maxItems": 8,
-            "description": "Each part at most once, inside the 1920 by 1080 stage screen",
+            "maxItems": STAGE_BOXES_MAX,
+            "description": "Each box inside the 1920 by 1080 stage screen",
         })
     }
 }
 
-/// Chooses the stage layout a stage screen uses.
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct SetStageLayout {
-    /// The stage layout to use; left out, the stage screen's own arrangement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub layout: Option<StageLayoutId>,
-    /// The stage screen it's for; left out, the first.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub screen: Option<crate::stage::StageScreen>,
 }

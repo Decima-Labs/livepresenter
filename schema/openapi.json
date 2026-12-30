@@ -2042,7 +2042,6 @@
                 "type": "object"
               },
               {
-                "description": "Chooses the stage layout a stage screen uses.",
                 "properties": {
                   "layout": {
                     "anyOf": [
@@ -2052,8 +2051,7 @@
                       {
                         "type": "null"
                       }
-                    ],
-                    "description": "The stage layout to use; left out, the stage screen's own arrangement."
+                    ]
                   },
                   "screen": {
                     "anyOf": [
@@ -2063,8 +2061,7 @@
                       {
                         "type": "null"
                       }
-                    ],
-                    "description": "The stage screen it's for; left out, the first."
+                    ]
                   },
                   "type": {
                     "const": "set_stage_layout",
@@ -6796,6 +6793,13 @@
         ],
         "type": "string"
       },
+      "PreviewScreen": {
+        "enum": [
+          "audience",
+          "stream"
+        ],
+        "type": "string"
+      },
       "ProAction": {
         "description": "ProPresenter's MIDI Map, in the order its Auto Fill numbers it from the start note: the note at\neach place runs that action, and for those that pick one of several, the note's velocity, 1 to\n127, says which, counting from 1.",
         "oneOf": [
@@ -7886,7 +7890,6 @@
       },
       "SetStageLayout": {
         "additionalProperties": false,
-        "description": "Chooses the stage layout a stage screen uses.",
         "properties": {
           "layout": {
             "anyOf": [
@@ -7896,8 +7899,7 @@
               {
                 "type": "null"
               }
-            ],
-            "description": "The stage layout to use; left out, the stage screen's own arrangement."
+            ]
           },
           "screen": {
             "anyOf": [
@@ -7907,8 +7909,7 @@
               {
                 "type": "null"
               }
-            ],
-            "description": "The stage screen it's for; left out, the first."
+            ]
           }
         },
         "type": "object"
@@ -9345,13 +9346,82 @@
       },
       "StageBox": {
         "additionalProperties": false,
-        "description": "One part of the stage screen and the box it fills, in pixels of the 1920 by 1080 stage screen.",
         "properties": {
+          "align": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Align"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "color": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Rgb"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "fit": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StageFit"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "frame": {
             "$ref": "#/components/schemas/Frame"
           },
           "part": {
             "$ref": "#/components/schemas/StagePart"
+          },
+          "screen": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/PreviewScreen"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "size": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/StageFontSize"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "text": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/SlideText"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "timer": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TimerId"
+              },
+              {
+                "type": "null"
+              }
+            ]
           }
         },
         "required": [
@@ -9361,13 +9431,29 @@
         "type": "object"
       },
       "StageBoxes": {
-        "description": "Each part at most once, inside the 1920 by 1080 stage screen",
+        "description": "Each box inside the 1920 by 1080 stage screen",
         "items": {
           "$ref": "#/components/schemas/StageBox"
         },
-        "maxItems": 8,
+        "maxItems": 32,
         "minItems": 1,
         "type": "array"
+      },
+      "StageFit": {
+        "enum": [
+          "shrink",
+          "wrap",
+          "clip",
+          "fit",
+          "fill"
+        ],
+        "type": "string"
+      },
+      "StageFontSize": {
+        "description": "Pixels on the 1920 by 1080 stage screen",
+        "maximum": 400,
+        "minimum": 8,
+        "type": "integer"
       },
       "StageLayout": {
         "additionalProperties": false,
@@ -9389,8 +9475,7 @@
               {
                 "type": "null"
               }
-            ],
-            "description": "The timer its timer box shows; left out, the first started one."
+            ]
           }
         },
         "required": [
@@ -9434,48 +9519,23 @@
         "type": "object"
       },
       "StagePart": {
-        "oneOf": [
-          {
-            "const": "current",
-            "description": "The live slide's words, with their chords above them while the stage look is chords.",
-            "type": "string"
-          },
-          {
-            "const": "next",
-            "description": "The next slide's words, dimmed.",
-            "type": "string"
-          },
-          {
-            "const": "clock",
-            "description": "The time of day.",
-            "type": "string"
-          },
-          {
-            "const": "timer",
-            "description": "The timer the stage shows, red once a countdown runs over.",
-            "type": "string"
-          },
-          {
-            "const": "notes",
-            "description": "The live slide's notes: a page's speaker notes or a song slide's own.",
-            "type": "string"
-          },
-          {
-            "const": "message",
-            "description": "The message to the stage, such as \"wrap up in 5\".",
-            "type": "string"
-          },
-          {
-            "const": "up_next",
-            "description": "The playlist's next item, such as \"Up next: Sermon\".",
-            "type": "string"
-          },
-          {
-            "const": "video_left",
-            "description": "How long the live video has left.",
-            "type": "string"
-          }
-        ]
+        "enum": [
+          "current",
+          "next",
+          "clock",
+          "timer",
+          "notes",
+          "message",
+          "up_next",
+          "video_left",
+          "chords",
+          "group",
+          "slides_left",
+          "text",
+          "preview",
+          "pco_timer"
+        ],
+        "type": "string"
       },
       "StagePreview": {
         "additionalProperties": false,
@@ -9615,6 +9675,12 @@
             ],
             "description": "The words live on the audience screens; absent when nothing with words is live."
           },
+          "group": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "next": {
             "anyOf": [
               {
@@ -9648,10 +9714,31 @@
             ],
             "description": "The live slide's notes: a page's speaker notes, drawn under a small copy of the page, or a\nsong slide's own, shown in a stage layout's Notes box."
           },
+          "pco_seconds": {
+            "format": "int64",
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "pco_timer": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "shows": {
             "$ref": "#/components/schemas/StageShows",
             "default": "slides",
             "description": "What the stage screen's look has it show."
+          },
+          "slides_left": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           },
           "timer": {
             "anyOf": [
@@ -9663,6 +9750,12 @@
               }
             ],
             "description": "The timer asked for, or else the first started one; absent when it isn't started."
+          },
+          "timers": {
+            "items": {
+              "$ref": "#/components/schemas/TimerReading"
+            },
+            "type": "array"
           },
           "up_next": {
             "description": "The name of the playlist's item after the live one; absent when what is live didn't go up\nfrom a playlist or is its last item.",
