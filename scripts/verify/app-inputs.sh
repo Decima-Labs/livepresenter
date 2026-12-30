@@ -5,7 +5,8 @@
 # it live on the screens, that an NDI source's card is named for it and puts it live, that Setup › Sound offers the Mac's default and each output and starts on the default, that choosing the
 # desk reaches the engine and Default goes back, that Video sound can take an output of its own and go back to the
 # music's, that a 32-channel desk offers its 16 pairs and channels 3 and 4 reach the engine, and that a chosen desk that is unplugged stays chosen, named as not
-# connected with why nothing plays. Stand-in feeds play in place of real cameras, so no camera is opened, and the
+# connected with why nothing plays. It checks that adding a camera to a playlist has macOS ask for the camera and an NDI
+# source doesn't, and that Setup › Screens then offers Ask macOS, or System Settings once macOS blocks it. Stand-in feeds play in place of real cameras, so no camera is opened, and the
 # Lead vocal picker lists none of the Mac's own sound inputs, since `no_cameras` stands in an empty list for them, and
 # the engine lists none of its MIDI devices, since `no_cameras` names one no device has
 # Paths: ^crates/engine/
@@ -65,6 +66,30 @@ wait_for "the camera to go live" '[ "$(status)" = "{\"input\": \"CAM-1\", \"kind
 [ "$(status)" = '{"input": "CAM-1", "kind": "input"}' ] && pgrep -f "file:$inputs/0.mp4" > /dev/null \
   && ok "picking the camera and clicking its card puts it live, with its feed running" || fail "putting the camera live: engine $(status), app $(cat "$evidence/live.json")"
 
+setup_to /dev/null "$cli" playlist create sunday "Sunday"
+setup_to "$inputs/access" echo undecided
+# add_input <tag> <name>: picks the input from the Media shelf and adds it to the playlist
+add_input() {
+  ask "$1" 'd.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="'"$2"'").click();await d.until(s=>s.cards===1);d.$("#addToBtn").click();await d.until(()=>d.$("#sheetPlaylist").open&&d.$$("#plList > div").length===1);d.type("#plFind","sun");d.$("#plFind").dispatchEvent(new KeyboardEvent("keydown",{key:"Enter",bubbles:true,cancelable:true}));await d.until(()=>!d.$("#sheetPlaylist").open);await d.hold(400)'
+  [ -z "$(ui "$1" error)" ] || fail "adding $2 to the playlist: $(cat "$evidence/$1.json")"
+}
+add_input add-ndi "STUDIO (Program)"
+[ ! -e "$inputs/asked" ] && ok "adding an NDI source to a playlist asks macOS nothing" || fail "adding an NDI source asked for the $(cat "$inputs/asked")"
+add_input add-camera "Pulpit Camera"
+wait_for "macOS to be asked" '[ "$(cat "$inputs/asked" 2>/dev/null)" = camera ]' \
+  && ok "adding a camera to a playlist has macOS ask for the camera then, not mid-service" || fail "adding a camera: $(cat "$evidence/add-camera.json")"
+rm -f "${inputs:?}/asked"
+row='(d.$$("#outputNeeds > div").find(r=>r.textContent.includes("Live cameras"))||{textContent:""}).textContent'
+ask unasked 'd.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=screens]").click();await d.until(()=>'"$row"'.includes("Ask macOS"));d.$$("#outputNeeds button").find(b=>b.textContent==="Ask macOS").click();await d.hold(300)'
+[ -z "$(ui unasked error)" ] && wait_for "macOS to be asked from Setup" '[ "$(cat "$inputs/asked" 2>/dev/null)" = camera ]' \
+  && ok "Setup › Screens says macOS hasn't been asked about the camera, and its button asks" || fail "the camera's row undecided: $(cat "$evidence/unasked.json")"
+setup_to "$inputs/access" echo blocked
+ask blocked 'await d.until(()=>'"$row"'.includes("blocking the camera"));d.$("#outputNeeds [data-link=camera-privacy]").click();await d.until(()=>d.$("#toastText").textContent.includes("headless"))'
+[ -z "$(ui blocked error)" ] && ok "once macOS blocks it the row says so and its button goes to System Settings, which a headless run refuses in words" || fail "the camera's row blocked: $(cat "$evidence/blocked.json")"
+rm -f "${inputs:?}/access"
+ask allowed 'await d.until(()=>'"$row"'==="")'
+[ -z "$(ui allowed error)" ] && ok "allowed again, the row goes" || fail "the camera's row allowed: $(cat "$evidence/allowed.json")"
+
 ask sound 'd.$(".modes [data-mode=setup]").click();d.$(".snav [data-pane=sound]").click();await d.until(s=>s.pane&&s.options.length===3)'
 [ "$(ui sound options)" = "[\"=The Mac's default (Studio Display Speakers)\", \"AppleUSBAudioEngine:Apple Inc.:Studio Display:0001:10,11=Studio Display Speakers\", \"$desk=Sound Desk\"]" ] \
   && [ "$(ui sound chosen)" = "" ] && [ "$(chosen)" = None ] \
@@ -98,6 +123,11 @@ sound_devices yes
 ask default '{const p=d.$("#soundOutput");p.value="";p.dispatchEvent(new Event("change"));}await d.until(s=>s.chosen===""&&s.state==="")'
 [ "$(chosen)" = None ] && [ -z "$(ui default error)" ] \
   && ok "choosing the Mac's default clears the choice in the engine" || fail "going back to the default: engine $(chosen), app $(cat "$evidence/default.json")"
+
+ask music-pair "{const p=d.\$(\"#soundOutput\");p.value=\"$desk\";p.dispatchEvent(new Event(\"change\"));}"'await d.until(()=>!d.$("#soundPair").hidden);const q=d.$("#soundPair");q.value="5";q.dispatchEvent(new Event("change"));await d.until(()=>app.sound.chosen?.pair===5)'
+[ "$("$cli" audio outputs 2>> "$log" | python3 -I -c 'import json,sys; c=json.load(sys.stdin)["chosen"]; print(c and (c["device"], c["pair"]))')" = "('$desk', 5)" ] \
+  && ok "choosing the desk's channels 5 and 6 for the sound output reaches the engine" || fail "the sound output's channels: app $(cat "$evidence/music-pair.json"), engine $("$cli" audio outputs 2>&1 | head -c 400)"
+ask music-default '{const p=d.$("#soundOutput");p.value="";p.dispatchEvent(new Event("change"));}await d.until(s=>s.chosen===""&&s.state==="")'
 
 video_chosen() { "$cli" audio outputs 2>> "$log" | python3 -I -c 'import json,sys; c=json.load(sys.stdin)["video"]; print(c and c["device"])'; }
 ask video-desk "{const p=d.\$(\"#videoSoundOutput\");if(p.options[0].textContent!==\"Same as the sound output\")throw new Error(\"first choice: \"+p.options[0].textContent);p.value=\"$desk\";p.dispatchEvent(new Event(\"change\"));}"'await d.until(()=>d.$("#videoSoundOutput").value!=="");await d.hold(300)'

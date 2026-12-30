@@ -180,6 +180,11 @@ impl Health {
     /// it has, after which nothing more goes to the server.
     pub fn halt(&self, within: Duration) -> bool {
         self.halted.store(true, Relaxed);
+        self.ended(within)
+    }
+
+    /// Waits up to `within` for the publisher to stop; true once it has.
+    pub fn ended(&self, within: Duration) -> bool {
         let ended = self.ended.lock().unwrap_or_else(PoisonError::into_inner);
         let (ended, _) = self
             .ending
@@ -188,7 +193,7 @@ impl Health {
         *ended
     }
 
-    fn halted(&self) -> bool {
+    pub fn halted(&self) -> bool {
         self.halted.load(Relaxed)
     }
 }
@@ -227,9 +232,24 @@ impl Tag {
     }
 }
 
-/// Publishes the FLV `flv` gives to `target` until it ends, reaching the server again when lost.
-pub fn publish(target: &Target, flv: impl Read + Send + 'static, health: &Arc<Health>) {
+/// Publishes each FLV that comes, one after another as FFmpeg is started again, until no more can.
+pub fn publish_each(
+    target: &Target,
+    flvs: &Receiver<impl Read + Send + 'static>,
+    health: &Arc<Health>,
+) {
     let _ended = Ended(health);
+    while !health.halted() {
+        match flvs.recv_timeout(TICK) {
+            Ok(flv) => publish(target, flv, health),
+            Err(RecvTimeoutError::Timeout) => {}
+            Err(RecvTimeoutError::Disconnected) => return,
+        }
+    }
+}
+
+/// Publishes the FLV `flv` gives to `target` until it ends, reaching the server again when lost.
+fn publish(target: &Target, flv: impl Read + Send + 'static, health: &Arc<Health>) {
     let (tx, rx) = sync_channel(QUEUE);
     let reading = Arc::clone(health);
     let reader = std::thread::Builder::new()
@@ -629,13 +649,19 @@ fn connect(
     setup: &Arc<Mutex<Option<Instant>>>,
 ) -> Result<Box<dyn Wire>, String> {
     let host = &target.host;
-    let address = (host.as_str(), target.port)
+    let mut addresses = (host.as_str(), target.port)
         .to_socket_addrs()
-        .map_err(|error| format!("{host} couldn't be found: {error}"))?
-        .next()
-        .ok_or_else(|| format!("{host} couldn't be found"))?;
-    let tcp = TcpStream::connect_timeout(&address, WAIT)
-        .map_err(|error| format!("{host} couldn't be reached: {error}"))?;
+        .map_err(|error| format!("{host} couldn't be found: {error}"))?;
+    let by = Instant::now() + WAIT;
+    let mut reached = Err(format!("{host} couldn't be found"));
+    while let (Err(_), false, Some(address)) = (&reached, health.halted(), addresses.next()) {
+        // The time left is shared out, so an address that never answers leaves some for the rest.
+        let share = u32::try_from(addresses.len() + 1).unwrap_or(u32::MAX);
+        let wait = by.saturating_duration_since(Instant::now()) / share;
+        reached = TcpStream::connect_timeout(&address, wait)
+            .map_err(|error| format!("{host} couldn't be reached: {error}"));
+    }
+    let tcp = reached?;
     let _ = tcp.set_nodelay(true);
     let tcp = Timed {
         tcp,

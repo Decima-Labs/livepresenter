@@ -49,7 +49,7 @@ typedef struct lp_dl_endpoint {
     uint64_t persistent_id;      /* BMDDeckLinkPersistentID */
     uint64_t group_id;           /* BMDDeckLinkDeviceGroupID: the same for every sub-device of a card */
     uint32_t sub_device_index;   /* BMDDeckLinkSubDeviceIndex */
-    uint32_t sub_device_count;   /* BMDDeckLinkNumberOfSubDevices */
+    uint32_t sub_device_count;   /* BMDDeckLinkNumberOfSubDevices: those the active profile turns off too */
     uint32_t output_connections; /* BMDDeckLinkVideoOutputConnections, as LP_DL_CONNECTION_* bits */
     uint32_t duplex;             /* BMDDeckLinkDuplex, as LP_DL_DUPLEX_* */
     uint32_t keying;             /* LP_DL_KEYING_* bits it supports */
@@ -136,7 +136,8 @@ int32_t lp_dl_profile_count(uint64_t group_id);
 /* Fills *out with profile `index` from the last lp_dl_profile_count. */
 int32_t lp_dl_profile_get(uint32_t index, lp_dl_profile *out);
 
-/* Makes `profile_id` the active profile of card `group_id` and returns once the card has changed.
+/* Makes `profile_id` the active profile of every sub-device of card `group_id` that offers it, on a
+ * Duo 2 or Quad 2 one pair at a time, and returns once the card has changed.
  * Sub-devices the new profile keeps keep their persistent ids. LP_DL_ERR_UNSUPPORTED when the
  * card doesn't list that profile. */
 int32_t lp_dl_profile_activate(uint64_t group_id, uint32_t profile_id);
@@ -160,7 +161,8 @@ typedef struct lp_dl_health {
     uint64_t dropped;        /* frames never shown, bmdOutputFrameDropped, or LP_DL_FRAMES_UNKNOWN */
 } lp_dl_health;
 
-/* Fills *out for a running endpoint; LP_DL_ERR_FAILED when it isn't running. */
+/* Fills *out for a running endpoint; LP_DL_ERR_FAILED when it isn't running, or its card no longer
+ * takes frames, even if no new one was sent. */
 int32_t lp_dl_output_health(uint64_t persistent_id, lp_dl_health *out);
 
 #endif

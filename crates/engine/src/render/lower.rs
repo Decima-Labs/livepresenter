@@ -5,11 +5,11 @@ use anyhow::{Context, Result};
 use glyphon::{Attrs, Color, Family, Metrics, Shaping, TextArea, TextBounds};
 use livepresenter_api::lower_thirds::{LowerThirdOn, ShowLowerThird};
 use livepresenter_api::screens::MovingScreen;
-use livepresenter_api::theme::{FontFamily, LINE_SPACING, Rgb, Theme};
+use livepresenter_api::theme::{LINE_SPACING, Rgb, Theme};
 
+use super::placed::family_of;
 use super::{
-    MONOSPACE, Page, Picture, Renderer, SANS, SERIF, bold, canvas_height, canvas_width, pixel,
-    place_bytes, text_height,
+    Page, Picture, Renderer, bold, canvas_height, canvas_width, pixel, place_bytes, text_height,
 };
 
 /// The band sits this far in from the left edge and up from the bottom, inside a broadcast's
@@ -67,15 +67,14 @@ impl Renderer {
                         translation.color,
                     )
                 });
-        let name = match style.font {
-            FontFamily::Sans => SANS,
-            FontFamily::Serif => SERIF,
-            FontFamily::Monospace => MONOSPACE,
-        };
+        let name = family_of(&self.font_system, style, None);
         let plain = Attrs::new().family(Family::Name(name));
         let mut spans = vec![(
             shown.name.as_str(),
-            plain.clone().weight(bold(name)).color(color(style.color)),
+            plain
+                .clone()
+                .weight(bold(&self.font_system, name))
+                .color(color(style.color)),
         )];
         if let Some(line) = &shown.second {
             spans.push(("\n", plain.clone()));

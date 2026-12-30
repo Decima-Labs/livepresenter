@@ -1002,6 +1002,13 @@ def check(files: list[str], read: Callable[[str], str]) -> list[str]:
                                 f"of them runs for it; drop the line, or name it in `# Paths:` if this loop drives the "
                                 f"page without opening the app")
     free = engine_free(files, read)
+    for name, loop in sorted(loops.items()):
+        for claimed in loop.paths:
+            lost = next((path for path in files if claimed.pattern.endswith("$") and claimed.search(path)
+                         and not PAGE.search(path) and name not in (named_by(loops, path, free) or {name})), None)
+            if lost:
+                problems.append(f"{VERIFY}{name}: `# Paths: {claimed.pattern}` names {lost}, but another loop claims it "
+                                f"with `# Owns:`, so a change to it never runs this loop; claim it with `# Owns:` too")
     for path in files:
         try:
             got = loops_for(loops, path, free)

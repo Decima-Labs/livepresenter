@@ -40,10 +40,13 @@ press() {
 look() { ui "$1" look | python3 -I -c 'import json,sys; v=json.load(sys.stdin); print(json.dumps(v and [(i["frame"], i["content"]["kind"]) for i in v]))' 2>/dev/null; }
 
 ask opened 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.rows.includes("Harbour Song"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Harbour Song").click();await d.until(s=>s.slides===3);d.$("#editBtn").click();await d.until(s=>s.canvas==="1440x1080"&&s.boxes.length===1)'
-[ "$(ui opened canvas)" = 1440x1080 ] && [ "$(ui opened ratio)" = 1.333 ] && [ "$(ui opened boxes)" = '["bx words=false"]' ] && [ "$(ui opened words)" = "First line" ] \
-  && ok "the editor draws the slide 4:3, the projector's canvas, with one words box" || fail "opening the editor: $(cat "$evidence/opened.json")"
+[ "$(ui opened canvas)" = 1440x1080 ] && [ "$(ui opened ratio)" = 1.333 ] && [ "$(ui opened boxes)" = '["bx words=true"]' ] && [ "$(ui opened typing)" = True ] && [ "$(ui opened words)" = "First line" ] \
+  && ok "the editor draws the slide 4:3, the projector's canvas, with one words box, picked and the caret in it" || fail "opening the editor: $(cat "$evidence/opened.json")"
 [ "$(ui opened spell)" = '[true, true, true]' ] \
   && ok "the slide's words, the song as text and a new song's words are spell checked, so a typo is underlined" || fail "spell check in the editor: $(ui opened spell)"
+
+ask moved "$(press '#canvas .bx' 0 60)"'await d.until(s=>s.look!=="null");d.$("#edUndo").click();await d.until(s=>s.look==="null"&&s.saved==="Saved")'
+[ "$(ui moved look)" = null ] && ok "the box the editor opens on is dragged at once, and Undo puts it back" || fail "dragging the box as the editor opens: $(cat "$evidence/moved.json")"
 
 ask picked "$(press '#canvas .bx' 0 0)"'await d.until(s=>s.handles===8)'
 [ "$(ui picked boxes)" = '["bx words=true"]' ] && [ "$(ui picked typing)" = False ] && [ "$(ui picked look)" = null ] \

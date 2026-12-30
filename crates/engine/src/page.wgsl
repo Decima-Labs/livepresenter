@@ -63,7 +63,8 @@ fn adjusted(linear: vec3<f32>) -> vec3<f32> {
 
 @fragment
 fn fs_main(corner: Corner) -> @location(0) vec4<f32> {
-    let colour = textureSample(page, pick, corner.uv);
+    // Half a halving finer than the GPU picks, which would soften a picture shown a little smaller.
+    let colour = textureSampleBias(page, pick, corner.uv, -0.5);
     var rgb = colour.rgb;
     if any(place.shade.yzw != vec3<f32>(0.0)) {
         rgb = adjusted(rgb);

@@ -66,7 +66,7 @@ above=$(middle down 100); below=$(middle down 900)
 [ "$above" = 255,0,0 ] && near "$below" 128,96,64 \
   && ok "moved down by 270: the red wall shows above the picture ($above) and the brown below it ($below)" || fail "moved down: above $above, below $below"
 
-ask refused 'let out;try{await invoke("settings_set",{settings:{...app.settings,outputs:{audience:{colour:{contrast:101}}}}});out="kept"}catch(fault){out=JSON.stringify(fault)}d.report({tag:"refusal",out})'
+ask refused 'let out;try{await invoke("settings_change",{change:{outputs:{audience:{colour:{contrast:101}}}}});out="kept"}catch(fault){out=JSON.stringify(fault)}d.report({tag:"refusal",out})'
 refusal=$(grep -m1 '"tag":"refusal"' "$report")
 [[ "$refusal" == *422* && "$refusal" == *percent* ]] && [ "$(outputs 'o["audience"]["y"]')" = 270 ] \
   && ok "contrast out of range is refused and the fit stays as set: $refusal" || fail "the refusal: $refusal, kept $(outputs 'o')"

@@ -5,7 +5,7 @@
 # the picture to the back, brings the words to the front and deletes the text box, with the words box never
 # deletable; reads the song back from the engine with that slide's boxes in that order and the words' style; and
 # puts the slide live and reads the audience frame with the shape over the picture and the words in red over the
-# shape
+# shape. A size set in the bar leaves the focus on Size
 # Paths: ^crates/app/
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -49,12 +49,16 @@ look() { ui "$1" look | python3 -I -c 'import json,sys; v=json.load(sys.stdin); 
 style='{"align": "left", "bold": true, "color": "#ff0000", "effects": {"outline": {"color": "#000000", "width": 3}, "shadow": {"color": "#000000", "x": 4, "y": 4}}, "line_spacing": 150, "size": 150}'
 
 ask opened 'await d.until(s=>s.link==="up");d.$("#shelves [data-shelf=playlists]").click();await d.until(s=>s.rows.includes("Harbour Song"));d.$$("#shelf .item").find(b=>b.querySelector(".t").textContent==="Harbour Song").click();await d.until(s=>s.slides===1);d.$("#editBtn").click();await d.until(s=>s.canvas==="1920x1080"&&s.kinds.length===1&&s.images.includes("blue-card"))'
-[ "$(ui opened kinds)" = '["words"]' ] && [ "$(ui opened off)" = '[]' ] && [ "$(ui opened images)" = '["blue-card"]' ] \
-  && ok "the bar above the slide offers a text box, the library's picture and a shape" || fail "opening the editor: $(cat "$evidence/opened.json")"
+[ "$(ui opened kinds)" = '["words"]' ] && [ "$(ui opened picked)" = 0 ] && [ "$(ui opened off)" = '["front", "back", "delete"]' ] && [ "$(ui opened images)" = '["blue-card"]' ] \
+  && ok "the editor opens with the words picked, and the bar above the slide offers a text box, the library's picture and a shape" || fail "opening the editor: $(cat "$evidence/opened.json")"
 
 ask styled "$(pick '#canvas .bx.words')"'await d.until(s=>s.picked===0);'"$(set_to color '"#ff0000"')$(set_to size 150)$(tap bold)$(tap align-left)$(set_to spacing '"150"')$(tap shadow)$(tap outline)"'await d.until(s=>s.pressed.includes("outline"))'
 [ "$(look styled)" = "[[\"words\", $style]]" ] && [ "$(ui styled pressed)" = '["bold", "align-left", "shadow", "outline"]' ] && [[ "$(ui styled off)" == *delete* ]] \
   && ok "the picked words box takes red, 150, bold, left, 1.5 spacing, a shadow and an outline, and can't be deleted" || fail "styling the words: $(look styled) $(cat "$evidence/styled.json")"
+
+ask focus 'const at=()=>document.activeElement?.dataset?.fmt??document.activeElement?.tagName;const out={};d.$("#canvas .fmt [data-fmt=size]").focus();'"$(set_to size 150)"'out.size=at();d.$("#canvas .fmt [data-fmt=bold]").focus();'"$(tap bold)$(tap bold)"'out.bold=at();d.report({tag:"kept",...out})'
+grep -q '"tag":"kept","size":"size","bold":"bold"' "$report" \
+  && ok "a change in the bar leaves the focus on the control that made it" || fail "the focus after a change in the bar: $(grep -m1 '"tag":"kept"' "$report")"
 
 ask added "$(tap shape)"'await d.until(s=>s.kinds.length===2);'"$(set_to color '"#00ff00"')$(tap text)"'await d.until(s=>s.kinds.length===3);'"$(set_to image '"blue-card"')"'await d.until(s=>s.kinds.length===4)'
 [ "$(look added)" = "[[\"words\", $style], [\"shape\", \"#00ff00\"], [\"text\", null], [\"media\", null]]" ] && [ "$(ui added picked)" = 3 ] \

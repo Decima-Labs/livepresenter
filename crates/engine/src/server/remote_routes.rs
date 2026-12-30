@@ -9,6 +9,7 @@ use std::sync::{Arc, OnceLock};
 use std::task::{Context, Poll};
 use std::time::Duration;
 
+use axum::body::HttpBody;
 use axum::extract::rejection::{JsonRejection, QueryRejection};
 use axum::extract::{ConnectInfo, DefaultBodyLimit, Extension, Path, Query, Request, State};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
@@ -17,7 +18,10 @@ use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post};
 use axum::serve::ListenerExt;
 use axum::{Json, Router};
-use livepresenter_api::library::{Cue, MediaId, MediaKind, PlaylistId, PlaylistPlace, Slide};
+use http_body_util::BodyExt;
+use livepresenter_api::library::{
+    Cue, MediaId, MediaKind, Playlist, PlaylistId, PlaylistPlace, Slide,
+};
 use livepresenter_api::props::{ClearProp, ShowProp};
 use livepresenter_api::remote::{
     DEFAULT_PORT, LABEL_MAX_CHARS, PAIRED_FOR_DAYS, PairPhone, PhoneRole, RemoteOn, RemoteStatus,
@@ -27,18 +31,19 @@ use livepresenter_api::stage::StageScreen;
 use livepresenter_api::timers::TimerReading;
 use livepresenter_api::{Clear, Command, Live, LiveCmd, ProblemCode, Scope, ShowCue, routes};
 use serde::{Deserialize, Serialize};
+use sha2::{Digest, Sha256};
 use tokio::io::{AsyncRead, AsyncWrite, ReadBuf};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{OwnedSemaphorePermit, Semaphore, oneshot};
 use tokio::time::{Instant, Sleep};
 
 use super::{
-    Access, Reached, Shared, Step, Stepless, ask, cue_slides, end_on, guarded, holding, landed_on,
-    look_routes, object_body, perform, problem, stage_routes, stepped,
+    Access, Shared, Step, ask, cue_slides, end_on, guarded, holding, landed_on, look_routes,
+    next_within, object_body, perform, placed, problem, sound, stage_routes,
 };
 use crate::app::UserEvent;
 use crate::remote::Login;
-use crate::tokens::Caller;
+use crate::tokens::{Caller, hex};
 
 const COOKIE: &str = "lp_remote";
 const COOKIE_LASTS_S: u32 = PAIRED_FOR_DAYS * 24 * 60 * 60;
@@ -320,13 +325,13 @@ fn lan_router(shared: Shared) -> Router {
         .route(
             "/next",
             post(|State(shared): State<Shared>, ConnectInfo(peer): Phone| {
-                step(shared, peer, Step::Next)
+                step(shared, peer, LiveCmd::Next(livepresenter_api::Next {}))
             }),
         )
         .route(
             "/back",
             post(|State(shared): State<Shared>, ConnectInfo(peer): Phone| {
-                step(shared, peer, Step::Back)
+                step(shared, peer, LiveCmd::Back(livepresenter_api::Back {}))
             }),
         )
         .route("/clear", post(clear))
@@ -574,8 +579,9 @@ async fn logout(State(shared): State<Shared>, headers: HeaderMap) -> Response {
 }
 
 /// What the phone shows: what it may do, the live slide's words, the next slide's, where in the
-/// item it is, the playlist place it went up from, the slide's notes, the look the screens show
-/// and this Mac's clock, and the props up. For the band, it carries what the stage screen does
+/// item it is, where the item it went up from now is in its playlist, that playlist's
+/// [`list_mark`] or the one the phone asks about, the slide's notes, the look the screens show and
+/// this Mac's clock, and the props up. For the band, it carries what the stage screen does
 /// too: the words with their chords, the stage message, the timer, the item up next and the
 /// video's time left.
 #[derive(Debug, Default, Serialize)]
@@ -592,20 +598,48 @@ struct Showing {
     slide: Option<u32>,
     slides: Option<u32>,
     from: Option<PlaylistPlace>,
+    list: Option<String>,
     notes: Option<String>,
     look: Option<String>,
     clock: String,
 }
 
-async fn now(State(shared): State<Shared>, Extension(role): Extension<PhoneRole>) -> Response {
-    match showing(&shared).await {
-        Ok(showing) => Json(Showing {
-            role: Some(role),
-            ..showing
-        })
-        .into_response(),
-        Err(response) => response,
-    }
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Listed {
+    playlist: Option<PlaylistId>,
+}
+
+async fn now(
+    State(shared): State<Shared>,
+    Extension(role): Extension<PhoneRole>,
+    listed: Result<Query<Listed>, QueryRejection>,
+) -> Response {
+    let Ok(Query(Listed { playlist })) = listed else {
+        return refused(
+            StatusCode::BAD_REQUEST,
+            "name the playlist shown as ?playlist=<id>",
+        );
+    };
+    shown_to(&shared, role, playlist).await
+}
+
+async fn shown_to(shared: &Shared, role: PhoneRole, listed: Option<PlaylistId>) -> Response {
+    let showing = match showing(shared).await {
+        Ok(showing) => showing,
+        Err(response) => return response,
+    };
+    let list = listed
+        .as_ref()
+        .or_else(|| showing.from.as_ref().map(|from| &from.playlist))
+        .and_then(|id| shared.songs.playlist(id))
+        .map(|playlist| list_mark(&playlist));
+    Json(Showing {
+        role: Some(role),
+        list,
+        ..showing
+    })
+    .into_response()
 }
 
 async fn showing(shared: &Shared) -> Result<Showing, Response> {
@@ -634,21 +668,15 @@ async fn showing(shared: &Shared) -> Result<Showing, Response> {
                 slide,
                 from,
             } => {
-                let slides = cue_slides(shared, &cue).ok();
-                let count = slides.as_ref().map(Vec::len);
+                let count = cue_slides(shared, &cue).ok().map(|slides| slides.len());
                 let within =
                     count.is_some_and(|count| usize::try_from(index).is_ok_and(|at| at < count));
-                let next = slides
-                    .as_ref()
-                    .filter(|_| within)
-                    .and_then(|slides| slides.get(usize::try_from(index).ok()?.checked_add(1)?))
-                    .map(words);
                 Showing {
                     live: Some(words(&slide)),
-                    next,
+                    next: next_within(shared, &cue, index).as_ref().map(words),
                     slide: within.then_some(index),
                     slides: count.map(|count| u32::try_from(count).unwrap_or(u32::MAX)),
-                    from: from.map(|from| *from),
+                    from: from.and_then(|from| live_place(shared, &from, &cue)),
                     notes: match &slide {
                         Slide::Page { notes, .. } | Slide::Text { notes, .. } => {
                             notes.as_ref().map(|notes| notes.as_str().to_owned())
@@ -675,26 +703,13 @@ fn words(slide: &Slide) -> String {
     }
 }
 
-async fn step(shared: Shared, peer: SocketAddr, step: Step) -> Response {
+async fn step(shared: Shared, peer: SocketAddr, step: LiveCmd) -> Response {
     let turn = Arc::clone(&shared.live).lock_owned().await;
-    let show = match stepped(&shared, step).await {
-        Ok(Reached::Slide(show)) => show,
-        Ok(Reached::Sound(place, media)) => {
-            tracing::info!(peer = %peer.ip(), media = %media, "the phone remote played a playlist's sound");
-            let played = landed_on(&shared, place, media).await;
-            drop(turn);
-            return answered(&shared, played).await;
-        }
-        Err(Stepless::Unanswered(response)) => return response,
-        Err(stepless) => return refused(StatusCode::CONFLICT, stepless.why()),
-    };
-    tracing::info!(peer = %peer.ip(), slide = show.slide, "the phone remote stepped the live cue");
-    let shown = perform(
-        &shared,
-        Command::Live(LiveCmd::ShowCue(show)),
-        holding(turn),
-    )
-    .await;
+    tracing::info!(peer = %peer.ip(), ?step, "the phone remote stepped the live cue");
+    let mut shown = perform(&shared, Command::Live(step), holding(turn)).await;
+    if shown.status() == StatusCode::NOT_FOUND {
+        *shown.status_mut() = StatusCode::CONFLICT;
+    }
     answered(&shared, shown).await
 }
 
@@ -742,12 +757,124 @@ struct Which {
     playlist: PlaylistId,
 }
 
-/// One playlist's items, each by the name the operator sees.
+/// One playlist's items, and the mark that changes when they do.
 #[derive(Debug, Serialize)]
 struct PlaylistItems {
     id: PlaylistId,
     name: String,
-    items: Vec<String>,
+    list: String,
+    items: Vec<PlaylistItem>,
+}
+
+/// An item by the name the operator sees, and the one a tap on it sends back.
+#[derive(Debug, Serialize)]
+struct PlaylistItem {
+    title: String,
+    /// `header` or `placeholder`, which a tap can't put up.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    inert: Option<&'static str>,
+    item: Tapped,
+}
+
+/// Which of a playlist's items a phone means, told apart from the others in the list it read.
+#[derive(Debug, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+struct Tapped {
+    /// The [`exactly`] of the item, and which of the list's copies of it this is.
+    same: String,
+    copy: usize,
+    copies: usize,
+    /// Its [`identity`], when nothing else in the list has it.
+    only: Option<String>,
+}
+
+/// What an item shows, whatever place, arrangement, look or timing the operator gives it, so a
+/// phone's list read before a change still names the item its finger is on.
+fn identity(cue: &Cue) -> String {
+    let named = match cue {
+        Cue::Song { song, .. } => format!("song {song}"),
+        Cue::Scripture { bible, passage, .. } => {
+            format!(
+                "scripture {bible} {}",
+                crate::bibles::write_passage(passage)
+            )
+        }
+        Cue::Media { media, .. } => format!("media {media}"),
+        Cue::Input { input, .. } => format!("input {input}"),
+        Cue::Layout { layout, .. } => format!("layout {layout}"),
+        Cue::Timer { timer, .. } => format!("timer {timer}"),
+        Cue::Placeholder { title } => format!("placeholder {}", title.as_str()),
+        Cue::Header { title, .. } => format!("header {}", title.as_str()),
+    };
+    hex(&Sha256::digest(named.as_bytes()))
+}
+
+/// An item with its arrangement and look, so a song and its reprise in another are told apart.
+fn exactly(cue: &Cue) -> String {
+    hex(&Sha256::digest(format!("{:?}", cue.bare()).as_bytes()))
+}
+
+/// Changes whenever the playlist's items or their order do, so a phone knows to read them again.
+fn list_mark(playlist: &Playlist) -> String {
+    let mut mark = Sha256::new_with_prefix(playlist.id.to_string());
+    for cue in &playlist.items {
+        mark.update(exactly(cue));
+    }
+    hex(&mark.finalize())
+}
+
+/// Each item as a phone names it.
+fn tappable(items: &[Cue]) -> Vec<Tapped> {
+    let same: Vec<String> = items.iter().map(exactly).collect();
+    let shows: Vec<String> = items.iter().map(identity).collect();
+    same.iter()
+        .zip(&shows)
+        .enumerate()
+        .map(|(at, (this, shown))| Tapped {
+            same: this.clone(),
+            copy: same.iter().take(at).filter(|other| *other == this).count(),
+            copies: same.iter().filter(|other| *other == this).count(),
+            only: (shows.iter().filter(|other| *other == shown).count() == 1)
+                .then(|| shown.clone()),
+        })
+        .collect()
+}
+
+/// The item a phone means, wherever it is now: the same copy of it, or the nearest when copies came
+/// or went, or else the one item that shows the same, if the phone's list had only one too.
+fn found(items: &[Cue], at: u32, item: &Tapped) -> Option<(u32, Cue)> {
+    let now = tappable(items);
+    let nearest = |means: &dyn Fn(&Tapped) -> bool| {
+        (0..)
+            .zip(&now)
+            .filter(|(_, one)| means(one))
+            .map(|(place, _)| place)
+            .min_by_key(|place| at.abs_diff(*place))
+    };
+    let place =
+        nearest(&|one| one.same == item.same && one.copy == item.copy && one.copies == item.copies)
+            .or_else(|| nearest(&|one| one.same == item.same))
+            .or_else(|| nearest(&|one| item.only.is_some() && one.only == item.only))?;
+    let cue = items.get(usize::try_from(place).ok()?)?;
+    Some((place, cue.clone()))
+}
+
+/// Where the live item now is in its playlist, still found when it has been given another
+/// arrangement or look since, as long as nothing else there shows the same.
+fn live_place(shared: &Shared, from: &PlaylistPlace, cue: &Cue) -> Option<PlaylistPlace> {
+    if let Some(place) = placed(shared, from.clone(), cue) {
+        return Some(place);
+    }
+    let items = shared.songs.playlist(&from.playlist)?.items;
+    let shown = identity(cue);
+    let mut alike = (0..)
+        .zip(&items)
+        .filter(|(_, item)| identity(item) == shown);
+    let (at, _) = alike.next()?;
+    alike
+        .next()
+        .is_none()
+        .then(|| PlaylistPlace { at, ..from.clone() })
 }
 
 async fn playlist(
@@ -763,8 +890,22 @@ async fn playlist(
     let Some(found) = shared.songs.playlist(&playlist) else {
         return refused(StatusCode::NOT_FOUND, "no playlist has that id");
     };
-    let items = found.items.iter().map(|cue| titled(&shared, cue)).collect();
+    let items = found
+        .items
+        .iter()
+        .zip(tappable(&found.items))
+        .map(|(cue, item)| PlaylistItem {
+            title: titled(&shared, cue),
+            inert: match cue {
+                Cue::Header { .. } => Some("header"),
+                Cue::Placeholder { .. } => Some("placeholder"),
+                _ => None,
+            },
+            item,
+        })
+        .collect();
     Json(PlaylistItems {
+        list: list_mark(&found),
         id: found.id,
         name: found.name.as_str().to_owned(),
         items,
@@ -802,6 +943,7 @@ pub(super) fn titled(shared: &Shared, cue: &Cue) -> String {
 struct Go {
     playlist: PlaylistId,
     at: u32,
+    item: Tapped,
 }
 
 /// Puts a playlist's item up from its first slide, as tapping it in the operator's playlist does,
@@ -811,19 +953,24 @@ async fn go(
     ConnectInfo(peer): ConnectInfo<SocketAddr>,
     body: Body,
 ) -> Response {
-    let Go { playlist, at } = match object_body::<Go>(body) {
+    let Go { playlist, at, item } = match object_body::<Go>(body) {
         Ok(go) => go,
         Err(response) => return *response,
     };
-    let Some(cue) = shared
+    let Some((at, cue)) = shared
         .songs
         .playlist(&playlist)
-        .and_then(|found| found.items.into_iter().nth(usize::try_from(at).ok()?))
+        .and_then(|playlist| found(&playlist.items, at, &item))
     else {
         return refused(StatusCode::NOT_FOUND, "that playlist has no such item");
     };
     let turn = Arc::clone(&shared.live).lock_owned().await;
     tracing::info!(peer = %peer.ip(), %playlist, at, "the phone remote put up a playlist item");
+    if let Some(media) = sound(&shared, &cue) {
+        let played = landed_on(&shared, Some(PlaylistPlace { playlist, at }), media).await;
+        drop(turn);
+        return answered(&shared, played).await;
+    }
     let show = ShowCue {
         slide: end_on(&shared, &cue, Step::Next).unwrap_or(0),
         cue,
@@ -927,7 +1074,7 @@ async fn answered(shared: &Shared, shown: Response) -> Response {
     if !shown.status().is_success() {
         return shown;
     }
-    now(State(shared.clone()), Extension(PhoneRole::Control)).await
+    shown_to(shared, PhoneRole::Control, None).await
 }
 
 pub(super) fn capped(listener: TcpListener) -> Capped {
@@ -935,7 +1082,47 @@ pub(super) fn capped(listener: TcpListener) -> Capped {
         listener,
         open: Arc::new(Semaphore::new(CONNECTIONS_MAX)),
         peers: Arc::default(),
+        waiting: Waiting::default(),
     }
+}
+
+/// The connections waiting on an answer, by their peer's address and port. The peer has nothing
+/// more to send until it gets one, so its silence doesn't mean it was left behind.
+pub(super) type Waiting = Arc<std::sync::Mutex<std::collections::HashSet<SocketAddr>>>;
+
+fn held(waiting: &Waiting) -> std::sync::MutexGuard<'_, std::collections::HashSet<SocketAddr>> {
+    waiting
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+}
+
+/// One connection's wait, over once this is dropped.
+pub(super) struct Wait(Waiting, SocketAddr);
+
+impl Drop for Wait {
+    fn drop(&mut self) {
+        held(&self.0).remove(&self.1);
+    }
+}
+
+/// The request, its peer waiting from when its body has all arrived.
+pub(super) fn awaited(
+    waiting: Waiting,
+    peer: SocketAddr,
+    request: Request,
+) -> (Request, Arc<Wait>) {
+    let wait = Arc::new(Wait(waiting, peer));
+    if request.body().is_end_stream() {
+        held(&wait.0).insert(peer);
+        return (request, wait);
+    }
+    let arriving = Arc::clone(&wait);
+    let arrived = std::future::poll_fn(move |_| {
+        held(&arriving.0).insert(peer);
+        Poll::Ready(None)
+    });
+    let request = request.map(|body| axum::body::Body::new(body.with_trailers(arrived)));
+    (request, wait)
 }
 
 /// A LAN listener, holding at most [`CONNECTIONS_MAX`] connections open at once, and
@@ -944,6 +1131,7 @@ pub(super) struct Capped {
     listener: TcpListener,
     open: Arc<Semaphore>,
     peers: Arc<std::sync::Mutex<std::collections::HashMap<IpAddr, usize>>>,
+    pub(super) waiting: Waiting,
 }
 
 /// One of a computer's connections, given back when the connection closes.
@@ -1004,6 +1192,8 @@ impl axum::serve::Listener for Capped {
             let quiet = Quiet {
                 stream,
                 deadline: Box::pin(tokio::time::sleep(IDLE_FOR)),
+                peer,
+                waiting: Arc::clone(&self.waiting),
                 _held: (held, slot),
             };
             return (quiet, peer);
@@ -1015,10 +1205,13 @@ impl axum::serve::Listener for Capped {
     }
 }
 
-/// A connection that ends once its peer has sent nothing for [`IDLE_FOR`].
+/// A connection that ends once its peer has sent nothing for [`IDLE_FOR`], not counting the time it
+/// waits on an answer.
 pub(super) struct Quiet {
     stream: TcpStream,
     deadline: Pin<Box<Sleep>>,
+    peer: SocketAddr,
+    waiting: Waiting,
     _held: (OwnedSemaphorePermit, PeerSlot),
 }
 
@@ -1034,10 +1227,14 @@ impl AsyncRead for Quiet {
                 self.deadline.as_mut().reset(Instant::now() + IDLE_FOR);
                 Poll::Ready(Ok(()))
             }
-            Poll::Pending if self.deadline.as_mut().poll(cx).is_ready() => {
-                Poll::Ready(Err(std::io::Error::from(std::io::ErrorKind::TimedOut)))
+            Poll::Pending => {
+                if held(&self.waiting).contains(&self.peer) {
+                    self.deadline.as_mut().reset(Instant::now() + IDLE_FOR);
+                }
+                let timed_out = || Err(std::io::Error::from(std::io::ErrorKind::TimedOut));
+                self.deadline.as_mut().poll(cx).map(|()| timed_out())
             }
-            read => read,
+            read @ Poll::Ready(_) => read,
         }
     }
 }

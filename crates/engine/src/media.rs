@@ -6,13 +6,15 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::ErrorKind;
+use std::os::unix::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::{Arc, Mutex, MutexGuard, OnceLock, PoisonError};
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use anyhow::{Context, Result, bail};
 use livepresenter_api::SetLoop;
+use livepresenter_api::bundles::BundledMedia;
 use livepresenter_api::home::{MEDIA_DIR, MEDIA_FILE};
 use livepresenter_api::library::{
     Label, MEDIA_ITEMS_MAX, MEDIA_PAGES_MAX, MEDIA_PLAYS_MIN_MS, MEDIA_THUMBNAIL_HEIGHT,
@@ -26,11 +28,11 @@ use rustix::fs::{CWD, RenameFlags, renameat_with};
 use serde::{Deserialize, Serialize};
 
 use crate::audio::Levels;
-use crate::ffmpeg::{IMAGE_CODECS, Tools, VIDEO_CODECS};
+use crate::ffmpeg::{Conversion, IMAGE_CODECS, Probe, Tools, VIDEO_CODECS};
 use crate::home::{parse_own_file, replace_own_file};
 use crate::render::Picture;
 use crate::tokens::{digest_bytes, read_if_present, read_own_file};
-use crate::video::{Soundtrack, Stream};
+use crate::video::{Decoder, Soundtrack, Stream};
 
 /// A page is never stored larger than the canvas's largest output, 4K UHD.
 pub const PAGE_MAX_WIDTH: u32 = 3840;
@@ -42,6 +44,10 @@ const SOURCE: &str = "source";
 /// wait on ffprobe.
 const PROBE_FILE: &str = "probe.json";
 const PROBE_MAX_BYTES: u64 = 4096;
+/// A video's first frame as playing it shows it, kept beside its original where page 0 may not be:
+/// an older version drew page 0 in other colours or another shape, and a bundle or the shared
+/// library may bring one of those.
+const FIRST_FRAME_FILE: &str = "first-frame.png";
 const POSTER_AT: Duration = Duration::from_secs(1);
 const STAGING_PREFIX: &str = ".import-";
 
@@ -55,12 +61,102 @@ pub struct Media {
     stopping: AtomicBool,
     /// Each item's volume as every mixer reads it.
     levels: Arc<Levels>,
+    in_use: OnceLock<InUse>,
+    /// The last picture put behind words, so each slide of a song doesn't read it again.
+    behind: Mutex<Option<(Behind, Picture)>>,
+}
+
+/// What a picture behind words was read from: the item, its file's number and when that was
+/// written, and how it's trimmed and turned.
+type Behind = (MediaId, u64, SystemTime, Option<u64>, Rotation, bool);
+
+/// Each of an item's files' names and where it is.
+pub type Files = Vec<(String, PathBuf)>;
+
+/// Whether a screen shows an item or it's playing now.
+struct InUse(Box<dyn Fn(&MediaId) -> bool + Send + Sync>);
+
+impl std::fmt::Debug for InUse {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("InUse")
+    }
+}
+
+/// The last change to each half of an item, absent while it's as it was imported; of two Macs'
+/// changes the greater stands. They're apart so a volume set on a Mac still showing the old picture
+/// doesn't bring that picture back.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct Revised {
+    pub files: Option<u64>,
+    pub settings: Option<u64>,
+    /// Imported here, or held when this Mac joined the shared library, and not yet compared with
+    /// what the library has under its id.
+    #[serde(default, skip_serializing_if = "std::ops::Not::not")]
+    pub own: bool,
+}
+
+impl Revised {
+    pub const OWN: Self = Self {
+        files: None,
+        settings: None,
+        own: true,
+    };
+
+    pub fn is_never(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Whether a later change can still be dated past this one.
+    pub fn leaves_room(&self) -> bool {
+        let dated = [self.files, self.settings].into_iter().flatten();
+        dated
+            .map(|at| at >> REVISION_SALT_BITS)
+            .all(|at| at <= LATEST_MS)
+    }
+}
+
+/// The latest time a change is taken to be made at, in the year 2248.
+const LATEST_MS: u64 = 1 << 43;
+/// Low bits of a revision that are random, so two made at once still have an order.
+const REVISION_SALT_BITS: u32 = 20;
+/// The revision of settings from before changes were dated.
+const UNDATED: u64 = 1;
+
+/// A revision made now, in milliseconds since 1970 above its salt, and always past the one it
+/// replaces, even on a Mac whose clock is behind.
+fn revision_after(last: Option<u64>) -> u64 {
+    let now = SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map_or(0, |now| u64::try_from(now.as_millis()).unwrap_or(u64::MAX));
+    let at = now.max(last.map_or(0, |last| (last >> REVISION_SALT_BITS) + 1));
+    (at << REVISION_SALT_BITS) | undated_file()
+}
+
+/// The revision of a file replaced before changes were dated.
+pub fn undated_file() -> u64 {
+    getrandom::u64().unwrap_or_default() >> (u64::BITS - REVISION_SALT_BITS)
 }
 
 #[derive(Debug, Clone)]
 struct Store {
     items: BTreeMap<MediaId, Item>,
+    /// Items whose folder was missing at start. The library leaves them out, but the media file
+    /// goes on naming them, so they are back at the first start that finds the folder again.
+    away: BTreeMap<MediaId, Item>,
+    /// Shared items deleted here, so a file imported under one's id takes its place on every Mac.
+    deleted: BTreeMap<MediaId, Revised>,
+    /// What each item deleted while something still named it was, so a file of another kind with
+    /// its name isn't taken for it.
+    was: BTreeMap<MediaId, MediaKind>,
     on_disk: Option<String>,
+}
+
+impl Store {
+    /// How many items the media file names.
+    fn named(&self) -> usize {
+        self.items.len() + self.away.len()
+    }
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -98,6 +194,34 @@ struct Item {
     start_ms: Option<u64>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     end_ms: Option<u64>,
+    #[serde(default, skip_serializing_if = "Revised::is_never")]
+    revised: Revised,
+}
+
+impl Item {
+    fn set(&mut self) {
+        self.revised.settings = Some(revision_after(self.revised.settings));
+    }
+
+    /// Settings and notes from before changes were dated count as older than any that are.
+    fn revised(&self) -> Revised {
+        let undated = !self.scaling.is_fit()
+            || !self.rotation.is_none()
+            || self.flip
+            || self.start_ms.is_some()
+            || self.end_ms.is_some()
+            || !(self.notes.is_empty() && self.titles.is_empty());
+        Revised {
+            settings: self.revised.settings.or(undated.then_some(UNDATED)),
+            ..self.revised
+        }
+    }
+
+    fn drop_bad_trim(&mut self) {
+        if !span_fits(self.duration_ms, self.start_ms, self.end_ms) {
+            (self.start_ms, self.end_ms) = (None, None);
+        }
+    }
 }
 
 /// A probe of an original, which holds only while the original's inode, size and time are as
@@ -106,7 +230,7 @@ struct Item {
 #[serde(deny_unknown_fields)]
 struct Probed {
     stamp: Stamp,
-    probe: crate::ffmpeg::Probe,
+    probe: Probe,
 }
 
 #[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
@@ -132,10 +256,14 @@ impl Stamp {
     }
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Default, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 struct IndexFile {
     media: Vec<Item>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    deleted: BTreeMap<MediaId, Revised>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    was: BTreeMap<MediaId, MediaKind>,
 }
 
 #[derive(Debug, thiserror::Error)]
@@ -146,6 +274,9 @@ pub enum ImportError {
     Full,
     #[error("{0}")]
     Unreadable(String),
+    /// FFmpeg couldn't read it here, which says as much of this Mac as of the file.
+    #[error("{0}")]
+    Unchecked(String),
     #[error("{0}")]
     NoTools(String),
     #[error(transparent)]
@@ -176,6 +307,8 @@ pub enum SettingsError {
         "a video's start comes before its end, at least {MEDIA_PLAYS_MIN_MS} ms apart and inside its length of {0} ms"
     )]
     Span(u64),
+    #[error(transparent)]
+    Unread(serde_json::Error),
     #[error(transparent)]
     Save(anyhow::Error),
 }
@@ -222,8 +355,7 @@ impl Drop for Staging {
 
 impl Media {
     /// # Errors
-    /// The media file can't be read, isn't one this engine wrote, or names an item whose folder
-    /// is gone.
+    /// The media file can't be read or isn't one this engine wrote.
     pub fn open(home: &Path) -> Result<Self> {
         let index = home.join(MEDIA_FILE);
         let dir = home.join(MEDIA_DIR);
@@ -236,10 +368,16 @@ impl Media {
         };
         create_private_dir(&dir)?;
         let on_disk = read_if_present(&index).with_context(move_aside)?;
-        let items = match &on_disk {
-            Some(bytes) => load(bytes, &dir).with_context(move_aside)?,
-            None => BTreeMap::new(),
+        let (mut items, file) = match &on_disk {
+            Some(bytes) => load(bytes).with_context(move_aside)?,
+            None => Default::default(),
         };
+        let away: BTreeMap<_, _> = items
+            .extract_if(.., |id, _| !dir.join(id.to_string()).is_dir())
+            .collect();
+        for id in away.keys() {
+            tracing::warn!(%id, "a media item's folder is missing, so the library leaves it out until it is back");
+        }
         for entry in fs::read_dir(&dir).with_context(|| format!("reading {}", dir.display()))? {
             let entry = entry.with_context(|| format!("reading {}", dir.display()))?;
             if entry
@@ -260,11 +398,25 @@ impl Media {
             dir,
             store: Mutex::new(Store {
                 items,
+                away,
+                deleted: file.deleted,
+                was: file.was,
                 on_disk: on_disk.as_deref().map(digest_bytes),
             }),
             tools: OnceLock::new(),
             stopping: AtomicBool::new(false),
+            in_use: OnceLock::new(),
+            behind: Mutex::new(None),
         })
+    }
+
+    /// Has a change from another Mac wait while `used` says the item is on a screen or playing.
+    pub fn wait_while(&self, used: impl Fn(&MediaId) -> bool + Send + Sync + 'static) {
+        let _ = self.in_use.set(InUse(Box::new(used)));
+    }
+
+    pub fn in_use(&self, id: &MediaId) -> bool {
+        self.in_use.get().is_some_and(|used| (used.0)(id))
     }
 
     /// Makes any import still drawing give up, for an engine that is stopping.
@@ -288,6 +440,7 @@ impl Media {
             return Err(VolumeError::Silent(id.to_string()));
         }
         item.volume = volume;
+        item.set();
         let kept = summary(item);
         self.save(&mut next).map_err(VolumeError::Save)?;
         *store = next;
@@ -295,12 +448,13 @@ impl Media {
         Ok(kept)
     }
 
-    /// Sets how a picture or video fills the screen and the part of a video that plays.
+    /// Sets how a picture or video fills the screen and the part of a video that plays, to what
+    /// `change` makes of the settings kept now.
     pub fn set_settings(
         &self,
         id: &MediaId,
-        settings: MediaSettings,
-    ) -> Result<MediaSummary, SettingsError> {
+        change: impl FnOnce(&MediaSettings) -> Result<MediaSettings, serde_json::Error>,
+    ) -> Result<(MediaSummary, MediaSettings), SettingsError> {
         let mut store = self.lock();
         let mut next = store.clone();
         let item = next
@@ -310,14 +464,22 @@ impl Media {
         if !matches!(item.kind, MediaKind::Video | MediaKind::Image) {
             return Err(SettingsError::Unshown(id.to_string()));
         }
+        let settings = change(&MediaSettings {
+            scaling: item.scaling,
+            rotation: item.rotation,
+            flip: item.flip,
+            start_ms: item.start_ms,
+            end_ms: item.end_ms,
+            loops: item.looping.as_ref().is_some_and(|set| set.on),
+            soft: item.looping.as_ref().is_some_and(|set| set.soft),
+        })
+        .map_err(SettingsError::Unread)?;
         let trimmed = settings.start_ms.is_some() || settings.end_ms.is_some();
         if (trimmed || settings.loops) && item.kind != MediaKind::Video {
             return Err(SettingsError::Still(id.to_string()));
         }
         let length = item.duration_ms.unwrap_or(u64::MAX);
-        let start = settings.start_ms.unwrap_or(0);
-        let end = settings.end_ms.unwrap_or(length);
-        if trimmed && (end > length || end < start.saturating_add(MEDIA_PLAYS_MIN_MS)) {
+        if !span_fits(item.duration_ms, settings.start_ms, settings.end_ms) {
             return Err(SettingsError::Span(length));
         }
         item.scaling = settings.scaling;
@@ -325,6 +487,7 @@ impl Media {
         item.flip = settings.flip;
         item.start_ms = settings.start_ms.filter(|&start| start > 0);
         item.end_ms = settings.end_ms.filter(|&end| end < length);
+        item.set();
         if item.kind == MediaKind::Video {
             item.looping = Some(SetLoop {
                 on: settings.loops,
@@ -334,7 +497,7 @@ impl Media {
         let kept = summary(item);
         self.save(&mut next).map_err(SettingsError::Save)?;
         *store = next;
-        Ok(kept)
+        Ok((kept, settings))
     }
 
     /// Where a video starts playing; zero for anything else.
@@ -381,6 +544,7 @@ impl Media {
             return Ok(None);
         };
         item.name = name;
+        item.set();
         let kept = summary(item);
         self.save(&mut next)?;
         *store = next;
@@ -403,6 +567,7 @@ impl Media {
             return Ok(());
         }
         item.looping = Some(looping.clone());
+        item.set();
         self.save(&mut next)?;
         *store = next;
         Ok(())
@@ -432,17 +597,12 @@ impl Media {
         })
     }
 
-    /// The item as a bundle lists it, with each of its files' names and where it is, or None
-    /// when the library has no such item.
-    pub fn bundled(
-        &self,
-        id: &MediaId,
-    ) -> Option<(
-        livepresenter_api::bundles::BundledMedia,
-        Vec<(String, PathBuf)>,
-    )> {
+    /// The item as a bundle lists it, when it was last changed, and each of its files' names and
+    /// where it is, or None when the library has no such item.
+    pub fn bundled(&self, id: &MediaId) -> Option<(BundledMedia, Revised, Files)> {
         let item = self.lock().items.get(id)?.clone();
         let folder = self.folder(id);
+        let revised = item.revised();
         let files = file_names(item.kind, item.pages)
             .into_iter()
             .map(|name| {
@@ -451,7 +611,7 @@ impl Media {
             })
             .collect();
         Some((
-            livepresenter_api::bundles::BundledMedia {
+            BundledMedia {
                 id: item.id,
                 name: item.name,
                 kind: item.kind,
@@ -461,7 +621,15 @@ impl Media {
                 duration_ms: item.duration_ms,
                 volume: item.volume,
                 looping: item.looping,
+                notes: item.notes,
+                titles: item.titles,
+                scaling: item.scaling,
+                rotation: item.rotation,
+                flip: item.flip,
+                start_ms: item.start_ms,
+                end_ms: item.end_ms,
             },
+            revised,
             files,
         ))
     }
@@ -480,34 +648,93 @@ impl Media {
                 bail!("{id} has {} pages", item.pages);
             }
             (
-                item.width,
-                item.height,
+                item.kind,
+                (item.width, item.height),
                 item.start_ms,
                 item.rotation,
                 item.flip,
             )
         };
-        let (width, height, start, rotation, flip) = facts;
-        if let Some(start) = start {
-            let rgba = self.tools()?.still(
-                &self.folder(id).join(SOURCE),
-                Duration::from_millis(start),
-                width,
-                height,
-            )?;
-            let picture = Picture {
-                width,
-                height,
-                rgba,
-            };
-            return Ok(oriented(picture, rotation, flip));
+        let (kind, size, start, rotation, flip) = facts;
+        let drawn = match (kind, start) {
+            (MediaKind::Video, Some(start)) => {
+                let (tools, source, probe) = self.original(id)?;
+                Some(draw(&tools, &source, &probe, Duration::from_millis(start))?)
+            }
+            (MediaKind::Video, None) => self.first_frame(id, size).unwrap_or_else(|error| {
+                tracing::warn!(error = format!("{error:#}"), %id, "couldn't draw a video's first frame, so its stored one shows");
+                None
+            }),
+            _ => None,
+        };
+        let picture = match drawn {
+            Some(picture) => picture,
+            None => read_page(&self.folder(id).join(page_file(page)), size)?,
+        };
+        Ok(oriented(picture, rotation, flip))
+    }
+
+    /// A video's first frame when its page 0, of `size`, may not be as playing shows it: the one
+    /// kept, or else drawn now and kept. None when page 0 is right.
+    fn first_frame(&self, id: &MediaId, size: (u32, u32)) -> Result<Option<Picture>> {
+        let (tools, source, probe) = self.original(id)?;
+        let shown = page_size(&probe);
+        if shown == size && probe.conversion == Conversion::default() {
+            return Ok(None);
         }
-        let path = self.folder(id).join(page_file(page));
-        let bytes = read_own_file(&path, PAGE_FILE_MAX_BYTES)?
-            .with_context(|| format!("{} is missing", path.display()))?;
-        decode_page(&bytes, width, height)
-            .map(|picture| oriented(picture, rotation, flip))
-            .with_context(|| format!("{} isn't a page the engine wrote", path.display()))
+        let kept = source.with_file_name(FIRST_FRAME_FILE);
+        if let Ok(picture) = read_page(&kept, shown) {
+            return Ok(Some(picture));
+        }
+        let picture = draw(&tools, &source, &probe, Duration::ZERO)?;
+        if let Err(error) = write_page(&kept, &picture) {
+            tracing::warn!(error = format!("{error:#}"), %id, "couldn't keep a video's first frame");
+        }
+        Ok(Some(picture))
+    }
+
+    /// A video's original and what ffprobe finds in it, refusing anything but a plain file.
+    fn original(&self, id: &MediaId) -> Result<(Tools, PathBuf, Probe)> {
+        let tools = self.tools()?;
+        let source = self.folder(id).join(SOURCE);
+        if !fs::symlink_metadata(&source).is_ok_and(|meta| meta.file_type().is_file()) {
+            bail!("{id}'s original isn't the file LivePresenter kept");
+        }
+        let probe = probed(&tools, &source)?;
+        Ok((tools, source, probe))
+    }
+
+    /// The item's first page to go behind words, read only when it isn't the last one read.
+    pub fn behind(&self, id: &MediaId) -> Result<Picture> {
+        let (start, rotation, flip) = {
+            let store = self.lock();
+            let item = store
+                .items
+                .get(id)
+                .with_context(|| format!("{id} isn't in the media library"))?;
+            (item.start_ms, item.rotation, item.flip)
+        };
+        let file = start.map_or_else(|| page_file(0), |_| SOURCE.to_owned());
+        let file = self.folder(id).join(file);
+        let facts = fs::symlink_metadata(&file)
+            .with_context(|| format!("{} is missing", file.display()))?;
+        let read = (
+            id.clone(),
+            facts.ino(),
+            facts.modified()?,
+            start,
+            rotation,
+            flip,
+        );
+        let mut behind = self.behind.lock().unwrap_or_else(PoisonError::into_inner);
+        if let Some((held, picture)) = behind.as_ref()
+            && *held == read
+        {
+            return Ok(picture.clone());
+        }
+        let picture = self.page(id, 0)?;
+        *behind = Some((read, picture.clone()));
+        Ok(picture)
     }
 
     /// The item's first page, or a video's poster, shrunk to fit inside the thumbnail box, each
@@ -546,12 +773,7 @@ impl Media {
     /// A video's picture a second in, past the black many clips open on, or halfway through a
     /// shorter one, fitted inside a box `wide` by `high`.
     fn poster(&self, id: &MediaId, wide: u32, high: u32) -> Result<Picture> {
-        let tools = self.tools()?;
-        let source = self.folder(id).join(SOURCE);
-        if !fs::symlink_metadata(&source).is_ok_and(|meta| meta.file_type().is_file()) {
-            bail!("{id}'s original isn't the file LivePresenter kept");
-        }
-        let probe = probed(&tools, &source)?;
+        let (tools, source, probe) = self.original(id)?;
         let (rotation, flip) = self.orientation(id);
         let at = probe
             .seconds
@@ -563,7 +785,7 @@ impl Media {
             rotation,
             fit_turned(rotation, probe.width, probe.height, wide, high),
         );
-        let rgba = tools.still(&source, at, width, height)?;
+        let rgba = tools.still(&source, at, (width, height), probe.conversion)?;
         let picture = Picture {
             width,
             height,
@@ -642,44 +864,53 @@ impl Media {
             CANVAS_WIDTH,
             CANVAS_HEIGHT,
         );
-        let rate = probe
-            .frame_rate
-            .filter(|&(n, d)| u64::from(d) <= u64::from(n) && u64::from(n) <= 60 * u64::from(d))
-            .unwrap_or((30, 1));
+        // The average says nothing about how close an uneven file's frames come.
+        let most = match probe.frame_rate {
+            Some((n, d)) if u64::from(n) <= 60 * u64::from(d) => (60, 1),
+            _ => (30, 1),
+        };
+        // Whole hundredths of a second, as the sound is mixed, so both come round at the same moment.
+        let end = until
+            .into_iter()
+            .chain(
+                probe
+                    .seconds
+                    .and_then(|s| Duration::try_from_secs_f64(s).ok()),
+            )
+            .min()
+            .and_then(|end| end.checked_sub(start))
+            .and_then(|plays| u64::try_from(plays.as_millis().div_ceil(10)).ok())
+            .filter(|&plays| plays > 0)
+            .map(|plays| start + Duration::from_millis(plays * 10));
         let child = tools
             .stream(
                 &source,
-                (width, height),
+                ((width, height), probe.conversion),
                 (rotation, flip),
-                rate,
+                most,
                 from,
                 until,
             )
             .map_err(ImportError::Save)?;
         Ok(Stream {
-            child,
+            child: Decoder(child),
             width,
             height,
             from,
-            period: Duration::from_secs_f64(f64::from(rate.1) / f64::from(rate.0)),
-            sound: probe.sound.then(|| {
-                let file_length = probe
-                    .seconds
-                    .and_then(|seconds| Duration::try_from_secs_f64(seconds).ok());
-                Soundtrack {
-                    until,
-                    length: until.or(file_length),
-                    tools,
-                    media: id.clone(),
-                    source,
-                    device: None,
-                    levels: self.levels(),
-                    looping: None,
-                    bus: None,
-                }
+            start,
+            end,
+            sound: probe.sound.then(|| Soundtrack {
+                start,
+                end,
+                tools,
+                media: id.clone(),
+                source,
+                outlet: None,
+                levels: self.levels(),
+                looping: None,
+                bus: None,
             }),
             first: None,
-            live: false,
         })
     }
 
@@ -689,7 +920,7 @@ impl Media {
         if store.items.contains_key(id) {
             return Err(ImportError::Exists(id.to_string()));
         }
-        if store.items.len() >= MEDIA_ITEMS_MAX {
+        if store.named() >= MEDIA_ITEMS_MAX {
             return Err(ImportError::Full);
         }
         Ok(())
@@ -756,6 +987,7 @@ impl Media {
                     notes: BTreeMap::new(),
                     titles: BTreeMap::new(),
                     shelf_folder: None,
+                    revised: Revised::OWN,
                     scaling: Scaling::Fit,
                     rotation: Rotation::None,
                     flip: false,
@@ -790,17 +1022,19 @@ impl Media {
             }
             MediaKind::Video
         };
-        let (width, height) = fit(probe.width, probe.height, PAGE_MAX_WIDTH, PAGE_MAX_HEIGHT);
-        let rgba = tools.picture(&source, width, height).map_err(unreadable)?;
-        let png = crate::render::encode_png(&rgba, width, height).map_err(ImportError::Save)?;
-        crate::home::write_private(&staging.dir.join(page_file(0)), &png)
-            .map_err(ImportError::Save)?;
+        let picture = draw(&tools, &source, &probe, Duration::ZERO).map_err(unreadable)?;
+        let page = staging.dir.join(page_file(0));
+        write_page(&page, &picture).map_err(ImportError::Save)?;
         if kind == MediaKind::Image {
             fs::remove_file(&source)
                 .context("removing an image's original")
                 .map_err(ImportError::Save)?;
         } else {
             keep_probe(&source, &probe);
+            // A volume without hard links only has the frame drawn again when it's first shown.
+            if probe.conversion != Conversion::default() {
+                let _ = fs::hard_link(&page, staging.dir.join(FIRST_FRAME_FILE));
+            }
         }
         self.keep(
             staging,
@@ -811,6 +1045,7 @@ impl Media {
                 notes: BTreeMap::new(),
                 titles: BTreeMap::new(),
                 shelf_folder: None,
+                revised: Revised::OWN,
                 scaling: Scaling::Fit,
                 rotation: Rotation::None,
                 flip: false,
@@ -819,8 +1054,8 @@ impl Media {
                 name,
                 kind,
                 pages: 1,
-                width,
-                height,
+                width: picture.width,
+                height: picture.height,
                 duration_ms: (kind == MediaKind::Video)
                     .then(|| {
                         probe
@@ -866,6 +1101,7 @@ impl Media {
                 notes: BTreeMap::new(),
                 titles: BTreeMap::new(),
                 shelf_folder: None,
+                revised: Revised::OWN,
                 scaling: Scaling::Fit,
                 rotation: Rotation::None,
                 flip: false,
@@ -913,6 +1149,7 @@ impl Media {
         let stop = || abandoned.load(Ordering::Relaxed) || self.stopping.load(Ordering::Relaxed);
         let mut notes = BTreeMap::new();
         let mut titles = BTreeMap::new();
+        let mut lossy_slides = Vec::new();
         let mut save = |number, rgba: &[u8], width, height, words: Option<String>| {
             if let Some(kept) = words.as_deref().and_then(kept_notes) {
                 notes.insert(number, kept);
@@ -936,7 +1173,12 @@ impl Media {
                     save(n, rgba, w, h, None)
                 })
             }
-            _ => crate::pptx::render(&source, tools.as_ref(), &picture, &stop, save),
+            _ => crate::pptx::render(&source, tools.as_ref(), &picture, &stop, save).map(
+                |(drawn, lossy)| {
+                    lossy_slides = lossy;
+                    drawn
+                },
+            ),
         };
         let _ = fs::remove_file(&picture);
         if let Some(error) = unsaved {
@@ -968,6 +1210,7 @@ impl Media {
                 notes,
                 titles,
                 shelf_folder: None,
+                revised: Revised::OWN,
                 scaling: Scaling::Fit,
                 rotation: Rotation::None,
                 flip: false,
@@ -975,32 +1218,39 @@ impl Media {
                 end_ms: None,
             },
         )
+        .map(|kept| MediaSummary {
+            lossy_slides,
+            ..kept
+        })
     }
 
     /// Keeps an item from a bundle as it came, once each page decodes at the item's size and a
-    /// video's source is one FFmpeg plays; `fill` writes the item's files into the folder given.
+    /// video's source is one FFmpeg plays; `fill` writes the item's files into the folder given. One
+    /// whose files were `revised` takes the place of older files held here, as `swap` would.
     ///
     /// # Errors
     /// The item is taken or doesn't check out, or its files couldn't be written or kept.
     pub fn adopt(
         &self,
-        bundled: livepresenter_api::bundles::BundledMedia,
+        bundled: BundledMedia,
+        revised: Revised,
         fill: impl FnOnce(&Path) -> Result<()>,
     ) -> Result<MediaSummary, ImportError> {
         let unreadable =
             |why: String| ImportError::Unreadable(format!("the media item {}: {why}", bundled.id));
-        self.check_new(&bundled.id)?;
+        let unchecked =
+            |why: String| ImportError::Unchecked(format!("the media item {}: {why}", bundled.id));
+        if revised.files.is_none() || !self.holds(&bundled.id) {
+            self.check_new(&bundled.id)?;
+        }
         let sound = bundled.kind == MediaKind::Audio;
         let fits = match bundled.kind {
             MediaKind::Audio => (bundled.pages, bundled.width, bundled.height) == (0, 0, 0),
             MediaKind::Image | MediaKind::Video => bundled.pages == 1,
             MediaKind::Presentation => (1..=MEDIA_PAGES_MAX).contains(&bundled.pages),
         };
-        if !bundled.volume.is_full() && !matches!(bundled.kind, MediaKind::Video | MediaKind::Audio)
-        {
-            return Err(unreadable(
-                "a picture or presentation makes no sound, so it has no volume".into(),
-            ));
+        if let Some(why) = misfit(&bundled) {
+            return Err(unreadable(why.into()));
         }
         if !fits
             || !sound
@@ -1031,8 +1281,8 @@ impl Media {
             let played = self
                 .tools()?
                 .sound_only(&source)
-                .map_err(|error| unreadable(format!("{error:#}")))?
-                .ok_or_else(|| unreadable("its sound isn't something FFmpeg plays".into()))?;
+                .map_err(|error| unchecked(format!("{error:#}")))?
+                .ok_or_else(|| unchecked("its sound isn't something FFmpeg plays".into()))?;
             duration_ms = played
                 .length
                 .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
@@ -1041,7 +1291,7 @@ impl Media {
             let probe = self
                 .tools()?
                 .probe(&source)
-                .map_err(|error| unreadable(format!("{error:#}")))?;
+                .map_err(|error| unchecked(format!("{error:#}")))?;
             if probe.format.ends_with("_pipe") || !VIDEO_CODECS.contains(&probe.codec.as_str()) {
                 return Err(unreadable(format!("{} video isn't supported", probe.codec)));
             }
@@ -1050,20 +1300,24 @@ impl Media {
                 .and_then(|s| Duration::try_from_secs_f64(s).ok())
                 .map(|d| u64::try_from(d.as_millis()).unwrap_or(u64::MAX));
         }
+        if !span_fits(duration_ms, bundled.start_ms, bundled.end_ms) {
+            return Err(unreadable("its start and end don't fit its length".into()));
+        }
         self.keep(
             &staging,
             Item {
                 id: bundled.id,
                 volume: bundled.volume,
                 looping: bundled.looping,
-                notes: BTreeMap::new(),
-                titles: BTreeMap::new(),
+                notes: bundled.notes,
+                titles: bundled.titles,
                 shelf_folder: None,
-                scaling: Scaling::Fit,
-                rotation: Rotation::None,
-                flip: false,
-                start_ms: None,
-                end_ms: None,
+                revised,
+                scaling: bundled.scaling,
+                rotation: bundled.rotation,
+                flip: bundled.flip,
+                start_ms: bundled.start_ms,
+                end_ms: bundled.end_ms,
                 name: bundled.name,
                 kind: bundled.kind,
                 pages: bundled.pages,
@@ -1074,9 +1328,73 @@ impl Media {
         )
     }
 
+    /// Takes the name, volume and settings another Mac gave an item held here, and its notes where
+    /// this Mac's copy came without them.
+    ///
+    /// # Errors
+    /// They aren't ones an item of its kind has, or couldn't be saved.
+    pub fn take_settings(&self, from: BundledMedia, revised: Revised) -> Result<()> {
+        if let Some(why) = misfit(&from) {
+            bail!("the media item {}: {why}", from.id);
+        }
+        let mut store = self.lock();
+        let mut next = store.clone();
+        let item = next.items.get_mut(&from.id).context("it was deleted")?;
+        let held = item.revised();
+        if item.kind != from.kind || held.own || held.settings >= revised.settings {
+            return Ok(());
+        }
+        if item.notes.is_empty() && item.revised.files == revised.files {
+            item.notes = from.notes;
+            item.titles = from.titles;
+        }
+        // The other Mac's from before changes were dated were never meant for this one.
+        if revised.settings > Some(UNDATED) {
+            item.name = from.name;
+            item.volume = from.volume;
+            item.looping = from.looping;
+        }
+        item.scaling = from.scaling;
+        item.rotation = from.rotation;
+        item.flip = from.flip;
+        item.start_ms = from.start_ms;
+        item.end_ms = from.end_ms;
+        item.revised.settings = revised.settings;
+        item.drop_bad_trim();
+        let volume = item.volume;
+        self.save(&mut next)?;
+        *store = next;
+        self.levels.set(&from.id, volume);
+        Ok(())
+    }
+
+    /// Dates an item as the shared library will have it, unless it changed since it was `was`.
+    pub fn settle(&self, id: &MediaId, was: Revised, now: Revised) -> Result<()> {
+        let mut store = self.lock();
+        let mut next = store.clone();
+        let item = next.items.get_mut(id).filter(|it| it.revised() == was);
+        item.context("it changed while it was read")?.revised = now;
+        self.save(&mut next)?;
+        *store = next;
+        Ok(())
+    }
+
+    /// Has the next pass compare everything held here with the library this Mac just joined.
+    pub fn joined(&self) -> Result<()> {
+        let mut store = self.lock();
+        let mut next = store.clone();
+        next.deleted.clear();
+        for item in next.items.values_mut().chain(next.away.values_mut()) {
+            item.revised = Revised::OWN;
+        }
+        self.save(&mut next)?;
+        *store = next;
+        Ok(())
+    }
+
     /// How many more items the library takes.
     pub fn room(&self) -> usize {
-        MEDIA_ITEMS_MAX.saturating_sub(self.lock().items.len())
+        MEDIA_ITEMS_MAX.saturating_sub(self.lock().named())
     }
 
     /// Whether the library holds the item.
@@ -1084,26 +1402,77 @@ impl Media {
         self.lock().items.contains_key(id)
     }
 
-    fn keep(&self, staging: &Staging, item: Item) -> Result<MediaSummary, ImportError> {
+    /// What an item the library no longer holds was, when it knows.
+    pub fn was(&self, id: &MediaId) -> Option<MediaKind> {
+        let store = self.lock();
+        let away = store.away.get(id).map(|item| item.kind);
+        away.or_else(|| store.was.get(id).copied())
+    }
+
+    fn keep(&self, staging: &Staging, mut item: Item) -> Result<MediaSummary, ImportError> {
+        // Asked again now the file has been checked, which takes a while, and before the lock,
+        // which the screens may need to answer.
+        let busy = self.in_use(&item.id);
         let mut store = self.lock();
-        if store.items.contains_key(&item.id) {
-            return Err(ImportError::Exists(item.id.to_string()));
-        }
-        if store.items.len() >= MEDIA_ITEMS_MAX {
+        let held = store.items.get(&item.id).cloned();
+        let replaces = held.is_some();
+        if let Some(held) = held {
+            if busy || held.revised.own || item.revised.files <= held.revised.files {
+                return Err(ImportError::Exists(item.id.to_string()));
+            }
+            let settings = held.revised().settings;
+            if item.kind != held.kind || item.revised.settings > settings.max(Some(UNDATED)) {
+                item.shelf_folder = held.shelf_folder;
+            } else {
+                item.revised.settings = settings;
+                item = Item {
+                    pages: item.pages,
+                    width: item.width,
+                    height: item.height,
+                    duration_ms: item.duration_ms,
+                    notes: item.notes,
+                    titles: item.titles,
+                    revised: item.revised,
+                    ..held
+                };
+            }
+            item.drop_bad_trim();
+        } else if store.named() >= MEDIA_ITEMS_MAX {
             return Err(ImportError::Full);
         }
         let folder = self.folder(&item.id);
-        // A folder the media file doesn't name is one a failed delete left behind.
-        remove_dir(&folder);
-        renameat_with(CWD, &staging.dir, CWD, &folder, RenameFlags::NOREPLACE)
-            .with_context(|| format!("moving an import into {}", folder.display()))
-            .map_err(ImportError::Save)?;
+        let flags = if replaces {
+            RenameFlags::EXCHANGE
+        } else {
+            // A folder the media file doesn't name is one a failed delete left behind.
+            if !store.away.contains_key(&item.id) {
+                remove_dir(&folder);
+            }
+            RenameFlags::NOREPLACE
+        };
+        let place = || {
+            renameat_with(CWD, &staging.dir, CWD, &folder, flags)
+                .with_context(|| format!("moving an import into {}", folder.display()))
+        };
+        place().map_err(ImportError::Save)?;
         let mut next = store.clone();
+        if let Some(last) = next.deleted.remove(&item.id)
+            && item.revised.own
+        {
+            item.revised.files = Some(revision_after(last.files));
+            item.revised.settings = Some(revision_after(last.settings));
+        }
         let kept = summary(&item);
         let item_volume = item.volume;
+        next.away.remove(&item.id);
+        next.was.remove(&item.id);
         next.items.insert(item.id.clone(), item);
         if let Err(error) = self.save(&mut next) {
-            remove_dir(&folder);
+            if !replaces {
+                remove_dir(&folder);
+            } else if let Err(back) = place() {
+                tracing::error!(error = format!("{back:#}"), media = %kept.id, "a new file that couldn't be saved couldn't be undone");
+            }
             return Err(ImportError::Save(error));
         }
         self.levels.set(&kept.id, item_volume);
@@ -1147,6 +1516,13 @@ impl Media {
         std::mem::swap(&mut here.end_ms, &mut there.end_ms);
         std::mem::swap(&mut here.rotation, &mut there.rotation);
         std::mem::swap(&mut here.flip, &mut there.flip);
+        for item in [&mut here, &mut there] {
+            // One not yet compared can only be new to the library, not a later file of its own.
+            if !item.revised.own {
+                item.revised.files = Some(revision_after(item.revised.files));
+            }
+            item.set();
+        }
         let kept = summary(&here);
         next.items.insert(id.clone(), here);
         next.items.insert(with.clone(), there);
@@ -1171,12 +1547,19 @@ impl Media {
         Ok(kept)
     }
 
-    pub fn delete(&self, id: &MediaId) -> Result<MediaSummary, DeleteError> {
+    /// Deletes an item; `named` says something still names it, so what it was is remembered.
+    pub fn delete(&self, id: &MediaId, named: bool) -> Result<MediaSummary, DeleteError> {
         let mut store = self.lock();
         let mut next = store.clone();
         let Some(deleted) = next.items.remove(id) else {
             return Err(DeleteError::Unknown(id.to_string()));
         };
+        if !deleted.revised.own || deleted.revised.files.is_some() {
+            next.deleted.insert(id.clone(), deleted.revised);
+        }
+        if named {
+            next.was.insert(id.clone(), deleted.kind);
+        }
         let saved = match self.save(&mut next) {
             Err(error) if disk_full(&error) => {
                 empty_dir(&self.folder(id));
@@ -1210,7 +1593,14 @@ impl Media {
 
     fn save(&self, store: &mut Store) -> Result<()> {
         let bytes = serde_json::to_vec_pretty(&IndexFile {
-            media: store.items.values().cloned().collect(),
+            media: store
+                .items
+                .values()
+                .chain(store.away.values())
+                .cloned()
+                .collect(),
+            deleted: store.deleted.clone(),
+            was: store.was.clone(),
         })?;
         store.on_disk = Some(replace_own_file(
             &self.index,
@@ -1225,6 +1615,30 @@ impl Media {
     }
 }
 
+/// Why an item from another Mac can't have the settings it came with.
+fn misfit(item: &BundledMedia) -> Option<&'static str> {
+    let video = item.kind == MediaKind::Video;
+    let shown = video || item.kind == MediaKind::Image;
+    let turned = !item.scaling.is_fit() || !item.rotation.is_none() || item.flip;
+    if !item.volume.is_full() && !video && item.kind != MediaKind::Audio {
+        Some("a picture or presentation makes no sound, so it has no volume")
+    } else if turned && !shown {
+        Some("only a picture or video fills, turns or mirrors")
+    } else if (item.start_ms.is_some() || item.end_ms.is_some()) && !video {
+        Some("only a video has a start or an end")
+    } else {
+        None
+    }
+}
+
+/// Whether a video this long can play from `start` to `end`.
+fn span_fits(length: Option<u64>, start: Option<u64>, end: Option<u64>) -> bool {
+    let length = length.unwrap_or(u64::MAX);
+    let (from, to) = (start.unwrap_or(0), end.unwrap_or(length));
+    start.is_none() && end.is_none()
+        || to <= length && to >= from.saturating_add(MEDIA_PLAYS_MIN_MS)
+}
+
 /// A kind of item as a sentence names it: "a picture", "a video".
 fn kind_name(kind: MediaKind) -> &'static str {
     match kind {
@@ -1235,8 +1649,8 @@ fn kind_name(kind: MediaKind) -> &'static str {
     }
 }
 
-fn load(bytes: &[u8], dir: &Path) -> Result<BTreeMap<MediaId, Item>> {
-    let file: IndexFile = parse_own_file(bytes)?;
+fn load(bytes: &[u8]) -> Result<(BTreeMap<MediaId, Item>, IndexFile)> {
+    let mut file: IndexFile = parse_own_file(bytes)?;
     if file.media.len() > MEDIA_ITEMS_MAX {
         bail!(
             "it holds {} items; an engine keeps at most {MEDIA_ITEMS_MAX}",
@@ -1244,7 +1658,7 @@ fn load(bytes: &[u8], dir: &Path) -> Result<BTreeMap<MediaId, Item>> {
         );
     }
     let mut items = BTreeMap::new();
-    for item in file.media {
+    for item in std::mem::take(&mut file.media) {
         let id = item.id.clone();
         let pages_fit = match item.kind {
             MediaKind::Audio => item.pages == 0,
@@ -1263,19 +1677,16 @@ fn load(bytes: &[u8], dir: &Path) -> Result<BTreeMap<MediaId, Item>> {
         {
             bail!("{id}'s pages aren't 1 to {PAGE_MAX_WIDTH} by 1 to {PAGE_MAX_HEIGHT} pixels");
         }
-        if !dir.join(id.to_string()).is_dir() {
-            bail!("{id}'s folder is missing");
-        }
         if items.insert(id.clone(), item).is_some() {
             bail!("the id {id} appears twice");
         }
     }
-    Ok(items)
+    Ok((items, file))
 }
 
 /// The probe kept beside `source`, or a new one, kept for next time, when that is missing, damaged
 /// or of another file.
-fn probed(tools: &Tools, source: &Path) -> Result<crate::ffmpeg::Probe> {
+fn probed(tools: &Tools, source: &Path) -> Result<Probe> {
     let stamp = Stamp::of(source)?;
     let kept = source.with_file_name(PROBE_FILE);
     if let Ok(Some(bytes)) = read_own_file(&kept, PROBE_MAX_BYTES)
@@ -1287,12 +1698,14 @@ fn probed(tools: &Tools, source: &Path) -> Result<crate::ffmpeg::Probe> {
         return Ok(probed.probe);
     }
     let probe = tools.probe(source)?;
+    // One drawn by a probe that no longer holds may be of another file, or drawn another way.
+    let _ = fs::remove_file(source.with_file_name(FIRST_FRAME_FILE));
     keep_probe(source, &probe);
     Ok(probe)
 }
 
 /// Keeps `probe` beside `source`; a probe that can't be kept is only made again next time.
-fn keep_probe(source: &Path, probe: &crate::ffmpeg::Probe) {
+fn keep_probe(source: &Path, probe: &Probe) {
     let kept = Stamp::of(source).and_then(|stamp| {
         let bytes = serde_json::to_vec(&Probed {
             stamp,
@@ -1326,7 +1739,35 @@ fn summary(item: &Item) -> MediaSummary {
             .then(|| item.looping.as_ref().is_some_and(|set| set.on)),
         soft_loop: (item.kind == MediaKind::Video)
             .then(|| item.looping.as_ref().is_some_and(|set| set.soft)),
+        lossy_slides: Vec::new(),
     }
+}
+
+/// The size a video or picture is drawn at to be stored.
+fn page_size(probe: &Probe) -> (u32, u32) {
+    fit(probe.width, probe.height, PAGE_MAX_WIDTH, PAGE_MAX_HEIGHT)
+}
+
+/// The picture `at` a point in `source`, as playing it shows it.
+fn draw(tools: &Tools, source: &Path, probe: &Probe, at: Duration) -> Result<Picture> {
+    let (width, height) = page_size(probe);
+    Ok(Picture {
+        width,
+        height,
+        rgba: tools.still(source, at, (width, height), probe.conversion)?,
+    })
+}
+
+fn write_page(path: &Path, picture: &Picture) -> Result<()> {
+    let png = crate::render::encode_png(&picture.rgba, picture.width, picture.height)?;
+    crate::home::write_private(path, &png)
+}
+
+fn read_page(path: &Path, (width, height): (u32, u32)) -> Result<Picture> {
+    let bytes = read_own_file(path, PAGE_FILE_MAX_BYTES)?
+        .with_context(|| format!("{} is missing", path.display()))?;
+    decode_page(&bytes, width, height)
+        .with_context(|| format!("{} isn't a page the engine wrote", path.display()))
 }
 
 fn decode_page(bytes: &[u8], width: u32, height: u32) -> Result<Picture> {
@@ -1484,7 +1925,7 @@ fn create_private_dir(dir: &Path) -> Result<()> {
 }
 
 /// Whether `error` came from a disk with no room left.
-fn disk_full(error: &anyhow::Error) -> bool {
+pub(crate) fn disk_full(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| {
         cause
             .downcast_ref::<std::io::Error>()

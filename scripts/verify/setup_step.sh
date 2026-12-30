@@ -69,6 +69,19 @@ setup_into() {
   printf -v "$name" '%s' "$output"
 }
 
+# free_port: prints a port nothing holds, for a server the loop is about to start. macOS gives the ports from 49152 up to
+# every connection it opens and every bind to port 0, so one of those can be taken before the server binds it. These
+# are below them.
+free_port() {
+  python3 -I -c 'import random, socket
+while True:
+    port = random.randrange(20000, 49000)
+    with socket.socket() as s:
+        try: s.bind(("0.0.0.0", port))
+        except OSError: continue
+    print(port); break'
+}
+
 # A loaded Mac stretches every wait, so a loop waits for what it needs rather than a fixed time.
 #   wait_for [--within <seconds>] <what> <condition> [<show>]   evaluates the condition every 0.1 s for up to 30 s,
 #       and on timeout prints "waited 30s for <what>; last saw: ..." with <show>, or else the condition, and fails.
@@ -124,6 +137,12 @@ windows() {
     lockf -k "$bin.lock" /bin/sh -c '[ -x "$2" ] || { swiftc -O -o "$2.part" "$1" && mv -f "$2.part" "$2"; }' _ "$source" "$bin" || return 1
   fi
   "$bin" "$1"
+}
+#   needs_playwright <loop>   stops the loop, saying what to install, on a Mac that can't open a page in WebKit
+needs_playwright() {
+  python3 -I -c 'import playwright.sync_api' 2> /dev/null && return 0
+  echo "$1: opening a page needs Playwright for Python; run python3 -m pip install playwright && python3 -m playwright install webkit" >&2
+  exit 2
 }
 #   no_cameras <folder>   makes empty camera and sound input lists in <folder> and points every engine
 #       started from here at them, so a loop never lists or opens the Mac's own cameras or microphones, and points

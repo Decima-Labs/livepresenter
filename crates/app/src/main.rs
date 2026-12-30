@@ -14,6 +14,8 @@ mod place;
 mod stage_layouts;
 mod updates;
 
+use tauri::Manager as _;
+
 // One list of commands; a debug build adds the loops' drive report to it.
 macro_rules! handler {
     ($($extra:path),*) => {
@@ -22,6 +24,8 @@ macro_rules! handler {
             engine::live,
             engine::engine_restarts,
             engine::engine_restart,
+            engine::engine_notice,
+            engine::engine_trouble_show,
             lock::lock_state,
             lock::lock_set,
             lock::lock_open,
@@ -33,12 +37,15 @@ macro_rules! handler {
             engine::record,
             engine::record_start,
             engine::record_stop,
+            engine::record_folder_set,
             engine::stream,
             engine::stream_set,
             engine::stream_forget,
             engine::stream_start,
             engine::stream_stop,
             engine::inputs,
+            engine::camera_access,
+            engine::camera_ask,
             engine::audio_outputs,
             engine::audio_output_choose,
             engine::screen_displays,
@@ -52,6 +59,7 @@ macro_rules! handler {
             engine::media_rename,
             engine::media_swap,
             engine::media_delete,
+            engine::library_uses,
             engine::media_settings,
             engine::outputs,
             engine::decklink,
@@ -96,8 +104,9 @@ macro_rules! handler {
             engine::macro_add,
             engine::macro_update,
             engine::macro_delete,
+            engine::macro_restore,
             engine::settings,
-            engine::settings_set,
+            engine::settings_change,
             engine::usage,
             engine::backups,
             engine::backup_restore,
@@ -114,6 +123,7 @@ macro_rules! handler {
             engine::sync_status,
             engine::sync_create,
             engine::pick_folder,
+            engine::pick_record_folder,
             engine::sync_places,
             engine::pick_picture_folder,
             engine::pick_propresenter_folder,
@@ -133,12 +143,16 @@ macro_rules! handler {
             engine::playlist_create,
             engine::message_add,
             engine::message_delete,
+            engine::message_restore,
             engine::message_update,
             engine::timer_add,
+            engine::timer_message,
             engine::timer_delete,
+            engine::timer_restore,
             engine::timer_update,
             engine::playlist_add,
             engine::playlist_remove,
+            engine::playlist_replace,
             engine::playlist_theme,
             engine::playlist_move,
             engine::playlist_folder,
@@ -183,6 +197,8 @@ macro_rules! handler {
             updates::update_status,
             updates::update_check,
             updates::update_install,
+            updates::update_put_off,
+            updates::update_quit,
         ]
     };
 }
@@ -207,10 +223,19 @@ fn main() -> Result<(), tauri::Error> {
         .manage(engine::Bringing::default())
         .manage(updates::Updates::default());
     #[cfg(debug_assertions)]
-    let builder = builder.invoke_handler(handler!(drive::drive_report));
+    let builder = builder.invoke_handler(lock::guarded(handler!(drive::drive_report)));
     #[cfg(not(debug_assertions))]
-    let builder = builder.invoke_handler(handler!());
-    builder.setup(setup).run(context)
+    let builder = builder.invoke_handler(lock::guarded(handler!()));
+    builder
+        .setup(setup)
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event
+                && updates::holds_quit(window.app_handle())
+            {
+                api.prevent_close();
+            }
+        })
+        .run(context)
 }
 
 fn setup(app: &mut tauri::App) -> Result<(), Box<dyn std::error::Error>> {

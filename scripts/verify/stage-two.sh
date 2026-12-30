@@ -2,9 +2,9 @@
 # Proves: Gives the engine a made-up list of displays through LIVEPRESENTER_DISPLAYS. The second stage screen is listed
 # by `screens displays` and goes nowhere until it's given a display. `screens display stage-two <id>` puts it on a
 # monitor of its own while the stage screen stays off and the audience screen stays on the projector, and the engine says
-# where it put it. The choice is kept across a restart, and unplugging the monitor puts it nowhere. Each stage screen has
-# its own stage layout: `stage-layout use --screen stage-two` changes only the second's, `stage show --screen stage-two`
-# carries the second's boxes while `stage show` carries the first's, and the second's frame has its clock where its own
+# where it put it. New words reach it as they go live, not at its next look at the clock. The choice is kept across a
+# restart, and unplugging the monitor puts it nowhere. Each stage screen has its own stage layout:
+# `stage-layout use --screen stage-two` changes only the second's, `stage show --screen stage-two` carries the second's boxes while `stage show` carries the first's, and the second's frame has its clock where its own
 # layout puts it. Deleting the second's layout puts its own arrangement back and leaves the first's alone, and an unknown
 # `?screen=` answers 422.
 # Paths: ^crates/engine/
@@ -62,7 +62,7 @@ holds() {
   python3 -I -c 'import json,sys; r=json.load(open(sys.argv[1])); sc=r.get("screens") if isinstance(r,dict) else None; by={x["screen"]:x for x in sc} if isinstance(sc,list) else {}; a,s,t=by.get("audience"),by.get("stage"),by.get("stage_two"); sys.exit(0 if eval(sys.argv[2]) else 1)' "$1" "$2" 2>> "$log"
 }
 start_engine() {
-  "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
+  RUST_LOG="info,livepresenterd=debug" "$engine" --home "$home" >> "$evidence/engine.log" 2>&1 &
   engine_pid=$!
   wait_engine "$engine_pid" "$home" && ok "engine ready (pid $engine_pid)" || { fail "the engine never started; $(tail -c 300 "$evidence/engine.log")"; exit 1; }
 }
@@ -121,6 +121,27 @@ listed off "t == {'screen': 'stage_two', 'chosen': {'to': 'off'}, 'shown': False
 grep -q 'screen placed screen="stage_two" plan=On { display: "4", full_screen: true }' "$evidence/engine.log" \
   && ok "the engine says it put the second stage screen full screen on its monitor" \
   || fail "no second stage placement line: $(grep 'screen placed' "$evidence/engine.log" | tail -n 3)"
+
+# Shows ten lines, each once the stage screen has the one before, and prints the milliseconds from each answer to the
+# stage screen taking the line, then their median. Waiting on the last line starts each change just after a look at the
+# clock, where a stage screen that only looked twice a second would be latest.
+python3 -I - "$cli" "$evidence/engine.log" > "$evidence/stage-lag.txt" 2>> "$log" <<'PY'
+import datetime, statistics, subprocess, sys, time
+cli, log = sys.argv[1:]
+lags = []
+for n in range(10):
+    line, taken = f"Line {n} goes live", None
+    subprocess.run([cli, "live", "show", line], check=True, stdout=subprocess.DEVNULL)
+    answered = time.time()
+    while taken is None and time.time() < answered + 30:
+        taken = next((text.split()[0] for text in open(log) if 'screen="stage_two"' in text and f'"{line}"' in text), None)
+        time.sleep(0.002)
+    lags.append(max(0, round((datetime.datetime.fromisoformat(taken).timestamp() - answered) * 1000)))
+print(*lags[1:], "median", round(statistics.median(lags[1:])))
+PY
+lag="$(awk '{print $NF}' "$evidence/stage-lag.txt")"
+[ -n "$lag" ] && [ "$lag" -le 150 ] && ok "new words reach the second stage screen $lag ms after they go live" \
+  || fail "new words reached the second stage screen late, in ms: $(cat "$evidence/stage-lag.txt")"
 
 restart_engine
 listed restart "t['on'] == '4' and a['on'] == '7' and s['chosen'] == {'to': 'off'}" && ok "the second stage screen's monitor is kept across a restart" \
