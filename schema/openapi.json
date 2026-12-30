@@ -1,6 +1,27 @@
 {
   "components": {
     "schemas": {
+      "Access": {
+        "description": "Whether macOS lets LivePresenter use a device.",
+        "oneOf": [
+          {
+            "enum": [
+              "allowed"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "undecided",
+            "description": "Nobody has been asked yet; macOS asks once.",
+            "type": "string"
+          },
+          {
+            "const": "blocked",
+            "description": "Turned off in System Settings › Privacy & Security.",
+            "type": "string"
+          }
+        ]
+      },
       "AdvanceSeconds": {
         "description": "Seconds each slide holds before the next goes up on its own",
         "maximum": 3600,
@@ -96,6 +117,17 @@
               }
             ],
             "description": "The playlist item that goes up, such as the service's first."
+          },
+          "item": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The item at `go`, which goes up wherever it stands in the playlist by then. The engine\nfills it in for a place past the first; without it, whatever stands at `go` goes up."
           },
           "next": {
             "description": "The playlist's next item goes up when this timer's own playlist item is the one live, in\nplace of `go`.",
@@ -271,6 +303,11 @@
             },
             "type": "array"
           },
+          "output_lost": {
+            "default": false,
+            "description": "Whether music is playing whose sound output is gone or takes no sound. The recording, the\nstream, NDI and DeckLink still get it, and it plays on once the output is back.",
+            "type": "boolean"
+          },
           "paused": {
             "default": false,
             "description": "Whether the music is held where it is.",
@@ -288,6 +325,11 @@
             "description": "The track playing, or null when nothing is."
           },
           "repeat": {
+            "type": "boolean"
+          },
+          "video_output_lost": {
+            "default": false,
+            "description": "Whether that is so of a video's sound, which can have an output of its own.",
             "type": "boolean"
           }
         },
@@ -451,6 +493,13 @@
       "BackupRestored": {
         "additionalProperties": false,
         "properties": {
+          "left": {
+            "description": "What an older LivePresenter didn't put in this backup, such as \"stage layouts\", left as it\nwas; left out when everything was restored.",
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          },
           "restored": {
             "$ref": "#/components/schemas/BackupId"
           },
@@ -757,6 +806,13 @@
               }
             ]
           },
+          "all_caps": {
+            "description": "Drawn in capitals however the words are typed.",
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
           "bold": {
             "type": [
               "boolean",
@@ -844,6 +900,13 @@
           "kept": {
             "$ref": "#/components/schemas/BundleItems"
           },
+          "lacks": {
+            "description": "What the playlist and its new songs use that no bundle carries and this library lacks, each\nby its id; absent when it lacks nothing.",
+            "items": {
+              "$ref": "#/components/schemas/LeftOut"
+            },
+            "type": "array"
+          },
           "playlist": {
             "$ref": "#/components/schemas/Playlist"
           }
@@ -858,6 +921,12 @@
       "BundleItems": {
         "additionalProperties": false,
         "properties": {
+          "layouts": {
+            "items": {
+              "$ref": "#/components/schemas/LayoutId"
+            },
+            "type": "array"
+          },
           "media": {
             "items": {
               "$ref": "#/components/schemas/MediaId"
@@ -893,8 +962,15 @@
             "minimum": 0,
             "type": "integer"
           },
+          "layouts": {
+            "description": "Every layout the playlist shows; absent when it shows none.",
+            "items": {
+              "$ref": "#/components/schemas/Layout"
+            },
+            "type": "array"
+          },
           "media": {
-            "description": "Every media item the playlist names, or the songs set behind their words.",
+            "description": "Every media item the playlist and its songs, themes and layouts show or play.",
             "items": {
               "$ref": "#/components/schemas/BundledMedia"
             },
@@ -911,7 +987,7 @@
             "type": "array"
           },
           "themes": {
-            "description": "Every imported theme those songs and the playlist's passages are set in; the starter\nthemes are in every library, so they're left out.",
+            "description": "Every imported theme those songs, their sections and the passages are set in; the starter\nthemes are in every library, so they're left out.",
             "items": {
               "$ref": "#/components/schemas/Theme"
             },
@@ -939,6 +1015,18 @@
               "null"
             ]
           },
+          "end_ms": {
+            "description": "Where a video stops playing; absent when it plays to its end.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "flip": {
+            "type": "boolean"
+          },
           "height": {
             "format": "uint32",
             "minimum": 0,
@@ -964,10 +1052,45 @@
           "name": {
             "$ref": "#/components/schemas/Label"
           },
+          "notes": {
+            "additionalProperties": false,
+            "description": "The speaker notes that came with a presentation, by page.",
+            "patternProperties": {
+              "^\\d+$": {
+                "$ref": "#/components/schemas/NoteText"
+              }
+            },
+            "type": "object"
+          },
           "pages": {
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
+          },
+          "rotation": {
+            "$ref": "#/components/schemas/Rotation"
+          },
+          "scaling": {
+            "$ref": "#/components/schemas/Scaling"
+          },
+          "start_ms": {
+            "description": "Where a video starts playing; absent when it plays from its beginning.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "titles": {
+            "additionalProperties": false,
+            "description": "The file names of a set of pictures, by page.",
+            "patternProperties": {
+              "^\\d+$": {
+                "$ref": "#/components/schemas/Label"
+              }
+            },
+            "type": "object"
           },
           "volume": {
             "$ref": "#/components/schemas/Volume",
@@ -986,6 +1109,19 @@
           "pages",
           "width",
           "height"
+        ],
+        "type": "object"
+      },
+      "CameraAccess": {
+        "additionalProperties": false,
+        "description": "Whether macOS lets LivePresenter use the cameras and capture cards.",
+        "properties": {
+          "access": {
+            "$ref": "#/components/schemas/Access"
+          }
+        },
+        "required": [
+          "access"
         ],
         "type": "object"
       },
@@ -1190,7 +1326,7 @@
         "type": "string"
       },
       "ClearLayer": {
-        "description": "One layer `clear` can take off: `slide` takes live words off, `media` a live picture or video,\n`audio` fades the music out over two seconds. `\"all\"` leaves the music as it is.",
+        "description": "One layer `clear` can take off: `slide` takes live words off, `media` a live picture or video,\nor the background `live_set_background` put behind live words, which stay up, and `audio` fades\nthe music out over two seconds. `\"all\"` leaves the music as it is.",
         "enum": [
           "slide",
           "media",
@@ -1410,6 +1546,30 @@
                 "type": "object"
               },
               {
+                "description": "Puts a picture or video behind the live words in place of their own background. It stays as the\nitem's other slides go up, until it is changed or cleared or another item goes live, and the\nstored item isn't changed.",
+                "properties": {
+                  "media": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/MediaId"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "The picture or video, from `GET /v1/library/media`; left out, the item's own background comes back."
+                  },
+                  "type": {
+                    "const": "set_background",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
                 "description": "Plays the live video from where it is, or from its start once it has ended.",
                 "properties": {
                   "type": {
@@ -1491,6 +1651,17 @@
               {
                 "description": "Puts a stored message over whatever the audience screens show, with its blanks filled in.",
                 "properties": {
+                  "hide_after_s": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/HideAfter"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Left out, it stays up until cleared."
+                  },
                   "message": {
                     "$ref": "#/components/schemas/MessageId"
                   },
@@ -1791,6 +1962,17 @@
                   "type": {
                     "const": "set_look",
                     "type": "string"
+                  },
+                  "words_cleared": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/WordsCleared"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "description": "Clears the live slide's words off the audience or stream screen until the next slide goes\nup, or puts them back. Left out, naming a screen's layers puts back that screen's words."
                   }
                 },
                 "required": [
@@ -1909,6 +2091,101 @@
                 "required": [
                   "type",
                   "look"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "What to record; anything left out takes its default.",
+                "properties": {
+                  "feed": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/RecordFeed"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null
+                  },
+                  "format": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/RecordFormat"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null
+                  },
+                  "type": {
+                    "const": "start_recording",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Stops the recording, as a macro's step.",
+                "properties": {
+                  "type": {
+                    "const": "stop_recording",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "What to stream; anything left out takes its default.",
+                "properties": {
+                  "feed": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/RecordFeed"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ],
+                    "default": null
+                  },
+                  "kbps": {
+                    "default": null,
+                    "description": "The picture's bitrate in kilobits a second, from 500 to 20000; 6000 if left out.",
+                    "format": "uint32",
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "type": {
+                    "const": "start_stream",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "description": "Ends the stream, as a macro's step.",
+                "properties": {
+                  "type": {
+                    "const": "stop_stream",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
                 ],
                 "type": "object"
               }
@@ -2183,6 +2460,17 @@
                   }
                 ],
                 "description": "Seconds each slide holds before the next goes up on its own, on to the playlist's next\nitem after the last and round to its first after its last, as an announcement loop runs."
+              },
+              "background": {
+                "anyOf": [
+                  {
+                    "$ref": "#/components/schemas/MediaId"
+                  },
+                  {
+                    "type": "null"
+                  }
+                ],
+                "description": "The picture or video behind every slide of the item."
               },
               "bible": {
                 "$ref": "#/components/schemas/BibleId"
@@ -2983,6 +3271,11 @@
             "description": "Whether it is the Mac's main display, with the menu bar: the operator's own screen.",
             "type": "boolean"
           },
+          "mirrored": {
+            "default": false,
+            "description": "Whether macOS shows the same picture on it and another display, which isn't listed.",
+            "type": "boolean"
+          },
           "name": {
             "type": "string"
           },
@@ -3317,7 +3610,7 @@
                 "type": "string"
               },
               "waiting": {
-                "description": "What the backup can't show yet, such as a video its library doesn't hold.",
+                "description": "What the backup can't show yet, such as a video its library doesn't hold, or what only\nthe newer LivePresenter on the main has.",
                 "type": [
                   "string",
                   "null"
@@ -3571,7 +3864,7 @@
         "type": "object"
       },
       "HideAfter": {
-        "description": "Seconds the lower third stays up before it hides itself",
+        "description": "Seconds it stays up before it hides itself",
         "maximum": 300,
         "minimum": 1,
         "type": "integer"
@@ -3775,6 +4068,46 @@
         ],
         "type": "object"
       },
+      "LeftOut": {
+        "additionalProperties": false,
+        "description": "Something a playlist or song uses that stays on the Mac that made it.",
+        "properties": {
+          "here": {
+            "description": "Whether this library holds it.",
+            "type": "boolean"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/LeftOutKind"
+          },
+          "name": {
+            "description": "Its name, or its id where this library doesn't hold it.",
+            "type": "string"
+          }
+        },
+        "required": [
+          "kind",
+          "name",
+          "here"
+        ],
+        "type": "object"
+      },
+      "LeftOutKind": {
+        "oneOf": [
+          {
+            "enum": [
+              "timer",
+              "layout",
+              "macro"
+            ],
+            "type": "string"
+          },
+          {
+            "const": "bible",
+            "description": "An imported translation; the bundled ones are on every Mac.",
+            "type": "string"
+          }
+        ]
+      },
       "LicenceNumber": {
         "description": "A church's CCLI copyright licence number",
         "maximum": 99999999,
@@ -3895,6 +4228,10 @@
           },
           "stream": {
             "$ref": "#/components/schemas/Layers"
+          },
+          "words_cleared": {
+            "$ref": "#/components/schemas/WordsCleared",
+            "description": "The screens the live slide's words are cleared off. The next slide put up shows its words\nagain."
           }
         },
         "required": [
@@ -3986,6 +4323,31 @@
         "maxItems": 32,
         "minItems": 1,
         "type": "array"
+      },
+      "MacroStopped": {
+        "additionalProperties": false,
+        "description": "A macro an item or slide set off as it went live that didn't finish.",
+        "properties": {
+          "count": {
+            "description": "How many have stopped since the engine started, so the same one stopping again shows.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "detail": {
+            "description": "Which step was refused and why, or that the macro is gone.",
+            "type": "string"
+          },
+          "macro": {
+            "$ref": "#/components/schemas/MacroId"
+          }
+        },
+        "required": [
+          "macro",
+          "detail",
+          "count"
+        ],
+        "type": "object"
       },
       "Margin": {
         "description": "Pixels kept clear at each edge of a 1920 by 1080 canvas",
@@ -4355,6 +4717,15 @@
               "null"
             ]
           },
+          "lossy_slides": {
+            "description": "The slides of a .pptx deck, counted from 1, that came in without parts of their design, such\nas theme colours or tables. Only the import itself answers this; it isn't kept.",
+            "items": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            },
+            "type": "array"
+          },
           "name": {
             "$ref": "#/components/schemas/Label"
           },
@@ -4429,7 +4800,7 @@
         "type": "object"
       },
       "MediaUse": {
-        "description": "Where a playlist, layout or macro names a media item.",
+        "description": "Where a playlist, song, layout or macro names a media item.",
         "oneOf": [
           {
             "additionalProperties": false,
@@ -4452,6 +4823,53 @@
               "kind",
               "playlist",
               "at"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "The background behind a song's words.",
+            "properties": {
+              "kind": {
+                "const": "song",
+                "type": "string"
+              },
+              "song": {
+                "$ref": "#/components/schemas/SongId"
+              }
+            },
+            "required": [
+              "kind",
+              "song"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "description": "A picture on one of a song's slides, counting its section's slides from 0.",
+            "properties": {
+              "kind": {
+                "const": "slide",
+                "type": "string"
+              },
+              "section": {
+                "$ref": "#/components/schemas/SectionId"
+              },
+              "slide": {
+                "format": "uint16",
+                "maximum": 65535,
+                "minimum": 0,
+                "type": "integer"
+              },
+              "song": {
+                "$ref": "#/components/schemas/SongId"
+              }
+            },
+            "required": [
+              "kind",
+              "song",
+              "section",
+              "slide"
             ],
             "type": "object"
           },
@@ -4481,7 +4899,7 @@
           },
           {
             "additionalProperties": false,
-            "description": "A macro's step that shows a cue, counting from 0.",
+            "description": "A macro's step that shows it, counting from 0.",
             "properties": {
               "kind": {
                 "const": "macro",
@@ -4546,6 +4964,17 @@
             },
             "type": "array"
           },
+          "edited": {
+            "description": "Set when the kept song was edited after the merge, so it stays as edited, with what came\nfrom the merged songs still in it.",
+            "type": "boolean"
+          },
+          "macro_steps": {
+            "default": 0,
+            "description": "How many macro steps cue their old song again; a step changed since the merge stays.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "moved": {
             "description": "How many playlist items cue their old song again; an item changed since the merge stays.",
             "format": "uint32",
@@ -4554,7 +4983,7 @@
           },
           "song": {
             "$ref": "#/components/schemas/Song",
-            "description": "The kept song as it was before the merge."
+            "description": "The kept song as it now is: as before the merge, unless it was edited since."
           }
         },
         "required": [
@@ -4847,6 +5276,13 @@
         "additionalProperties": false,
         "description": "A media id the library doesn't hold, and everything that still names it.",
         "properties": {
+          "kinds": {
+            "description": "The kinds of file that can fill every place naming it: a background is never sound, and a\nbacking track always is.",
+            "items": {
+              "$ref": "#/components/schemas/MediaKind"
+            },
+            "type": "array"
+          },
           "media": {
             "$ref": "#/components/schemas/MediaId"
           },
@@ -4855,10 +5291,22 @@
               "$ref": "#/components/schemas/MediaUse"
             },
             "type": "array"
+          },
+          "was": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaKind"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The kind it was while the library held it; absent when the library doesn't know."
           }
         },
         "required": [
           "media",
+          "kinds",
           "uses"
         ],
         "type": "object"
@@ -5635,6 +6083,13 @@
             ],
             "description": "The live item, when the plan dropped it: it stays in the playlist, as it was, until it's off\nthe screens."
           },
+          "kept": {
+            "description": "Songs whose new order in the plan was left off, because the library's arrangement of that\nname was edited here.",
+            "items": {
+              "$ref": "#/components/schemas/Label"
+            },
+            "type": "array"
+          },
           "moved": {
             "description": "True when items still in the plan moved.",
             "type": "boolean"
@@ -5672,6 +6127,29 @@
         "required": [
           "app_id",
           "secret"
+        ],
+        "type": "object"
+      },
+      "PlanningCenterFileProblem": {
+        "additionalProperties": false,
+        "description": "A placeholder still waiting for the file attached to its plan item, and why it didn't come in.",
+        "properties": {
+          "item": {
+            "description": "The plan item's id in Planning Center.",
+            "type": "string"
+          },
+          "problem": {
+            "type": "string"
+          },
+          "title": {
+            "$ref": "#/components/schemas/Label",
+            "description": "The placeholder's title."
+          }
+        },
+        "required": [
+          "item",
+          "title",
+          "problem"
         ],
         "type": "object"
       },
@@ -5745,6 +6223,13 @@
           },
           "playlist": {
             "$ref": "#/components/schemas/Playlist"
+          },
+          "problem": {
+            "description": "What Planning Center couldn't say this time, when that may have left a placeholder with\nnothing to fill it.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -5852,7 +6337,7 @@
       },
       "PlanningCenterLink": {
         "additionalProperties": false,
-        "description": "A playlist pulled from a plan, which the engine keeps in step with the plan: it reads the plan\nagain every 30 seconds while Planning Center is connected.",
+        "description": "A playlist pulled from a plan, which the engine keeps in step with the plan: it reads the plan\nagain every 30 seconds while Planning Center is connected, until a day after the plan ends.",
         "properties": {
           "change": {
             "anyOf": [
@@ -5866,8 +6351,15 @@
             "description": "The last change the plan brought to the playlist, if it has changed since it was pulled."
           },
           "checked": {
-            "description": "When the engine last read the plan, as an RFC 3339 time.",
+            "description": "When the engine began its last read of the plan, as an RFC 3339 time.",
             "type": "string"
+          },
+          "files": {
+            "description": "The placeholders whose attached file was asked for and didn't come in.",
+            "items": {
+              "$ref": "#/components/schemas/PlanningCenterFileProblem"
+            },
+            "type": "array"
           },
           "plan": {
             "type": "string"
@@ -5996,6 +6488,13 @@
       "PlanningCenterPlans": {
         "additionalProperties": false,
         "properties": {
+          "missing": {
+            "description": "The service types whose plans Planning Center didn't give this time, by name.",
+            "items": {
+              "$ref": "#/components/schemas/Label"
+            },
+            "type": "array"
+          },
           "plans": {
             "description": "Soonest first: the next few plans of each service type.",
             "items": {
@@ -6196,6 +6695,17 @@
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
+          },
+          "was": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The cue expected at `from`; the move is refused when that place holds another."
           }
         },
         "required": [
@@ -6234,6 +6744,30 @@
         "required": [
           "playlist",
           "at"
+        ],
+        "type": "object"
+      },
+      "PlaylistReplace": {
+        "additionalProperties": false,
+        "description": "Puts a cue in place of the one at a place in a playlist.",
+        "properties": {
+          "cue": {
+            "$ref": "#/components/schemas/Cue"
+          },
+          "was": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Cue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The cue expected there; the change is refused when that place holds another."
+          }
+        },
+        "required": [
+          "cue"
         ],
         "type": "object"
       },
@@ -6396,6 +6930,7 @@
           "unsupported_media_type",
           "body_too_large",
           "not_found",
+          "in_use",
           "method_not_allowed",
           "renderer_timeout",
           "shutting_down",
@@ -6414,6 +6949,7 @@
           "slide_not_found",
           "last_slide",
           "song_exists",
+          "song_changed",
           "song_library_full",
           "song_store_failed",
           "playlist_not_found",
@@ -6484,6 +7020,7 @@
           "display_not_found",
           "audio_list_failed",
           "input_not_connected",
+          "camera_not_allowed",
           "input_failed",
           "input_list_failed",
           "bundle_incomplete",
@@ -6569,6 +7106,20 @@
           }
         ]
       },
+      "RecordFolder": {
+        "additionalProperties": false,
+        "description": "Where recordings go.",
+        "properties": {
+          "folder": {
+            "description": "The full path of a folder on this Mac or a drive connected to it; null for the Movies folder.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "type": "object"
+      },
       "RecordFormat": {
         "description": "How the picture is encoded. Each goes into a `.mov` file with AAC sound.",
         "oneOf": [
@@ -6622,6 +7173,13 @@
         "additionalProperties": false,
         "description": "Whether a recording is going on, where recordings go and the room left there.",
         "properties": {
+          "chosen_folder": {
+            "description": "The folder chosen for recordings; null for the Movies folder.",
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "disk_free_bytes": {
             "description": "Free space on the disk that folder is on, in bytes; null when it can't be read.",
             "format": "uint64",
@@ -6632,8 +7190,15 @@
             ]
           },
           "folder": {
-            "description": "The folder recordings go in.",
+            "description": "The folder the next recording goes in.",
             "type": "string"
+          },
+          "folder_problem": {
+            "description": "Why recordings go in the Movies folder rather than the one chosen, such as its drive not\nbeing connected; null when nothing is wrong.",
+            "type": [
+              "string",
+              "null"
+            ]
           },
           "last_file": {
             "description": "The file the last recording made, once it has finished.",
@@ -6643,7 +7208,7 @@
             ]
           },
           "problem": {
-            "description": "Why the last recording stopped on its own, if it did.",
+            "description": "Why the last recording stopped on its own, if it did; while one is going, what had it go on\nin a new file or outside the folder chosen, if anything did, or that its drive isn't answering.",
             "type": [
               "string",
               "null"
@@ -6701,6 +7266,15 @@
             "format": "uint64",
             "minimum": 0,
             "type": "integer"
+          },
+          "seconds_left": {
+            "description": "About how much longer the disk has room for, in whole seconds, before the recording stops\nitself; null when the disk can't be read.",
+            "format": "uint64",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
           }
         },
         "required": [
@@ -7207,6 +7781,24 @@
         ],
         "type": "object"
       },
+      "SetBackground": {
+        "additionalProperties": false,
+        "description": "Puts a picture or video behind the live words in place of their own background. It stays as the\nitem's other slides go up, until it is changed or cleared or another item goes live, and the\nstored item isn't changed.",
+        "properties": {
+          "media": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The picture or video, from `GET /v1/library/media`; left out, the item's own background comes back."
+          }
+        },
+        "type": "object"
+      },
       "SetLook": {
         "additionalProperties": false,
         "description": "Changes part of the look; a screen left out keeps what it shows.",
@@ -7260,6 +7852,17 @@
                 "type": "null"
               }
             ]
+          },
+          "words_cleared": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/WordsCleared"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Clears the live slide's words off the audience or stream screen until the next slide goes\nup, or puts them back. Left out, naming a screen's layers puts back that screen's words."
           }
         },
         "type": "object"
@@ -7342,6 +7945,17 @@
         "additionalProperties": false,
         "description": "The operator's choices, kept in the engine's home across restarts.",
         "properties": {
+          "bible": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/BibleId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The translation Scripture opens in, the last one picked; without it, or once it is gone,\n`kjv`, then the library's first."
+          },
           "ccli_licence": {
             "anyOf": [
               {
@@ -7533,6 +8147,17 @@
         "additionalProperties": false,
         "description": "Puts a stored message over whatever the audience screens show, with its blanks filled in.",
         "properties": {
+          "hide_after_s": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HideAfter"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "Left out, it stays up until cleared."
+          },
           "message": {
             "$ref": "#/components/schemas/MessageId"
           },
@@ -7633,6 +8258,17 @@
         "additionalProperties": false,
         "description": "The message on the audience screens, as filled in.",
         "properties": {
+          "hide_after_s": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/HideAfter"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The seconds it was given, so one put up again hides itself too."
+          },
           "message": {
             "$ref": "#/components/schemas/MessageId"
           },
@@ -7787,6 +8423,11 @@
         "additionalProperties": false,
         "description": "The Mac's sound inputs, the one the engine listens to for the lead vocal, and how loud it is.",
         "properties": {
+          "blocked": {
+            "default": false,
+            "description": "True while macOS blocks the microphone, which System Settings › Privacy & Security allows.",
+            "type": "boolean"
+          },
           "chosen": {
             "anyOf": [
               {
@@ -8386,7 +9027,7 @@
             "$ref": "#/components/schemas/Label"
           },
           "words": {
-            "description": "That slide's words.",
+            "description": "That slide's words, in the language that has the wanted ones.",
             "type": [
               "string",
               "null"
@@ -8478,7 +9119,7 @@
             "description": "The song kept."
           },
           "merge": {
-            "description": "1 to 20 other songs folded into it and taken out of the library. Their sections whose\nwords the kept song lacks are added to it, a translation the kept song lacks is copied\nonto its section, and each order they're sung in that the kept song lacks becomes one of\nits named arrangements. Every playlist item that cued them cues the kept song instead, in\nthe same order of sections.",
+            "description": "1 to 20 other songs folded into it and taken out of the library. A CCLI number, author,\ncopyright, notes, theme or background the kept song lacks comes from the first that has\none. Their sections whose words the kept song lacks are added to it, chords and a\ntranslation it lacks are copied onto the section they fit, or added with a section of\ntheir own when they fit none, and each order they're sung in that the kept song lacks becomes one of\nits named arrangements. Every playlist item, macro step and countdown that cued them cues\nthe kept song instead, in the same order of sections.",
             "items": {
               "$ref": "#/components/schemas/SongId"
             },
@@ -8496,6 +9137,13 @@
       "SongMerged": {
         "additionalProperties": false,
         "properties": {
+          "macro_steps": {
+            "default": 0,
+            "description": "How many macro steps now cue the kept song in place of a merged one.",
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
           "moved": {
             "description": "How many playlist items now cue the kept song in place of a merged one.",
             "format": "uint32",
@@ -8508,7 +9156,7 @@
           },
           "undo": {
             "$ref": "#/components/schemas/MergeId",
-            "description": "Sent to `POST /v1/library/song-merge/undo`, puts the songs and playlist items back."
+            "description": "Sent to `POST /v1/library/song-merge/undo`, puts back the songs and what cued them."
           }
         },
         "required": [
@@ -9050,6 +9698,17 @@
             ],
             "description": "The walk-in music and where it is; present only while a track is playing or held."
           },
+          "background": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MediaId"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The picture or video put behind the live words in place of the slide's own background, by\n`POST /v1/live/set-background`; absent while the slide's own shows."
+          },
           "landed": {
             "anyOf": [
               {
@@ -9059,10 +9718,21 @@
                 "type": "null"
               }
             ],
-            "description": "The playlist's sound item that Next or Back last landed on and played, with the slide before\nit still up, so the following step goes on from it; absent once something else goes live."
+            "description": "The playlist's sound item that Next or Back last landed on, with the slide before\nit still up, so the following step goes on from it; absent once something else goes live."
           },
           "live": {
             "$ref": "#/components/schemas/Live"
+          },
+          "lost_input": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/ShowCue"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The camera or NDI source that stopped sending while it was live, as it went up. It goes back\nup once it sends again, unless something else goes live or the screens are cleared first."
           },
           "lower_third": {
             "anyOf": [
@@ -9074,6 +9744,17 @@
               }
             ],
             "description": "The lower third on the stream, and the audience screen if asked; present only while one is up."
+          },
+          "macro_stopped": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MacroStopped"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "description": "The last macro an item or slide set off that didn't finish; absent while all have."
           },
           "message": {
             "anyOf": [
@@ -9146,6 +9827,16 @@
       "Stop": {
         "additionalProperties": false,
         "description": "Stops the live video and shows its first frame again.",
+        "type": "object"
+      },
+      "StopRecording": {
+        "additionalProperties": false,
+        "description": "Stops the recording, as a macro's step.",
+        "type": "object"
+      },
+      "StopStream": {
+        "additionalProperties": false,
+        "description": "Ends the stream, as a macro's step.",
         "type": "object"
       },
       "StreamDestination": {
@@ -9373,10 +10064,10 @@
       },
       "SyncCreated": {
         "additionalProperties": false,
-        "description": "The new library, and its code, shown only here.",
+        "description": "The new library, and its code.",
         "properties": {
           "code": {
-            "description": "Type it on each other engine to join; anyone with it and the folder can read and change\nthe whole library. It is never shown again.",
+            "description": "Type it on each other engine to join; anyone with it and the folder can read and change\nthe whole library. `sync_code` gives it again to a person's admin token.",
             "type": "string"
           },
           "status": {
@@ -9475,6 +10166,13 @@
               "string",
               "null"
             ]
+          },
+          "problem": {
+            "description": "Why this Mac can't take it in now, such as a full disk; left out while it is only arriving.",
+            "type": [
+              "string",
+              "null"
+            ]
           }
         },
         "required": [
@@ -9483,9 +10181,33 @@
         ],
         "type": "object"
       },
+      "SyncNewer": {
+        "additionalProperties": false,
+        "description": "An item waiting for this Mac to be updated.",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "$ref": "#/components/schemas/SyncKind"
+          },
+          "title": {
+            "description": "Its title or name when this Mac last synced it, or the new one when it never had it.",
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind",
+          "id"
+        ],
+        "type": "object"
+      },
       "SyncPass": {
         "additionalProperties": false,
-        "description": "What one sync pass did. Songs, playlists and imported themes sync, with the pictures and videos\nthey use; the usage log, tokens, Bibles and other media stay on each Mac.",
+        "description": "What one sync pass did. Songs, playlists and imported themes sync, with the pictures and videos\nthey use; timers, layouts, macros, the usage log, tokens, Bibles and other media stay on each Mac.",
         "properties": {
           "applied": {
             "description": "Changes from other engines, taken into this library.",
@@ -9500,7 +10222,7 @@
             "type": "integer"
           },
           "refused": {
-            "description": "Files in the folder that didn't open with the key, weren't where they were written, or\nheld something this library refuses; none of them changed anything, and each is tried\nagain next pass in case it was only half synced.",
+            "description": "Files in the folder that couldn't be read, didn't open with the key, weren't where they\nwere written, or need a newer LivePresenter; none of them changed anything. Each is read\nagain once it changes, and an item that needs a newer LivePresenter counts on every pass.",
             "format": "uint32",
             "minimum": 0,
             "type": "integer"
@@ -9558,6 +10280,13 @@
                 ],
                 "description": "The last pass since the engine started, or None before its first."
               },
+              "left_out": {
+                "description": "The timers, layouts, macros and imported Bibles the shared songs and playlists use,\nwhich don't sync; absent when they use none.",
+                "items": {
+                  "$ref": "#/components/schemas/LeftOut"
+                },
+                "type": "array"
+              },
               "library": {
                 "description": "The shared library's id, the same on every engine that syncs it.",
                 "type": "string"
@@ -9576,6 +10305,13 @@
                 "description": "The pictures and videos the shared songs and playlists use that haven't all reached\nthis Mac yet, with how much of each has; empty once every one is here. Each goes live\nonce it has arrived, and the rest of the playlist goes live meanwhile.",
                 "items": {
                   "$ref": "#/components/schemas/SyncMedia"
+                },
+                "type": "array"
+              },
+              "newer": {
+                "description": "Items changed on a newer LivePresenter in a way this one can't read. This Mac keeps its\nown copy of each, and shares no change to it, until it is updated; left out when there\nare none.",
+                "items": {
+                  "$ref": "#/components/schemas/SyncNewer"
                 },
                 "type": "array"
               },
@@ -10136,6 +10872,26 @@
         ],
         "type": "object"
       },
+      "UsedBy": {
+        "additionalProperties": false,
+        "description": "What a stored item is called, and everything that names it, such as \"the playlist Sunday\".",
+        "properties": {
+          "name": {
+            "type": "string"
+          },
+          "used_by": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "name",
+          "used_by"
+        ],
+        "type": "object"
+      },
       "Verses": {
         "additionalProperties": false,
         "properties": {
@@ -10239,6 +10995,23 @@
             "type": "object"
           }
         ]
+      },
+      "WordsCleared": {
+        "additionalProperties": false,
+        "description": "Which screens the live slide's words are cleared off.",
+        "properties": {
+          "audience": {
+            "type": "boolean"
+          },
+          "stream": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "audience",
+          "stream"
+        ],
+        "type": "object"
       }
     },
     "securitySchemes": {
@@ -10351,7 +11124,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Choose the sound output walk-in music and video sound play through from its next start; kept across restarts",
+        "summary": "Choose the sound output walk-in music and video sound play through, moving what is playing; kept across restarts",
         "x-cli": "audio output",
         "x-scope": "outputs:admin"
       }
@@ -11276,6 +12049,64 @@
         "x-scope": "live:view"
       }
     },
+    "/v1/inputs/access": {
+      "get": {
+        "operationId": "input_access",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CameraAccess"
+                }
+              }
+            },
+            "description": "What macOS says now"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Whether macOS lets LivePresenter use the cameras and capture cards",
+        "x-cli": "input access",
+        "x-scope": "live:view"
+      },
+      "post": {
+        "operationId": "input_ask",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CameraAccess"
+                }
+              }
+            },
+            "description": "What macOS says now"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Have macOS ask whoever is at the Mac to allow the cameras and capture cards, if nobody has been asked yet",
+        "x-cli": "input ask",
+        "x-scope": "outputs:admin"
+      }
+    },
     "/v1/library/bibles": {
       "get": {
         "operationId": "bibles",
@@ -11385,6 +12216,15 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/BibleId"
+            }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -11552,7 +12392,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Imports a bundle another Mac exported: its playlist, and the songs, imported themes and media it carries that the library doesn't hold; what the library holds already is kept as it is. Refused whole, with nothing added, when any of it doesn't check out or the playlist's id is taken",
+        "summary": "Imports a bundle another Mac exported: its playlist, and the songs, imported themes, layouts and media it carries that the library doesn't hold; what the library holds already is kept as it is. Refused whole, with nothing added, when any of it doesn't check out or the playlist's id is taken. `lacks` names the timers, macros and imported Bibles it uses that this library doesn't hold",
         "x-cli": "playlist import",
         "x-scope": "library:write"
       }
@@ -11800,6 +12640,15 @@
             "schema": {
               "$ref": "#/components/schemas/LayoutId"
             }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -11994,6 +12843,15 @@
             "schema": {
               "$ref": "#/components/schemas/LookId"
             }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -12149,6 +13007,15 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/MacroId"
+            }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -12309,6 +13176,15 @@
               "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
               "type": "string"
             }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -12333,7 +13209,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Delete a media item and its files",
+        "summary": "Delete a media item and its files. An assistant deletes an item that is on a screen only with live:control and while a person lets AI run the screens",
         "x-cli": "media delete",
         "x-scope": "library:write"
       },
@@ -12500,6 +13376,55 @@
       }
     },
     "/v1/library/media/{id}/settings": {
+      "patch": {
+        "operationId": "media_settings_change",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MediaSettings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MediaSummary"
+                }
+              }
+            },
+            "description": "The item with its settings"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Change the settings of a picture or video the body names and keep the rest: how it fills the screen, its turn and flip, and where a video starts and ends and whether it loops; null clears one. An assistant changes an item that is on a screen only with live:control and while a person lets AI run the screens",
+        "x-cli": "media settings",
+        "x-scope": "library:write"
+      },
       "post": {
         "operationId": "media_settings",
         "parameters": [
@@ -12596,7 +13521,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Swap a media item's file with another item's of the same kind",
+        "summary": "Swap a media item's file with another item's of the same kind. An assistant swaps an item that is on a screen only with live:control and while a person lets AI run the screens",
         "x-cli": "media swap",
         "x-scope": "library:write"
       }
@@ -12772,6 +13697,15 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/MessageId"
+            }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -12959,6 +13893,15 @@
             "schema": {
               "$ref": "#/components/schemas/PlaylistId"
             }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -13049,7 +13992,22 @@
                 }
               }
             },
-            "description": "The bundle, a zip with a bundle.json manifest"
+            "description": "The bundle, a zip with a bundle.json manifest",
+            "headers": {
+              "x-left-out": {
+                "content": {
+                  "application/json": {
+                    "schema": {
+                      "items": {
+                        "$ref": "#/components/schemas/LeftOut"
+                      },
+                      "type": "array"
+                    }
+                  }
+                },
+                "description": "What the playlist uses that the bundle doesn't carry"
+              }
+            }
           },
           "default": {
             "content": {
@@ -13062,7 +14020,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "A bundle of the playlist with the songs, imported themes and media it uses, to import on another Mac; refused while it names a song or media item the library doesn't hold",
+        "summary": "A bundle of the playlist with the songs, imported themes, layouts and media it uses, to import on another Mac; refused while it uses a song, layout or media item the library doesn't hold. Timers, macros and imported Bibles aren't carried: the x-left-out header names those it uses, as a JSON list",
         "x-cli": "playlist export",
         "x-scope": "library:read"
       }
@@ -13188,6 +14146,15 @@
               "minimum": 0,
               "type": "integer"
             }
+          },
+          {
+            "description": "The cue expected there, as JSON; the removal is refused when that place holds another",
+            "in": "query",
+            "name": "was",
+            "required": false,
+            "schema": {
+              "type": "string"
+            }
           }
         ],
         "responses": {
@@ -13214,6 +14181,64 @@
         },
         "summary": "Take the cue at a place out of a playlist",
         "x-cli": "playlist remove",
+        "x-scope": "library:write"
+      },
+      "put": {
+        "operationId": "playlist_replace",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PlaylistId"
+            }
+          },
+          {
+            "description": "The item's place, counting from 0",
+            "in": "path",
+            "name": "at",
+            "required": true,
+            "schema": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaylistReplace"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Playlist"
+                }
+              }
+            },
+            "description": "The playlist as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put a cue in place of the one at a place in a playlist",
+        "x-cli": "playlist replace",
         "x-scope": "library:write"
       }
     },
@@ -13512,7 +14537,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Fold copies of a song into the one kept, moving every playlist item over and keeping their other arrangements and translations",
+        "summary": "Fold copies of a song into the one kept, moving every playlist item and macro step over and keeping their other arrangements and translations",
         "x-cli": "song merge",
         "x-scope": "library:write"
       }
@@ -13552,7 +14577,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Take back a merge of songs: the kept song as it was, the merged songs back and their playlist items cueing them again",
+        "summary": "Take back a merge of songs: the kept song as it was, the merged songs back and their playlist items and macro steps cueing them again",
         "x-cli": "song merge-undo",
         "x-scope": "library:write"
       }
@@ -13588,6 +14613,17 @@
       },
       "post": {
         "operationId": "song_add",
+        "parameters": [
+          {
+            "description": "Store it even with a video in a slide's box that doesn't fill the screen behind the words, where it never plays, as when putting back a song that held one",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
         "requestBody": {
           "content": {
             "application/json": {
@@ -13635,6 +14671,15 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/SongId"
+            }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -13711,6 +14756,23 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/SongId"
+            }
+          },
+          {
+            "description": "Store it even with a video in a slide's box that doesn't fill the screen behind the words, where it never plays, as when putting back a song that held one",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          },
+          {
+            "description": "The SHA-256, as lowercase hex, of the song as it was read, written as JSON with sorted keys and no spaces; the change is refused with song_changed when the library holds another",
+            "in": "query",
+            "name": "was",
+            "schema": {
+              "type": "string"
             }
           }
         ],
@@ -13829,6 +14891,15 @@
             "required": true,
             "schema": {
               "$ref": "#/components/schemas/StageLayoutId"
+            }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
             }
           }
         ],
@@ -14024,6 +15095,15 @@
             "schema": {
               "type": "string"
             }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -14218,6 +15298,15 @@
             "schema": {
               "$ref": "#/components/schemas/TimerId"
             }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
           }
         ],
         "responses": {
@@ -14322,6 +15411,67 @@
         },
         "summary": "The CCLI usage log: each song shown live, once for each day it was shown",
         "x-cli": "usage list",
+        "x-scope": "library:read"
+      }
+    },
+    "/v1/library/{shelf}/{id}/uses": {
+      "get": {
+        "operationId": "library_uses",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "shelf",
+            "required": true,
+            "schema": {
+              "enum": [
+                "songs",
+                "playlists",
+                "themes",
+                "media",
+                "layouts",
+                "stage-layouts",
+                "looks",
+                "messages",
+                "timers",
+                "macros",
+                "bibles"
+              ],
+              "type": "string"
+            }
+          },
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UsedBy"
+                }
+              }
+            },
+            "description": "What uses the item"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List what uses a stored item, such as the playlists a song is in, which deleting it would leave a gap in",
+        "x-cli": "uses",
         "x-scope": "library:read"
       }
     },
@@ -14975,6 +16125,46 @@
         "x-scope": "live:control"
       }
     },
+    "/v1/live/set-background": {
+      "post": {
+        "operationId": "live_set_background",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetBackground"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Put a picture or video behind the live words, which stay up; left out, the item's own background comes back",
+        "x-cli": "live background",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/live/set-look": {
       "post": {
         "operationId": "live_set_look",
@@ -15375,6 +16565,86 @@
         "x-scope": "live:control"
       }
     },
+    "/v1/live/start-recording": {
+      "post": {
+        "operationId": "live_start_recording",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Start recording a screen with the sound, as a macro's step; one already going is left as it is",
+        "x-cli": "record start",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/start-stream": {
+      "post": {
+        "operationId": "live_start_stream",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StreamStart"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Start streaming to the server kept, as a macro's step; a stream already going is left as it is",
+        "x-cli": "stream start",
+        "x-scope": "live:control"
+      }
+    },
     "/v1/live/start-timer": {
       "post": {
         "operationId": "live_start_timer",
@@ -15452,6 +16722,86 @@
         },
         "summary": "Stop the video on the audience screens and show its first frame",
         "x-cli": "live stop",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/stop-recording": {
+      "post": {
+        "operationId": "live_stop_recording",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StopRecording"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Stop the recording and finish its movie, as a macro's step; with none going there is nothing to do",
+        "x-cli": "record stop",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/stop-stream": {
+      "post": {
+        "operationId": "live_stop_stream",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StopStream"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "End the stream, as a macro's step; with none going there is nothing to do",
+        "x-cli": "stream stop",
         "x-scope": "live:control"
       }
     },
@@ -16081,7 +17431,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Read every linked plan now rather than at the next 30-second check; a changed plan changes its playlist, keeping the live item in it as it is",
+        "summary": "Read every linked plan now, ended ones too, rather than at the next 30-second check; a changed plan changes its playlist, keeping the live item in it as it is",
         "x-cli": "planning-center sync",
         "x-scope": "library:write"
       }
@@ -16177,9 +17527,49 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Start recording the audience or stream screen, with the mixed sound, to a movie file in the Movies folder",
+        "summary": "Start recording the audience or stream screen, with only the sound LivePresenter plays (no microphone or sound desk), to a movie file in the folder chosen, or the Movies folder",
         "x-cli": "record start",
         "x-scope": "live:control"
+      }
+    },
+    "/v1/record/folder": {
+      "put": {
+        "operationId": "record_folder_set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RecordFolder"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RecordStatus"
+                }
+              }
+            },
+            "description": "Where recordings go now"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Choose the folder recordings go in, such as one on an external drive; they go to the Movies folder while that drive is away",
+        "x-cli": "record folder",
+        "x-scope": "admin"
       }
     },
     "/v1/remote": {
@@ -16379,6 +17769,17 @@
               "default": false,
               "type": "boolean"
             }
+          },
+          {
+            "description": "About how many pixels wide the picture will be shown. The engine may send a wider one, up to the screen's own size",
+            "in": "query",
+            "name": "width",
+            "required": false,
+            "schema": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
+            }
           }
         ],
         "responses": {
@@ -16519,6 +17920,15 @@
             "schema": {
               "$ref": "#/components/schemas/TimerId"
             }
+          },
+          {
+            "description": "The stage screen; the first when left out",
+            "in": "query",
+            "name": "screen",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/StageScreen"
+            }
           }
         ],
         "responses": {
@@ -16559,6 +17969,15 @@
             "required": false,
             "schema": {
               "$ref": "#/components/schemas/TimerId"
+            }
+          },
+          {
+            "description": "The stage screen; the first when left out",
+            "in": "query",
+            "name": "screen",
+            "required": false,
+            "schema": {
+              "$ref": "#/components/schemas/StageScreen"
             }
           }
         ],
@@ -16643,6 +18062,17 @@
             "schema": {
               "default": false,
               "type": "boolean"
+            }
+          },
+          {
+            "description": "About how many pixels wide the picture will be shown. The engine may send a wider one, up to the screen's own size",
+            "in": "query",
+            "name": "width",
+            "required": false,
+            "schema": {
+              "format": "uint32",
+              "minimum": 0,
+              "type": "integer"
             }
           }
         ],
@@ -16790,6 +18220,44 @@
         "summary": "Read the operator's settings, such as how many verses a Bible slide holds",
         "x-cli": "settings show",
         "x-scope": "library:read"
+      },
+      "patch": {
+        "operationId": "settings_change",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Settings"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Settings"
+                }
+              }
+            },
+            "description": "Every setting, as kept"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Change the operator's settings the body names and keep the rest; null clears one. A change inside an output keeps the rest of that output, and a list, a back wall or a mask is changed whole. An assistant changes outputs or stream_theme, which change the live screens, only with the scope for them and while a person lets AI run the screens",
+        "x-cli": "settings set",
+        "x-scope": "library:write"
       },
       "put": {
         "operationId": "settings_set",
@@ -17059,13 +18527,14 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Start streaming the audience or stream screen, with the mixed sound, to the server set",
+        "summary": "Start streaming the audience or stream screen, with only the sound LivePresenter plays (no microphone or sound desk), to the server set",
         "x-cli": "stream start",
         "x-scope": "live:control"
       }
     },
     "/v1/stream/destination": {
       "delete": {
+        "description": "Only a person's admin token may call this",
         "operationId": "stream_destination_forget",
         "responses": {
           "200": {
@@ -17091,9 +18560,11 @@
         },
         "summary": "Forget the server and remove its stream key from the Keychain",
         "x-cli": "stream forget",
+        "x-people-only": true,
         "x-scope": "admin"
       },
       "put": {
+        "description": "Only a person's admin token may call this",
         "operationId": "stream_destination_set",
         "requestBody": {
           "content": {
@@ -17129,6 +18600,7 @@
         },
         "summary": "Set the server to stream to and its stream key, which goes in the Keychain",
         "x-cli": "stream set",
+        "x-people-only": true,
         "x-scope": "admin"
       }
     },
@@ -17260,7 +18732,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Start a shared library in a folder this Mac syncs, and show the code other engines join it with, once",
+        "summary": "Start a shared library in a folder this Mac syncs, and show the code other engines join it with",
         "x-cli": "sync create",
         "x-people-only": true,
         "x-scope": "admin"

@@ -10,9 +10,10 @@ use livepresenter_api::screens::Languages;
 use livepresenter_api::stage::{PerStage, StagePreview, StageQuery, StageScreen, StageView};
 use livepresenter_api::{Live, Playback, ProblemCode, Scope, SlideText, routes};
 
-use super::{Access, Shared, ask, cue_slides, guarded, object_body, problem};
+use super::{Access, Shared, ask, guarded, object_body, problem};
 
-/// How often the stage screen's view is looked at again while it's in a window.
+/// How often the stage screen's view is looked at again while it's in a window, for its clock, timer
+/// and video time left; a change to what is live has it looked at again at once.
 const STAGE_LOOK: std::time::Duration = std::time::Duration::from_millis(500);
 use crate::app::{Shot, UserEvent};
 
@@ -129,10 +130,8 @@ pub(super) async fn view(
                 cue, index, slide, ..
             },
         ) => {
-            let next = cue_slides(shared, cue).ok().and_then(|slides| {
-                let at = usize::try_from(*index).ok()?.checked_add(1)?;
-                words(slides.get(at)?, languages)
-            });
+            let next =
+                super::next_within(shared, cue, *index).and_then(|slide| words(&slide, languages));
             let chords = match slide {
                 Slide::Text {
                     translation: Some(_),
@@ -256,10 +255,14 @@ pub(super) async fn every_view(shared: Shared) {
     tick.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Skip);
     let mut sent: PerStage<Option<StageView>> = PerStage::default();
     loop {
-        tick.tick().await;
+        tokio::select! {
+            _ = tick.tick() => {}
+            () = shared.staging.changed.notified() => {}
+        }
         for screen in StageScreen::ALL {
             if !shared
                 .staging
+                .up
                 .of(screen)
                 .load(std::sync::atomic::Ordering::Relaxed)
             {

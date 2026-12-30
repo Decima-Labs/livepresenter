@@ -1,7 +1,10 @@
 #!/bin/bash
 # Proves: Imports made-up OpenLyrics songs through the CLI: one with 0.8 chord names, 0.9 chords split into root,
-# structure and bass, a verse order, a verse of two slides, a band comment and a formatting tag, and one of 0.7
-# <line>s with no chords. It checks each one's title, authors, copyright, CCLI number, sections and arrangement, that
+# structure and bass, a verse order, a verse of two slides, a band comment and a formatting tag, one of 0.7 <line>s
+# with no chords, and one with chords after words and the same verses in three languages, the second of which becomes
+# the translation, slide for slide, and the third is named in the song's notes as left out, as is each verse whose
+# second language hides a direction mark or is too long. It checks each one's title, authors, copyright, CCLI number,
+# sections and arrangement, that
 # the words carry no chord or comment and that the chords are kept beside them, that a preview stores nothing, then
 # cues one live. It refuses an OpenLyrics file that declares an entity reading another file, one that isn't
 # well-formed, one with no title, words hiding a bidi override and a file over 32 KiB, each without quoting the file
@@ -111,6 +114,29 @@ put("old.xml", head + """  <properties><titles><title>Old Lines</title></titles>
   <lyrics><verse name="v1"><lines><line>First made-up line</line><line>Second made-up line</line></lines></verse></lyrics>
 </song>
 """)
+put("tongues.xml", head + """  <properties><titles><title>Two Tongues</title></titles><verseOrder>v1 c v1</verseOrder></properties>
+  <lyrics>
+    <verse name="v1" lang="en">
+      <lines>Made up<chord name="G"/> words that<chord name="D"/> join</lines>
+      <lines>The <chord name="C"/> second slide</lines>
+    </verse>
+    <verse name="v1" lang="es"><lines><chord name="G"/>Palabras inventadas</lines><lines>Segunda<br/>diapositiva</lines></verse>
+    <verse name="v1" lang="fr"><lines>Des mots</lines></verse>
+    <verse name="c" lang="en"><lines>Only in one tongue</lines></verse>
+  </lyrics>
+</song>
+""")
+put("marks.xml", head + """  <properties><titles><title>Hidden Marks</title></titles></properties>
+  <lyrics>
+    <verse name="v1" lang="en"><lines>Made up words</lines></verse>
+    <verse name="v1" lang="he"><lines>מילים\u200f</lines></verse>
+    <verse name="v2" lang="en"><lines>More of them</lines></verse>
+    <verse name="v2" lang="he"><lines>""" + "מילה " * 500 + """</lines></verse>
+    <verse name="c" lang="en"><lines>And a chorus</lines></verse>
+    <verse name="c" lang="he"><lines>פזמון</lines></verse>
+  </lyrics>
+</song>
+""")
 put("entity.xml", '<?xml version="1.0"?>\n<!DOCTYPE song [<!ENTITY x SYSTEM "file:///etc/passwd">]>\n<song><properties><titles><title>MARKER &x;</title></titles></properties><lyrics><verse name="v1"><lines>MARKER</lines></verse></lyrics></song>\n')
 put("broken.xml", head + "  <properties><titles><title>MARKER</title></properties>\n</song>\n")
 put("no-title.xml", head + '  <lyrics><verse name="v1"><lines>Words MARKER here</lines></verse></lyrics>\n</song>\n')
@@ -142,6 +168,20 @@ expect import-old 0 '"id":"old-lines"' "an OpenLyrics 0.7 song of <line>s import
 song_is import-old "each <line> is a line, and a song with no chords keeps none" \
   's["sections"][0]["text"] == "First made-up line\nSecond made-up line"' '"chords" not in s["sections"][0]'
 
+expect import-tongues 0 '"id":"two-tongues"' "a song with its verses in three languages imports" song import "$files/tongues.xml"
+song_is import-tongues "a chord after a word keeps the space before the next one, and one before a word sits against it" \
+  's["sections"][0]["text"] == "Made up words that join\n\nThe second slide"' \
+  's["sections"][0].get("chords") == "Made up[G] words that[D] join\n\nThe [C]second slide"'
+song_is import-tongues "a verse's second language is its translation, slide for slide without chords, the third is named in the notes as left out, and a verse in one language has none" \
+  'len(s["sections"]) == 2' 's["sections"][0].get("translation") == "Palabras inventadas\n\nSegunda\ndiapositiva"' \
+  '"translation" not in s["sections"][1]' 's.get("notes") == "Left out: the words in fr. A song keeps one second language."'
+
+expect import-marks 0 '"id":"hidden-marks"' "a song whose second language breaks a text rule in two verses still imports" song import "$files/marks.xml"
+song_is import-marks "those verses keep their first language, the notes name them, and the chorus keeps its translation" \
+  '[x["text"] for x in s["sections"]] == ["Made up words", "More of them", "And a chorus"]' \
+  '[x.get("translation") for x in s["sections"]] == [None, None, "פזמון"]' \
+  's.get("notes") == "Left out: the second language of Verse 1, Verse 2. It holds a control or invisible character, or runs past 2000 characters."'
+
 expect cue 0 "Bells across the harbour" "an imported OpenLyrics song goes live without its chords" live cue '{"kind":"song","song":"harbour-bells"}'
 python3 -I -c 'import json,sys; sys.exit("[" in json.load(open(sys.argv[1]))["live"]["slide"]["text"])' "$evidence/cue.out" 2>> "$log" \
   && ok "the live slide's words show no chord" || fail "the live slide's words show a chord: $(head -c 300 "$evidence/cue.out")"
@@ -156,7 +196,7 @@ for case in "entity:isn't well-formed XML:declaring an entity that reads another
   marker_free "refuse-$name" "refusing a file $what"
 done
 expect stored 0 "" "the song list reads" song list
-[ "$(python3 -I -c 'import json,sys; print(" ".join(sorted(x["id"] for x in json.load(open(sys.argv[1]))["songs"])))' "$evidence/stored.out" 2>&1)" = "harbour-bells old-lines" ] \
+[ "$(python3 -I -c 'import json,sys; print(" ".join(sorted(x["id"] for x in json.load(open(sys.argv[1]))["songs"])))' "$evidence/stored.out" 2>&1)" = "harbour-bells hidden-marks old-lines two-tongues" ] \
   && ok "nothing refused is stored" || fail "the library holds: $(head -c 300 "$evidence/stored.out")"
 
 if [ "$failures" -gt 0 ]; then
