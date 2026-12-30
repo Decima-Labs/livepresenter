@@ -96,29 +96,34 @@ struct IndexedSong {
 #[derive(Debug, Clone)]
 struct IndexedSlide {
     at: u32,
-    text: String,
     words: Vec<String>,
-    translation: Option<(String, Vec<String>)>,
+    translation: Option<Vec<String>>,
 }
 
 impl IndexedSong {
     fn of(song: &Song) -> Self {
-        let named = crate::words::folded(&format!(
+        let mut named = crate::words::folded(&format!(
             "{} {} {}",
             song.title.as_str(),
             song.ccli.map_or_default(|ccli| ccli.to_string()),
             song.author.as_ref().map_or("", |author| author.as_str()),
         ));
+        named.shrink_to_fit();
         let mut slides = Vec::new();
         let mut at = 0u32;
         let mut visit = |section: &Section| {
             for (text, translation) in section.slides().zip(section.translated_slides()) {
+                let mut words = crate::words::folded(text);
+                words.shrink_to_fit();
+                let translation = translation.map(|part| {
+                    let mut folded = crate::words::folded(part);
+                    folded.shrink_to_fit();
+                    folded
+                });
                 slides.push(IndexedSlide {
                     at,
-                    text: text.to_owned(),
-                    words: crate::words::folded(text),
-                    translation: translation
-                        .map(|part| (part.to_owned(), crate::words::folded(part))),
+                    words,
+                    translation,
                 });
                 at = at.saturating_add(1);
             }
@@ -134,6 +139,7 @@ impl IndexedSong {
                 }
             }
         }
+        slides.shrink_to_fit();
         Self {
             id: song.id.clone(),
             title: song.title.clone(),
@@ -155,20 +161,20 @@ impl IndexedSong {
             slide
                 .translation
                 .as_ref()
-                .filter(|(_, words)| words_have(words, wanted))
+                .filter(|words| words_have(words, wanted))
                 .map(|_| (slide.at, true))
         })
     }
 
-    fn hit_words(&self, at: u32, translated: bool) -> Option<String> {
-        self.slides
-            .iter()
-            .find(|slide| slide.at == at)
-            .and_then(|slide| {
+    fn slide_text(song: &Song, at: u32, translated: bool) -> Option<String> {
+        song.sung_in(None)
+            .flat_map(|section| section.slides().zip(section.translated_slides()))
+            .nth(at as usize)
+            .and_then(|(text, translation)| {
                 if translated {
-                    slide.translation.as_ref().map(|(text, _)| text.clone())
+                    translation.map(str::to_owned)
                 } else {
-                    Some(slide.text.clone())
+                    Some(text.to_owned())
                 }
             })
     }
@@ -539,7 +545,11 @@ impl Songs {
                 .filter_map(|found| {
                     let song = indexed.get(found.at)?;
                     let (slide, words) = match found.slide {
-                        Some((at, translated)) => (Some(at), song.hit_words(at, translated)),
+                        Some((at, translated)) => (
+                            Some(at),
+                            self.find(&song.id)
+                                .and_then(|held| IndexedSong::slide_text(&held, at, translated)),
+                        ),
                         None => (None, None),
                     };
                     Some(SongHit {

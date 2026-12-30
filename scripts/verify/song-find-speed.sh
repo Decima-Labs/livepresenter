@@ -1,7 +1,8 @@
 #!/bin/bash
 # Proves: A search of 10,000 made-up songs answers within 50 ms, the median of 8 searches, both for a word many
 # songs have and for a word none have, so a volunteer typing in a large library sees matches as they type. After a
-# song is edited, the next search finds the new words, still within that budget.
+# song is edited, the next search finds the new words, still within that budget. Two edits in a row, then a delete,
+# leave search matching the library. A search that starts while a song is saving still answers within that budget.
 # Paths: ^crates/engine/src/(songs|shelf|words)\.rs$
 # Paths: ^crates/engine/src/server/song_routes\.rs$
 # Paths: ^scripts/verify/make_library\.py$
@@ -9,7 +10,7 @@
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 loop=song-find-speed
-usage="usage: scripts/verify/song-find-speed.sh [--bin <dir>]: starts the built engine on a scratch home holding 10,000 made-up songs and proves song find answers within 50 ms, the median of 8, for a common word and for a word none have, and that the first search after an edit finds the new words within that budget"
+usage="usage: scripts/verify/song-find-speed.sh [--bin <dir>]: starts the built engine on a scratch home holding 10,000 made-up songs and proves song find answers within 50 ms, the median of 8, for a common word and for a word none have, that edits and a delete are found at once, and that a search during a save stays within that budget"
 bin="target/debug"
 budget_ms=50
 while [ "$#" -gt 0 ]; do
@@ -119,6 +120,41 @@ hits="$(python3 -I -c 'import json,sys; print([(h["song"], h.get("slide")) for h
   || fail "after an edit, song find uniquephrase found $hits"
 [ -n "$took" ] && [ "$took" -le "$budget_ms" ] && ok "the first search after an edit answered in ${took} ms (budget ${budget_ms})" \
   || fail "the first search after an edit took ${took:-no} ms, over the ${budget_ms} ms budget"
+
+setup "$cli" song show song-00001 > "$evidence/song-b.json"
+setup python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["title"]="Second Beacon"; s["sections"][0]["text"]="second beacon otherphrase"; json.dump(s, open(sys.argv[1],"w"))' "$evidence/song-b.json"
+setup "$cli" song update "$evidence/song-b.json" > "$evidence/updated-b.json"
+setup "$cli" song show song-00002 > "$evidence/song-c.json"
+setup python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["title"]="Third Beacon"; s["sections"][0]["text"]="third beacon thirdphrase"; json.dump(s, open(sys.argv[1],"w"))' "$evidence/song-c.json"
+setup "$cli" song update "$evidence/song-c.json" > "$evidence/updated-c.json"
+search otherphrase "$evidence/find-otherphrase.json" > /dev/null || fail "song find otherphrase failed"
+search thirdphrase "$evidence/find-thirdphrase.json" > /dev/null || fail "song find thirdphrase failed"
+hits_b="$(python3 -I -c 'import json,sys; print([h["song"] for h in json.load(open(sys.argv[1]))["hits"]])' "$evidence/find-otherphrase.json")"
+hits_c="$(python3 -I -c 'import json,sys; print([h["song"] for h in json.load(open(sys.argv[1]))["hits"]])' "$evidence/find-thirdphrase.json")"
+[[ "$hits_b" == *"song-00001"* ]] && [[ "$hits_c" == *"song-00002"* ]] \
+  && ok "two edits in a row are both found" \
+  || fail "after two edits, otherphrase found $hits_b and thirdphrase found $hits_c"
+
+setup "$cli" song delete song-00001 --anyway > "$evidence/deleted.json"
+search otherphrase "$evidence/find-deleted.json" > /dev/null || fail "song find otherphrase after delete failed"
+hits_gone="$(python3 -I -c 'import json,sys; print([h["song"] for h in json.load(open(sys.argv[1]))["hits"]])' "$evidence/find-deleted.json")"
+[[ "$hits_gone" != *"song-00001"* ]] && ok "a deleted song no longer shows up in search" \
+  || fail "after delete, otherphrase still found $hits_gone"
+
+setup "$cli" song show song-00003 > "$evidence/song-save.json"
+setup python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["notes"]="saved during a search"; json.dump(s, open(sys.argv[1],"w"))' "$evidence/song-save.json"
+setup_to "$evidence/save.code" printf ''
+("$cli" song update "$evidence/song-save.json" > "$evidence/save.out" 2> "$evidence/save.err"; echo $? > "$evidence/save.code") &
+save_pid=$!
+wait_for --within 5 "the song save to start" 'kill -0 "$save_pid" 2> /dev/null'
+took="$(search grace "$evidence/find-during-save.json")" || fail "song find grace during a save failed"
+overlap=0
+kill -0 "$save_pid" 2> /dev/null && overlap=1
+wait_for "the song save to finish" '[ -s "$evidence/save.code" ]' 'cat "$evidence/save.err"'
+[ "$overlap" = 1 ] || fail "the song save finished before the search returned, so the search never ran during the write"
+[ -n "$took" ] && [ "$took" -le "$budget_ms" ] \
+  && ok "a search that started during a save answered in ${took} ms (budget ${budget_ms})" \
+  || fail "a search that started during a save took ${took:-no} ms, over the ${budget_ms} ms budget"
 
 if [ "$failures" -eq 0 ]; then
   note "song-find-speed: passed; evidence in ${evidence#"$root"/}"
