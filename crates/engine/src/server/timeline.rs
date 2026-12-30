@@ -212,7 +212,7 @@ pub(super) async fn set_loop(shared: &Shared, set: &TimelineLoop) -> Response {
 }
 
 pub(super) async fn timecode(shared: &Shared, at: TimelineTimecode) -> Response {
-    {
+    let back = {
         let mut inner = timelines().lock();
         let Some(timeline) = inner.timeline.as_ref() else {
             return missing();
@@ -232,10 +232,21 @@ pub(super) async fn timecode(shared: &Shared, at: TimelineTimecode) -> Response 
                 );
             }
         }
+        let back = inner.timecode_ms.is_some_and(|was| at.position_ms < was);
         inner.timecode_ms = Some(at.position_ms);
         inner.transport.held_ms = at.position_ms;
         inner.transport.playing = true;
         inner.transport.started_at = None;
+        back
+    };
+    if back {
+        return seek(
+            shared,
+            TimelineSeek {
+                position_ms: at.position_ms,
+            },
+        )
+        .await;
     }
     tick(shared, false).await;
     answer(shared).await
