@@ -13,6 +13,7 @@ pub mod auth;
 pub mod backups;
 pub mod bible;
 pub mod bundles;
+pub mod calendar;
 mod chordpro;
 #[cfg(feature = "client")]
 pub mod client;
@@ -177,6 +178,7 @@ pub mod routes {
     pub const NETWORK: &str = "/v1/network";
     pub const MIDI: &str = "/v1/midi";
     pub const DMX: &str = "/v1/dmx";
+    pub const CALENDAR: &str = "/v1/calendar";
     pub const TCP: &str = "/v1/tcp";
     pub const SINGER: &str = "/v1/singer";
     pub const SINGER_HEARD: &str = "/v1/singer/heard";
@@ -226,6 +228,7 @@ pub mod home {
     pub const NETWORK_FILE: &str = "network.json";
     pub const MIDI_FILE: &str = "midi.json";
     pub const DMX_FILE: &str = "dmx.json";
+    pub const CALENDAR_FILE: &str = "calendar.json";
     pub const TCP_FILE: &str = "tcp.json";
     pub const FOLLOW_FILE: &str = "follow.json";
     pub const SOUND_FILE: &str = "sound.json";

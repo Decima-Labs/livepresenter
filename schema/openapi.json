@@ -1112,6 +1112,186 @@
         ],
         "type": "object"
       },
+      "Calendar": {
+        "additionalProperties": false,
+        "properties": {
+          "events": {
+            "default": [],
+            "items": {
+              "$ref": "#/components/schemas/CalendarEvent"
+            },
+            "type": "array"
+          },
+          "missed": {
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "CalendarAction": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "run_macro",
+                "type": "string"
+              },
+              "macro": {
+                "$ref": "#/components/schemas/MacroId"
+              }
+            },
+            "required": [
+              "kind",
+              "macro"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "start_playlist",
+                "type": "string"
+              },
+              "playlist": {
+                "$ref": "#/components/schemas/PlaylistId"
+              }
+            },
+            "required": [
+              "kind",
+              "playlist"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "CalendarEvent": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "$ref": "#/components/schemas/CalendarAction"
+          },
+          "id": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "last": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/CalendarLast"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          },
+          "when": {
+            "$ref": "#/components/schemas/CalendarWhen"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "when",
+          "action"
+        ],
+        "type": "object"
+      },
+      "CalendarLast": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "fired",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "at"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "missed",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "at"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "CalendarWeekday": {
+        "enum": [
+          "monday",
+          "tuesday",
+          "wednesday",
+          "thursday",
+          "friday",
+          "saturday",
+          "sunday"
+        ],
+        "type": "string"
+      },
+      "CalendarWhen": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "at": {
+                "type": "string"
+              },
+              "kind": {
+                "const": "once",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind",
+              "at"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "weekly",
+                "type": "string"
+              },
+              "time": {
+                "type": "string"
+              },
+              "weekday": {
+                "$ref": "#/components/schemas/CalendarWeekday"
+              }
+            },
+            "required": [
+              "kind",
+              "weekday",
+              "time"
+            ],
+            "type": "object"
+          }
+        ]
+      },
       "CameraAccess": {
         "additionalProperties": false,
         "description": "Whether macOS lets LivePresenter use the cameras and capture cards.",
@@ -11981,6 +12161,76 @@
         },
         "summary": "Put the library and settings back as a backup holds them, after backing up the library as it is",
         "x-cli": "backup restore",
+        "x-scope": "library:write"
+      }
+    },
+    "/v1/calendar": {
+      "get": {
+        "description": "If LivePresenter was closed at the set time, the event is marked missed and is not run when the app opens.",
+        "operationId": "calendar",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Calendar"
+                }
+              }
+            },
+            "description": "The calendar"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List calendar events that run a macro or start a playlist",
+        "x-cli": "calendar status",
+        "x-scope": "library:read"
+      },
+      "put": {
+        "description": "If LivePresenter was closed at the set time, the event is marked missed and is not run when the app opens.",
+        "operationId": "calendar_set",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/Calendar"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Calendar"
+                }
+              }
+            },
+            "description": "The calendar as kept"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Replace the calendar events",
+        "x-cli": "calendar set",
         "x-scope": "library:write"
       }
     },

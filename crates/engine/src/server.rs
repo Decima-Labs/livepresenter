@@ -68,6 +68,7 @@ mod backing;
 mod backup_routes;
 mod bible_routes;
 mod bundle_routes;
+mod calendar_routes;
 mod cue_macros;
 mod display_routes;
 mod dmx_routes;
@@ -250,6 +251,7 @@ struct Shared {
     midi_seen: Arc<crate::midi::Seen>,
     dmx: Arc<crate::settings::Store<livepresenter_api::dmx::DmxSettings>>,
     dmx_out: Arc<crate::dmx::Outbox>,
+    calendar: Arc<crate::settings::Store<livepresenter_api::calendar::Calendar>>,
     tcp: Arc<crate::settings::Store<tcp_routes::Kept>>,
     tcp_open: Arc<tokio::sync::Mutex<Option<tcp_routes::Open>>>,
     api_port: u16,
@@ -328,6 +330,9 @@ fn assemble_shared(
             livepresenter_api::home::DMX_FILE,
         ))?),
         dmx_out: Arc::new(crate::dmx::Outbox::default()),
+        calendar: Arc::new(crate::settings::Store::open(beside(
+            livepresenter_api::home::CALENDAR_FILE,
+        ))?),
         tcp: Arc::new(crate::settings::Store::open(beside(
             livepresenter_api::home::TCP_FILE,
         ))?),
@@ -475,6 +480,7 @@ async fn serve(
     let plans = tokio::spawn(planning_center_sync::every_check(shared.clone()));
     let services_live = tokio::spawn(planning_center_live::every_item(shared.clone()));
     let backups = tokio::spawn(backup_routes::every_day(shared.clone()));
+    let calendar = tokio::spawn(calendar_routes::every_tick(shared.clone()));
     let stage = tokio::spawn(stage_routes::every_view(shared.clone()));
     let ticks = tokio::spawn(message_routes::every_tick(shared.clone()));
     let zeros = tokio::spawn(at_zero::every_tick(shared.clone()));
@@ -496,6 +502,7 @@ async fn serve(
     plans.abort();
     services_live.abort();
     backups.abort();
+    calendar.abort();
     stage.abort();
     ticks.abort();
     zeros.abort();
@@ -617,7 +624,7 @@ fn router(shared: Shared, door: Door) -> Router {
         .merge(remote_routes::routes())
         .merge(network_routes::routes())
         .merge(midi_routes::routes())
-        .merge(dmx_routes::routes())
+        .merge(dmx_routes::routes().merge(calendar_routes::routes()))
         .merge(tcp_routes::routes())
         .merge(singer_routes::routes())
         .merge(follow_routes::routes())

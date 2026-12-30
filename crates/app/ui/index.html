@@ -331,6 +331,7 @@
       <button type="button" data-pane="backups" aria-current="false">Backups</button>
       <button type="button" data-pane="follow" aria-current="false">Backup Mac</button>
       <button type="button" data-pane="remote" aria-current="false">Remote &amp; Companion</button>
+      <button type="button" data-pane="calendar" aria-current="false">Calendar</button>
       <div class="sep"></div>
       <button type="button" data-pane="look" aria-current="false">Appearance</button>
       <button type="button" data-pane="lock" aria-current="false">Volunteer lock</button>
@@ -613,6 +614,22 @@
           <div><span class="v grow">Playback, Prime or Ableton Live, set up to run ProPresenter's slides from its MIDI Map at note 0, runs these unchanged. Send its MIDI here over a network session or the IAC bus.</span></div>
           <div><span class="k grow">Last cue</span><span class="v" id="bandCue"></span></div>
         </div>
+      </section>
+      <section class="spane" id="pane-calendar" hidden>
+        <h1>Calendar</h1>
+        <p class="lead" id="calendarNote">If LivePresenter was closed at the set time, the event is marked missed and is not run when the app opens.</p>
+        <div class="kvlist boxed" id="calendarList"></div>
+        <form class="kvlist boxed" id="calendarForm">
+          <div class="fields"><div class="field"><label for="calendarName">Name</label><input class="input" id="calendarName" autocomplete="off" spellcheck="false" required></div>
+            <div class="field"><label for="calendarWhen">When</label><select class="input" id="calendarWhen"><option value="once">Once</option><option value="weekly">Weekly</option></select></div>
+            <div class="field"><label for="calendarAt">Date and time</label><input class="input" id="calendarAt" autocomplete="off" spellcheck="false" placeholder="2026-12-31T09:00:00"></div>
+            <div class="field"><label for="calendarDay">Weekday</label><select class="input" id="calendarDay"><option value="sunday">Sunday</option><option value="monday">Monday</option><option value="tuesday">Tuesday</option><option value="wednesday">Wednesday</option><option value="thursday">Thursday</option><option value="friday">Friday</option><option value="saturday">Saturday</option></select></div>
+            <div class="field"><label for="calendarTime">Time</label><input class="input" id="calendarTime" autocomplete="off" spellcheck="false" placeholder="09:00"></div></div>
+          <div class="fields"><div class="field"><label for="calendarDo">Does</label><select class="input" id="calendarDo"><option value="macro">Run a macro</option><option value="playlist">Start a playlist</option></select></div>
+            <div class="field"><label for="calendarTarget">Macro or playlist id</label><input class="input" id="calendarTarget" autocomplete="off" spellcheck="false" required></div>
+            <button class="btn sm primary" type="submit" id="calendarAdd">Add</button></div>
+        </form>
+        <span class="err" id="calendarErr" role="alert" hidden></span>
       </section>
       <section class="spane" id="pane-look" hidden>
         <h1>Appearance</h1>

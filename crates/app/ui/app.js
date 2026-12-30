@@ -10037,6 +10037,7 @@ function showPane(pane) {
   if (pane === "backups") loadBackups();
   if (pane === "follow") loadFollow();
   if (pane === "pco") loadPco();
+  if (pane === "calendar") loadCalendar();
 }
 
 const BACKUP_REASONS = { start: "When LivePresenter started", daily: "Daily", asked: "Asked for", before_restore: "Just before a restore" };
@@ -10729,6 +10730,42 @@ function renderRemotes() {
     }
     return row;
   })));
+}
+
+async function loadCalendar() {
+  try {
+    const calendar = await invoke("calendar");
+    app.calendar = calendar;
+    $("#calendarNote").textContent = calendar.missed || $("#calendarNote").textContent;
+    $("#calendarList").replaceChildren(...(calendar.events.length ? calendar.events.map((event) => {
+      const when = event.when.kind === "weekly" ? `${event.when.weekday} ${event.when.time}` : event.when.at;
+      const last = event.last ? `${event.last.kind} ${event.last.at}` : "waiting";
+      return el("div", {}, el("span", { className: "k grow" }, event.name), el("span", { className: "v" }, `${when} · ${last}`));
+    }) : [el("div", {}, el("span", { className: "v grow" }, "No events yet."))]));
+    sheetError($("#calendarErr"), null);
+  } catch (fault) {
+    sheetError($("#calendarErr"), fault);
+  }
+}
+
+async function calendarAdd(event) {
+  event.preventDefault();
+  const name = $("#calendarName").value.trim();
+  const id = name.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "") || "event";
+  const when = $("#calendarWhen").value === "weekly"
+    ? { kind: "weekly", weekday: $("#calendarDay").value, time: $("#calendarTime").value }
+    : { kind: "once", at: $("#calendarAt").value };
+  const action = $("#calendarDo").value === "playlist"
+    ? { kind: "start_playlist", playlist: $("#calendarTarget").value.trim() }
+    : { kind: "run_macro", macro: $("#calendarTarget").value.trim() };
+  const events = [...(app.calendar?.events ?? []), { id, name, when, action }];
+  try {
+    app.calendar = await invoke("calendar_set", { calendar: { events } });
+    $("#calendarName").value = $("#calendarTarget").value = "";
+    await loadCalendar();
+  } catch (fault) {
+    sheetError($("#calendarErr"), fault);
+  }
 }
 
 async function loadMidi() {
@@ -11587,6 +11624,7 @@ $("#phoneForm").addEventListener("submit", phoneOn);
 $("#pairForm").addEventListener("submit", phonePair);
 $("#midiForm").addEventListener("submit", midiAdd);
 $("#midiLearn").addEventListener("click", midiLearn);
+$("#calendarForm").addEventListener("submit", calendarAdd);
 // The triggers are read again first: the app's copy can be older than a change made from elsewhere,
 // and saving it would put back a trigger that change took out.
 $("#bandToggle").addEventListener("click", async () => {
