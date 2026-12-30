@@ -2,7 +2,8 @@
 # Proves: Runs scripts/speech-model.sh twice at once on an empty cache, the way two singer loops started together do,
 # with a curl that is slow to finish and a different model than the real one. Both runs succeed and print the model's
 # path, the model in the cache is the one that was pinned, and no half-fetched file is left beside it.
-# Paths: ^scripts/speech-model\.sh$
+# Owns: ^scripts/speech-model\.sh$
+# Paths: ^scripts/verify/speech-model-concurrent\.sh$
 set -uo pipefail
 usage="usage: scripts/verify/speech-model-concurrent.sh: runs scripts/speech-model.sh twice at once on a scratch home with a slow stand-in for curl, and proves both runs end with the pinned model in place and nothing half-fetched beside it"
 [ "$#" -eq 0 ] || { echo "$usage" >&2; exit 2; }
