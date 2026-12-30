@@ -172,7 +172,7 @@ async fn import(
             &library.themes,
             &library.layouts,
             &library.media,
-            |playlist, uses, lacked| {
+            |playlist, uses, lacked, songs| {
                 let id = &playlist.id;
                 let goes = playlist.items.iter().any(goes_on);
                 let items = [Item::Playlist(id.clone())]
@@ -183,6 +183,15 @@ async fn import(
                     .chain(lacked.layouts.into_iter().map(Item::Layout))
                     .chain(lacked.media.into_iter().map(Item::Media));
                 super::macro_routes::unpointable(&library, &by, &uses.macros, &BTreeSet::new())
+                    .or_else(|| {
+                        songs.iter().find_map(|song| {
+                            song.timeline.as_ref()?.cues.iter().find_map(|cue| {
+                                cue.action
+                                    .as_ref()
+                                    .and_then(|command| super::forbidden(&library, &by, command))
+                            })
+                        })
+                    })
                     .or_else(|| handle.block_on(refusal(&library, &by, items)))
                     .map_or(Ok(()), |response| Err(Box::new(response)))
             },

@@ -1938,7 +1938,7 @@ async fn or_waiting(
 }
 
 /// Why the caller's token may not send the command, if it may not.
-fn forbidden(shared: &Shared, caller: &Caller, command: &Command) -> Option<Response> {
+pub(super) fn forbidden(shared: &Shared, caller: &Caller, command: &Command) -> Option<Response> {
     let scope = command.required_scope();
     if !caller.grant.allows(scope) {
         return Some(scope_missing(caller, scope));
@@ -2565,9 +2565,9 @@ async fn perform_beside(shared: &Shared, command: LiveCmd, turn: &Turn) -> Respo
         | LiveCmd::StopStream(_) => capture(shared, command, turn).await,
         LiveCmd::TimelinePlay(_) => timeline::play(shared).await,
         LiveCmd::TimelinePause(_) => timeline::pause(shared).await,
-        LiveCmd::TimelineSeek(to) => timeline::seek(shared, to).await,
+        LiveCmd::TimelineSeek(to) => timeline::seek(shared, to, turn).await,
         LiveCmd::TimelineLoop(set) => timeline::set_loop(shared, &set).await,
-        LiveCmd::TimelineTimecode(at) => timeline::timecode(shared, at).await,
+        LiveCmd::TimelineTimecode(at) => timeline::timecode(shared, at, turn).await,
     }
 }
 

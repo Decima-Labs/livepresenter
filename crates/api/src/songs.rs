@@ -621,20 +621,22 @@ fn check_timeline(fields: &SongFields) -> Result<(), SongError> {
     let Some(timeline) = &fields.timeline else {
         return Ok(());
     };
-    let order = if fields.arrangement.is_empty() {
-        fields
-            .sections
-            .iter()
-            .map(|section| &section.id)
-            .collect::<Vec<_>>()
-    } else {
-        fields.arrangement.iter().collect()
+    let slides_in = |order: &[SectionId]| {
+        let order: Vec<_> = if order.is_empty() {
+            fields.sections.iter().map(|section| &section.id).collect()
+        } else {
+            order.iter().collect()
+        };
+        order
+            .into_iter()
+            .filter_map(|id| fields.sections.iter().find(|section| &section.id == id))
+            .map(|section| section.slides().count())
+            .sum::<usize>()
     };
-    let slides = order
-        .into_iter()
-        .filter_map(|id| fields.sections.iter().find(|section| &section.id == id))
-        .map(|section| section.slides().count())
-        .sum();
+    let mut slides = slides_in(&fields.arrangement);
+    for named in &fields.arrangements {
+        slides = slides.max(slides_in(&named.order));
+    }
     timelines::check(timeline, slides).map_err(SongError::Timeline)
 }
 

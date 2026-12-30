@@ -472,7 +472,12 @@ pub fn import(
     themes: &Themes,
     layouts: &Layouts,
     media: &Media,
-    may_add: impl Fn(&Playlist, &Uses, Uses) -> Result<(), Box<axum::response::Response>>,
+    may_add: impl Fn(
+        &Playlist,
+        &Uses,
+        Uses,
+        &[livepresenter_api::songs::Song],
+    ) -> Result<(), Box<axum::response::Response>>,
 ) -> Result<(BundleImported, Uses), ImportError> {
     let file = File::open(path).map_err(|error| ImportError::Failed(error.into()))?;
     let parts = parts(&file)?;
@@ -483,7 +488,13 @@ pub fn import(
     manifest.playlist.items.iter().for_each(|cue| uses.cue(cue));
     let new_songs = plan.songs.iter().filter_map(|at| manifest.songs.get(*at));
     new_songs.for_each(|song| uses.song(song));
-    may_add(&manifest.playlist, &uses, plan.lacked(&manifest)).map_err(ImportError::Refused)?;
+    may_add(
+        &manifest.playlist,
+        &uses,
+        plan.lacked(&manifest),
+        &manifest.songs,
+    )
+    .map_err(ImportError::Refused)?;
     let mut added = BundleItems::default();
     match add(&manifest, &plan, &file, &parts, library, &mut added) {
         Ok(playlist) => {

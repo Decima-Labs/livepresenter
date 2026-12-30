@@ -72,6 +72,7 @@ async function recordTimeline() {
     await saveTimeline(timeline); await send({ area: "live", type: "timeline_pause" }); return;
   }
   tl.recording = [0]; $("#tlRecord").textContent = "Save times";
+  if (!song.timeline) await saveTimeline(currentTimeline());
   await send({ area: "live", type: "show_cue", cue: { kind: "song", song: song.id }, slide: 0 });
   await send({ area: "live", type: "timeline_play" });
 }

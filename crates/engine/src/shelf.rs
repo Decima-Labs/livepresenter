@@ -89,6 +89,10 @@ impl<T: Shelved> Shelf<T> {
         self.lock().items.get(id).cloned()
     }
 
+    pub fn with<R>(&self, id: &T::Id, read: impl FnOnce(&T) -> R) -> Option<R> {
+        self.lock().items.get(id).map(read)
+    }
+
     pub fn add(&self, item: T) -> Result<T, StoreError> {
         let mut store = self.lock();
         if store.items.contains_key(&item.id()) {
