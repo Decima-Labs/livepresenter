@@ -1,7 +1,7 @@
 #!/bin/bash
 # Proves: Stores macros through `macro add` that show words, start and reset a timer and put up and clear a message,
-# runs each with `macro run` and reads the live state after. A step that is refused stops the macro, answering with
-# that step's own problem and its number while the steps before it stay done; a macro that isn't stored or was deleted
+# runs each with `macro run` and reads the live state after. A step that is refused is reported with its number and
+# the remaining steps still run; a macro that isn't stored or was deleted
 # exits 3. A macro that runs a macro, has no commands or more than 32, a bidi or invisible name, a repeated key, an
 # unknown field or command, or another id in an update is refused with 422, quoting nothing it was sent.
 # A token that may not run a macro's steps can't store that macro, or point a song's slide, a playlist item, a bundle or a
@@ -16,7 +16,7 @@
 # Paths: ^crates/mcp/
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
-usage="usage: scripts/verify/macros.sh [--bin <dir>]: launches the built engine on a scratch home, stores macros through the CLI that show words, start and reset a timer and put up and clear a message, runs them and reads the live state, and proves a refused step stops the rest, bad macros, unscoped tokens, an unarmed and an armed assistant over MCP, a deleted macro, a hand-written macros file and a restart are handled"
+usage="usage: scripts/verify/macros.sh [--bin <dir>]: launches the built engine on a scratch home, stores macros through the CLI that show words, start and reset a timer and put up and clear a message, runs them and reads the live state, and proves a refused step is reported and the rest still run, bad macros, unscoped tokens, an unarmed and an armed assistant over MCP, a deleted macro, a hand-written macros file and a restart are handled"
 bin="target/debug"
 while [ "$#" -gt 0 ]; do
   case "$1" in
@@ -124,10 +124,10 @@ seen="$(live after-worship)"
 [ "$seen" = "-|-|-" ] && ok "a macro cleared the words, reset the timer and took the message down ($seen)" || fail "after the worship macro the live state is $seen"
 
 store stops "Stops" '[{"area":"live","type":"show_text","text":"Before"},{"area":"live","type":"start_timer","timer":"nowhere"},{"area":"live","type":"show_text","text":"After"}]'
-expect run-stops 3 "step 2 of 3 (live_start_timer)" "a macro whose second step names no timer exits 3 and says which step" macro run stops
-grep -qF "(timer_not_found)" "$evidence/run-stops.err" && ok "the refused step's own problem comes back" || fail "the refused step's problem: $(head -c 300 "$evidence/run-stops.err")"
+expect run-stops 1 "step 2 of 3 (live_start_timer)" "a macro whose second step names no timer reports that step" macro run stops
+grep -qF "no timer is called nowhere" "$evidence/run-stops.err" && ok "the refused step's own problem comes back" || fail "the refused step's problem: $(head -c 300 "$evidence/run-stops.err")"
 seen="$(live after-stops)"
-[ "$seen" = "Before|-|-" ] && ok "the step before the refused one stays done and the one after never ran ($seen)" || fail "after a refused step the live state is $seen"
+[ "$seen" = "After|-|-" ] && ok "the remaining steps still ran after the refused one ($seen)" || fail "after a refused step the live state is $seen"
 setup_to "$files/stdin" printf '%s' '[{"area":"live","type":"show_text","text":"After"}]'
 expect update-stops 0 '"name":"Stops fixed"' "macro update replaces a macro's name and commands" macro update stops "Stops fixed"
 : > "$files/stdin"
@@ -135,7 +135,16 @@ expect update-stops 0 '"name":"Stops fixed"' "macro update replaces a macro's na
 seen="$(live after-update)"
 [ "$seen" = "After|-|-" ] && ok "the updated macro runs its new commands, not its old ones ($seen)" || fail "after the updated macro the live state is $seen"
 store plays "Plays" '[{"area":"live","type":"clear"},{"area":"live","type":"play"}]'
-expect run-plays 4 "step 2 of 2 (live_play)" "a macro playing with no video live is refused at that step (exit 4)" macro run plays
+expect run-plays 1 "step 2 of 2 (live_play)" "a macro playing with no video live reports that step" macro run plays
+store twice "Twice" '[{"area":"live","type":"start_timer","timer":"nowhere"},{"area":"live","type":"play"},{"area":"live","type":"show_text","text":"Still"}]'
+expect run-twice 1 "step 1 of 3 (live_start_timer)" "a macro with two refused steps names the first" macro run twice
+python3 -I -c 'import sys; t=open(sys.argv[1]).read(); a=t.find("step 1 of 3 (live_start_timer)"); b=t.find("step 2 of 3 (live_play)"); sys.exit(0 if 0 <= a < b else 1)' "$evidence/run-twice.err" && ok "both refused steps are named in order" || fail "the refused steps: $(head -c 300 "$evidence/run-twice.err")"
+seen="$(live after-twice)"
+[ "$seen" = "Still|-|-" ] && ok "the step after two refused ones still ran ($seen)" || fail "after two refused steps the live state is $seen"
+store roll "Roll" '[{"area":"live","type":"start_recording"},{"area":"live","type":"show_text","text":"After record"}]'
+expect run-roll 1 "step 1 of 2 (live_start_recording)" "a macro whose recording step fails reports that step" macro run roll
+seen="$(live after-roll)"
+[ "$seen" = "After record|-|-" ] && ok "the step after a failed recording still ran ($seen)" || fail "after a failed recording the live state is $seen"
 expect run-missing 3 "(macro_not_found)" "running a macro that isn't stored exits 3" macro run nowhere
 
 port="$(field "$home/engine.json" port)"
@@ -311,7 +320,7 @@ text = lambda i: r[i]["result"]["content"][0]["text"]
 error = lambda i: r[i]["result"].get("isError") is True
 checks = [
     {"macros", "live_run_macro"} <= tools,
-    [m["id"] for m in json.loads(text(2))["macros"]] == ["plays", "speaking", "stops", "used", "worship"],
+    [m["id"] for m in json.loads(text(2))["macros"]] == ["plays", "roll", "speaking", "stops", "twice", "used", "worship"],
     [t["timer"] for t in json.loads(text(3)).get("timers", [])] == ["speaking"],
     error(4) and "macro_not_found" in text(4),
     not json.loads(text(5)).get("timers"),

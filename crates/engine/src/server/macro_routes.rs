@@ -6,7 +6,6 @@ use std::sync::Arc;
 
 use axum::extract::rejection::{JsonRejection, PathRejection};
 use axum::extract::{Extension, Path, State};
-use axum::http::header::CONTENT_TYPE;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{get, post, put};
 use axum::{Json, Router};
@@ -45,11 +44,6 @@ pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
         )
 }
 
-/// Runs a stored macro's commands in order with the turn held throughout, so no other command
-/// lands between them, stopping at the first that is refused. Every step is checked against the
-/// caller's token before the first runs, so a missing scope runs none of them. A step that shows
-/// a camera, or starts or stops a recording or the stream, lets the turn go meanwhile, then takes it
-/// again for any steps after.
 pub(super) async fn run(
     shared: Shared,
     caller: &Caller,
@@ -97,8 +91,6 @@ pub(super) fn unpointable(
     })
 }
 
-/// Runs a macro's commands in order, for `by`, stopping at the first that is refused. The slides
-/// they put up run no macros of their own. `turn` is shared so a camera start can let it go.
 pub(super) fn steps<'a>(
     shared: &'a Shared,
     stored: &'a Macro,
@@ -108,56 +100,68 @@ pub(super) fn steps<'a>(
     Box::pin(cue_macros::stepping(async move {
         let steps = stored.commands.commands();
         let mut last = None;
+        let mut failed = Vec::new();
         for (index, command) in steps.iter().enumerate() {
             let operation = command.kind().operation().id;
             tracing::info!(r#macro = %stored.id, step = index + 1, command = operation, token = by, "macro step");
+            if matches!(command, Command::Live(LiveCmd::RunMacro(_))) {
+                failed.push(format!(
+                    "step {} of {} ({operation}) was refused: a macro can't run a macro",
+                    index + 1,
+                    steps.len()
+                ));
+                reclaim(shared, &turn).await;
+                continue;
+            }
             let response = performed(shared, command.clone(), Arc::clone(&turn)).await;
-            if !response.status().is_success() {
-                return step_refused(response, index + 1, steps.len(), operation).await;
+            if response.status().is_success() {
+                last = Some(response);
+            } else {
+                let (code, detail) = problem_of(response).await;
+                if matches!(
+                    code,
+                    ProblemCode::RendererTimeout
+                        | ProblemCode::ShuttingDown
+                        | ProblemCode::Following
+                ) {
+                    reclaim(shared, &turn).await;
+                    failed.push(format!(
+                        "step {} of {} ({operation}) stopped the macro: {detail}; the remaining steps didn't run",
+                        index + 1,
+                        steps.len()
+                    ));
+                    return problem(ProblemCode::MacroStopped, &failed.join("; "));
+                }
+                failed.push(format!(
+                    "step {} of {} ({operation}) was refused: {detail}",
+                    index + 1,
+                    steps.len()
+                ));
             }
             reclaim(shared, &turn).await;
-            last = Some(response);
         }
-        last.unwrap_or_else(|| problem(ProblemCode::MacroStopped, "the macro has no commands"))
+        if failed.is_empty() {
+            last.unwrap_or_else(|| problem(ProblemCode::MacroStopped, "the macro has no commands"))
+        } else {
+            problem(ProblemCode::MacroStopped, &failed.join("; "))
+        }
     }))
 }
 
 /// Why a macro's answer says it stopped.
 pub(super) async fn refusal(response: Response) -> String {
+    problem_of(response).await.1
+}
+
+async fn problem_of(response: Response) -> (ProblemCode, String) {
     let bytes = axum::body::to_bytes(response.into_body(), STEP_PROBLEM_BYTES).await;
     bytes
         .ok()
         .and_then(|bytes| serde_json::from_slice::<Problem>(&bytes).ok())
-        .map_or_else(|| "see the engine log".to_owned(), |problem| problem.detail)
-}
-
-/// The refused step's own problem, its detail saying which step it was.
-async fn step_refused(response: Response, step: usize, steps: usize, operation: &str) -> Response {
-    let status = response.status();
-    let bytes = axum::body::to_bytes(response.into_body(), STEP_PROBLEM_BYTES).await;
-    let Some(mut body) = bytes
-        .ok()
-        .and_then(|bytes| serde_json::from_slice::<serde_json::Value>(&bytes).ok())
-    else {
-        return problem(ProblemCode::MacroStopped, "see the engine log");
-    };
-    let detail = body
-        .get("detail")
-        .and_then(serde_json::Value::as_str)
-        .unwrap_or_default()
-        .to_owned();
-    let detail = format!(
-        "step {step} of {steps} ({operation}) was refused, and the steps before it stay done: {detail}"
-    );
-    if let Some(fields) = body.as_object_mut() {
-        fields.insert("detail".into(), detail.into());
-    }
-    let mut answer = (status, Json(body)).into_response();
-    answer.headers_mut().insert(
-        CONTENT_TYPE,
-        axum::http::HeaderValue::from_static(Problem::CONTENT_TYPE),
-    );
-    answer
+        .map_or(
+            (ProblemCode::MacroStopped, "see the engine log".to_owned()),
+            |problem| (problem.code, problem.detail),
+        )
 }
 
 fn not_found(id: &MacroId) -> Response {
