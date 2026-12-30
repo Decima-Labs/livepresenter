@@ -52,6 +52,7 @@ const app = {
   themes: [],
   themeId: null,
   live: null,
+  timeline: null,
   sending: false,
   polling: false,
   themesLoading: false,
@@ -8505,6 +8506,7 @@ async function step(delta) {
   if (!was || $(delta > 0 ? "#nextBtn" : "#backBtn").disabled) return;
   $("#moves").open = false;
   const at = delta > 0 && app.record ? await trackTime() : null;
+  const timelineAt = typeof tl !== "undefined" && tl.recording ? await engineTime() : null;
   const landed = app.soundAt;
   const refused = await send({ area: "live", type: delta > 0 ? "next" : "back" });
   if (refused?.code === "last_slide" && liveCue()) return endClear();
@@ -8518,6 +8520,7 @@ async function step(delta) {
   }
   const live = liveCue();
   keepTime(was, live, at);
+  if (typeof keepTimelineStep === "function") await keepTimelineStep(was, live, timelineAt);
   if (live?.from && (cueKey(live.cue) !== cueKey(was.cue) || !sameJson(live.from, was.from)) && app.pick.kind === "cue") pickCue(live.cue, live.from);
   if (live?.slide.kind === "video" && !app.video?.playing) send({ area: "live", type: "play" });
   const skipped = skippedBetween(was.from, live?.from);
@@ -8763,6 +8766,7 @@ function took(state) {
   if ((state?.live && state.live.type !== "nothing" && wentUp(state.live) !== wentUp(app.live)) || (state && wentUpBeside(state))) dropPlUndo();
   const from = liveCue()?.from;
   app.live = state?.live ?? null;
+  app.timeline = state?.timeline ?? null;
   app.background = state?.background ?? null;
   app.message = state?.message ?? null;
   app.prop = state?.prop ?? null;
