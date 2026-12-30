@@ -60,6 +60,7 @@ objc2-app-kit = { version = "0.3", default-features = false, features = ["NSAppl
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["CGDirectDisplay", "CGDisplayConfiguration", "CGError", "CGEvent", "CGEventTypes", "CGRemoteOperation", "libc"] }
 objc2-foundation = { version = "0.3", default-features = false, features = ["NSArray", "NSDictionary", "NSString", "NSValue"] }
 security-framework = "3"
+whisper-rs = { workspace = true, features = ["metal"] }
 
 [lints]
 workspace = true
