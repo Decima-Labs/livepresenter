@@ -4,7 +4,8 @@
 use std::collections::BTreeMap;
 use std::fmt::Display;
 use std::path::PathBuf;
-use std::sync::{Mutex, MutexGuard, PoisonError};
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Mutex, MutexGuard, PoisonError, RwLock, RwLockReadGuard, RwLockWriteGuard};
 
 use anyhow::{Context, Result, bail};
 use serde::de::{DeserializeOwned, MapAccess, Visitor};
@@ -30,7 +31,9 @@ pub trait Shelved: Clone + std::fmt::Debug + Serialize + DeserializeOwned {
 #[derive(Debug)]
 pub struct Shelf<T: Shelved> {
     path: PathBuf,
-    store: Mutex<Store<T>>,
+    store: RwLock<Store<T>>,
+    saving: Mutex<()>,
+    generation: AtomicU64,
 }
 
 #[derive(Debug)]
@@ -73,43 +76,69 @@ impl<T: Shelved> Shelf<T> {
         };
         Ok(Self {
             path,
-            store: Mutex::new(Store {
+            store: RwLock::new(Store {
                 items,
                 on_disk: on_disk.as_deref().map(digest_bytes),
                 unsaved: false,
             }),
+            saving: Mutex::new(()),
+            generation: AtomicU64::new(1),
         })
     }
 
+    #[must_use]
+    pub fn generation(&self) -> u64 {
+        self.generation.load(Ordering::Acquire)
+    }
+
+    fn bump(&self) {
+        self.generation.fetch_add(1, Ordering::AcqRel);
+    }
+
     pub fn all(&self) -> Vec<T> {
-        self.lock().items.values().cloned().collect()
+        self.read().items.values().cloned().collect()
     }
 
     pub fn find(&self, id: &T::Id) -> Option<T> {
-        self.lock().items.get(id).cloned()
+        self.read().items.get(id).cloned()
     }
 
     pub fn add(&self, item: T) -> Result<T, StoreError> {
-        let mut store = self.lock();
-        if store.items.contains_key(&item.id()) {
+        let _saving = self.saving();
+        if self.read().items.contains_key(&item.id()) {
             return Err(StoreError::Exists(format!(
                 "a {} called {} already exists; delete it first, or pick another id",
                 T::NOUN,
                 item.id()
             )));
         }
-        if store.items.len() >= T::MAX {
+        if self.read().items.len() >= T::MAX {
             return Err(full::<T>());
         }
-        self.put(&mut store, item)
+        self.put(item).map(|(item, _)| item)
+    }
+
+    pub(crate) fn add_counted(&self, item: T) -> Result<(T, u64), StoreError> {
+        let _saving = self.saving();
+        if self.read().items.contains_key(&item.id()) {
+            return Err(StoreError::Exists(format!(
+                "a {} called {} already exists; delete it first, or pick another id",
+                T::NOUN,
+                item.id()
+            )));
+        }
+        if self.read().items.len() >= T::MAX {
+            return Err(full::<T>());
+        }
+        self.put(item)
     }
 
     pub fn update(&self, item: T) -> Result<T, StoreError> {
-        let mut store = self.lock();
-        if !store.items.contains_key(&item.id()) {
+        let _saving = self.saving();
+        if !self.read().items.contains_key(&item.id()) {
             return Err(unknown::<T>(&item.id()));
         }
-        self.put(&mut store, item)
+        self.put(item).map(|(item, _)| item)
     }
 
     /// Changes the item in place; `change` refusing leaves it as it was.
@@ -118,22 +147,43 @@ impl<T: Shelved> Shelf<T> {
         id: &T::Id,
         change: impl FnOnce(&mut T) -> Result<(), StoreError>,
     ) -> Result<T, StoreError> {
-        let mut store = self.lock();
-        let mut item = store
+        let _saving = self.saving();
+        let mut item = self
+            .read()
             .items
             .get(id)
             .cloned()
             .ok_or_else(|| unknown::<T>(id))?;
         change(&mut item)?;
-        self.put(&mut store, item)
+        self.put(item).map(|(item, _)| item)
+    }
+
+    pub(crate) fn change_counted(
+        &self,
+        id: &T::Id,
+        change: impl FnOnce(&mut T) -> Result<(), StoreError>,
+    ) -> Result<(T, u64), StoreError> {
+        let _saving = self.saving();
+        let mut item = self
+            .read()
+            .items
+            .get(id)
+            .cloned()
+            .ok_or_else(|| unknown::<T>(id))?;
+        change(&mut item)?;
+        self.put(item)
     }
 
     pub fn delete(&self, id: &T::Id) -> Result<T, StoreError> {
-        let mut store = self.lock();
-        let mut items = store.items.clone();
+        self.delete_counted(id).map(|(item, _)| item)
+    }
+
+    pub(crate) fn delete_counted(&self, id: &T::Id) -> Result<(T, u64), StoreError> {
+        let _saving = self.saving();
+        let mut items = self.read().items.clone();
         let deleted = items.remove(id).ok_or_else(|| unknown::<T>(id))?;
-        self.save(&mut store, items)?;
-        Ok(deleted)
+        let generation = self.save(items)?;
+        Ok((deleted, generation))
     }
 
     /// Puts in or takes out what another engine synced, only if the item is still as this engine
@@ -145,7 +195,8 @@ impl<T: Shelved> Shelf<T> {
         expected: Option<&str>,
         new: Option<T>,
     ) -> Result<(), StoreError> {
-        let mut store = self.lock();
+        let _saving = self.saving();
+        let mut store = self.write();
         let held = store.items.get(id);
         if held.map(digest_of).as_deref() != expected {
             return Err(StoreError::Exists(format!("{id} changed here meanwhile")));
@@ -153,6 +204,7 @@ impl<T: Shelved> Shelf<T> {
         let Some(item) = new else {
             store.items.remove(id);
             store.unsaved = true;
+            self.bump();
             return Ok(());
         };
         if &item.id() != id {
@@ -166,44 +218,56 @@ impl<T: Shelved> Shelf<T> {
         }
         store.items.insert(item.id(), item);
         store.unsaved = true;
+        self.bump();
         Ok(())
     }
 
     /// Saves the changes `replace_synced` holds in memory.
     pub fn keep_synced(&self) -> Result<(), StoreError> {
-        let mut store = self.lock();
-        if !store.unsaved {
+        let _saving = self.saving();
+        if !self.read().unsaved {
             return Ok(());
         }
-        let items = store.items.clone();
-        self.save(&mut store, items)
+        let items = self.read().items.clone();
+        self.save(items).map(drop)
     }
 
-    fn put(&self, store: &mut Store<T>, item: T) -> Result<T, StoreError> {
+    fn put(&self, item: T) -> Result<(T, u64), StoreError> {
         if let Some(fault) = item.fault() {
             return Err(StoreError::Invalid(fault));
         }
-        let mut items = store.items.clone();
+        let mut items = self.read().items.clone();
         items.insert(item.id(), item.clone());
-        self.save(store, items)?;
-        Ok(item)
+        let generation = self.save(items)?;
+        Ok((item, generation))
     }
 
-    fn save(&self, store: &mut Store<T>, items: BTreeMap<T::Id, T>) -> Result<(), StoreError> {
+    fn save(&self, items: BTreeMap<T::Id, T>) -> Result<u64, StoreError> {
         let bytes = file_bytes(&items).map_err(StoreError::Save)?;
         if bytes.len() as u64 > STORE_MAX_BYTES {
             return Err(full::<T>());
         }
-        let digest = replace_own_file(&self.path, store.on_disk.as_deref(), &bytes)
-            .map_err(StoreError::Save)?;
+        let on_disk = self.read().on_disk.clone();
+        let digest =
+            replace_own_file(&self.path, on_disk.as_deref(), &bytes).map_err(StoreError::Save)?;
+        let mut store = self.write();
         store.on_disk = Some(digest);
         store.items = items;
         store.unsaved = false;
-        Ok(())
+        self.bump();
+        Ok(self.generation())
     }
 
-    fn lock(&self) -> MutexGuard<'_, Store<T>> {
-        self.store.lock().unwrap_or_else(PoisonError::into_inner)
+    fn read(&self) -> RwLockReadGuard<'_, Store<T>> {
+        self.store.read().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn write(&self) -> RwLockWriteGuard<'_, Store<T>> {
+        self.store.write().unwrap_or_else(PoisonError::into_inner)
+    }
+
+    fn saving(&self) -> MutexGuard<'_, ()> {
+        self.saving.lock().unwrap_or_else(PoisonError::into_inner)
     }
 }
 
@@ -232,9 +296,9 @@ fn full<T: Shelved>() -> StoreError {
     ))
 }
 
-impl<T: Shelved + Send> crate::backups::Kept for Shelf<T>
+impl<T: Shelved + Send + Sync> crate::backups::Kept for Shelf<T>
 where
-    T::Id: Send,
+    T::Id: Send + Sync,
 {
     fn file_name(&self) -> &str {
         self.path
@@ -244,7 +308,7 @@ where
     }
 
     fn snapshot(&self) -> Result<Vec<u8>> {
-        file_bytes(&self.lock().items)
+        file_bytes(&self.read().items)
     }
 
     fn check(&self, bytes: &[u8]) -> Result<()> {
@@ -253,8 +317,8 @@ where
 
     fn restore(&self, bytes: &[u8]) -> Result<()> {
         let items = load::<T>(bytes)?;
-        let mut store = self.lock();
-        self.save(&mut store, items).map_err(anyhow::Error::from)
+        let _saving = self.saving();
+        self.save(items).map(drop).map_err(anyhow::Error::from)
     }
 }
 

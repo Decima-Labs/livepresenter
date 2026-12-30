@@ -36,6 +36,11 @@ impl Wanted {
         Ok(Self(wanted))
     }
 
+    #[must_use]
+    pub fn words(&self) -> &[String] {
+        &self.0
+    }
+
     /// Whether `text` has a word starting with each wanted word, or holding one written without
     /// spaces.
     pub fn in_text(&self, text: &str) -> bool {
@@ -46,7 +51,7 @@ impl Wanted {
                 .all(|want| ascii_has(text.as_bytes(), want.as_bytes()));
         }
         self.0.iter().all(|want| {
-            let unspaced = want.starts_with(is_unspaced);
+            let unspaced = want.starts_with(unspaced_letter);
             split(text).any(|word| {
                 starts_with(word, want) || unspaced && fold(word).collect::<String>().contains(want)
             })
@@ -69,6 +74,18 @@ fn ascii_has(text: &[u8], want: &[u8]) -> bool {
 
 /// Each word of `text` as a search matches it: in lower case, without apostrophes or accents.
 pub fn folded(text: &str) -> Vec<String> {
+    if text.is_ascii() {
+        return text
+            .split(|c: char| !c.is_ascii_alphanumeric() && c != '\'')
+            .filter(|word| word.bytes().any(|b| b.is_ascii_alphanumeric()))
+            .map(|word| {
+                word.bytes()
+                    .filter(|&b| b != b'\'')
+                    .map(|b| b.to_ascii_lowercase() as char)
+                    .collect()
+            })
+            .collect();
+    }
     split(text).map(|word| fold(word).collect()).collect()
 }
 
@@ -93,7 +110,7 @@ fn fold(word: &str) -> impl Iterator<Item = char> {
 
 /// Whether a letter is of a script that runs its words together: Thai, Lao, Burmese, Khmer, kana
 /// or Han.
-fn is_unspaced(c: char) -> bool {
+pub fn unspaced_letter(c: char) -> bool {
     matches!(c,
         '\u{E00}'..='\u{EFF}' | '\u{1000}'..='\u{109F}' | '\u{1780}'..='\u{17FF}'
         | '\u{3005}'..='\u{3007}' | '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{4DBF}'
