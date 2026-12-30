@@ -244,7 +244,8 @@ async fn add(
     if !anyway && let Some(refusal) = boxed_video(&shared, &song, None) {
         return refusal;
     }
-    let added = shared.songs.add(song);
+    let songs = Arc::clone(&shared.songs);
+    let added = saved(move || songs.add(song)).await;
     if let Ok(song) = &added {
         tracing::info!(by = caller.id, song = %song.id, "added a song");
     }
@@ -281,7 +282,8 @@ async fn import(
     if let Some(refusal) = refusal(&shared, &caller, [Item::Song(song.id.clone())]).await {
         return refusal;
     }
-    let added = shared.songs.add(song);
+    let songs = Arc::clone(&shared.songs);
+    let added = saved(move || songs.add(song)).await;
     if let Ok(song) = &added {
         tracing::info!(by = caller.id, song = %song.id, "imported a song from SongSelect");
     }
@@ -332,7 +334,8 @@ async fn import_pro(
     if let Some(refusal) = refusal(&shared, &caller, [Item::Song(song.id.clone())]).await {
         return refusal;
     }
-    let added = shared.songs.add(song);
+    let songs = Arc::clone(&shared.songs);
+    let added = saved(move || songs.add(song)).await;
     if let Ok(song) = &added {
         tracing::info!(by = caller.id, song = %song.id, "imported a song from ProPresenter");
     }
@@ -374,7 +377,9 @@ async fn update(
     if !anyway && let Some(refusal) = boxed_video(&shared, &song, shared.songs.find(&id).as_ref()) {
         return refusal;
     }
-    let updated = shared.songs.update(song, was.as_deref());
+    let songs = Arc::clone(&shared.songs);
+    let was = was.clone();
+    let updated = saved(move || songs.update(song, was.as_deref())).await;
     if let Err(StoreError::Exists(changed)) = &updated {
         return problem(ProblemCode::SongChanged, changed);
     }
@@ -394,11 +399,23 @@ async fn delete(
         Ok(id) => id,
         Err(response) => return *response,
     };
-    let deleted = shared.songs.delete(&id);
+    let songs = Arc::clone(&shared.songs);
+    let gone = id.clone();
+    let deleted = saved(move || songs.delete(&gone)).await;
     if deleted.is_ok() {
         tracing::info!(by = caller.id, song = %id, "deleted a song");
     }
     stored(deleted)
+}
+
+async fn saved<T: Send + 'static>(
+    work: impl FnOnce() -> Result<T, StoreError> + Send + 'static,
+) -> Result<T, StoreError> {
+    tokio::task::spawn_blocking(work).await.unwrap_or_else(|error| {
+        Err(StoreError::Save(anyhow::anyhow!(
+            "the save stopped: {error}"
+        )))
+    })
 }
 
 fn stored(outcome: Result<Song, StoreError>) -> Response {

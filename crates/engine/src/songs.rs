@@ -1,5 +1,6 @@
 //! The song library, the playlists and the CCLI usage log, each kept in its own file in the home.
 
+use std::collections::BTreeSet;
 use std::fmt;
 use std::path::Path;
 use std::sync::{Arc, Mutex, OnceLock, PoisonError};
@@ -89,42 +90,38 @@ struct IndexedSong {
     id: SongId,
     title: Label,
     ccli: Option<u32>,
-    named: Vec<String>,
+    named: String,
     slides: Vec<IndexedSlide>,
 }
 
 #[derive(Debug, Clone)]
 struct IndexedSlide {
     at: u32,
-    words: Vec<String>,
-    translation: Option<Vec<String>>,
+    words: String,
+    translation: Option<String>,
 }
 
 impl IndexedSong {
     fn of(song: &Song) -> Self {
-        let mut named = crate::words::folded(&format!(
+        let named = packed(&crate::words::folded(&format!(
             "{} {} {}",
             song.title.as_str(),
             song.ccli.map_or_default(|ccli| ccli.to_string()),
             song.author.as_ref().map_or("", |author| author.as_str()),
-        ));
-        named.shrink_to_fit();
+        )));
         let mut slides = Vec::new();
+        let mut seen = BTreeSet::new();
         let mut at = 0u32;
         let mut visit = |section: &Section| {
+            let first = seen.insert(section.id.clone());
             for (text, translation) in section.slides().zip(section.translated_slides()) {
-                let mut words = crate::words::folded(text);
-                words.shrink_to_fit();
-                let translation = translation.map(|part| {
-                    let mut folded = crate::words::folded(part);
-                    folded.shrink_to_fit();
-                    folded
-                });
-                slides.push(IndexedSlide {
-                    at,
-                    words,
-                    translation,
-                });
+                if first {
+                    slides.push(IndexedSlide {
+                        at,
+                        words: packed(&crate::words::folded(text)),
+                        translation: translation.map(|part| packed(&crate::words::folded(part))),
+                    });
+                }
                 at = at.saturating_add(1);
             }
         };
@@ -187,7 +184,7 @@ struct Found {
     slide: Option<(u32, bool)>,
 }
 
-fn matching(indexed: &[IndexedSong], wanted: &Wanted) -> Vec<Found> {
+fn matching(indexed: &[Arc<IndexedSong>], wanted: &Wanted) -> Vec<Found> {
     let workers = std::thread::available_parallelism()
         .map_or(1, std::num::NonZeroUsize::get)
         .min(4);
@@ -208,7 +205,7 @@ fn matching(indexed: &[IndexedSong], wanted: &Wanted) -> Vec<Found> {
     })
 }
 
-fn matching_range(indexed: &[IndexedSong], base: usize, wanted: &Wanted) -> Vec<Found> {
+fn matching_range(indexed: &[Arc<IndexedSong>], base: usize, wanted: &Wanted) -> Vec<Found> {
     indexed
         .iter()
         .enumerate()
@@ -225,10 +222,19 @@ fn matching_range(indexed: &[IndexedSong], base: usize, wanted: &Wanted) -> Vec<
         .collect()
 }
 
-fn words_have(have: &[String], wanted: &Wanted) -> bool {
+fn packed(words: &[String]) -> String {
+    let mut words = words.to_vec();
+    words.sort();
+    words.dedup();
+    let mut packed = words.join(" ");
+    packed.shrink_to_fit();
+    packed
+}
+
+fn words_have(have: &str, wanted: &Wanted) -> bool {
     wanted.words().iter().all(|want| {
         let unspaced = want.starts_with(crate::words::unspaced_letter);
-        have.iter()
+        have.split(' ')
             .any(|word| word.starts_with(want) || unspaced && word.contains(want))
     })
 }
@@ -269,7 +275,7 @@ pub struct Songs {
     pub(crate) merges: Shelf<crate::merge::MergeRecord>,
     /// Told of each change to a playlist, so one linked to a plan stays in step with it.
     pub(crate) planning_center: OnceLock<Arc<PlanningCenter>>,
-    search: Mutex<(u64, Arc<Vec<IndexedSong>>)>,
+    search: Mutex<(u64, Arc<Vec<Arc<IndexedSong>>>)>,
 }
 
 impl Shelved for Song {
@@ -431,8 +437,8 @@ impl Songs {
     }
 
     pub fn add(&self, song: Song) -> Result<Song, StoreError> {
-        let song = self.library.add(song)?;
-        self.patch_search(&song.id);
+        let (song, generation) = self.library.add_counted(song)?;
+        self.patch_search(&song.id, generation);
         Ok(song)
     }
 
@@ -440,7 +446,7 @@ impl Songs {
     /// nor already `song`, so a change made meanwhile is never lost.
     pub fn update(&self, song: Song, was: Option<&str>) -> Result<Song, StoreError> {
         let id = song.id.clone();
-        let song = self.library.change(&id, |held| {
+        let (song, generation) = self.library.change_counted(&id, |held| {
             if was.is_some_and(|was| digest_of(held) != was) && *held != song {
                 return Err(StoreError::Exists(format!(
                     "{} was changed since it was read; read it again and make the change to that",
@@ -450,13 +456,13 @@ impl Songs {
             *held = song;
             Ok(())
         })?;
-        self.patch_search(&id);
+        self.patch_search(&id, generation);
         Ok(song)
     }
 
     pub fn delete(&self, id: &SongId) -> Result<Song, StoreError> {
-        let song = self.library.delete(id)?;
-        self.patch_search(id);
+        let (song, generation) = self.library.delete_counted(id)?;
+        self.patch_search(id, generation);
         Ok(song)
     }
 
@@ -536,43 +542,54 @@ impl Songs {
     pub fn find_words(&self, wanted: &Wanted, limit: usize) -> SongHits {
         let indexed = self.indexed();
         let mut found = matching(&indexed, wanted);
-        found.sort_by(|a, b| (!a.named, &a.title).cmp(&(!b.named, &b.title)));
-        let more = found.len() > limit;
-        SongHits {
-            hits: found
-                .into_iter()
-                .take(limit)
-                .filter_map(|found| {
-                    let song = indexed.get(found.at)?;
-                    let (slide, words) = match found.slide {
-                        Some((at, translated)) => (
-                            Some(at),
-                            self.find(&song.id)
-                                .and_then(|held| IndexedSong::slide_text(&held, at, translated)),
-                        ),
-                        None => (None, None),
-                    };
-                    Some(SongHit {
-                        song: song.id.clone(),
-                        title: song.title.clone(),
-                        ccli: song.ccli,
-                        slide,
-                        words,
-                    })
-                })
-                .collect(),
-            more,
+        found.sort_by(|a, b| {
+            (!a.named, &a.title, indexed.get(a.at).map(|song| &song.id)).cmp(&(
+                !b.named,
+                &b.title,
+                indexed.get(b.at).map(|song| &song.id),
+            ))
+        });
+        let mut hits = Vec::new();
+        for found in found {
+            let Some(song) = indexed.get(found.at) else {
+                continue;
+            };
+            let Some(held) = self.find(&song.id) else {
+                continue;
+            };
+            let (slide, words) = match found.slide {
+                Some((at, translated)) => (
+                    Some(at),
+                    IndexedSong::slide_text(&held, at, translated),
+                ),
+                None => (None, None),
+            };
+            hits.push(SongHit {
+                song: song.id.clone(),
+                title: song.title.clone(),
+                ccli: song.ccli,
+                slide,
+                words,
+            });
+            if hits.len() > limit {
+                break;
+            }
         }
+        let more = hits.len() > limit;
+        hits.truncate(limit);
+        SongHits { hits, more }
     }
 
     pub(crate) fn warm_search(&self) {
         let _ = self.indexed();
     }
 
-    fn patch_search(&self, id: &SongId) {
+    fn patch_search(&self, id: &SongId, generation: u64) {
         let mut cache = self.search.lock().unwrap_or_else(PoisonError::into_inner);
-        let generation = self.library.generation();
-        if cache.0 == 0 || cache.0.saturating_add(1) != generation {
+        if cache.0 == 0
+            || cache.0.saturating_add(1) != generation
+            || self.library.generation() != generation
+        {
             return;
         }
         let songs = Arc::make_mut(&mut cache.1);
@@ -580,21 +597,20 @@ impl Songs {
             Some(song) => {
                 let indexed = IndexedSong::of(&song);
                 if let Some(slot) = songs.iter_mut().find(|held| held.id == *id) {
-                    *slot = indexed;
+                    *slot = Arc::new(indexed);
                 } else {
-                    songs.push(indexed);
+                    songs.push(Arc::new(indexed));
                 }
             }
             None => songs.retain(|held| held.id != *id),
         }
         if self.library.generation() != generation {
-            cache.0 = 0;
             return;
         }
         cache.0 = generation;
     }
 
-    fn indexed(&self) -> Arc<Vec<IndexedSong>> {
+    fn indexed(&self) -> Arc<Vec<Arc<IndexedSong>>> {
         let mut cache = self.search.lock().unwrap_or_else(PoisonError::into_inner);
         loop {
             let generation = self.library.generation();
@@ -605,7 +621,10 @@ impl Songs {
             if self.library.generation() != generation {
                 continue;
             }
-            let built = songs.iter().map(IndexedSong::of).collect::<Vec<_>>();
+            let built = songs
+                .iter()
+                .map(|song| Arc::new(IndexedSong::of(song)))
+                .collect::<Vec<_>>();
             if self.library.generation() != generation {
                 continue;
             }

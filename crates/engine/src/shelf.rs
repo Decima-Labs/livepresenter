@@ -115,6 +115,21 @@ impl<T: Shelved> Shelf<T> {
         if self.read().items.len() >= T::MAX {
             return Err(full::<T>());
         }
+        self.put(item).map(|(item, _)| item)
+    }
+
+    pub(crate) fn add_counted(&self, item: T) -> Result<(T, u64), StoreError> {
+        let _saving = self.saving();
+        if self.read().items.contains_key(&item.id()) {
+            return Err(StoreError::Exists(format!(
+                "a {} called {} already exists; delete it first, or pick another id",
+                T::NOUN,
+                item.id()
+            )));
+        }
+        if self.read().items.len() >= T::MAX {
+            return Err(full::<T>());
+        }
         self.put(item)
     }
 
@@ -123,7 +138,7 @@ impl<T: Shelved> Shelf<T> {
         if !self.read().items.contains_key(&item.id()) {
             return Err(unknown::<T>(&item.id()));
         }
-        self.put(item)
+        self.put(item).map(|(item, _)| item)
     }
 
     /// Changes the item in place; `change` refusing leaves it as it was.
@@ -140,15 +155,35 @@ impl<T: Shelved> Shelf<T> {
             .cloned()
             .ok_or_else(|| unknown::<T>(id))?;
         change(&mut item)?;
+        self.put(item).map(|(item, _)| item)
+    }
+
+    pub(crate) fn change_counted(
+        &self,
+        id: &T::Id,
+        change: impl FnOnce(&mut T) -> Result<(), StoreError>,
+    ) -> Result<(T, u64), StoreError> {
+        let _saving = self.saving();
+        let mut item = self
+            .read()
+            .items
+            .get(id)
+            .cloned()
+            .ok_or_else(|| unknown::<T>(id))?;
+        change(&mut item)?;
         self.put(item)
     }
 
     pub fn delete(&self, id: &T::Id) -> Result<T, StoreError> {
+        self.delete_counted(id).map(|(item, _)| item)
+    }
+
+    pub(crate) fn delete_counted(&self, id: &T::Id) -> Result<(T, u64), StoreError> {
         let _saving = self.saving();
         let mut items = self.read().items.clone();
         let deleted = items.remove(id).ok_or_else(|| unknown::<T>(id))?;
-        self.save(items)?;
-        Ok(deleted)
+        let generation = self.save(items)?;
+        Ok((deleted, generation))
     }
 
     /// Puts in or takes out what another engine synced, only if the item is still as this engine
@@ -194,20 +229,20 @@ impl<T: Shelved> Shelf<T> {
             return Ok(());
         }
         let items = self.read().items.clone();
-        self.save(items)
+        self.save(items).map(drop)
     }
 
-    fn put(&self, item: T) -> Result<T, StoreError> {
+    fn put(&self, item: T) -> Result<(T, u64), StoreError> {
         if let Some(fault) = item.fault() {
             return Err(StoreError::Invalid(fault));
         }
         let mut items = self.read().items.clone();
         items.insert(item.id(), item.clone());
-        self.save(items)?;
-        Ok(item)
+        let generation = self.save(items)?;
+        Ok((item, generation))
     }
 
-    fn save(&self, items: BTreeMap<T::Id, T>) -> Result<(), StoreError> {
+    fn save(&self, items: BTreeMap<T::Id, T>) -> Result<u64, StoreError> {
         let bytes = file_bytes(&items).map_err(StoreError::Save)?;
         if bytes.len() as u64 > STORE_MAX_BYTES {
             return Err(full::<T>());
@@ -220,7 +255,7 @@ impl<T: Shelved> Shelf<T> {
         store.items = items;
         store.unsaved = false;
         self.bump();
-        Ok(())
+        Ok(self.generation())
     }
 
     fn read(&self) -> RwLockReadGuard<'_, Store<T>> {
@@ -283,7 +318,7 @@ where
     fn restore(&self, bytes: &[u8]) -> Result<()> {
         let items = load::<T>(bytes)?;
         let _saving = self.saving();
-        self.save(items).map_err(anyhow::Error::from)
+        self.save(items).map(drop).map_err(anyhow::Error::from)
     }
 }
 
