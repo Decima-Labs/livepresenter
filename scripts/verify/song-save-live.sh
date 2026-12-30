@@ -1,16 +1,21 @@
 #!/bin/bash
 # Proves: With a library of 10,000 made-up songs, saving one song does not stall putting another song live.
-# The save still finishes and the edited song is kept; a cue that starts while the save is writing answers
-# within 250 ms, where holding the library lock through the write made that cue wait for the whole save.
+# The save still finishes and the edited song is kept on disk; several cues that start and finish while that save
+# is writing each answer within 250 ms, and the save itself takes well over that budget. A cue with the library idle
+# stays within the same budget. After a songs.json edited outside the engine, a save is refused, the engine still
+# shows the song it held, and the outside edit stays on disk.
 # Paths: ^crates/engine/src/shelf\.rs$
 # Paths: ^crates/engine/src/songs\.rs$
 # Paths: ^scripts/verify/make_library\.py$
+# Runs alone: it times itself against the wall clock, so a loop beside it would slow it past its budget
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 loop=song-save-live
-usage="usage: scripts/verify/song-save-live.sh [--bin <dir>]: starts the built engine on a scratch home holding 10,000 made-up songs, saves one song, and proves a cue of another song that starts during that save answers within 250 ms and the save is kept"
+usage="usage: scripts/verify/song-save-live.sh [--bin <dir>]: starts the built engine on a scratch home holding 10,000 made-up songs, saves one song, and proves several cues of another song that start and finish during that save each answer within 250 ms, that the save takes well over that budget, that the notes are on disk, and that a save after an outside edit is refused without losing either copy"
 bin="target/debug"
 budget_ms=250
+save_floor_ms=$((budget_ms * 2))
+need_during=3
 while [ "$#" -gt 0 ]; do
   case "$1" in
     --bin) bin="${2:?--bin needs a folder}"; shift 2 ;;
@@ -35,11 +40,13 @@ export LIVEPRESENTER_HOME="$home"
 log="$evidence/steps.log"
 failures=0
 engine_pid=""
+update_pid=""
 
 note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 cleanup() {
+  [ -z "$update_pid" ] || kill "$update_pid" 2>/dev/null
   stop_pid "$engine_pid"
   rm -rf "${home:?}"
 }
@@ -55,40 +62,83 @@ setup python3 -I "$root/scripts/verify/make_library.py" "$home" 10000 2
 engine_pid=$!
 wait_engine "$engine_pid" "$home" && ok "the engine started with 10,000 songs (pid $engine_pid)" \
   || { fail "the engine never started: $(tail -3 "$evidence/engine.log")"; exit 1; }
-wait_for "the start-up backup to finish" 'grep -q "backed up the library" "$evidence/engine.log"' 'tail -5 "$evidence/engine.log"'
+wait_for --within 30 "the start-up backup to finish" 'grep -q "backed up the library" "$evidence/engine.log"' 'tail -5 "$evidence/engine.log"' \
+  || { fail "the start-up backup never finished: $(tail -5 "$evidence/engine.log")"; exit 1; }
 
 now_ms() { python3 -I -c 'import time; print(int(time.time() * 1000))'; }
-"$cli" song show song-00000 > "$evidence/song.json" 2>> "$log" || { fail "song show: $(tail -3 "$log")"; exit 1; }
+timeout 15 "$cli" song show song-00000 > "$evidence/song.json" 2>> "$log" || { fail "song show: $(tail -3 "$log")"; exit 1; }
 setup python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["notes"]="saved during a live cue"; json.dump(s, open(sys.argv[1], "w"))' "$evidence/song.json"
 
 cue_ms() {
   local start end
   start="$(now_ms)"
-  "$cli" live cue '{"kind":"song","song":"song-00001"}' > /dev/null 2>> "$log" || return 1
+  timeout 10 "$cli" live cue '{"kind":"song","song":"song-00001"}' > /dev/null 2>> "$log" || return 1
   end="$(now_ms)"
   echo $((end - start))
 }
 
 before="$(cue_ms)" || fail "the baseline cue failed"
-[ -n "$before" ] && ok "a cue with the library idle took ${before} ms" || fail "the baseline cue gave no time"
+[ -n "$before" ] && [ "$before" -le "$budget_ms" ] && ok "a cue with the library idle took ${before} ms (budget ${budget_ms})" \
+  || fail "a cue with the library idle took ${before:-no} ms, over the ${budget_ms} ms budget"
 
 setup_to "$evidence/update.code" printf ''
-("$cli" song update "$evidence/song.json" > "$evidence/update.out" 2> "$evidence/update.err"; echo $? > "$evidence/update.code") &
+save_start="$(now_ms)"
+(timeout 30 "$cli" song update "$evidence/song.json" > "$evidence/update.out" 2> "$evidence/update.err"; echo $? > "$evidence/update.code") &
 update_pid=$!
-wait_for --within 5 "the song save to start" 'kill -0 "$update_pid" 2> /dev/null'
-during="$(cue_ms)" || fail "the cue during the save failed"
-overlap=0
-kill -0 "$update_pid" 2> /dev/null && overlap=1
-wait_for "the song save to finish" '[ -s "$evidence/update.code" ]' 'cat "$evidence/update.err"'
-update_code="$(tr -d '[:space:]' < "$evidence/update.code")"
-[ "$overlap" = 1 ] || fail "the song save finished before the cue returned, so the cue never ran during the write"
-[ "$update_code" = 0 ] && ok "the song save finished" || fail "the song save exited $update_code: $(cat "$evidence/update.err")"
-"$cli" song show song-00000 2>> "$log" | grep -q "saved during a live cue" \
-  && ok "the saved notes are in the song" || fail "the saved notes were lost"
+wait_for --within 10 "the song save to start writing" '[ -e "$home/songs.json.partial" ] || [ -s "$evidence/update.code" ]' 'ls -l "$home"/songs.json*' \
+  || fail "the song save never started writing: $(tail -5 "$evidence/engine.log")"
 
-[ -n "$during" ] && [ "$during" -le "$budget_ms" ] \
-  && ok "a cue that started during the save answered in ${during} ms (budget ${budget_ms})" \
-  || fail "a cue that started during the save took ${during:-no} ms, over the ${budget_ms} ms budget"
+during_n=0
+slowest=0
+cue_deadline=$((SECONDS + 30))
+while kill -0 "$update_pid" 2> /dev/null && [ "$SECONDS" -lt "$cue_deadline" ]; do
+  started_during=0
+  kill -0 "$update_pid" 2> /dev/null && started_during=1
+  took="$(cue_ms)" || { fail "a cue during the save failed"; break; }
+  if [ "$started_during" = 1 ] && kill -0 "$update_pid" 2> /dev/null; then
+    during_n=$((during_n + 1))
+    [ "$took" -gt "$slowest" ] && slowest=$took
+    printf '%s\n' "$took" >> "$evidence/during-ms.txt"
+  fi
+done
+[ "$SECONDS" -lt "$cue_deadline" ] || fail "cues during the save ran past 30 s"
+
+wait_for --within 30 "the song save to finish" '[ -s "$evidence/update.code" ]' 'cat "$evidence/update.err"' \
+  || fail "the song save never finished: $(cat "$evidence/update.err")"
+save_ms=$(( $(now_ms) - save_start ))
+update_code="$(tr -d '[:space:]' < "$evidence/update.code")"
+update_pid=""
+[ "$update_code" = 0 ] && ok "the song save finished in ${save_ms} ms" || fail "the song save exited $update_code: $(cat "$evidence/update.err")"
+[ "$save_ms" -gt "$save_floor_ms" ] && ok "the save took ${save_ms} ms, well over the ${budget_ms} ms cue budget" \
+  || fail "the save took ${save_ms} ms, not well over the ${budget_ms} ms cue budget"
+[ "$during_n" -ge "$need_during" ] && ok "${during_n} cues finished while the save was still running" \
+  || fail "only ${during_n} cue(s) finished while the save was running, needed ${need_during}"
+[ "$during_n" -ge 1 ] && [ "$slowest" -le "$budget_ms" ] \
+  && ok "the slowest cue that finished during the save took ${slowest} ms (budget ${budget_ms})" \
+  || fail "the slowest cue that finished during the save took ${slowest:-no} ms, over the ${budget_ms} ms budget"
+
+timeout 15 "$cli" song show song-00000 2>> "$log" | grep -q "saved during a live cue" \
+  && ok "the engine still shows the saved notes" || fail "the engine lost the saved notes"
+grep -q "saved during a live cue" "$home/songs.json" \
+  && ok "the saved notes are in songs.json on disk" || fail "songs.json on disk does not hold the saved notes"
+
+held_title="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["title"])' "$evidence/song.json")"
+setup python3 -I -c 'import json,sys; p=sys.argv[1]; d=json.load(open(p));
+for s in d["songs"]:
+    if s["id"]=="song-00000":
+        s["title"]="Outside Edit"
+        s["notes"]="edited outside the engine"
+json.dump(d, open(p,"w"), indent=2)' "$home/songs.json"
+timeout 15 "$cli" song update "$evidence/song.json" > "$evidence/refused.out" 2> "$evidence/refused.err"
+refuse_code=$?
+[ "$refuse_code" != 0 ] && grep -q "changed since the engine read it" "$evidence/refused.err" \
+  && ok "a save after an outside edit is refused" \
+  || fail "a save after an outside edit: exit $refuse_code $(head -c 300 "$evidence/refused.err")"
+shown="$(timeout 15 "$cli" song show song-00000 2>> "$log" | python3 -I -c 'import json,sys; print(json.load(sys.stdin)["title"])')"
+[ "$shown" = "$held_title" ] && ok "the engine still shows the song it held" \
+  || fail "after the refused save the engine shows title ${shown:-none}, not ${held_title}"
+grep -q "Outside Edit" "$home/songs.json" && grep -q "edited outside the engine" "$home/songs.json" \
+  && ok "the outside edit is still on disk" || fail "the outside edit was lost from songs.json"
 
 if [ "$failures" -eq 0 ]; then
   note "song-save-live: passed; evidence in ${evidence#"$root"/}"
