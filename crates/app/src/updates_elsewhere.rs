@@ -1,5 +1,3 @@
-//! Off a Mac the app doesn't update itself yet: there's no signed installer to swap in, so the
-//! status says so and nothing is checked or downloaded.
 #![expect(
     clippy::needless_pass_by_value,
     reason = "tauri hands commands their arguments by value"
@@ -12,8 +10,6 @@ use std::time::{Duration, Instant};
 use livepresenter_api::{Live, State, client::Client, client::ClientError};
 use serde::Serialize;
 use tauri::AppHandle;
-
-pub const CHECK: &str = "check-updates";
 
 const QUIET: Duration = Duration::from_secs(30);
 const ENGINE_STOP: Duration = Duration::from_secs(20);
@@ -31,8 +27,6 @@ pub struct Updates {
 }
 
 pub fn start(_app: &AppHandle) {}
-
-pub async fn check(_app: &AppHandle, _asked: bool) {}
 
 #[tauri::command]
 pub fn update_status(updates: tauri::State<'_, Updates>) -> Status {
@@ -111,7 +105,7 @@ fn outputs_off(client: &Client) -> bool {
 }
 
 pub async fn stop_engine(home: &Path) -> Result<(), String> {
-    if let Some(pid) = engine_pid(home) {
+    if let Some(pid) = engine_pid(home).filter(|pid| is_engine(*pid)) {
         stop_pid(pid);
     }
     let started = Instant::now();
@@ -134,6 +128,46 @@ fn engine_pid(home: &Path) -> Option<u32> {
     let text = std::fs::read(home.join(livepresenter_api::home::ENGINE_FILE)).ok()?;
     let engine: livepresenter_api::EngineFile = serde_json::from_slice(&text).ok()?;
     Some(engine.pid)
+}
+
+fn is_engine(pid: u32) -> bool {
+    let want = format!("livepresenterd{}", std::env::consts::EXE_SUFFIX);
+    process_name(pid).is_some_and(|named| {
+        let name = std::path::Path::new(&named)
+            .file_name()
+            .unwrap_or_else(|| std::ffi::OsStr::new(&named));
+        if cfg!(windows) {
+            name.eq_ignore_ascii_case(&want)
+        } else {
+            name == want.as_str()
+        }
+    })
+}
+
+#[cfg(target_os = "linux")]
+fn process_name(pid: u32) -> Option<String> {
+    let name = std::fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
+    Some(name.trim().to_owned())
+}
+
+#[cfg(all(unix, not(target_os = "linux")))]
+fn process_name(pid: u32) -> Option<String> {
+    let out = Command::new("/bin/ps")
+        .args(["-o", "comm=", "-p", &pid.to_string()])
+        .output()
+        .ok()?;
+    Some(String::from_utf8_lossy(&out.stdout).trim().to_owned())
+}
+
+#[cfg(windows)]
+fn process_name(pid: u32) -> Option<String> {
+    let out = Command::new("tasklist.exe")
+        .args(["/FI", &format!("PID eq {pid}"), "/FO", "CSV", "/NH"])
+        .output()
+        .ok()?;
+    let text = String::from_utf8_lossy(&out.stdout);
+    let row = text.lines().next()?.strip_prefix('"')?;
+    row.split('"').next().map(str::to_owned)
 }
 
 fn absent(home: &Path) -> bool {
