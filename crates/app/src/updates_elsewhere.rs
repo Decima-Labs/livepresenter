@@ -133,7 +133,7 @@ fn engine_pid(home: &Path) -> Option<u32> {
 fn is_engine(pid: u32) -> bool {
     let want = format!("livepresenterd{}", std::env::consts::EXE_SUFFIX);
     process_name(pid).is_some_and(|named| {
-        let name = std::path::Path::new(&named)
+        let name = Path::new(&named)
             .file_name()
             .unwrap_or_else(|| std::ffi::OsStr::new(&named));
         if cfg!(windows) {
