@@ -4244,7 +4244,7 @@ async function removeItem(from = app.pick.from) {
     if (open && app.pick.cue === open && !app.pick.from) pickCue(cue, { playlist, at });
     return true;
   };
-  offerPlUndo(`Removed ${cueLabel(cue)} from ${list.name}. ⌘Z puts it back.`, back, `Put ${cueLabel(cue)} back in ${list.name}`);
+  offerPlUndo(`Removed ${cueLabel(cue)} from ${list.name}. ${keyCap("Mod+Z")} puts it back.`, back, `Put ${cueLabel(cue)} back in ${list.name}`);
 }
 
 function sheetError(box, fault) {
