@@ -240,14 +240,16 @@ fn template(action: TemplateAction, client: &Client) -> Result<String> {
             id: name,
             name: title,
             folder,
-        } => client.playlist_template_use(
-            &id(template)?,
-            &TemplateUse {
-                id: playlist(name)?,
-                name: Label::try_from(title)?,
-                folder: folder.map(Label::try_from).transpose()?,
-            },
-        )?,
+        } => {
+            return Ok(serde_json::to_string(&client.playlist_template_use(
+                &id(template)?,
+                &TemplateUse {
+                    id: playlist(name)?,
+                    name: Label::try_from(title)?,
+                    folder: folder.map(Label::try_from).transpose()?,
+                },
+            )?)?);
+        }
         TemplateAction::Delete { id: name } => client.playlist_template_delete(&id(name)?)?,
     })?)
 }
