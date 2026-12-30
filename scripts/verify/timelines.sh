@@ -45,10 +45,12 @@ cli live timeline-pause > /dev/null 2>> "$log" || fail "pausing"; held="$(at | c
 cli live timeline-seek 2000 > /dev/null 2>> "$log" || fail "seeking"; [ "$(at | cut -d" " -f1)" = 2 ] && ok "seek lands on the slide that belongs at 2000 ms" || fail "seek landed on $(at)"
 cli live cue '{"kind":"song","song":"timed"}' > /dev/null 2>> "$log"; cli live timeline-seek 1000 > /dev/null 2>> "$log" || fail "seeking onto the slide with a macro"
 wait_for "the macro slide" 'at | grep -q "Macro slide"' at; ok "seek onto a slide with a macro finishes"
-cli live timeline-loop on > /dev/null 2>> "$log" || fail "loop on"
-cli live cue '{"kind":"song","song":"timed"}' > /dev/null 2>> "$log"; cli live timeline-seek 2000 > /dev/null 2>> "$log"; set_clock 0; cli live timeline-play > /dev/null 2>> "$log"; set_clock 2500
+cli live cue '{"kind":"song","song":"timed"}' > /dev/null 2>> "$log"; cli live timeline-loop on > /dev/null 2>> "$log" || fail "loop on"
+set_clock 2000; cli live timeline-seek 2000 > /dev/null 2>> "$log"; cli live timeline-play > /dev/null 2>> "$log"; set_clock 2500
 wait_for "the loop to wrap" '[ "$(at | cut -d" " -f1)" = 0 ] && [ "$(at | cut -d" " -f2)" -lt 2000 ]' at
 [ "$(at | cut -d" " -f2)" -lt 2000 ] && ok "loop from slide 2 wraps the position to $(at | cut -d' ' -f2) ms" || fail "loop left $(at)"
+cli live timeline-loop off > /dev/null 2>> "$log" || fail "loop off"
+cli live cue '{"kind":"song","song":"timed"}' > /dev/null 2>> "$log"; set_clock 0; cli live timeline-seek 0 > /dev/null 2>> "$log"; cli live timeline-play > /dev/null 2>> "$log"
 set_clock 2000; wait_for "the last cue" '[ "$(at | cut -d" " -f1)" = 2 ]' at; set_clock 2600; hold 0.2
 [ "$(at | cut -d" " -f1)" = 2 ] && ok "a tick past the last cue still shows that cue's slide" || fail "past the last cue: $(at)"
 setup_to "$files/tc.json" printf '%s' '{"id":"coded","title":"Coded Song","sections":[{"id":"verse-1","text":"A"},{"id":"verse-2","text":"B","macros":[{"slide":0,"macro":"slide-macro"}]}],"timeline":{"clock":{"kind":"timecode","source":"ltc"},"cues":[{"at_ms":0,"slide":0},{"at_ms":500,"slide":1}]}}'

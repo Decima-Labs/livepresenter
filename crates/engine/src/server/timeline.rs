@@ -365,56 +365,59 @@ async fn tick(shared: &Shared, turn: Option<&Turn>) {
                 inner.transport.held_ms = end;
             }
         }
-        let slide = fired.iter().rev().find_map(|cue| cue.slide);
-        let actions = fired
-            .into_iter()
-            .filter_map(|cue| cue.action)
-            .collect::<Vec<_>>();
-        (
-            inner.cue.clone(),
-            inner.from.clone(),
-            inner.slide,
-            slide,
-            actions,
-            looped,
-        )
+        let mut groups: Vec<(u32, Option<u32>, Vec<Command>)> = Vec::new();
+        for cue in fired {
+            if groups.last().is_none_or(|group| group.0 != cue.at_ms) {
+                groups.push((cue.at_ms, None, Vec::new()));
+            }
+            let group = groups.last_mut().expect("a cue starts a group");
+            if cue.slide.is_some() {
+                group.1 = cue.slide;
+            }
+            if let Some(action) = cue.action {
+                group.2.push(action);
+            }
+        }
+        (inner.cue.clone(), inner.from.clone(), groups, looped)
     };
-    let (cue, from, showing, slide, actions, looped) = due;
+    let (cue, from, groups, looped) = due;
     if looped {
         start_clock(shared, Some(0)).await;
     }
     let Some(cue) = cue else {
         return;
     };
-    if let Some(slide) = slide
-        && showing != Some(slide)
-        && let Some(turn) = hold(shared, turn).await
-        && timelines().generation.load(Ordering::Acquire) == generation
-    {
-        let response = fire(
-            shared,
-            Command::Live(LiveCmd::ShowCue(ShowCue {
-                cue: cue.clone(),
-                slide,
-                from: from.clone(),
-            })),
-            &turn,
-        )
-        .await;
-        if !response.status().is_success() {
-            tracing::warn!(status = %response.status(), "a timeline slide didn't go up");
+    for (_, slide, actions) in groups {
+        if let Some(slide) = slide
+            && timelines().lock().slide != Some(slide)
+            && let Some(turn) = hold(shared, turn).await
+            && timelines().generation.load(Ordering::Acquire) == generation
+        {
+            let response = fire(
+                shared,
+                Command::Live(LiveCmd::ShowCue(ShowCue {
+                    cue: cue.clone(),
+                    slide,
+                    from: from.clone(),
+                })),
+                &turn,
+            )
+            .await;
+            if !response.status().is_success() {
+                tracing::warn!(status = %response.status(), "a timeline slide didn't go up");
+            }
         }
-    }
-    for action in actions {
-        let Some(turn) = hold(shared, turn).await else {
-            return;
-        };
-        if timelines().generation.load(Ordering::Acquire) != generation {
-            return;
-        }
-        let response = fire(shared, action, &turn).await;
-        if !response.status().is_success() {
-            tracing::warn!(status = %response.status(), "a timeline action didn't run");
+        for action in actions {
+            let Some(turn) = hold(shared, turn).await else {
+                return;
+            };
+            if timelines().generation.load(Ordering::Acquire) != generation {
+                return;
+            }
+            let response = fire(shared, action, &turn).await;
+            if !response.status().is_success() {
+                tracing::warn!(status = %response.status(), "a timeline action didn't run");
+            }
         }
     }
 }
