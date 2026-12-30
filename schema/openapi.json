@@ -1881,6 +1881,65 @@
                 "type": "object"
               },
               {
+                "properties": {
+                  "channel": {
+                    "format": "uint8",
+                    "maximum": 16,
+                    "minimum": 1,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "device": {
+                    "type": [
+                      "string",
+                      "null"
+                    ]
+                  },
+                  "kind": {
+                    "$ref": "#/components/schemas/MidiSendKind"
+                  },
+                  "mmc": {
+                    "anyOf": [
+                      {
+                        "$ref": "#/components/schemas/MmcCommand"
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "number": {
+                    "format": "uint8",
+                    "maximum": 127,
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  },
+                  "type": {
+                    "const": "send_midi",
+                    "type": "string"
+                  },
+                  "value": {
+                    "format": "uint8",
+                    "maximum": 127,
+                    "minimum": 0,
+                    "type": [
+                      "integer",
+                      "null"
+                    ]
+                  }
+                },
+                "required": [
+                  "type",
+                  "kind"
+                ],
+                "type": "object"
+              },
+              {
                 "description": "Holds the audience and stream screens on the frame they show now.",
                 "properties": {
                   "type": {
@@ -5158,6 +5217,16 @@
         ],
         "type": "object"
       },
+      "MidiSendKind": {
+        "enum": [
+          "note_on",
+          "note_off",
+          "program",
+          "control",
+          "mmc"
+        ],
+        "type": "string"
+      },
       "MidiStatus": {
         "additionalProperties": false,
         "properties": {
@@ -5189,6 +5258,18 @@
               }
             ],
             "description": "The last note or program change heard since the engine started."
+          },
+          "output": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "outputs": {
+            "items": {
+              "type": "string"
+            },
+            "type": "array"
           },
           "propresenter_map": {
             "description": "The note ProPresenter's MIDI Map starts at, or absent while it's off.",
@@ -5233,6 +5314,12 @@
         "additionalProperties": false,
         "description": "Which MIDI messages run which macros. The first trigger that matches a message runs; a note\nnone takes runs ProPresenter's MIDI Map.",
         "properties": {
+          "output": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "propresenter_map": {
             "default": 0,
             "description": "The note ProPresenter's MIDI Map starts at, as its Auto Fill box says: 0 unless given, as\nPlayback, Prime and Ableton sets made for ProPresenter expect. `null` turns the map off.",
@@ -5325,6 +5412,18 @@
           "missing"
         ],
         "type": "object"
+      },
+      "MmcCommand": {
+        "enum": [
+          "stop",
+          "play",
+          "fast_forward",
+          "rewind",
+          "record",
+          "record_exit",
+          "pause"
+        ],
+        "type": "string"
       },
       "NamedArrangement": {
         "additionalProperties": false,
@@ -7694,6 +7793,12 @@
             },
             "type": "array"
           },
+          "midi": {
+            "items": {
+              "$ref": "#/components/schemas/SlideMidi"
+            },
+            "type": "array"
+          },
           "notes": {
             "description": "Slides with notes of their own, such as \"Band drops out\" or \"Pastor prays\", shown on the\nstage screen's Notes box and the remote while the slide is live, never to the audience.",
             "items": {
@@ -7778,6 +7883,61 @@
         },
         "required": [
           "position_ms"
+        ],
+        "type": "object"
+      },
+      "SendMidi": {
+        "additionalProperties": false,
+        "properties": {
+          "channel": {
+            "format": "uint8",
+            "maximum": 16,
+            "minimum": 1,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "device": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/MidiSendKind"
+          },
+          "mmc": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/MmcCommand"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "number": {
+            "format": "uint8",
+            "maximum": 127,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "value": {
+            "format": "uint8",
+            "maximum": 127,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "kind"
         ],
         "type": "object"
       },
@@ -8798,6 +8958,25 @@
         "required": [
           "slide",
           "macro"
+        ],
+        "type": "object"
+      },
+      "SlideMidi": {
+        "additionalProperties": false,
+        "properties": {
+          "send": {
+            "$ref": "#/components/schemas/SendMidi"
+          },
+          "slide": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "slide",
+          "send"
         ],
         "type": "object"
       },
@@ -16122,6 +16301,46 @@
         },
         "summary": "Move the video on the audience screens to a point in it",
         "x-cli": "live seek",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/send-midi": {
+      "post": {
+        "operationId": "live_send_midi",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SendMidi"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Queue a MIDI note, program change, control change or MMC message for a chosen output; the screens do not wait for the device",
+        "x-cli": "midi send",
         "x-scope": "live:control"
       }
     },

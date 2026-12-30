@@ -158,6 +158,8 @@ pub struct MidiTriggers {
     #[serde(default = "pro_map_from")]
     #[schemars(range(max = 99))]
     pub propresenter_map: Option<u8>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
 }
 
 impl Default for MidiTriggers {
@@ -165,6 +167,7 @@ impl Default for MidiTriggers {
         Self {
             triggers: Vec::new(),
             propresenter_map: pro_map_from(),
+            output: None,
         }
     }
 }
@@ -175,6 +178,14 @@ impl MidiTriggers {
     pub fn fault(&self) -> Option<String> {
         if self.triggers.len() > MIDI_TRIGGERS_MAX {
             return Some(format!("at most {MIDI_TRIGGERS_MAX} MIDI triggers"));
+        }
+        if self.output.as_ref().is_some_and(|name| {
+            name.is_empty() || name.chars().count() > crate::midi_send::DEVICE_MAX_CHARS
+        }) {
+            return Some(format!(
+                "a MIDI output name is 1 to {} characters",
+                crate::midi_send::DEVICE_MAX_CHARS
+            ));
         }
         if self
             .propresenter_map
@@ -256,6 +267,10 @@ pub struct MidiStatus {
     /// The MIDI devices this Mac has now, network sessions and the IAC bus among them; the
     /// engine listens to all of them.
     pub devices: Vec<String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub outputs: Vec<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub output: Option<String>,
     /// The note ProPresenter's MIDI Map starts at, or absent while it's off.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub propresenter_map: Option<u8>,

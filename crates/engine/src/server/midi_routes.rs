@@ -36,6 +36,8 @@ fn described(shared: &Shared) -> MidiStatus {
     MidiStatus {
         triggers: shared.midi.get().triggers,
         devices: shared.midi_seen.devices(),
+        outputs: shared.midi_seen.outputs(),
+        output: shared.midi.get().output,
         heard: shared.midi_seen.heard(),
         cue: shared.midi_seen.cue(),
         propresenter_map: shared.midi.get().propresenter_map,

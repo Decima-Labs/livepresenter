@@ -35,6 +35,8 @@ pub enum Picked {
 #[derive(Debug, Default)]
 pub struct Seen {
     devices: Mutex<Vec<String>>,
+    outputs: Mutex<Vec<String>>,
+    out: crate::midi_out::Outbox,
     heard: Mutex<Option<MidiHeard>>,
     cue: Mutex<Option<MidiHeard>>,
     picked: Mutex<Picked>,
@@ -43,6 +45,17 @@ pub struct Seen {
 impl Seen {
     pub fn devices(&self) -> Vec<String> {
         self.devices
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .clone()
+    }
+
+    pub fn out(&self) -> &crate::midi_out::Outbox {
+        &self.out
+    }
+
+    pub fn outputs(&self) -> Vec<String> {
+        self.outputs
             .lock()
             .unwrap_or_else(PoisonError::into_inner)
             .clone()
@@ -82,143 +95,167 @@ impl Seen {
         *self.picked.lock().unwrap_or_else(PoisonError::into_inner) = picked;
     }
 
-    #[cfg_attr(not(target_os = "macos"), allow(dead_code))]
     fn found(&self, devices: Vec<String>) {
         *self.devices.lock().unwrap_or_else(PoisonError::into_inner) = devices;
     }
+
+    fn found_outputs(&self, outputs: Vec<String>) {
+        *self.outputs.lock().unwrap_or_else(PoisonError::into_inner) = outputs;
+    }
 }
 
-/// The one MIDI device the engine lists and hears, by its name, in place of every device on the
-/// Mac: a loop names its made-up device, so a note from a real one never reaches it. Unset, as the
-/// app starts it, the engine hears every device.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
 pub const DEVICE_ENV: &str = "LIVEPRESENTER_MIDI_DEVICE";
+pub const IN_ENV: &str = "LIVEPRESENTER_MIDI_IN";
 
-/// A MIDI 1.0 channel voice message as one universal MIDI packet word: its kind, channel (1 to
-/// 16), number and velocity (0 for a program change), when it is a note on or a program change.
-#[cfg_attr(not(target_os = "macos"), allow(dead_code))]
-fn decoded(word: u32) -> Option<(MidiKind, u8, u8, u8)> {
-    let [kind_group, status, first, second] = word.to_be_bytes();
-    if kind_group >> 4 != 2 {
-        return None;
-    }
+fn decoded(message: &[u8]) -> Option<(MidiKind, u8, u8, u8)> {
+    let status = *message.first()?;
     let channel = (status & 0x0f) + 1;
     match status & 0xf0 {
-        0x90 if second & 0x7f > 0 => Some((MidiKind::Note, channel, first & 0x7f, second & 0x7f)),
-        0xc0 => Some((MidiKind::Program, channel, first & 0x7f, 0)),
+        0x90 => {
+            let velocity = *message.get(2)? & 0x7f;
+            (velocity > 0).then_some((MidiKind::Note, channel, message.get(1)? & 0x7f, velocity))
+        }
+        0xc0 => Some((MidiKind::Program, channel, message.get(1)? & 0x7f, 0)),
         _ => None,
     }
 }
 
-/// Listens on a thread of its own, for as long as the engine runs.
-#[cfg(target_os = "macos")]
 pub fn listen(heard: UnboundedSender<Heard>, seen: std::sync::Arc<Seen>) {
     let spawned = std::thread::Builder::new()
         .name("midi".into())
-        .spawn(move || mac::run(&heard, &seen));
+        .spawn(move || ports::run(&heard, &seen));
     if let Err(error) = spawned {
         tracing::error!(%error, "couldn't start listening for MIDI");
     }
 }
 
-#[cfg(not(target_os = "macos"))]
-pub fn listen(_heard: UnboundedSender<Heard>, _seen: std::sync::Arc<Seen>) {}
+mod ports {
+    use std::collections::HashMap;
+    use std::fs::File;
+    use std::io::{BufRead, BufReader};
+    use std::time::Duration;
 
-#[cfg(target_os = "macos")]
-mod mac {
-    use std::collections::HashSet;
-    use std::time::{Duration, Instant};
-
-    use core_foundation::base::TCFType;
-    use core_foundation::runloop::CFRunLoop;
-    use core_foundation::string::CFString;
-    use coremidi::{Client, EventList, Protocol, Sources};
+    use midir::{Ignore, MidiInput, MidiInputConnection};
     use tokio::sync::mpsc::UnboundedSender;
 
-    use super::{DEVICE_ENV, Heard, Seen, decoded};
+    use super::{DEVICE_ENV, Heard, IN_ENV, Seen, decoded};
+    use crate::midi_out;
 
-    /// How often the devices are listed again, so one plugged in later is heard.
     const RESCAN: Duration = Duration::from_millis(500);
 
     pub(super) fn run(heard: &UnboundedSender<Heard>, seen: &Seen) {
-        let client = match Client::new("LivePresenter") {
-            Ok(client) => client,
-            Err(status) => {
-                tracing::error!(status, "macOS refused a MIDI client, so no MIDI is heard");
-                return;
-            }
-        };
-        let sink = heard.clone();
-        let port = client.input_port_with_protocol(
-            "MIDI in",
-            Protocol::Midi10,
-            move |events: &EventList, device: &mut String| {
-                for packet in events {
-                    for &word in packet.data() {
-                        if let Some((kind, channel, number, velocity)) = decoded(word) {
-                            let _ = sink.send(Heard {
-                                device: device.clone(),
-                                kind,
-                                channel,
-                                number,
-                                velocity,
-                            });
-                        }
-                    }
-                }
-            },
-        );
-        let mut port = match port {
-            Ok(port) => port,
-            Err(status) => {
-                tracing::error!(status, "macOS refused a MIDI input, so no MIDI is heard");
-                return;
-            }
-        };
-        // macOS tells a client about devices added after it started through this thread's run
-        // loop, so the loop runs between scans; the mode is named by its string, which is safe to
-        // build, unlike reading the framework's constant.
-        let mode = CFString::from_static_string("kCFRunLoopDefaultMode");
         let only = std::env::var(DEVICE_ENV).ok();
-        let mut connected = HashSet::new();
+        let fake = std::env::var(IN_ENV).ok();
+        if let Some(path) = fake.clone() {
+            let sink = heard.clone();
+            let name = only.clone().unwrap_or_else(|| "MIDI device".to_owned());
+            let _ = std::thread::Builder::new()
+                .name("midi-fake".into())
+                .spawn(move || fake_in(&path, &name, &sink));
+        }
+        let mut connected: HashMap<String, MidiInputConnection<()>> = HashMap::new();
         loop {
+            seen.found_outputs(midi_out::outputs());
             let mut names = Vec::new();
-            let mut present = HashSet::new();
-            for source in Sources {
-                let Some(id) = source.unique_id() else {
-                    continue;
-                };
-                let name = source
-                    .display_name()
-                    .unwrap_or_else(|| "MIDI device".to_owned());
-                if only.as_ref().is_some_and(|only| *only != name) {
-                    continue;
-                }
-                present.insert(id);
-                if !connected.contains(&id) {
-                    match port.connect_source(&source, name.clone()) {
-                        Ok(()) => {
-                            connected.insert(id);
-                            tracing::info!(device = name, "listening to a MIDI device");
-                        }
-                        Err(status) => {
-                            tracing::warn!(
-                                device = name,
-                                status,
-                                "couldn't listen to a MIDI device"
-                            );
-                        }
-                    }
-                }
+            if fake.is_some()
+                && let Some(name) = only
+                    .clone()
+                    .filter(|name| name != "no MIDI device in loops")
+            {
                 names.push(name);
             }
-            connected.retain(|id| present.contains(id));
-            seen.found(names);
-            let started = Instant::now();
-            CFRunLoop::run_in_mode(mode.as_concrete_TypeRef(), RESCAN, false);
-            if let Some(rest) = RESCAN.checked_sub(started.elapsed()) {
-                std::thread::sleep(rest);
+            match MidiInput::new("LivePresenter") {
+                Ok(mut probe) => {
+                    probe.ignore(Ignore::All);
+                    for port in probe.ports() {
+                        let name = probe
+                            .port_name(&port)
+                            .unwrap_or_else(|_| "MIDI device".to_owned());
+                        if only.as_ref().is_some_and(|only| *only != name) {
+                            continue;
+                        }
+                        if !names.contains(&name) {
+                            names.push(name.clone());
+                        }
+                        if connected.contains_key(&name) {
+                            continue;
+                        }
+                        let Ok(input) = MidiInput::new("LivePresenter") else {
+                            continue;
+                        };
+                        let sink = heard.clone();
+                        let device = name.clone();
+                        match input.connect(
+                            &port,
+                            "MIDI in",
+                            move |_, message, ()| {
+                                if let Some((kind, channel, number, velocity)) = decoded(message) {
+                                    let _ = sink.send(Heard {
+                                        device: device.clone(),
+                                        kind,
+                                        channel,
+                                        number,
+                                        velocity,
+                                    });
+                                }
+                            },
+                            (),
+                        ) {
+                            Ok(connection) => {
+                                tracing::info!(device = name, "listening to a MIDI device");
+                                connected.insert(name, connection);
+                            }
+                            Err(error) => {
+                                tracing::warn!(device = name, %error, "couldn't listen to a MIDI device");
+                            }
+                        }
+                    }
+                }
+                Err(error) => {
+                    tracing::error!(%error, "MIDI input isn't available");
+                }
             }
+            connected.retain(|name, _| names.contains(name));
+            seen.found(names);
+            std::thread::sleep(RESCAN);
+        }
+    }
+
+    fn fake_in(path: &str, device: &str, heard: &UnboundedSender<Heard>) {
+        let mut seen = 0usize;
+        loop {
+            if let Ok(file) = File::open(path) {
+                let lines: Vec<String> =
+                    BufReader::new(file).lines().map_while(Result::ok).collect();
+                for line in lines.iter().skip(seen) {
+                    if let Some(heard_one) = parse_fake(device, line) {
+                        let _ = heard.send(heard_one);
+                    }
+                }
+                seen = lines.len();
+            }
+            std::thread::sleep(Duration::from_millis(50));
+        }
+    }
+
+    fn parse_fake(device: &str, line: &str) -> Option<Heard> {
+        let mut words = line.split_whitespace();
+        match words.next()? {
+            "note" => Some(Heard {
+                device: device.to_owned(),
+                kind: livepresenter_api::midi::MidiKind::Note,
+                channel: words.next()?.parse().ok()?,
+                number: words.next()?.parse().ok()?,
+                velocity: words.next()?.parse().ok()?,
+            }),
+            "program" => Some(Heard {
+                device: device.to_owned(),
+                kind: livepresenter_api::midi::MidiKind::Program,
+                channel: words.next()?.parse().ok()?,
+                number: words.next()?.parse().ok()?,
+                velocity: 0,
+            }),
+            _ => None,
         }
     }
 }

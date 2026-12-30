@@ -7,6 +7,7 @@ use crate::library::{Cue, LayoutId, MediaId, PlaylistPlace};
 use crate::lower_thirds::{self, ClearLowerThird, ShowLowerThird};
 use crate::macros::MacroRef;
 use crate::messages::{ClearMessage, ShowMessage};
+use crate::midi_send::SendMidi;
 use crate::props::{self, ClearProp, ShowProp};
 use crate::record::{self, RecordStart, StopRecording};
 use crate::screen_looks::{self, UseLook};
@@ -100,6 +101,7 @@ pub enum LiveCmd {
     StopTimer(TimerRef),
     ResetTimer(TimerRef),
     RunMacro(MacroRef),
+    SendMidi(SendMidi),
     Freeze(Freeze),
     Unfreeze(Unfreeze),
     SetLook(SetLook),
@@ -429,6 +431,7 @@ impl Kind {
                 cli: "macro run",
                 summary: "Run a stored macro's commands in order, stopping at the first that is refused",
             },
+            Self::Live(LiveKind::SendMidi) => crate::midi_send::SEND_MIDI,
         }
     }
 
@@ -461,6 +464,7 @@ impl Kind {
                 LiveKind::StopTimer => LiveCmd::StopTimer(serde_json::from_str(body)?),
                 LiveKind::ResetTimer => LiveCmd::ResetTimer(serde_json::from_str(body)?),
                 LiveKind::RunMacro => LiveCmd::RunMacro(serde_json::from_str(body)?),
+                LiveKind::SendMidi => LiveCmd::SendMidi(serde_json::from_str(body)?),
                 LiveKind::Freeze => LiveCmd::Freeze(serde_json::from_str(body)?),
                 LiveKind::Unfreeze => LiveCmd::Unfreeze(serde_json::from_str(body)?),
                 LiveKind::SetLook => LiveCmd::SetLook(serde_json::from_str(body)?),
@@ -501,6 +505,7 @@ impl Kind {
                 generator.subschema_for::<TimerRef>()
             }
             Self::Live(LiveKind::RunMacro) => generator.subschema_for::<MacroRef>(),
+            Self::Live(LiveKind::SendMidi) => generator.subschema_for::<SendMidi>(),
             Self::Live(LiveKind::Freeze) => generator.subschema_for::<Freeze>(),
             Self::Live(LiveKind::Unfreeze) => generator.subschema_for::<Unfreeze>(),
             Self::Live(LiveKind::SetLook) => generator.subschema_for::<SetLook>(),
