@@ -14,7 +14,7 @@ use crate::screens::{self, ClearStageNote, Freeze, SetLook, SetTransition, Stage
 use crate::stage_layouts::{self, SetStageLayout};
 use crate::stream::{self, StopStream, StreamStart};
 use crate::theme::ThemeId;
-use crate::timelines::{TimelineLoop, TimelinePause, TimelinePlay, TimelineSeek};
+use crate::timelines::{TimelineLoop, TimelinePause, TimelinePlay, TimelineSeek, TimelineTimecode};
 use crate::timers::TimerRef;
 
 #[derive(
@@ -117,6 +117,7 @@ pub enum LiveCmd {
     TimelinePause(TimelinePause),
     TimelineSeek(TimelineSeek),
     TimelineLoop(TimelineLoop),
+    TimelineTimecode(TimelineTimecode),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -355,6 +356,14 @@ const TIMELINE_LOOP: Operation = Operation {
     cli: "live timeline-loop",
     summary: "Say whether the live song's timeline starts again when it ends",
 };
+const TIMELINE_TIMECODE: Operation = Operation {
+    id: "live_timeline_timecode",
+    path: "/v1/live/timeline-timecode",
+    scope: Scope::LiveControl,
+    cli: "live timeline-timecode",
+    summary: "Drive the live song's timeline from an LTC or MTC position; hardware reading comes later",
+};
+
 impl Kind {
     #[must_use]
     pub fn all() -> Vec<Self> {
@@ -465,6 +474,7 @@ impl Kind {
             Self::Live(LiveKind::TimelinePause) => TIMELINE_PAUSE,
             Self::Live(LiveKind::TimelineSeek) => TIMELINE_SEEK,
             Self::Live(LiveKind::TimelineLoop) => TIMELINE_LOOP,
+            Self::Live(LiveKind::TimelineTimecode) => TIMELINE_TIMECODE,
         }
     }
 
@@ -513,6 +523,9 @@ impl Kind {
                 LiveKind::TimelinePause => LiveCmd::TimelinePause(serde_json::from_str(body)?),
                 LiveKind::TimelineSeek => LiveCmd::TimelineSeek(serde_json::from_str(body)?),
                 LiveKind::TimelineLoop => LiveCmd::TimelineLoop(serde_json::from_str(body)?),
+                LiveKind::TimelineTimecode => {
+                    LiveCmd::TimelineTimecode(serde_json::from_str(body)?)
+                }
             }),
         })
     }
@@ -557,6 +570,7 @@ impl Kind {
             Self::Live(LiveKind::TimelinePause) => generator.subschema_for::<TimelinePause>(),
             Self::Live(LiveKind::TimelineSeek) => generator.subschema_for::<TimelineSeek>(),
             Self::Live(LiveKind::TimelineLoop) => generator.subschema_for::<TimelineLoop>(),
+            Self::Live(LiveKind::TimelineTimecode) => generator.subschema_for::<TimelineTimecode>(),
         }
     }
 }
