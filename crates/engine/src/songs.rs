@@ -279,6 +279,12 @@ impl Songs {
         self.library.find(id)
     }
 
+    pub fn timeline(&self, id: &SongId) -> Option<livepresenter_api::timelines::Timeline> {
+        self.library
+            .with(id, |song| song.timeline.clone())
+            .flatten()
+    }
+
     pub fn add(&self, song: Song) -> Result<Song, StoreError> {
         self.library.add(song)
     }

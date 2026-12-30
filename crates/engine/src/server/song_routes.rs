@@ -19,7 +19,9 @@ use livepresenter_api::{LIBRARY_BODY_MAX_BYTES, ProblemCode, Scope, routes};
 use super::in_use::Anyway;
 use super::macro_routes::unpointable;
 use super::touches::{Item, Stored, Touches, refusal};
-use super::{Access, Shared, guarded, media_routes, object_body, problem};
+use super::{
+    Access, Shared, guarded, media_routes, object_body, problem, timeline_action_forbidden,
+};
 use crate::merge::MergeFault;
 use crate::shelf::StoreError;
 use crate::tokens::Caller;
@@ -213,6 +215,14 @@ fn macros(song: &Song) -> BTreeSet<MacroId> {
     uses.macros
 }
 
+fn timeline_actions(shared: &Shared, caller: &Caller, song: &Song) -> Option<Response> {
+    song.timeline.as_ref()?.cues.iter().find_map(|cue| {
+        cue.action
+            .as_ref()
+            .and_then(|command| timeline_action_forbidden(shared, caller, command))
+    })
+}
+
 async fn add(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
@@ -223,7 +233,9 @@ async fn add(
         Ok(song) => song,
         Err(response) => return *response,
     };
-    if let Some(response) = unpointable(&shared, &caller, &macros(&song), &BTreeSet::new()) {
+    if let Some(response) = unpointable(&shared, &caller, &macros(&song), &BTreeSet::new())
+        .or_else(|| timeline_actions(&shared, &caller, &song))
+    {
         return response;
     }
     if let Some(refusal) = refusal(&shared, &caller, [Item::Song(song.id.clone())]).await {
@@ -356,7 +368,9 @@ async fn update(
     }
     let standing = shared.songs.find(&id).as_ref().map(macros);
     let standing = standing.unwrap_or_default();
-    if let Some(response) = unpointable(&shared, &caller, &macros(&song), &standing) {
+    if let Some(response) = unpointable(&shared, &caller, &macros(&song), &standing)
+        .or_else(|| timeline_actions(&shared, &caller, &song))
+    {
         return response;
     }
     if !anyway && let Some(refusal) = boxed_video(&shared, &song, shared.songs.find(&id).as_ref()) {
@@ -366,8 +380,9 @@ async fn update(
     if let Err(StoreError::Exists(changed)) = &updated {
         return problem(ProblemCode::SongChanged, changed);
     }
-    if updated.is_ok() {
+    if let Ok(song) = &updated {
         tracing::info!(by = caller.id, song = %id, "updated a song");
+        super::timeline::song_changed(&shared, song);
     }
     stored(updated)
 }
@@ -385,6 +400,7 @@ async fn delete(
     let deleted = shared.songs.delete(&id);
     if deleted.is_ok() {
         tracing::info!(by = caller.id, song = %id, "deleted a song");
+        super::timeline::song_gone(&shared, &id);
     }
     stored(deleted)
 }

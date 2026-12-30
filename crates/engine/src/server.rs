@@ -103,6 +103,7 @@ mod stage_layout_routes;
 mod stage_routes;
 mod stream_routes;
 mod sync_routes;
+mod timeline;
 mod timer_routes;
 mod touches;
 
@@ -211,7 +212,7 @@ impl Server {
 }
 
 #[derive(Debug, Clone)]
-struct Shared {
+pub(super) struct Shared {
     proxy: EventLoopProxy<UserEvent>,
     tokens: Arc<Tokens>,
     arm: Arc<Mutex<Option<Arm>>>,
@@ -225,6 +226,7 @@ struct Shared {
     ndi: Arc<Ndi>,
     /// The sound that goes out with the picture over NDI and DeckLink, and to a recording.
     bus: Arc<crate::audio::Bus>,
+    headless: bool,
     themes: Arc<Themes>,
     songs: Arc<Songs>,
     bibles: Arc<Bibles>,
@@ -302,6 +304,7 @@ pub fn spawn(
         allowed_hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")].into(),
         openapi: livepresenter_api::openapi::document().to_string().into(),
         bus: crate::audio::Bus::new(config.ndi.clone(), config.decklink.feed(), config.taps),
+        headless: !config.speech_gpu,
         decklink: Arc::new(config.decklink),
         ndi: Arc::new(config.ndi),
         themes: Arc::new(config.themes),
@@ -1809,7 +1812,7 @@ async fn state(axum::extract::State(shared): axum::extract::State<Shared>) -> Re
         Ok(state) => {
             let audio = Some(audio_routes::now(&shared))
                 .filter(|now| now.playing.is_some() || now.output_lost || now.video_output_lost);
-            Json(State { audio, ..state }).into_response()
+            Json(timeline::with_reading(&shared, State { audio, ..state })).into_response()
         }
         Err(response) => response,
     }
@@ -1943,6 +1946,14 @@ fn forbidden(shared: &Shared, caller: &Caller, command: &Command) -> Option<Resp
         return Some(scope_missing(caller, scope));
     }
     unarmed_agent(shared, caller, scope.agents_need_arm()?)
+}
+
+pub(super) fn timeline_action_forbidden(
+    shared: &Shared,
+    caller: &Caller,
+    command: &Command,
+) -> Option<Response> {
+    forbidden(shared, caller, command)
 }
 
 /// Refuses a command while this Mac follows its main, whose screens it shows until a person takes over.
@@ -2562,6 +2573,10 @@ async fn perform_beside(shared: &Shared, command: LiveCmd, turn: &Turn) -> Respo
         | LiveCmd::StopRecording(_)
         | LiveCmd::StartStream(_)
         | LiveCmd::StopStream(_) => capture(shared, command, turn).await,
+        LiveCmd::TimelinePlay(_) => timeline::play(shared).await,
+        LiveCmd::TimelinePause(_) => timeline::pause(shared).await,
+        LiveCmd::TimelineSeek(to) => timeline::seek(shared, to, turn).await,
+        LiveCmd::TimelineLoop(set) => timeline::set_loop(shared, &set).await,
     }
 }
 
@@ -2757,7 +2772,8 @@ async fn perform_now(shared: &Shared, command: Command, turn: Turn) -> Response 
             {
                 shared.songs.log_use(&song);
             }
-            if let Some((cue, from)) = track {
+            timeline::attach(&shared, &state.live);
+            if let Some((cue, from)) = track.filter(|_| !timeline::armed(&shared)) {
                 backing::start(&shared, cue, from).await;
             }
             // While following, the main starts the timer and this Mac's carries on from its.

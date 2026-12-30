@@ -2188,6 +2188,64 @@
                   "type"
                 ],
                 "type": "object"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "timeline_play",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "type": {
+                    "const": "timeline_pause",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type"
+                ],
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "position_ms": {
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": {
+                    "const": "timeline_seek",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "position_ms"
+                ],
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "on": {
+                    "type": "boolean"
+                  },
+                  "type": {
+                    "const": "timeline_loop",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "on"
+                ],
+                "type": "object"
               }
             ],
             "properties": {
@@ -8938,6 +8996,17 @@
             ],
             "default": null
           },
+          "timeline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Timeline"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "default": null
+          },
           "title": {
             "$ref": "#/components/schemas/Label"
           },
@@ -9800,6 +9869,16 @@
             ],
             "description": "How loud the sound going out is, walk-in music and video sound together; absent while\nnothing louder than -60 dBFS has gone out in the last quarter second."
           },
+          "timeline": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/TimelineReading"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "timers": {
             "description": "The timers that have been started, as the stage shows them; present only while one is.",
             "items": {
@@ -10522,6 +10601,181 @@
         "minLength": 1,
         "pattern": "^(?! )(?!.*[\\u115F\\u1160\\u3164\\uFFA0])(?!.*\\p{M}{3})[\\p{Alphabetic}\\p{N} !-/:-@\\[-`{-~‘’“”–—…]+(?<! )$",
         "type": "string"
+      },
+      "TimecodeSource": {
+        "enum": [
+          "ltc",
+          "mtc"
+        ],
+        "type": "string"
+      },
+      "Timeline": {
+        "additionalProperties": false,
+        "properties": {
+          "clock": {
+            "$ref": "#/components/schemas/TimelineClock",
+            "default": {
+              "kind": "free"
+            }
+          },
+          "cues": {
+            "items": {
+              "$ref": "#/components/schemas/TimelineCue"
+            },
+            "type": "array"
+          },
+          "looping": {
+            "type": "boolean"
+          }
+        },
+        "type": "object"
+      },
+      "TimelineClock": {
+        "oneOf": [
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "free",
+                "type": "string"
+              }
+            },
+            "required": [
+              "kind"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "audio",
+                "type": "string"
+              },
+              "media": {
+                "$ref": "#/components/schemas/MediaId"
+              }
+            },
+            "required": [
+              "kind",
+              "media"
+            ],
+            "type": "object"
+          },
+          {
+            "additionalProperties": false,
+            "properties": {
+              "kind": {
+                "const": "timecode",
+                "type": "string"
+              },
+              "source": {
+                "$ref": "#/components/schemas/TimecodeSource"
+              }
+            },
+            "required": [
+              "kind",
+              "source"
+            ],
+            "type": "object"
+          }
+        ]
+      },
+      "TimelineCue": {
+        "additionalProperties": false,
+        "properties": {
+          "action": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Command"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "at_ms": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "slide": {
+            "format": "uint32",
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "at_ms"
+        ],
+        "type": "object"
+      },
+      "TimelineLoop": {
+        "additionalProperties": false,
+        "properties": {
+          "on": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "on"
+        ],
+        "type": "object"
+      },
+      "TimelinePause": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "TimelinePlay": {
+        "additionalProperties": false,
+        "type": "object"
+      },
+      "TimelineReading": {
+        "additionalProperties": false,
+        "properties": {
+          "clock": {
+            "$ref": "#/components/schemas/TimelineClock"
+          },
+          "looping": {
+            "type": "boolean"
+          },
+          "playing": {
+            "type": "boolean"
+          },
+          "position_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "song": {
+            "$ref": "#/components/schemas/SongId"
+          }
+        },
+        "required": [
+          "song",
+          "playing",
+          "looping",
+          "position_ms",
+          "clock"
+        ],
+        "type": "object"
+      },
+      "TimelineSeek": {
+        "additionalProperties": false,
+        "properties": {
+          "position_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "position_ms"
+        ],
+        "type": "object"
       },
       "Timer": {
         "additionalProperties": false,
@@ -16842,6 +17096,166 @@
         },
         "summary": "Hold a countdown or count-up where it is; a time-of-day timer can't be held",
         "x-cli": "timer stop",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/timeline-loop": {
+      "post": {
+        "operationId": "live_timeline_loop",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TimelineLoop"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Say whether the live song's timeline starts again when it ends; a free-running clock loops at the last cue, and an audio clock loops at the track's end",
+        "x-cli": "live timeline-loop",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/timeline-pause": {
+      "post": {
+        "operationId": "live_timeline_pause",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TimelinePause"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Hold the live song's timeline where it is",
+        "x-cli": "live timeline-pause",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/timeline-play": {
+      "post": {
+        "operationId": "live_timeline_play",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TimelinePlay"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Play the live song's timeline from where it is, against its audio track, a free-running clock, or incoming timecode",
+        "x-cli": "live timeline-play",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/timeline-seek": {
+      "post": {
+        "operationId": "live_timeline_seek",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TimelineSeek"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Move the live song's timeline to a time and put up the slide that belongs there",
+        "x-cli": "live timeline-seek",
         "x-scope": "live:control"
       }
     },

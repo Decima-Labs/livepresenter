@@ -14,6 +14,7 @@ use crate::layouts::Items;
 use crate::library::{Label, MacroId, MediaId, SongId, SongSummary};
 use crate::screens::{NoteText, Transition};
 use crate::theme::{Rgb, ThemeId};
+use crate::timelines::{self, Timeline};
 
 pub const SONGS_MAX: usize = 10_000;
 pub const SECTIONS_MAX: usize = 40;
@@ -84,6 +85,8 @@ pub enum SongError {
     Macros,
     #[error("a switched-off slide names one of its section's slides, counted from 0, once")]
     Off,
+    #[error("{0}")]
+    Timeline(&'static str),
 }
 
 impl SongError {
@@ -573,6 +576,8 @@ pub struct Song {
     /// freely to follow; the singer follows it when left out.
     #[serde(default, skip_serializing_if = "std::ops::Not::not")]
     pub unfollowed: bool,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<Timeline>,
 }
 
 #[allow(clippy::trivially_copy_pass_by_ref)]
@@ -608,6 +613,31 @@ pub(crate) struct SongFields {
     pub(crate) transpose: i8,
     #[serde(default)]
     pub(crate) unfollowed: bool,
+    #[serde(default)]
+    pub(crate) timeline: Option<Timeline>,
+}
+
+fn check_timeline(fields: &SongFields) -> Result<(), SongError> {
+    let Some(timeline) = &fields.timeline else {
+        return Ok(());
+    };
+    let slides_in = |order: &[SectionId]| {
+        let order: Vec<_> = if order.is_empty() {
+            fields.sections.iter().map(|section| &section.id).collect()
+        } else {
+            order.iter().collect()
+        };
+        order
+            .into_iter()
+            .filter_map(|id| fields.sections.iter().find(|section| &section.id == id))
+            .map(|section| section.slides().count())
+            .sum::<usize>()
+    };
+    let mut slides = slides_in(&fields.arrangement);
+    for named in &fields.arrangements {
+        slides = slides.max(slides_in(&named.order));
+    }
+    timelines::check(timeline, slides).map_err(SongError::Timeline)
 }
 
 impl TryFrom<SongFields> for Song {
@@ -689,6 +719,7 @@ impl TryFrom<SongFields> for Song {
             .sections
             .iter_mut()
             .for_each(Section::fold_transitions);
+        check_timeline(&fields)?;
         Ok(Self {
             id: fields.id,
             title: fields.title,
@@ -703,6 +734,7 @@ impl TryFrom<SongFields> for Song {
             arrangements: fields.arrangements,
             transpose: fields.transpose,
             unfollowed: fields.unfollowed,
+            timeline: fields.timeline,
         })
     }
 }
