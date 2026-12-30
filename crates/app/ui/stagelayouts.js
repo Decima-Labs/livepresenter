@@ -28,6 +28,8 @@ const stl = {
   stored: null,
   // The layout being edited, a copy; `opened` is it as stored, or null for a new one.
   draft: null,
+  // The draft as it began, as JSON.
+  from: "",
   opened: null,
   chosen: -1,
   drag: null,
@@ -52,16 +54,16 @@ async function loadStageLayouts() {
 }
 
 // The Live column's list: the stage screen's own arrangement, each stored layout, then each preset
-// not yet stored under its own name, with the one in use chosen. A layout put up from elsewhere
+// not yet stored under its own name, as choosing one stores it, with the one in use chosen. A layout put up from elsewhere
 // that this list hasn't read yet is read again.
 function renderStagePick(ready) {
   const pick = $("#stageLayoutPick");
   const list = stl.stored?.list ?? [];
   const using = app.screens.stage_layout ?? "";
-  const ids = list.map((layout) => `${layout.id}:${layout.name}`).join("|");
+  const ids = `${locked()}|${list.map((layout) => `${layout.id}:${layout.name}`).join("|")}`;
   if (pick.dataset.ids !== ids) {
     pick.dataset.ids = ids;
-    const presets = STAGE_PRESETS.filter((preset) => !list.some((layout) => layout.id === idFor(preset.name)));
+    const presets = STAGE_PRESETS.filter((preset) => !locked() && !list.some((layout) => layout.id === idFor(preset.name)));
     pick.replaceChildren(el("option", { value: "" }, "Built-in"),
       ...(list.length ? [el("optgroup", { label: "Saved" }, ...list.map((layout) => el("option", { value: layout.id }, layout.name)))] : []),
       ...(presets.length ? [el("optgroup", { label: "Presets" }, ...presets.map((preset) => el("option", { value: `preset:${idFor(preset.name)}` }, preset.name)))] : []));
@@ -93,15 +95,30 @@ async function openStageLayouts() {
 function editStageLayout(layout) {
   stl.draft = layout ? structuredClone(layout) : { id: "", name: "", boxes: presetBoxes(STAGE_PRESETS[0]) };
   stl.opened = layout ? structuredClone(layout) : null;
+  stl.from = JSON.stringify(stl.draft);
   stl.chosen = stl.draft.boxes.length ? 0 : -1;
   sheetError($("#stlErr"), null);
   renderStageLayouts();
 }
 
+function leaveStageLayout() {
+  const { draft, from, opened, chosen } = stl;
+  offerDraft(draft, from, $("#sheetStageLayouts"), () => {
+    Object.assign(stl, { draft, from, opened, chosen });
+    renderStageLayouts();
+  });
+}
+
 function usePreset(preset) {
-  stl.draft.boxes = presetBoxes(preset);
+  const { draft } = stl;
+  const { boxes } = draft;
+  draft.boxes = presetBoxes(preset);
   stl.chosen = 0;
   renderStageLayouts();
+  toast(`The boxes are now ${preset.name}`, () => {
+    draft.boxes = boxes;
+    renderStageLayouts();
+  });
 }
 
 function overlapping(a, b) {
@@ -159,7 +176,10 @@ function renderStageLayouts() {
     const button = el("button", { className: "layrow", type: "button" }, layout.name);
     button.dataset.layout = layout.id;
     button.setAttribute("aria-current", String(stl.opened?.id === layout.id));
-    button.addEventListener("click", () => editStageLayout(layout));
+    button.addEventListener("click", () => {
+      leaveStageLayout();
+      editStageLayout(layout);
+    });
     return button;
   }));
   const draft = stl.draft;
@@ -223,7 +243,7 @@ function renderStagePanel() {
     });
     return input;
   };
-  panel.replaceChildren(el("h3", { className: "lab" }, STAGE_PARTS[placed.part]?.label ?? placed.part),
+  redraw(panel, el("h3", { className: "lab" }, STAGE_PARTS[placed.part]?.label ?? placed.part),
     el("div", { className: "row4" }, field("X", number("x", CANVAS.width - 1)), field("Y", number("y", CANVAS.height - 1)),
       field("Width", number("width", CANVAS.width)), field("Height", number("height", CANVAS.height))),
     ...(placed.part === "timer" ? [field("Shows", stageTimerPick())] : []));
@@ -266,13 +286,16 @@ async function saveStageLayout() {
 
 async function deleteStageLayout() {
   if (!stl.opened) return;
-  try {
-    await invoke("stage_layout_delete", { id: stl.opened.id });
+  const { id, name } = stl.opened;
+  const { stage_layout: stage, stage_two_layout: stage_two } = app.screens;
+  const gone = await deleteOffered("stage-layouts", { id, name }, $("#stlErr"), () => invoke("stage_layout_delete", { id }), async (layout) => {
+    await invoke("stage_layout_save", { layout, opened: null });
+    for (const [screen, was] of Object.entries({ stage, stage_two })) if (was === id) await send({ area: "live", type: "set_stage_layout", screen, layout: id });
+  }, async () => {
     await loadStageLayouts();
-    editStageLayout(stl.stored?.list?.[0] ?? null);
-  } catch (fault) {
-    sheetError($("#stlErr"), fault);
-  }
+    renderStageLayouts();
+  });
+  if (gone) editStageLayout(stl.stored?.list?.[0] ?? null);
 }
 
 // Dragging a box moves it; dragging its corner grip sizes it. Both stay on the stage screen.
@@ -310,7 +333,11 @@ const stageDropped = () => { stl.drag = null; };
 $("#stlCanvas").addEventListener("pointerup", stageDropped);
 $("#stlCanvas").addEventListener("pointercancel", stageDropped);
 $("#stlName").addEventListener("input", () => { stl.draft.name = $("#stlName").value; $("#stlSave").disabled = stageSaveBlocked(); });
-$("#stlNew").addEventListener("click", () => editStageLayout(null));
+$("#stlNew").addEventListener("click", () => {
+  leaveStageLayout();
+  editStageLayout(null);
+});
+$("#sheetStageLayouts").addEventListener("close", leaveStageLayout);
 $("#stlSave").addEventListener("click", saveStageLayout);
 $("#stlDelete").addEventListener("click", deleteStageLayout);
 $("#stageLayoutsBtn").addEventListener("click", openStageLayouts);

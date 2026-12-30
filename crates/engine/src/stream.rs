@@ -2,27 +2,34 @@
 //! frames and sound go to FFmpeg for H.264 and AAC in FLV, which [`crate::rtmp`] publishes. The
 //! server's address and key are kept together in the Keychain, the key never in a file or a log.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, PoisonError};
 
+use anyhow::Context as _;
 use livepresenter_api::record::{RecordFeed, RecordFormat};
 use livepresenter_api::stream::{
     KBPS_DEFAULT, KBPS_MAX, KBPS_MIN, StreamStart, StreamState, StreamStatus, Streaming,
 };
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::Ordering::Relaxed;
+use std::time::Duration;
 
 use crate::ffmpeg::{Encode, Tools};
 use crate::keychain::Item;
-use crate::record::Recorder;
+use crate::record::{CUT_OFF, Recorder, Spawn};
 use crate::rtmp::{Health, Target};
 use crate::settings::Store;
 
 pub const STREAM_FILE: &str = "stream.json";
 const SERVICE: &str = "LivePresenter stream";
 const ACCOUNT: &str = "stream key";
+/// How often a live stream is kept again, so its file's age says when it was last live.
+const KEEP_EVERY: Duration = Duration::from_secs(5);
+/// The longest an engine may have been gone and still stream on. After longer the service has
+/// moved on, and a stream nobody started would put a room online that thinks it is private.
+const RESUME_WITHIN: Duration = Duration::from_secs(120);
 /// How long stopping waits for the publisher to have stopped sending.
-const HALT_WAIT: std::time::Duration = std::time::Duration::from_secs(2);
+const HALT_WAIT: Duration = Duration::from_secs(2);
 
 #[derive(Debug, thiserror::Error)]
 pub enum Refusal {
@@ -51,6 +58,9 @@ struct Destination {
     key_kept: bool,
 }
 
+/// How the stream last started is going, and its bitrate.
+type Going = Option<(Arc<Health>, u32)>;
+
 /// Streams one screen at a time to the server set.
 #[derive(Debug)]
 pub struct Streamer {
@@ -61,7 +71,10 @@ pub struct Streamer {
     /// forgetting can't race reading the key or a stream starting with it, and the status reads what
     /// it holds rather than the Keychain.
     destination: Mutex<Option<Destination>>,
-    going: Mutex<Option<(Arc<Health>, u32)>>,
+    going: Arc<Mutex<Going>>,
+    /// The [`StreamStart`] of a live stream, which a crash leaves behind. Written and removed
+    /// holding `going`, so a stream that was stopped is never kept after it.
+    crashed: PathBuf,
 }
 
 /// The Keychain item holds the address and the key together, so neither can be kept without the
@@ -81,14 +94,15 @@ fn unsealed(secret: Vec<u8>) -> Option<(String, String)> {
 
 impl Streamer {
     /// # Errors
-    /// stream.json can't be read.
+    /// stream.json or record-folder.json can't be read.
     pub fn open(home: &Path) -> anyhow::Result<Self> {
         Ok(Self {
-            tap: Recorder::in_movies(home),
+            tap: Recorder::open(home)?,
             kept: Store::open(home.join(STREAM_FILE))?,
             key: Item::new(SERVICE, ACCOUNT),
             destination: Mutex::default(),
-            going: Mutex::default(),
+            going: Arc::default(),
+            crashed: home.join(livepresenter_api::home::STREAMING_FILE),
         })
     }
 
@@ -234,37 +248,119 @@ impl Streamer {
         let publishing = Arc::clone(&health);
         let feed = start.feed.unwrap_or(RecordFeed::Stream);
         let encoder = tools.h264_encoder().to_owned();
-        let begun = self.tap.begin(
-            feed,
-            RecordFormat::H264,
-            encoder,
-            None,
-            size,
-            move |sound, log| {
-                let mut child = tools.recorder(size, sound, Encode::Flv { kbps }, log)?;
-                let flv = child
-                    .stdout
-                    .take()
-                    .ok_or_else(|| anyhow::anyhow!("FFmpeg gave no output"))?;
-                std::thread::Builder::new()
-                    .name("stream-publish".into())
-                    .spawn(move || crate::rtmp::publish(&target, flv, &publishing))?;
-                Ok(child)
-            },
-        );
-        match begun {
+        let (flvs, coming) = std::sync::mpsc::channel();
+        std::thread::Builder::new()
+            .name("stream-publish".into())
+            .spawn(move || crate::rtmp::publish_each(&target, &coming, &publishing))
+            .map_err(|error| Refusal::Failed(format!("no thread to stream on: {error}")))?;
+        let tools = tools.clone();
+        let spawn: Spawn = Box::new(move |sound, log, _| {
+            let mut child = tools.recorder(size, sound, Encode::Flv { kbps }, log)?;
+            flvs.send(child.stdout.take().context("FFmpeg gave no output")?)?;
+            Ok(child)
+        });
+        let h264 = RecordFormat::H264;
+        match self.tap.begin(feed, h264, encoder, None, size, spawn) {
             Ok(()) => {}
             Err(crate::record::Refusal::Recording) => return Err(Refusal::Streaming),
             Err(refusal) => return Err(Refusal::Failed(refusal.to_string())),
         }
-        *self.going.lock().unwrap_or_else(PoisonError::into_inner) = Some((health, kbps));
+        let mut going = self.going.lock().unwrap_or_else(PoisonError::into_inner);
+        forget_crashed(&self.crashed);
+        *going = Some((Arc::clone(&health), kbps));
+        drop(going);
         drop(destination);
+        self.keep(
+            health,
+            StreamStart {
+                feed: Some(feed),
+                kbps: Some(kbps),
+            },
+        );
         tracing::info!(url = %crate::rtmp::redacted(&url), ?feed, kbps, "streaming");
         Ok(self.status())
     }
 
-    /// Ends the publisher first, so nothing more goes to the server, then the recorder feeding it.
+    /// Keeps the stream `health` tells of while it is live, and forgets it once it ends.
+    fn keep(&self, health: Arc<Health>, start: StreamStart) {
+        let (all, path) = (Arc::clone(&self.going), self.crashed.clone());
+        let keeper = std::thread::Builder::new()
+            .name("stream-keep".into())
+            .spawn(move || {
+                loop {
+                    let ended = health.ended(KEEP_EVERY);
+                    let going = all.lock().unwrap_or_else(PoisonError::into_inner);
+                    let current = going
+                        .as_ref()
+                        .is_some_and(|(it, _)| Arc::ptr_eq(it, &health));
+                    if !current || health.halted() {
+                        return;
+                    }
+                    if ended {
+                        return forget_crashed(&path);
+                    }
+                    if health.live.load(Relaxed) {
+                        let kept = serde_json::to_vec(&start)
+                            .map_err(anyhow::Error::from)
+                            .and_then(|bytes| crate::home::write_private(&path, &bytes));
+                        if let Err(error) = kept {
+                            tracing::warn!(
+                                error = format!("{error:#}"),
+                                "couldn't keep the stream; a crash would end it"
+                            );
+                        }
+                    }
+                }
+            });
+        if let Err(error) = keeper {
+            tracing::warn!(%error, "no thread to keep the stream on; a crash would end it");
+        }
+    }
+
+    /// Streams on when a stream was live moments before the engine stopped without meaning to, as
+    /// in a crash, and has the status say it was cut off when it can't. Says whether one started.
+    pub fn resume(&self, tools: Option<&Tools>, size: (u32, u32)) -> bool {
+        let kept = match crate::tokens::read_if_present(&self.crashed) {
+            Ok(Some(kept)) => kept,
+            Ok(None) => return false,
+            Err(error) => {
+                tracing::warn!(%error, "couldn't read what was streaming before the engine stopped");
+                return false;
+            }
+        };
+        let gone = std::fs::metadata(&self.crashed)
+            .and_then(|meta| meta.modified())
+            .ok()
+            .and_then(|at| at.elapsed().ok());
+        let Some(gone) = gone.filter(|gone| *gone <= RESUME_WITHIN) else {
+            tracing::warn!("the engine stopped mid-stream too long ago to stream on");
+            self.tap.cut_off(CUT_OFF.to_owned());
+            return false;
+        };
+        forget_crashed(&self.crashed);
+        let started = serde_json::from_slice(&kept)
+            .map_err(|error| Refusal::Failed(error.to_string()))
+            .and_then(|start| {
+                let tools = tools
+                    .ok_or_else(|| Refusal::Failed("there is no FFmpeg to stream with".into()))?;
+                self.start(tools, start, size)
+            });
+        match started {
+            Ok(_) => tracing::warn!(?gone, "the engine stopped mid-stream; streaming on"),
+            Err(ref refusal) => {
+                tracing::warn!(%refusal, "the engine stopped mid-stream and couldn't stream on");
+                self.tap
+                    .cut_off(format!("{CUT_OFF} and couldn't stream on: {refusal}"));
+            }
+        }
+        started.is_ok()
+    }
+
+    /// Ends the publisher first, so nothing more goes to the server, then the recorder feeding it,
+    /// and forgets any trouble the server gave, as a stream ended on purpose has none to report.
     fn end(&self) {
+        // The encoder fails as its publisher ends; asked to stop already, it isn't started again.
+        self.tap.halt();
         let going = self
             .going
             .lock()
@@ -275,6 +371,10 @@ impl Streamer {
         {
             tracing::warn!("the stream's publisher didn't stop in time");
         }
+        let mut going = self.going.lock().unwrap_or_else(PoisonError::into_inner);
+        *going = None;
+        forget_crashed(&self.crashed);
+        drop(going);
         let _ = self.tap.stop();
     }
 
@@ -290,6 +390,15 @@ impl Streamer {
     }
 }
 
+fn forget_crashed(path: &Path) {
+    if let Err(error) = crate::home::remove_if_present(path) {
+        tracing::warn!(
+            error = format!("{error:#}"),
+            "couldn't forget the stream that ended"
+        );
+    }
+}
+
 /// Where each screen recorder's frames and sound go: the recording and the stream.
 #[derive(Debug, Clone)]
 pub struct Taps {
@@ -299,10 +408,10 @@ pub struct Taps {
 
 impl Taps {
     /// # Errors
-    /// stream.json can't be read.
+    /// stream.json or record-folder.json can't be read.
     pub fn open(home: &Path) -> anyhow::Result<Self> {
         Ok(Self {
-            record: Recorder::in_movies(home),
+            record: Recorder::open(home)?,
             stream: Arc::new(Streamer::open(home)?),
         })
     }
@@ -311,12 +420,11 @@ impl Taps {
         [&self.record, self.stream.tap()]
     }
 
-    /// The screens to draw a frame of on each change.
-    pub fn wanted(&self) -> Vec<RecordFeed> {
-        let mut feeds: Vec<RecordFeed> =
-            self.each().iter().filter_map(|tap| tap.wanted()).collect();
-        feeds.dedup();
-        feeds
+    /// The screens to draw a frame of on each change, and each frame's size.
+    pub fn wanted(&self) -> Vec<(RecordFeed, (u32, u32))> {
+        let mut wanted: Vec<_> = self.each().iter().filter_map(|tap| tap.wanted()).collect();
+        wanted.dedup();
+        wanted
     }
 
     pub fn send(&self, feed: RecordFeed, bgra: Vec<u8>, size: (u32, u32)) {
@@ -333,8 +441,7 @@ impl Taps {
     }
 
     pub fn stop(&self) {
-        for tap in self.each() {
-            let _ = tap.stop();
-        }
+        let _ = self.record.stop();
+        self.stream.end();
     }
 }

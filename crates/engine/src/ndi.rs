@@ -9,7 +9,9 @@ use livepresenter_api::{
     NdiChoice, NdiFeed, NdiRuntime, NdiSender, NdiStatus, ndi_name_fault, ndi_name_key,
 };
 use livepresenter_decklink_sys::ndi as sys;
+use winit::event_loop::EventLoopProxy;
 
+use crate::app::UserEvent;
 use crate::ffmpeg::SOUND_RATE;
 use crate::home::{parse_own_file, replace_own_file};
 use crate::tokens::{digest_bytes, read_if_present};
@@ -22,6 +24,8 @@ const STARTING: &str = "not going out yet; the NDI runtime hasn't started it";
 /// joins late gets a picture.
 const RESEND: Duration = Duration::from_secs(1);
 const STOP_WAIT: Duration = Duration::from_secs(2);
+/// How often a runtime that didn't load is tried again, so one installed later is taken up.
+const RELOAD: Duration = Duration::from_secs(5);
 /// Sound held for the senders, a second of stereo, past which the oldest is dropped so a
 /// stalled runtime can't grow it.
 const SOUND_HELD: usize = SOUND_RATE as usize * 2;
@@ -72,8 +76,9 @@ struct State {
     /// What the sender thread last did with each feed: the name it went out under, its
     /// receivers and why it isn't going out, if it isn't.
     senders: HashMap<NdiFeed, (String, u32, Option<String>)>,
-    /// The loaded runtime and its finder, for taking sources in as live inputs.
-    receiving: Option<(sys::Ndi, sys::Finder)>,
+    /// The loaded runtime and its finder, for taking sources in as live inputs. The finder has its
+    /// own lock, so asking it never holds this one, which the renderer needs.
+    receiving: Option<(sys::Ndi, Arc<Mutex<sys::Finder>>)>,
     stopping: bool,
     stopped: bool,
 }
@@ -81,7 +86,7 @@ struct State {
 impl Ndi {
     /// # Errors
     /// The settings file can't be read, or isn't one this engine wrote.
-    pub fn start(path: PathBuf) -> Result<Self> {
+    pub fn start(path: PathBuf, proxy: EventLoopProxy<UserEvent>) -> Result<Self> {
         let move_aside = || {
             format!(
                 "{} isn't a valid NDI settings file; move it aside to start with no NDI output",
@@ -116,7 +121,7 @@ impl Ndi {
         let worker = Arc::clone(&inner);
         let started = std::thread::Builder::new()
             .name("ndi".into())
-            .spawn(move || serve(&worker));
+            .spawn(move || serve(&worker, &proxy));
         if let Err(error) = started {
             tracing::warn!(%error, "NDI output is off: no thread to load the runtime on");
             let mut state = inner.lock();
@@ -262,11 +267,18 @@ impl Ndi {
 impl Ndi {
     /// The NDI sources found on the network so far; none without the runtime.
     pub fn sources(&self) -> Vec<String> {
-        let mut state = self.inner.lock();
-        state
+        let finder = self
+            .inner
+            .lock()
             .receiving
-            .as_mut()
-            .map_or_default(|(_, finder)| finder.sources())
+            .as_ref()
+            .map(|(_, finder)| Arc::clone(finder));
+        finder.map_or_default(|finder| {
+            finder
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .sources()
+        })
     }
 
     /// A receiver taking the NDI source called `name`.
@@ -323,28 +335,61 @@ fn save(state: &mut State, choice: &NdiChoice) -> Result<(), Refusal> {
 
 /// Loads the runtime, then sends each chosen feed's newest frame as it arrives, and again every
 /// second while nothing changes.
-fn serve(inner: &Inner) {
-    send_until_stopped(inner);
-    let mut state = inner.lock();
-    state.receiving = None;
-    state.stopped = true;
-    drop(state);
+fn serve(inner: &Inner, proxy: &EventLoopProxy<UserEvent>) {
+    if let Some(ndi) = loaded(inner) {
+        // What went live before the runtime was ready was never drawn for it.
+        let _ = proxy.send_event(UserEvent::NdiChosen);
+        send_until_stopped(inner, &ndi);
+    }
+    let receiving = inner.lock().receiving.take();
+    drop(receiving);
+    inner.lock().stopped = true;
     inner.wake.notify_all();
 }
 
-fn send_until_stopped(inner: &Inner) {
-    let ndi = match load_runtime() {
-        Ok(ndi) => ndi,
-        Err(error) => {
-            inner.lock().runtime = described(None, Some(error.to_string()));
-            return;
+/// The runtime once it loads, tried again until it does; none if the engine stops first.
+fn loaded(inner: &Inner) -> Option<sys::Ndi> {
+    let ndi = loop {
+        let why = match load_runtime() {
+            Ok(ndi) => break ndi,
+            Err(error) => error,
+        };
+        let mut state = inner.lock();
+        let problem = Some(why.to_string());
+        if state.runtime.problem != problem {
+            if matches!(why, sys::NdiError::Missing) {
+                tracing::info!("NDI output is off: {why}");
+            } else {
+                tracing::warn!(error = %why, "NDI output is off");
+            }
+            state.runtime = described(None, problem);
+        }
+        let state = inner
+            .wake
+            .wait_timeout_while(state, RELOAD, |state| !state.stopping)
+            .unwrap_or_else(PoisonError::into_inner)
+            .0;
+        if state.stopping {
+            return None;
         }
     };
-    inner.lock().runtime = described(Some(ndi.version().to_owned()), None);
-    match ndi.finder() {
-        Ok(finder) => inner.lock().receiving = Some((ndi.clone(), finder)),
+    tracing::info!(
+        runtime = %ndi.path().display(),
+        version = ndi.version(),
+        "NDI runtime loaded"
+    );
+    let finder = ndi.finder();
+    let mut state = inner.lock();
+    state.runtime = described(Some(ndi.version().to_owned()), None);
+    match finder {
+        Ok(finder) => state.receiving = Some((ndi.clone(), Arc::new(Mutex::new(finder)))),
         Err(error) => tracing::warn!(%error, "NDI sources can't be taken in"),
     }
+    drop(state);
+    Some(ndi)
+}
+
+fn send_until_stopped(inner: &Inner, ndi: &sys::Ndi) {
     let mut running: HashMap<NdiFeed, (String, sys::Sender)> = HashMap::new();
     let mut frames: HashMap<NdiFeed, Frame> = HashMap::new();
     let mut pictured = Instant::now();
@@ -429,20 +474,8 @@ fn described(version: Option<String>, problem: Option<String>) -> NdiRuntime {
 
 /// The runtime the operator named, else the first where NDI's installers put it.
 fn load_runtime() -> Result<sys::Ndi, sys::NdiError> {
-    let loaded = match std::env::var_os(LIBRARY_ENV).filter(|path| !path.is_empty()) {
+    match std::env::var_os(LIBRARY_ENV).filter(|path| !path.is_empty()) {
         Some(path) => sys::Ndi::load(&PathBuf::from(path)),
         None => sys::Ndi::find(&sys::Ndi::installed_paths()),
-    };
-    match &loaded {
-        Ok(ndi) => tracing::info!(
-            runtime = %ndi.path().display(),
-            version = ndi.version(),
-            "NDI runtime loaded"
-        ),
-        Err(sys::NdiError::Missing) => {
-            tracing::info!("NDI output is off: {}", sys::NdiError::Missing);
-        }
-        Err(error) => tracing::warn!(%error, "NDI output is off"),
     }
-    loaded
 }

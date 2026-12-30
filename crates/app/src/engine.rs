@@ -27,7 +27,7 @@ use livepresenter_api::follow::{FollowSet, FollowStatus};
 use livepresenter_api::library::{
     BibleId, BibleList, Cue, LIBRARY_ID_MAX_CHARS, Label, MEDIA_FILE_MAX_BYTES,
     MEDIA_PDF_MAX_BYTES, MacroId, MediaId, MediaList, MediaSummary, MessageId, Playlist,
-    PlaylistId, PlaylistList, SlideList, SongId, SongList, TimerId,
+    PlaylistId, PlaylistList, SlideList, SongId, SongList, TimerId, UsedBy,
 };
 use livepresenter_api::looks::looks;
 use livepresenter_api::macros::{Macro, MacroList, MacroSteps};
@@ -40,7 +40,7 @@ use livepresenter_api::planning_center::{
     PlanningCenterStatus,
 };
 use livepresenter_api::playlists::{
-    PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistName, PlaylistTheme,
+    PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistName, PlaylistReplace, PlaylistTheme,
 };
 use livepresenter_api::propresenter::{self, ProImport};
 use livepresenter_api::remote::{PairPhone, PairingPin, PhoneRole, RemoteOn, RemoteStatus};
@@ -55,7 +55,7 @@ use livepresenter_api::sync::{
 };
 use livepresenter_api::theme::{THEME_FILE_MAX_BYTES, file_fault, starter_pack};
 use livepresenter_api::timers::{AtZero, Overrun, Timer, TimerKind, TimerList};
-use livepresenter_api::usage::{Day, UsageList, between, report};
+use livepresenter_api::usage::{Day, between, by_song, report};
 use livepresenter_api::{Command, Scope, State, Theme, ThemeFile, ThemeId, ThemeList, home};
 use serde::Serialize;
 use tauri::ipc::{InvokeBody, Request};
@@ -142,12 +142,20 @@ pub enum Fault {
     Unreachable {
         detail: String,
     },
+    /// The engine did it and answered in words another version of LivePresenter uses.
+    OtherVersion {
+        detail: String,
+    },
     /// A file the operator picked that the app can't read as what it says it is.
     Unreadable {
         detail: String,
     },
     /// The folder picker, save dialog or browser couldn't open, or gave a path that can't be used.
     NoPicker {
+        detail: &'static str,
+    },
+    /// The volunteer lock is on, and the command isn't one a locked app runs.
+    Locked {
         detail: &'static str,
     },
     /// The volunteer lock's file couldn't be read or written, or the password was empty.
@@ -192,6 +200,7 @@ impl From<ClientError> for Fault {
                 detail,
             },
             ClientError::Unanswered => Self::Unanswered { detail },
+            ClientError::Unreadable(_) => Self::OtherVersion { detail },
             ClientError::Transport(_) => Self::Unreachable { detail },
         }
     }
@@ -220,7 +229,8 @@ impl Engine {
         self.home.clone()
     }
 
-    /// A fresh client each call, so the app finds an engine that started or restarted after it.
+    /// A fresh client each call, so the app finds an engine that started or restarted after it. Its
+    /// deletes go through, as the app asks what uses an item first.
     pub(crate) fn client(&self) -> Result<Client, Fault> {
         let home = self.home.as_deref().ok_or(Fault::NoHome)?;
         let token = match &self.token {
@@ -228,7 +238,11 @@ impl Engine {
             Token::Given(token) => Some(token.as_str()),
             Token::Unusable => return Err(Fault::BadToken),
         };
-        Ok(Client::from_home(home, token)?)
+        Ok(Client::from_home(home, token)?.anyway(true))
+    }
+
+    fn pid(&self) -> Option<u32> {
+        crate::bundled::engine_pid(self.home.as_deref()?)
     }
 }
 
@@ -344,7 +358,13 @@ pub fn remote_add(
 #[tauri::command(async)]
 pub fn remote_revoke(engine: tauri::State<'_, Engine>, id: String) -> Result<TokenList, Fault> {
     let client = engine.client()?;
-    if !remote_keys(&client)?.iter().any(|info| info.id == id) {
+    // A key whose removal the engine couldn't save is off its list, and is taken back by asking again.
+    if client
+        .tokens()?
+        .tokens
+        .iter()
+        .any(|info| info.id == id && info.grant.kind() != TokenKind::Device)
+    {
         return Err(Fault::NotARemote {
             detail: "that key isn't a remote's, so this pane can't take it back",
         });
@@ -471,6 +491,14 @@ pub fn record_stop(
 }
 
 #[tauri::command(async)]
+pub fn record_folder_set(
+    engine: tauri::State<'_, Engine>,
+    choice: livepresenter_api::record::RecordFolder,
+) -> Result<livepresenter_api::record::RecordStatus, Fault> {
+    Ok(engine.client()?.record_folder_set(&choice)?)
+}
+
+#[tauri::command(async)]
 pub fn stream(engine: tauri::State<'_, Engine>) -> Result<StreamStatus, Fault> {
     Ok(engine.client()?.stream()?)
 }
@@ -523,6 +551,20 @@ pub fn inputs(
 }
 
 #[tauri::command(async)]
+pub fn camera_access(
+    engine: tauri::State<'_, Engine>,
+) -> Result<livepresenter_api::inputs::CameraAccess, Fault> {
+    Ok(engine.client()?.input_access()?)
+}
+
+#[tauri::command(async)]
+pub fn camera_ask(
+    engine: tauri::State<'_, Engine>,
+) -> Result<livepresenter_api::inputs::CameraAccess, Fault> {
+    Ok(engine.client()?.input_ask()?)
+}
+
+#[tauri::command(async)]
 pub fn audio_outputs(
     engine: tauri::State<'_, Engine>,
 ) -> Result<livepresenter_api::audio::AudioOutputs, Fault> {
@@ -554,6 +596,7 @@ pub fn screen_display_choose(
 
 #[derive(serde::Serialize)]
 pub struct Outputs {
+    engine: Option<u32>,
     decklink: livepresenter_api::DeckLinkStatus,
     ndi: livepresenter_api::NdiStatus,
 }
@@ -561,8 +604,10 @@ pub struct Outputs {
 // Only the status reads: listing the cards asks the driver, too slow to repeat every few seconds.
 #[tauri::command(async)]
 pub fn outputs(engine: tauri::State<'_, Engine>) -> Result<Outputs, Fault> {
+    let pid = engine.pid();
     let client = engine.client()?;
     Ok(Outputs {
+        engine: pid,
         decklink: client.decklink_status()?,
         ndi: client.ndi()?,
     })
@@ -570,14 +615,18 @@ pub fn outputs(engine: tauri::State<'_, Engine>) -> Result<Outputs, Fault> {
 
 #[derive(serde::Serialize)]
 pub struct DeckLink {
+    /// The engine that listed the cards, read before asking so a restart in between shows as a change.
+    engine: Option<u32>,
     report: livepresenter_api::DeckLinkReport,
     status: livepresenter_api::DeckLinkStatus,
 }
 
 #[tauri::command(async)]
 pub fn decklink(engine: tauri::State<'_, Engine>) -> Result<DeckLink, Fault> {
+    let pid = engine.pid();
     let client = engine.client()?;
     Ok(DeckLink {
+        engine: pid,
         report: client.decklink()?,
         status: client.decklink_status()?,
     })
@@ -733,10 +782,25 @@ pub fn macro_update(
         .macro_update(&Macro { id, name, commands })?)
 }
 
+#[tauri::command(async)]
+pub fn library_uses(
+    engine: tauri::State<'_, Engine>,
+    shelf: String,
+    id: String,
+) -> Result<UsedBy, Fault> {
+    Ok(engine.client()?.uses(&shelf, &id)?)
+}
+
 /// Deletes a stored macro.
 #[tauri::command(async)]
 pub fn macro_delete(engine: tauri::State<'_, Engine>, id: MacroId) -> Result<Macro, Fault> {
     Ok(engine.client()?.macro_delete(&id)?)
+}
+
+/// Puts back the macro a delete took, under its own id.
+#[tauri::command(async)]
+pub fn macro_restore(engine: tauri::State<'_, Engine>, gone: Macro) -> Result<Macro, Fault> {
+    Ok(engine.client()?.macro_add(&gone)?)
 }
 
 #[tauri::command(async)]
@@ -745,11 +809,11 @@ pub fn settings(engine: tauri::State<'_, Engine>) -> Result<Settings, Fault> {
 }
 
 #[tauri::command(async)]
-pub fn settings_set(
+pub fn settings_change(
     engine: tauri::State<'_, Engine>,
-    settings: Settings,
+    change: serde_json::Map<String, serde_json::Value>,
 ) -> Result<Settings, Fault> {
-    Ok(engine.client()?.settings_set(&settings)?)
+    Ok(engine.client()?.settings_change(&change)?)
 }
 
 #[tauri::command(async)]
@@ -835,9 +899,13 @@ pub fn planning_center_links(
     Ok(engine.client()?.planning_center_links()?)
 }
 
+/// The songs shown live since the day `from`, and whether the log holds any use at all to report.
 #[tauri::command(async)]
-pub fn usage(engine: tauri::State<'_, Engine>) -> Result<UsageList, Fault> {
-    Ok(engine.client()?.usage()?)
+pub fn usage(engine: tauri::State<'_, Engine>, from: Day) -> Result<serde_json::Value, Fault> {
+    let mut uses = engine.client()?.usage()?.uses;
+    let logged = !uses.is_empty();
+    uses.retain(|used| between(used, Some(&from), None));
+    Ok(serde_json::json!({ "logged": logged, "songs": by_song(&uses) }))
 }
 
 /// CCLI's song usage report of the songs shown live from `from` to `to`, each a YYYY-MM-DD day and kept.
@@ -912,7 +980,7 @@ pub async fn save_report(report: Report, name: String, text: String) -> Result<b
     Ok(true)
 }
 
-/// A web page the app links to. The page names one of these, never a URL, so a page script can't
+/// A web page or System Settings pane the app links to. The page names one of these, never a URL, so a page script can't
 /// send the browser anywhere else.
 #[derive(Debug, Clone, Copy, serde::Deserialize)]
 #[serde(rename_all = "kebab-case")]
@@ -921,6 +989,9 @@ pub enum Link {
     Ndi,
     NdiRuntime,
     Propresenter,
+    CameraPrivacy,
+    MicrophonePrivacy,
+    LocalNetworkPrivacy,
 }
 
 impl Link {
@@ -931,6 +1002,16 @@ impl Link {
             Self::NdiRuntime => "https://ndi.link/NDIRedistV6Apple",
             Self::Propresenter => {
                 "https://github.com/Decima-Labs/livepresenter/blob/main/docs/coming-from-propresenter.md"
+            }
+            Self::CameraPrivacy => {
+                "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Camera"
+            }
+            Self::MicrophonePrivacy => {
+                "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension?Privacy_Microphone"
+            }
+            // macOS has no link to the Local Network list itself, so this opens the page above it.
+            Self::LocalNetworkPrivacy => {
+                "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension"
             }
         }
     }
@@ -989,13 +1070,23 @@ pub fn sync_places() -> Vec<SyncPlace> {
 /// since nothing a loop starts may put a window on screen.
 #[tauri::command]
 pub async fn pick_folder() -> Result<Option<String>, Fault> {
+    chosen_folder("Choose the folder to sync through").await
+}
+
+/// The same picker, for the folder recordings go in.
+#[tauri::command]
+pub async fn pick_record_folder() -> Result<Option<String>, Fault> {
+    chosen_folder("Choose the folder recordings go in").await
+}
+
+async fn chosen_folder(title: &str) -> Result<Option<String>, Fault> {
     if headless() {
         return Err(Fault::NoPicker {
             detail: "the folder picker doesn't open in a headless run",
         });
     }
     let Some(picked) = rfd::AsyncFileDialog::new()
-        .set_title("Choose the folder to sync through")
+        .set_title(title)
         .pick_folder()
         .await
     else {
@@ -1162,9 +1253,17 @@ pub fn message_add(
         detail: format!("the message: {error}"),
     })?;
     let client = engine.client()?;
-    let taken = client
-        .messages()?
-        .messages
+    let stored = client.messages()?.messages;
+    store_message(&client, stored, name, text)
+}
+
+fn store_message(
+    client: &Client,
+    stored: Vec<Message>,
+    name: Label,
+    text: MessageText,
+) -> Result<Message, Fault> {
+    let taken = stored
         .into_iter()
         .map(|message| message.id.into())
         .collect();
@@ -1180,6 +1279,12 @@ pub fn message_add(
 #[tauri::command(async)]
 pub fn message_delete(engine: tauri::State<'_, Engine>, id: MessageId) -> Result<Message, Fault> {
     Ok(engine.client()?.message_delete(&id)?)
+}
+
+/// Puts back the message a delete took, under its own id.
+#[tauri::command(async)]
+pub fn message_restore(engine: tauri::State<'_, Engine>, gone: Message) -> Result<Message, Fault> {
+    Ok(engine.client()?.message_add(&gone)?)
 }
 
 /// Replaces a stored message's name and words.
@@ -1230,10 +1335,49 @@ pub fn timer_add(
     })?)
 }
 
+/// The message that shows only this timer's count, stored the first time it's asked for. It takes no
+/// words from the caller, so a locked app may ask for it.
+#[tauri::command(async)]
+pub fn timer_message(engine: tauri::State<'_, Engine>, timer: TimerId) -> Result<Message, Fault> {
+    let client = engine.client()?;
+    let refused = |detail: &str| Fault::BadName {
+        detail: detail.to_owned(),
+    };
+    let timer = client
+        .timers()?
+        .timers
+        .into_iter()
+        .find(|stored| stored.id == timer)
+        .ok_or_else(|| refused("this timer was deleted"))?;
+    let text = [timer.name.as_str().to_owned(), timer.id.into()]
+        .into_iter()
+        .find_map(|blank: String| {
+            MessageText::try_from(format!("{{{blank}}}"))
+                .ok()
+                .filter(|text| text.blanks() == [blank.as_str()])
+        })
+        .ok_or_else(|| refused("rename this timer with letters, digits and spaces to show it"))?;
+    let stored = client.messages()?.messages;
+    if let Some(message) = stored.iter().find(|message| message.text == text) {
+        return Ok(message.clone());
+    }
+    let name = label(
+        format!("{} countdown", timer.name.as_str()),
+        "a message's name",
+    )?;
+    store_message(&client, stored, name, text)
+}
+
 /// Deletes a stored timer, taking it off the stage.
 #[tauri::command(async)]
 pub fn timer_delete(engine: tauri::State<'_, Engine>, id: TimerId) -> Result<Timer, Fault> {
     Ok(engine.client()?.timer_delete(&id)?)
+}
+
+/// Puts back the timer a delete took, under its own id.
+#[tauri::command(async)]
+pub fn timer_restore(engine: tauri::State<'_, Engine>, gone: Timer) -> Result<Timer, Fault> {
+    Ok(engine.client()?.timer_add(&gone)?)
 }
 
 /// Replaces a stored timer's name and setting; a started one keeps its old setting until reset.
@@ -1285,8 +1429,25 @@ pub fn playlist_remove(
     engine: tauri::State<'_, Engine>,
     id: PlaylistId,
     at: u32,
+    was: Cue,
 ) -> Result<Playlist, Fault> {
-    Ok(engine.client()?.playlist_remove(&id, at)?)
+    Ok(engine.client()?.playlist_remove(&id, at, Some(&was))?)
+}
+
+/// Changes one playlist item where it is, refused when another item is there by now.
+#[tauri::command(async)]
+pub fn playlist_replace(
+    engine: tauri::State<'_, Engine>,
+    id: PlaylistId,
+    at: u32,
+    cue: Cue,
+    was: Cue,
+) -> Result<Playlist, Fault> {
+    let change = PlaylistReplace {
+        cue,
+        was: Some(was),
+    };
+    Ok(engine.client()?.playlist_replace(&id, at, &change)?)
 }
 
 /// Puts a playlist in the folder the operator named, or takes it out of one when `folder` is null.
@@ -1340,10 +1501,14 @@ pub fn playlist_move(
     id: PlaylistId,
     from: u32,
     to: u32,
+    was: Cue,
 ) -> Result<Playlist, Fault> {
-    Ok(engine
-        .client()?
-        .playlist_move(&id, PlaylistMove { from, to })?)
+    let step = PlaylistMove {
+        from,
+        to,
+        was: Some(was),
+    };
+    Ok(engine.client()?.playlist_move(&id, &step)?)
 }
 
 #[tauri::command(async)]
@@ -1396,11 +1561,12 @@ pub fn slides(engine: tauri::State<'_, Engine>, cue: Cue) -> Result<SlideList, F
 pub fn frame(
     engine: tauri::State<'_, Engine>,
     settled: Option<bool>,
+    width: Option<u32>,
 ) -> Result<tauri::ipc::Response, Fault> {
     Ok(tauri::ipc::Response::new(
         engine
             .client()?
-            .audience_frame(settled.unwrap_or_default())?,
+            .audience_frame(settled.unwrap_or_default(), width)?,
     ))
 }
 
@@ -1448,9 +1614,12 @@ pub fn stage_preview(
 pub fn stream_frame(
     engine: tauri::State<'_, Engine>,
     settled: Option<bool>,
+    width: Option<u32>,
 ) -> Result<tauri::ipc::Response, Fault> {
     Ok(tauri::ipc::Response::new(
-        engine.client()?.stream_frame(settled.unwrap_or_default())?,
+        engine
+            .client()?
+            .stream_frame(settled.unwrap_or_default(), width)?,
     ))
 }
 
@@ -1617,6 +1786,27 @@ pub fn engine_restarts() -> bool {
     false
 }
 
+/// Why the screens can't start, or that they still run the version before; null when all is well.
+#[tauri::command]
+pub fn engine_notice() -> Option<serde_json::Value> {
+    #[cfg(target_os = "macos")]
+    return serde_json::to_value(crate::bundled::notice()).ok();
+    #[cfg(not(target_os = "macos"))]
+    None
+}
+
+/// Shows the file the screens can't start with in the Finder, which a headless run never opens.
+#[tauri::command(async)]
+pub fn engine_trouble_show(engine: tauri::State<'_, Engine>) -> bool {
+    #[cfg(target_os = "macos")]
+    return !headless()
+        && engine
+            .home()
+            .is_some_and(|home| crate::bundled::show_trouble(&home));
+    #[cfg(not(target_os = "macos"))]
+    engine.home().is_none()
+}
+
 /// Starts the screens again when they stopped answering.
 #[tauri::command(async)]
 pub fn engine_restart(engine: tauri::State<'_, Engine>) -> Result<(), String> {
@@ -1632,9 +1822,16 @@ pub fn engine_restart(engine: tauri::State<'_, Engine>) -> Result<(), String> {
     ))
 }
 
+/// Stores a song over the one with its id; `back` says it is an Undo, whose boxes the song held before.
 #[tauri::command(async)]
-pub fn song_replace(engine: tauri::State<'_, Engine>, song: Song) -> Result<Song, Fault> {
-    Ok(engine.client()?.song_update(&song)?)
+pub fn song_replace(
+    engine: tauri::State<'_, Engine>,
+    song: Song,
+    opened: Option<Song>,
+    back: Option<bool>,
+) -> Result<Song, Fault> {
+    let client = engine.client()?.anyway(back.unwrap_or_default());
+    Ok(client.song_update(&song, opened.as_ref())?)
 }
 
 /// Takes the next piece of the picked file the x-upload header names; the piece at offset 0
@@ -1824,7 +2021,7 @@ pub fn propresenter_bring(
     )
 }
 
-/// How many of its songs the bring under way has brought, of all it found.
+/// How many of its songs and playlists the bring under way has brought, of all it found.
 #[tauri::command]
 pub fn propresenter_bring_progress(
     bringing: tauri::State<'_, Bringing>,
@@ -1832,7 +2029,8 @@ pub fn propresenter_bring_progress(
     bringing.current().songs()
 }
 
-/// Stops the bring under way once the song it's on has landed, keeping what landed.
+/// Stops the bring under way once the song, playlist or media file it's on has landed, keeping
+/// what landed.
 #[tauri::command]
 pub fn propresenter_bring_cancel(bringing: tauri::State<'_, Bringing>) {
     bringing.current().stop();
@@ -1842,20 +2040,23 @@ pub fn propresenter_bring_cancel(bringing: tauri::State<'_, Bringing>) {
 #[derive(Debug, Serialize)]
 pub struct PictureFolder {
     pictures: usize,
+    left_out: usize,
     bytes: u64,
 }
 
 /// How many pictures the folder holds and their size, or why it can't come in.
 #[tauri::command(async)]
 pub fn picture_folder(folder: PathBuf) -> Result<PictureFolder, Fault> {
-    let pictures = livepresenter_api::picture_folder::pictures(&folder).map_err(unreadable)?;
-    let bytes = pictures
+    let found = livepresenter_api::picture_folder::pictures(&folder).map_err(unreadable)?;
+    let bytes = found
+        .pictures
         .iter()
         .filter_map(|picture| std::fs::metadata(picture).ok())
         .map(|meta| meta.len())
         .sum();
     Ok(PictureFolder {
-        pictures: pictures.len(),
+        pictures: found.pictures.len(),
+        left_out: found.left_out,
         bytes,
     })
 }
@@ -1868,10 +2069,10 @@ pub fn media_folder_import(
     name: Label,
     folder: PathBuf,
 ) -> Result<MediaSummary, Fault> {
-    let pictures = livepresenter_api::picture_folder::pictures(&folder).map_err(unreadable)?;
+    let found = livepresenter_api::picture_folder::pictures(&folder).map_err(unreadable)?;
     Ok(engine
         .client()?
-        .media_import_pictures(&id, &name, pictures)?)
+        .media_import_pictures(&id, &name, found.pictures)?)
 }
 
 /// Imports the playlist bundle the web view sent in pieces, with its songs, themes and media.

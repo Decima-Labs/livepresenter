@@ -9,7 +9,8 @@
 # lists, shows and clears one over MCP, that a deleted message on the screens stays up until cleared, that messages
 # survive a restart with none up, that a hand-edited messages file is never overwritten, and that a broken, symlinked
 # or bad-blank messages file stops the engine quoting nothing from it; and that a name over a title is stored as a
-# two-line message, shows as two runs of words with the title smaller, and a third line is refused
+# two-line message, shows as two runs of words with the title smaller, and a third line is refused; and that
+# `message show --hide-after` takes a message down by itself but never a newer one put up in its place
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/mcp/
@@ -112,10 +113,19 @@ expect status-shown 0 '"message":"child-page"' "live status reports the message"
 expect clear 0 "" "live clear clears what is live" live clear
 expect status-after-clear 0 '"message":"child-page"' "the message stays up when the words are cleared" live status
 expect clear-message 0 "" "message clear takes it down" message clear
-"$cli" live status > "$evidence/status-cleared.out" 2>> "$log"
+setup_to "$evidence/status-cleared.out" "$cli" live status
 grep -qF '"message"' "$evidence/status-cleared.out" && fail "the message is still in the live state: $(head -c 300 "$evidence/status-cleared.out")" || ok "the live state has no message once cleared"
 expect live-again 0 "" "the words go live again" live show "Amazing grace"
 [ "$(frame_bottom cleared)" = "$under" ] && ok "the cleared frame matches the one before the message" || fail "the cleared frame: $(cat "$evidence/frame-cleared.json")"
+
+showing() { "$cli" live status 2>> "$log" | grep -qF "\"message\":\"$1\""; }
+expect timed 0 '"message":"car-lights"' "message show --hide-after 2 puts it up" message show car-lights --hide-after 2
+wait_for --within 10 "the timed message to hide itself" '! showing car-lights' '"$cli" live status' && ok "it hides itself" || fail "it stayed up past its seconds"
+expect timed-again 0 "" "a timed message goes up" message show car-lights --hide-after 2
+expect timed-newer 0 "" "it goes up again in its place with no timer" message show car-lights
+hold 4
+showing car-lights && ok "the newer message outlives the old one's timer" || fail "the old timer took the newer message down"
+expect timed-clear 0 "" "it clears" message clear
 
 # lines <step>: the heights of the runs of rows holding white words in the frame's bottom quarter, top first.
 lines() {
@@ -201,8 +211,7 @@ code="$(api POST "$show" "{\"message\":\"child-page\",\"values\":{\"Child\":\"{R
 [ "$code" = 200 ] && [ "$(field "$evidence/api-10.json" message text 2>/dev/null)" = "Parent of {Room}, please come to 4" ] && ok "a value holding braces is shown as written, never filled again" || fail "value with braces: $code $(head -c 300 "$evidence/api-10.json")"
 refused POST "$show" '{"message":"child-page","values":{"Child":"\u200c\u200c\u200c","Room":"\ufe0f"}}' "invisible" "a value of only joiners and a selector is refused" 21
 refused POST "$show" '{"message":"child-page","values":{"Child":" \u200d ","Room":"4"}}' "invisible" "a value of spaces around a joiner is refused" 22
-code="$(api POST "$show" '[]' 23)"
-grep -qF "line 0" "$evidence/api-23.json" && fail "a refusal names line 0: $(head -c 300 "$evidence/api-23.json")" || ok "a body that isn't an object is refused without a made-up line number ($code)"
+refused POST "$show" '[]' "must be a JSON object" "a body that isn't an object is refused, saying so" 23
 messages=/v1/library/messages
 refused POST "$messages" '{"id":"x","name":"X","text":"Hello {child"}' "a blank is" "a brace left open is refused" 11
 refused POST "$messages" '{"id":"x","name":"X","text":"Hello child}"}' "a blank is" "a brace never opened is refused" 12
@@ -280,7 +289,7 @@ stop_engine
 start_engine second && ok "the engine restarts" || { fail "the engine didn't restart; $(tail -c 300 "$evidence/engine-second.log")"; exit 1; }
 expect after-restart 0 '"car-lights"' "messages survive a restart" message list
 grep -qF '"child-page"' "$evidence/after-restart.out" && fail "the deleted message came back" || ok "the deleted message stays deleted"
-"$cli" live status > "$evidence/status-restart.out" 2>> "$log"
+setup_to "$evidence/status-restart.out" "$cli" live status
 grep -qF '"message"' "$evidence/status-restart.out" && fail "a message is up after a restart" || ok "no message is up after a restart"
 
 setup_append "$home/messages.json" printf '\n'
