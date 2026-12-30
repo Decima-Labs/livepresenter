@@ -23,6 +23,10 @@ use tauri::{AppHandle, Manager};
 use tauri_plugin_updater::{Error, Update, UpdaterExt};
 
 /// The menu item's id.
+#[cfg_attr(
+    not(target_os = "macos"),
+    allow(dead_code, reason = "only a Mac shows the update menu")
+)]
 pub const CHECK: &str = "check-updates";
 /// Where `stable.json` and `beta.json` are: assets on the `updates` release, which
 /// scripts/release.sh replaces with each release.
@@ -227,7 +231,7 @@ fn debug_secs(name: &str, shipped: Duration) -> Duration {
 /// Whether this app can update itself: it runs from LivePresenter.app, and when it's a debug
 /// build, a loop named a feed, so other loops never reach the real one.
 fn enabled() -> bool {
-    crate::bundled::bundle_dir().is_some()
+    crate::engine_process::bundle_dir().is_some()
         && (!cfg!(debug_assertions) || debug_env(FEED_ENV).is_some())
 }
 
@@ -361,7 +365,7 @@ pub async fn update_quit(app: AppHandle, install: bool) -> Result<(), String> {
                 return Err("Something is live or an output is on, so it can't install now".into());
             }
             Err(reason) => {
-                crate::bundled::hold_engine(false);
+                crate::engine_process::hold_engine(false);
                 app.state::<Updates>().set(ready.put_off());
                 return Err(reason);
             }
@@ -380,7 +384,7 @@ pub fn update_install(app: AppHandle) {
             return;
         };
         if let Err(reason) = install(&app, update, ready).await {
-            crate::bundled::hold_engine(false);
+            crate::engine_process::hold_engine(false);
             updates.set(Status::Failed { reason });
         }
     });
@@ -463,17 +467,17 @@ async fn install_when_clear(app: &AppHandle, ready: &Ready) -> Result<bool, Stri
 async fn install_now(app: &AppHandle, ready: &Ready, quitting: bool) -> Result<bool, String> {
     let updates = app.state::<Updates>();
     let home = app.state::<crate::engine::Engine>().home();
-    let bundle = crate::bundled::bundle_dir()
+    let bundle = crate::engine_process::bundle_dir()
         .and_then(|dir| dir.parent()?.parent().map(Path::to_path_buf))
         .ok_or("LivePresenter isn't running from its app, so it can't update itself")?;
     let Some(was) = updates.begin(quitting) else {
         return Ok(false);
     };
     refuse_unless_replaceable(&bundle)?;
-    crate::bundled::hold_engine(true);
+    crate::engine_process::hold_engine(true);
     // The last look, as close to stopping the engine as it can be
     if !quiet(home.clone(), quitting).await {
-        crate::bundled::hold_engine(false);
+        crate::engine_process::hold_engine(false);
         updates.set(was);
         return Ok(false);
     }
@@ -606,14 +610,14 @@ fn outputs_off(client: &Client) -> bool {
 
 /// Stops the engine so the new app starts the new one; the app's watch is held off meanwhile.
 pub async fn stop_engine(home: &Path) -> Result<(), String> {
-    if let Some(pid) = crate::bundled::engine_pid(home) {
+    if let Some(pid) = crate::engine_process::engine_pid(home) {
         let _ = Command::new("/bin/kill")
             .arg("-TERM")
             .arg(pid.to_string())
             .status();
     }
     let started = Instant::now();
-    while !crate::bundled::absent(home) {
+    while !crate::engine_process::absent(home) {
         if started.elapsed() > ENGINE_STOP {
             return Err(
                 "The engine didn't stop, so the update waits; quit LivePresenter and try again"
@@ -705,7 +709,7 @@ fn signed(app: &Path, version: &str) -> Result<(), String> {
                 .to_owned(),
         );
     }
-    match crate::bundled::version_of(app) {
+    match crate::engine_process::version_of(app) {
         Some(inside) if inside.to_string() == version => Ok(()),
         _ => Err(format!(
             "The update says it's {version}, but the app inside isn't"

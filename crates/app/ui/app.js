@@ -3469,6 +3469,9 @@ function renderLink() {
   };
   $("#restartEngine").hidden = !app.restarts || (!["down", "lost", "otherVersion"].includes(app.link) && !old);
   $("#troubleShow").hidden = !why;
+  $("#troubleShow").title = navigator.platform.startsWith("Mac")
+    ? "Shows the file in the Finder, so you can move it to the Desktop"
+    : "Shows the file so you can move it to the Desktop";
   if (why) app.hearing = true;
   if (why) announce("trouble", `The screens can't start: ${why}`, true);
   else heard.delete("trouble");
@@ -12440,6 +12443,7 @@ async function pollUpdate() {
   if (status.state !== "current") app.updateCurrentSince = null;
   else app.updateCurrentSince ??= Date.now();
   app.update = status;
+  $("#aboutUpdates").hidden = status.state !== "unavailable";
   const text = UPDATE_TEXT[status.state];
   const chip = $("#updateChip");
   chip.hidden = !text || (status.state === "current" && Date.now() - app.updateCurrentSince > UPDATE_CURRENT_MS);

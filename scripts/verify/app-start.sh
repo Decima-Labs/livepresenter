@@ -8,7 +8,8 @@
 # one once the screens are clear and the outputs are off.
 # Owns: ^crates/app/src/bundled\.rs$
 # Owns: ^crates/app/src/updates\.rs$
-# Paths: ^crates/app/src/(bundled|updates|engine|main)\.rs$
+# Owns: ^crates/app/src/engine_process\.rs$
+# Paths: ^crates/app/src/(bundled|updates|engine|engine_process|main)\.rs$
 # Paths: ^crates/engine/src/(home|main)\.rs$
 # Paths: ^crates/engine/src/server/kept\.rs$
 export LIVEPRESENTER_HEADLESS=1
