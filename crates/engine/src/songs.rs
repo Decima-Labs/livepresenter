@@ -277,6 +277,27 @@ impl Songs {
         Vec::new()
     }
 
+    pub fn dmx_at(
+        &self,
+        id: &SongId,
+        arrangement: Option<&Label>,
+        at: u32,
+    ) -> Vec<livepresenter_api::dmx::SlideDmx> {
+        let Some(song) = self.find(id) else {
+            return Vec::new();
+        };
+        let mut index = 0u32;
+        for section in song.sung_in(arrangement) {
+            for slide in 0..section.slides().count() {
+                if index == at {
+                    return section.slide_dmx(slide).cloned().collect();
+                }
+                index = index.saturating_add(1);
+            }
+        }
+        Vec::new()
+    }
+
     /// Each slide's words, as [`crate::words::folded`] gives them, and whether it is switched off,
     /// in the order the song is sung; None when the library has no such song, or the singer is never
     /// to move its slides.

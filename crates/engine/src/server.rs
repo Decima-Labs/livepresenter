@@ -70,6 +70,7 @@ mod bible_routes;
 mod bundle_routes;
 mod cue_macros;
 mod display_routes;
+mod dmx_routes;
 mod follow_routes;
 mod identify_routes;
 mod in_use;
@@ -246,6 +247,8 @@ struct Shared {
     wide: Arc<tokio::sync::Mutex<Option<network_routes::Wide>>>,
     midi: Arc<crate::settings::Store<livepresenter_api::midi::MidiTriggers>>,
     midi_seen: Arc<crate::midi::Seen>,
+    dmx: Arc<crate::settings::Store<livepresenter_api::dmx::DmxSettings>>,
+    dmx_out: Arc<crate::dmx::Outbox>,
     /// The input and channel the lead vocal arrives on, and the ear that listens to it.
     singer: Arc<crate::settings::Store<crate::singer::Kept>>,
     ear: Arc<crate::singer::Ear>,
@@ -275,25 +278,17 @@ struct Shared {
     kept: Arc<kept::Keeper>,
 }
 
-pub fn spawn(
+fn assemble_shared(
     config: Config,
-    proxy: EventLoopProxy<UserEvent>,
-    ready: oneshot::Receiver<()>,
-) -> Result<Server> {
-    let runtime = tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(2)
-        .enable_all()
-        .build()
-        .context("starting the API runtime")?;
-    let (listener, port) = bind(&runtime, config.port)?;
-    let (backing, follows) = backing::Backing::new();
-    let (run_on, watches) = run_on::RunOn::new();
-    let (presses, asked) = tokio::sync::mpsc::unbounded_channel();
-    let (midi_heard, midi_messages) = tokio::sync::mpsc::unbounded_channel();
+    proxy: &EventLoopProxy<UserEvent>,
+    port: u16,
+    backing: backing::Backing,
+    run_on: run_on::RunOn,
+) -> Result<Shared> {
     let beside = |file| config.engine_file.with_file_name(file);
     let planning_center = Arc::new(config.planning_center);
     let _ = config.songs.planning_center.set(planning_center.clone());
-    let shared = Shared {
+    Ok(Shared {
         proxy: proxy.clone(),
         tokens: Arc::new(config.tokens),
         arm: Arc::default(),
@@ -325,6 +320,10 @@ pub fn spawn(
             livepresenter_api::home::MIDI_FILE,
         ))?),
         midi_seen: Arc::default(),
+        dmx: Arc::new(crate::settings::Store::open(beside(
+            livepresenter_api::home::DMX_FILE,
+        ))?),
+        dmx_out: Arc::new(crate::dmx::Outbox::default()),
         singer: Arc::new(crate::settings::Store::open(beside(SINGER_FILE))?),
         ear: Arc::default(),
         follow: Arc::new(crate::follow::Follow::open(beside(
@@ -347,8 +346,28 @@ pub fn spawn(
         kept: Arc::new(kept::Keeper::new(beside(
             livepresenter_api::home::LIVE_FILE,
         ))),
-    };
-    let speech_dir = beside(livepresenter_api::home::SPEECH_DIR);
+    })
+}
+
+pub fn spawn(
+    config: Config,
+    proxy: EventLoopProxy<UserEvent>,
+    ready: oneshot::Receiver<()>,
+) -> Result<Server> {
+    let runtime = tokio::runtime::Builder::new_multi_thread()
+        .worker_threads(2)
+        .enable_all()
+        .build()
+        .context("starting the API runtime")?;
+    let (listener, port) = bind(&runtime, config.port)?;
+    let (backing, follows) = backing::Backing::new();
+    let (run_on, watches) = run_on::RunOn::new();
+    let (presses, asked) = tokio::sync::mpsc::unbounded_channel();
+    let (midi_heard, midi_messages) = tokio::sync::mpsc::unbounded_channel();
+    let engine_file = config.engine_file.clone();
+    let speech_gpu = config.speech_gpu;
+    let shared = assemble_shared(config, &proxy, port, backing, run_on)?;
+    let speech_dir = engine_file.with_file_name(livepresenter_api::home::SPEECH_DIR);
     let (speech, staging) = (Arc::clone(&shared.ear.speech), Arc::clone(&shared.staging));
     let (shutdown_tx, shutdown_rx) = oneshot::channel::<()>();
     let thread = std::thread::Builder::new()
@@ -360,12 +379,12 @@ pub fn spawn(
             crate::midi::listen(midi_heard, Arc::clone(&shared.midi_seen));
             runtime.spawn(midi_routes::run(shared.clone(), midi_messages));
             runtime.spawn(every_press(shared.clone(), asked));
-            singer_routes::listen(&shared, speech_dir, config.speech_gpu, runtime.handle());
+            singer_routes::listen(&shared, speech_dir, speech_gpu, runtime.handle());
             runtime.spawn(singer_switch::run(shared.clone()));
             runtime.block_on(serve(
                 listener,
                 shared,
-                config.engine_file,
+                engine_file,
                 port,
                 ready,
                 shutdown_rx,
@@ -588,6 +607,7 @@ fn router(shared: Shared, door: Door) -> Router {
         .merge(remote_routes::routes())
         .merge(network_routes::routes())
         .merge(midi_routes::routes())
+        .merge(dmx_routes::routes())
         .merge(singer_routes::routes())
         .merge(follow_routes::routes())
         .merge(backup_routes::routes())
@@ -2548,6 +2568,8 @@ async fn perform_beside(shared: &Shared, command: LiveCmd, turn: &Turn) -> Respo
             }
         }
         LiveCmd::SendMidi(send) => send_midi(shared, send).await,
+        LiveCmd::SendDmx(send) => send_dmx(shared, send).await,
+        LiveCmd::RecallLook(look) => recall_look(shared, &look).await,
         LiveCmd::StartTimer(on) => timer_routes::start(shared, &on.timer).await,
         LiveCmd::StopTimer(on) => timer_routes::run(shared, &on.timer, TimerOp::Stop).await,
         LiveCmd::ResetTimer(on) => timer_routes::run(shared, &on.timer, TimerOp::Reset).await,
@@ -2723,6 +2745,7 @@ async fn perform_now(shared: &Shared, command: Command, turn: Turn) -> Response 
     let track = backing::wanted(&shared, &live).await;
     let due = cue_macros::due(&shared, &live).await;
     let midi = cue_macros::midi_due(&shared, &live).await;
+    let dmx = cue_macros::dmx_due(&shared, &live).await;
     let counts = match &live {
         Live::Cue {
             cue: Cue::Timer { timer, .. },
@@ -2775,6 +2798,7 @@ async fn perform_now(shared: &Shared, command: Command, turn: Turn) -> Response 
                 play_backdrop(&shared, media).await;
             }
             cue_macros::offer_midi(&shared, midi);
+            cue_macros::offer_dmx(&shared, dmx);
             Box::pin(set_off(&shared, state, autoplay, due, input, turn)).await
         }
         Err(response) => response,
@@ -3144,6 +3168,23 @@ async fn play(shared: Shared, turn: OwnedMutexGuard<()>) -> Response {
         tracing::error!(%error, "starting a video stopped");
         problem(ProblemCode::MediaStoreFailed, "see the engine log")
     })
+}
+
+async fn send_dmx(shared: &Shared, send: livepresenter_api::dmx::SendDmx) -> Response {
+    if let Err(why) = shared.dmx_out.enqueue(&shared.dmx.get(), send) {
+        return problem(ProblemCode::InvalidRequest, &why);
+    }
+    match ask(&shared.proxy, None, UserEvent::State).await {
+        Ok(state) => Json::<State>(state).into_response(),
+        Err(response) => response,
+    }
+}
+
+async fn recall_look(shared: &Shared, look: &livepresenter_api::dmx::RecallLook) -> Response {
+    match crate::dmx::look_send(&shared.dmx.get(), look.look.as_str()) {
+        Ok(send) => send_dmx(shared, send).await,
+        Err(why) => problem(ProblemCode::InvalidRequest, &why),
+    }
 }
 
 async fn send_midi(shared: &Shared, send: livepresenter_api::midi_send::SendMidi) -> Response {

@@ -77,6 +77,8 @@ macro_rules! handler {
             engine::remote_add,
             engine::remote_revoke,
             engine::midi,
+            engine::dmx,
+            engine::dmx_set,
             engine::singer,
             engine::singer_choose,
             engine::singer_heard,

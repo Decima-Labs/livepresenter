@@ -3,6 +3,7 @@ use serde::{Deserialize, Serialize};
 use strum::{EnumDiscriminants, EnumIter, IntoEnumIterator};
 
 use crate::SlideText;
+use crate::dmx::{RecallLook, SendDmx};
 use crate::library::{Cue, LayoutId, MediaId, PlaylistPlace};
 use crate::lower_thirds::{self, ClearLowerThird, ShowLowerThird};
 use crate::macros::MacroRef;
@@ -102,6 +103,8 @@ pub enum LiveCmd {
     ResetTimer(TimerRef),
     RunMacro(MacroRef),
     SendMidi(SendMidi),
+    SendDmx(SendDmx),
+    RecallLook(RecallLook),
     Freeze(Freeze),
     Unfreeze(Unfreeze),
     SetLook(SetLook),
@@ -432,6 +435,8 @@ impl Kind {
                 summary: "Run a stored macro's commands in order, stopping at the first that is refused",
             },
             Self::Live(LiveKind::SendMidi) => crate::midi_send::SEND_MIDI,
+            Self::Live(LiveKind::SendDmx) => crate::dmx::SEND_DMX,
+            Self::Live(LiveKind::RecallLook) => crate::dmx::RECALL_LOOK,
         }
     }
 
@@ -465,6 +470,8 @@ impl Kind {
                 LiveKind::ResetTimer => LiveCmd::ResetTimer(serde_json::from_str(body)?),
                 LiveKind::RunMacro => LiveCmd::RunMacro(serde_json::from_str(body)?),
                 LiveKind::SendMidi => LiveCmd::SendMidi(serde_json::from_str(body)?),
+                LiveKind::SendDmx => LiveCmd::SendDmx(serde_json::from_str(body)?),
+                LiveKind::RecallLook => LiveCmd::RecallLook(serde_json::from_str(body)?),
                 LiveKind::Freeze => LiveCmd::Freeze(serde_json::from_str(body)?),
                 LiveKind::Unfreeze => LiveCmd::Unfreeze(serde_json::from_str(body)?),
                 LiveKind::SetLook => LiveCmd::SetLook(serde_json::from_str(body)?),
@@ -506,6 +513,8 @@ impl Kind {
             }
             Self::Live(LiveKind::RunMacro) => generator.subschema_for::<MacroRef>(),
             Self::Live(LiveKind::SendMidi) => generator.subschema_for::<SendMidi>(),
+            Self::Live(LiveKind::SendDmx) => generator.subschema_for::<SendDmx>(),
+            Self::Live(LiveKind::RecallLook) => generator.subschema_for::<RecallLook>(),
             Self::Live(LiveKind::Freeze) => generator.subschema_for::<Freeze>(),
             Self::Live(LiveKind::Unfreeze) => generator.subschema_for::<Unfreeze>(),
             Self::Live(LiveKind::SetLook) => generator.subschema_for::<SetLook>(),

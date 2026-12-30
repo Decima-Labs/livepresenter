@@ -19,6 +19,7 @@ pub mod client;
 pub mod command;
 pub mod devices;
 pub mod displays;
+pub mod dmx;
 pub mod duplicates;
 pub mod follow;
 pub mod inputs;
@@ -174,6 +175,7 @@ pub mod routes {
     pub const REMOTE_PHONE: &str = "/v1/remote/phones/{id}";
     pub const NETWORK: &str = "/v1/network";
     pub const MIDI: &str = "/v1/midi";
+    pub const DMX: &str = "/v1/dmx";
     pub const SINGER: &str = "/v1/singer";
     pub const SINGER_HEARD: &str = "/v1/singer/heard";
     pub const SINGER_SWITCH: &str = "/v1/singer/switch";
@@ -221,6 +223,7 @@ pub mod home {
     pub const REMOTE_FILE: &str = "remote.json";
     pub const NETWORK_FILE: &str = "network.json";
     pub const MIDI_FILE: &str = "midi.json";
+    pub const DMX_FILE: &str = "dmx.json";
     pub const FOLLOW_FILE: &str = "follow.json";
     pub const SOUND_FILE: &str = "sound.json";
     pub const SINGER_FILE: &str = "singer.json";

@@ -10,6 +10,7 @@ use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use crate::SlideText;
+use crate::dmx::SlideDmx;
 use crate::layouts::Items;
 use crate::library::{Label, MacroId, MediaId, SongId, SongSummary};
 use crate::midi_send::{SLIDE_SENDS_MAX, SlideMidi};
@@ -85,6 +86,8 @@ pub enum SongError {
     Macros,
     #[error("a slide's MIDI send names one of its section's slides, counted from 0")]
     Midi,
+    #[error("a slide's DMX send names one of its section's slides, counted from 0")]
+    Dmx,
     #[error("a switched-off slide names one of its section's slides, counted from 0, once")]
     Off,
 }
@@ -109,6 +112,7 @@ impl SongError {
             Self::Notes,
             Self::Macros,
             Self::Midi,
+            Self::Dmx,
             Self::Off,
         ]
         .iter()
@@ -210,6 +214,8 @@ pub struct Section {
     pub macros: Vec<SlideMacro>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub midi: Vec<SlideMidi>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub dmx: Vec<SlideDmx>,
     /// Slides switched off, counted from 0: kept in the song, stepped over by Next, Back and an
     /// advancing item, and not put live from the app.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -285,6 +291,7 @@ impl Section {
             notes: Vec::new(),
             macros: Vec::new(),
             midi: Vec::new(),
+            dmx: Vec::new(),
             off: Vec::new(),
         }
     }
@@ -339,6 +346,58 @@ impl Section {
         self.midi
             .iter()
             .filter(move |own| usize::from(own.slide) == slide)
+    }
+
+    pub fn slide_dmx(&self, slide: usize) -> impl Iterator<Item = &SlideDmx> {
+        self.dmx
+            .iter()
+            .filter(move |own| usize::from(own.slide) == slide)
+    }
+
+    fn fault(&self) -> Option<SongError> {
+        let count = self.slides().count();
+        let checks = [
+            (
+                once(self.looks.iter().map(|own| own.slide), count),
+                SongError::Looks,
+            ),
+            (
+                once(self.transitions.iter().map(|own| own.slide), count),
+                SongError::Transitions,
+            ),
+            (
+                once(self.labels.iter().map(|own| own.slide), count),
+                SongError::Labels,
+            ),
+            (
+                once(self.notes.iter().map(|own| own.slide), count),
+                SongError::Notes,
+            ),
+            (
+                once(self.macros.iter().map(|own| own.slide), count),
+                SongError::Macros,
+            ),
+            (
+                self.midi.len() <= count.saturating_mul(SLIDE_SENDS_MAX)
+                    && self
+                        .midi
+                        .iter()
+                        .all(|own| usize::from(own.slide) < count && own.send.fault().is_none()),
+                SongError::Midi,
+            ),
+            (
+                self.dmx.iter().all(|own| {
+                    usize::from(own.slide) < count
+                        && (own.look.is_some() || crate::dmx::channels_ok(&own.channels))
+                }),
+                SongError::Dmx,
+            ),
+            (once(self.off.iter().copied(), count), SongError::Off),
+        ];
+        checks
+            .into_iter()
+            .find(|(fine, _)| !fine)
+            .map(|(_, error)| error)
     }
 
     /// Whether the section's `slide`th slide is switched off.
@@ -644,38 +703,7 @@ impl TryFrom<SongFields> for Song {
             if !section.chords_fit() {
                 return Err(SongError::Chords);
             }
-            let count = section.slides().count();
-            let checks = [
-                (
-                    once(section.looks.iter().map(|own| own.slide), count),
-                    SongError::Looks,
-                ),
-                (
-                    once(section.transitions.iter().map(|own| own.slide), count),
-                    SongError::Transitions,
-                ),
-                (
-                    once(section.labels.iter().map(|own| own.slide), count),
-                    SongError::Labels,
-                ),
-                (
-                    once(section.notes.iter().map(|own| own.slide), count),
-                    SongError::Notes,
-                ),
-                (
-                    once(section.macros.iter().map(|own| own.slide), count),
-                    SongError::Macros,
-                ),
-                (
-                    section.midi.len() <= count.saturating_mul(SLIDE_SENDS_MAX)
-                        && section.midi.iter().all(|own| {
-                            usize::from(own.slide) < count && own.send.fault().is_none()
-                        }),
-                    SongError::Midi,
-                ),
-                (once(section.off.iter().copied(), count), SongError::Off),
-            ];
-            if let Some((_, error)) = checks.into_iter().find(|(fine, _)| !fine) {
+            if let Some(error) = section.fault() {
                 return Err(error);
             }
         }

@@ -135,3 +135,54 @@ pub(super) fn offer_midi(shared: &Shared, sends: Vec<livepresenter_api::midi_sen
         shared.midi_seen.out().offer(&send, fallback.as_deref());
     }
 }
+
+pub(super) async fn dmx_due(shared: &Shared, live: &Live) -> Vec<livepresenter_api::dmx::SlideDmx> {
+    let Live::Cue {
+        cue: Cue::Song {
+            song, arrangement, ..
+        },
+        index,
+        ..
+    } = live
+    else {
+        return Vec::new();
+    };
+    if STEPPING.try_with(|()| ()).is_ok() || shared.follow.mode() == crate::follow::Mode::Following
+    {
+        return Vec::new();
+    }
+    let sends = shared.songs.dmx_at(song, arrangement.as_ref(), *index);
+    if sends.is_empty() {
+        return Vec::new();
+    }
+    let Ok(was) = ask(&shared.proxy, None, UserEvent::State).await else {
+        return Vec::new();
+    };
+    let same_slide = match (&was.live, live) {
+        (
+            Live::Cue {
+                cue: was,
+                index: at,
+                ..
+            },
+            Live::Cue { cue, .. },
+        ) if was.same_item(cue) => at == index,
+        _ => false,
+    };
+    if same_slide { Vec::new() } else { sends }
+}
+
+pub(super) fn offer_dmx(shared: &Shared, sends: Vec<livepresenter_api::dmx::SlideDmx>) {
+    let settings = shared.dmx.get();
+    for own in sends {
+        if let Some(look) = &own.look {
+            if let Ok(send) = crate::dmx::look_send(&settings, look.as_str()) {
+                shared.dmx_out.offer(&settings, send);
+            }
+        } else if !own.channels.is_empty() {
+            shared
+                .dmx_out
+                .offer(&settings, crate::dmx::channels_from(&own.channels));
+        }
+    }
+}
