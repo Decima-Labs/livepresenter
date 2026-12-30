@@ -8,6 +8,7 @@
 # list also offers each preset (Current and next, Words and clock, Clock and timer, Speaker notes, Everything), and
 # picking one there, two clicks, stores it under its name and puts it on the stage screen, which draws its clock.
 # Owns: ^crates/app/src/stage_layouts\.rs$
+# Paths: ^crates/app/ui/stage\.(html|js|css)$
 # Paths: ^crates/engine/src/server/stage_layout_routes\.rs$
 # Paths: ^crates/engine/src/stage_layouts\.rs$
 # Paths: ^scripts/verify/png_stats\.py$

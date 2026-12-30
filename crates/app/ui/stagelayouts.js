@@ -1,10 +1,5 @@
 "use strict";
 
-// The stage layout editor: the stage screen's parts placed as boxes on its 1920 x 1080 canvas,
-// started from a preset as ProPresenter's stage layouts are, and saved to the engine's library.
-// The Live column's Stage layout list puts one on the stage screen, a preset included: picking a
-// preset saves it under its own name first, so it takes two clicks and no trip to the editor.
-
 const STAGE_PARTS = {
   current: { label: "Current slide", frame: { x: 40, y: 40, width: 1220, height: 560 } },
   next: { label: "Next slide", frame: { x: 40, y: 640, width: 1220, height: 260 } },
@@ -14,34 +9,43 @@ const STAGE_PARTS = {
   message: { label: "Message", frame: { x: 1300, y: 640, width: 580, height: 180 } },
   up_next: { label: "Up next", frame: { x: 40, y: 940, width: 1220, height: 100 } },
   video_left: { label: "Video left", frame: { x: 1300, y: 440, width: 580, height: 160 } },
+  chords: { label: "Chords", frame: { x: 40, y: 40, width: 1220, height: 560 } },
+  group: { label: "Group", frame: { x: 40, y: 20, width: 600, height: 80 } },
+  slides_left: { label: "Slides left", frame: { x: 1320, y: 20, width: 560, height: 80 } },
+  text: { label: "Static text", frame: { x: 40, y: 960, width: 1840, height: 80 } },
+  preview: { label: "Screen preview", frame: { x: 1280, y: 200, width: 600, height: 338 } },
+  pco_timer: { label: "Planning Center timer", frame: { x: 1300, y: 200, width: 580, height: 160 } },
 };
+const STAGE_TOGGLES = ["current", "next", "clock", "timer", "notes", "message", "up_next", "video_left"];
+const STAGE_ADDS = ["chords", "group", "slides_left", "text", "preview", "pco_timer", "current", "timer"];
 const STAGE_PRESETS = [
   { name: "Current and next", boxes: { current: [40, 40, 1840, 600], next: [40, 680, 1840, 360] } },
   { name: "Words and clock", boxes: { clock: [40, 20, 900, 160], timer: [980, 20, 900, 160], current: [40, 200, 1840, 560], next: [40, 800, 1840, 240] } },
   { name: "Clock and timer", boxes: { clock: [80, 140, 1760, 360], timer: [80, 560, 1760, 360] } },
   { name: "Speaker notes", boxes: { message: [40, 20, 1840, 180], notes: [40, 220, 1240, 820], timer: [1320, 220, 560, 300], clock: [1320, 560, 560, 200] } },
-  { name: "Everything", boxes: Object.fromEntries(Object.entries(STAGE_PARTS).map(([part, { frame }]) => [part, [frame.x, frame.y, frame.width, frame.height]])) },
+  { name: "Everything", boxes: Object.fromEntries(STAGE_TOGGLES.map((part) => [part, [STAGE_PARTS[part].frame.x, STAGE_PARTS[part].frame.y, STAGE_PARTS[part].frame.width, STAGE_PARTS[part].frame.height]])) },
 ];
+const STAGE_FITS = [["shrink", "Shrink to fit"], ["wrap", "Wrap"], ["clip", "Clip"], ["fit", "Fit"], ["fill", "Fill"]];
+const STAGE_ALIGNS = [["left", "Left"], ["center", "Centre"], ["right", "Right"]];
 
 const stl = {
-  // The stored stage layouts: null until they load, then { list } or { fault }.
   stored: null,
-  // The layout being edited, a copy; `opened` is it as stored, or null for a new one.
   draft: null,
-  // The draft as it began, as JSON.
   from: "",
   opened: null,
   chosen: -1,
   drag: null,
   busy: false,
-  // The stored timers, for the timer box's pick.
   timers: [],
-  // The layout in use that the list was last read again for, so a missing one is read once.
   missing: "",
 };
 
 function presetBoxes(preset) {
   return Object.entries(preset.boxes).map(([part, [x, y, width, height]]) => ({ part, frame: { x, y, width, height } }));
+}
+
+function partLabel(placed) {
+  return STAGE_PARTS[placed.part]?.label ?? placed.part;
 }
 
 async function loadStageLayouts() {
@@ -50,16 +54,14 @@ async function loadStageLayouts() {
   } catch (fault) {
     stl.stored = { fault };
   }
-  renderStagePick(app.link === "up" && !app.sending && app.live !== null);
+  const ready = app.link === "up" && !app.sending && app.live !== null;
+  renderStagePick(ready);
+  renderStageTwoPick(ready);
 }
 
-// The Live column's list: the stage screen's own arrangement, each stored layout, then each preset
-// not yet stored under its own name, as choosing one stores it, with the one in use chosen. A layout put up from elsewhere
-// that this list hasn't read yet is read again.
-function renderStagePick(ready) {
-  const pick = $("#stageLayoutPick");
+function fillStageLayoutPick(pick, using) {
+  if (!pick) return;
   const list = stl.stored?.list ?? [];
-  const using = app.screens.stage_layout ?? "";
   const ids = `${locked()}|${list.map((layout) => `${layout.id}:${layout.name}`).join("|")}`;
   if (pick.dataset.ids !== ids) {
     pick.dataset.ids = ids;
@@ -73,7 +75,18 @@ function renderStagePick(ready) {
     loadStageLayouts();
   }
   if (document.activeElement !== pick) pick.value = using;
-  pick.disabled = !ready;
+}
+
+function renderStagePick(ready) {
+  const pick = $("#stageLayoutPick");
+  fillStageLayoutPick(pick, app.screens.stage_layout ?? "");
+  if (pick) pick.disabled = !ready;
+}
+
+function renderStageTwoPick(ready) {
+  const pick = $("#stageTwoLayoutPick");
+  fillStageLayoutPick(pick, app.screens.stage_two_layout ?? "");
+  if (pick) pick.disabled = !ready;
 }
 
 async function openStageLayouts() {
@@ -125,8 +138,6 @@ function overlapping(a, b) {
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 }
 
-// A new part's box never lands on another: where the Everything preset puts it if that is clear,
-// else the first clear spot of its size or a smaller one, else the tallest box gives up its bottom.
 function freeSpot(part, boxes) {
   const want = STAGE_PARTS[part].frame;
   const clear = (frame) => boxes.every((placed) => !overlapping(frame, placed.frame));
@@ -147,19 +158,30 @@ function freeSpot(part, boxes) {
   return { x: tallest.frame.x, y: tallest.frame.y + tallest.frame.height + gap, width: tallest.frame.width, height };
 }
 
-// Taking a part away keeps at least one.
+function addPart(part) {
+  const boxes = stl.draft.boxes;
+  if (boxes.length >= 32) return;
+  const placed = { part, frame: freeSpot(part, boxes) };
+  if (part === "text") placed.text = "Static text";
+  if (part === "preview") placed.screen = "audience";
+  boxes.push(placed);
+  stl.chosen = boxes.length - 1;
+  renderStageLayouts();
+}
+
 function togglePart(part) {
   const boxes = stl.draft.boxes;
   const at = boxes.findIndex((placed) => placed.part === part);
   if (at < 0) {
-    boxes.push({ part, frame: freeSpot(part, boxes) });
-    stl.chosen = boxes.length - 1;
+    addPart(part);
   } else if (boxes.length > 1) {
-    boxes.splice(at, 1);
+    const keep = boxes.filter((placed) => placed.part !== part);
+    if (!keep.length) return;
+    stl.draft.boxes = keep;
     if (part === "timer") delete stl.draft.timer;
-    stl.chosen = Math.min(stl.chosen, boxes.length - 1);
+    stl.chosen = Math.min(stl.chosen, keep.length - 1);
+    renderStageLayouts();
   }
-  renderStageLayouts();
 }
 
 function stageSaveBlocked() {
@@ -197,12 +219,17 @@ function renderStageLayouts() {
     button.addEventListener("click", () => usePreset(preset));
     return button;
   }));
-  $("#stlParts").replaceChildren(...Object.entries(STAGE_PARTS).map(([part, { label }]) => {
+  $("#stlParts").replaceChildren(...STAGE_TOGGLES.map((part) => {
     const placed = draft.boxes.some((one) => one.part === part);
-    const button = el("button", { className: "check", type: "button", disabled: placed && draft.boxes.length === 1 }, label);
+    const button = el("button", { className: "check", type: "button", disabled: placed && draft.boxes.length === 1 }, STAGE_PARTS[part].label);
     button.dataset.part = part;
     button.setAttribute("aria-pressed", String(placed));
     button.addEventListener("click", () => togglePart(part));
+    return button;
+  }), ...STAGE_ADDS.map((part) => {
+    const button = el("button", { className: "btn sm", type: "button" }, `Add ${STAGE_PARTS[part].label}`);
+    button.dataset.add = part;
+    button.addEventListener("click", () => addPart(part));
     return button;
   }));
   $("#stlCanvas").replaceChildren(...draft.boxes.map((placed, index) => {
@@ -210,7 +237,7 @@ function renderStageLayouts() {
     const box = el("div", { className: `lbox ${placed.part}`, style: {
       left: `${(x / CANVAS.width) * 100}%`, top: `${(y / CANVAS.height) * 100}%`,
       width: `${(width / CANVAS.width) * 100}%`, height: `${(height / CANVAS.height) * 100}%`,
-    } }, el("span", {}, STAGE_PARTS[placed.part]?.label ?? placed.part), el("i", { className: "grip" }));
+    } }, el("span", {}, partLabel(placed)), el("i", { className: "grip" }));
     box.dataset.item = String(index);
     box.dataset.part = placed.part;
     Object.assign(box, { tabIndex: 0 });
@@ -221,12 +248,11 @@ function renderStageLayouts() {
   renderStagePanel();
 }
 
-// The chosen box's place and size, in the stage screen's pixels.
 function renderStagePanel() {
   const placed = stl.draft.boxes[stl.chosen];
   const panel = $("#stlPanel");
   if (!placed) {
-    panel.replaceChildren(el("p", { className: "small" }, "Click a box on the stage screen to place it exactly."));
+    panel.replaceChildren(el("p", { className: "small" }, "Click a box on the stage screen to place it exactly. Arrow keys move it; Shift and arrows size it."));
     return;
   }
   const field = (label, control) => el("label", { className: "field" }, el("span", { className: "lab" }, label), control);
@@ -243,25 +269,83 @@ function renderStagePanel() {
     });
     return input;
   };
-  redraw(panel, el("h3", { className: "lab" }, STAGE_PARTS[placed.part]?.label ?? placed.part),
+  const select = (id, options, value, change) => {
+    const pick = el("select", { className: "input", id }, ...options.map(([key, label]) => el("option", { value: key }, label)));
+    pick.value = value;
+    pick.addEventListener("change", () => change(pick.value));
+    return pick;
+  };
+  const size = el("input", { className: "input", type: "number", min: 8, max: 400, value: placed.size ?? "" });
+  size.id = "stlSize";
+  size.addEventListener("change", () => {
+    if (size.value) placed.size = clamp(Number(size.value), 8, 400);
+    else delete placed.size;
+    renderStageLayouts();
+  });
+  const color = el("input", { className: "input", type: "color", value: placed.color ?? "#ffffff" });
+  color.id = "stlColor";
+  color.addEventListener("change", () => {
+    placed.color = color.value;
+    renderStageLayouts();
+  });
+  redraw(panel, el("h3", { className: "lab" }, partLabel(placed)),
     el("div", { className: "row4" }, field("X", number("x", CANVAS.width - 1)), field("Y", number("y", CANVAS.height - 1)),
       field("Width", number("width", CANVAS.width)), field("Height", number("height", CANVAS.height))),
-    ...(placed.part === "timer" ? [field("Shows", stageTimerPick())] : []));
+    el("div", { className: "row4" }, field("Size", size), field("Colour", color),
+      field("Align", select("stlAlign", STAGE_ALIGNS, placed.align ?? "left", (value) => { placed.align = value; renderStageLayouts(); })),
+      field("Fit", select("stlFit", STAGE_FITS, placed.fit ?? "shrink", (value) => { placed.fit = value; renderStageLayouts(); }))),
+    ...(placed.part === "timer" ? [field("Shows", stageTimerPick(placed))] : []),
+    ...(placed.part === "text" ? [field("Text", stageTextField(placed))] : []),
+    ...(placed.part === "preview" ? [field("Screen", select("stlScreen", [["audience", "Audience"], ["stream", "Stream"]], placed.screen ?? "audience", (value) => { placed.screen = value; renderStageLayouts(); }))] : []),
+    el("div", { className: "row" }, el("button", { className: "btn sm", type: "button", id: "stlRemove" }, "Remove box")));
+  $("#stlRemove")?.addEventListener("click", removeChosen);
 }
 
-// Which timer the timer box shows; left unpicked, the first one started.
-function stageTimerPick() {
-  const picked = stl.draft.timer ?? "";
+function stageTimerPick(placed) {
+  const picked = placed.timer ?? stl.draft.timer ?? "";
   const known = stl.timers.map((timer) => [timer.id, timer.name]);
   if (picked && !known.some(([id]) => id === picked)) known.push([picked, `${picked} (deleted)`]);
   const select = el("select", { className: "input", id: "stlTimer" }, el("option", { value: "" }, "First started timer"),
     ...known.map(([id, name]) => el("option", { value: id }, name)));
   select.value = picked;
   select.addEventListener("change", () => {
-    if (select.value) stl.draft.timer = select.value;
-    else delete stl.draft.timer;
+    if (select.value) placed.timer = select.value;
+    else delete placed.timer;
   });
   return select;
+}
+
+function stageTextField(placed) {
+  const input = el("input", { className: "input", id: "stlText", value: placed.text ?? "", maxlength: 2000 });
+  input.addEventListener("change", () => {
+    if (input.value.trim()) placed.text = input.value;
+    else delete placed.text;
+  });
+  return input;
+}
+
+function removeChosen() {
+  const boxes = stl.draft?.boxes;
+  if (!boxes || boxes.length < 2 || stl.chosen < 0) return;
+  boxes.splice(stl.chosen, 1);
+  stl.chosen = Math.min(stl.chosen, boxes.length - 1);
+  renderStageLayouts();
+}
+
+function nudgeChosen(dx, dy, sizing) {
+  const placed = stl.draft?.boxes[stl.chosen];
+  if (!placed) return;
+  const frame = { ...placed.frame };
+  if (sizing) {
+    frame.width = clamp(frame.width + dx, BOX_LEAST, CANVAS.width - frame.x);
+    frame.height = clamp(frame.height + dy, BOX_LEAST, CANVAS.height - frame.y);
+  } else {
+    frame.x = clamp(frame.x + dx, 0, CANVAS.width - frame.width);
+    frame.y = clamp(frame.y + dy, 0, CANVAS.height - frame.height);
+  }
+  placed.frame = frame;
+  renderStageLayouts();
+  $(`#stlCanvas .lbox[data-item="${stl.chosen}"]`)?.focus();
 }
 
 async function saveStageLayout() {
@@ -298,15 +382,46 @@ async function deleteStageLayout() {
   if (gone) editStageLayout(stl.stored?.list?.[0] ?? null);
 }
 
-// Dragging a box moves it; dragging its corner grip sizes it. Both stay on the stage screen.
-// Return or Space on a box picks it, as a click does, and keeps the focus on it once it's redrawn.
+async function useStageLayout(pick, screen) {
+  let layout = pick.value;
+  const preset = STAGE_PRESETS.find((one) => `preset:${idFor(one.name)}` === layout);
+  if (preset) {
+    try {
+      layout = (await invoke("stage_layout_save", { layout: { id: idFor(preset.name), name: preset.name, boxes: presetBoxes(preset) }, opened: null })).id;
+    } catch (fault) {
+      showError(faultText(fault));
+      renderStagePick(true);
+      renderStageTwoPick(true);
+      return;
+    }
+    await loadStageLayouts();
+  }
+  send({ area: "live", type: "set_stage_layout", ...(screen ? { screen } : {}), ...(layout ? { layout } : {}) });
+}
+
 $("#stlCanvas").addEventListener("keydown", (event) => {
   const box = event.target.closest(".lbox");
-  if (!box || (event.key !== "Enter" && event.key !== " ")) return;
-  event.preventDefault();
-  stl.chosen = Number(box.dataset.item);
-  renderStageLayouts();
-  $(`#stlCanvas .lbox[data-item="${stl.chosen}"]`)?.focus();
+  if (!box) return;
+  if (event.key === "Enter" || event.key === " ") {
+    event.preventDefault();
+    stl.chosen = Number(box.dataset.item);
+    renderStageLayouts();
+    $(`#stlCanvas .lbox[data-item="${stl.chosen}"]`)?.focus();
+    return;
+  }
+  const step = event.shiftKey ? 10 : 1;
+  const arrows = { ArrowLeft: [-step, 0], ArrowRight: [step, 0], ArrowUp: [0, -step], ArrowDown: [0, step] };
+  if (arrows[event.key]) {
+    event.preventDefault();
+    stl.chosen = Number(box.dataset.item);
+    nudgeChosen(arrows[event.key][0], arrows[event.key][1], event.shiftKey || event.altKey);
+    return;
+  }
+  if (event.key === "Delete" || event.key === "Backspace") {
+    event.preventDefault();
+    stl.chosen = Number(box.dataset.item);
+    removeChosen();
+  }
 });
 $("#stlCanvas").addEventListener("pointerdown", (event) => {
   const box = event.target.closest(".lbox");
@@ -341,22 +456,11 @@ $("#sheetStageLayouts").addEventListener("close", leaveStageLayout);
 $("#stlSave").addEventListener("click", saveStageLayout);
 $("#stlDelete").addEventListener("click", deleteStageLayout);
 $("#stageLayoutsBtn").addEventListener("click", openStageLayouts);
-$("#stageLayoutPick").addEventListener("change", async () => {
-  let layout = $("#stageLayoutPick").value;
-  const preset = STAGE_PRESETS.find((one) => `preset:${idFor(one.name)}` === layout);
-  if (preset) {
-    try {
-      layout = (await invoke("stage_layout_save", { layout: { id: idFor(preset.name), name: preset.name, boxes: presetBoxes(preset) }, opened: null })).id;
-    } catch (fault) {
-      showError(faultText(fault));
-      renderStagePick(true);
-      return;
-    }
-    await loadStageLayouts();
-  }
-  send({ area: "live", type: "set_stage_layout", ...(layout ? { layout } : {}) });
-});
+$("#stageLayoutPick").addEventListener("change", () => useStageLayout($("#stageLayoutPick")));
 $("#stageLayoutPick").addEventListener("focus", loadStageLayouts);
-// The engine may start after the app; the list fills once it answers.
+if ($("#stageTwoLayoutPick")) {
+  $("#stageTwoLayoutPick").addEventListener("change", () => useStageLayout($("#stageTwoLayoutPick"), "stage_two"));
+  $("#stageTwoLayoutPick").addEventListener("focus", loadStageLayouts);
+}
 setInterval(() => { if (!stl.stored?.list) loadStageLayouts(); }, 5000);
 loadStageLayouts();

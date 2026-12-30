@@ -247,6 +247,7 @@
           <section class="stagepick" aria-labelledby="stageLayHead">
             <h3 class="lab" id="stageLayHead">Stage layout</h3>
             <div class="row"><select class="input grow" id="stageLayoutPick" aria-labelledby="stageLayHead" disabled><option value="">Built-in</option></select><button class="btn sm" type="button" id="stageLayoutsBtn" title="Arrange the stage screen's parts and save them as named layouts">Edit…</button></div>
+            <div class="row"><select class="input grow" id="stageTwoLayoutPick" aria-label="The second stage screen's layout" disabled><option value="">Built-in</option></select></div>
           </section>
           <div class="meter" id="meter" title="How loud the sound the engine plays is now: walk-in music and video sound together"><span class="small">Sound</span><div class="rail" role="meter" id="meterBar" aria-label="Sound level" aria-valuemin="-60" aria-valuemax="0" aria-valuenow="-60"><div class="fill" id="meterFill"></div></div><span class="small db" id="meterDb">Silent</span></div>
         </div>
@@ -823,7 +824,7 @@
         <label class="field"><span class="lab">Name</span><input class="input" id="stlName" maxlength="100" autocomplete="off" placeholder="Worship band"></label>
         <div class="field"><span class="lab" id="stlPresetsHead">Start from</span><div class="stlpresets" id="stlPresets" role="group" aria-labelledby="stlPresetsHead"></div></div>
         <div class="field"><span class="lab" id="stlPartsHead">Parts</span><div class="checks" id="stlParts" role="group" aria-labelledby="stlPartsHead"></div></div>
-        <div class="laycanvas stlcanvas" id="stlCanvas" aria-label="The stage screen: drag a box to move it, its corner to size it"></div>
+        <div class="laycanvas stlcanvas" id="stlCanvas" aria-label="The stage screen: drag a box to move it, its corner to size it, or use the arrow keys"></div>
         <div class="laypanel" id="stlPanel"></div>
       </div>
     </div>
