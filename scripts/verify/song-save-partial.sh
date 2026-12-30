@@ -36,6 +36,19 @@ engine_pid=""
 note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
+limited() {
+  local secs="$1" pid code
+  shift
+  "$@" &
+  pid=$!
+  if ! wait_for --within "$secs" "the step to finish" "! kill -0 $pid 2> /dev/null"; then
+    stop_pid "$pid"
+    return 1
+  fi
+  wait "$pid"
+  code=$?
+  return "$code"
+}
 cleanup() {
   stop_pid "$engine_pid"
   rm -rf "${home:?}" "${work:?}"
@@ -84,7 +97,7 @@ case "$(uname -s)" in
     ;;
 esac
 
-setup timeout 30 python3 -I "$root/scripts/verify/make_library.py" "$home" 10 2
+setup limited 30 python3 -I "$root/scripts/verify/make_library.py" "$home" 10 2
 "${preload[@]}" "$engine" --home "$home" > "$evidence/engine.log" 2>&1 &
 engine_pid=$!
 wait_engine "$engine_pid" "$home" && ok "the engine started (pid $engine_pid)" \
@@ -92,17 +105,17 @@ wait_engine "$engine_pid" "$home" && ok "the engine started (pid $engine_pid)" \
 wait_for --within 30 "the start-up backup to finish" 'grep -q "backed up the library" "$evidence/engine.log"' 'tail -5 "$evidence/engine.log"' \
   || { fail "the start-up backup never finished: $(tail -5 "$evidence/engine.log")"; exit 1; }
 
-timeout 15 "$cli" song show song-00000 > "$evidence/song.json" 2>> "$log" || { fail "song show: $(tail -3 "$log")"; exit 1; }
-setup timeout 10 python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["notes"]="kept after leftover cleanup failed"; json.dump(s, open(sys.argv[1], "w"))' "$evidence/song.json"
+limited 15 "$cli" song show song-00000 > "$evidence/song.json" 2>> "$log" || { fail "song show: $(tail -3 "$log")"; exit 1; }
+setup limited 10 python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["notes"]="kept after leftover cleanup failed"; json.dump(s, open(sys.argv[1], "w"))' "$evidence/song.json"
 
-timeout 30 "$cli" song update "$evidence/song.json" > "$evidence/update.out" 2> "$evidence/update.err"
+limited 30 "$cli" song update "$evidence/song.json" > "$evidence/update.out" 2> "$evidence/update.err"
 update_code=$?
 [ "$update_code" = 0 ] && ok "the song save succeeded even though leftover cleanup failed" \
   || fail "the song save exited $update_code: $(cat "$evidence/update.err")"
 grep -q "couldn't remove the leftover file after saving" "$evidence/engine.log" \
   && ok "the leftover cleanup failure is in the engine log" \
   || fail "the engine log has no leftover cleanup warning: $(tail -5 "$evidence/engine.log")"
-timeout 15 "$cli" song show song-00000 2>> "$log" | grep -q "kept after leftover cleanup failed" \
+limited 15 "$cli" song show song-00000 > "$evidence/shown.json" 2>> "$log" && grep -q "kept after leftover cleanup failed" "$evidence/shown.json" \
   && ok "the engine shows the saved notes" || fail "the engine still shows the old song"
 grep -q "kept after leftover cleanup failed" "$home/songs.json" \
   && ok "songs.json on disk holds the saved notes" || fail "songs.json on disk does not hold the saved notes"
