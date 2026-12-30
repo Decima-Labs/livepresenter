@@ -19,6 +19,7 @@ use roxmltree::{Document, Node};
 
 use crate::ffmpeg::{IMAGE_CODECS, Tools};
 use crate::render::SANS;
+use crate::xml::Error as XmlError;
 use crate::zip::Zip;
 
 mod loss;
@@ -741,7 +742,10 @@ fn decode(segment: &str) -> Option<String> {
 }
 
 fn parse(text: &str) -> Result<Document<'_>> {
-    crate::xml::parse(text, XML_NODES_MAX).map_err(|error| anyhow!("a part of it {error}"))
+    crate::xml::parse(text, XML_NODES_MAX).map_err(|error| match error {
+        XmlError::Malformed => anyhow!("a part of it isn't XML LivePresenter reads"),
+        error => anyhow!("a part of it is refused: {error}"),
+    })
 }
 
 fn child<'a, 'i>(node: Node<'a, 'i>, name: &str) -> Option<Node<'a, 'i>> {
