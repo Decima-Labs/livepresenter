@@ -111,6 +111,7 @@ pub enum UserEvent {
         Option<DisplayChoice>,
         oneshot::Sender<Result<Displays, Refused>>,
     ),
+    AudienceScreen(AudienceScreenOp, oneshot::Sender<Result<State, Refused>>),
     /// The screens sent over NDI changed and want a frame now.
     NdiChosen,
     /// A recording or a stream started, and wants a frame now, or stopped.
@@ -120,6 +121,7 @@ pub enum UserEvent {
     /// The theme the stream screen's words and the Words Overlay are drawn in; None gives the
     /// stream the room's words.
     StreamTheme(Option<Box<Theme>>),
+    LookThemes(Vec<(livepresenter_api::theme::ThemeId, Theme)>),
     /// Where each output's picture sits and its back wall, with the wall's picture if it has one.
     Outputs(Box<[(OutputName, OutputFit, Option<Picture>); 4]>),
     /// A message's words filled in again, taken only while the message still shows the first.
@@ -194,6 +196,13 @@ pub enum ScreenOp {
     Background(Option<MediaId>, Option<Picture>),
 }
 
+#[derive(Debug)]
+pub enum AudienceScreenOp {
+    Add(livepresenter_api::screens::AddAudienceScreen),
+    Choose(livepresenter_api::displays::AudienceScreenChoice),
+    Remove(livepresenter_api::library::ScreenId),
+}
+
 /// Why a display choice was refused, and what to say.
 pub type Refused = (ProblemCode, String);
 
@@ -235,6 +244,7 @@ pub enum Shot {
     Audience,
     Stream,
     Stage(Box<StageView>),
+    AudienceScreen(livepresenter_api::library::ScreenId),
 }
 
 /// What each output that goes out to other gear is called, for identify to put on it.
@@ -380,6 +390,10 @@ pub struct App {
     /// The latest frame of a video playing behind the words, so the next slide with the same
     /// background carries on from it rather than from the video's first frame.
     behind: Option<Picture>,
+    look_themes: Vec<(
+        livepresenter_api::theme::ThemeId,
+        livepresenter_api::theme::Theme,
+    )>,
     /// The home's displays.json.
     displays: Option<crate::settings::Store<Kept>>,
     /// Where each screen goes, as last kept.
@@ -466,6 +480,7 @@ impl App {
             looping,
             levels: Arc::default(),
             walls: None,
+            look_themes: Vec::new(),
             displays: None,
             kept: Kept::default(),
             listed: Vec::new(),
@@ -522,6 +537,18 @@ impl App {
         staging: Arc<Staging>,
     ) -> Self {
         self.kept = displays.get();
+        if self.state.screens.audience_screens.is_empty() {
+            for extra in &self.kept.audience_screens {
+                self.state.screens.audience_screens.push(
+                    livepresenter_api::screens::AudienceScreen {
+                        id: extra.id.clone(),
+                        name: extra.name.clone(),
+                        layers: livepresenter_api::screens::Layers::default(),
+                        theme: None,
+                    },
+                );
+            }
+        }
         self.displays = Some(displays);
         self.staging = staging;
         self
@@ -825,7 +852,116 @@ impl App {
                 let (width, height) = crate::render::canvas();
                 Canvas { width, height }
             },
+            audience_screens: kept
+                .audience_screens
+                .iter()
+                .map(|extra| kept.extra_report(extra, &displays))
+                .collect(),
         })
+    }
+
+    fn audience_screen(
+        &mut self,
+        event_loop: &ActiveEventLoop,
+        op: AudienceScreenOp,
+    ) -> Result<State, Refused> {
+        match op {
+            AudienceScreenOp::Add(add) => {
+                if self.kept.audience_screens.len()
+                    >= livepresenter_api::screens::AUDIENCE_SCREENS_MAX
+                {
+                    return Err((
+                        ProblemCode::InvalidRequest,
+                        format!(
+                            "at most {} audience screens besides the room and the stream",
+                            livepresenter_api::screens::AUDIENCE_SCREENS_MAX
+                        ),
+                    ));
+                }
+                if matches!(
+                    add.id.as_str(),
+                    "audience" | "stream" | "stage" | "stage-two" | "stage_two"
+                ) || self
+                    .kept
+                    .audience_screens
+                    .iter()
+                    .any(|screen| screen.id == add.id)
+                {
+                    return Err((
+                        ProblemCode::InvalidRequest,
+                        format!("{} is already a screen", add.id),
+                    ));
+                }
+                self.kept.audience_screens.push(crate::displays::ExtraKept {
+                    id: add.id.clone(),
+                    name: add.name.clone(),
+                    placement: crate::displays::KeptPlacement::Off,
+                });
+                self.state.screens.audience_screens.push(
+                    livepresenter_api::screens::AudienceScreen {
+                        id: add.id,
+                        name: add.name,
+                        layers: self.state.screens.look.audience,
+                        theme: self.state.screens.audience_theme.clone(),
+                    },
+                );
+            }
+            AudienceScreenOp::Choose(choice) => {
+                let Some(extra) = self
+                    .kept
+                    .audience_screens
+                    .iter_mut()
+                    .find(|screen| screen.id == choice.id)
+                else {
+                    return Err((
+                        ProblemCode::InvalidRequest,
+                        format!("no audience screen is called {}", choice.id),
+                    ));
+                };
+                extra.placement = match choice.placement {
+                    livepresenter_api::displays::Placement::Window => {
+                        crate::displays::KeptPlacement::Window
+                    }
+                    livepresenter_api::displays::Placement::Off => {
+                        crate::displays::KeptPlacement::Off
+                    }
+                    livepresenter_api::displays::Placement::Display {
+                        display,
+                        full_screen,
+                    } => {
+                        let Some(found) = self
+                            .listed
+                            .iter()
+                            .find(|listed| listed.display.id == display)
+                        else {
+                            return Err((
+                                ProblemCode::InvalidRequest,
+                                "choose a display from livepresenter screens displays".to_owned(),
+                            ));
+                        };
+                        crate::displays::KeptPlacement::Display {
+                            display: (&found.display).into(),
+                            full_screen,
+                        }
+                    }
+                };
+            }
+            AudienceScreenOp::Remove(id) => {
+                self.kept.audience_screens.retain(|screen| screen.id != id);
+                self.state
+                    .screens
+                    .audience_screens
+                    .retain(|screen| screen.id != id);
+            }
+        }
+        if let Some(store) = &self.displays {
+            store
+                .set(self.kept.clone())
+                .map_err(|error| (ProblemCode::SettingsStoreFailed, format!("{error:#}")))?;
+        }
+        self.place(event_loop);
+        self.redraw();
+        Ok(self.state.clone())
     }
 
     fn apply(&mut self, live: Live, mut scene: Scene) {
@@ -1002,6 +1138,7 @@ impl App {
                         message: false,
                         props: false,
                         lower_third: false,
+                        announcements: false,
                     },
                     None,
                 ),
@@ -1137,6 +1274,7 @@ impl App {
                 }
             }
             ScreenOp::Look(change) => {
+                apply_screen_look(screens, &change);
                 screens.look = screens.look.with(change);
                 if let Some(screen) = &mut self.screen
                     && screen
@@ -1149,7 +1287,9 @@ impl App {
                 }
             }
             ScreenOp::OwnLook(look) => {
-                screens.look = screens.look.with(look.change());
+                let change = look.change();
+                apply_screen_look(screens, &change);
+                screens.look = screens.look.with(change);
                 screens.stage_layout = look.stage_layout;
                 screens.stage_two_layout = look.stage_two_layout;
             }
@@ -1184,10 +1324,13 @@ impl App {
     fn capture(&mut self, shot: &Shot, width: Option<u32>) -> Result<Capture, String> {
         let look = self.drawn();
         let named = self.naming.is_some().then_some(match shot {
-            Shot::Audience => AUDIENCE,
+            Shot::Audience | Shot::AudienceScreen(_) => AUDIENCE,
             Shot::Stream => STREAM,
             Shot::Stage(_) => STAGE,
         });
+        if let Shot::AudienceScreen(id) = shot {
+            return self.capture_audience_screen(id, named, width);
+        }
         let Some(screen) = &mut self.screen else {
             return Err("the audience screen isn't open".to_owned());
         };
@@ -1195,6 +1338,7 @@ impl App {
             Shot::Audience => ScreenName::Audience,
             Shot::Stream => ScreenName::Stream,
             Shot::Stage(_) => ScreenName::Stage,
+            Shot::AudienceScreen(_) => ScreenName::Audience,
         };
         if let Some(pattern) = self.state.screens.patterns.on(which) {
             return Ok(Capture::pattern(pattern, matches!(shot, Shot::Stage(_))));
@@ -1206,11 +1350,62 @@ impl App {
             ),
             Shot::Stream => (Draw::Feed(look.stream, Some(MovingScreen::Stream)), None),
             Shot::Stage(view) => (stage_draw(look, view), Some(OutputName::Stage)),
+            Shot::AudienceScreen(_) => {
+                return Err("the audience screen isn't open".to_owned());
+            }
         };
         screen
             .renderer
             .capture(draw, output, named, width)
             .map_err(|e| format!("{e:#}"))
+    }
+
+    fn capture_audience_screen(
+        &mut self,
+        id: &livepresenter_api::library::ScreenId,
+        named: Option<&str>,
+        width: Option<u32>,
+    ) -> Result<Capture, String> {
+        let extra = self
+            .state
+            .screens
+            .audience_screens
+            .iter()
+            .find(|screen| screen.id == *id)
+            .cloned()
+            .ok_or_else(|| format!("no audience screen is called {id}"))?;
+        let layers = Layers {
+            slide: extra.layers.slide && !self.drawn().words_cleared.audience,
+            ..extra.layers
+        };
+        let theme_id = extra
+            .theme
+            .clone()
+            .or_else(|| self.state.screens.audience_theme.clone());
+        let theme = theme_id.as_ref().and_then(|id| {
+            self.look_themes
+                .iter()
+                .find(|(held, _)| held == id)
+                .map(|(_, theme)| theme.clone())
+        });
+        let Some(screen) = &mut self.screen else {
+            return Err("the audience screen isn't open".to_owned());
+        };
+        let held = screen.renderer.stream_theme();
+        if let Some(theme) = theme.clone() {
+            screen.renderer.set_stream(Some(theme));
+        }
+        let draw = if theme.is_some() {
+            Draw::Feed(layers, Some(MovingScreen::Stream))
+        } else {
+            Draw::Feed(layers, None)
+        };
+        let captured = screen
+            .renderer
+            .capture(draw, None, named, width)
+            .map_err(|e| format!("{e:#}"));
+        screen.renderer.set_stream(held);
+        captured
     }
 
     /// Takes a message's new words only while it still shows `was`, so a message cleared or
@@ -1401,6 +1596,16 @@ impl App {
     /// Draws every screen and output again as things stand.
     fn redraw(&mut self) {
         let look = self.drawn();
+        let extra = &self.state.screens.audience_screens;
+        if extra.len() >= 2 {
+            let mut keys: Vec<_> = extra
+                .iter()
+                .map(|screen| (screen.layers, screen.theme.clone()))
+                .collect();
+            keys.sort_by(|a, b| format!("{a:?}").cmp(&format!("{b:?}")));
+            keys.dedup();
+            tracing::info!("drew {} picture for {} screens", keys.len(), extra.len());
+        }
         if let Some(screen) = &mut self.screen {
             screen.redraw(
                 &self.decklink,
@@ -2113,6 +2318,12 @@ impl ApplicationHandler<UserEvent> for App {
             UserEvent::Frame(shot, width, reply) => {
                 let _ = reply.send(self.capture(&shot, width));
             }
+            UserEvent::AudienceScreen(op, reply) => {
+                let _ = reply.send(self.audience_screen(event_loop, op));
+            }
+            UserEvent::LookThemes(themes) => {
+                self.look_themes = themes;
+            }
             UserEvent::Identify(names, number, reply) => self.identify(names, number, reply),
             UserEvent::Displays(choice, reply) => {
                 let _ = reply.send(self.choose_display(event_loop, choice));
@@ -2143,6 +2354,28 @@ impl ApplicationHandler<UserEvent> for App {
     }
 }
 
+fn apply_screen_look(screens: &mut livepresenter_api::screens::Screens, change: &SetLook) {
+    if let Some(extra) = &change.audience_screens {
+        for screen in extra {
+            if let Some(held) = screens
+                .audience_screens
+                .iter_mut()
+                .find(|held| held.id == screen.id)
+            {
+                held.layers = screen.layers;
+                held.theme.clone_from(&screen.theme);
+                held.name = screen.name.clone();
+            }
+        }
+    }
+    if change.audience_theme.is_some() {
+        screens.audience_theme.clone_from(&change.audience_theme);
+    }
+    if change.stream_theme.is_some() {
+        screens.stream_theme.clone_from(&change.stream_theme);
+    }
+}
+
 /// What the stage screen draws of `view`, as its look says.
 fn stage_draw(look: Look, view: &StageView) -> Draw<'_> {
     match look.stage {
@@ -2155,6 +2388,7 @@ fn stage_draw(look: Look, view: &StageView) -> Draw<'_> {
                 message: false,
                 props: false,
                 lower_third: false,
+                announcements: false,
             },
             None,
         ),

@@ -63,6 +63,7 @@ use crate::video::{Player, Soundtrack};
 
 mod announce;
 mod at_zero;
+mod audience_screen_routes;
 mod audio_routes;
 mod backing;
 mod backup_routes;
@@ -582,7 +583,8 @@ fn router(shared: Shared, door: Door) -> Router {
     router = macro_routes::routes(router)
         .merge(layout_routes::routes())
         .merge(stage_layout_routes::routes())
-        .merge(look_routes::routes());
+        .merge(look_routes::routes())
+        .merge(audience_screen_routes::routes());
     router = router
         .merge(settings_routes::routes())
         .merge(remote_routes::routes())
@@ -2988,9 +2990,34 @@ async fn screens(shared: &Shared, op: ScreenOp) -> Response {
     let ticket = Ticket::default();
     let event = |reply| UserEvent::Screens(op, ticket.clone(), reply);
     match ask(&shared.proxy, Some(&ticket), event).await {
-        Ok(state) => Json::<State>(state).into_response(),
+        Ok(state) => {
+            send_look_themes(shared, &state);
+            Json::<State>(state).into_response()
+        }
         Err(response) => response,
     }
+}
+
+fn send_look_themes(shared: &Shared, state: &State) {
+    let mut ids = Vec::new();
+    if let Some(id) = &state.screens.audience_theme {
+        ids.push(id.clone());
+    }
+    if let Some(id) = &state.screens.stream_theme {
+        ids.push(id.clone());
+    }
+    for screen in &state.screens.audience_screens {
+        if let Some(id) = &screen.theme {
+            ids.push(id.clone());
+        }
+    }
+    ids.sort();
+    ids.dedup();
+    let themes = ids
+        .into_iter()
+        .filter_map(|id| shared.themes.find(&id).map(|theme| (id, theme)))
+        .collect();
+    let _ = shared.proxy.send_event(UserEvent::LookThemes(themes));
 }
 
 /// A lower third in the chosen lower-third theme, or the starter one, which takes itself down

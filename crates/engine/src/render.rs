@@ -703,6 +703,11 @@ impl Renderer {
         self.lay_out_keyed();
     }
 
+    #[must_use]
+    pub fn stream_theme(&self) -> Option<Theme> {
+        self.stream.clone()
+    }
+
     fn lay_out_keyed(&mut self) {
         let style = self
             .stream

@@ -33,6 +33,13 @@ pub struct ScreenLook {
     /// The stage layout the second stage screen uses; left out, its own arrangement.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage_two_layout: Option<StageLayoutId>,
+    /// Extra audience screens this look sets; left out, those screens keep what they show.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub audience_screens: Vec<crate::screens::AudienceScreen>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub audience_theme: Option<crate::theme::ThemeId>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub stream_theme: Option<crate::theme::ThemeId>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
@@ -66,6 +73,7 @@ const EVERY: Layers = Layers {
     message: true,
     props: true,
     lower_third: true,
+    announcements: false,
 };
 const WORDS: Layers = Layers {
     slide: true,
@@ -73,6 +81,7 @@ const WORDS: Layers = Layers {
     message: true,
     props: false,
     lower_third: true,
+    announcements: false,
 };
 const NONE: Layers = Layers {
     slide: false,
@@ -80,6 +89,7 @@ const NONE: Layers = Layers {
     message: false,
     props: false,
     lower_third: false,
+    announcements: false,
 };
 
 pub const BUILT_IN_LOOKS: [BuiltInLook; 4] = [
@@ -132,6 +142,10 @@ impl ScreenLook {
             audience: Some(self.audience),
             stream: Some(self.stream),
             stage: Some(self.stage),
+            audience_screens: (!self.audience_screens.is_empty())
+                .then(|| self.audience_screens.clone()),
+            audience_theme: self.audience_theme.clone(),
+            stream_theme: self.stream_theme.clone(),
             ..SetLook::default()
         }
     }
