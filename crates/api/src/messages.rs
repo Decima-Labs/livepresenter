@@ -12,6 +12,7 @@ use serde_json::{Map, Value, json};
 
 use crate::SlideText;
 use crate::library::{Label, MessageId};
+use crate::lower_thirds::HideAfter;
 use crate::routes;
 
 pub const MESSAGES_MAX: usize = 100;
@@ -304,6 +305,9 @@ pub struct ShowMessage {
     pub message: MessageId,
     #[serde(default)]
     pub values: Values,
+    /// Left out, it stays up until cleared.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hide_after_s: Option<HideAfter>,
 }
 
 /// Takes the message down, leaving what is live under it.
@@ -320,6 +324,9 @@ pub struct ShownMessage {
     /// The values it was shown with, so a backup Mac can show it the same way.
     #[serde(default, skip_serializing_if = "Values::is_empty")]
     pub values: Values,
+    /// The seconds it was given, so one put up again hides itself too.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub hide_after_s: Option<HideAfter>,
 }
 
 pub(crate) fn add_paths(

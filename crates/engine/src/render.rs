@@ -1,27 +1,31 @@
 mod fade;
+mod faults;
 mod fit;
+mod levels;
 mod lower;
 mod mask;
 mod pattern;
 mod placed;
+mod trouble;
 
-use std::sync::Arc;
 use std::sync::atomic::{AtomicU32, Ordering};
+use std::sync::{Arc, OnceLock};
 use std::time::Instant;
 
 use anyhow::{Context, Result, anyhow, bail, ensure};
+use glyphon::cosmic_text::skrifa::{self, MetadataProvider as _};
 use glyphon::{
     Attrs, Buffer, Cache, Color, Family, FontSystem, Metrics, Resolution, Shaping, SwashCache,
     TextArea, TextAtlas, TextBounds, TextRenderer, Viewport, Weight,
 };
 use livepresenter_api::Live;
 use livepresenter_api::SlideText;
-use livepresenter_api::layouts::{BoxStyle, Content};
+use livepresenter_api::layouts::{BoxStyle, Content, Frame};
 use livepresenter_api::library::{MediaId, Scaling, Slide};
 use livepresenter_api::props::{Corner, PropPlace, ShownProp};
 use livepresenter_api::screens::{
-    Languages, Layers, Look, MovingScreen, NoteText, OutputFit, OutputName, Pattern, Screens,
-    StageShows, Transition, TransitionKind, TransitionMs,
+    Languages, Layers, Look, MovingScreen, NoteText, OutputFit, OutputName, Pattern, StageShows,
+    Transition, TransitionKind, TransitionMs, Transitions,
 };
 
 /// How long a soft loop dissolves into the video's first frame.
@@ -35,8 +39,10 @@ use livepresenter_api::theme::{
 use winit::window::Window;
 
 use fade::{FULL, Fade};
+pub use levels::Levels;
 pub use placed::Placed;
 use placed::TextBox;
+use trouble::Trouble;
 
 /// What a Mac's window surface offers first, so headless frames match windowed ones.
 const OFFSCREEN_FORMAT: wgpu::TextureFormat = wgpu::TextureFormat::Bgra8UnormSrgb;
@@ -103,17 +109,26 @@ const FONTS: [&[u8]; 7] = [
     include_bytes!("../fonts/DMMono-Italic.ttf"),
 ];
 
-/// The heaviest weight `family` has bundled, so bold words stay in their family.
-fn bold(family: &str) -> Weight {
-    if family == MONOSPACE {
-        Weight::MEDIUM
-    } else {
-        Weight::BOLD
-    }
+/// The weight nearest bold that `family` has, as words in one it lacks show in another family.
+fn bold(fs: &FontSystem, family: &str) -> Weight {
+    let any_weight = |data: &[u8], index| {
+        let font = skrifa::FontRef::from_index(data, index).ok()?;
+        font.axes().get_by_tag(skrifa::Tag::new(b"wght"))
+    };
+    let faces = fs.db().faces();
+    faces
+        .filter(|face| face.families.iter().any(|(name, _)| name == family))
+        .map(|face| match fs.db().with_face_data(face.id, any_weight) {
+            Some(Some(axis)) if axis.max_value() >= f32::from(Weight::BOLD.0) => Weight::BOLD,
+            _ => face.weight,
+        })
+        .min_by_key(|weight| weight.0.abs_diff(Weight::BOLD.0))
+        .unwrap_or(Weight::BOLD)
 }
 
 pub struct Renderer {
     device: wgpu::Device,
+    trouble: Arc<Trouble>,
     queue: wgpu::Queue,
     format: wgpu::TextureFormat,
     instance: wgpu::Instance,
@@ -144,6 +159,9 @@ pub struct Renderer {
     languages: Languages,
     /// The live words, kept to lay out again when the stream theme changes.
     keyed_text: Option<String>,
+    /// The live slide's copyright line, for the stream theme to show under its words.
+    credit_line: Option<String>,
+    keyed_credit: Option<TextBox>,
     overlay: TextRenderer,
     message: Buffer,
     band: Option<Page>,
@@ -158,10 +176,13 @@ pub struct Renderer {
     name_band: Page,
     /// The audience and stream screens still moving to what went live last.
     fades: Vec<Fade>,
+    /// The size of the audience screen's DeckLink output, while it runs.
+    pub card: Option<(u32, u32)>,
     /// Each output whose picture is resized, moved or cut, or has a back wall.
     fits: Vec<fit::Fitting>,
     scaling: Scaling,
-    /// The offscreen target a fitted output draws into, kept while its size holds.
+    /// The offscreen target a screen is drawn into for an output of another shape or with a fit,
+    /// kept while its size holds.
     fitted: Option<LayerScratch>,
     /// The offscreen target a transition draws the next slide into, kept while its size holds.
     next_slide: Option<LayerScratch>,
@@ -231,10 +252,12 @@ pub struct Scene {
     pub scaling: Scaling,
     /// Where a live video starts, in milliseconds, for one set to skip its opening.
     pub start_ms: u64,
+    /// The background put behind the words in place of the slide's own.
+    pub background: Option<MediaId>,
 }
 
 /// A still picture to show full screen, as RGBA with 8 bits a channel.
-#[derive(Debug)]
+#[derive(Debug, Clone)]
 pub struct Picture {
     pub width: u32,
     pub height: u32,
@@ -245,6 +268,8 @@ struct PageDrawing {
     pipeline: wgpu::RenderPipeline,
     /// Draws a mask on a keyed output, clearing what it hides so the key hides it too.
     cut: wgpu::RenderPipeline,
+    /// Draws a page over whatever is there, its alpha too, so a keyed screen keeps its key.
+    over: wgpu::RenderPipeline,
     layout: wgpu::BindGroupLayout,
     sampler: wgpu::Sampler,
 }
@@ -263,7 +288,20 @@ struct WindowTarget {
     config: wgpu::SurfaceConfiguration,
     /// When macOS last said the window can't be seen, as one hidden, covered or on a display that's off.
     unseen: Option<Instant>,
+    /// Set while the window has had no frame ready to draw into.
+    missed: Option<Missed>,
 }
+
+#[derive(Debug, Clone, Copy)]
+struct Missed {
+    wait: std::time::Duration,
+    again: Instant,
+}
+
+/// How long a window with no frame ready first waits to be tried again. The wait doubles up to the
+/// longest, as each try can hold the engine up for a second.
+const MISSED_FIRST: std::time::Duration = std::time::Duration::from_millis(50);
+const MISSED_MOST: std::time::Duration = std::time::Duration::from_millis(1600);
 
 /// How long a window macOS says can't be seen waits before a moving screen tries it again, so its
 /// redraws don't spin the event loop while it stays hidden.
@@ -327,6 +365,7 @@ impl Renderer {
     /// Draws into `window` when given; without one it renders only offscreen, for `frame`.
     pub async fn new(window: Option<Arc<Window>>) -> Result<Self> {
         let (instance, adapter, device, queue, format, window) = open_gpu(window).await?;
+        let trouble = Trouble::watch(&device);
         let mut font_system = bundled_fonts();
         let cache = Cache::new(&device);
         let viewport = Viewport::new(&device, &cache);
@@ -361,6 +400,7 @@ impl Renderer {
         );
         Ok(Self {
             device,
+            trouble,
             queue,
             format,
             instance,
@@ -384,6 +424,8 @@ impl Renderer {
             stream: None,
             languages: Languages::Both,
             keyed_text: None,
+            credit_line: None,
+            keyed_credit: None,
             overlay,
             message,
             lower: None,
@@ -395,6 +437,7 @@ impl Renderer {
             name,
             name_band,
             fades: Vec::new(),
+            card: None,
             fits: Vec::new(),
             scaling: Scaling::Fit,
             fitted: None,
@@ -500,9 +543,14 @@ impl Renderer {
 
     /// Puts a picture above the slides and the props up, fitted to the screen or set in a corner;
     /// one already up keeps its place in the order.
-    pub fn show_prop(&mut self, shown: &ShownProp, picture: &Picture) {
+    pub fn show_prop(&mut self, shown: &ShownProp, levels: &Levels) {
+        let Some(picture) = levels.0.first() else {
+            return;
+        };
         let at = prop_at(picture.width, picture.height, shown.place);
-        let page = self.pages.upload_at(&self.device, &self.queue, picture, at);
+        let page = self
+            .pages
+            .upload_levels(&self.device, &self.queue, &levels.0, at);
         let prop = (shown.media.clone(), page, shown.place);
         match self
             .props
@@ -538,11 +586,12 @@ impl Renderer {
     }
 
     /// Lays out what is live in its theme and layout, or the scene's picture fitted to the screen
-    /// on black. With nothing live, or no theme, the screen is black. Given the screens, each
-    /// moving screen that doesn't cut keeps what it showed to move from.
-    pub fn set_live(&mut self, live: &Live, scene: &Scene, screens: Option<&Screens>) {
-        self.fades = screens.map_or_else(Vec::new, |screens| {
-            self.leaving(screens.look, |screen| screens.transitions.of(screen), false)
+    /// on black. With nothing live, or no theme, the screen is black. Given the look the screens
+    /// were drawn in and their transitions, each moving screen that doesn't cut keeps what it
+    /// showed to move from.
+    pub fn set_live(&mut self, live: &Live, scene: &Scene, moving: Option<(Look, Transitions)>) {
+        self.fades = moving.map_or_else(Vec::new, |(look, transitions)| {
+            self.leaving(look, |screen| transitions.of(screen), false)
         });
         self.scaling = scene.scaling;
         self.page = scene.picture.as_ref().map(|picture| {
@@ -562,24 +611,24 @@ impl Renderer {
             self.background = BLANK;
             self.words.clear();
             self.keyed_text = None;
+            self.credit_line = None;
             self.lay_out_keyed();
             return;
         };
         self.keyed_text = Some(text.to_owned());
+        self.credit_line = match live {
+            Live::Cue {
+                slide: Slide::Text { copyright, .. },
+                ..
+            } => copyright.as_ref().map(|line| line.as_str().to_owned()),
+            _ => None,
+        };
         self.lay_out_keyed();
         let style = &look.text;
         self.background = look.background;
         let fs = &mut self.font_system;
-        if let Live::Cue {
-            slide:
-                Slide::Text {
-                    copyright: Some(line),
-                    ..
-                },
-            ..
-        } = live
-        {
-            self.boxes.push(credit(fs, line.as_str(), style));
+        if let Some(line) = &self.credit_line {
+            self.boxes.push(credit(fs, line, style));
         }
         let translated = translation.zip(look.translation);
         let Some(placed) = &scene.placed else {
@@ -628,9 +677,12 @@ impl Renderer {
                 Content::Shape { .. } | Content::Media { .. } => {}
             }
         }
+        // An imported slide's own backdrop is a box filling the slide, which would hide the
+        // background put behind its words.
         self.extras = placed
             .drawn
             .iter()
+            .skip_while(|drawn| scene.background.is_some() && placed::hides_all(drawn))
             .map(|(picture, place)| {
                 self.pages
                     .upload_at(&self.device, &self.queue, picture, placed::clip(*place))
@@ -660,6 +712,10 @@ impl Renderer {
             Some(text) => self.keyed.fill(&mut self.font_system, text, style),
             None => self.keyed.clear(),
         }
+        self.keyed_credit = self
+            .credit_line
+            .as_ref()
+            .map(|line| credit(&mut self.font_system, line, style));
     }
 
     /// Whose words a feed draws: the stream screen's own while a stream theme is chosen.
@@ -671,7 +727,6 @@ impl Renderer {
         }
     }
 
-    /// Each moving screen that doesn't cut, drawn as it looks now for its transition to start from.
     /// Dissolves the audience and stream screens from what they show now into a looping video's
     /// first frame, which comes next.
     pub fn soften(&mut self, look: Look) {
@@ -689,11 +744,16 @@ impl Renderer {
     /// going up or coming down dissolves in the screen's time rather than popping. A push
     /// dissolves too, since the slide under it stays where it is. A prop's own transition, when
     /// given, stands in for every screen's, and may wipe.
-    pub fn overlays_changing(&mut self, screens: &Screens, own: Option<Transition>) {
+    pub fn overlays_changing(
+        &mut self,
+        look: Look,
+        transitions: Transitions,
+        own: Option<Transition>,
+    ) {
         let fades = self.leaving(
-            screens.look,
+            look,
             |screen| {
-                let transition = own.unwrap_or_else(|| screens.transitions.of(screen));
+                let transition = own.unwrap_or_else(|| transitions.of(screen));
                 Transition {
                     kind: if transition.cuts()
                         || (own.is_some() && transition.kind == TransitionKind::Wipe)
@@ -712,6 +772,24 @@ impl Renderer {
         self.fades.extend(fades);
     }
 
+    /// The size the biggest output showing `screen` draws it at, and at least the canvas's, so words
+    /// leaving are as sharp as they stood.
+    fn largest(&self, screen: MovingScreen) -> (u32, u32) {
+        let (window, card) = match screen {
+            MovingScreen::Audience => (&self.window, self.card),
+            MovingScreen::Stream => (&self.stream_window, None),
+        };
+        let window = window.as_ref().map(|target| &target.config);
+        let window = window.map(|config| (config.width, config.height));
+        let outputs = window.into_iter().chain(card);
+        outputs
+            .map(|(width, height)| inside(canvas(), width, height))
+            .chain([canvas()])
+            .max_by_key(|(_, high)| *high)
+            .unwrap_or_else(canvas)
+    }
+
+    /// Each moving screen that doesn't cut, drawn as it looks now for its transition to start from.
     fn leaving(
         &mut self,
         look: Look,
@@ -728,7 +806,7 @@ impl Renderer {
             if transition.cuts() {
                 continue;
             }
-            let (width, height) = canvas();
+            let (width, height) = self.largest(screen);
             let texture = self.layer_texture(width, height, "last slide");
             let view = texture.create_view(&wgpu::TextureViewDescriptor::default());
             let without_message = Layers {
@@ -748,6 +826,31 @@ impl Renderer {
         fades
     }
 
+    /// Whether to draw the screens again, as after a frame the GPU refused or a window that had none
+    /// ready, and when to ask next.
+    ///
+    /// # Errors
+    /// The GPU went away or goes on refusing frames, so this renderer draws nothing more.
+    pub fn again(&mut self) -> Result<(bool, Option<Instant>)> {
+        faults::cause(&self.device);
+        if let Some(why) = self.trouble.broken() {
+            bail!(why);
+        }
+        let now = Instant::now();
+        let (mut due, mut next) = self.trouble.again(now);
+        for on in [OnWindow::Audience, OnWindow::Stream]
+            .into_iter()
+            .chain(StageScreen::ALL.into_iter().map(OnWindow::Stage))
+        {
+            if let Some(missed) = self.target_of(on).and_then(|target| target.missed) {
+                due |= now >= missed.again;
+                let at = missed.again.max(now + MISSED_FIRST);
+                next = Some(next.map_or(at, |next| next.min(at)));
+            }
+        }
+        Ok((due, next))
+    }
+
     /// Whether a screen was still moving to the next slide, so it wants drawing again soon. It
     /// answers yes once more after the last transition ends, for the frame that finishes it.
     pub fn moving(&mut self) -> bool {
@@ -755,6 +858,11 @@ impl Renderer {
         let now = Instant::now();
         self.fades.retain(|fade| fade.progress(now).is_some());
         was
+    }
+
+    /// Whether every screen has reached its next slide.
+    pub const fn still(&self) -> bool {
+        self.fades.is_empty()
     }
 
     fn layer_texture(&self, width: u32, height: u32, label: &str) -> wgpu::Texture {
@@ -777,40 +885,24 @@ impl Renderer {
     /// A layer target of `width` by `height`, reusing `slot` while that size holds.
     fn reused_layer(
         &mut self,
-        fitted: bool,
+        slot: fn(&mut Self) -> &mut Option<LayerScratch>,
         width: u32,
         height: u32,
         label: &str,
     ) -> wgpu::Texture {
-        let held = if fitted {
-            &self.fitted
-        } else {
-            &self.next_slide
-        };
-        if held
-            .as_ref()
-            .is_none_or(|held| held.width != width || held.height != height)
-        {
-            let scratch = Some(LayerScratch {
-                width,
-                height,
-                texture: self.layer_texture(width, height, label),
-            });
-            if fitted {
-                self.fitted = scratch;
-            } else {
-                self.next_slide = scratch;
-            }
-        }
-        let held = if fitted {
-            &self.fitted
-        } else {
-            &self.next_slide
-        };
-        match held {
-            Some(held) => held.texture.clone(),
-            None => self.layer_texture(width, height, label),
-        }
+        let held = slot(self)
+            .take()
+            .filter(|held| held.width == width && held.height == height);
+        let texture = held.map_or_else(
+            || self.layer_texture(width, height, label),
+            |held| held.texture,
+        );
+        *slot(self) = Some(LayerScratch {
+            width,
+            height,
+            texture: texture.clone(),
+        });
+        texture
     }
 
     /// Makes or reuses the capture target and readback buffer for `width` by `height`.
@@ -899,19 +991,24 @@ impl Renderer {
     pub fn resize(&mut self, on: OnWindow, width: u32, height: u32) {
         let device = self.device.clone();
         if let Some(target) = self.target_of(on) {
-            target.config.width = width.max(1);
-            target.config.height = height.max(1);
+            let most = device.limits().max_texture_dimension_2d;
+            target.config.width = width.clamp(1, most);
+            target.config.height = height.clamp(1, most);
             target.surface.configure(&device, &target.config);
         }
     }
 
     /// Whether a moving screen should ask `on` for a frame: not while macOS says it can't be seen,
-    /// except every half second to find out whether it can again.
+    /// except every half second to find out whether it can again, nor while one with no frame
+    /// ready waits to be tried again.
     pub fn wants_frame(&mut self, on: OnWindow) -> bool {
         self.target_of(on).is_some_and(|target| {
             target
-                .unseen
-                .is_none_or(|since| since.elapsed() >= UNSEEN_RETRY)
+                .missed
+                .is_none_or(|missed| Instant::now() >= missed.again)
+                && target
+                    .unseen
+                    .is_none_or(|since| since.elapsed() >= UNSEEN_RETRY)
         })
     }
 
@@ -979,7 +1076,12 @@ impl Renderer {
         let Some(target) = self.target_of(on) else {
             return Ok(());
         };
-        let frame = match target.surface.get_current_texture() {
+        let ready = if faults::meets("missed") {
+            wgpu::CurrentSurfaceTexture::Timeout
+        } else {
+            target.surface.get_current_texture()
+        };
+        let frame = match ready {
             wgpu::CurrentSurfaceTexture::Success(frame)
             | wgpu::CurrentSurfaceTexture::Suboptimal(frame) => {
                 if target.unseen.take().is_some() {
@@ -988,6 +1090,7 @@ impl Renderer {
                 frame
             }
             wgpu::CurrentSurfaceTexture::Occluded => {
+                target.missed = None;
                 if target.unseen.replace(Instant::now()).is_none() {
                     tracing::info!(window = ?on, "the window can't be seen, so it isn't drawn until it can");
                 }
@@ -995,9 +1098,20 @@ impl Renderer {
             }
             other => {
                 target.surface.configure(&device, &target.config);
-                return Err(anyhow!("the window surface wasn't ready: {other:?}"));
+                if target.missed.is_none() {
+                    tracing::warn!(window = ?on, why = ?other, "the window had no frame ready, so it's tried again");
+                }
+                let wait = target
+                    .missed
+                    .map_or(MISSED_FIRST, |missed| (missed.wait * 2).min(MISSED_MOST));
+                let again = Instant::now() + wait;
+                target.missed = Some(Missed { wait, again });
+                return Ok(());
             }
         };
+        if target.missed.take().is_some() {
+            tracing::info!(window = ?on, "the window is ready again");
+        }
         let view = frame
             .texture
             .create_view(&wgpu::TextureViewDescriptor::default());
@@ -1017,7 +1131,8 @@ impl Renderer {
         Ok(())
     }
 
-    fn draw_what(
+    /// Draws `what` over the whole of a target of its own shape.
+    fn draw_shaped(
         &mut self,
         view: &wgpu::TextureView,
         width: u32,
@@ -1026,7 +1141,7 @@ impl Renderer {
         name: Option<&str>,
     ) -> Result<()> {
         match what {
-            Draw::Stage(stage) => self.draw_stage(view, stage, name),
+            Draw::Stage(stage) => self.draw_stage(view, (width, height), stage, name),
             Draw::Feed(layers, screen) => self.draw(view, width, height, layers, screen, name),
             Draw::Keyed(layers) => {
                 let layers = Layers {
@@ -1087,20 +1202,26 @@ impl Renderer {
         Ok(())
     }
 
+    /// Draws `what` near `width` pixels wide, or at its whole size with None. A dissolve or a fitted
+    /// output keeps its whole size, since it draws through textures the live screen holds at that size.
     pub fn capture(
         &mut self,
         what: Draw<'_>,
         output: Option<OutputName>,
         name: Option<&str>,
+        width: Option<u32>,
     ) -> Result<Capture> {
         let size = match what {
-            Draw::Stage(_) => STAGE_SIZE,
+            Draw::Stage(_) => stage_frame(),
             Draw::Feed(..) | Draw::Keyed(_) => canvas(),
         };
         let moving = match what {
             Draw::Feed(_, Some(screen)) => self.moves(screen),
             Draw::Feed(_, None) | Draw::Stage(_) | Draw::Keyed(_) => false,
         };
+        let whole = moving || self.fits.iter().any(|fit| Some(fit.output) == output);
+        let width = width.filter(|_| !whole);
+        let size = width.map_or(size, |width| narrowed(size, width));
         let (pixels, bgra) = self.render_offscreen(size, what, output, name)?;
         Ok(Capture {
             pixels,
@@ -1218,7 +1339,8 @@ impl Renderer {
         Ok((pixels, bgra))
     }
 
-    /// Draws `what` as `output` shows it: sized, moved and cut over its back wall when it has a fit.
+    /// Draws `what` as `output` shows it: whole at its own shape and centred, then sized, moved and
+    /// cut by the output's fit when it has one, with its back wall, or black, around it.
     fn draw_fitted(
         &mut self,
         view: &wgpu::TextureView,
@@ -1227,25 +1349,34 @@ impl Renderer {
         output: Option<OutputName>,
         name: Option<&str>,
     ) -> Result<()> {
-        let Some(at) = output.and_then(|output| self.fits.iter().position(|f| f.output == output))
-        else {
-            return self.draw_what(view, width, height, what, name);
+        let at = output.and_then(|output| self.fits.iter().position(|f| f.output == output));
+        let shape = match what {
+            Draw::Stage(_) => STAGE_SIZE,
+            Draw::Feed(..) | Draw::Keyed(_) => canvas(),
         };
-        let texture = self.reused_layer(true, width, height, "fitted output");
+        let (wide, high) = inside(shape, width, height);
+        if at.is_none() && (wide, high) == (width, height) {
+            return self.draw_shaped(view, width, height, what, name);
+        }
+        let texture = self.reused_layer(|r| &mut r.fitted, wide, high, "fitted output");
         let inner = texture.create_view(&wgpu::TextureViewDescriptor::default());
-        self.draw_what(&inner, width, height, what, name)?;
-        self.mask_for(at, width, height);
-        let Some(fitting) = self.fits.get(at) else {
-            return Ok(());
-        };
-        let (place, shown) = fit::placed(&fitting.fit);
+        self.draw_shaped(&inner, wide, high, what, name)?;
+        if let Some(at) = at {
+            self.mask_for(at, width, height);
+        }
+        let fitting = at.and_then(|at| self.fits.get(at));
+        let plain = OutputFit::default();
+        let fit = fitting.map_or(&plain, |fitting| &fitting.fit);
+        let (place, shown) = fit::placed(fit, shape, (wide, high), (width, height));
         let page = self.pages.page(&self.device, &self.queue, texture, place);
-        let adjust = fit::adjust(fitting.fit.colour);
+        let adjust = fit::adjust(fit.colour);
         self.queue
             .write_buffer(&page.place, 0, &adjusted_bytes(place, shown, adjust));
         // A keyed output's clear is its key, so it keeps no wall.
         let keyed = matches!(what, Draw::Keyed(_));
-        let wall = fitting.picture.as_ref().filter(|_| !keyed);
+        let wall = fitting
+            .and_then(|fitting| fitting.picture.as_ref())
+            .filter(|_| !keyed);
         if let Some(wall) = wall {
             let size = wall.texture.size();
             let cover = fit::covering(size.width, size.height, width, height);
@@ -1255,7 +1386,7 @@ impl Renderer {
         let clear = if keyed {
             wgpu::Color::TRANSPARENT
         } else {
-            clear_color(fitting.colour(), self.format)
+            clear_color(fitting.map_or(BLANK, fit::Fitting::colour), self.format)
         };
         let mut encoder = self
             .device
@@ -1275,11 +1406,14 @@ impl Renderer {
                 ..Default::default()
             });
             pass.set_pipeline(&self.pages.pipeline);
-            for page in [wall, Some(&page)].into_iter().flatten() {
-                pass.set_bind_group(0, &page.bind, &[]);
+            if let Some(wall) = wall {
+                pass.set_bind_group(0, &wall.bind, &[]);
                 pass.draw(0..4, 0..1);
             }
-            if let Some(mask) = &fitting.mask {
+            pass.set_pipeline(&self.pages.over);
+            pass.set_bind_group(0, &page.bind, &[]);
+            pass.draw(0..4, 0..1);
+            if let Some(mask) = fitting.and_then(|fitting| fitting.mask.as_ref()) {
                 pass.set_pipeline(if keyed {
                     &self.pages.cut
                 } else {
@@ -1342,7 +1476,7 @@ impl Renderer {
             return self.draw_layers(view, width, height, layers, words, name);
         };
         let whole = self.fades.get(at).is_some_and(|fade| fade.whole);
-        let next = self.reused_layer(false, width, height, "next slide");
+        let next = self.reused_layer(|r| &mut r.next_slide, width, height, "next slide");
         let next_view = next.create_view(&wgpu::TextureViewDescriptor::default());
         self.draw_layers(
             &next_view,
@@ -1441,7 +1575,11 @@ impl Renderer {
         let keyed = words == Words::Keyed;
         let own = words != Words::Room;
         let scale = f32_from(width) / canvas_width();
-        let boxes: &[TextBox] = if own { &[] } else { &self.boxes };
+        let boxes = match words {
+            Words::Room => self.boxes.as_slice(),
+            Words::Stream => self.keyed_credit.as_slice(),
+            Words::Keyed => &[],
+        };
         self.viewport
             .update(&self.queue, Resolution { width, height });
         self.glyphs
@@ -1641,10 +1779,12 @@ impl Renderer {
     fn draw_stage(
         &mut self,
         target: &wgpu::TextureView,
+        size: (u32, u32),
         stage: &StageView,
         name: Option<&str>,
     ) -> Result<()> {
         let (stage_width, stage_height) = STAGE_SIZE;
+        let scale = f32_from(size.0) / f32_from(stage_width);
         let width = f32_from(stage_width) - 2.0 * STAGE_MARGIN;
         let fs = &mut self.font_system;
         let laid = match &stage.boxes {
@@ -1654,8 +1794,8 @@ impl Renderer {
         self.viewport.update(
             &self.queue,
             Resolution {
-                width: stage_width,
-                height: stage_height,
+                width: size.0,
+                height: size.1,
             },
         );
         self.glyphs
@@ -1668,14 +1808,14 @@ impl Renderer {
                 laid.iter()
                     .map(|(buffer, left, top, bottom, [red, green, blue])| TextArea {
                         buffer,
-                        left: *left,
-                        top: *top,
-                        scale: 1.0,
+                        left: left * scale,
+                        top: top * scale,
+                        scale,
                         bounds: TextBounds {
                             left: 0,
-                            top: pixel(*top),
-                            right: i32::try_from(stage_width).unwrap_or(i32::MAX),
-                            bottom: pixel(*bottom),
+                            top: pixel(top * scale),
+                            right: i32::try_from(size.0).unwrap_or(i32::MAX),
+                            bottom: pixel(bottom * scale),
                         },
                         default_color: Color::rgb(*red, *green, *blue),
                         custom_glyphs: &[],
@@ -1684,7 +1824,7 @@ impl Renderer {
             )
             .context("preparing the stage text")?;
         if let Some(name) = name {
-            self.prepare_name(name, 1.0, stage_width, stage_height)?;
+            self.prepare_name(name, scale, size.0, size.1)?;
         }
         let mut encoder = self
             .device
@@ -1704,7 +1844,7 @@ impl Renderer {
                 ..Default::default()
             });
             if stage.boxes.is_none() && stage_notes(stage).is_some() {
-                self.draw_stage_page(&mut pass);
+                self.draw_stage_page(&mut pass, size);
             }
             self.glyphs
                 .render(&self.atlas, &self.viewport, &mut pass)
@@ -1721,17 +1861,17 @@ impl Renderer {
 
 impl Renderer {
     /// The live page, small in the stage screen's corner above its notes.
-    fn draw_stage_page(&self, pass: &mut wgpu::RenderPass<'_>) {
+    fn draw_stage_page(&self, pass: &mut wgpu::RenderPass<'_>, size: (u32, u32)) {
         let Some(page) = &self.page else {
             return;
         };
-        let [left, top, width, height] = STAGE_PAGE;
+        let scale = f32_from(size.0) / f32_from(STAGE_SIZE.0);
+        let [left, top, width, height] = STAGE_PAGE.map(|edge| edge * scale);
         pass.set_viewport(left, top, width, height, 0.0, 1.0);
         pass.set_pipeline(&self.pages.pipeline);
         pass.set_bind_group(0, &page.bind, &[]);
         pass.draw(0..4, 0..1);
-        let (width, height) = STAGE_SIZE;
-        pass.set_viewport(0.0, 0.0, f32_from(width), f32_from(height), 0.0, 1.0);
+        pass.set_viewport(0.0, 0.0, f32_from(size.0), f32_from(size.1), 0.0, 1.0);
     }
 }
 
@@ -1739,7 +1879,7 @@ impl Renderer {
 type Laid = (Buffer, f32, f32, f32, [u8; 3]);
 
 /// The stage screen's own arrangement: the clock and timer along the top, the words under them
-/// and the next slide's along the foot.
+/// and the next slide's along the foot, each shrunk until it fits its place.
 fn stage_arranged(fs: &mut FontSystem, stage: &StageView, width: f32, height: u32) -> Vec<Laid> {
     let mut laid: Vec<Laid> = stage_parts(stage)
         .into_iter()
@@ -1750,15 +1890,7 @@ fn stage_arranged(fs: &mut FontSystem, stage: &StageView, width: f32, height: u3
             f32_from(height) - STAGE_MARGIN,
         ])
         .map(|((text, size, font, align, top, color), bottom)| {
-            let mut buffer = Buffer::new(fs, Metrics::new(size, size * LINE_SPACING));
-            buffer.set_size(Some(width), Some(bottom - top));
-            buffer.set_text(
-                text,
-                &Attrs::new().family(Family::Name(font)),
-                Shaping::Advanced,
-                Some(align),
-            );
-            buffer.shape_until_scroll(fs, false);
+            let buffer = fit_box(fs, text, font, Some(align), size, [width, bottom - top]);
             (buffer, STAGE_MARGIN, top, bottom, color)
         })
         .collect();
@@ -1852,20 +1984,20 @@ fn stage_boxed(
                 STAGE_TIMER,
             ),
         };
-        let buffer = fit_box(fs, text, font, most, width, height);
+        let buffer = fit_box(fs, text, font, None, most, [width, height]);
         laid.push((buffer, left, top, top + height, color));
     }
     laid
 }
 
-/// `text` wrapped to `width` at the largest size up to `most` whose lines fit in `height`.
+/// `text` wrapped to its room's width at the largest size up to `most` whose lines fit its height.
 fn fit_box(
     fs: &mut FontSystem,
     text: &str,
     font: &str,
+    align: Option<glyphon::cosmic_text::Align>,
     most: f32,
-    width: f32,
-    height: f32,
+    [width, height]: [f32; 2],
 ) -> Buffer {
     let mut size = most;
     loop {
@@ -1875,7 +2007,7 @@ fn fit_box(
             text,
             &Attrs::new().family(Family::Name(font)),
             Shaping::Advanced,
-            None,
+            align,
         );
         buffer.shape_until_scroll(fs, false);
         let lines = buffer.layout_runs().count();
@@ -1907,18 +2039,14 @@ fn stage_message(stage: &StageView) -> Option<&str> {
 
 /// Lays the stage message out centred between the clock and the timer, in its own colour.
 fn stage_message_laid(fs: &mut FontSystem, message: &str, width: f32) -> Laid {
-    let mut buffer = Buffer::new(
+    let buffer = fit_box(
         fs,
-        Metrics::new(STAGE_MESSAGE_SIZE, STAGE_MESSAGE_SIZE * LINE_SPACING),
-    );
-    buffer.set_size(Some(width / 2.0), Some(STAGE_WORDS_TOP - STAGE_MARGIN));
-    buffer.set_text(
         message,
-        &Attrs::new().family(Family::Name(SANS)),
-        Shaping::Advanced,
+        SANS,
         Some(glyphon::cosmic_text::Align::Center),
+        STAGE_MESSAGE_SIZE,
+        [width / 2.0, STAGE_WORDS_TOP - STAGE_MARGIN],
     );
-    buffer.shape_until_scroll(fs, false);
     (
         buffer,
         STAGE_MARGIN + width / 4.0,
@@ -2205,11 +2333,13 @@ impl PageDrawing {
             label: Some("page sampler"),
             mag_filter: wgpu::FilterMode::Linear,
             min_filter: wgpu::FilterMode::Linear,
+            mipmap_filter: wgpu::MipmapFilterMode::Linear,
             ..Default::default()
         });
         Self {
             pipeline,
             cut,
+            over: make("page copy pipeline", wgpu::BlendState::REPLACE),
             layout,
             sampler,
         }
@@ -2229,22 +2359,31 @@ impl PageDrawing {
         picture: &Picture,
         place: [f32; 4],
     ) -> Page {
-        let size = wgpu::Extent3d {
-            width: picture.width,
-            height: picture.height,
-            depth_or_array_layers: 1,
-        };
+        self.upload_levels(device, queue, std::slice::from_ref(picture), place)
+    }
+
+    /// As [`Self::upload_at`], with each halving of the picture after it.
+    fn upload_levels(
+        &self,
+        device: &wgpu::Device,
+        queue: &wgpu::Queue,
+        levels: &[Picture],
+        place: [f32; 4],
+    ) -> Page {
+        let size = levels.first().map_or_else(wgpu::Extent3d::default, size_of);
         let texture = device.create_texture(&wgpu::TextureDescriptor {
             label: Some("page"),
             size,
-            mip_level_count: 1,
+            mip_level_count: u32::try_from(levels.len()).unwrap_or(1),
             sample_count: 1,
             dimension: wgpu::TextureDimension::D2,
             format: wgpu::TextureFormat::Rgba8UnormSrgb,
             usage: wgpu::TextureUsages::TEXTURE_BINDING | wgpu::TextureUsages::COPY_DST,
             view_formats: &[],
         });
-        write_picture(queue, &texture, picture);
+        for (level, picture) in (0..).zip(levels) {
+            write_level(queue, &texture, level, picture);
+        }
         self.page(device, queue, texture, place)
     }
 
@@ -2323,15 +2462,30 @@ fn uniform_bytes(place: [f32; 4], shade: [f32; 4], shown: [f32; 4]) -> [u8; 48] 
 }
 
 fn write_picture(queue: &wgpu::Queue, texture: &wgpu::Texture, picture: &Picture) {
+    write_level(queue, texture, 0, picture);
+}
+
+const fn size_of(picture: &Picture) -> wgpu::Extent3d {
+    wgpu::Extent3d {
+        width: picture.width,
+        height: picture.height,
+        depth_or_array_layers: 1,
+    }
+}
+
+fn write_level(queue: &wgpu::Queue, texture: &wgpu::Texture, level: u32, picture: &Picture) {
     queue.write_texture(
-        texture.as_image_copy(),
+        wgpu::TexelCopyTextureInfo {
+            mip_level: level,
+            ..texture.as_image_copy()
+        },
         &picture.rgba,
         wgpu::TexelCopyBufferLayout {
             offset: 0,
             bytes_per_row: Some(picture.width * 4),
             rows_per_image: Some(picture.height),
         },
-        texture.size(),
+        size_of(picture),
     );
 }
 
@@ -2435,15 +2589,53 @@ fn draw_from(pass: &mut wgpu::RenderPass<'_>, from: &Page, uncovered: f32, size:
     pass.set_scissor_rect(0, 0, width, height);
 }
 
+/// How much light an sRGB `value` gives.
+fn linear(value: f64) -> f64 {
+    if value <= 0.040_45 {
+        value / 12.92
+    } else {
+        ((value + 0.055) / 1.055).powf(2.4)
+    }
+}
+
+/// `bgra`'s colour with the alpha multiplied into it, in linear light, taken out: a receiver of
+/// NDI multiplies it in itself.
+pub fn straighten(mut bgra: Vec<u8>) -> Vec<u8> {
+    static STRAIGHT: OnceLock<Vec<Vec<u8>>> = OnceLock::new();
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+    let straight = |value: u8, alpha: u8| {
+        let light = (linear(f64::from(value) / 255.0) * 255.0 / f64::from(alpha.max(1))).min(1.0);
+        let shown = if light <= 0.003_130_8 {
+            light * 12.92
+        } else {
+            1.055 * light.powf(1.0 / 2.4) - 0.055
+        };
+        (shown * 255.0).round() as u8
+    };
+    let table = STRAIGHT.get_or_init(|| {
+        (0..=u8::MAX)
+            .map(|alpha| (0..=u8::MAX).map(|value| straight(value, alpha)).collect())
+            .collect()
+    });
+    for pixel in bgra.as_chunks_mut::<4>().0 {
+        if let [blue, green, red, alpha @ 1..=254] = pixel
+            && let Some(row) = table.get(usize::from(*alpha))
+        {
+            for colour in [blue, green, red] {
+                *colour = row.get(usize::from(*colour)).copied().unwrap_or(*colour);
+            }
+        }
+    }
+    bgra
+}
+
 fn clear_color(Rgb(channels): Rgb, format: wgpu::TextureFormat) -> wgpu::Color {
     let decode = |channel: u8| {
         let value = f64::from(channel) / 255.0;
-        if !format.is_srgb() {
-            value
-        } else if value <= 0.040_45 {
-            value / 12.92
+        if format.is_srgb() {
+            linear(value)
         } else {
-            ((value + 0.055) / 1.055).powf(2.4)
+            value
         }
     };
     let [red, green, blue] = channels;
@@ -2463,6 +2655,28 @@ pub fn canvas() -> (u32, u32) {
     (CANVAS_WIDE.load(Ordering::Relaxed), CANVAS_HEIGHT)
 }
 
+/// At least `width` wide in the shape of `wide` by `high`: never larger than that, nor so small
+/// that whole pixels lose the shape.
+fn narrowed((wide, high): (u32, u32), width: u32) -> (u32, u32) {
+    let height = (width.min(wide) * high)
+        .div_ceil(wide)
+        .clamp(high / 4, high);
+    ((height * wide).div_ceil(high), height)
+}
+
+/// The largest size of the canvas's shape that fits in `width` by `height`. The canvas's width is
+/// rounded to whole pixels, so a target within two of them has the canvas's own shape.
+fn inside((wide, high): (u32, u32), width: u32, height: u32) -> (u32, u32) {
+    let (across, down) = (width * high, wide * height);
+    if across.abs_diff(down) <= 2 * height {
+        (width, height)
+    } else if across > down {
+        ((down / high).max(1), height)
+    } else {
+        (width, (across / wide).max(1))
+    }
+}
+
 /// Gives the audience canvas the shape of a `width` by `height` display, or 16:9 with None,
 /// saying whether its width changed.
 pub fn shape_canvas(display: Option<(u32, u32)>) -> bool {
@@ -2472,8 +2686,30 @@ pub fn shape_canvas(display: Option<(u32, u32)>) -> bool {
     CANVAS_WIDE.swap(wide, Ordering::Relaxed) != wide
 }
 
+/// The verify loops capture the stage at this size, such as `3840x2160`, to see it as a display of
+/// that size shows it; `STAGE_SIZE` otherwise.
+const STAGE_FRAME_ENV: &str = "LIVEPRESENTER_STAGE_FRAME";
+
+fn stage_frame() -> (u32, u32) {
+    std::env::var(STAGE_FRAME_ENV)
+        .ok()
+        .and_then(|size| {
+            let (width, height) = size.split_once('x')?;
+            Some((width.parse().ok()?, height.parse().ok()?))
+        })
+        .unwrap_or(STAGE_SIZE)
+}
+
 fn canvas_width() -> f32 {
     f32_from(canvas().0)
+}
+
+/// Whether the box covers the whole screen.
+pub fn fills_canvas(frame: Frame) -> bool {
+    let (width, height) = canvas();
+    (frame.x, frame.y) == (0, 0)
+        && u32::from(frame.width) >= width
+        && u32::from(frame.height) >= height
 }
 
 fn canvas_height() -> f32 {
@@ -2583,7 +2819,13 @@ async fn open_gpu(
         .context("no GPU adapter can draw the audience screen")?;
     tracing::info!(adapter = ?adapter.get_info(), "GPU adapter chosen");
     let (device, queue) = adapter
-        .request_device(&wgpu::DeviceDescriptor::default())
+        .request_device(&wgpu::DeviceDescriptor {
+            required_limits: wgpu::Limits {
+                max_texture_dimension_2d: adapter.limits().max_texture_dimension_2d,
+                ..wgpu::Limits::default()
+            },
+            ..Default::default()
+        })
         .await
         .context("opening the GPU device")?;
     let (format, window) = target(surface, &adapter, &device)?;
@@ -2606,12 +2848,13 @@ fn target(
                 .find(wgpu::TextureFormat::is_srgb)
                 .or_else(|| capabilities.formats.first().copied())
                 .ok_or_else(|| anyhow!("the window surface offers no texture format"))?;
+            let most = device.limits().max_texture_dimension_2d;
             let config = wgpu::SurfaceConfiguration {
                 usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
                 format,
                 color_space: wgpu::SurfaceColorSpace::Auto,
-                width: size.width.max(1),
-                height: size.height.max(1),
+                width: size.width.clamp(1, most),
+                height: size.height.clamp(1, most),
                 present_mode: wgpu::PresentMode::AutoVsync,
                 desired_maximum_frame_latency: 2,
                 alpha_mode: wgpu::CompositeAlphaMode::Auto,
@@ -2624,6 +2867,7 @@ fn target(
                     surface,
                     config,
                     unseen: None,
+                    missed: None,
                 }),
             )
         }
