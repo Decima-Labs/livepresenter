@@ -16374,7 +16374,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Run a stored macro's commands in order; a refused step is reported and the rest still run",
+        "summary": "Run a stored macro's commands in order, stopping at the first that is refused",
         "x-cli": "macro run",
         "x-scope": "live:control"
       }
@@ -17174,7 +17174,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Say whether the live song's timeline starts again when it ends",
+        "summary": "Say whether the live song's timeline starts again when it ends; a free-running clock loops at the last cue, an audio clock loops at the track's end, and a timecode timeline refuses looping",
         "x-cli": "live timeline-loop",
         "x-scope": "live:control"
       }

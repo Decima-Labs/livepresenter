@@ -44,6 +44,7 @@ Pictures and videos stay in their folders. Bring them in with **Import**, then *
 | Themes | Themes | **Setup › Themes** |
 | Timers and countdowns | Timers | The **Timers** button in the toolbar at the top. Started timers show on the stage screen |
 | Macros | Macros | The **Macros** button in the toolbar at the top |
+| Timeline loop | Timeline loop | `livepresenter live timeline-loop on`. A free-running clock loops at the last cue; an audio clock loops at the track's end |
 | Slide layouts | Layouts | The **Layouts** button in the toolbar at the top |
 | Planning Center Online | Planning Center | **Setup › Planning Center** |
 | CCLI reporting | SongSelect & CCLI | **Setup › SongSelect & CCLI** |
