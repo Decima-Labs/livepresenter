@@ -20,7 +20,7 @@ use glyphon::{
 };
 use livepresenter_api::Live;
 use livepresenter_api::SlideText;
-use livepresenter_api::layouts::{BoxStyle, Content, Frame};
+use livepresenter_api::layouts::{BoxStyle, Content, Frame, Items};
 use livepresenter_api::library::{MediaId, Scaling, Slide};
 use livepresenter_api::props::{Corner, PropPlace, ShownProp};
 use livepresenter_api::screens::{
@@ -627,6 +627,57 @@ impl Renderer {
         self.fades.clear();
     }
 
+    fn prepare_slide_text(&mut self, own: bool, scale: f32, width: u32, height: u32) -> Result<()> {
+        let words_on = self.words_at.is_none_or(|at| self.item_shown(at));
+        let shown_box: Vec<bool> = self
+            .boxes
+            .iter()
+            .enumerate()
+            .map(|(index, _)| self.box_at.get(index).is_none_or(|at| self.item_shown(*at)))
+            .collect();
+        let Renderer {
+            glyphs,
+            font_system,
+            atlas,
+            viewport,
+            swash_cache,
+            device,
+            queue,
+            keyed,
+            keyed_credit,
+            words,
+            boxes,
+            ..
+        } = self;
+        let mut laid = Vec::new();
+        if own {
+            laid.extend(keyed.areas(scale, width, height));
+            if let Some(credit) = keyed_credit {
+                laid.extend(credit.areas(scale, width, height));
+            }
+        } else {
+            if words_on {
+                laid.extend(words.areas(scale, width, height));
+            }
+            for (index, text) in boxes.iter().enumerate() {
+                if shown_box.get(index).copied().unwrap_or(true) {
+                    laid.extend(text.areas(scale, width, height));
+                }
+            }
+        }
+        glyphs
+            .prepare(
+                device,
+                queue,
+                font_system,
+                atlas,
+                viewport,
+                laid,
+                swash_cache,
+            )
+            .context("preparing the slide text")
+    }
+
     fn item_shown(&self, at: usize) -> bool {
         if self.reveal {
             return true;
@@ -725,8 +776,12 @@ impl Renderer {
                 Content::Shape { .. } | Content::Media { .. } => {}
             }
         }
+        self.place_extras(placed, scene.background.is_some());
+    }
+
+    fn place_extras(&mut self, placed: &Placed, hide_backdrop: bool) {
         let mut drawn = placed.drawn.iter();
-        let mut skip_backdrop = scene.background.is_some();
+        let mut skip_backdrop = hide_backdrop;
         for (at, item) in placed.items.items().iter().enumerate() {
             if !matches!(item.content, Content::Shape { .. } | Content::Media { .. }) {
                 continue;
@@ -1635,33 +1690,7 @@ impl Renderer {
         let scale = f32_from(width) / canvas_width();
         self.viewport
             .update(&self.queue, Resolution { width, height });
-        let mut laid = Vec::new();
-        if own {
-            laid.extend(self.keyed.areas(scale, width, height));
-            if let Some(credit) = &self.keyed_credit {
-                laid.extend(credit.areas(scale, width, height));
-            }
-        } else {
-            if self.words_at.is_none_or(|at| self.item_shown(at)) {
-                laid.extend(self.words.areas(scale, width, height));
-            }
-            for (index, text) in self.boxes.iter().enumerate() {
-                if self.box_at.get(index).is_none_or(|at| self.item_shown(*at)) {
-                    laid.extend(text.areas(scale, width, height));
-                }
-            }
-        }
-        self.glyphs
-            .prepare(
-                &self.device,
-                &self.queue,
-                &mut self.font_system,
-                &mut self.atlas,
-                &self.viewport,
-                laid,
-                &mut self.swash_cache,
-            )
-            .context("preparing the slide text")?;
+        self.prepare_slide_text(own, scale, width, height)?;
         let message = layers.message && !keyed;
         if message {
             self.prepare_message(scale, width, height)?;

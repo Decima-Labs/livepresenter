@@ -388,17 +388,9 @@ fn steps(have: &LiveState, want: &LiveState) -> Vec<(&'static str, LiveCmd)> {
     let relaid = !same_live(&have.live, &want.live) || returns;
     if relaid {
         steps.push(("slide", shown(&want.live)));
-        if want.build > 0 {
-            steps.push((
-                "build",
-                LiveCmd::SetBuild(livepresenter_api::builds::SetBuild { step: want.build }),
-            ));
-        }
+        build_step(&mut steps, 0, want.build);
     } else if have.build != want.build {
-        steps.push((
-            "build",
-            LiveCmd::SetBuild(livepresenter_api::builds::SetBuild { step: want.build }),
-        ));
+        build_step(&mut steps, have.build, want.build);
     } else if let (Some(here), Some(there)) = (have.video, want.video) {
         if here.playing != there.playing {
             steps.push((
@@ -463,6 +455,15 @@ fn steps(have: &LiveState, want: &LiveState) -> Vec<(&'static str, LiveCmd)> {
         steps.push(("unfreeze", LiveCmd::Unfreeze(Unfreeze {})));
     }
     steps
+}
+
+fn build_step(steps: &mut Vec<(&'static str, LiveCmd)>, have: u16, want: u16) {
+    if have != want {
+        steps.push((
+            "build",
+            LiveCmd::SetBuild(livepresenter_api::builds::SetBuild { step: want }),
+        ));
+    }
 }
 
 /// The background put behind the words, when it differs or the slide just went up without it.

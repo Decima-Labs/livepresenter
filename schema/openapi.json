@@ -890,6 +890,46 @@
         },
         "type": "object"
       },
+      "Build": {
+        "additionalProperties": false,
+        "properties": {
+          "delay_ms": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "kind": {
+            "$ref": "#/components/schemas/BuildKind"
+          },
+          "start": {
+            "$ref": "#/components/schemas/BuildStart"
+          }
+        },
+        "required": [
+          "kind",
+          "start"
+        ],
+        "type": "object"
+      },
+      "BuildKind": {
+        "enum": [
+          "appear",
+          "leave"
+        ],
+        "type": "string"
+      },
+      "BuildStart": {
+        "enum": [
+          "click",
+          "with_previous",
+          "after_delay"
+        ],
+        "type": "string"
+      },
       "BundleImported": {
         "additionalProperties": false,
         "description": "What importing a bundle did: the playlist it made, and of the songs, themes and media the\nbundle carried, which the library took and which it already held and kept as they were.",
@@ -1424,6 +1464,12 @@
             "oneOf": [
               {
                 "properties": {
+                  "build": {
+                    "format": "uint16",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
                   "layout": {
                     "anyOf": [
                       {
@@ -1463,6 +1509,12 @@
               {
                 "description": "Puts one slide of a song, passage or media item on the screens.",
                 "properties": {
+                  "build": {
+                    "format": "uint16",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
                   "cue": {
                     "$ref": "#/components/schemas/Cue"
                   },
@@ -2073,6 +2125,25 @@
                 },
                 "required": [
                   "type"
+                ],
+                "type": "object"
+              },
+              {
+                "properties": {
+                  "step": {
+                    "format": "uint16",
+                    "maximum": 65535,
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "type": {
+                    "const": "set_build",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "step"
                 ],
                 "type": "object"
               },
@@ -3902,6 +3973,16 @@
         "additionalProperties": false,
         "description": "One thing on the slide and the box it fills.",
         "properties": {
+          "build": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Build"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
           "content": {
             "$ref": "#/components/schemas/Content"
           },
@@ -7799,6 +7880,21 @@
         },
         "type": "object"
       },
+      "SetBuild": {
+        "additionalProperties": false,
+        "properties": {
+          "step": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "required": [
+          "step"
+        ],
+        "type": "object"
+      },
       "SetLook": {
         "additionalProperties": false,
         "description": "Changes part of the look; a screen left out keeps what it shows.",
@@ -8078,6 +8174,12 @@
         "additionalProperties": false,
         "description": "Puts one slide of a song, passage or media item on the screens.",
         "properties": {
+          "build": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
           "cue": {
             "$ref": "#/components/schemas/Cue"
           },
@@ -8223,6 +8325,12 @@
       "ShowText": {
         "additionalProperties": false,
         "properties": {
+          "build": {
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
+          },
           "layout": {
             "anyOf": [
               {
@@ -9708,6 +9816,13 @@
               }
             ],
             "description": "The picture or video put behind the live words in place of the slide's own background, by\n`POST /v1/live/set-background`; absent while the slide's own shows."
+          },
+          "build": {
+            "description": "How many builds of the live slide have run; absent at the start of a slide and when nothing is live.",
+            "format": "uint16",
+            "maximum": 65535,
+            "minimum": 0,
+            "type": "integer"
           },
           "landed": {
             "anyOf": [
@@ -15640,7 +15755,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Put the live item's slide before the one showing on every audience screen",
+        "summary": "Undo the last build on the live slide, or put the previous slide up fully built",
         "x-cli": "live back",
         "x-scope": "live:control"
       }
@@ -15920,7 +16035,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Put the live item's next slide on every audience screen",
+        "summary": "Run the next build on the live slide, or put the next slide up when every build has run",
         "x-cli": "live next",
         "x-scope": "live:control"
       }
@@ -16162,6 +16277,46 @@
         },
         "summary": "Put a picture or video behind the live words, which stay up; left out, the item's own background comes back",
         "x-cli": "live background",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/set-build": {
+      "post": {
+        "operationId": "live_set_build",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetBuild"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Show the live slide at a build step, counting from 0 at the start of the slide",
+        "x-cli": "live build",
         "x-scope": "live:control"
       }
     },

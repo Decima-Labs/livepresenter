@@ -58,6 +58,17 @@ pub struct Item {
     pub build: Option<crate::builds::Build>,
 }
 
+impl Item {
+    #[must_use]
+    pub fn plain(frame: Frame, content: Content) -> Self {
+        Self {
+            frame,
+            content,
+            build: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(tag = "kind", rename_all = "snake_case", deny_unknown_fields)]
 pub enum Content {

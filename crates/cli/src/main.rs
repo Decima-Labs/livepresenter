@@ -857,20 +857,7 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
             text,
             theme,
             layout,
-        } => {
-            let text = SlideText::try_from(text)?;
-            let theme = theme.map(ThemeId::try_from).transpose()?;
-            let layout = layout
-                .map(livepresenter_api::library::LayoutId::try_from)
-                .transpose()?;
-            let command = Command::Live(LiveCmd::ShowText(ShowText {
-                text,
-                theme,
-                layout,
-                build: 0,
-            }));
-            serde_json::to_string(&client.send(&command)?)?
-        }
+        } => live_show(client, text, theme, layout)?,
         LiveAction::Clear {
             slide,
             media,
@@ -900,9 +887,7 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
             };
             serde_json::to_string(&client.send(&Command::Live(LiveCmd::Clear(Clear { layers })))?)?
         }
-        LiveAction::Build { step } => serde_json::to_string(&client.send(&Command::Live(
-            LiveCmd::SetBuild(livepresenter_api::builds::SetBuild { step }),
-        ))?)?,
+        LiveAction::Build { step } => live_build(client, step)?,
         action @ (LiveAction::Next
         | LiveAction::Back
         | LiveAction::Play
@@ -960,6 +945,32 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
         LiveAction::Look(args) => screens::look(&args, client)?,
         LiveAction::Transition(args) => screens::transition(&args, client)?,
     })
+}
+
+fn live_show(
+    client: &Client,
+    text: String,
+    theme: Option<String>,
+    layout: Option<String>,
+) -> Result<String> {
+    let text = SlideText::try_from(text)?;
+    let theme = theme.map(ThemeId::try_from).transpose()?;
+    let layout = layout
+        .map(livepresenter_api::library::LayoutId::try_from)
+        .transpose()?;
+    let command = Command::Live(LiveCmd::ShowText(ShowText {
+        text,
+        theme,
+        layout,
+        build: 0,
+    }));
+    Ok(serde_json::to_string(&client.send(&command)?)?)
+}
+
+fn live_build(client: &Client, step: u16) -> Result<String> {
+    Ok(serde_json::to_string(&client.send(&Command::Live(
+        LiveCmd::SetBuild(livepresenter_api::builds::SetBuild { step }),
+    ))?)?)
 }
 
 fn backup(action: BackupAction, client: &Client) -> Result<String> {

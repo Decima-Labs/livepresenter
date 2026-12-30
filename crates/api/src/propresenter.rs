@@ -761,25 +761,22 @@ fn items_of(look: &design::Look, behind: Option<&MediaId>, colour: Option<Rgb>) 
     let full = own.or_else(|| behind.map(picture));
     let mut items = Vec::new();
     if let Some(content) = full.or_else(|| colour.and_then(drawn)) {
-        items.push(Item {
-            frame: Frame {
+        items.push(Item::plain(
+            Frame {
                 x: 0,
                 y: 0,
                 width: u16::try_from(CANVAS_WIDTH).ok()?,
                 height: u16::try_from(CANVAS_HEIGHT).ok()?,
             },
             content,
-            build: None,
-        });
+        ));
     }
     let boxed = |at: usize| {
         let pictures = look.media.iter().filter(|media| !media.is_video());
         pictures.filter_map(move |media| match (media.place, &media.id) {
-            (design::Place::Boxed { over, frame }, Some(id)) if over == at => Some(Item {
-                frame,
-                content: picture(id),
-                build: None,
-            }),
+            (design::Place::Boxed { over, frame }, Some(id)) if over == at => {
+                Some(Item::plain(frame, picture(id)))
+            }
             _ => None,
         })
     };

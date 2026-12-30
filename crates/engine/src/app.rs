@@ -1934,6 +1934,22 @@ impl App {
         self.apply(Live::Nothing, Scene::default(), 0);
         self.state.lost_input = lost;
     }
+
+    fn take_show(
+        &mut self,
+        live: Live,
+        scene: Scene,
+        build: u16,
+        ticket: &Ticket,
+        reply: oneshot::Sender<State>,
+    ) {
+        if ticket.take() {
+            self.apply(live, scene, build);
+            let _ = reply.send(self.snapshot());
+        } else {
+            tracing::warn!("skipped a command its caller had already given up on");
+        }
+    }
 }
 
 impl ApplicationHandler<UserEvent> for App {
@@ -2084,12 +2100,7 @@ impl ApplicationHandler<UserEvent> for App {
         let on_stage = event.changes_stage();
         match event {
             UserEvent::Show(live, scene, build, ticket, reply) => {
-                if ticket.take() {
-                    self.apply(live, scene, build);
-                    let _ = reply.send(self.snapshot());
-                } else {
-                    tracing::warn!("skipped a command its caller had already given up on");
-                }
+                self.take_show(live, scene, build, &ticket, reply);
             }
             UserEvent::Build(step, ticket, reply) => {
                 if ticket.take() {

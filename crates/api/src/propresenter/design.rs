@@ -358,15 +358,14 @@ fn element(bytes: &[u8], canvas: &Canvas, look: &mut Look) -> Result<(), ProErro
         let opacity = Opacity::try_from(percent).map_err(|_| ProError::Malformed)?;
         place(
             look,
-            Item {
+            Item::plain(
                 frame,
-                content: Content::Shape {
+                Content::Shape {
                     shape,
                     fill,
                     opacity,
                 },
-                build: None,
-            },
+            ),
         );
     }
     let Some(text_bytes) = found.text else {
@@ -380,14 +379,7 @@ fn element(bytes: &[u8], canvas: &Canvas, look: &mut Look) -> Result<(), ProErro
         return Ok(());
     }
     look.has_words = true;
-    place(
-        look,
-        Item {
-            frame,
-            content: Content::Words { style },
-            build: None,
-        },
-    );
+    place(look, Item::plain(frame, Content::Words { style }));
     Ok(())
 }
 
