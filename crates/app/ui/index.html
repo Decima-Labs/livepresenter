@@ -13,6 +13,7 @@
 <script src="record.js" defer></script>
 <script src="stream.js" defer></script>
 <script src="slidecanvas.js" defer></script>
+<script src="timelines.js" defer></script>
 </head>
 <body>
 <div class="app">
@@ -26,6 +27,7 @@
       <button class="tool" type="button" id="lowerBtn" title="A name over a second line low on the stream"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="4" width="18" height="16" rx="1"/><path d="M5 14h10v4H5z"/></svg><span>Lower third</span></button>
       <button class="tool" type="button" id="timersBtn" title="Countdowns and clocks"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l2.5 2M9 2h6"/></svg><span>Timers</span></button>
       <button class="tool" type="button" id="macrosBtn" title="Several actions on one click"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 3 5 14h6l-1 7 8-11h-6z"/></svg><span>Macros</span></button>
+      <button class="tool" type="button" id="timelineBtn" title="Play slides and actions at set times"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="13" r="8"/><path d="M12 9v4l3 2M9 2h6"/></svg><span>Timeline</span></button>
       <button class="tool" type="button" id="layoutsBtn" title="Where the words sit on each screen"><svg class="i" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="1"/><path d="M7 9h6M7 13h10"/></svg><span>Layouts</span></button>
       <input type="file" id="importFile" multiple hidden>
     </nav>
@@ -883,6 +885,16 @@
       </div>
     </div>
     <footer><span class="err" id="macroErr" role="alert" hidden></span><span class="spacer"></span><button class="btn primary" type="button" data-close>Done</button></footer>
+  </dialog>
+
+  <dialog class="sheet" autofocus id="sheetTimeline" aria-labelledby="tlH">
+    <header><h2 id="tlH">Timeline</h2><span class="small">Slides and actions at set times</span><button class="iconbtn" type="button" data-close aria-label="Close"><svg class="i" viewBox="0 0 24 24"><path d="M6 6l12 12M18 6 6 18"/></svg></button></header>
+    <div class="body">
+      <div class="row"><button class="btn" type="button" id="tlPlay">Play</button><button class="btn" type="button" id="tlPause">Pause</button><button class="btn" type="button" id="tlLoop" aria-pressed="false">Loop</button><span class="small" id="tlTime"></span><label class="small" for="tlSeekTo">Seek</label><input class="input sm" id="tlSeekTo" type="number" min="0" value="0" aria-label="Seek to milliseconds"><button class="btn sm" type="button" id="tlSeek">Go</button></div>
+      <div class="row"><label class="small" for="tlClock">Clock</label><select class="input sm" id="tlClock"></select><button class="btn sm" type="button" id="tlRecord">Record times</button><button class="btn sm" type="button" id="tlAdd">Add cue</button></div>
+      <div class="kvlist" id="tlCues"></div>
+    </div>
+    <footer><span class="err" id="tlErr" role="alert" hidden></span><span class="spacer"></span><button class="btn" type="button" id="tlCancel" hidden>Cancel</button><button class="btn" type="button" id="tlSave">Save</button><button class="btn primary" type="button" data-close>Done</button></footer>
   </dialog>
 
   <dialog class="sheet" autofocus id="sheetSong" aria-labelledby="songH">
