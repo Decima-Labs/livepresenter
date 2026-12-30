@@ -2246,6 +2246,28 @@
                   "on"
                 ],
                 "type": "object"
+              },
+              {
+                "properties": {
+                  "position_ms": {
+                    "format": "uint64",
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "source": {
+                    "$ref": "#/components/schemas/TimecodeSource"
+                  },
+                  "type": {
+                    "const": "timeline_timecode",
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "type",
+                  "position_ms",
+                  "source"
+                ],
+                "type": "object"
               }
             ],
             "properties": {
@@ -10777,6 +10799,24 @@
         ],
         "type": "object"
       },
+      "TimelineTimecode": {
+        "additionalProperties": false,
+        "properties": {
+          "position_ms": {
+            "format": "uint64",
+            "minimum": 0,
+            "type": "integer"
+          },
+          "source": {
+            "$ref": "#/components/schemas/TimecodeSource"
+          }
+        },
+        "required": [
+          "position_ms",
+          "source"
+        ],
+        "type": "object"
+      },
       "Timer": {
         "additionalProperties": false,
         "description": "A stored timer, such as a five-minute countdown before the service.",
@@ -17134,7 +17174,7 @@
             "description": "RFC 9457 problem details"
           }
         },
-        "summary": "Say whether the live song's timeline starts again when it ends; a free-running clock loops at the last cue, and an audio clock loops at the track's end",
+        "summary": "Say whether the live song's timeline starts again when it ends; a free-running clock loops at the last cue, an audio clock loops at the track's end, and a timecode timeline refuses looping",
         "x-cli": "live timeline-loop",
         "x-scope": "live:control"
       }
@@ -17256,6 +17296,46 @@
         },
         "summary": "Move the live song's timeline to a time and put up the slide that belongs there",
         "x-cli": "live timeline-seek",
+        "x-scope": "live:control"
+      }
+    },
+    "/v1/live/timeline-timecode": {
+      "post": {
+        "operationId": "live_timeline_timecode",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TimelineTimecode"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/State"
+                }
+              }
+            },
+            "description": "What is live after the command"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Drive the live song's timeline from an LTC or MTC position; hardware reading comes later",
+        "x-cli": "live timeline-timecode",
         "x-scope": "live:control"
       }
     },
