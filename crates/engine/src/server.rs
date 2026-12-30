@@ -8,30 +8,37 @@ use std::time::{Duration, Instant};
 use anyhow::{Context, Result};
 use axum::Json;
 use axum::Router;
-use axum::body::Body;
-use axum::extract::rejection::{JsonRejection, PathRejection, QueryRejection};
-use axum::extract::{DefaultBodyLimit, Extension, Path, Query, Request};
+use axum::body::{Body, Bytes};
+use axum::extract::rejection::{
+    JsonRejection, PathRejection, QueryRejection, RawPathParamsRejection,
+};
+use axum::extract::{DefaultBodyLimit, Extension, Path, Query, RawPathParams, Request};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{MethodRouter, get, post};
+use http_body_util::channel::Channel;
 use livepresenter_api::home::SINGER_FILE;
-use livepresenter_api::layouts::Items;
+use livepresenter_api::inputs::InputId;
+use livepresenter_api::layouts::{Content, Items, Opacity, ShapeKind};
 use livepresenter_api::library::{
-    Cue, MEDIA_FILE_MAX_BYTES, MediaId, MediaImport, MediaKind, PlaylistPlace, Scaling, Slide,
-    SlideList,
+    Cue, MEDIA_FILE_MAX_BYTES, MacroId, MediaId, MediaImport, MediaKind, PlaylistPlace, Scaling,
+    Slide, SlideList,
 };
-use livepresenter_api::lower_thirds::ShowLowerThird;
-use livepresenter_api::messages::{ShowMessage, ShownMessage};
+use livepresenter_api::lower_thirds::{HideAfter, ShowLowerThird};
+use livepresenter_api::messages::{ClearMessage, ShowMessage, ShownMessage};
 use livepresenter_api::props::{ClearProp, PROPS_MAX, ShowProp, ShownProp};
 use livepresenter_api::screens::{FrameQuery, SetLook};
+use livepresenter_api::sync::SyncMedia;
 use livepresenter_api::{
-    AiArm, ArmRequest, Command, Health, Kind, Me, MintedToken, NewToken, Problem, ProblemCode,
-    Scope, State, Theme, ThemeId, ThemeList, TokenKind, TokenList, routes,
+    AiArm, ArmRequest, ArmedScope, Command, Health, Kind, Me, MintedToken, NewToken, Problem,
+    ProblemCode, Scope, State, Theme, ThemeId, ThemeList, TokenKind, TokenList, routes,
 };
 use livepresenter_api::{
     Clear, ClearLayer, ClearLayers, Live, LiveCmd, SetLoop, ShowCue, ShowText,
 };
+use serde_json::{Map, Value};
+use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender};
 use tokio::sync::{OwnedMutexGuard, oneshot};
 use winit::event_loop::EventLoopProxy;
 
@@ -43,15 +50,16 @@ use crate::macros::Macros;
 use crate::media::{self, Media};
 use crate::messages::Messages;
 use crate::ndi::Ndi;
-use crate::render::{Picture, Placed, Scene};
+use crate::render::{Levels, Picture, Placed, Scene, fills_canvas};
 use crate::screen_looks::ScreenLooks;
 use crate::songs::Songs;
+use crate::sound_outputs::Outlet;
 use crate::stage_layouts::StageLayouts;
 use crate::sync::Sharing;
 use crate::themes::{DeleteError, ImportError, Themes};
 use crate::timers::Timers;
 use crate::tokens::{Caller, MintError, RevokeError, Tokens};
-use crate::video::Player;
+use crate::video::{Player, Soundtrack};
 
 mod announce;
 mod at_zero;
@@ -64,6 +72,7 @@ mod cue_macros;
 mod display_routes;
 mod follow_routes;
 mod identify_routes;
+mod in_use;
 mod input_routes;
 mod kept;
 mod layout_routes;
@@ -95,10 +104,17 @@ mod stage_routes;
 mod stream_routes;
 mod sync_routes;
 mod timer_routes;
+mod touches;
+
+use touches::{Item, Stored, Touches};
 
 const RENDER_TIMEOUT: Duration = Duration::from_secs(5);
 /// A sender that stalls is cut off, so it can't hold the import queue.
 pub(super) const UPLOAD_WITHIN: Duration = Duration::from_secs(600);
+
+/// How long a command that let its turn go may take to answer before it is taken to be waiting for
+/// a camera.
+const ANSWERS_WITHIN: Duration = Duration::from_millis(250);
 
 /// The live turn, shared so a camera start can let it go once under way without ending the
 /// command that holds it — a macro's steps, or a cue that fires one.
@@ -107,11 +123,6 @@ pub(super) type Turn = Arc<Mutex<Option<OwnedMutexGuard<()>>>>;
 /// A turn held alone for one command.
 pub(super) fn holding(turn: OwnedMutexGuard<()>) -> Turn {
     Arc::new(Mutex::new(Some(turn)))
-}
-
-/// No turn: the caller already holds it elsewhere, or the command doesn't need one.
-pub(super) fn no_turn() -> Turn {
-    Arc::new(Mutex::new(None))
 }
 
 /// Takes the turn again after a camera start let it go, so the next macro step still runs alone.
@@ -170,13 +181,19 @@ pub struct Config {
 pub struct Server {
     shutdown: Option<oneshot::Sender<()>>,
     thread: Option<JoinHandle<()>>,
-    staging: crate::app::Staging,
+    staging: Arc<crate::app::Staging>,
     speech: Arc<crate::speech::Speech>,
+    presses: UnboundedSender<LiveCmd>,
 }
 
 impl Server {
+    /// Takes what a key pressed in an output's window asks for.
+    pub fn presses(&self) -> UnboundedSender<LiveCmd> {
+        self.presses.clone()
+    }
+
     /// The flags the screens set while each stage screen is in a window.
-    pub fn staging(&self) -> crate::app::Staging {
+    pub fn staging(&self) -> Arc<crate::app::Staging> {
         Arc::clone(&self.staging)
     }
 
@@ -247,11 +264,13 @@ struct Shared {
     importing: Arc<tokio::sync::Semaphore>,
     uploads: Arc<tokio::sync::Semaphore>,
     /// Set while each stage screen is in a window, so its view is sent to be drawn there.
-    staging: crate::app::Staging,
+    staging: Arc<crate::app::Staging>,
     /// The shown message, while it has blanks that read a timer.
     ticking: Arc<Mutex<Option<message_routes::Ticking>>>,
     /// How many times a lower third has gone up or come down.
     lower_thirds: Arc<AtomicU64>,
+    /// Counts each message put up or taken down.
+    message_changes: Arc<AtomicU64>,
     /// What is on the screens, kept for a crashed engine to put back.
     kept: Arc<kept::Keeper>,
 }
@@ -269,8 +288,11 @@ pub fn spawn(
     let (listener, port) = bind(&runtime, config.port)?;
     let (backing, follows) = backing::Backing::new();
     let (run_on, watches) = run_on::RunOn::new();
+    let (presses, asked) = tokio::sync::mpsc::unbounded_channel();
     let (midi_heard, midi_messages) = tokio::sync::mpsc::unbounded_channel();
     let beside = |file| config.engine_file.with_file_name(file);
+    let planning_center = Arc::new(config.planning_center);
+    let _ = config.songs.planning_center.set(planning_center.clone());
     let shared = Shared {
         proxy: proxy.clone(),
         tokens: Arc::new(config.tokens),
@@ -309,7 +331,7 @@ pub fn spawn(
             livepresenter_api::home::FOLLOW_FILE,
         ))?),
         backups: Arc::new(config.backups),
-        planning_center: Arc::new(config.planning_center),
+        planning_center,
         player: config.player,
         walls: config.walls,
         audio: Arc::default(),
@@ -321,6 +343,7 @@ pub fn spawn(
         staging: Arc::default(),
         ticking: Arc::default(),
         lower_thirds: Arc::default(),
+        message_changes: Arc::default(),
         kept: Arc::new(kept::Keeper::new(beside(
             livepresenter_api::home::LIVE_FILE,
         ))),
@@ -333,8 +356,10 @@ pub fn spawn(
         .spawn(move || {
             runtime.spawn(backing::run(shared.clone(), follows));
             runtime.spawn(run_on::run(shared.clone(), watches));
+            runtime.spawn(input_routes::every_loss(shared.clone()));
             crate::midi::listen(midi_heard, Arc::clone(&shared.midi_seen));
             runtime.spawn(midi_routes::run(shared.clone(), midi_messages));
+            runtime.spawn(every_press(shared.clone(), asked));
             singer_routes::listen(&shared, speech_dir, config.speech_gpu, runtime.handle());
             runtime.spawn(singer_switch::run(shared.clone()));
             runtime.block_on(serve(
@@ -353,6 +378,7 @@ pub fn spawn(
         thread: Some(thread),
         staging,
         speech,
+        presses,
     })
 }
 
@@ -409,9 +435,13 @@ async fn serve(
         return;
     }
     tracing::info!(port, "API listening on 127.0.0.1");
-    kept::put_back(&shared).await;
-    record_routes::resume(&shared).await;
+    // Taken before anything is served, so the first command waits for what is put back.
+    let turn = Arc::clone(&shared.live).lock_owned().await;
+    let keeping = tokio::spawn(kept::every_change(shared.clone(), turn));
+    let resuming = tokio::spawn(record_routes::resume(shared.clone()));
+    let streaming = tokio::spawn(stream_routes::resume(shared.clone()));
 
+    media_routes::watch_use(&shared);
     let media = Arc::clone(&shared.media);
     let passes = tokio::spawn(sync_routes::every_pass(shared.clone()));
     let plans = tokio::spawn(planning_center_sync::every_check(shared.clone()));
@@ -422,7 +452,6 @@ async fn serve(
     let zeros = tokio::spawn(at_zero::every_tick(shared.clone()));
     let announcing = tokio::spawn(announce::every_slide(shared.clone()));
     let following = tokio::spawn(follow_routes::every_beat(shared.clone()));
-    let keeping = tokio::spawn(kept::every_change(shared.clone()));
     remote_routes::open_kept(&shared).await;
     network_routes::open_kept(&shared).await;
     settings_routes::send_stream_theme(&shared);
@@ -444,6 +473,8 @@ async fn serve(
     announcing.abort();
     following.abort();
     keeping.abort();
+    resuming.abort();
+    streaming.abort();
     if let Err(error) = served {
         tracing::error!(%error, "the API server stopped");
     }
@@ -523,15 +554,13 @@ fn router(shared: Shared, door: Door) -> Router {
         )
         .route(
             routes::THEMES,
-            guarded(Access::Scope(Scope::LibraryRead), get(themes)).merge(guarded(
-                Access::Scope(Scope::LibraryWrite),
-                post(theme_import),
-            )),
+            guarded(Access::Scope(Scope::LibraryRead), get(themes))
+                .merge(guarded(Access::Library(Touches::Body), post(theme_import))),
         )
         .route(
             routes::THEME,
             guarded(Access::Scope(Scope::LibraryRead), get(theme)).merge(guarded(
-                Access::Scope(Scope::LibraryWrite),
+                Access::Library(Touches::Named(Stored::Theme)),
                 axum::routing::delete(theme_delete).put(theme_update),
             )),
         )
@@ -548,7 +577,7 @@ fn router(shared: Shared, door: Door) -> Router {
         );
     router = playlist_routes::routes(library_routes(router).merge(song_routes::routes()));
     router = router.merge(media_routes::routes());
-    router = router.merge(pattern_routes::routes());
+    router = router.merge(pattern_routes::routes().merge(in_use::routes()));
     router = timer_routes::routes(message_routes::routes(bible_routes::routes(router)));
     router = macro_routes::routes(router)
         .merge(layout_routes::routes())
@@ -618,7 +647,7 @@ fn library_routes(router: Router<Shared>) -> Router<Shared> {
         .route(
             routes::MEDIA_ITEM,
             guarded(
-                Access::Scope(Scope::LibraryWrite),
+                Access::Library(Touches::Named(Stored::Media)),
                 post(media_import).delete(media_delete),
             ),
         )
@@ -770,14 +799,16 @@ pub(super) fn import_refused(error: media::ImportError) -> Response {
             problem(ProblemCode::MediaExists, &error.to_string())
         }
         error @ media::ImportError::Full => problem(ProblemCode::MediaFull, &error.to_string()),
-        media::ImportError::Unreadable(why) => problem(ProblemCode::MediaUnreadable, &why),
+        media::ImportError::Unreadable(why) | media::ImportError::Unchecked(why) => {
+            problem(ProblemCode::MediaUnreadable, &why)
+        }
         media::ImportError::NoTools(why) => problem(ProblemCode::MediaToolsMissing, &why),
         media::ImportError::Save(error) => {
             tracing::error!(
                 error = format!("{error:#}"),
                 "couldn't save the media library"
             );
-            problem(ProblemCode::MediaStoreFailed, "see the engine log")
+            problem(ProblemCode::MediaStoreFailed, crate::home::unsaved(&error))
         }
     }
 }
@@ -830,13 +861,14 @@ async fn media_thumbnail(
 async fn media_delete(
     axum::extract::State(shared): axum::extract::State<Shared>,
     Extension(caller): Extension<Caller>,
+    _: in_use::Unused,
     id: Result<Path<String>, PathRejection>,
 ) -> Response {
     let id = match media_id(id) {
         Ok(id) => id,
         Err(response) => return *response,
     };
-    match shared.media.delete(&id) {
+    match shared.media.delete(&id, media_routes::named(&shared, &id)) {
         Ok(item) => {
             tracing::info!(by = caller.id, media = %id, "deleted media");
             Json(item).into_response()
@@ -849,7 +881,7 @@ async fn media_delete(
                 error = format!("{error:#}"),
                 "couldn't save the media library"
             );
-            problem(ProblemCode::MediaStoreFailed, "see the engine log")
+            problem(ProblemCode::MediaStoreFailed, crate::home::unsaved(&error))
         }
     }
 }
@@ -860,22 +892,32 @@ struct Arm {
     by: String,
 }
 
+/// How much of a body streamed in or out is held in memory at once.
+const CHUNKS_AHEAD: usize = 4;
+
 #[derive(Debug, Clone, Copy)]
 enum Access {
     AnyToken,
     Scope(Scope),
+    /// A write to the library, saying what it may change that is in use.
+    Library(Touches),
     Person(Scope),
 }
 
 fn guarded(access: Access, route: MethodRouter<Shared>) -> MethodRouter<Shared> {
     route.route_layer(axum::middleware::from_fn(
-        move |caller: Option<Extension<Caller>>, request: Request, next: Next| async move {
+        move |caller: Option<Extension<Caller>>,
+              shared: Option<Extension<Shared>>,
+              path: Result<RawPathParams, RawPathParamsRejection>,
+              request: Request,
+              next: Next| async move {
             let Some(Extension(caller)) = caller else {
                 return problem(ProblemCode::Unauthorized, ProblemCode::Unauthorized.title());
             };
             let (scope, people_only) = match access {
                 Access::AnyToken => return next.run(request).await,
                 Access::Scope(scope) => (scope, false),
+                Access::Library(_) => (Scope::LibraryWrite, false),
                 Access::Person(scope) => (scope, true),
             };
             if people_only && caller.grant.kind() != TokenKind::Human {
@@ -885,9 +927,57 @@ fn guarded(access: Access, route: MethodRouter<Shared>) -> MethodRouter<Shared> 
             if !caller.grant.allows(scope) {
                 return scope_missing(&caller, scope);
             }
+            if let Access::Library(Touches::Named(kind)) = access {
+                let id = path.ok().and_then(|path| {
+                    let (_, id) = path.iter().next()?;
+                    Some(id.to_owned())
+                });
+                let (Some(Extension(shared)), Some(id)) = (shared, id) else {
+                    return problem(ProblemCode::InvalidRequest, "the path names nothing");
+                };
+                let named = kind.item(id);
+                if let Some(refusal) = touches::refusal(&shared, &caller, named.clone()).await {
+                    return refusal;
+                }
+                let again = touches::refusal(&shared, &caller, named);
+                return checked_again(next, request, again).await;
+            }
             next.run(request).await
         },
     ))
+}
+
+/// Runs the handler, holding back the end of the body until `again` lets it go: a slow body can
+/// end long after the first check, with what it changes gone live meanwhile.
+async fn checked_again(
+    next: Next,
+    request: Request,
+    again: impl Future<Output = Option<Response>>,
+) -> Response {
+    use http_body_util::BodyExt as _;
+    let (head, mut body) = request.into_parts();
+    let (mut sender, arriving) = Channel::<Bytes, axum::Error>::new(CHUNKS_AHEAD);
+    let handled = next.run(Request::from_parts(head, Body::new(arriving)));
+    let carried = async move {
+        while let Some(frame) = body.frame().await {
+            match frame {
+                Ok(frame) => sender.send(frame).await.ok()?,
+                Err(error) => {
+                    sender.abort(error);
+                    return None;
+                }
+            }
+        }
+        again.await
+    };
+    tokio::pin!(handled);
+    tokio::select! {
+        response = &mut handled => response,
+        refusal = carried => match refusal {
+            Some(refusal) => refusal,
+            None => handled.await,
+        },
+    }
 }
 
 async fn fonts() -> Json<livepresenter_api::FontList> {
@@ -912,7 +1002,8 @@ async fn theme_import(
         Ok(theme) => theme,
         Err(response) => return *response,
     };
-    theme_saved(&caller, "imported", shared.themes.import(theme))
+    let used = touches::refusal(&shared, &caller, [Item::Theme(theme.id.clone())]).await;
+    used.unwrap_or_else(|| theme_saved(&shared, &caller, "imported", shared.themes.import(theme)))
 }
 
 async fn theme_update(
@@ -938,13 +1029,29 @@ async fn theme_update(
             "the id in the body must be the one in the path",
         );
     }
-    theme_saved(&caller, "updated", shared.themes.update(theme))
+    theme_saved(&shared, &caller, "updated", shared.themes.update(theme))
 }
 
-fn theme_saved(caller: &Caller, what: &str, outcome: Result<Theme, ImportError>) -> Response {
+/// Draws the stream with its theme as it is now kept, when that is the one just changed and the
+/// caller may change what is live.
+fn restyle_stream(shared: &Shared, caller: &Caller, theme: &ThemeId) {
+    if shared.settings.get().stream_theme.as_ref() == Some(theme)
+        && trusted(shared, caller, ArmedScope::LiveControl)
+    {
+        settings_routes::send_stream_theme(shared);
+    }
+}
+
+fn theme_saved(
+    shared: &Shared,
+    caller: &Caller,
+    what: &str,
+    outcome: Result<Theme, ImportError>,
+) -> Response {
     match outcome {
         Ok(theme) => {
             tracing::info!(by = caller.id, theme = theme.id.as_str(), "{what} a theme");
+            restyle_stream(shared, caller, &theme.id);
             Json(theme).into_response()
         }
         Err(error @ ImportError::Unknown(_)) => {
@@ -962,7 +1069,7 @@ fn theme_saved(caller: &Caller, what: &str, outcome: Result<Theme, ImportError>)
                 error = format!("{error:#}"),
                 "couldn't save the themes file"
             );
-            problem(ProblemCode::ThemeStoreFailed, "see the engine log")
+            problem(ProblemCode::ThemeStoreFailed, crate::home::unsaved(&error))
         }
     }
 }
@@ -970,6 +1077,7 @@ fn theme_saved(caller: &Caller, what: &str, outcome: Result<Theme, ImportError>)
 async fn theme_delete(
     axum::extract::State(shared): axum::extract::State<Shared>,
     Extension(caller): Extension<Caller>,
+    _: in_use::Unused,
     id: Result<Path<String>, PathRejection>,
 ) -> Response {
     let Ok(Path(id)) = id else {
@@ -982,6 +1090,7 @@ async fn theme_delete(
     match shared.themes.delete(&id) {
         Ok(theme) => {
             tracing::info!(by = caller.id, theme = id.as_str(), "deleted a theme");
+            restyle_stream(&shared, &caller, &id);
             Json(theme).into_response()
         }
         Err(error @ DeleteError::Starter(_)) => {
@@ -995,7 +1104,7 @@ async fn theme_delete(
                 error = format!("{error:#}"),
                 "couldn't save the themes file"
             );
-            problem(ProblemCode::ThemeStoreFailed, "see the engine log")
+            problem(ProblemCode::ThemeStoreFailed, crate::home::unsaved(&error))
         }
     }
 }
@@ -1046,14 +1155,14 @@ async fn slides(
     }
 }
 
-fn bible_theme(theme: Option<&ThemeId>) -> Result<ThemeId, Box<Response>> {
-    theme.map_or_else(
-        || {
-            ThemeId::try_from(crate::bibles::THEME.to_owned())
-                .map_err(|error| Box::new(problem(ProblemCode::ThemeNotFound, &error.to_string())))
-        },
-        |theme| Ok(theme.clone()),
-    )
+/// The passage's theme, or the starter one when it has none or its own has been deleted.
+fn bible_theme(shared: &Shared, theme: Option<&ThemeId>) -> Result<Theme, Box<Response>> {
+    if let Some(theme) = theme.and_then(|theme| shared.themes.find(theme)) {
+        return Ok(theme);
+    }
+    let starter = ThemeId::try_from(crate::bibles::THEME.to_owned())
+        .map_err(|error| Box::new(problem(ProblemCode::ThemeNotFound, &error.to_string())))?;
+    find_theme(shared, &starter)
 }
 
 /// A media item's slides; sound is refused, and so is a picture asked to play.
@@ -1072,7 +1181,28 @@ fn media_slides(
             format!("{media} is a picture; only a video plays"),
         ),
         Some(slides) => return Ok(slides),
-        None if let Some(arriving) = shared.sync.arriving(&media.to_string()) => (
+        None => not_held(shared, media),
+    };
+    Err(Box::new(problem(code, &detail)))
+}
+
+/// Why an item the library doesn't hold can't be played: it's still arriving, this Mac can't take
+/// it in, or it never came.
+fn not_held(shared: &Shared, media: &MediaId) -> (ProblemCode, String) {
+    match shared.sync.arriving(&media.to_string()) {
+        Some(SyncMedia {
+            id,
+            name,
+            problem: Some(why),
+            ..
+        }) => (
+            ProblemCode::MediaNotFound,
+            format!(
+                "{} is in the shared library but not on this Mac: {why}",
+                name.unwrap_or(id)
+            ),
+        ),
+        Some(arriving) => (
             ProblemCode::MediaArriving,
             format!(
                 "{} is still arriving from the shared library, {}% here; it goes live once it has all arrived",
@@ -1087,8 +1217,7 @@ fn media_slides(
             ProblemCode::MediaNotFound,
             format!("nothing in the media library is called {media}; see livepresenter media list"),
         ),
-    };
-    Err(Box::new(problem(code, &detail)))
+    }
 }
 
 fn header_detail(title: &livepresenter_api::library::Label) -> String {
@@ -1098,6 +1227,66 @@ fn header_detail(title: &livepresenter_api::library::Label) -> String {
     )
 }
 
+/// Refuses a cue given outside a playlist whose own theme is gone or whose track can't lead it. A
+/// playlist's item goes up without either, so a volunteer always gets its words.
+fn check_named(shared: &Shared, cue: &Cue) -> Result<(), Box<Response>> {
+    if let Cue::Song {
+        theme: Some(theme), ..
+    }
+    | Cue::Scripture {
+        theme: Some(theme), ..
+    } = cue
+    {
+        find_theme(shared, theme)?;
+    }
+    if let Cue::Song {
+        song,
+        arrangement,
+        track: Some(track),
+        ..
+    } = cue
+        && shared.songs.find(song).is_some()
+        && let Some((code, detail)) = backing::fault(shared, track, song, arrangement.as_ref())
+    {
+        return Err(Box::new(problem(code, &detail)));
+    }
+    Ok(())
+}
+
+/// A video filling the screen behind a slide's other boxes becomes the slide's background, since a
+/// background plays and a box shows only a video's first frame.
+fn play_behind(shared: &Shared, slide: &mut Slide) {
+    let Slide::Text {
+        background,
+        items: Some(items),
+        ..
+    } = slide
+    else {
+        return;
+    };
+    let mut boxes = items.items().to_vec();
+    let Some(first) = boxes.first_mut() else {
+        return;
+    };
+    let (Content::Media { media, .. }, Ok(clear)) = (&first.content, Opacity::try_from(0)) else {
+        return;
+    };
+    if !fills_canvas(first.frame) || !shared.media.is_video(media) {
+        return;
+    }
+    let video = media.clone();
+    // A slide's boxes are never none, so one that held only the video keeps a clear box.
+    first.content = Content::Shape {
+        shape: ShapeKind::Rectangle,
+        fill: livepresenter_api::theme::Rgb([0; 3]),
+        opacity: clear,
+    };
+    if let Ok(boxes) = Items::try_from(boxes) {
+        *background = Some(video);
+        *items = boxes;
+    }
+}
+
 fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
     let (code, detail) = match cue {
         Cue::Song {
@@ -1105,33 +1294,20 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
             theme,
             background,
             arrangement,
-            track,
             ..
         } => match shared.songs.slides(
             song,
-            (
-                theme
-                    .as_ref()
-                    .map(|theme| find_theme(shared, theme).map(|_| theme))
-                    .transpose()?,
-                background.as_ref(),
-                arrangement.as_ref(),
-            ),
-            shared
-                .settings
-                .get()
-                .song_theme
-                .filter(|theme| shared.themes.find(theme).is_some()),
-            |theme| shared.themes.find(theme).and_then(|theme| theme.copyright),
+            (theme.as_ref(), background.as_ref(), arrangement.as_ref()),
+            shared.settings.get().song_theme.as_ref(),
+            |theme| shared.themes.find(theme),
             shared.settings.get().ccli_licence,
         ) {
-            Some(slides) => match track
-                .as_ref()
-                .and_then(|track| backing::fault(shared, track, slides.len()))
-            {
-                Some(fault) => fault,
-                None => return Ok(slides),
-            },
+            Some(mut slides) => {
+                for slide in &mut slides {
+                    play_behind(shared, slide);
+                }
+                return Ok(slides);
+            }
             None => (
                 ProblemCode::SongNotFound,
                 format!("no song is called {song}; see livepresenter song list"),
@@ -1143,15 +1319,26 @@ fn cue_slides(shared: &Shared, cue: &Cue) -> Result<Vec<Slide>, Box<Response>> {
             verses_per_slide,
             theme,
             parallel,
+            background,
             ..
         } => match shared.bibles.slides(
             bible,
             passage,
             *verses_per_slide,
-            &find_theme(shared, &bible_theme(theme.as_ref())?)?,
+            &bible_theme(shared, theme.as_ref())?,
             parallel.as_ref(),
         ) {
-            Ok(slides) => return Ok(slides),
+            Ok(mut slides) => {
+                for slide in &mut slides {
+                    if let Slide::Text {
+                        background: own, ..
+                    } = slide
+                    {
+                        own.clone_from(background);
+                    }
+                }
+                return Ok(slides);
+            }
             Err(Missing::Bible(bible)) => (
                 ProblemCode::BibleNotFound,
                 format!("no translation is called {bible}; see livepresenter bible list"),
@@ -1217,7 +1404,7 @@ async fn ndi_choose(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::OutputsAdmin) {
         return refusal;
     }
     let choice: livepresenter_api::NdiChoice = match object_body(body) {
@@ -1247,7 +1434,7 @@ async fn decklink_audience(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::OutputsAdmin) {
         return refusal;
     }
     let choice: livepresenter_api::DeckLinkAudienceChoice = match object_body(body) {
@@ -1271,7 +1458,7 @@ async fn decklink_audience_off(
     axum::extract::State(shared): axum::extract::State<Shared>,
     Extension(caller): Extension<Caller>,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::OutputsAdmin) {
         return refusal;
     }
     tracing::info!(by = caller.id, "turning the DeckLink audience output off");
@@ -1288,7 +1475,7 @@ async fn decklink_overlay(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::OutputsAdmin) {
         return refusal;
     }
     let choice: livepresenter_api::DeckLinkOverlayChoice = match object_body(body) {
@@ -1308,7 +1495,7 @@ async fn decklink_overlay_off(
     axum::extract::State(shared): axum::extract::State<Shared>,
     Extension(caller): Extension<Caller>,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::OutputsAdmin) {
         return refusal;
     }
     tracing::info!(
@@ -1328,7 +1515,7 @@ async fn decklink_profile(
     Extension(caller): Extension<Caller>,
     body: Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>,
 ) -> Response {
-    if let Some(refusal) = unarmed_agent(&shared, &caller, Scope::OutputsAdmin) {
+    if let Some(refusal) = unarmed_agent(&shared, &caller, ArmedScope::OutputsAdmin) {
         return refusal;
     }
     let choice: livepresenter_api::DeckLinkProfileChoice = match object_body(body) {
@@ -1373,7 +1560,10 @@ fn withdrawn(shared: &Shared, caller: &Caller, scope: Scope) -> Result<(), Withd
     if !shared.tokens.holds(&caller.id) {
         return Err(Withdrawn::Revoked);
     }
-    if unarmed_agent(shared, caller, scope).is_some() {
+    if scope
+        .agents_need_arm()
+        .is_some_and(|scope| !trusted(shared, caller, scope))
+    {
         return Err(Withdrawn::Disarmed);
     }
     Ok(())
@@ -1400,13 +1590,14 @@ async fn guard(
     mut request: Request,
     next: Next,
 ) -> Response {
+    let mut wait = None;
     let headers = request.headers();
     let path = request.uri().path().to_owned();
     let peer = request
         .extensions()
         .get::<axum::extract::ConnectInfo<SocketAddr>>()
-        .map(|info| info.0.ip());
-    let refused = match refusal(&shared, door, peer, headers) {
+        .map(|info| info.0);
+    let refused = match refusal(&shared, door, peer.map(|peer| peer.ip()), headers) {
         None => network_routes::closed(&shared, door).await,
         some => some,
     };
@@ -1446,9 +1637,17 @@ async fn guard(
             return problem(ProblemCode::Unauthorized, ProblemCode::Unauthorized.title());
         };
         request.extensions_mut().insert(caller);
+        let waiting = request.extensions_mut().remove::<remote_routes::Waiting>();
+        if let (Some(waiting), Some(peer)) = (waiting, peer) {
+            let (awaited, begun) = remote_routes::awaited(waiting, peer, request);
+            (request, wait) = (awaited, Some(begun));
+        }
     }
     request.extensions_mut().insert(door);
-    next.run(request).await
+    request.extensions_mut().insert(shared);
+    let response = next.run(request).await;
+    drop(wait);
+    response
 }
 
 /// A computer on the network with no token can send refusals as fast as it likes, so the log
@@ -1533,6 +1732,48 @@ fn object_body<T: serde::de::DeserializeOwned>(
     serde_json::from_str(body.get()).map_err(|error| Box::new(json_refused(&error)))
 }
 
+/// `kept` with each part `change` names set to its value, inside an object too, and each it gives
+/// as null cleared.
+fn merged<T: serde::Serialize + serde::de::DeserializeOwned + schemars::JsonSchema>(
+    kept: &T,
+    change: Map<String, Value>,
+) -> Result<T, serde_json::Error> {
+    let schema = schemars::generate::SchemaSettings::draft2020_12()
+        .with(|settings| settings.inline_subschemas = true)
+        .into_generator()
+        .into_root_schema_for::<T>();
+    let mut whole = serde_json::to_value(kept)?;
+    merge(&mut whole, Value::Object(change), schema.as_value());
+    serde_json::from_value(whole)
+}
+
+/// Only a type with one fixed set of parts lists `properties`. One of several kinds, such as a back
+/// wall or a mask, holds only its own kind's parts, so it's changed whole.
+fn merge(kept: &mut Value, change: Value, schema: &Value) {
+    let (change, parts) = match (change, schema.get("properties")) {
+        (Value::Object(change), Some(parts)) => (change, parts),
+        (change, _) => {
+            *kept = change;
+            return;
+        }
+    };
+    if !kept.is_object() {
+        *kept = Value::Object(Map::new());
+    }
+    for (name, value) in change {
+        if let Value::Object(kept) = &mut *kept {
+            let part = parts.get(&name);
+            if part.is_some() && value.is_null() {
+                kept.remove(&name);
+            } else {
+                // An unknown part goes in as it came, even as null, for the type to refuse.
+                let part = part.unwrap_or(&Value::Null);
+                merge(kept.entry(name).or_insert(Value::Null), value, part);
+            }
+        }
+    }
+}
+
 /// The one way a body the engine can't read is refused. axum's own text quotes the body, so
 /// none of it is passed on.
 fn rejected(rejection: &JsonRejection) -> Response {
@@ -1566,7 +1807,8 @@ async fn health() -> Json<Health> {
 async fn state(axum::extract::State(shared): axum::extract::State<Shared>) -> Response {
     match ask(&shared.proxy, None, UserEvent::State).await {
         Ok(state) => {
-            let audio = Some(shared.audio.status()).filter(|status| status.playing.is_some());
+            let audio = Some(audio_routes::now(&shared))
+                .filter(|now| now.playing.is_some() || now.output_lost || now.video_output_lost);
             Json(State { audio, ..state }).into_response()
         }
         Err(response) => response,
@@ -1646,13 +1888,61 @@ async fn run(
     }
 }
 
+/// Runs a command from a device whose messages come one after another, such as a MIDI pad.
+async fn run_on(
+    state: axum::extract::State<Shared>,
+    caller: Extension<Caller>,
+    command: Command,
+) -> Response {
+    let live = Arc::clone(&state.live);
+    or_waiting(&live, run(state, caller, command)).await
+}
+
+/// Runs what each key pressed in an output's window asks for, one at a time.
+async fn every_press(shared: Shared, mut pressed: UnboundedReceiver<LiveCmd>) {
+    while let Some(asked) = pressed.recv().await {
+        tracing::info!(?asked, "a key was pressed in an output's window");
+        let caller = Extension(midi_routes::pad());
+        let done = run_on(
+            axum::extract::State(shared.clone()),
+            caller,
+            Command::Live(asked),
+        )
+        .await;
+        if !done.status().is_success() {
+            tracing::info!(status = %done.status(), "the key did nothing");
+        }
+    }
+}
+
+/// Runs a command that takes or holds the turn on `live` until it has run or only a camera of its
+/// own is still starting, so that camera holds up nothing its sender sends next. One still
+/// starting answers as accepted and goes on.
+async fn or_waiting(
+    live: &tokio::sync::Mutex<()>,
+    run: impl Future<Output = Response> + Send + 'static,
+) -> Response {
+    let mut run = Box::pin(run);
+    // Turns come in the order they are asked for, so this one comes once the command's is over.
+    tokio::select! {
+        biased;
+        response = &mut run => return response,
+        _ = live.lock() => {}
+    }
+    if let Ok(response) = tokio::time::timeout(ANSWERS_WITHIN, &mut run).await {
+        return response;
+    }
+    tokio::spawn(run);
+    StatusCode::ACCEPTED.into_response()
+}
+
 /// Why the caller's token may not send the command, if it may not.
 fn forbidden(shared: &Shared, caller: &Caller, command: &Command) -> Option<Response> {
     let scope = command.required_scope();
     if !caller.grant.allows(scope) {
         return Some(scope_missing(caller, scope));
     }
-    unarmed_agent(shared, caller, scope)
+    unarmed_agent(shared, caller, scope.agents_need_arm()?)
 }
 
 /// Refuses a command while this Mac follows its main, whose screens it shows until a person takes over.
@@ -1665,16 +1955,26 @@ fn following(shared: &Shared) -> Option<Response> {
     })
 }
 
-/// Refuses an agent using a scope that needs a person's AI window while none is open.
-fn unarmed_agent(shared: &Shared, caller: &Caller, scope: Scope) -> Option<Response> {
-    if caller.grant.kind() == TokenKind::Agent && scope.agents_need_arm() && !armed(shared) {
-        tracing::warn!(token = caller.id, "refused an assistant: AI isn't armed");
-        return Some(problem(
-            ProblemCode::AiNotArmed,
-            "a person must let AI run the screens first: livepresenter mcp arm --minutes <n>",
-        ));
+/// Whether the caller may do what `scope` covers now: an agent only when it holds the scope and a
+/// person has armed AI, anyone else whenever the route let them in.
+fn trusted(shared: &Shared, caller: &Caller, scope: ArmedScope) -> bool {
+    caller.grant.kind() != TokenKind::Agent || (caller.grant.allows(scope.into()) && armed(shared))
+}
+
+const ARM_FIRST: &str =
+    "a person must let AI run the screens first: livepresenter mcp arm --minutes <n>";
+
+/// Refuses an agent that doesn't hold `scope`, or that uses it while no person has armed AI. A
+/// route a lesser scope opens asks this before it changes what the screens show.
+fn unarmed_agent(shared: &Shared, caller: &Caller, scope: ArmedScope) -> Option<Response> {
+    if trusted(shared, caller, scope) {
+        return None;
     }
-    None
+    if !caller.grant.allows(scope.into()) {
+        return Some(scope_missing(caller, scope.into()));
+    }
+    tracing::warn!(token = caller.id, "refused an assistant: AI isn't armed");
+    Some(problem(ProblemCode::AiNotArmed, ARM_FIRST))
 }
 
 #[derive(Debug, Clone, Copy)]
@@ -1706,7 +2006,8 @@ impl Stepless {
 }
 
 /// The live item's slide one step from the one showing; past either end of an item that went up
-/// from a playlist, the playlist's next item's first slide or the one before's last.
+/// from a playlist, or from one deleted since, the playlist's next item's first slide or the one
+/// before's last.
 async fn stepped(shared: &Shared, step: Step) -> Result<Reached, Stepless> {
     let state = ask(&shared.proxy, None, UserEvent::State)
         .await
@@ -1735,27 +2036,22 @@ async fn stepped(shared: &Shared, step: Step) -> Result<Reached, Stepless> {
         && matches!(step, Step::Next)
         && let Some(back) = remembered(&shared.set_aside)
     {
-        return back_to(shared, back);
+        return back_to(shared, back).await;
     }
-    let count = cue_slides(shared, &cue)
-        .map(|slides| slides.len())
-        .map_err(|_| Stepless::Gone)?;
     let from = from.and_then(|place| placed(shared, place, &cue));
     if let Some(place) = &from
-        && let Some(sound) = state.landed.filter(|sound| {
-            sound.playlist == place.playlist
-                && match step {
-                    Step::Next => sound.at > place.at,
-                    Step::Back => sound.at < place.at,
-                }
-        })
+        && let Some(sound) = past_sound(shared, state.landed, place, step)
     {
-        return beyond(shared, &sound, step).ok_or(Stepless::PlaylistEdge(step));
+        return beyond(shared, &sound, step)
+            .await
+            .ok_or(Stepless::PlaylistEdge(step));
     }
-    let cue = from
-        .as_ref()
-        .and_then(|place| item_at(shared, place))
-        .unwrap_or(cue);
+    let cue = as_it_stands(shared, from.as_ref(), cue);
+    let count = match cue_slides(shared, &cue) {
+        Ok(slides) => slides.len(),
+        Err(_) if from.is_some() => 0,
+        Err(_) => return Err(Stepless::Gone),
+    };
     let count = u32::try_from(count).unwrap_or(u32::MAX);
     let off = switched_off(shared, &cue);
     let to = match step {
@@ -1764,44 +2060,75 @@ async fn stepped(shared: &Shared, step: Step) -> Result<Reached, Stepless> {
     };
     match (to, from) {
         (Some(slide), from) => Ok(Reached::Slide(ShowCue { cue, slide, from })),
-        (None, Some(place)) => beyond(shared, &place, step).ok_or(Stepless::PlaylistEdge(step)),
+        (None, Some(place)) => beyond(shared, &place, step)
+            .await
+            .ok_or(Stepless::PlaylistEdge(step)),
         (None, None) => Err(Stepless::Edge(step)),
     }
+}
+
+/// The sound item the steps have landed on since the live one at the place, the step's way of it.
+fn past_sound(
+    shared: &Shared,
+    landed: Option<PlaylistPlace>,
+    place: &PlaylistPlace,
+    step: Step,
+) -> Option<PlaylistPlace> {
+    let sound = |cue: &Cue| matches!(cue, Cue::Media { .. });
+    landed
+        .map(|landed| shared.songs.place_now(&landed, sound).unwrap_or(landed))
+        .filter(|sound| {
+            sound.playlist == place.playlist
+                && match step {
+                    Step::Next => sound.at > place.at,
+                    Step::Back => sound.at < place.at,
+                }
+        })
 }
 
 fn remembered(slot: &Mutex<Option<ShowCue>>) -> Option<ShowCue> {
     slot.lock().unwrap_or_else(PoisonError::into_inner).clone()
 }
 
-/// The playlist slide a picture, video or live input went up over, at its place found again.
-fn back_to(shared: &Shared, back: ShowCue) -> Result<Reached, Stepless> {
-    let count = cue_slides(shared, &back.cue)
-        .map(|slides| slides.len())
-        .map_err(|_| Stepless::Gone)?;
-    if usize::try_from(back.slide).is_ok_and(|slide| slide >= count) {
-        return Err(Stepless::Gone);
-    }
+/// The playlist slide a picture, video or live input went up over, at its place found again and in
+/// the song its own was merged into, or the item after it once it is deleted.
+async fn back_to(shared: &Shared, back: ShowCue) -> Result<Reached, Stepless> {
     let from = back.from.and_then(|place| placed(shared, place, &back.cue));
-    Ok(Reached::Slide(ShowCue { from, ..back }))
-}
-
-/// The live item's place in its playlist, found again when the playlist has been reordered since,
-/// or its transition changed; none once the item is gone from it.
-fn placed(shared: &Shared, place: PlaylistPlace, cue: &Cue) -> Option<PlaylistPlace> {
-    let items = shared.songs.playlist(&place.playlist)?.items;
-    if usize::try_from(place.at)
-        .ok()
-        .and_then(|at| items.get(at))
-        .is_some_and(|item| item.same_item(cue))
-    {
-        return Some(place);
+    let cue = as_it_stands(shared, from.as_ref(), back.cue);
+    let there = cue_slides(shared, &cue)
+        .is_ok_and(|slides| usize::try_from(back.slide).is_ok_and(|slide| slide < slides.len()));
+    if !there {
+        let place = from.ok_or(Stepless::Gone)?;
+        return beyond(shared, &place, Step::Next)
+            .await
+            .ok_or(Stepless::PlaylistEdge(Step::Next));
     }
-    let at = u32::try_from(items.iter().position(|item| item.same_item(cue))?).ok()?;
-    Some(PlaylistPlace { at, ..place })
+    Ok(Reached::Slide(ShowCue {
+        cue,
+        slide: back.slide,
+        from,
+    }))
 }
 
-/// The playlist's item at the place as it stands now, so a transition changed on the live item
-/// moves its next slide.
+/// The live item's place in its playlist as it stands now, once the playlist has been changed or
+/// the item arranged or dressed otherwise; none once the item is gone from it.
+fn placed(shared: &Shared, place: PlaylistPlace, cue: &Cue) -> Option<PlaylistPlace> {
+    shared
+        .songs
+        .place_now(&place, |went_up| went_up.same_item(cue))
+        .or_else(|| shared.songs.place_of(place, cue))
+}
+
+/// The live cue as its playlist's item stands now, so a transition changed on it moves its next
+/// slide. Once the item is arranged or dressed otherwise the cue stays as it went up, since its
+/// slides are counted in the order it went up in. A song merged into another goes on as that one.
+fn as_it_stands(shared: &Shared, place: Option<&PlaylistPlace>, cue: Cue) -> Cue {
+    place
+        .and_then(|place| item_at(shared, place))
+        .filter(|item| item.same_item(&cue) || cue_slides(shared, &cue).is_err())
+        .unwrap_or(cue)
+}
+
 fn item_at(shared: &Shared, place: &PlaylistPlace) -> Option<Cue> {
     let items = shared.songs.playlist(&place.playlist)?.items;
     items.get(usize::try_from(place.at).ok()?).cloned()
@@ -1814,34 +2141,62 @@ enum Reached {
 }
 
 /// The first slide of the playlist's item after the place, or the last slide of the one before,
-/// stepping over headers, switched-off slides and items whose every slide is off. Either way lands
-/// on a sound item, as ProPresenter plays a playlist's audio cue when the cue reaches it.
-fn beyond(shared: &Shared, place: &PlaylistPlace, step: Step) -> Option<Reached> {
+/// stepping over headers, switched-off slides, items whose every slide is off and inputs that can't
+/// be shown now. Either way lands on a sound item, as ProPresenter plays a playlist's audio cue when
+/// the cue reaches it. With only such inputs left it is the first of them, whose refusal says why.
+async fn beyond(shared: &Shared, place: &PlaylistPlace, step: Step) -> Option<Reached> {
+    let mut place = place.clone();
     let items = shared.songs.playlist(&place.playlist)?.items;
-    let mut at = place.at;
-    loop {
-        at = shown_after(&items, at, step)?;
+    place.at = shown_after(&items, place.at, step)?;
+    first_from(shared, &place, step).await
+}
+
+/// What `beyond` finds, looking at the item in the place too.
+async fn first_from(shared: &Shared, place: &PlaylistPlace, step: Step) -> Option<Reached> {
+    let items = shared.songs.playlist(&place.playlist)?.items;
+    let mut next = Some(place.at);
+    let mut passed = None;
+    while let Some(at) = next {
+        next = shown_after(&items, at, step);
         let cue = items.get(usize::try_from(at).ok()?)?.clone();
         let from = PlaylistPlace {
             at,
             ..place.clone()
         };
-        if let Cue::Media { media, .. } = &cue
-            && shared
-                .media
-                .slides(media)
-                .is_some_and(|slides| slides.is_empty())
-        {
-            return Some(Reached::Sound(from, media.clone()));
+        if let Some(media) = sound(shared, &cue) {
+            return Some(Reached::Sound(from, media));
         }
         if let Some(slide) = end_on(shared, &cue, step) {
-            return Some(Reached::Slide(ShowCue {
+            let ready = input_routes::ready(shared, &cue).await;
+            let reached = Reached::Slide(ShowCue {
                 cue,
                 slide,
                 from: Some(from),
-            }));
+            });
+            if ready {
+                return Some(reached);
+            }
+            passed.get_or_insert(reached);
         }
     }
+    passed
+}
+
+/// The sound the cue plays, when it is one.
+fn sound(shared: &Shared, cue: &Cue) -> Option<MediaId> {
+    let Cue::Media { media, .. } = cue else {
+        return None;
+    };
+    let slides = shared.media.slides(media)?;
+    slides.is_empty().then(|| media.clone())
+}
+
+/// The slide of the live cue that Next shows after the one at `index`, unless it goes on past it.
+fn next_within(shared: &Shared, cue: &Cue, index: u32) -> Option<Slide> {
+    let slides = cue_slides(shared, cue).ok()?;
+    let count = u32::try_from(slides.len()).ok()?;
+    let next = first_on(&switched_off(shared, cue), index.saturating_add(1)..count)?;
+    slides.into_iter().nth(usize::try_from(next).ok()?)
 }
 
 /// The places of the cue's switched-off slides.
@@ -1884,13 +2239,23 @@ fn shown_after(items: &[Cue], at: u32, step: Step) -> Option<u32> {
     }
 }
 
-/// Plays the sound item a step landed on, through the music player as Play on the Audio shelf does,
-/// and answers with what is live, which stays up.
-async fn landed_on(shared: &Shared, place: PlaylistPlace, media: MediaId) -> Response {
-    if let Err(response) = audio_routes::start(shared, vec![media], Duration::ZERO, false).await {
+/// Plays the sound item a step or a cue landed on, through the music player as Play on the Audio shelf does,
+/// and answers with what is live, which stays up. One that won't play is landed on all the same, so
+/// the next step goes on past it.
+async fn landed_on(shared: &Shared, place: Option<PlaylistPlace>, media: MediaId) -> Response {
+    if let Some(response) = following(shared) {
+        return response;
+    }
+    let played = audio_routes::start(shared, vec![media], Duration::ZERO, false).await;
+    if let Some(place) = place {
+        if let Some(sound) = item_at(shared, &place) {
+            shared.songs.went_up(&place, &sound);
+        }
+        let _ = shared.proxy.send_event(UserEvent::Landed(place));
+    }
+    if let Err(response) = played {
         return *response;
     }
-    let _ = shared.proxy.send_event(UserEvent::Landed(place));
     match ask(&shared.proxy, None, UserEvent::State).await {
         Ok(state) => Json::<State>(state).into_response(),
         Err(response) => response,
@@ -1899,7 +2264,7 @@ async fn landed_on(shared: &Shared, place: PlaylistPlace, media: MediaId) -> Res
 
 /// Turns Next and Back into the slide they reach, so what is kept live is that slide, and a clear
 /// of chosen layers into the plain clear of the live slide it comes to, if any. Next that lands on
-/// a sound item plays it and is answered at once. Next with the logo up over the whole screen
+/// a sound item, or a sound item shown as a cue, plays it and is answered at once. Next with the logo up over the whole screen
 /// takes the logo down, showing the slide under it again, and steps on only from the press after.
 async fn resolved(shared: &Shared, command: Command) -> Result<Command, Response> {
     let step = match command {
@@ -1917,14 +2282,29 @@ async fn resolved(shared: &Shared, command: Command) -> Result<Command, Response
         })) => return cleared(shared, &layers).await,
         Command::Live(LiveCmd::Clear(Clear { layers: None })) => {
             let state = ask(&shared.proxy, None, UserEvent::State).await?;
-            remember_cleared(shared, &state.live);
+            remember_cleared(shared, &state.live, state.lost_input.as_ref());
             return Ok(command);
+        }
+        Command::Live(LiveCmd::ShowCue(show)) => {
+            if show.from.is_none() {
+                check_named(shared, &show.cue).map_err(|response| *response)?;
+            }
+            if let Cue::Media { media, .. } = &show.cue
+                && shared
+                    .media
+                    .slides(media)
+                    .is_some_and(|slides| slides.is_empty())
+            {
+                let place = show.from.and_then(|place| placed(shared, place, &show.cue));
+                return Err(landed_on(shared, place, media.clone()).await);
+            }
+            return Ok(Command::Live(LiveCmd::ShowCue(show)));
         }
         command @ Command::Live(_) => return Ok(command),
     };
     match stepped(shared, step).await {
         Ok(Reached::Slide(show)) => Ok(Command::Live(LiveCmd::ShowCue(show))),
-        Ok(Reached::Sound(place, media)) => Err(landed_on(shared, place, media).await),
+        Ok(Reached::Sound(place, media)) => Err(landed_on(shared, Some(place), media).await),
         Err(Stepless::Unanswered(response)) => Err(response),
         Err(stepless @ (Stepless::Edge(Step::Next) | Stepless::PlaylistEdge(Step::Next))) => {
             Err(problem(ProblemCode::LastSlide, stepless.why()))
@@ -1947,7 +2327,8 @@ async fn covering_logo(shared: &Shared) -> Result<Option<MediaId>, Response> {
 }
 
 /// Takes the message, prop and lower third off when asked, and says whether the live slide goes too: words for
-/// `slide`, a picture or video for `media`. When it stays, a look left as it is answers with the state.
+/// `slide`, a picture or video for `media`, which takes off a background put behind live words too. When it stays,
+/// a look left as it is answers with the state.
 async fn cleared(shared: &Shared, layers: &ClearLayers) -> Result<Command, Response> {
     let state = ask(&shared.proxy, None, UserEvent::State).await?;
     if layers.has(ClearLayer::Message) && state.message.is_some() {
@@ -1980,18 +2361,19 @@ async fn cleared(shared: &Shared, layers: &ClearLayers) -> Result<Command, Respo
             return Err(gone);
         }
     }
-    let words = matches!(
-        state.live,
-        Live::Text { .. }
-            | Live::Cue {
-                slide: Slide::Text { .. } | Slide::Layout { .. },
-                ..
-            }
-    );
-    let pictured = matches!(state.live, Live::Cue { .. }) && !words;
+    let words = state.live.has_words();
+    if state.background.is_some() && layers.has(ClearLayer::Media) && !layers.has(ClearLayer::Slide)
+    {
+        let gone = set_background(shared, None).await;
+        if !gone.status().is_success() {
+            return Err(gone);
+        }
+    }
+    // A camera that stopped sending would go back up by itself, so it goes with the picture it was.
+    let pictured = (matches!(state.live, Live::Cue { .. }) && !words) || state.lost_input.is_some();
     Ok(Command::Live(
         if (words && layers.has(ClearLayer::Slide)) || (pictured && layers.has(ClearLayer::Media)) {
-            remember_cleared(shared, &state.live);
+            remember_cleared(shared, &state.live, state.lost_input.as_ref());
             LiveCmd::Clear(Clear::default())
         } else {
             LiveCmd::SetLook(SetLook::default())
@@ -1999,18 +2381,12 @@ async fn cleared(shared: &Shared, layers: &ClearLayers) -> Result<Command, Respo
     ))
 }
 
-/// Keeps the slide a clear takes off, for Next to go on from.
-fn remember_cleared(shared: &Shared, live: &Live) {
-    let was = match live {
-        Live::Cue {
-            cue, index, from, ..
-        } => Some(ShowCue {
-            cue: cue.clone(),
-            slide: *index,
-            from: from.as_deref().cloned(),
-        }),
-        _ => None,
-    };
+/// Keeps the slide a clear takes off, for Next to go on from, through a second clear.
+fn remember_cleared(shared: &Shared, live: &Live, lost: Option<&ShowCue>) {
+    let was = live.show_cue().or_else(|| lost.cloned());
+    if was.is_none() && matches!(live, Live::Nothing) {
+        return;
+    }
     *shared
         .cleared
         .lock()
@@ -2018,8 +2394,19 @@ fn remember_cleared(shared: &Shared, live: &Live) {
 }
 
 /// Carries out one command with the turn held: alone, or shared across a macro's steps so a
-/// camera start can let it go once under way.
+/// camera start can let it go once under way. The singer waits after one that changes the live slide.
+///
+/// It runs in its own task, so a caller that hangs up while a camera starts leaves none of it undone.
 async fn perform(shared: &Shared, command: Command, turn: Turn) -> Response {
+    let shared = shared.clone();
+    let task = tokio::spawn(async move { performed(&shared, command, turn).await });
+    task.await.unwrap_or_else(|error| {
+        tracing::error!(%error, "a live command stopped");
+        problem(ProblemCode::MediaStoreFailed, "see the engine log")
+    })
+}
+
+async fn performed(shared: &Shared, command: Command, turn: Turn) -> Response {
     if let Some(response) = following(shared) {
         return response;
     }
@@ -2027,16 +2414,23 @@ async fn perform(shared: &Shared, command: Command, turn: Turn) -> Response {
         Ok(command) => command,
         Err(response) => return response,
     };
+    if matches!(
+        command,
+        Command::Live(LiveCmd::ShowText(_) | LiveCmd::ShowCue(_) | LiveCmd::Clear(_))
+    ) {
+        shared.ear.speech.moved_by_hand();
+    }
+    carry_out(shared, command, turn).await
+}
+
+/// Carries out a command [`resolved`] leaves as it is, for [`perform`] or for the singer.
+async fn carry_out(shared: &Shared, command: Command, turn: Turn) -> Response {
     let Command::Live(given) = &command;
     let given = given.clone();
-    if matches!(given, LiveCmd::ShowText(_) | LiveCmd::ShowCue(_)) {
-        *shared
-            .cleared
-            .lock()
-            .unwrap_or_else(PoisonError::into_inner) = None;
-        if let Err(response) = set_aside(shared, &given).await {
-            return response;
-        }
+    if matches!(given, LiveCmd::ShowText(_) | LiveCmd::ShowCue(_))
+        && let Err(response) = going_up(shared, &given).await
+    {
+        return response;
     }
     let response = perform_now(shared, command, turn).await;
     if response.status().is_success() {
@@ -2045,9 +2439,13 @@ async fn perform(shared: &Shared, command: Command, turn: Turn) -> Response {
     response
 }
 
-/// Keeps the playlist slide that a picture, video or live input from outside the playlist goes up
-/// over, and lets it go when anything else goes up.
-async fn set_aside(shared: &Shared, given: &LiveCmd) -> Result<(), Response> {
+/// Lets a cleared slide go as something goes up. Keeps the playlist slide that a picture, video or
+/// live input from outside the playlist goes up over, and lets it go when anything else goes up.
+async fn going_up(shared: &Shared, given: &LiveCmd) -> Result<(), Response> {
+    *shared
+        .cleared
+        .lock()
+        .unwrap_or_else(PoisonError::into_inner) = None;
     let over = matches!(
         given,
         LiveCmd::ShowCue(ShowCue {
@@ -2080,10 +2478,38 @@ async fn set_aside(shared: &Shared, given: &LiveCmd) -> Result<(), Response> {
     Ok(())
 }
 
+/// Starts or stops the recording or the stream and answers with the live state. One already so is
+/// left as it is, so a macro runs on. FFmpeg can take many seconds to finish a movie, so the live
+/// turn goes free meanwhile and the operator's Next never waits on it.
+async fn capture(shared: &Shared, command: LiveCmd, turn: &Turn) -> Response {
+    *turn.lock().unwrap_or_else(PoisonError::into_inner) = None;
+    let taps = shared.bus.taps();
+    let recording = taps.record.going().0.is_some();
+    let streaming = taps.stream.tap().going().0.is_some();
+    let by = "live command";
+    let done = match command {
+        LiveCmd::StartRecording(start) if !recording => {
+            record_routes::begin(shared, start, by).await
+        }
+        LiveCmd::StopRecording(_) if recording => record_routes::end(shared, by).await,
+        LiveCmd::StartStream(start) if !streaming => stream_routes::begin(shared, start, by).await,
+        LiveCmd::StopStream(_) if streaming => stream_routes::end(shared, by).await,
+        _ => StatusCode::OK.into_response(),
+    };
+    if !done.status().is_success() {
+        return done;
+    }
+    match ask(&shared.proxy, None, UserEvent::State).await {
+        Ok(state) => Json::<State>(state).into_response(),
+        Err(response) => response,
+    }
+}
+
 /// Carries out a command that leaves the live slide as it is.
-async fn perform_beside(shared: &Shared, command: LiveCmd) -> Response {
+async fn perform_beside(shared: &Shared, command: LiveCmd, turn: &Turn) -> Response {
     match command {
         LiveCmd::Play(_) => play_now(shared).await,
+        LiveCmd::SetBackground(set) => set_background(shared, set.media).await,
         LiveCmd::RunMacro(_) => problem(ProblemCode::InvalidRequest, "a macro can't run a macro"),
         LiveCmd::Pause(_) => pause(shared).await,
         LiveCmd::Stop(_) => stop(shared).await,
@@ -2132,6 +2558,10 @@ async fn perform_beside(shared: &Shared, command: LiveCmd) -> Response {
             ProblemCode::InvalidRequest,
             "that command changes the live slide",
         ),
+        LiveCmd::StartRecording(_)
+        | LiveCmd::StopRecording(_)
+        | LiveCmd::StartStream(_)
+        | LiveCmd::StopStream(_) => capture(shared, command, turn).await,
     }
 }
 
@@ -2156,7 +2586,103 @@ fn framed(
         placed,
         scaling,
         start_ms,
+        background: None,
     }
+}
+
+/// The background put behind the live words, when `live` is another of the same item's slides, and
+/// the picture to show behind `live`.
+async fn behind(
+    shared: &Shared,
+    live: &Live,
+) -> Result<(Option<MediaId>, Option<Picture>), Box<Response>> {
+    let state = ask(&shared.proxy, None, UserEvent::State).await?;
+    let holds = live.has_words()
+        && match (&state.live, live) {
+            (Live::Cue { cue: was, .. }, Live::Cue { cue, .. }) => was.same_subject(cue),
+            (was, now) => was == now,
+        };
+    let Some(media) = state.background.filter(|_| holds) else {
+        return Ok((None, picture(shared, live).await?));
+    };
+    let still = still(shared, &media).await;
+    Ok((Some(media), still))
+}
+
+/// Puts a picture or video behind the live words, or brings the slide's own background back. The
+/// slide itself doesn't go up again, so nothing it starts, such as a macro, runs twice.
+async fn set_background(shared: &Shared, background: Option<MediaId>) -> Response {
+    let state = match ask(&shared.proxy, None, UserEvent::State).await {
+        Ok(state) => state,
+        Err(response) => return response,
+    };
+    if let Some(media) = &background {
+        if !state.live.has_words() {
+            return problem(
+                ProblemCode::InvalidRequest,
+                "no words are live to put it behind; show it by itself with livepresenter live cue",
+            );
+        }
+        if let Err(response) = media_slides(shared, media, false) {
+            return *response;
+        }
+    }
+    if background == state.background {
+        return Json::<State>(state).into_response();
+    }
+    let shows = background.as_ref().or_else(|| state.live.background());
+    let picture = match shows {
+        Some(media) => still(shared, media).await,
+        None => None,
+    };
+    if background.is_some() && picture.is_none() {
+        return problem(
+            ProblemCode::MediaStoreFailed,
+            "the media library couldn't read that item; delete it and import it again",
+        );
+    }
+    let backdrop = moving(shared, shows);
+    let carried = backdrop
+        .as_ref()
+        .is_some_and(|media| shared.player.behind(media));
+    if !carried {
+        shared.player.stop();
+    }
+    let changed = screens(shared, ScreenOp::Background(background, picture)).await;
+    if let Some(media) = backdrop.filter(|_| !carried && changed.status().is_success()) {
+        play_backdrop(shared, media).await;
+    }
+    changed
+}
+
+/// Plays the video just put up if it is set to play, runs what is live's macros and starts its live
+/// input. A macro can wait many seconds, on a recording to finish, with the turn free for the
+/// operator to go on, so the video plays first and an input no longer live isn't started.
+async fn set_off(
+    shared: &Shared,
+    mut state: State,
+    autoplay: bool,
+    due: Vec<MacroId>,
+    input: Option<InputId>,
+    turn: Turn,
+) -> Response {
+    let video = if autoplay {
+        Some(play_now(shared).await)
+    } else {
+        None
+    };
+    // A slide's macros share this turn so a camera they show can let it go while starting.
+    let after = cue_macros::fire(shared, due, Arc::clone(&turn)).await;
+    if let Some(video) = video.filter(|video| after.is_none() || !video.status().is_success()) {
+        return video;
+    }
+    if let Some(now) = after {
+        state = now;
+    }
+    let input = input.filter(|input| input_routes::shown(&state.live) == Some(input));
+    input_routes::start(shared, input, turn)
+        .await
+        .unwrap_or_else(|| Json::<State>(state).into_response())
 }
 
 async fn perform_now(shared: &Shared, command: Command, turn: Turn) -> Response {
@@ -2165,7 +2691,7 @@ async fn perform_now(shared: &Shared, command: Command, turn: Turn) -> Response 
         Command::Live(LiveCmd::ShowText(show)) => show_text(&shared, show),
         Command::Live(LiveCmd::ShowCue(show)) => show_cue(&shared, show),
         Command::Live(LiveCmd::Clear(_)) => Ok((Live::Nothing, None, None)),
-        Command::Live(other) => return perform_beside(&shared, other).await,
+        Command::Live(other) => return perform_beside(&shared, other, &turn).await,
     };
     let (live, look, layout) = match shown {
         Ok(shown) => shown,
@@ -2175,8 +2701,8 @@ async fn perform_now(shared: &Shared, command: Command, turn: Turn) -> Response 
         Ok(input) => input,
         Err(response) => return *response,
     };
-    let picture = match picture(&shared, &live).await {
-        Ok(picture) => picture,
+    let (background, picture) = match behind(&shared, &live).await {
+        Ok(behind) => behind,
         Err(response) => return *response,
     };
     let placed = match layout {
@@ -2210,7 +2736,7 @@ async fn perform_now(shared: &Shared, command: Command, turn: Turn) -> Response 
             ..
         } if *play || cue.advance().is_some()
     );
-    let backdrop = moving_background(&shared, &live);
+    let backdrop = moving(&shared, background.as_ref().or_else(|| live.background()));
     let carried = backdrop
         .as_ref()
         .is_some_and(|media| shared.player.behind(media));
@@ -2218,10 +2744,13 @@ async fn perform_now(shared: &Shared, command: Command, turn: Turn) -> Response 
         shared.player.stop();
     }
     let ticket = Ticket::default();
-    let scene = framed(&shared, &live, look, picture, placed);
+    let scene = Scene {
+        background,
+        ..framed(&shared, &live, look, picture, placed)
+    };
     let event = |reply| UserEvent::Show(live, scene, ticket.clone(), reply);
     match ask(&shared.proxy, Some(&ticket), event).await {
-        Ok(mut state) => {
+        Ok(state) => {
             // While following, the main logs the song; logging it here too would count it twice.
             if let Some(song) =
                 song.filter(|_| shared.follow.mode() != crate::follow::Mode::Following)
@@ -2243,16 +2772,7 @@ async fn perform_now(shared: &Shared, command: Command, turn: Turn) -> Response 
             if let Some(media) = backdrop.filter(|_| !carried) {
                 play_backdrop(&shared, media).await;
             }
-            // A slide's macros share this turn so a camera they show can let it go while starting.
-            if let Some(now) = cue_macros::fire(&shared, due, Arc::clone(&turn)).await {
-                state = now;
-            }
-            if autoplay {
-                return play_now(&shared).await;
-            }
-            input_routes::start(&shared, input, turn)
-                .await
-                .unwrap_or_else(|| Json::<State>(state).into_response())
+            Box::pin(set_off(&shared, state, autoplay, due, input, turn)).await
         }
         Err(response) => response,
     }
@@ -2277,23 +2797,11 @@ fn loop_videos(shared: &Shared, set: &SetLoop) {
     looping.on.store(set.on, Ordering::Release);
 }
 
-/// The video behind a live slide's words, if its background is one.
-fn moving_background(shared: &Shared, live: &Live) -> Option<MediaId> {
-    let Live::Cue {
-        slide: Slide::Text {
-            background: Some(media),
-            ..
-        },
-        ..
-    } = live
-    else {
-        return None;
-    };
-    let video = matches!(
-        shared.media.slides(media).as_deref(),
-        Some([Slide::Video { .. }])
-    );
-    video.then(|| media.clone())
+/// The background behind the live words, when it's a video.
+fn moving(shared: &Shared, background: Option<&MediaId>) -> Option<MediaId> {
+    background
+        .filter(|media| shared.media.is_video(media))
+        .cloned()
 }
 
 /// Starts a song's video background looping, silent, behind its words. One that won't start
@@ -2356,13 +2864,20 @@ async fn show_message(shared: &Shared, show: ShowMessage) -> Response {
                 message: ticking.message.clone(),
                 text,
                 values: ticking.values.clone(),
+                hide_after_s: show.hide_after_s,
             };
             *shared
                 .ticking
                 .lock()
                 .unwrap_or_else(PoisonError::into_inner) =
                 Some(ticking).filter(|ticking| !ticking.timers.is_empty());
-            message(shared, Some(shown)).await
+            let response = message(shared, Some(shown)).await;
+            if let Some(after) = show.hide_after_s
+                && response.status().is_success()
+            {
+                hide_message(shared, after);
+            }
+            response
         }
         Some(Err(error)) => problem(ProblemCode::InvalidRequest, &error.to_string()),
         None => problem(
@@ -2370,6 +2885,21 @@ async fn show_message(shared: &Shared, show: ShowMessage) -> Response {
             "a timer the message reads didn't start",
         ),
     }
+}
+
+/// Takes the message now up down after the seconds asked, unless another has gone up or it was
+/// cleared first.
+fn hide_message(shared: &Shared, after: HideAfter) {
+    let up = shared.message_changes.load(Ordering::SeqCst);
+    let shared = shared.clone();
+    tokio::spawn(async move {
+        tokio::time::sleep(Duration::from_secs(u64::from(after.seconds()))).await;
+        let turn = Arc::clone(&shared.live).lock_owned().await;
+        if shared.message_changes.load(Ordering::SeqCst) == up {
+            let clear = Command::Live(LiveCmd::ClearMessage(ClearMessage {}));
+            let _ = carry_out(&shared, clear, holding(turn)).await;
+        }
+    });
 }
 
 /// Takes one prop down, refusing one that isn't up, or all of them.
@@ -2431,18 +2961,18 @@ async fn show_prop(shared: &Shared, show: ShowProp) -> Response {
     }
     let library = Arc::clone(&shared.media);
     let media = show.media.clone();
-    let read = tokio::task::spawn_blocking(move || library.page(&media, 0))
+    let read = tokio::task::spawn_blocking(move || library.page(&media, 0).map(Levels::of))
         .await
         .map_err(|error| anyhow::anyhow!("reading a prop stopped: {error}"))
         .and_then(|read| read);
     match read {
-        Ok(picture) => {
+        Ok(levels) => {
             let shown = ShownProp {
                 media: show.media,
                 place: show.place,
                 transition: show.transition,
             };
-            screens(shared, ScreenOp::ShowProp(shown, picture)).await
+            screens(shared, ScreenOp::ShowProp(shown, levels)).await
         }
         Err(error) => {
             tracing::error!(error = format!("{error:#}"), "couldn't show a prop");
@@ -2513,7 +3043,9 @@ async fn lower_third(shared: &Shared, shown: Option<Box<(ShowLowerThird, Theme)>
 async fn message(shared: &Shared, shown: Option<ShownMessage>) -> Response {
     let ticket = Ticket::default();
     let event = |reply| UserEvent::Message(shown, ticket.clone(), reply);
-    match ask(&shared.proxy, Some(&ticket), event).await {
+    let state = ask(&shared.proxy, Some(&ticket), event).await;
+    shared.message_changes.fetch_add(1, Ordering::SeqCst);
+    match state {
         Ok(state) => Json::<State>(state).into_response(),
         Err(response) => response,
     }
@@ -2564,11 +3096,13 @@ fn show_cue(shared: &Shared, show: ShowCue) -> Shown {
     if let Slide::Video { media } = slide {
         loop_videos(shared, &shared.media.looping(media).unwrap_or_default());
     }
-    let from = show.from.and_then(|place| placed(shared, place, &show.cue));
-    let cue = from
-        .as_ref()
-        .and_then(|place| item_at(shared, place))
-        .unwrap_or(show.cue);
+    let from = show
+        .from
+        .and_then(|place| shared.songs.place_of(place, &show.cue));
+    let cue = as_it_stands(shared, from.as_ref(), show.cue);
+    if let Some(from) = &from {
+        shared.songs.went_up(from, &cue);
+    }
     let live = Live::Cue {
         cue,
         index: show.slide,
@@ -2671,7 +3205,7 @@ async fn seek_now(shared: &Shared, at_ms: u64) -> Response {
 }
 
 /// Starts the video `media` from a point in it, with its sound through the chosen output when
-/// `with_sound`. A chosen output that isn't connected leaves the picture playing without it.
+/// `with_sound`. The room goes without the sound while a chosen output isn't connected.
 fn starter(shared: &Shared, media: &MediaId, with_sound: bool) -> crate::video::Starter {
     let library = Arc::clone(&shared.media);
     let kept = Arc::clone(&shared.sound);
@@ -2681,19 +3215,14 @@ fn starter(shared: &Shared, media: &MediaId, with_sound: bool) -> crate::video::
     Arc::new(move |from| {
         let mut stream = library.playback(&media, from)?;
         let sound = stream.sound.take().filter(|_| with_sound);
-        stream.sound = sound.and_then(|mut sound| {
-            match crate::sound_outputs::route(&sound.tools, kept.get().for_video()) {
-                Ok(device) => {
-                    sound.device = device;
-                    sound.looping = Some(Arc::clone(&looping));
-                    sound.bus = Some(Arc::clone(&bus));
-                    Some(sound)
-                }
-                Err(error) => {
-                    tracing::warn!(%media, "the video plays without its sound: {error:#}");
-                    None
-                }
-            }
+        stream.sound = sound.map(|sound| Soundtrack {
+            outlet: Some(Outlet {
+                kept: Arc::clone(&kept),
+                video: true,
+            }),
+            looping: Some(Arc::clone(&looping)),
+            bus: Some(Arc::clone(&bus)),
+            ..sound
         });
         Ok(stream)
     })
@@ -2738,15 +3267,12 @@ async fn picture(shared: &Shared, live: &Live) -> Result<Option<Picture>, Box<Re
             slide: Slide::Video { media },
             ..
         } => (media.clone(), 0),
-        Live::Cue {
-            slide:
-                Slide::Text {
-                    background: Some(media),
-                    ..
-                },
-            ..
-        } => return Ok(background(shared, media).await),
-        Live::Cue { .. } | Live::Text { .. } | Live::Nothing => return Ok(None),
+        Live::Cue { .. } | Live::Text { .. } | Live::Nothing => {
+            return Ok(match live.background() {
+                Some(media) => still(shared, media).await,
+                None => None,
+            });
+        }
     };
     let library = Arc::clone(&shared.media);
     let read = tokio::task::spawn_blocking(move || library.page(&media, page))
@@ -2765,12 +3291,12 @@ async fn picture(shared: &Shared, live: &Live) -> Result<Option<Picture>, Box<Re
     }
 }
 
-/// A song's background picture. One deleted or unreadable leaves the words on the theme's colour
+/// A background as a still picture. One deleted or unreadable leaves the words on the theme's colour
 /// rather than keeping them off the screen.
-async fn background(shared: &Shared, media: &MediaId) -> Option<Picture> {
+async fn still(shared: &Shared, media: &MediaId) -> Option<Picture> {
     let library = Arc::clone(&shared.media);
     let media = media.clone();
-    let read = tokio::task::spawn_blocking(move || library.page(&media, 0))
+    let read = tokio::task::spawn_blocking(move || library.behind(&media))
         .await
         .map_err(|error| anyhow::anyhow!("reading a background stopped: {error}"))
         .and_then(|read| read);
@@ -2960,13 +3486,13 @@ async fn stream_frame(
 /// A screen's frame or, asked `?settled=true`, `still_moving` while it goes from one slide to the
 /// next, so a monitor that asks again never keeps a picture holding both.
 async fn settled_frame(shared: &Shared, shot: Shot, asked: FrameAsked) -> Response {
-    let Ok(Query(FrameQuery { settled })) = asked else {
+    let Ok(Query(FrameQuery { settled, width })) = asked else {
         return problem(
             ProblemCode::InvalidRequest,
-            "ask ?settled=true for a screen that has finished moving, or nothing for it as it is",
+            "ask ?settled=true for a screen that has finished moving, ?width= for a smaller picture, or nothing for it as it is",
         );
     };
-    match ask(&shared.proxy, None, |reply| UserEvent::Frame(shot, reply)).await {
+    match ask(&shared.proxy, None, |r| UserEvent::Frame(shot, width, r)).await {
         Ok(Ok(capture)) if settled && capture.moving() => problem(
             ProblemCode::StillMoving,
             "the screen is still moving to the next slide; ask again",
@@ -2981,7 +3507,7 @@ async fn settled_frame(shared: &Shared, shot: Shot, asked: FrameAsked) -> Respon
 }
 
 async fn frame(shared: &Shared, shot: Shot) -> Response {
-    match ask(&shared.proxy, None, |reply| UserEvent::Frame(shot, reply)).await {
+    match ask(&shared.proxy, None, |r| UserEvent::Frame(shot, None, r)).await {
         Ok(Ok(capture)) => png_response(capture, "frame capture failed").await,
         Ok(Err(message)) => {
             tracing::error!(error = message, "frame capture failed");
@@ -3045,7 +3571,7 @@ fn stop_signal() -> impl Future<Output = ()> {
                 }
             }
             (Err(error), _) | (_, Err(error)) => {
-                tracing::warn!(%error, "can't listen for stop signals; close the window to stop the engine");
+                tracing::warn!(%error, "can't listen for stop signals, so stopping the engine won't finish a recording");
                 std::future::pending::<()>().await;
             }
         }

@@ -8,6 +8,7 @@
 # stored exits 3, and a bad, repeated or unknown query is refused with 422, quoting nothing it was sent.
 # A song's chords come through `stage show` beside its words; the chords look draws them above the words in their own
 # colour, as `stage preview --chords` does, the slides look draws none, and a slide with no chords draws as it always did.
+# Words, next words and a message to the stage too long for their place are drawn smaller until their last line shows.
 # `library:read` can't read or capture the stage and `live:view` can; an assistant reads it and sees its frame over
 # MCP
 # Paths: ^crates/engine/
@@ -215,6 +216,33 @@ PY
 [ "$(cat "$evidence/chordless-match.txt")" = same ] && ok "a slide with no chords draws on the chords look as on the slides look" || fail "the chordless slide differs on the chords look"
 "$cli" live look --stage slides > /dev/null 2>> "$log"
 "$cli" live show "Welcome home" > /dev/null 2>> "$log"
+# ends_shown <frame> <frame> <left> <right> <top> <bottom>: "yes" when the two frames, whose words differ only at the
+# end, differ in that box and neither has ink against its foot, so the end is drawn and nothing is cut through.
+ends_shown() {
+  python3 -I -B - "$root/scripts/verify" "$@" 2>> "$log" <<'PY' || echo none
+import sys
+sys.path.insert(0, sys.argv[1])
+from png_stats import decode
+left, right, top, bottom = map(int, sys.argv[4:])
+boxes = [[row[left * 4:right * 4] for row in decode(open(path, "rb").read())[2][top:bottom]] for path in sys.argv[2:4]]
+cut = any(max(row[0::4]) > 40 or max(row[1::4]) > 40 for box in boxes for row in box[-3:])
+print("cut through" if cut else "yes" if boxes[0] != boxes[1] else "the same")
+PY
+}
+verse="$(printf 'When peace like a river attendeth my way and sorrows like sea billows roll\nWhatever my lot you have taught me to say it is well with my soul tonight\nThough trials should come and the waters should rise around my door\nMy anchor holds fast in the harbour until the')"
+follows="$(printf 'And when the lanterns burn low on the pier and the last of the boats has come in from the bay\nWe gather together to sing on the shore and to give all our thanks for the light and the way\nThen one after one we will walk up the hill with the song in our hearts till the')"
+for end in day night; do
+  "$cli" stage preview --out "$evidence/frame-long-$end.png" "$verse $end" --next "$follows $end" > /dev/null 2>> "$log"
+  "$cli" stage note "Please wrap up, the kids are being released by $end" > /dev/null 2>> "$log"
+  "$cli" stage frame --out "$evidence/frame-message-$end.png" > /dev/null 2>> "$log"
+done
+"$cli" stage clear-note > /dev/null 2>> "$log"
+shown="$(ends_shown "$evidence/frame-long-day.png" "$evidence/frame-long-night.png" 0 1920 180 740)"
+[ "$shown" = yes ] && ok "a long verse is drawn small enough to show its last word" || fail "the end of a long verse on the stage: $shown"
+shown="$(ends_shown "$evidence/frame-long-day.png" "$evidence/frame-long-night.png" 0 1920 760 1020)"
+[ "$shown" = yes ] && ok "and so are long next words" || fail "the end of long next words on the stage: $shown"
+shown="$(ends_shown "$evidence/frame-message-day.png" "$evidence/frame-message-night.png" 510 1410 60 180)"
+[ "$shown" = yes ] && ok "a message to the stage that needs two lines shows both" || fail "the end of a message to the stage: $shown"
 marker="QUOTEME$$"
 port="$(field "$home/engine.json" port)"
 token="$(cat "$home/api-token")"

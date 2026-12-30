@@ -44,6 +44,8 @@ struct Verse {
     book: Book,
     chapter: u16,
     number: u16,
+    /// The last of the verses joined as one, or the same number.
+    last: u16,
     /// A part of a verse split as `!a`, `!b`, which adds to any words the verse has.
     part: bool,
     at: u64,
@@ -227,7 +229,8 @@ impl Read<'_> {
         }
     }
 
-    /// Reads `Gen.1.1`, or `KJV:Gen.1.1!a`; of several ids for one verse, the first names it.
+    /// Reads `Gen.1.1`, or `KJV:Gen.1.1!a`; of several ids for one verse, the first names it and
+    /// the last of the same chapter ends it.
     fn osis_verse(&mut self, id: &str, at: u64) -> Result<Option<Verse>, ImportError> {
         let first = id.split_whitespace().next().unwrap_or_default();
         let first = first.rsplit_once(':').map_or(first, |(_, id)| id);
@@ -246,10 +249,22 @@ impl Read<'_> {
             self.skip_book(code, at)?;
             return Ok(None);
         };
+        let last = id
+            .split_whitespace()
+            .next_back()
+            .and_then(|last| {
+                let last = last.rsplit_once(':').map_or(last, |(_, id)| id);
+                let last = last.split_once('!').map_or(last, |(id, _)| id);
+                let (at, verse) = last.rsplit_once('.')?;
+                let same = first.rsplit_once('.')?.0 == at;
+                same.then(|| self.number(verse, 0).ok()).flatten()
+            })
+            .map_or(number, |last| last.max(number));
         Ok(Some(Verse {
             book,
             chapter,
             number,
+            last,
             part,
             at,
         }))
@@ -293,6 +308,7 @@ impl Read<'_> {
                     book,
                     chapter: self.chapter,
                     number,
+                    last: number,
                     part: false,
                     at,
                 });
@@ -363,7 +379,13 @@ impl Read<'_> {
         };
         self.parsed
             .text
-            .insert(verse.book, verse.chapter, verse.number, &words, verse.part)
+            .insert(
+                verse.book,
+                verse.chapter,
+                (verse.number, verse.last),
+                &words,
+                verse.part,
+            )
             .map_err(|error| self.fault(verse.at, Fault::Verse(error)))
     }
 

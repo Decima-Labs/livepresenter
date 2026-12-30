@@ -8,8 +8,15 @@
 # foreign Origin (403), a body that isn't JSON (415) and an oversized body (413) are refused; with a song live, /next
 # and /back step its slides as `live status` reads them, step past either end is refused (409) and /clear clears the
 # screens; a phone lists the playlists and a playlist's items, and tapping one puts it live from its first slide, with /state
-# naming where it came from, its notes and the clock; an unknown playlist or item is refused (404); clearing one layer
-# leaves the rest; a phone lists the four built-in looks and the church's own after them, tapping its own look sets the
+# naming where it came from, its notes and the clock, and the page showing it in white on blue; an unknown playlist or item is refused (404); an item tapped on a
+# list read before the playlist was reordered is still the one that goes up, /state then says the list changed and where
+# the live item now is, one taken out is refused (404), and in WebKit the page marks and reloads its list; a song in a
+# playlist three times, once in another arrangement, goes up from the copy tapped after an item is added above it, /state
+# names that copy as the playlist moves under it, and a copy taken out is refused (404); clearing one layer
+# leaves the rest; Next with the logo up takes it down to the same slide, the next slide it names is the one Next goes
+# to past a switched-off one, reading a deleted song doesn't fill the log, tapping a sound plays it, and in WebKit the
+# page draws headers and placeholders so they can't be tapped and recovers from lost reads, saying when a tap was lost;
+# a phone lists the four built-in looks and the church's own after them, tapping its own look sets the
 # audience, stream and stage as it says with /state naming it, and an unknown look is refused (404); a phone paired to
 # only watch reads the live slide but is refused Next, Back, Clear, Go and a look (403); `remote
 # revoke` unpairs one phone at once, even for a request whose body was still coming, and an unknown id is refused
@@ -28,6 +35,7 @@
 # Owns: ^crates/cli/src/remote\.rs$
 # Owns: ^crates/api/src/remote\.rs$
 # Paths: ^crates/engine/
+# Paths: ^scripts/verify/phone_page\.py$
 # Paths: ^crates/cli/
 # Paths: ^crates/api/
 set -uo pipefail
@@ -43,19 +51,21 @@ while [ "$#" -gt 0 ]; do
 done
 root="$(git rev-parse --show-toplevel)" || exit 2
 source "$root/scripts/verify/setup_step.sh"
+needs_playwright remote
 bin="$(cd "$bin" && pwd)" || { echo "remote: no build at $bin; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 engine="$bin/livepresenterd"
 cli="$bin/livepresenter"
 for binary in "$engine" "$cli"; do
   [ -x "$binary" ] || { echo "remote: $binary is missing; run cargo build -p livepresenter-engine -p livepresenter-cli first" >&2; exit 2; }
 done
+read -r _ _ ffmpeg_cache < <("$root/scripts/lgpl-ffmpeg.sh") || { echo "remote: no LGPL FFmpeg; scripts/lgpl-ffmpeg.sh says why" >&2; exit 2; }
 
 evidence="$root/evidence/remote/$(date +%Y%m%d-%H%M%S)-$$"
 setup mkdir -p "$evidence"
 setup_into home mktemp -d "${TMPDIR:-/tmp}/remote-home.XXXXXX"
 setup_into scratch mktemp -d "${TMPDIR:-/tmp}/remote-scratch.XXXXXX"
 unset LIVEPRESENTER_HOME LIVEPRESENTER_TOKEN LIVEPRESENTER_BIBLES_DIR LIVEPRESENTER_REMOTE_PIN_SECONDS
-export LIVEPRESENTER_HOME="$home"
+export LIVEPRESENTER_HOME="$home" LIVEPRESENTER_FFMPEG_DIR="$ffmpeg_cache/bin"
 keychain="$scratch/remote.keychain-db"
 export LIVEPRESENTER_KEYCHAIN="$keychain"
 old_service="LivePresenter phone remote"
@@ -86,9 +96,8 @@ trap cleanup EXIT
   shasum -a 256 "$engine" "$cli"
 } > "$evidence/revision.txt"
 
-# Reads stdin's JSON and prints the expression $1 of it, called v.
-jq_() { python3 -I -c 'import json,sys; v=json.load(sys.stdin); print(eval(sys.argv[1]))' "$1"; }
-free_port() { python3 -I -c 'import socket; s=socket.socket(); s.bind(("0.0.0.0", 0)); print(s.getsockname()[1])'; }
+# Reads stdin's JSON and prints the expression $1 of it, called v, with any further arguments in sys.argv.
+jq_() { python3 -I -c 'import json,sys; v=json.load(sys.stdin); print(eval(sys.argv[1]))' "$@"; }
 
 # $1, when given, shortens a PIN's life to that many seconds.
 start_engine() {
@@ -153,6 +162,7 @@ song = {
         {"id": "verse-2", "text": "Morning breaks on quiet sails\nRopes are coiled and stowed"},
     ],
     "arrangement": ["verse-1", "chorus", "verse-2"],
+    "arrangements": [{"name": "Tag", "order": ["chorus"]}],
 }
 json.dump(song, open(f"{sys.argv[1]}/song.json", "w"))
 json.dump(dict(song, arrangement=["verse-1"]), open(f"{sys.argv[1]}/song-short.json", "w"))
@@ -267,7 +277,26 @@ code="$(post next-deleted /next --data-binary '{}' -H "$(with "$first")")"
 [ "$code" = 409 ] && grep -qF "gone from the library" "$evidence/next-deleted.body" \
   && ok "next on a live song deleted from the library is refused as gone (409)" \
   || fail "next on a deleted song: $code $(head -c 300 "$evidence/next-deleted.body")"
+warnings() { grep -c WARN "$evidence/engine.log"; }
+warned="$(warnings)"
+for _ in 1 2 3; do lan deleted-state GET /state -H "$(with "$first")" > /dev/null; done
+[ "$(($(warnings) - warned))" -le 1 ] && ok "and phones reading it don't fill the log" || fail "three reads of a deleted song logged $(($(warnings) - warned)) warnings"
 "$cli" song add "$scratch/song.json" > /dev/null 2>> "$log" < /dev/null
+"$cli" live cue '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log" < /dev/null
+setup_to "$scratch/song-off.json" python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); s["sections"][1]["off"]=[0]; print(json.dumps(s))' "$scratch/song.json"
+setup_to /dev/null "$cli" song update "$scratch/song-off.json"
+lan off-state GET /state -H "$(with "$first")" > /dev/null
+[ "$(jq_ 'v["next"].splitlines()[0]' < "$evidence/off-state.body")" = "Morning breaks on quiet sails" ] \
+  && ok "with the next slide switched off, Next on the phone names the one after, which is where it goes" || fail "next over an off slide: $(head -c 300 "$evidence/off-state.body")"
+setup_to /dev/null "$cli" song update "$scratch/song.json"
+setup "$ffmpeg_cache/bin/ffmpeg" -nostdin -hide_banner -loglevel error -f lavfi -i "color=c=red:s=64x36" -f lavfi -i "sine=d=30" -map 0 -frames:v 1 "$scratch/crest.png" -map 1 "$scratch/walk-in.wav"
+for file in crest.png walk-in.wav; do setup_to /dev/null "$cli" media import "$scratch/$file" --id "${file%.*}"; done
+setup_to /dev/null "$cli" settings set --logo crest
+setup_to /dev/null "$cli" prop show crest
+post logo /next --data-binary '{}' -H "$(with "$first")" > /dev/null
+[ "$("$cli" live status < /dev/null | jq_ '(len(v.get("props", [])), v["live"]["index"])')" = "(0, 0)" ] \
+  && ok "Next on the phone with the logo up takes it down to the same slide, as Next does everywhere" || fail "the phone's Next with the logo up: $("$cli" live status < /dev/null | head -c 300)"
+"$cli" prop clear > /dev/null 2>> "$log" < /dev/null
 "$cli" live cue '{"kind":"song","song":"harbour-lights"}' --slide 1 > /dev/null 2>> "$log" < /dev/null
 
 pastor="$(pair_with pastor "$(pin_for pastor --label "Pastor" --view)")"
@@ -292,19 +321,116 @@ code="$(lan playlists GET /playlists -H "$(with "$pastor")")"
 [ "$code" = 200 ] && [ "$(jq_ '[(p["id"], p["name"]) for p in v["playlists"]]' < "$evidence/playlists.body")" = "[('sunday', 'Sunday')]" ] \
   && ok "a phone lists the playlists" || fail "the playlists: $code $(head -c 300 "$evidence/playlists.body")"
 code="$(lan playlist GET '/playlist?playlist=sunday' -H "$(with "$first")")"
-[ "$code" = 200 ] && [ "$(jq_ 'v["items"]' < "$evidence/playlist.body")" = "['Offering', 'Harbour Lights', 'sermon']" ] \
+[ "$code" = 200 ] && [ "$(jq_ '[i["title"] for i in v["items"]]' < "$evidence/playlist.body")" = "['Offering', 'Harbour Lights', 'sermon']" ] \
   && ok "and reads a playlist's items by title" || fail "the playlist: $code $(head -c 300 "$evidence/playlist.body")"
 code="$(lan playlist-none GET '/playlist?playlist=nope' -H "$(with "$first")")"
 [ "$code" = 404 ] && ok "an unknown playlist is refused (404)" || fail "an unknown playlist: $code"
-code="$(post go-pastor /go --data-binary '{"playlist":"sunday","at":1}' -H "$(with "$pastor")")"
+# Taps the item at $2 of the playlist read as step $4, or as step playlist, as step $1 on the phone with the cookie $3.
+tap() {
+  local body
+  body="$(jq_ "json.dumps({'playlist': v['id'], 'at': $2, 'item': v['items'][$2]['item']})" < "$evidence/${4:-playlist}.body")"
+  post "$1" /go --data-binary "$body" -H "$(with "$3")"
+}
+code="$(tap go-pastor 1 "$pastor")"
 [ "$code" = 403 ] && [ "$("$cli" live status < /dev/null | jq_ 'v["live"].get("type")')" = nothing ] \
   && ok "a watching phone is refused tapping an item live (403)" || fail "the watching phone's go: $code"
-code="$(post go /go --data-binary '{"playlist":"sunday","at":1}' -H "$(with "$first")")"
+code="$(tap go 1 "$first")"
 [ "$code" = 200 ] && [ "$(live_slide)" = 0 ] && [ "$(jq_ '[v["from"], v["live"].startswith("Lanterns")]' < "$evidence/go.body")" = "[{'playlist': 'sunday', 'at': 1}, True]" ] \
   && ok "tapping a playlist item puts it live from its first slide, and the state names where it came from" \
   || fail "go: $code, live slide $(live_slide), $(head -c 300 "$evidence/go.body")"
-code="$(post go-none /go --data-binary '{"playlist":"sunday","at":3}' -H "$(with "$first")")"
-[ "$code" = 404 ] && [ "$(live_slide)" = 0 ] && ok "an item past the playlist's end is refused (404)" || fail "go past the end: $code"
+code="$(post go-none /go --data-binary '{"playlist":"sunday","at":1,"item":{"same":"nope","copy":0,"copies":1,"only":"nope"}}' -H "$(with "$first")")"
+[ "$code" = 404 ] && [ "$(live_slide)" = 0 ] && ok "an item the playlist doesn't have is refused (404)" || fail "go to no such item: $code"
+listed="$(jq_ 'v["list"]' < "$evidence/playlist.body")"
+list_now() { lan "$1" GET '/state?playlist=sunday' -H "$(with "$first")" > /dev/null; jq_ '"%s %s" % ("same" if v["list"] == sys.argv[2] else "changed", (v["from"] or {}).get("at"))' "$listed" < "$evidence/$1.body"; }
+live_item() { "$cli" live status < /dev/null | jq_ 'v["live"].get("cue", {}).get("media") or v["live"].get("cue", {}).get("song")'; }
+[ "$(list_now list-same)" = "same 1" ] && ok "/state says the list the phone read still stands, with the live item at 1" || fail "an unchanged list: $(list_now list-same)"
+"$cli" playlist move sunday 1 0 > /dev/null 2>> "$log" < /dev/null
+[ "$(list_now list-moved)" = "changed 0" ] && ok "once the playlist is reordered it says the list changed and the live item is at 0" || fail "a reordered list: $(list_now list-moved)"
+"$cli" playlist move sunday 2 1 > /dev/null 2>> "$log" < /dev/null
+code="$(tap go-moved 2 "$first")"
+[ "$code" = 200 ] && [ "$(live_item)" = sermon ] && [ "$(jq_ 'v["from"]["at"]' < "$evidence/go-moved.body")" = 1 ] \
+  && ok "tapping the sermon on a list from before the reorder puts up the sermon, from where it is now" || fail "tapping a moved item: $code, live $(live_item)"
+"$cli" playlist remove sunday 1 > /dev/null 2>> "$log" < /dev/null
+"$cli" live cue '{"kind":"song","song":"harbour-lights"}' > /dev/null 2>> "$log" < /dev/null
+code="$(tap go-removed 2 "$first")"
+[ "$code" = 404 ] && [ "$(live_item)" = harbour-lights ] && ok "tapping an item taken out of the playlist is refused (404) and the screens stay" || fail "tapping a removed item: $code, live $(live_item)"
+"$cli" playlist add sunday '{"kind":"media","media":"sermon"}' > /dev/null 2>> "$log" < /dev/null
+"$cli" live clear > /dev/null 2>> "$log" < /dev/null
+setup_to "$scratch/first.cookie" printf '%s' "$first"
+python3 -I "$root/scripts/verify/phone_page.py" "http://127.0.0.1:$port/" "$scratch/first.cookie" phone \
+  's.items.join() === "Harbour Lights,Offering,sermon"' "$evidence/page-list.png" "$evidence/page-list.json" \
+  "Harbour Lights" 's.items.join() === "sermon,*Harbour Lights,Offering"' "$cli" playlist move sunday 2 0 2>> "$log"
+case $? in
+  0) [ "$(live_item)" = harbour-lights ] && ok "in WebKit, a song tapped just after the playlist moved goes up, and the page shows the new order with it marked (page-list.png)" \
+       || fail "the page put up $(live_item)"
+     [ "$(jq_ 'v["liveInk"]' < "$evidence/page-list.json")" = "rgb(255, 255, 255)" ] && ok "the live item is white on its blue, which can be read" || fail "the live item's words are $(jq_ 'v["liveInk"]' < "$evidence/page-list.json")" ;;
+  *) fail "the page after the playlist moved: live $(live_item); $(cat "$evidence/page-list.json" 2>/dev/null)" ;;
+esac
+"$cli" playlist move sunday 0 2 > /dev/null 2>> "$log" < /dev/null
+"$cli" playlist move sunday 0 1 > /dev/null 2>> "$log" < /dev/null
+
+edit() { "$cli" playlist "$@" > /dev/null 2>> "$log" < /dev/null || fail "playlist $1: $(tail -n 2 "$log")"; }
+edit create doors "Doors"
+edit add doors '{"kind":"header","title":"Welcome"}'
+for item in '{"kind":"placeholder","title":"Offering"}' '{"kind":"media","media":"walk-in"}' '{"kind":"song","song":"harbour-lights"}'; do edit add doors "$item"; done
+"$cli" playlist go doors 3 > /dev/null 2>> "$log" < /dev/null
+lan doors GET '/playlist?playlist=doors' -H "$(with "$first")" > /dev/null
+code="$(tap go-sound 2 "$first" doors)"
+[ "$code" = 200 ] && [ "$("$cli" audio status 2>> "$log" < /dev/null | jq_ '(v.get("playing") or {}).get("media")')" = walk-in ] && [ "$(live_item)" = harbour-lights ] \
+  && ok "tapping a sound plays it and leaves the slide up" || fail "tapping a sound: $code $(head -c 300 "$evidence/go-sound.body"), $("$cli" audio status 2>&1 | head -c 200)"
+"$cli" audio stop --fade-ms 0 > /dev/null 2>> "$log" < /dev/null
+"$cli" playlist go doors 3 > /dev/null 2>> "$log" < /dev/null
+# The page as step $1 with the requests $2 lost: it must come to show $3, and $4 once a tap on Next is lost.
+drops() {
+  python3 -I "$root/scripts/verify/phone_page.py" --drop "$2" "http://127.0.0.1:$port/" "$scratch/first.cookie" phone "$3" "$evidence/$1.png" "$evidence/$1.json" ${4:+Next "$4"} 2>> "$log"
+  case $? in
+    0) ok "$5" ;;
+    *) fail "$5: $(cat "$evidence/$1.json" 2> /dev/null)" ;;
+  esac
+}
+drops page-first "/state 1" 's.items.length === 3 && s.lost === ""' "" "a page whose first read is lost carries on by itself"
+drops page-drops "/state 2,/playlists 1,/looks 1,/props 1" 's.items.join() === "Offering,walk-in,*Harbour Lights" && s.looks > 3 && s.err + s.lost === ""' \
+  's.err.startsWith("No answer from the booth") && s.lost === ""' "after lost reads the lists fill in and the page stops saying it can't reach the booth, and a lost tap says so"
+[ ! -s "$evidence/page-drops.json" ] || [ "$(jq_ '(v["heads"], v["off"])' < "$evidence/page-drops.json")" = "(['Welcome'], ['Offering'])" ] \
+  && ok "the page draws a header as a heading and an unfilled placeholder as a button that can't be tapped" || fail "the page's items: $(cat "$evidence/page-drops.json")"
+edit delete doors
+# The live song's arrangement and the row the phone is told it's on.
+sung_from() {
+  lan "$1" GET '/state?playlist=twice' -H "$(with "$first")" > /dev/null
+  printf '%s %s' "$("$cli" live status < /dev/null | jq_ 'v["live"].get("cue", {}).get("arrangement")')" "$(jq_ '(v["from"] or {}).get("at")' < "$evidence/$1.body")"
+}
+edit create twice "Twice"
+for item in '{"kind":"placeholder","title":"Offering"}' '{"kind":"song","song":"harbour-lights"}' '{"kind":"media","media":"sermon"}' \
+  '{"kind":"song","song":"harbour-lights","arrangement":"Tag"}' '{"kind":"song","song":"harbour-lights"}'; do edit add twice "$item"; done
+lan twice GET '/playlist?playlist=twice' -H "$(with "$first")" > /dev/null
+edit add twice '{"kind":"placeholder","title":"Welcome"}'
+edit move twice 5 0
+code="$(tap go-tag 3 "$first" twice)"
+now="$(sung_from tag)"
+[ "$code" = 200 ] && [ "$now" = "Tag 4" ] && ok "with a song three times in the playlist and an item added on top, tapping its Tag puts up the Tag" || fail "tapping the Tag: $code, $now"
+"$cli" live cue '{"kind":"song","song":"harbour-lights","arrangement":"Tag"}' --from twice --at 4 > /dev/null 2>> "$log" < /dev/null
+edit move twice 0 5
+now="$(sung_from tag-moved)"
+[ "$now" = "Tag 3" ] && ok "and /state follows the Tag when the playlist moves under it" || fail "the live Tag's row after a move: $now"
+edit move twice 5 0
+code="$(tap go-last 4 "$first" twice)"
+now="$(sung_from last)"
+[ "$code" = 200 ] && [ "$now" = "None 5" ] && ok "tapping the last copy goes up from the last copy, not the same song before it" || fail "tapping the last copy: $code, $now"
+edit remove twice 4
+code="$(tap go-no-tag 3 "$first" twice)"
+now="$(sung_from no-tag)"
+[ "$code" = 404 ] && [ "${now% *}" = None ] && ok "once the Tag is taken out, tapping it is refused (404) instead of putting up the whole song" || fail "tapping a Tag taken out: $code, $now"
+edit delete twice
+
+tap go-again 1 "$first" > /dev/null
+edit arrangement sunday 1 Tag
+now="$(list_now list-tag)"
+[ "$now" = "changed 1" ] && ok "a live song given another arrangement changes the list and keeps its row" || fail "the live song in a new arrangement: $now"
+code="$(tap go-retold 1 "$first")"
+[ "$code" = 200 ] && [ "$(jq_ 'v["from"]["at"]' < "$evidence/go-retold.body")" = 1 ] && [ "$("$cli" live status < /dev/null | jq_ 'v["live"]["cue"].get("arrangement")')" = Tag ] \
+  && ok "and tapping it on the older list puts it up in the new one" || fail "tapping a song given another arrangement: $code $(head -c 300 "$evidence/go-retold.body")"
+edit arrangement sunday 1
+tap go-again 1 "$first" > /dev/null
 code="$(post clear-pastor /clear --data-binary '{"layers":["slide"]}' -H "$(with "$pastor")")"
 [ "$code" = 403 ] && [ "$(live_slide)" = 0 ] && ok "and is refused clearing one layer (403)" || fail "the watching phone's layered clear: $code"
 code="$(post clear-media /clear --data-binary '{"layers":["media"]}' -H "$(with "$first")")"
@@ -312,7 +438,7 @@ code="$(post clear-media /clear --data-binary '{"layers":["media"]}' -H "$(with 
 code="$(post clear-slide /clear --data-binary '{"layers":["slide"]}' -H "$(with "$first")")"
 [ "$code" = 200 ] && [ "$("$cli" live status < /dev/null | jq_ 'v["live"].get("type")')" = nothing ] \
   && ok "and clearing the slide layer takes it down" || fail "clear slide: $code, $("$cli" live status 2>&1 | head -c 300)"
-post go-sermon /go --data-binary '{"playlist":"sunday","at":2}' -H "$(with "$first")" > /dev/null
+tap go-sermon 2 "$first" > /dev/null
 code="$(lan stage GET /state -H "$(with "$pastor")")"
 [ "$code" = 200 ] && jq_ 'v["clock"]' < "$evidence/stage.body" | grep -Eq '^[0-9]{1,2}:[0-9]{2} [AP]M$' \
   && [ "$(jq_ 'v["notes"]' < "$evidence/stage.body")" = "Welcome everyone" ] \
@@ -400,7 +526,8 @@ start_engine 2 || { fail "the engine didn't restart; $(tail -c 300 "$evidence/en
 expect restarted 0 "\"port\":$port" "the remote is still on after a restart" remote status
 wait_for "the remote to listen again" listening || fail "nothing listens on $port after a restart"
 [ "$(lan after-restart GET /state -H "$(with "$first")")" = 200 ] && ok "and the phone stays paired" || fail "the paired phone after a restart: $(cat "$evidence/after-restart.body")"
-status | grep -qF '"pairing"' && fail "a PIN outlived the restart: $(status)" || ok "and the PIN waiting is dropped"
+setup_to "$evidence/status-restarted.json" status
+grep -qF '"pairing"' "$evidence/status-restarted.json" && fail "a PIN outlived the restart: $(cat "$evidence/status-restarted.json")" || ok "and the PIN waiting is dropped"
 security find-generic-password -s "$old_service" "$keychain" > /dev/null 2>&1 \
   && fail "the old phone remote password is still in the Keychain" || ok "and the password it used to sign in with is out of the Keychain"
 
