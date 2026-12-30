@@ -576,6 +576,22 @@ impl Client {
         self.delete_json(routes::TCP)
     }
 
+    pub fn calendar(&self) -> Result<crate::calendar::Calendar, ClientError> {
+        self.get_json(routes::CALENDAR)
+    }
+
+    pub fn calendar_set(
+        &self,
+        calendar: &crate::calendar::Calendar,
+    ) -> Result<crate::calendar::Calendar, ClientError> {
+        Ok(accept(
+            self.authorized(self.agent.put(format!("{}{}", self.base, routes::CALENDAR)))
+                .send_json(calendar)?,
+        )?
+        .body_mut()
+        .read_json()?)
+    }
+
     pub fn dmx(&self) -> Result<crate::dmx::DmxSettings, ClientError> {
         self.get_json(routes::DMX)
     }

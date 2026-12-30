@@ -2,6 +2,7 @@
 
 mod audio;
 mod bibles;
+mod calendar;
 mod decklink;
 mod dmx;
 mod follow;
@@ -165,6 +166,9 @@ enum Action {
     /// The line-delimited JSON TCP control API, off until a person turns it on
     #[command(subcommand)]
     Tcp(tcp::TcpAction),
+    /// Calendar events that run a macro or start a playlist at a date and time, or weekly
+    #[command(subcommand)]
+    Calendar(calendar::CalendarAction),
     /// Following the singer: the sound input and channel the lead vocal arrives on, such as Dante
     #[command(subcommand)]
     Singer(singer::SingerAction),
@@ -1164,6 +1168,7 @@ fn run(action: Action, client: &Client) -> Result<String> {
         Action::Midi(action) => midi::run(&action, client)?,
         Action::Dmx(action) => dmx::run(&action, client)?,
         Action::Tcp(action) => tcp::run(&action, client)?,
+        Action::Calendar(action) => calendar::run(&action, client)?,
         Action::Singer(action) => singer::run(action, client)?,
         Action::Record(action) => record::run(action, client)?,
         Action::Stream(action) => stream::run(action, client)?,
@@ -1229,7 +1234,7 @@ fn saved(out: &Path, png: &[u8]) -> Result<String> {
     )?)
 }
 
-fn read_stdin() -> Result<String> {
+pub(crate) fn read_stdin() -> Result<String> {
     let mut json = String::new();
     std::io::stdin()
         .lock()

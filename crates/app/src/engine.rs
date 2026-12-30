@@ -433,6 +433,21 @@ pub fn dmx_set(
 }
 
 #[tauri::command(async)]
+pub fn calendar(
+    engine: tauri::State<'_, Engine>,
+) -> Result<livepresenter_api::calendar::Calendar, Fault> {
+    Ok(engine.client()?.calendar()?)
+}
+
+#[tauri::command(async)]
+pub fn calendar_set(
+    engine: tauri::State<'_, Engine>,
+    calendar: livepresenter_api::calendar::Calendar,
+) -> Result<livepresenter_api::calendar::Calendar, Fault> {
+    Ok(engine.client()?.calendar_set(&calendar)?)
+}
+
+#[tauri::command(async)]
 pub fn midi_set(
     engine: tauri::State<'_, Engine>,
     triggers: MidiTriggers,

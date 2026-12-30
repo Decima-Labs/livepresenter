@@ -81,6 +81,8 @@ macro_rules! handler {
             engine::midi,
             engine::dmx,
             engine::dmx_set,
+            engine::calendar,
+            engine::calendar_set,
             engine::singer,
             engine::singer_choose,
             engine::singer_heard,

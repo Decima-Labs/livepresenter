@@ -7,6 +7,7 @@ mod awake;
 mod backups;
 mod bibles;
 mod bundles;
+mod calendar;
 mod decklink;
 mod displays;
 mod dmx;
