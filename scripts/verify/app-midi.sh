@@ -6,7 +6,8 @@
 # program change then run their macros; that a note off, a note on at velocity 0, another channel, another note and
 # another program run nothing; that a duplicate trigger, an unknown macro and channel 17 are refused; that Remove
 # takes a trigger out; and that the triggers survive an engine restart, which, started with no device named as the
-# app starts it, hears a device already plugged in.
+# app starts it, hears a device already plugged in; and
+# that a trigger can still be taken out while another names a deleted macro.
 # Owns: ^crates/engine/src/(midi\.rs|server/midi_routes\.rs)$
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
@@ -102,5 +103,11 @@ wait_for "the restarted engine to find the pad" '[[ "$(devices)" == *"$pad"* ]]'
 send "program 9 42"
 [ "$(midi '[t["macro"] for t in s["triggers"]]')" = '["benediction"]' ] && wait_for "the program change to run Benediction" '[ "$(live)" = "Go in peace" ]' \
   && ok "the triggers survive a restart, and the engine, started as the app starts it, hears a device plugged in before it started" || fail "after a restart: triggers $(midi 's["triggers"]'), live $(live)"
+
+pair='{"on":{"kind":"note","number":1},"macro":"welcome"}'
+printf '%s' '{"triggers":['"$pair"',{"on":{"kind":"note","number":2},"macro":"benediction"}]}' | "$cli" midi set > /dev/null 2>> "$log" || fail "setting two triggers"
+for id in welcome benediction; do "$cli" macro delete "$id" --anyway > /dev/null 2>> "$log" || fail "deleting the macro $id"; done
+printf '%s' '{"triggers":['"$pair"']}' | "$cli" midi set > /dev/null 2> "$evidence/dead.err" && [ "$(midi 'len(s["triggers"])')" = 1 ] \
+  && ok "with both macros deleted, one trigger can still be taken out" || fail "removing a trigger beside a dead one: $(cat "$evidence/dead.err")"
 
 finish

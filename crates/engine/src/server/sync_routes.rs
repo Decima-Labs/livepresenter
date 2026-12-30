@@ -8,12 +8,13 @@ use axum::extract::{Extension, State};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post};
 use axum::{Json, Router};
-use livepresenter_api::sync::{SyncCreate, SyncJoin};
+use livepresenter_api::sync::{SyncCreate, SyncJoin, SyncStatus};
 use livepresenter_api::{ProblemCode, Scope, routes};
 use serde::Serialize;
 
+use super::touches::Touches;
 use super::{Access, Shared, guarded, object_body, problem};
-use crate::sync::{Refusal, Sharing};
+use crate::sync::{Refusal, Sharing, used};
 use crate::tokens::Caller;
 
 type Body = Result<Json<Box<serde_json::value::RawValue>>, JsonRejection>;
@@ -30,14 +31,11 @@ pub(super) fn routes(router: Router<Shared>) -> Router<Shared> {
         .route(routes::SYNC_CODE, admin(get(code)))
         .route(
             routes::SYNC_NOW,
-            guarded(Access::Scope(Scope::LibraryWrite), post(now)),
+            guarded(Access::Library(Touches::Nothing), post(now)),
         )
 }
 
-async fn now(State(shared): State<Shared>, body: Body) -> Response {
-    if let Err(response) = object_body::<serde_json::Map<String, serde_json::Value>>(body) {
-        return *response;
-    }
+async fn now(State(shared): State<Shared>) -> Response {
     let (songs, themes, media) = (
         shared.songs.clone(),
         shared.themes.clone(),
@@ -82,7 +80,11 @@ pub(super) async fn every_pass(shared: Shared) {
 }
 
 async fn status(State(shared): State<Shared>) -> Response {
-    Json(shared.sync.status()).into_response()
+    let mut status = shared.sync.status();
+    if let SyncStatus::On { left_out, .. } = &mut status {
+        *left_out = super::bundle_routes::left_out(&shared, &used(&shared.songs, &shared.themes));
+    }
+    Json(status).into_response()
 }
 
 async fn create(

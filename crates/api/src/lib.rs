@@ -2,8 +2,11 @@
 //! The one schema every client and the engine share. The Rust types here are the source of
 //! truth; `schema/openapi.json` is generated from them and checked for drift.
 
-/// The largest request body the engine takes.
+/// The largest request body the engine takes, where a route sets no larger one of its own.
 pub const BODY_MAX_BYTES: usize = 64 * 1024;
+
+/// The largest whole song or playlist the engine takes; a song holds the look of its every slide.
+pub const LIBRARY_BODY_MAX_BYTES: usize = 4 * 1024 * 1024;
 
 pub mod audio;
 pub mod auth;
@@ -56,12 +59,12 @@ pub mod xml;
 use std::borrow::Cow;
 
 pub use auth::{
-    AgentScope, AiArm, ArmRequest, Grant, Me, MintedToken, NewToken, TokenInfo, TokenKind,
-    TokenList, TokenName,
+    AGENT_TOKEN, AgentScope, AiArm, ArmRequest, Grant, Me, MintedToken, NewToken, TokenInfo,
+    TokenKind, TokenList, TokenName,
 };
 pub use command::{
-    AllLayers, Back, Clear, ClearLayer, ClearLayers, Command, Kind, LiveCmd, Next, Pause, Play,
-    Scope, Seek, SetLoop, ShowCue, ShowText, Stop,
+    AllLayers, ArmedScope, Back, Clear, ClearLayer, ClearLayers, Command, Kind, LiveCmd, Next,
+    Pause, Play, Scope, Seek, SetBackground, SetLoop, ShowCue, ShowText, Stop,
 };
 pub use devices::{
     DeckLinkAudience, DeckLinkAudienceChoice, DeckLinkCard, DeckLinkHealth, DeckLinkMode,
@@ -98,6 +101,7 @@ pub mod routes {
     pub const AUDIO_PAUSE: &str = "/v1/audio/pause";
     pub const AUDIO_OUTPUT: &str = "/v1/audio/output";
     pub const INPUTS: &str = "/v1/inputs";
+    pub const INPUT_ACCESS: &str = "/v1/inputs/access";
     pub const OPENAPI: &str = "/v1/openapi.json";
     pub const AI_ARM: &str = "/v1/live/ai-arm";
     pub const TOKENS: &str = "/v1/auth/tokens";
@@ -109,6 +113,7 @@ pub mod routes {
     pub const DECKLINK_PROFILE: &str = "/v1/devices/decklink/profile";
     pub const NDI: &str = "/v1/devices/ndi";
     pub const RECORD: &str = "/v1/record";
+    pub const RECORD_FOLDER: &str = "/v1/record/folder";
     pub const STREAM: &str = "/v1/stream";
     pub const STREAM_DESTINATION: &str = "/v1/stream/destination";
     pub const THEMES: &str = "/v1/library/themes";
@@ -145,6 +150,7 @@ pub mod routes {
     pub const MEDIA_SWAP: &str = "/v1/library/media/{id}/swap";
     pub const MEDIA_SETTINGS: &str = "/v1/library/media/{id}/settings";
     pub const MEDIA_THUMBNAIL: &str = "/v1/library/media/{id}/thumbnail.png";
+    pub const USES: &str = "/v1/library/{shelf}/{id}/uses";
     pub const MISSING_MEDIA: &str = "/v1/library/missing-media";
     pub const MEDIA_RELINK: &str = "/v1/library/media-relink";
     pub const SLIDES: &str = "/v1/library/slides";
@@ -231,6 +237,10 @@ pub mod home {
     pub const LIVE_FILE: &str = "live.json";
     /// The recording going, kept while it goes so an engine that crashes mid-service records on in a new file.
     pub const RECORDING_FILE: &str = "recording.json";
+    /// The folder chosen for recordings.
+    pub const RECORD_FOLDER_FILE: &str = "record-folder.json";
+    /// The stream going, written again every few seconds it is live so an engine that crashes mid-service streams on.
+    pub const STREAMING_FILE: &str = "streaming.json";
 
     #[must_use]
     pub fn default_dir() -> Option<PathBuf> {
@@ -393,10 +403,57 @@ pub enum Live {
     },
 }
 
+impl Live {
+    /// Whether words are live, rather than a picture, video or camera, or nothing.
+    #[must_use]
+    pub fn has_words(&self) -> bool {
+        match self {
+            Self::Nothing => false,
+            Self::Text { .. } => true,
+            Self::Cue { slide, .. } => matches!(
+                slide,
+                library::Slide::Text { .. } | library::Slide::Layout { .. }
+            ),
+        }
+    }
+
+    /// The live slide's own background.
+    #[must_use]
+    pub fn background(&self) -> Option<&library::MediaId> {
+        match self {
+            Self::Cue {
+                slide: library::Slide::Text { background, .. },
+                ..
+            } => background.as_ref(),
+            Self::Cue { .. } | Self::Text { .. } | Self::Nothing => None,
+        }
+    }
+
+    /// The command that puts the live cue up as it is; none for words shown on their own.
+    #[must_use]
+    pub fn show_cue(&self) -> Option<ShowCue> {
+        let Self::Cue {
+            cue, index, from, ..
+        } = self
+        else {
+            return None;
+        };
+        Some(ShowCue {
+            cue: cue.clone(),
+            slide: *index,
+            from: from.as_deref().cloned(),
+        })
+    }
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
 pub struct State {
     pub live: Live,
+    /// The picture or video put behind the live words in place of the slide's own background, by
+    /// `POST /v1/live/set-background`; absent while the slide's own shows.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub background: Option<library::MediaId>,
     /// Where the live video is; present only while a video is live.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub video: Option<Playback>,
@@ -426,10 +483,25 @@ pub struct State {
     /// The walk-in music and where it is; present only while a track is playing or held.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub audio: Option<audio::AudioStatus>,
-    /// The playlist's sound item that Next or Back last landed on and played, with the slide before
+    /// The playlist's sound item that Next or Back last landed on, with the slide before
     /// it still up, so the following step goes on from it; absent once something else goes live.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub landed: Option<library::PlaylistPlace>,
+    /// The camera or NDI source that stopped sending while it was live, as it went up. It goes back
+    /// up once it sends again, unless something else goes live or the screens are cleared first.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub lost_input: Option<ShowCue>,
+    /// The last macro an item or slide set off that didn't finish; absent while all have.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub macro_stopped: Option<macros::MacroStopped>,
+}
+
+impl State {
+    /// What shows behind the live words: the background put there, or else the slide's own.
+    #[must_use]
+    pub fn backdrop(&self) -> Option<&library::MediaId> {
+        self.background.as_ref().or_else(|| self.live.background())
+    }
 }
 
 /// The sound going out, for a level meter.

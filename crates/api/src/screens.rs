@@ -86,6 +86,30 @@ impl Languages {
     }
 }
 
+/// Which screens the live slide's words are cleared off.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct WordsCleared {
+    pub audience: bool,
+    pub stream: bool,
+}
+
+impl WordsCleared {
+    #[must_use]
+    pub fn is_none(&self) -> bool {
+        *self == Self::default()
+    }
+
+    /// Cleared off each screen that either clears.
+    #[must_use]
+    pub fn or(self, other: Self) -> Self {
+        Self {
+            audience: self.audience || other.audience,
+            stream: self.stream || other.stream,
+        }
+    }
+}
+
 /// What each screen shows.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
 #[serde(deny_unknown_fields)]
@@ -99,6 +123,10 @@ pub struct Look {
     /// The languages the stage screen shows.
     #[serde(default, skip_serializing_if = "Languages::is_both")]
     pub stage_languages: Languages,
+    /// The screens the live slide's words are cleared off. The next slide put up shows its words
+    /// again.
+    #[serde(default, skip_serializing_if = "WordsCleared::is_none")]
+    pub words_cleared: WordsCleared,
 }
 
 /// Changes part of the look; a screen left out keeps what it shows.
@@ -115,6 +143,10 @@ pub struct SetLook {
     pub audience_languages: Option<Languages>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub stage_languages: Option<Languages>,
+    /// Clears the live slide's words off the audience or stream screen until the next slide goes
+    /// up, or puts them back. Left out, naming a screen's layers puts back that screen's words.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub words_cleared: Option<WordsCleared>,
 }
 
 impl Look {
@@ -126,6 +158,24 @@ impl Look {
             stage: change.stage.unwrap_or(self.stage),
             audience_languages: change.audience_languages.unwrap_or(self.audience_languages),
             stage_languages: change.stage_languages.unwrap_or(self.stage_languages),
+            words_cleared: change.words_cleared.unwrap_or(WordsCleared {
+                audience: self.words_cleared.audience && change.audience.is_none(),
+                stream: self.words_cleared.stream && change.stream.is_none(),
+            }),
+        }
+    }
+
+    /// The look as the screens draw it, without the slide's words while they are cleared.
+    #[must_use]
+    pub fn drawn(self) -> Self {
+        let words = |layers: Layers, cleared: bool| Layers {
+            slide: layers.slide && !cleared,
+            ..layers
+        };
+        Self {
+            audience: words(self.audience, self.words_cleared.audience),
+            stream: words(self.stream, self.words_cleared.stream),
+            ..self
         }
     }
 }
@@ -251,6 +301,24 @@ pub struct Transitions {
 }
 
 impl Transitions {
+    /// Each that moves as a dissolve in its own time, for a change under words that stay put.
+    #[must_use]
+    pub fn dissolving(self) -> Self {
+        let soft = |transition: Transition| Transition {
+            kind: if transition.cuts() {
+                TransitionKind::Cut
+            } else {
+                TransitionKind::Dissolve
+            },
+            ..transition
+        };
+        Self {
+            audience: soft(self.audience),
+            stream: soft(self.stream),
+            ..self
+        }
+    }
+
     #[must_use]
     pub fn of(self, screen: MovingScreen) -> Transition {
         match screen {
@@ -527,7 +595,10 @@ impl OutputFit {
                 "an output's scale is {SCALE_MIN} to {SCALE_MAX} percent"
             ));
         }
-        if self.x.abs() > SHIFT_MAX || self.y.abs() > SHIFT_MAX {
+        if [self.x, self.y]
+            .into_iter()
+            .any(|shift| !(-SHIFT_MAX..=SHIFT_MAX).contains(&shift))
+        {
             return Some(format!(
                 "an output's picture moves at most {SHIFT_MAX} pixels each way"
             ));
@@ -551,7 +622,7 @@ impl OutputFit {
         } = self.colour;
         if [brightness, contrast, saturation]
             .into_iter()
-            .any(|change| change.abs() > ADJUST_MAX)
+            .any(|change| !(-ADJUST_MAX..=ADJUST_MAX).contains(&change))
         {
             return Some(format!(
                 "an output's brightness, contrast and saturation change by at most {ADJUST_MAX} percent"
@@ -972,7 +1043,7 @@ pub(crate) fn add_paths(
             "summary": "Capture the stream screen as it looks now",
             "x-scope": "live:view",
             "x-cli": "frame --screen stream",
-            "parameters": [settled()],
+            "parameters": frame_queries(),
             "responses": {
                 "200": { "description": "The frame", "content": { "image/png": { "schema": png } } },
                 "default": problems,
@@ -989,16 +1060,25 @@ pub struct FrameQuery {
     /// engine answers `still_moving` rather than a picture holding both slides.
     #[serde(default)]
     pub settled: bool,
+    /// About how many pixels wide the picture will be shown, for one read again and again.
+    #[serde(default)]
+    pub width: Option<u32>,
 }
 
-/// The `settled` query a frame route takes, as the API document lists it.
+/// The queries a frame route takes, as the API document lists them.
 #[must_use]
-pub fn settled() -> Value {
-    json!({
+pub fn frame_queries() -> Value {
+    json!([{
         "name": "settled",
         "in": "query",
         "required": false,
         "description": "Only a screen that has finished moving to the live slide; while it still moves, the engine answers still_moving",
         "schema": { "type": "boolean", "default": false },
-    })
+    }, {
+        "name": "width",
+        "in": "query",
+        "required": false,
+        "description": "About how many pixels wide the picture will be shown. The engine may send a wider one, up to the screen's own size",
+        "schema": { "type": "integer", "format": "uint32", "minimum": 0 },
+    }])
 }

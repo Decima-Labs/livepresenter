@@ -5,6 +5,7 @@ use schemars::{JsonSchema, SchemaGenerator};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value, json};
 
+use crate::command::{Operation, Scope};
 use crate::record::RecordFeed;
 use crate::routes;
 
@@ -43,6 +44,26 @@ pub struct StreamStart {
     #[serde(default)]
     pub kbps: Option<u32>,
 }
+
+/// Ends the stream, as a macro's step.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize, JsonSchema)]
+#[serde(deny_unknown_fields)]
+pub struct StopStream {}
+
+pub(crate) const START_STREAM: Operation = Operation {
+    id: "live_start_stream",
+    path: "/v1/live/start-stream",
+    scope: Scope::LiveControl,
+    cli: "stream start",
+    summary: "Start streaming to the server kept, as a macro's step; a stream already going is left as it is",
+};
+pub(crate) const STOP_STREAM: Operation = Operation {
+    id: "live_stop_stream",
+    path: "/v1/live/stop-stream",
+    scope: Scope::LiveControl,
+    cli: "stream stop",
+    summary: "End the stream, as a macro's step; with none going there is nothing to do",
+};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
 #[serde(rename_all = "snake_case")]
@@ -112,7 +133,7 @@ pub(crate) fn add_paths(
             },
             "post": {
                 "operationId": "stream_start",
-                "summary": "Start streaming the audience or stream screen, with the mixed sound, to the server set",
+                "summary": "Start streaming the audience or stream screen, with only the sound LivePresenter plays (no microphone or sound desk), to the server set",
                 "x-scope": "live:control",
                 "x-cli": "stream start",
                 "requestBody": body(generator.subschema_for::<StreamStart>().to_value()),
@@ -127,13 +148,16 @@ pub(crate) fn add_paths(
             },
         }),
     );
+    let people_only = "Only a person's admin token may call this";
     paths.insert(
         routes::STREAM_DESTINATION.into(),
         json!({
             "put": {
                 "operationId": "stream_destination_set",
                 "summary": "Set the server to stream to and its stream key, which goes in the Keychain",
+                "description": people_only,
                 "x-scope": "admin",
+                "x-people-only": true,
                 "x-cli": "stream set",
                 "requestBody": body(generator.subschema_for::<StreamDestination>().to_value()),
                 "responses": ok("Where streams go now"),
@@ -141,7 +165,9 @@ pub(crate) fn add_paths(
             "delete": {
                 "operationId": "stream_destination_forget",
                 "summary": "Forget the server and remove its stream key from the Keychain",
+                "description": people_only,
                 "x-scope": "admin",
+                "x-people-only": true,
                 "x-cli": "stream forget",
                 "responses": ok("Nowhere to stream"),
             },

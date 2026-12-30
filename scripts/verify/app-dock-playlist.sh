@@ -9,6 +9,7 @@
 # its end; and that one of its items going live leaves it 220 px wide, while its rail button narrows it to a 44 px
 # rail of item numbers with the live item's dot, which the same button undoes.
 # Paths: ^crates/app/
+# Owns: ^crates/engine/src/server/media_routes\.rs$
 # Paths: ^crates/engine/src/(media\.rs|server/media_routes\.rs|songs\.rs|playlists\.rs|bibles(\.rs|/.*))$
 # Paths: ^crates/api/src/(library|songs|playlists)\.rs$
 # Paths: ^crates/cli/
