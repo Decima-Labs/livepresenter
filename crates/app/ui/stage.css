@@ -1,0 +1,7 @@
+.stagepage { margin: 0; background: var(--screen); color: var(--screen-ink); min-height: 100vh; }
+.stagecanvas { position: relative; width: 100vw; height: 56.25vw; max-height: 100vh; max-width: 177.78vh; margin: 0 auto; background: var(--screen); overflow: hidden; }
+.stagebox { position: absolute; box-sizing: border-box; overflow: hidden; display: flex; padding: var(--s-2); white-space: pre-wrap; }
+.stagebox.preview { padding: 0; background: var(--fit-pic); }
+.stagebox.preview img { width: 100%; height: 100%; object-fit: contain; }
+.stagebox.preview.fill img { object-fit: cover; }
+.stagebox .chord { color: var(--screen-hint); }
