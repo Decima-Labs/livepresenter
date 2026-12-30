@@ -2369,7 +2369,7 @@ impl PageDrawing {
             pipeline,
             mix,
             cut,
-            over: make("page copy pipeline", wgpu::BlendState::REPLACE),
+            over: make("page copy pipeline", "fs_main", wgpu::BlendState::REPLACE),
             layout,
             sampler,
         }
