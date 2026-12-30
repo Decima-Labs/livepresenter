@@ -292,22 +292,26 @@ pub(super) async fn timecode(shared: &Shared, at: TimelineTimecode, turn: &Turn)
             }
         }
         if !inner.transport.playing {
-            drop(inner);
-            return answer(shared).await;
-        }
-        let last = inner.timecode_ms.unwrap_or(inner.transport.held_ms);
-        if at.position_ms < last && last - at.position_ms <= JITTER_MS {
-            if inner.pending_back.is_none() {
+            None
+        } else {
+            let last = inner.timecode_ms.unwrap_or(inner.transport.held_ms);
+            if at.position_ms < last
+                && last - at.position_ms <= JITTER_MS
+                && inner.pending_back.is_none()
+            {
                 inner.pending_back = Some(at.position_ms);
-                drop(inner);
-                return answer(shared).await;
+                None
+            } else {
+                inner.pending_back = None;
+                let back = at.position_ms < last;
+                inner.timecode_ms = Some(at.position_ms);
+                inner.transport.held_ms = at.position_ms;
+                Some(back)
             }
         }
-        inner.pending_back = None;
-        let back = at.position_ms < last;
-        inner.timecode_ms = Some(at.position_ms);
-        inner.transport.held_ms = at.position_ms;
-        back
+    };
+    let Some(back) = back else {
+        return answer(shared).await;
     };
     if back {
         return seek(
@@ -506,7 +510,7 @@ fn stop_held() {
 }
 
 fn clock_ms(shared: &Shared) -> u64 {
-    if !shared.speech_gpu
+    if shared.headless
         && let Ok(path) = std::env::var(CLOCK_ENV)
         && let Ok(text) = std::fs::read_to_string(path)
         && let Ok(ms) = text.trim().parse()

@@ -226,6 +226,7 @@ struct Shared {
     ndi: Arc<Ndi>,
     /// The sound that goes out with the picture over NDI and DeckLink, and to a recording.
     bus: Arc<crate::audio::Bus>,
+    headless: bool,
     themes: Arc<Themes>,
     songs: Arc<Songs>,
     bibles: Arc<Bibles>,
@@ -303,6 +304,7 @@ pub fn spawn(
         allowed_hosts: [format!("127.0.0.1:{port}"), format!("localhost:{port}")].into(),
         openapi: livepresenter_api::openapi::document().to_string().into(),
         bus: crate::audio::Bus::new(config.ndi.clone(), config.decklink.feed(), config.taps),
+        headless: !config.speech_gpu,
         decklink: Arc::new(config.decklink),
         ndi: Arc::new(config.ndi),
         themes: Arc::new(config.themes),
