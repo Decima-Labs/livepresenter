@@ -235,6 +235,7 @@ pub fn bring(
     for (file, lists) in lists {
         run.playlists(file, lists);
     }
+    run.themes_and_stage(folder, &found);
     Ok(run.said)
 }
 
@@ -273,6 +274,7 @@ fn from_workspace(
         );
     }
     run.playlists("Playlists".to_owned(), lists);
+    run.workspace_themes_and_stage(&workspace);
     Ok(run.said)
 }
 
@@ -544,12 +546,159 @@ impl<'a> Run<'a> {
             self.progress.playlists_done.fetch_add(1, Ordering::Relaxed);
         }
     }
+
+    fn themes_and_stage(&mut self, folder: &Path, found: &Found) {
+        for path in &found.themes {
+            let file = relative(folder, path);
+            let name = path
+                .parent()
+                .and_then(Path::file_name)
+                .and_then(|name| name.to_str())
+                .unwrap_or("Theme");
+            let landed = theme_bytes(self, name, file_bytes(path));
+            self.said.push(Brought::from(file, landed));
+        }
+        for path in &found.stages {
+            let file = relative(folder, path);
+            self.stage_bytes(file, file_bytes(path));
+        }
+        leftover(self, "macro", &found.macros, folder);
+        leftover(self, "screen setup", &found.screens, folder);
+    }
+
+    fn workspace_themes_and_stage(&mut self, workspace: &Workspace) {
+        match workspace.themes() {
+            Ok(themes) => {
+                for (name, bytes) in themes {
+                    let landed = theme_bytes(self, &name, bytes);
+                    self.said
+                        .push(Brought::from(format!("Themes/{name}"), landed));
+                }
+            }
+            Err(said) => self
+                .said
+                .push(Brought::from("Themes".to_owned(), Err(said))),
+        }
+        match workspace.stages() {
+            Ok(stages) => {
+                for (name, bytes) in stages {
+                    self.stage_bytes(format!("Stage/{name}"), bytes);
+                }
+            }
+            Err(said) => self.said.push(Brought::from("Stage".to_owned(), Err(said))),
+        }
+        match workspace.leftovers() {
+            Ok(lines) => {
+                for (file, said) in lines {
+                    self.said
+                        .push(Brought::from(file, Ok(Came::with(&said, Vec::new()))));
+                }
+            }
+            Err(said) => self
+                .said
+                .push(Brought::from("Library".to_owned(), Err(said))),
+        }
+    }
+
+    fn stage_bytes(&mut self, file: String, bytes: Result<Vec<u8>, String>) {
+        let landed = bytes.and_then(|bytes| {
+            let layouts = super::read_stage_document(&bytes).map_err(|error| error.to_string())?;
+            let mut said = Vec::new();
+            for read in &layouts {
+                said.push(store_stage(self, read)?);
+            }
+            Ok(Came::with(&said.join(". "), Vec::new()))
+        });
+        self.said.push(Brought::from(file, landed));
+    }
+}
+
+fn leftover(run: &mut Run<'_>, noun: &str, paths: &[PathBuf], folder: &Path) {
+    if paths.is_empty() {
+        return;
+    }
+    let names: Vec<String> = paths.iter().map(|path| relative(folder, path)).collect();
+    let shown: Vec<&str> = names.iter().map(String::as_str).collect();
+    run.said.push(Brought::from(
+        noun.to_owned(),
+        Ok(Came::with(
+            &format!(
+                "Left out {}",
+                super::counted(
+                    names.len(),
+                    noun,
+                    " LivePresenter cannot bring over yet",
+                    &shown
+                )
+            ),
+            vec![super::counted(
+                names.len(),
+                noun,
+                " LivePresenter cannot bring over yet",
+                &shown,
+            )],
+        )),
+    ));
+}
+
+fn theme_bytes(run: &mut Run<'_>, name: &str, bytes: Result<Vec<u8>, String>) -> Landed {
+    let bytes = bytes?;
+    if bytes.starts_with(b"PK") {
+        return Err("it is a zipped theme bundle this version doesn't unpack".to_owned());
+    }
+    let read = super::read_theme(&bytes, name).map_err(|error| error.to_string())?;
+    let held = run.client.themes().map_err(|error| error.to_string())?;
+    if held.themes.iter().any(|theme| theme.id == read.theme.id) {
+        return Ok(Came::already(format!(
+            "{} is already in Themes, so it was left as it is",
+            read.theme.name.as_str()
+        )));
+    }
+    let theme = run
+        .client
+        .theme_import(&read.theme)
+        .map_err(|error| error.to_string())?;
+    Ok(Came::with(
+        &format!("Added {} to Themes", theme.name.as_str()),
+        read.left_out,
+    ))
+}
+
+fn store_stage(run: &mut Run<'_>, read: &super::StageRead) -> Result<String, String> {
+    let held = run
+        .client
+        .stage_layouts()
+        .map_err(|error| error.to_string())?;
+    if held
+        .layouts
+        .iter()
+        .any(|layout| layout.id == read.layout.id)
+    {
+        return Ok(format!(
+            "{} is already in stage layouts, so it was left as it is",
+            read.layout.name.as_str()
+        ));
+    }
+    let layout = run
+        .client
+        .stage_layout_add(&read.layout)
+        .map_err(|error| error.to_string())?;
+    let added = format!("Added {} to stage layouts", layout.name.as_str());
+    Ok(if read.left_out.is_empty() {
+        added
+    } else {
+        format!("{added}. Left out {}", read.left_out.join("; "))
+    })
 }
 
 #[derive(Default)]
 struct Found {
     songs: Vec<PathBuf>,
     playlists: Vec<PathBuf>,
+    themes: Vec<PathBuf>,
+    stages: Vec<PathBuf>,
+    macros: Vec<PathBuf>,
+    screens: Vec<PathBuf>,
     /// The media files under the folder by their lowercased name.
     media: HashMap<String, Vec<PathBuf>>,
 }
@@ -704,7 +853,16 @@ fn walk(
                 .map(str::to_lowercase);
             match extension.as_deref() {
                 Some("pro" | "pro6") => found.songs.push(path),
+                Some("protheme") => found.themes.push(path),
                 None if in_playlists => found.playlists.push(path),
+                None if name == "Theme" => found.themes.push(path),
+                None if name == "Stage" => found.stages.push(path),
+                None if name == "Macros"
+                    || path.components().any(|part| part.as_os_str() == "Macros") =>
+                {
+                    found.macros.push(path);
+                }
+                None if name == "Workspace" || name == "Screens" => found.screens.push(path),
                 _ if is_media(&path) => {
                     let same_name = found.media.entry(name.to_lowercase()).or_default();
                     same_name.push(path);

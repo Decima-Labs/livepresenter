@@ -17,6 +17,7 @@ use super::playlists::{ProItem, ProPlaylist, is_media, url_path};
 use crate::playlists::PLAYLISTS_MAX;
 
 const DATABASE: &str = "workspace-v1.sqlite3";
+type KindDocs = Vec<(String, Result<Vec<u8>, String>)>;
 /// The largest presentation in a real library of three hundred is 1.5 MB.
 const SNAPSHOT_MAX_BYTES: usize = 32 << 20;
 const WORKSPACES_MAX: usize = 100;
@@ -177,6 +178,67 @@ impl Workspace {
             )
             .map_err(unreadable)?;
         document(&snapshot)
+    }
+
+    pub fn themes(&self) -> Result<KindDocs, String> {
+        self.kind_docs("Theme", theme_pro)
+    }
+
+    pub fn stages(&self) -> Result<KindDocs, String> {
+        self.kind_docs("Stage", stage_pro)
+    }
+
+    pub fn leftovers(&self) -> Result<Vec<(String, String)>, String> {
+        let mut found = Vec::new();
+        for kind in ["Macro", "Macros", "ProPresenterScreen", "Workspace"] {
+            for (name, _) in self.kind_docs(kind, |_| Vec::new())? {
+                found.push((
+                    format!("{kind}/{name}"),
+                    format!("Left out 1 {kind} LivePresenter cannot bring over yet: {name}"),
+                ));
+            }
+        }
+        Ok(found)
+    }
+
+    fn kind_docs(&self, kind: &str, write: fn(&LoroValue) -> Vec<u8>) -> Result<KindDocs, String> {
+        let mut statement = self
+            .db
+            .prepare(
+                "SELECT core_path, snapshot, availability, byte_count FROM workspace_streams \
+                 WHERE kind = ?1 AND scope = 0 ORDER BY core_path",
+            )
+            .map_err(unreadable)?;
+        let rows = statement
+            .query_map([kind], |row| {
+                Ok((
+                    row.get::<_, Option<String>>(0)?,
+                    row.get::<_, Option<Vec<u8>>>(1)?,
+                    row.get::<_, i64>(2)?,
+                    row.get::<_, i64>(3)?,
+                ))
+            })
+            .map_err(unreadable)?;
+        let mut found = Vec::new();
+        for row in rows {
+            let (path, snapshot, availability, bytes) = row.map_err(unreadable)?;
+            let name = path
+                .as_deref()
+                .and_then(|path| path.rsplit('/').next())
+                .unwrap_or(kind)
+                .to_owned();
+            let body = if availability != 0 {
+                Err(NOT_HERE.to_owned())
+            } else if usize::try_from(bytes).map_or(true, |bytes| bytes > SNAPSHOT_MAX_BYTES) {
+                Err(TOO_BIG.to_owned())
+            } else if let Some(snapshot) = snapshot {
+                document(&snapshot).map(|root| write(&root))
+            } else {
+                Err("it's damaged, so ProPresenter's copy couldn't be read".to_owned())
+            };
+            found.push((name, body));
+        }
+        Ok(found)
     }
 
     /// Every playlist in the workspace's playlist library, in its order.
@@ -558,6 +620,61 @@ const PRESENTATION: Schema = &[
     ),
     ("transition", 18, Message(TRANSITION)),
     ("slide_show_duration", 20, Double),
+];
+
+fn theme_pro(root: &LoroValue) -> Vec<u8> {
+    let mut fields = Vec::new();
+    for slide in list(at(root, "slides")) {
+        let mut body = Vec::new();
+        if let Some(base) = at(slide, "base_slide") {
+            body.extend(put(1, Message(SLIDE), base));
+        }
+        if let Some(name) = at(slide, "name") {
+            body.extend(put(2, Text, name));
+        }
+        fields.push(delimited(3, &joined(body)));
+    }
+    joined(fields)
+}
+
+fn stage_pro(root: &LoroValue) -> Vec<u8> {
+    let mut fields = Vec::new();
+    for layout in list(at(root, "layouts")) {
+        let mut body = Vec::new();
+        if let Some(name) = at(layout, "name") {
+            body.extend(put(2, Text, name));
+        }
+        if let Some(slide) = at(layout, "slide") {
+            body.extend(put(3, Message(STAGE_SLIDE), slide));
+        }
+        fields.push(delimited(2, &joined(body)));
+    }
+    joined(fields)
+}
+
+const DATA_LINK: Schema = &[
+    ("timer_text", 3, Message(&[])),
+    ("clock_text", 4, Message(&[])),
+    (
+        "slide_text",
+        10,
+        Message(&[("source_slide", 1, Whole), ("source_option", 2, Whole)]),
+    ),
+    ("stage_message", 11, Message(&[])),
+    ("video_countdown", 12, Message(&[])),
+    (
+        "playlist_item",
+        18,
+        Message(&[("playlist_item_source", 1, Whole)]),
+    ),
+];
+const STAGE_ELEMENT: Schema = &[
+    ("element", 1, Message(ELEMENT)),
+    ("data_links", 6, Message(DATA_LINK)),
+];
+const STAGE_SLIDE: Schema = &[
+    ("elements", 1, Message(STAGE_ELEMENT)),
+    ("size", 6, Message(SIZE)),
 ];
 
 /// A presentation's `.pro` bytes. The workspace keeps its groups as a tree whose leaves are

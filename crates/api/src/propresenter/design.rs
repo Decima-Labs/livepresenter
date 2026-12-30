@@ -242,6 +242,12 @@ pub(super) fn canvas_of(width: f64, height: f64) -> Canvas {
     }
 }
 
+pub(super) fn look_of_slide(bytes: &[u8]) -> Result<Look, ProError> {
+    let mut look = Look::default();
+    slide(bytes, &mut look)?;
+    Ok(look)
+}
+
 fn slide(bytes: &[u8], look: &mut Look) -> Result<(), ProError> {
     let mut size = (f64::from(CANVAS_WIDTH), f64::from(CANVAS_HEIGHT));
     let mut draws = false;
