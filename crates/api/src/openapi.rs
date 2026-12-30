@@ -78,6 +78,7 @@ pub fn document() -> Value {
     add_commands(&mut paths, &mut generator, &state_ok);
     add_auth(&mut paths, &mut generator, &problems);
     add_resources(&mut paths, &mut generator, &problems);
+    crate::playlist_templates::add_paths(&mut paths, &mut generator, &problems);
     paths.insert(
         routes::AUDIENCE_FRAME.into(),
         json!({ "get": {

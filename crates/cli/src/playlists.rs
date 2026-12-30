@@ -5,7 +5,8 @@ use clap::Subcommand;
 use livepresenter_api::ThemeId;
 use livepresenter_api::client::Client;
 use livepresenter_api::command::{Command, LiveCmd, ShowCue};
-use livepresenter_api::library::{Cue, Label, Playlist, PlaylistId, PlaylistPlace};
+use livepresenter_api::library::{Cue, Label, Playlist, PlaylistId, PlaylistPlace, TemplateId};
+use livepresenter_api::playlist_templates::{PlaylistTemplate, TemplateSave, TemplateUse};
 use livepresenter_api::playlists::{
     PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistName, PlaylistReplace, PlaylistTheme,
 };
@@ -83,6 +84,37 @@ pub enum PlaylistAction {
     /// the library lacks; what the library already holds is kept as it is. It names the timers,
     /// macros and Bibles the playlist uses that this Mac lacks
     Import { file: PathBuf },
+    /// Playlist templates: save a service's running order and start a new playlist from it
+    #[command(subcommand)]
+    Template(TemplateAction),
+}
+
+#[derive(Debug, Subcommand)]
+pub enum TemplateAction {
+    /// List the playlist templates as JSON
+    List,
+    /// Print one playlist template as JSON
+    Show { id: String },
+    /// Save a template from a JSON file, such as one `playlist template show` printed
+    Create { file: PathBuf },
+    /// Save a playlist as a template, copying its items
+    Save {
+        playlist: String,
+        id: String,
+        /// The template's name; the playlist's name when left out
+        name: Option<String>,
+    },
+    /// Start a new playlist from a template, copying its items
+    Use {
+        template: String,
+        id: String,
+        name: String,
+        /// The folder the Playlists shelf groups the new playlist under
+        #[arg(long)]
+        folder: Option<String>,
+    },
+    /// Delete a playlist template; playlists made from it stay
+    Delete { id: String },
 }
 
 pub fn run(action: PlaylistAction, client: &Client) -> Result<String> {
@@ -175,6 +207,50 @@ pub fn run(action: PlaylistAction, client: &Client) -> Result<String> {
             return Ok(serde_json::to_string(&client.playlist_import(opened)?)?);
         }
         PlaylistAction::Export { .. } => unreachable!("exported above"),
+        PlaylistAction::Template(action) => return template(action, client),
+    })?)
+}
+
+fn template(action: TemplateAction, client: &Client) -> Result<String> {
+    let id = |id: String| TemplateId::try_from(id).map_err(anyhow::Error::from);
+    let playlist = |id: String| PlaylistId::try_from(id).map_err(anyhow::Error::from);
+    Ok(serde_json::to_string(&match action {
+        TemplateAction::List => return Ok(serde_json::to_string(&client.playlist_templates()?)?),
+        TemplateAction::Show { id: name } => client.playlist_template(&id(name)?)?,
+        TemplateAction::Create { file } => {
+            let bytes =
+                std::fs::read(&file).with_context(|| format!("reading {}", file.display()))?;
+            let template: PlaylistTemplate = serde_json::from_slice(&bytes)
+                .context("the file isn't a playlist template LivePresenter can keep")?;
+            client.playlist_template_create(&template)?
+        }
+        TemplateAction::Save {
+            playlist: from,
+            id: name,
+            name: title,
+        } => client.playlist_template_save(
+            &playlist(from)?,
+            &TemplateSave {
+                id: id(name)?,
+                name: title.map(Label::try_from).transpose()?,
+            },
+        )?,
+        TemplateAction::Use {
+            template,
+            id: name,
+            name: title,
+            folder,
+        } => {
+            return Ok(serde_json::to_string(&client.playlist_template_use(
+                &id(template)?,
+                &TemplateUse {
+                    id: playlist(name)?,
+                    name: Label::try_from(title)?,
+                    folder: folder.map(Label::try_from).transpose()?,
+                },
+            )?)?);
+        }
+        TemplateAction::Delete { id: name } => client.playlist_template_delete(&id(name)?)?,
     })?)
 }
 

@@ -59,6 +59,7 @@ const app = {
   pollsSinceLibrary: 0,
   // Each shelf is null until it loads, then { list } or { fault }.
   library: { playlists: null, songs: null, bibles: null, media: null },
+  templates: [],
   // The media ids the library lacks that something still names, or null until the engine answers.
   missingMedia: null,
   timersDrawn: null,
@@ -1010,6 +1011,7 @@ function libraryMenu(at, shelf, id, lead = []) {
     ...lead,
     { head: name },
     ...(kind.rename ? [{ label: "Rename…", run: () => startRename(shelf, id) }] : []),
+    ...(shelf === "playlists" ? [{ label: "Save as template…", run: () => savePlaylistTemplate(id) }] : []),
     { label: "Delete", run: () => deleteFromLibrary(shelf, id) },
   ]);
 }
@@ -2454,7 +2456,7 @@ function renderShelf() {
   $("#newPlBtn").hidden = app.shelf !== "playlists";
   $("#newBinBtn").hidden = app.shelf !== "media";
   $("#importSndBtn").hidden = app.shelf !== "audio";
-  $("#newSvcBtn").hidden = app.shelf !== "playlists" || !shelfList("playlists").length;
+  $("#newSvcBtn").hidden = app.shelf !== "playlists" || (!shelfList("playlists").length && !(app.templates ?? []).length);
   if (app.shelf === "themes") {
     $("#shelf").replaceChildren(themeShelf());
     return;
@@ -3209,6 +3211,8 @@ async function readLibrary() {
   if (timers) app.timerNames = new Map(timers.timers.map((timer) => [timer.id, timer.name]));
   const macros = await invoke("macros").catch(() => null);
   if (macros) app.macroNames = new Map(macros.macros.map((made) => [made.id, made.name]));
+  const templates = await invoke("playlist_templates").catch(() => null);
+  if (templates) app.templates = templates.templates;
   // The library is read again every 15 polls; drawing every shelf afresh each time when nothing
   // changed grew the web view by about 300 MB an hour with 200 songs.
   const held = (list, gone, kept) => JSON.stringify([list, gone && [...gone], kept]);
@@ -3952,10 +3956,34 @@ function openServiceSheet() {
   renderServiceSheet();
 }
 
+async function savePlaylistTemplate(id) {
+  const playlist = named("playlists", id);
+  if (!playlist || locked() || app.link !== "up") return;
+  try {
+    const made = await invoke("playlist_template_save", { playlist: id, name: playlist.name });
+    app.templates = [...(app.templates ?? []).filter((template) => template.id !== made.id), made];
+    toast(`Saved ${made.name} as a template`);
+  } catch (fault) {
+    toast(fault);
+  }
+}
+
 function renderServiceSheet() {
   if (!$("#sheetService").open) return;
   const up = app.link === "up";
   const hasName = $("#svcName").value.trim() !== "";
+  const templates = app.templates ?? [];
+  $("#svcTemplates").replaceChildren(...templates.map((template) => {
+    const start = el("button", { className: "btn sm", type: "button", disabled: !up || !hasName }, "Start");
+    start.addEventListener("click", () => startFromTemplate(template));
+    const n = template.items.length;
+    const line = el("div", {},
+      el("div", { className: "grow" }, el("div", { className: "k" }, template.name), el("div", { className: "v" }, `Template, ${n} item${n === 1 ? "" : "s"}`)),
+      start);
+    line.dataset.template = template.id;
+    return line;
+  }));
+  $("#svcTemplates").hidden = templates.length === 0;
   $("#svcList").replaceChildren(...shelfList("playlists").map((playlist) => {
     const copy = el("button", { className: "btn sm", type: "button", disabled: !up || !hasName }, "Copy");
     copy.addEventListener("click", () => copyPlaylist(playlist));
@@ -3981,6 +4009,21 @@ async function copyPlaylist(playlist) {
   $("#sheetService").close();
   storePlaylist(made);
   toast(`Made ${made.name} from ${playlist.name}`);
+}
+
+async function startFromTemplate(template) {
+  const name = $("#svcName").value.trim();
+  if (!name) return;
+  let made;
+  try {
+    made = await invoke("playlist_template_use", { template: template.id, name, folder: template.folder ?? null });
+  } catch (fault) {
+    sheetError($("#svcErr"), fault);
+    return;
+  }
+  $("#sheetService").close();
+  storePlaylist(made);
+  toast(`Made ${made.name} from ${template.name}`);
 }
 
 // A new playlist goes where the volunteer is working: the folder of the playlist last open, or the one folder

@@ -43,6 +43,10 @@ pub enum ProblemCode {
     PlaylistExists,
     PlaylistLibraryFull,
     PlaylistStoreFailed,
+    TemplateNotFound,
+    TemplateExists,
+    TemplateLibraryFull,
+    TemplateStoreFailed,
     MediaExists,
     MediaFull,
     MediaUnreadable,
@@ -164,6 +168,7 @@ impl ProblemCode {
             | Self::SlideNotFound
             | Self::LastSlide
             | Self::PlaylistNotFound
+            | Self::TemplateNotFound
             | Self::MessageNotFound
             | Self::TimerNotFound
             | Self::MacroNotFound
@@ -186,6 +191,8 @@ impl ProblemCode {
             | Self::SongLibraryFull
             | Self::PlaylistExists
             | Self::PlaylistLibraryFull
+            | Self::TemplateExists
+            | Self::TemplateLibraryFull
             | Self::MediaExists
             | Self::MediaFull
             | Self::BibleExists
@@ -246,6 +253,7 @@ impl ProblemCode {
             | Self::ThemeStoreFailed
             | Self::SongStoreFailed
             | Self::PlaylistStoreFailed
+            | Self::TemplateStoreFailed
             | Self::MediaStoreFailed
             | Self::BibleStoreFailed
             | Self::MessageStoreFailed
@@ -372,6 +380,11 @@ impl ProblemCode {
             Self::PlaylistNotFound => "No playlist has that id",
             Self::PlaylistExists => "A playlist already has that id; nothing was changed",
             Self::PlaylistStoreFailed => "The playlists couldn't be saved; nothing was changed",
+            Self::TemplateNotFound => "No playlist template has that id",
+            Self::TemplateExists => "A playlist template already has that id; nothing was changed",
+            Self::TemplateStoreFailed => {
+                "The playlist templates couldn't be saved; nothing was changed"
+            }
             Self::MediaExists => "A media item already has that id; nothing was changed",
             Self::MediaFull => "The media library holds as many items as it can; delete one first",
             Self::MediaUnreadable => "The file isn't a video or image LivePresenter can read",
@@ -462,6 +475,7 @@ impl ProblemCode {
             | Self::SyncStoreFailed => self.sync_title(),
             Self::SongLibraryFull
             | Self::PlaylistLibraryFull
+            | Self::TemplateLibraryFull
             | Self::MediaNotMissing
             | Self::MediaArriving
             | Self::PlaceholderCue
@@ -488,6 +502,9 @@ impl ProblemCode {
             }
             Self::PlaylistLibraryFull => {
                 "There are as many playlists as there can be; delete one first"
+            }
+            Self::TemplateLibraryFull => {
+                "There are as many playlist templates as there can be; delete one first"
             }
             Self::MediaNotMissing => {
                 "That media item is in the library; only a missing one is relinked"

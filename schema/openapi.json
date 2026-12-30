@@ -6771,6 +6771,54 @@
         ],
         "type": "object"
       },
+      "PlaylistTemplate": {
+        "additionalProperties": false,
+        "properties": {
+          "folder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Label"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "$ref": "#/components/schemas/TemplateId"
+          },
+          "items": {
+            "items": {
+              "$ref": "#/components/schemas/Cue"
+            },
+            "type": "array"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "items"
+        ],
+        "type": "object"
+      },
+      "PlaylistTemplateList": {
+        "additionalProperties": false,
+        "properties": {
+          "templates": {
+            "items": {
+              "$ref": "#/components/schemas/PlaylistTemplate"
+            },
+            "type": "array"
+          }
+        },
+        "required": [
+          "templates"
+        ],
+        "type": "object"
+      },
       "PlaylistTheme": {
         "additionalProperties": false,
         "description": "Sets every song and passage in a playlist in one theme, or gives each back its own when\n`theme` is left out; media and other items are left as they are.",
@@ -6956,6 +7004,10 @@
           "playlist_exists",
           "playlist_library_full",
           "playlist_store_failed",
+          "template_not_found",
+          "template_exists",
+          "template_library_full",
+          "template_store_failed",
           "media_exists",
           "media_full",
           "media_unreadable",
@@ -10330,6 +10382,59 @@
             "type": "object"
           }
         ]
+      },
+      "TemplateId": {
+        "description": "The id of a playlist template, such as sunday-morning",
+        "pattern": "^[a-z0-9][a-z0-9-]{0,63}$",
+        "type": "string"
+      },
+      "TemplateSave": {
+        "additionalProperties": false,
+        "properties": {
+          "id": {
+            "$ref": "#/components/schemas/TemplateId"
+          },
+          "name": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Label"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id"
+        ],
+        "type": "object"
+      },
+      "TemplateUse": {
+        "additionalProperties": false,
+        "properties": {
+          "folder": {
+            "anyOf": [
+              {
+                "$ref": "#/components/schemas/Label"
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "id": {
+            "$ref": "#/components/schemas/PlaylistId"
+          },
+          "name": {
+            "$ref": "#/components/schemas/Label"
+          }
+        },
+        "required": [
+          "id",
+          "name"
+        ],
+        "type": "object"
       },
       "TextEffects": {
         "additionalProperties": false,
@@ -13814,6 +13919,211 @@
         "x-scope": "library:read"
       }
     },
+    "/v1/library/playlist-templates": {
+      "get": {
+        "operationId": "playlist_templates",
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaylistTemplateList"
+                }
+              }
+            },
+            "description": "The playlist templates"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "List the playlist templates a new service can start from",
+        "x-cli": "playlist template list",
+        "x-scope": "library:read"
+      },
+      "post": {
+        "operationId": "playlist_template_create",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaylistTemplate"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaylistTemplate"
+                }
+              }
+            },
+            "description": "The template as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Save a playlist template; one with the id of a template already there is refused",
+        "x-cli": "playlist template create",
+        "x-scope": "library:write"
+      }
+    },
+    "/v1/library/playlist-templates/{id}": {
+      "delete": {
+        "operationId": "playlist_template_delete",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TemplateId"
+            }
+          },
+          {
+            "description": "Delete it even while something stored uses it; without this, that is refused as in_use, naming what does",
+            "in": "query",
+            "name": "anyway",
+            "required": false,
+            "schema": {
+              "type": "boolean"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaylistTemplate"
+                }
+              }
+            },
+            "description": "The template that was deleted"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Delete a playlist template; playlists made from it stay",
+        "x-cli": "playlist template delete",
+        "x-scope": "library:write"
+      },
+      "get": {
+        "operationId": "playlist_template",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TemplateId"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaylistTemplate"
+                }
+              }
+            },
+            "description": "The template"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Read one playlist template",
+        "x-cli": "playlist template show",
+        "x-scope": "library:read"
+      }
+    },
+    "/v1/library/playlist-templates/{id}/playlist": {
+      "post": {
+        "operationId": "playlist_template_use",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/TemplateId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplateUse"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Playlist"
+                }
+              }
+            },
+            "description": "The playlist as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Start a new playlist from a template, copying its items",
+        "x-cli": "playlist template use",
+        "x-scope": "library:write"
+      }
+    },
     "/v1/library/playlists": {
       "get": {
         "operationId": "playlists",
@@ -14339,6 +14649,56 @@
         },
         "summary": "Give a playlist a new name",
         "x-cli": "playlist rename",
+        "x-scope": "library:write"
+      }
+    },
+    "/v1/library/playlists/{id}/template": {
+      "post": {
+        "operationId": "playlist_template_save",
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "required": true,
+            "schema": {
+              "$ref": "#/components/schemas/PlaylistId"
+            }
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/TemplateSave"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaylistTemplate"
+                }
+              }
+            },
+            "description": "The template as stored"
+          },
+          "default": {
+            "content": {
+              "application/problem+json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Problem"
+                }
+              }
+            },
+            "description": "RFC 9457 problem details"
+          }
+        },
+        "summary": "Save a playlist as a template, copying its items",
+        "x-cli": "playlist template save",
         "x-scope": "library:write"
       }
     },

@@ -11,11 +11,14 @@ use crate::bible::{BibleHits, BibleImport, BibleImported, BibleLookup, BibleSear
 use crate::layouts::{Layout, LayoutList};
 use crate::library::{
     BibleId, BibleList, BibleSummary, Cue, Label, MediaId, MediaList, MediaSummary, Playlist,
-    PlaylistId, PlaylistList, SlideList, SongId, SongList,
+    PlaylistId, PlaylistList, SlideList, SongId, SongList, TemplateId,
 };
 use crate::library::{LayoutId, LookId, MacroId, MessageId, StageLayoutId, TimerId};
 use crate::macros::{Macro, MacroList};
 use crate::messages::{Message, MessageList};
+use crate::playlist_templates::{
+    PlaylistTemplate, PlaylistTemplateList, TemplateSave, TemplateUse,
+};
 use crate::playlists::{PlaylistAdd, PlaylistFolder, PlaylistMove, PlaylistReplace, PlaylistTheme};
 use crate::propresenter::ProImport;
 use crate::screen_looks::{ScreenLook, ScreenLookList};
@@ -1197,6 +1200,50 @@ impl Client {
         self.post_json(
             &routes::PLAYLIST_NAME.replace("{id}", &id.to_string()),
             name,
+        )
+    }
+
+    pub fn playlist_templates(&self) -> Result<PlaylistTemplateList, ClientError> {
+        self.get_json(routes::PLAYLIST_TEMPLATES)
+    }
+
+    pub fn playlist_template(&self, id: &TemplateId) -> Result<PlaylistTemplate, ClientError> {
+        self.get_json(&routes::PLAYLIST_TEMPLATE.replace("{id}", &id.to_string()))
+    }
+
+    pub fn playlist_template_create(
+        &self,
+        template: &PlaylistTemplate,
+    ) -> Result<PlaylistTemplate, ClientError> {
+        self.post_json(routes::PLAYLIST_TEMPLATES, template)
+    }
+
+    pub fn playlist_template_delete(
+        &self,
+        id: &TemplateId,
+    ) -> Result<PlaylistTemplate, ClientError> {
+        self.delete_json(&routes::PLAYLIST_TEMPLATE.replace("{id}", &id.to_string()))
+    }
+
+    pub fn playlist_template_save(
+        &self,
+        playlist: &PlaylistId,
+        save: &TemplateSave,
+    ) -> Result<PlaylistTemplate, ClientError> {
+        self.post_json(
+            &routes::PLAYLIST_TEMPLATE_SAVE.replace("{id}", &playlist.to_string()),
+            save,
+        )
+    }
+
+    pub fn playlist_template_use(
+        &self,
+        template: &TemplateId,
+        used: &TemplateUse,
+    ) -> Result<Playlist, ClientError> {
+        self.post_json(
+            &routes::PLAYLIST_TEMPLATE_USE.replace("{id}", &template.to_string()),
+            used,
         )
     }
 

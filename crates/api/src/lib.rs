@@ -34,6 +34,7 @@ pub mod openapi;
 #[cfg(feature = "client")]
 pub mod picture_folder;
 pub mod planning_center;
+pub mod playlist_templates;
 pub mod playlists;
 pub mod problem;
 pub mod propresenter;
@@ -136,6 +137,10 @@ pub mod routes {
     pub const PLAYLIST_NAME: &str = "/v1/library/playlists/{id}/name";
     pub const PLAYLIST_THEME: &str = "/v1/library/playlists/{id}/theme";
     pub const PLAYLIST_BUNDLE: &str = "/v1/library/playlists/{id}/bundle";
+    pub const PLAYLIST_TEMPLATES: &str = "/v1/library/playlist-templates";
+    pub const PLAYLIST_TEMPLATE: &str = "/v1/library/playlist-templates/{id}";
+    pub const PLAYLIST_TEMPLATE_SAVE: &str = "/v1/library/playlists/{id}/template";
+    pub const PLAYLIST_TEMPLATE_USE: &str = "/v1/library/playlist-templates/{id}/playlist";
     pub const BUNDLES: &str = "/v1/library/bundles";
     pub const USAGE: &str = "/v1/library/usage";
     pub const BIBLES: &str = "/v1/library/bibles";
@@ -205,6 +210,7 @@ pub mod home {
     pub const THEMES_FILE: &str = "themes.json";
     pub const SONGS_FILE: &str = "songs.json";
     pub const PLAYLISTS_FILE: &str = "playlists.json";
+    pub const PLAYLIST_TEMPLATES_FILE: &str = "playlist-templates.json";
     pub const USAGE_FILE: &str = "usage.json";
     pub const SONG_MERGES_FILE: &str = "song-merges.json";
     pub const MEDIA_FILE: &str = "media.json";
