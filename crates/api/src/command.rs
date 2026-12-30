@@ -14,6 +14,7 @@ use crate::screens::{self, ClearStageNote, Freeze, SetLook, SetTransition, Stage
 use crate::stage_layouts::{self, SetStageLayout};
 use crate::stream::{self, StopStream, StreamStart};
 use crate::theme::ThemeId;
+use crate::timelines::{TimelineLoop, TimelinePause, TimelinePlay, TimelineSeek, TimelineTimecode};
 use crate::timers::TimerRef;
 
 #[derive(
@@ -112,6 +113,11 @@ pub enum LiveCmd {
     StopRecording(StopRecording),
     StartStream(StreamStart),
     StopStream(StopStream),
+    TimelinePlay(TimelinePlay),
+    TimelinePause(TimelinePause),
+    TimelineSeek(TimelineSeek),
+    TimelineLoop(TimelineLoop),
+    TimelineTimecode(TimelineTimecode),
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize, JsonSchema)]
@@ -322,6 +328,41 @@ const SET_LOOP: Operation = Operation {
     cli: "live loop",
     summary: "Say whether the live video starts again when it ends, rather than stopping",
 };
+const TIMELINE_PLAY: Operation = Operation {
+    id: "live_timeline_play",
+    path: "/v1/live/timeline-play",
+    scope: Scope::LiveControl,
+    cli: "live timeline-play",
+    summary: "Play the live song's timeline from where it is, against its audio track, a free-running clock, or incoming timecode",
+};
+const TIMELINE_PAUSE: Operation = Operation {
+    id: "live_timeline_pause",
+    path: "/v1/live/timeline-pause",
+    scope: Scope::LiveControl,
+    cli: "live timeline-pause",
+    summary: "Hold the live song's timeline where it is",
+};
+const TIMELINE_SEEK: Operation = Operation {
+    id: "live_timeline_seek",
+    path: "/v1/live/timeline-seek",
+    scope: Scope::LiveControl,
+    cli: "live timeline-seek",
+    summary: "Move the live song's timeline to a time and put up the slide that belongs there",
+};
+const TIMELINE_LOOP: Operation = Operation {
+    id: "live_timeline_loop",
+    path: "/v1/live/timeline-loop",
+    scope: Scope::LiveControl,
+    cli: "live timeline-loop",
+    summary: "Say whether the live song's timeline starts again when it ends",
+};
+const TIMELINE_TIMECODE: Operation = Operation {
+    id: "live_timeline_timecode",
+    path: "/v1/live/timeline-timecode",
+    scope: Scope::LiveControl,
+    cli: "live timeline-timecode",
+    summary: "Drive the live song's timeline from an LTC or MTC position; hardware reading comes later",
+};
 
 impl Kind {
     #[must_use]
@@ -429,6 +470,11 @@ impl Kind {
                 cli: "macro run",
                 summary: "Run a stored macro's commands in order, stopping at the first that is refused",
             },
+            Self::Live(LiveKind::TimelinePlay) => TIMELINE_PLAY,
+            Self::Live(LiveKind::TimelinePause) => TIMELINE_PAUSE,
+            Self::Live(LiveKind::TimelineSeek) => TIMELINE_SEEK,
+            Self::Live(LiveKind::TimelineLoop) => TIMELINE_LOOP,
+            Self::Live(LiveKind::TimelineTimecode) => TIMELINE_TIMECODE,
         }
     }
 
@@ -473,6 +519,13 @@ impl Kind {
                 LiveKind::StopRecording => LiveCmd::StopRecording(serde_json::from_str(body)?),
                 LiveKind::StartStream => LiveCmd::StartStream(serde_json::from_str(body)?),
                 LiveKind::StopStream => LiveCmd::StopStream(serde_json::from_str(body)?),
+                LiveKind::TimelinePlay => LiveCmd::TimelinePlay(serde_json::from_str(body)?),
+                LiveKind::TimelinePause => LiveCmd::TimelinePause(serde_json::from_str(body)?),
+                LiveKind::TimelineSeek => LiveCmd::TimelineSeek(serde_json::from_str(body)?),
+                LiveKind::TimelineLoop => LiveCmd::TimelineLoop(serde_json::from_str(body)?),
+                LiveKind::TimelineTimecode => {
+                    LiveCmd::TimelineTimecode(serde_json::from_str(body)?)
+                }
             }),
         })
     }
@@ -513,6 +566,11 @@ impl Kind {
             Self::Live(LiveKind::StopRecording) => generator.subschema_for::<StopRecording>(),
             Self::Live(LiveKind::StartStream) => generator.subschema_for::<StreamStart>(),
             Self::Live(LiveKind::StopStream) => generator.subschema_for::<StopStream>(),
+            Self::Live(LiveKind::TimelinePlay) => generator.subschema_for::<TimelinePlay>(),
+            Self::Live(LiveKind::TimelinePause) => generator.subschema_for::<TimelinePause>(),
+            Self::Live(LiveKind::TimelineSeek) => generator.subschema_for::<TimelineSeek>(),
+            Self::Live(LiveKind::TimelineLoop) => generator.subschema_for::<TimelineLoop>(),
+            Self::Live(LiveKind::TimelineTimecode) => generator.subschema_for::<TimelineTimecode>(),
         }
     }
 }

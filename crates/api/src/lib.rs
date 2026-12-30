@@ -52,6 +52,7 @@ pub mod stage_layouts;
 pub mod stream;
 pub mod sync;
 pub mod theme;
+pub mod timelines;
 pub mod timers;
 pub mod usage;
 pub mod xml;
@@ -494,6 +495,8 @@ pub struct State {
     /// The last macro an item or slide set off that didn't finish; absent while all have.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub macro_stopped: Option<macros::MacroStopped>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub timeline: Option<timelines::TimelineReading>,
 }
 
 impl State {

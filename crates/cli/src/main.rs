@@ -449,6 +449,26 @@ enum LiveAction {
     },
     /// Print what is live
     Status,
+    TimelinePlay,
+    TimelinePause,
+    TimelineSeek {
+        position_ms: u64,
+    },
+    TimelineLoop {
+        #[arg(value_enum)]
+        switch: Switch,
+    },
+    TimelineTimecode {
+        position_ms: u64,
+        #[arg(value_enum)]
+        source: TimecodeArg,
+    },
+}
+
+#[derive(Debug, Clone, Copy, clap::ValueEnum)]
+enum TimecodeArg {
+    Ltc,
+    Mtc,
 }
 
 #[derive(Debug, Clone, Copy, clap::ValueEnum)]
@@ -905,24 +925,13 @@ fn live(action: LiveAction, client: &Client) -> Result<String> {
         | LiveAction::Seek { .. }
         | LiveAction::Loop { .. }
         | LiveAction::Freeze
-        | LiveAction::Unfreeze) => {
-            let command = Command::Live(match action {
-                LiveAction::Next => LiveCmd::Next(Next {}),
-                LiveAction::Back => LiveCmd::Back(Back {}),
-                LiveAction::Play => LiveCmd::Play(Play {}),
-                LiveAction::Pause => LiveCmd::Pause(Pause {}),
-                LiveAction::Stop => LiveCmd::Stop(Stop {}),
-                LiveAction::Seek { position_ms } => LiveCmd::Seek(Seek { position_ms }),
-                LiveAction::Loop { switch, soft } => LiveCmd::SetLoop(SetLoop {
-                    on: matches!(switch, Switch::On),
-                    soft,
-                }),
-                LiveAction::Freeze => LiveCmd::Freeze(Freeze {}),
-                _ => LiveCmd::Unfreeze(Unfreeze {}),
-            });
-            serde_json::to_string(&client.send(&command)?)?
-        }
+        | LiveAction::Unfreeze) => transport_live(&action, client)?,
         LiveAction::Status => serde_json::to_string(&client.state()?)?,
+        action @ (LiveAction::TimelinePlay
+        | LiveAction::TimelinePause
+        | LiveAction::TimelineSeek { .. }
+        | LiveAction::TimelineLoop { .. }
+        | LiveAction::TimelineTimecode { .. }) => timeline_live(&action, client)?,
         LiveAction::Background { media } => {
             let media = media.map(MediaId::try_from).transpose()?;
             let command = Command::Live(LiveCmd::SetBackground(SetBackground { media }));
@@ -961,6 +970,54 @@ fn backup(action: BackupAction, client: &Client) -> Result<String> {
             },
         )?)?,
     })
+}
+
+fn transport_live(action: &LiveAction, client: &Client) -> Result<String> {
+    let command = Command::Live(match action {
+        LiveAction::Next => LiveCmd::Next(Next {}),
+        LiveAction::Back => LiveCmd::Back(Back {}),
+        LiveAction::Play => LiveCmd::Play(Play {}),
+        LiveAction::Pause => LiveCmd::Pause(Pause {}),
+        LiveAction::Stop => LiveCmd::Stop(Stop {}),
+        LiveAction::Seek { position_ms } => LiveCmd::Seek(Seek {
+            position_ms: *position_ms,
+        }),
+        LiveAction::Loop { switch, soft } => LiveCmd::SetLoop(SetLoop {
+            on: matches!(switch, Switch::On),
+            soft: *soft,
+        }),
+        LiveAction::Freeze => LiveCmd::Freeze(Freeze {}),
+        _ => LiveCmd::Unfreeze(Unfreeze {}),
+    });
+    Ok(serde_json::to_string(&client.send(&command)?)?)
+}
+
+fn timeline_live(action: &LiveAction, client: &Client) -> Result<String> {
+    use livepresenter_api::timelines::{
+        TimecodeSource, TimelineLoop, TimelinePause, TimelinePlay, TimelineSeek, TimelineTimecode,
+    };
+    let command = Command::Live(match action {
+        LiveAction::TimelinePlay => LiveCmd::TimelinePlay(TimelinePlay {}),
+        LiveAction::TimelinePause => LiveCmd::TimelinePause(TimelinePause {}),
+        LiveAction::TimelineSeek { position_ms } => LiveCmd::TimelineSeek(TimelineSeek {
+            position_ms: *position_ms,
+        }),
+        LiveAction::TimelineLoop { switch } => LiveCmd::TimelineLoop(TimelineLoop {
+            on: matches!(switch, Switch::On),
+        }),
+        LiveAction::TimelineTimecode {
+            position_ms,
+            source,
+        } => LiveCmd::TimelineTimecode(TimelineTimecode {
+            position_ms: *position_ms,
+            source: match source {
+                TimecodeArg::Ltc => TimecodeSource::Ltc,
+                TimecodeArg::Mtc => TimecodeSource::Mtc,
+            },
+        }),
+        _ => bail!("that isn't a timeline command"),
+    });
+    Ok(serde_json::to_string(&client.send(&command)?)?)
 }
 
 /// What to change: the settings `given` that aren't null, and each of `clear` as null, which puts it

@@ -103,6 +103,7 @@ mod stage_layout_routes;
 mod stage_routes;
 mod stream_routes;
 mod sync_routes;
+mod timeline;
 mod timer_routes;
 mod touches;
 
@@ -1809,7 +1810,7 @@ async fn state(axum::extract::State(shared): axum::extract::State<Shared>) -> Re
         Ok(state) => {
             let audio = Some(audio_routes::now(&shared))
                 .filter(|now| now.playing.is_some() || now.output_lost || now.video_output_lost);
-            Json(State { audio, ..state }).into_response()
+            Json(timeline::with_reading(&shared, State { audio, ..state })).into_response()
         }
         Err(response) => response,
     }
@@ -2562,6 +2563,11 @@ async fn perform_beside(shared: &Shared, command: LiveCmd, turn: &Turn) -> Respo
         | LiveCmd::StopRecording(_)
         | LiveCmd::StartStream(_)
         | LiveCmd::StopStream(_) => capture(shared, command, turn).await,
+        LiveCmd::TimelinePlay(_) => timeline::play(shared).await,
+        LiveCmd::TimelinePause(_) => timeline::pause(shared).await,
+        LiveCmd::TimelineSeek(to) => timeline::seek(shared, to).await,
+        LiveCmd::TimelineLoop(set) => timeline::set_loop(shared, &set).await,
+        LiveCmd::TimelineTimecode(at) => timeline::timecode(shared, at).await,
     }
 }
 
@@ -2757,7 +2763,8 @@ async fn perform_now(shared: &Shared, command: Command, turn: Turn) -> Response 
             {
                 shared.songs.log_use(&song);
             }
-            if let Some((cue, from)) = track {
+            timeline::attach(&shared, &state.live);
+            if let Some((cue, from)) = track.filter(|_| !timeline::armed(&shared)) {
                 backing::start(&shared, cue, from).await;
             }
             // While following, the main starts the timer and this Mac's carries on from its.
