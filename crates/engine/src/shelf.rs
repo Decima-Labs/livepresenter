@@ -258,7 +258,8 @@ where
     }
 
     fn snapshot(&self) -> Result<Vec<u8>> {
-        file_bytes(&self.read().items)
+        let items = self.read().items.clone();
+        file_bytes(&items)
     }
 
     fn check(&self, bytes: &[u8]) -> Result<()> {
