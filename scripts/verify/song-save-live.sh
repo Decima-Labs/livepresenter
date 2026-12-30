@@ -46,16 +46,18 @@ note() { printf '%s %s\n' "$(date +%H:%M:%S)" "$*" | tee -a "$log" >&2; }
 ok() { note "ok   $*"; }
 fail() { note "FAIL $*"; failures=$((failures + 1)); }
 limited() {
-  local secs="$1" pid code
+  local secs="$1" pid watchdog code target
   shift
   "$@" &
   pid=$!
-  if ! wait_for --within "$secs" "the step to finish" "! kill -0 $pid 2> /dev/null"; then
-    stop_pid "$pid"
-    return 1
-  fi
+  target=$pid
+  (
+    wait_for --within "$secs" "the step to finish" "! kill -0 $target 2> /dev/null" || kill "$target" 2> /dev/null
+  ) > /dev/null 2>&1 &
+  watchdog=$!
   wait "$pid"
   code=$?
+  stop_pid "$watchdog"
   return "$code"
 }
 cleanup() {
