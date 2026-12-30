@@ -2547,6 +2547,7 @@ async fn perform_beside(shared: &Shared, command: LiveCmd, turn: &Turn) -> Respo
                 Err(response) => *response,
             }
         }
+        LiveCmd::SendMidi(send) => send_midi(shared, send).await,
         LiveCmd::StartTimer(on) => timer_routes::start(shared, &on.timer).await,
         LiveCmd::StopTimer(on) => timer_routes::run(shared, &on.timer, TimerOp::Stop).await,
         LiveCmd::ResetTimer(on) => timer_routes::run(shared, &on.timer, TimerOp::Reset).await,
@@ -2721,6 +2722,7 @@ async fn perform_now(shared: &Shared, command: Command, turn: Turn) -> Response 
     };
     let track = backing::wanted(&shared, &live).await;
     let due = cue_macros::due(&shared, &live).await;
+    let midi = cue_macros::midi_due(&shared, &live).await;
     let counts = match &live {
         Live::Cue {
             cue: Cue::Timer { timer, .. },
@@ -2772,6 +2774,7 @@ async fn perform_now(shared: &Shared, command: Command, turn: Turn) -> Response 
             if let Some(media) = backdrop.filter(|_| !carried) {
                 play_backdrop(&shared, media).await;
             }
+            cue_macros::offer_midi(&shared, midi);
             Box::pin(set_off(&shared, state, autoplay, due, input, turn)).await
         }
         Err(response) => response,
@@ -3141,6 +3144,17 @@ async fn play(shared: Shared, turn: OwnedMutexGuard<()>) -> Response {
         tracing::error!(%error, "starting a video stopped");
         problem(ProblemCode::MediaStoreFailed, "see the engine log")
     })
+}
+
+async fn send_midi(shared: &Shared, send: livepresenter_api::midi_send::SendMidi) -> Response {
+    let fallback = shared.midi.get().output;
+    if let Err(why) = shared.midi_seen.out().enqueue(&send, fallback.as_deref()) {
+        return problem(ProblemCode::InvalidRequest, &why);
+    }
+    match ask(&shared.proxy, None, UserEvent::State).await {
+        Ok(state) => Json::<State>(state).into_response(),
+        Err(response) => response,
+    }
 }
 
 async fn play_now(shared: &Shared) -> Response {

@@ -86,3 +86,52 @@ pub(super) async fn fire(shared: &Shared, due: Vec<MacroId>, turn: Turn) -> Opti
     }
     ask(&shared.proxy, None, UserEvent::State).await.ok()
 }
+
+pub(super) async fn midi_due(
+    shared: &Shared,
+    live: &Live,
+) -> Vec<livepresenter_api::midi_send::SendMidi> {
+    let Live::Cue {
+        cue: Cue::Song {
+            song, arrangement, ..
+        },
+        index,
+        ..
+    } = live
+    else {
+        return Vec::new();
+    };
+    if STEPPING.try_with(|()| ()).is_ok() || shared.follow.mode() == crate::follow::Mode::Following
+    {
+        return Vec::new();
+    }
+    let sends = shared.songs.midi_at(song, arrangement.as_ref(), *index);
+    if sends.is_empty() {
+        return Vec::new();
+    }
+    let Ok(was) = ask(&shared.proxy, None, UserEvent::State).await else {
+        return Vec::new();
+    };
+    let same_slide = match &was.live {
+        Live::Cue {
+            cue: was,
+            index: at,
+            ..
+        } if was.same_item(match live {
+            Live::Cue { cue, .. } => cue,
+            _ => return Vec::new(),
+        }) =>
+        {
+            at == index
+        }
+        _ => false,
+    };
+    if same_slide { Vec::new() } else { sends }
+}
+
+pub(super) fn offer_midi(shared: &Shared, sends: Vec<livepresenter_api::midi_send::SendMidi>) {
+    let fallback = shared.midi.get().output;
+    for send in sends {
+        shared.midi_seen.out().offer(&send, fallback.as_deref());
+    }
+}

@@ -22,6 +22,7 @@ mod media;
 mod merge;
 mod messages;
 mod midi;
+mod midi_out;
 mod ndi;
 mod openlyrics;
 mod output_window;

@@ -29,6 +29,7 @@ pub mod lower_thirds;
 pub mod macros;
 pub mod messages;
 pub mod midi;
+pub mod midi_send;
 pub mod network;
 pub mod openapi;
 #[cfg(feature = "client")]

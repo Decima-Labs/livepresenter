@@ -29,6 +29,7 @@ http-body-util = { version = "0.1", features = ["channel"] }
 jiff = "1"
 libloading = "0.9"
 loro = { version = "1.20", default-features = false }
+midir = "0.11"
 miniz_oxide = "0.9"
 hayro = "0.9"
 png = "0.18"

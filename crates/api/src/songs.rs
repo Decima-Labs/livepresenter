@@ -12,6 +12,7 @@ use sha2::{Digest, Sha256};
 use crate::SlideText;
 use crate::layouts::Items;
 use crate::library::{Label, MacroId, MediaId, SongId, SongSummary};
+use crate::midi_send::{SLIDE_SENDS_MAX, SlideMidi};
 use crate::screens::{NoteText, Transition};
 use crate::theme::{Rgb, ThemeId};
 
@@ -82,6 +83,8 @@ pub enum SongError {
     Notes,
     #[error("a slide's macro names one of its section's slides, counted from 0, once")]
     Macros,
+    #[error("a slide's MIDI send names one of its section's slides, counted from 0")]
+    Midi,
     #[error("a switched-off slide names one of its section's slides, counted from 0, once")]
     Off,
 }
@@ -105,6 +108,7 @@ impl SongError {
             Self::Labels,
             Self::Notes,
             Self::Macros,
+            Self::Midi,
             Self::Off,
         ]
         .iter()
@@ -204,6 +208,8 @@ pub struct Section {
     /// Slides that run a stored macro each time they go live, such as starting the sermon timer.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub macros: Vec<SlideMacro>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub midi: Vec<SlideMidi>,
     /// Slides switched off, counted from 0: kept in the song, stepped over by Next, Back and an
     /// advancing item, and not put live from the app.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
@@ -278,6 +284,7 @@ impl Section {
             labels: Vec::new(),
             notes: Vec::new(),
             macros: Vec::new(),
+            midi: Vec::new(),
             off: Vec::new(),
         }
     }
@@ -326,6 +333,12 @@ impl Section {
             .iter()
             .find(|own| usize::from(own.slide) == slide)
             .map(|own| &own.r#macro)
+    }
+
+    pub fn slide_midi(&self, slide: usize) -> impl Iterator<Item = &SlideMidi> {
+        self.midi
+            .iter()
+            .filter(move |own| usize::from(own.slide) == slide)
     }
 
     /// Whether the section's `slide`th slide is switched off.
@@ -652,6 +665,13 @@ impl TryFrom<SongFields> for Song {
                 (
                     once(section.macros.iter().map(|own| own.slide), count),
                     SongError::Macros,
+                ),
+                (
+                    section.midi.len() <= count.saturating_mul(SLIDE_SENDS_MAX)
+                        && section.midi.iter().all(|own| {
+                            usize::from(own.slide) < count && own.send.fault().is_none()
+                        }),
+                    SongError::Midi,
                 ),
                 (once(section.off.iter().copied(), count), SongError::Off),
             ];

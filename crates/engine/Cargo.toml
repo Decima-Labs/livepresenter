@@ -25,6 +25,7 @@ glyphon.workspace = true
 hmac.workspace = true
 jiff.workspace = true
 http-body-util.workspace = true
+midir.workspace = true
 miniz_oxide.workspace = true
 native-tls = "0.2"
 hayro.workspace = true

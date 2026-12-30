@@ -4619,6 +4619,7 @@ const MACRO_STEP_KINDS = [
   { type: "set_look", label: "Set look", needs: "layers" },
   // Screen + cut/dissolve (and the other Live column styles), as Screens' Transition popover sends.
   { type: "set_transition", label: "Set transition", needs: "screen" },
+  { type: "send_midi", label: "Send MIDI", needs: "midi" },
 ];
 
 function macroStepKind(type) {
@@ -4678,6 +4679,14 @@ function stepCommand(step) {
   if (kind.needs === "screen") {
     command.screen = step.screen;
     Object.assign(command, moveOf(step.move) ?? {});
+  }
+  if (kind.needs === "midi") {
+    command.kind = step.kind ?? "note_on";
+    command.channel = step.channel ?? 1;
+    if (command.kind === "mmc") command.mmc = step.mmc ?? "play";
+    else command.number = step.number ?? 0;
+    if (command.kind === "note_on" || command.kind === "control") command.value = step.value ?? 127;
+    if (step.device) command.device = step.device;
   }
   if (kind.needs === "layer") {
     // Match LiveCmd ClearLayers: `"all"`, or a one-layer list for slide / media / audio.
@@ -4787,6 +4796,17 @@ function renderMacroDraft() {
       row.append(
         el("div", { className: "grow" }, el("div", { className: "small" }, "Audience"), layersFor("audience")),
         el("div", { className: "grow" }, el("div", { className: "small" }, "Stream"), layersFor("stream")));
+    } else if (picks === "midi") {
+      const kind = el("select", { className: "input" },
+        ...[["note_on", "Note on"], ["note_off", "Note off"], ["program", "Program change"], ["control", "Control change"], ["mmc", "MMC"]].map(([value, label]) => {
+          const option = el("option", { value }, label);
+          if ((step.kind ?? "note_on") === value) option.selected = true;
+          return option;
+        }));
+      const number = el("input", { className: "input", type: "number", min: "0", max: "127", value: step.number ?? 60 });
+      kind.addEventListener("change", () => { step.kind = kind.value; $("#macSave").disabled = app.link !== "up" || !macroDraftReady(); });
+      number.addEventListener("input", () => { step.number = Number(number.value); $("#macSave").disabled = app.link !== "up" || !macroDraftReady(); });
+      row.append(kind, number);
     } else if (picks) {
       const picked = step.timer ?? step.message ?? step.look ?? step.layout ?? step.media ?? (step.show && cuePlaceId(step.show)) ?? step.loop ?? step.screen ?? step.layers;
       const listed = macroPicks(picks);
@@ -4989,6 +5009,12 @@ async function addMacroStep() {
   if (kind.needs === "screen") {
     step.screen = "audience";
     step.move = "dissolve:500";
+  }
+  if (kind.needs === "midi") {
+    step.kind = "note_on";
+    step.channel = 1;
+    step.number = 60;
+    step.value = 127;
   }
   app.macDraft.steps = [...app.macDraft.steps, step];
   app.drawn.macros = "";
@@ -5496,7 +5522,7 @@ function openEditor(shown) {
     background: song.background ?? null,
     transpose: song.transpose ?? 0,
     follow: !song.unfollowed,
-    sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()), translation: s.translation ?? "", looks: slideSlots(s, "looks", "items"), labels: slideSlots(s, "labels", "label"), notes: slideSlots(s, "notes", "note"), fires: slideSlots(s, "macros", "macro"), move: s.transition ?? null, moves: slideSlots(s, "transitions", "transition"), offs: s.text.split("\n\n").filter((chunk) => chunk.trim()).map((_, i) => (s.off ?? []).includes(i) || null), color: s.color ?? null })),
+    sections: song.sections.map((s) => ({ id: s.id, slides: s.text.split("\n\n").filter((chunk) => chunk.trim()), translation: s.translation ?? "", looks: slideSlots(s, "looks", "items"), labels: slideSlots(s, "labels", "label"), notes: slideSlots(s, "notes", "note"), fires: slideSlots(s, "macros", "macro"), midi: slideSlots(s, "midi", "send"), move: s.transition ?? null, moves: slideSlots(s, "transitions", "transition"), offs: s.text.split("\n\n").filter((chunk) => chunk.trim()).map((_, i) => (s.off ?? []).includes(i) || null), color: s.color ?? null })),
     arrangement: song.arrangement ?? null,
     arrangements: (song.arrangements ?? []).map((named) => ({ name: named.name, order: [...named.order] })),
     arrEdit: null,
@@ -5545,13 +5571,13 @@ function slideSlots(section, list, field) {
 }
 
 // What each slide has of its own besides its words, kept in step with them as slides come and go.
-const SLIDE_OWN = ["looks", "labels", "moves", "offs", "notes", "fires", "keys"];
+const SLIDE_OWN = ["looks", "labels", "moves", "offs", "notes", "fires", "midi", "keys"];
 
 // A slide's key names it while the editor is open, however slides move around it; a copy gets its own.
 let slideKeys = 0;
 
 function editRows(e = app.edit) {
-  return e.sections.flatMap((s, si) => s.slides.map((text, i) => ({ id: s.id, at: [si, i], text, label: s.labels?.[i] ?? null, note: s.notes?.[i] ?? null, fire: s.fires?.[i] ?? null, off: Boolean(s.offs?.[i]), key: s.keys?.[i] })));
+  return e.sections.flatMap((s, si) => s.slides.map((text, i) => ({ id: s.id, at: [si, i], text, label: s.labels?.[i] ?? null, note: s.notes?.[i] ?? null, fire: s.fires?.[i] ?? null, midi: s.midi?.[i] ?? null, off: Boolean(s.offs?.[i]), key: s.keys?.[i] })));
 }
 
 function editedSong(e) {
@@ -5559,13 +5585,13 @@ function editedSong(e) {
   const sections = e.sections
     .map((s) => {
       // Each slide keeps its own boxes, label and transition as emptied slides drop out before it.
-      const kept = s.slides.map((t, i) => ({ text: t.trim().replace(/\n\s*\n/g, "\n"), items: s.looks?.[i], label: s.labels?.[i], note: s.notes?.[i], macro: s.fires?.[i], transition: s.moves?.[i], off: s.offs?.[i] })).filter((k) => k.text);
+      const kept = s.slides.map((t, i) => ({ text: t.trim().replace(/\n\s*\n/g, "\n"), items: s.looks?.[i], label: s.labels?.[i], note: s.notes?.[i], macro: s.fires?.[i], send: s.midi?.[i], transition: s.moves?.[i], off: s.offs?.[i] })).filter((k) => k.text);
       const own = (field) => {
         const list = kept.flatMap((k, slide) => (k[field] ? [{ slide, [field]: k[field] }] : []));
         return list.length ? list : undefined;
       };
       const off = kept.flatMap((k, slide) => (k.off ? [slide] : []));
-      return { id: s.id, text: kept.map((k) => k.text).join("\n\n"), translation: s.translation?.trim() || undefined, looks: own("items"), labels: own("label"), notes: own("note"), macros: own("macro"), transition: s.move || undefined, transitions: own("transition"), off: off.length ? off : undefined, color: s.color || undefined };
+      return { id: s.id, text: kept.map((k) => k.text).join("\n\n"), translation: s.translation?.trim() || undefined, looks: own("items"), labels: own("label"), notes: own("note"), macros: own("macro"), midi: own("send"), transition: s.move || undefined, transitions: own("transition"), off: off.length ? off : undefined, color: s.color || undefined };
     })
     .filter((s) => s.text)
     .map((s) => ({ ...s, theme: e.song.sections.find((o) => o.id === s.id)?.theme, chords: keptChords(e.song, s.id, s.text) }));
@@ -5998,6 +6024,13 @@ function renderEditor() {
   if (document.activeElement !== $("#edNote")) $("#edNote").value = here?.note ?? "";
   if (document.activeElement !== $("#edOpNote")) $("#edOpNote").value = e.song.notes ?? "";
   macroOptions($("#edMacro"), here?.fire);
+  const midi = here?.midi;
+  if (document.activeElement !== $("#edMidiKind")) $("#edMidiKind").value = midi?.kind ?? "";
+  if (document.activeElement !== $("#edMidiNumber")) $("#edMidiNumber").value = midi?.number ?? "";
+  if (document.activeElement !== $("#edMidiChannel")) $("#edMidiChannel").value = midi?.channel ?? "";
+  if (document.activeElement !== $("#edMidiValue")) $("#edMidiValue").value = midi?.value ?? "";
+  if (document.activeElement !== $("#edMidiMmc")) $("#edMidiMmc").value = midi?.mmc ?? "play";
+  $("#edMidiKind").disabled = $("#edMidiNumber").disabled = $("#edMidiChannel").disabled = $("#edMidiValue").disabled = $("#edMidiMmc").disabled = !here;
   const hereSection = here ? e.sections[here.at[0]] : null;
   const own = hereSection?.moves?.[here.at[1]] ?? null;
   $("#edGroupMoveHead").textContent = here ? `Transition for every ${sectionLabel(here.id)} slide` : "Transition";
@@ -6133,7 +6166,7 @@ function moveSlides(id) {
   let to = e.sections.find((s) => s.id === id);
   const taken = takeSlides(e, ats);
   if (!to) {
-    to = { id, slides: [], looks: [], labels: [], moves: [], offs: [], notes: [], fires: [] };
+    to = { id, slides: [], looks: [], labels: [], moves: [], offs: [], notes: [], fires: [], midi: [] };
     e.sections.push(to);
     if (e.arrangement?.length) e.arrangement = [...e.arrangement, id];
   }
@@ -10704,7 +10737,7 @@ async function midiSave(triggers, map = app.midi.status.propresenter_map ?? null
   renderMidi();
   const kept = triggers === app.midi.status.triggers;
   try {
-    app.midi.status = await invoke("midi_set", { triggers: { triggers, propresenter_map: map } });
+    app.midi.status = await invoke("midi_set", { triggers: { triggers, propresenter_map: map, output: app.midi.status.output ?? undefined } });
     if (!kept) $("#midiNumber").value = $("#midiChannel").value = "";
   } catch (fault) {
     app.midi.error = fault;
@@ -10772,6 +10805,12 @@ function renderMidi() {
   if (!status) return;
   const devices = status.devices;
   $("#midiDevices").textContent = !devices.length ? "No MIDI device on this Mac" : `Listening to ${devices.join(", ")}`;
+  const outs = status.outputs ?? [];
+  const pick = $("#midiOut");
+  if (pick && document.activeElement !== pick) {
+    pick.replaceChildren(el("option", { value: "" }, "No output"), ...outs.map((name) => el("option", { value: name }, name)));
+    pick.value = status.output ?? "";
+  }
   const heard = status.heard;
   $("#midiHeard").textContent = !heard ? "Press a pad or key to see what it sends." : `Last heard: ${midiWords(heard)} from ${heard.device}` + (heard.macro ? `, which ran ${heard.macro}` : "");
   $("#midiLearn").hidden = !heard;
@@ -11953,6 +11992,30 @@ $("#edOpNote").addEventListener("input", () => {
   saveEdit();
 });
 // A slide's macro, such as starting the sermon timer, runs in the engine each time the slide goes live.
+function saveSlideMidi() {
+  const e = app.edit;
+  const [si, i] = e.at;
+  const section = e.sections[si];
+  if (!section) return;
+  remember(e);
+  const kind = $("#edMidiKind").value;
+  (section.midi ??= [])[i] = !kind ? null : {
+    kind,
+    channel: $("#edMidiChannel").value === "" ? 1 : Number($("#edMidiChannel").value),
+    number: $("#edMidiNumber").value === "" ? 0 : Number($("#edMidiNumber").value),
+    value: $("#edMidiValue").value === "" ? undefined : Number($("#edMidiValue").value),
+    mmc: kind === "mmc" ? $("#edMidiMmc").value : undefined,
+  };
+  saveEdit();
+}
+for (const id of ["edMidiKind", "edMidiNumber", "edMidiChannel", "edMidiValue", "edMidiMmc"]) {
+  $(`#${id}`).addEventListener("change", saveSlideMidi);
+}
+$("#midiOut")?.addEventListener("change", () => {
+  if (!app.midi?.status) return;
+  app.midi.status.output = $("#midiOut").value || undefined;
+  midiSave(app.midi.status.triggers, app.midi.status.propresenter_map ?? null);
+});
 $("#edMacro").addEventListener("change", () => {
   const e = app.edit;
   const [si, i] = e.at;
