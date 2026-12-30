@@ -3,6 +3,7 @@
 # Paths: ^crates/engine/
 # Paths: ^crates/cli/
 # Paths: ^crates/api/src/(timelines|songs|command|lib)\.rs$
+# Paths: ^crates/app/ui/timelines\.js$
 set -uo pipefail
 export LIVEPRESENTER_HEADLESS=1
 usage="usage: scripts/verify/timelines.sh [--bin <dir>]: starts the engine on a scratch home with a controlled clock and checks timeline firing, seek, loop, timecode, edits and clock files"; bin="target/debug"
