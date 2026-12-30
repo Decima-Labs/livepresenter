@@ -11,6 +11,7 @@ use livepresenter_api::screens::Screens;
 use livepresenter_api::{ProblemCode, Scope, routes};
 
 use super::song_routes::refused;
+use super::touches::{Item, Stored, Touches, refusal};
 use super::{Access, Shared, guarded, object_body, problem, screens, stage_layout_routes};
 use crate::app::ScreenOp;
 use crate::shelf::StoreError;
@@ -21,12 +22,18 @@ type Id = Result<Path<String>, PathRejection>;
 
 pub(super) fn routes() -> Router<Shared> {
     let read = |route| guarded(Access::Scope(Scope::LibraryRead), route);
-    let write = |route| guarded(Access::Scope(Scope::LibraryWrite), route);
+    let write = |touches, route| guarded(Access::Library(touches), route);
     Router::new()
-        .route(routes::LOOKS, read(get(list)).merge(write(post(add))))
+        .route(
+            routes::LOOKS,
+            read(get(list)).merge(write(Touches::Body, post(add))),
+        )
         .route(
             routes::LOOK,
-            read(get(show)).merge(write(put(update).delete(remove))),
+            read(get(show)).merge(write(
+                Touches::Named(Stored::Look),
+                put(update).delete(remove),
+            )),
         )
 }
 
@@ -47,14 +54,21 @@ fn find(shared: &Shared, id: &LookId) -> Result<ScreenLook, Box<Response>> {
 }
 
 /// The look, if its id isn't a built-in look's and the stage layouts it uses are stored ones,
-/// so a mistyped id is caught when it is saved rather than when it is switched to.
+/// so a mistyped id is caught when it is saved rather than when it is switched to. One the stored look
+/// names already may have been deleted since, so the look can still be renamed or moved.
 fn keepable(shared: &Shared, look: ScreenLook) -> Result<ScreenLook, Box<Response>> {
     if let Some(fault) = look.fault() {
         return Err(Box::new(problem(ProblemCode::InvalidRequest, &fault)));
     }
+    let stored = shared.looks.find(&look.id);
+    let held = stored
+        .iter()
+        .flat_map(|was| [&was.stage_layout, &was.stage_two_layout]);
+    let held: Vec<_> = held.flatten().collect();
     for layout in [&look.stage_layout, &look.stage_two_layout]
         .into_iter()
         .flatten()
+        .filter(|id| !held.contains(id))
     {
         stage_layout_routes::find(shared, layout)?;
     }
@@ -150,7 +164,9 @@ async fn add(
     body: Body,
 ) -> Response {
     match object_body::<ScreenLook>(body).and_then(|look| keepable(&shared, look)) {
-        Ok(look) => logged(&caller, "added", shared.looks.add(look)),
+        Ok(look) => refusal(&shared, &caller, [Item::Look(look.id.clone())])
+            .await
+            .unwrap_or_else(|| logged(&caller, "added", shared.looks.add(look))),
         Err(response) => *response,
     }
 }
@@ -178,6 +194,7 @@ async fn update(
 async fn remove(
     State(shared): State<Shared>,
     Extension(caller): Extension<Caller>,
+    _: super::in_use::Unused,
     id: Id,
 ) -> Response {
     match look_id(id) {

@@ -10,7 +10,8 @@
 # the Mac's displays from a made-up list, puts it full screen on the projector picked, and says when that projector is
 # unplugged that nothing shows until it's back, and lists a display plugged in while the pane stays open; the stage
 # card's Shows on starts at Not shown and puts the stage screen
-# full screen on the display picked
+# full screen on the display picked; and that a card's controls stay the same ones, with the focus, as what's live and
+# the picture above them change
 # Owns: ^crates/engine/src/(layouts\.rs|server/layout_routes\.rs)$
 # Owns: ^crates/engine/src/server/identify_routes\.rs$
 # Paths: ^crates/engine/
@@ -55,13 +56,13 @@ read -r w h stage_lit < <(px stage-shown)
 
 ask cleared 'd.$("#clearWords").click();await d.until(s=>s.clearWords==="off");'"$(words_lit cleared "lit<${shown_lit:-0}/4")"
 read -r _ _ cleared_lit < <(px cleared)
-[ "$(status 's["screens"]["look"]["audience"]["slide"], s["screens"]["look"]["stream"]["slide"], s["screens"]["look"]["audience"]["media"]')" = '[false, false, true]' ] \
+[ "$(status 's["screens"]["look"]["words_cleared"], s["screens"]["look"]["audience"]["media"]')" = '[{"audience": true, "stream": true}, true]' ] \
   && [ "$(status 's["live"]["type"]')" = '"text"' ] && [[ "$(ui cleared whatson)" == *"words cleared"* ]] && [ "${cleared_lit:-0}" -lt $(( ${shown_lit:-0} / 4 )) ] \
   && ok "Clear words takes the words off the audience and stream screens, keeps what is live, and the overlay picture empties: $shown_lit to $cleared_lit lit pixels" \
   || fail "Clear words: engine $(status 's.get("screens")'), $cleared_lit lit, app $(cat "$evidence/cleared.json")"
 
 ask again 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"F2",bubbles:true,cancelable:true}));await d.hold(800)'
-[ "$(status 's["screens"]["look"]["audience"]["slide"]')" = false ] && ok "F2 again leaves the words off, as a clear only clears" || fail "F2 pressed twice: engine $(status 's.get("screens")')"
+[ "$(status 's["screens"]["look"]["words_cleared"]')" = '{"audience": true, "stream": true}' ] && ok "F2 again leaves the words off, as a clear only clears" || fail "F2 pressed twice: engine $(status 's.get("screens")')"
 ask back 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"z",bubbles:true,cancelable:true}));await d.until(s=>s.clearWords==="up")'
 [ -z "$(ui back error)" ] && [ "$(status 's.get("screens")')" = null ] && [[ "$(ui back whatson)" != *"words cleared"* ]] \
   && ok "Z puts the words back on every screen" || fail "Z for the words: engine $(status 's.get("screens")'), app $(cat "$evidence/back.json")"
@@ -89,8 +90,11 @@ ask room 'd.$("#lookRow [data-look=room]").click();await d.until(s=>s.looks==="r
 ask wordsonly 'd.$("#lookRow [data-look=words]").click();await d.until(s=>s.looks==="words")'
 [ "$(status '[sorted(k for k, v in s["screens"]["look"][screen].items() if v) for screen in ("audience", "stream")]')" = '[["lower_third", "message", "slide"], ["lower_third", "message", "slide"]]' ] \
   && ok "Words only leaves the slides, messages and lower thirds on both screens" || fail "Words only: engine $(status 's.get("screens")'), app $(cat "$evidence/wordsonly.json")"
-ask unmatched 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"F2",bubbles:true,cancelable:true}));await d.until(s=>s.clearWords==="off")'
-[ "$(ui unmatched looks)" = "" ] && ok "a look no preset matches, Words only with the slide cleared, presses none" || fail "the Looks row after F2: $(cat "$evidence/unmatched.json")"
+ask words-again 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"F2",bubbles:true,cancelable:true}));await d.until(s=>s.clearWords==="off");d.$("#lookRow [data-look=words]").click();await d.until(s=>s.clearWords==="up")'
+[ -z "$(ui words-again error)" ] && [ "$(ui words-again looks)" = words ] && ok "picking the look in use after F2 shows the words again" || fail "Words only after F2: engine $(status 's.get("screens")'), app $(cat "$evidence/words-again.json")"
+setup_to /dev/null "$cli" live look --audience message
+ask unmatched 'await d.until(s=>s.looks==="")'
+[ "$(ui unmatched looks)" = "" ] && ok "a look no preset matches presses none" || fail "the Looks row with only messages on: $(cat "$evidence/unmatched.json")"
 ask everything 'd.$("#lookRow [data-look=everything]").click();await d.until(s=>s.looks==="everything"&&s.clearWords==="up")'
 [ -z "$(ui everything error)" ] && [ "$(status 's.get("screens")')" = null ] \
   && ok "Everything puts every layer back on both screens" || fail "Everything: engine $(status 's.get("screens")'), app $(cat "$evidence/everything.json")"
@@ -101,6 +105,23 @@ ask mini 'd.$(".snav [data-pane=look]").click();d.$("[data-mode=run]").click();d
 ask card-fit 'await d.until(s=>s.cardFit.includes("stage"))'
 [[ "$(ui card-fit cardFit)" == *"stage fits"* && "$(ui card-fit cardFit)" != *spills* ]] \
   && ok "each screen's card shows its whole picture, scaled to the card: $(ui card-fit cardFit)" || fail "the screen cards' pictures: $(ui card-fit cardFit)"
+
+layer() { printf 'd.$("[data-screen=%s] [data-layer=%s]")' "$1" "$2"; }
+cleared="$(layer audience slide).getAttribute(\"aria-pressed\")"
+ask card-cleared 'document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"F2",bubbles:true,cancelable:true}));await d.until(()=>'"$cleared"'==="false");d.$("[data-screen=audience] [data-layer=props]").click();await d.until(()=>d.$("[data-screen=audience] [data-layer=props]").getAttribute("aria-pressed")==="false");if('"$cleared"'!=="false")throw new Error("turning props off showed the words")'
+ask card-words 'd.$("[data-screen=audience] [data-layer=slide]").click();await d.until(()=>'"$cleared"'==="true");d.$("[data-screen=audience] [data-layer=props]").click();await d.until(()=>d.$("[data-screen=audience] [data-layer=props]").getAttribute("aria-pressed")==="true")'
+[ -z "$(ui card-cleared error)$(ui card-words error)" ] && [ "$(status 's["screens"]["look"]["words_cleared"]')" = '{"audience": false, "stream": true}' ] \
+  && ok "after F2 the audience card shows its slides off, another layer's switch leaves them off, and its own shows the words again on that screen only" || fail "the audience card after F2: $(cat "$evidence/card-cleared.json") $(cat "$evidence/card-words.json"), engine $(status 's.get("screens")')"
+streamed="$(layer stream slide).getAttribute(\"aria-pressed\")"
+f2='document.body.dispatchEvent(new KeyboardEvent("keydown",{key:"F2",bubbles:true,cancelable:true}));'
+ask stream-only "$f2"'await d.until(()=>'"$cleared"'==="false"&&'"$streamed"'==="false");'"$(layer stream slide)"'.click();await d.until(()=>'"$streamed"'==="true");'"$(layer stream props)"'.click();await d.until(()=>'"$(layer stream props)"'.getAttribute("aria-pressed")==="false");if('"$cleared"'!=="false")throw new Error("the audience card shows its slides on")'
+stream_only="$(status '[(s["screens"]["look"][n]["slide"], s["screens"]["look"]["words_cleared"][n]) for n in ("audience", "stream")]')"
+ask stream-off "$(layer stream props)"'.click();await d.until(()=>'"$(layer stream props)"'.getAttribute("aria-pressed")==="true");'"$f2"'await d.until(()=>'"$streamed"'==="false")'
+[ -z "$(ui stream-only error)$(ui stream-off error)" ] && [ "$stream_only" = '[[true, true], [true, false]]' ] \
+  && [ "$(status 's["screens"]["look"]["words_cleared"]')" = '{"audience": true, "stream": true}' ] \
+  && ok "after F2 the stream card's slides switch puts the words back on the stream only, and F2 clears them there again" || fail "the stream card after F2: $stream_only, $(cat "$evidence/stream-only.json") $(cat "$evidence/stream-off.json"), engine $(status 's.get("screens")')"
+ask both-on "$(layer audience slide)"'.click();await d.until(()=>'"$cleared"'==="true");'"$(layer stream slide)"'.click();await d.until(()=>'"$streamed"'==="true")'
+[ "$(status 's.get("screens")')" = null ] || fail "each card's slides switched on again: engine $(status 's.get("screens")')"
 
 ask chords 'const pick=d.$("[data-screen=stage] select:not([data-shows-on])");const option=[...pick.options].find(o=>o.value==="chords");if(!option)throw new Error("no chords choice: "+[...pick.options].map(o=>o.value));pick.value="chords";pick.dispatchEvent(new Event("change"))'
 for _ in $(seq 50); do [ "$(status 's["screens"]["look"]["stage"]')" = '"chords"' ] && break; hold 0.2; done
@@ -131,5 +152,12 @@ setup_to "$scratch/displays.json" printf '[%s,%s]\n' "$mac" '{"id":"3","name":"S
 ask plugged-open "$on"'await d.until(()=>[...pick().options].some(o=>o.textContent==="Sanctuary TV"))'
 [ -z "$(ui plugged-open error)" ] && ok "a TV plugged in while Setup › Screens is open shows up in Shows on without leaving the pane" \
   || fail "a TV plugged in with Setup › Screens open: $(cat "$evidence/plugged-open.json")"
+ask in-use 'const pick=d.$("[data-screen=stage] [data-shows-on]"),frame=()=>d.$("[data-screen=stage] canvas.frame")?.dataset.frame;await d.until(()=>frame());pick.focus();const was=frame();d.report({tag:"in-use-ready"});await d.until(()=>frame()!==was);await d.hold(500);d.report({tag:"in-use-after",same:pick.isConnected,focus:document.activeElement===pick,on:document.activeElement.tagName})' &
+asked=$!
+wait_for "the stage card's list to be focused" 'grep -q "\"tag\":\"in-use-ready\"" "$report"'
+"$cli" live show "The second reading" > /dev/null 2>> "$log"
+wait "$asked"
+in_use=$(grep -m1 '"tag":"in-use-after"' "$report")
+[[ "$in_use" == *'"same":true,"focus":true'* ]] && ok "with something new live, the stage card's picture changes and its Shows on list stays in use" || fail "a screen card's list after what's live changed: $in_use $(ui in-use error)"
 
 finish

@@ -1,6 +1,8 @@
 //! Off a Mac there is no `ImageIO` to decode a phone photo yet, so every photo reads as one this
 //! process can't open and the engine refuses it rather than guess.
 
+pub fn load_heif_decoder() {}
+
 /// An opened JPEG or HEIF photo.
 #[derive(Debug)]
 pub struct Photo {

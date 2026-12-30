@@ -1,6 +1,6 @@
 #!/bin/bash
 set -uo pipefail
-usage="usage: scripts/check/run_loops.sh [--dir <dir>] [--slots <dir>] [--load <load>] [--times <file>] <loop>...: runs each scripts/verify/<loop> (or <dir>/<loop>) as pre-pr.sh does, side by side in the pool scripts/check/loop_pool.py keeps for every pre-pr on the Mac, which runs six loops at most between them and starts none while the Mac's 1-minute load is over 28 (in <dir>, reading <load> as the load, for a test), longest first by the time each last took to pass (kept in <file>; for the loops in scripts/verify, in livepresenter-loops/times in this user's own temporary folder, and otherwise in the run's own folder), then each loop whose header has a \"# Runs alone:\" line with nothing beside it; a loop whose header has a \"# Serial: port <n>\" line holds a lock on that port Mac-wide while it runs, so no other loop naming the port, from this run or another, runs beside it; prints each loop's output whole as it ends, and exits 1 naming each loop that failed"
+usage="usage: scripts/check/run_loops.sh [--dir <dir>] [--slots <dir>] [--load <load>] [--times <file>] <loop>...: runs each scripts/verify/<loop> (or <dir>/<loop>) as pre-pr.sh does, side by side in the pool scripts/check/loop_pool.py keeps for every pre-pr on the Mac, which runs six loops at most between them and starts none while the Mac's 1-minute load is over 28 (in <dir>, reading <load> as the load, for a test), longest first by the time each last took to pass (kept in <file>; for the loops in scripts/verify, in livepresenter-loops/times in this user's own temporary folder, and otherwise in the run's own folder), then each loop whose header has a \"# Runs alone:\" line with no loop of any pre-pr on the Mac beside it; a loop whose header has a \"# Serial: port <n>\" line holds a lock on that port Mac-wide while it runs, so no other loop naming the port, from this run or another, runs beside it; prints each loop's output whole as it ends, and exits 1 naming each loop that failed"
 # The folders and the load are flags, never the environment, so nothing a shell exports can hand pre-pr.sh
 # stand-in loops in place of the real ones, or a pool of its own.
 dir=scripts/verify slots="" load="" times=""
@@ -33,6 +33,9 @@ logs="$(mktemp -d "${TMPDIR:-/tmp}/run-loops.XXXXXX")" || exit 2
 # file there that hangs, reorders or skips a run, or one a run writes through.
 state="$(getconf DARWIN_USER_TEMP_DIR)livepresenter-loops"
 mkdir -p -m 700 "$state" && [ -O "$state" ] && [ ! -L "$state" ] || { echo "pre-pr: $state isn't a folder of this user's own" >&2; exit 2; }
+# A loop holds one of the shared pool's slots, so a run it starts there would wait for another, while a loop that
+# runs alone keeps the next one free until it has them all: each would wait for the other, and so would every run on the Mac.
+[ -n "$slots" ] || [ -z "${LIVEPRESENTER_LOOP:-}" ] || { echo "pre-pr: a loop that runs loops gives them a pool of their own with --slots" >&2; exit 2; }
 [ -n "$slots" ] || slots="$state/slots"
 # Only the real loops' times are shared: made-up loops in a --dir keep theirs in this run's folder unless --times
 # names a file, so a test never hands pre-pr an order of its own.
@@ -86,10 +89,11 @@ export -f end_strays
 # so two hooks from two worktrees never race for the port; ports lock in ascending order so two loops can't deadlock.
 # Such a loop lets the next one start at once, so a run never stands waiting on another run's port.
 one() {
-  local loop="$1" started status group port locks mark
+  local loop="$1" started status group port locks mark alone=()
   [ ! -e "$logs/failed" ] || { touch "$logs/$loop.done"; return 0; }
   started=$SECONDS
   locks=()
+  ! grep -q '^# Runs alone:' "$dir/$loop" || alone=(--alone)
   ! grep -q '^# Serial: port' "$dir/$loop" || touch "$logs/$loop.go"
   for port in $(sed -nE 's/^# Serial: port ([0-9]+).*/\1/p' "$dir/$loop" | sort -nu); do locks+=(lockf -k "$state/port-$port.lock"); done
   echo "$$" > "$logs/$loop.one"
@@ -103,7 +107,7 @@ one() {
   # file size limit kills the writer.
   LIVEPRESENTER_LOOP="$mark" python3 -I -c 'import os, signal, sys; signal.signal(signal.SIGPIPE, signal.SIG_DFL); signal.signal(signal.SIGXFSZ, signal.SIG_DFL); os.setsid(); os.execvp(sys.argv[1], sys.argv[1:])' ${locks[@]+"${locks[@]}"} \
     python3 -I "$pool" --slots "$slots" --run "$run" --tell 3 ${load:+--load "$load"} --unless "$logs/failed" --ran "$logs/$loop.ran" \
-    --took "$logs/$loop.took" --go "$logs/$loop.go" -- "$dir/$loop" 3>&2 > "$logs/$loop.log" 2>&1 < /dev/null &
+    --took "$logs/$loop.took" --go "$logs/$loop.go" ${alone[@]+"${alone[@]}"} -- "$dir/$loop" 3>&2 > "$logs/$loop.log" 2>&1 < /dev/null &
   group=$!
   echo "$group" > "$logs/$loop.group"
   if wait "$group"; then status=passed; else status=failed; touch "$logs/failed" "$logs/$loop.failed"; fi

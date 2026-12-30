@@ -1,9 +1,12 @@
 <?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <!-- The engine loads Blackmagic's DeckLinkAPI.framework through the DeckLink shim, and the hardened
-     runtime's library validation refuses code another team signed. -->
+     runtime's library validation refuses code another team signed. The engine answers to macOS for
+     the cameras and sound inputs FFmpeg opens once the app that started it has quit. -->
 <plist version="1.0">
 <dict>
   <key>com.apple.security.cs.disable-library-validation</key><true/>
+  <key>com.apple.security.device.camera</key><true/>
+  <key>com.apple.security.device.audio-input</key><true/>
 </dict>
 </plist>

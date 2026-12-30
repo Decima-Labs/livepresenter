@@ -13,6 +13,11 @@ use std::time::Duration;
 
 use libloading::Library;
 
+#[cfg(target_os = "macos")]
+pub mod access;
+#[cfg(not(target_os = "macos"))]
+#[path = "access_elsewhere.rs"]
+pub mod access;
 mod host;
 pub mod ndi;
 #[cfg(target_os = "macos")]
@@ -656,12 +661,7 @@ impl Shim {
     }
 
     /// The profiles card `group` offers, exactly one of them active; empty when it has no choice.
-    /// Card `group`'s profiles, checked against the `outputs` the card has now.
-    pub fn profiles(
-        &mut self,
-        group: u64,
-        outputs: u32,
-    ) -> Result<Vec<CardProfile>, EnumerateError> {
+    pub fn profiles(&mut self, group: u64) -> Result<Vec<CardProfile>, EnumerateError> {
         let total = self.count(Op::ProfileCount, group)?;
         let total = match u32::try_from(total) {
             Ok(total) if total <= MAX_PROFILES => total,
@@ -702,21 +702,6 @@ impl Shim {
                 card: group,
                 index: 0,
                 why: format!("{active} of its profiles are active, not one"),
-            });
-        }
-        if let Some((index, active)) = listed
-            .iter()
-            .zip(0..)
-            .find_map(|(listed, index)| listed.active.then_some((index, listed.profile)))
-            && active.outputs() != outputs
-        {
-            return Err(EnumerateError::MalformedProfile {
-                card: group,
-                index,
-                why: format!(
-                    "it is active with {} outputs, but the card has {outputs}",
-                    active.outputs()
-                ),
             });
         }
         Ok(listed)

@@ -9,7 +9,9 @@ use std::path::{Path, PathBuf};
 use crate::library::MEDIA_PAGES_MAX;
 
 /// The kinds of picture a folder's files may be, by extension.
-pub const PICTURE_EXTENSIONS: [&str; 7] = ["png", "jpg", "jpeg", "webp", "bmp", "tif", "tiff"];
+pub const PICTURE_EXTENSIONS: [&str; 9] = [
+    "png", "jpg", "jpeg", "heic", "heif", "webp", "bmp", "tif", "tiff",
+];
 /// The engine reads a zip of at most this many bytes.
 pub const PACKED_MAX_BYTES: u64 = 512 << 20;
 
@@ -17,7 +19,7 @@ pub const PACKED_MAX_BYTES: u64 = 512 << 20;
 pub enum FolderError {
     #[error("the folder couldn't be read: {0}")]
     Unreadable(#[from] io::Error),
-    #[error("the folder has no pictures (PNG, JPEG, WebP, BMP or TIFF)")]
+    #[error("the folder has no pictures (PNG, JPEG, HEIC, WebP, BMP or TIFF)")]
     Empty,
     #[error("the folder has more than {MEDIA_PAGES_MAX} pictures")]
     TooMany,
@@ -25,23 +27,36 @@ pub enum FolderError {
     TooLarge,
 }
 
-/// The pictures in `folder`, not its subfolders or hidden files, sorted as Finder sorts names,
-/// so 2.jpg comes before 10.jpg.
+/// What a folder holds for a presentation.
+#[derive(Debug)]
+pub struct Found {
+    /// Its pictures, not its subfolders' or hidden files, sorted as Finder sorts names, so 2.jpg
+    /// comes before 10.jpg.
+    pub pictures: Vec<PathBuf>,
+    /// How many other files it holds, which stay out.
+    pub left_out: usize,
+}
+
+/// The pictures in `folder`, and how many files beside them aren't one.
 ///
 /// # Errors
 /// The folder can't be read, or holds no pictures, too many or too many bytes of them.
-pub fn pictures(folder: &Path) -> Result<Vec<PathBuf>, FolderError> {
+pub fn pictures(folder: &Path) -> Result<Found, FolderError> {
     let mut found = Vec::new();
+    let mut left_out = 0;
     let mut total: u64 = 0;
     for entry in std::fs::read_dir(folder)? {
         let entry = entry?;
         let name = entry.file_name().to_string_lossy().into_owned();
-        let picture = !name.starts_with('.')
-            && name.rsplit_once('.').is_some_and(|(_, ext)| {
-                PICTURE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str())
-            });
         let meta = std::fs::metadata(entry.path())?;
-        if !picture || !meta.is_file() {
+        if name.starts_with('.') || !meta.is_file() {
+            continue;
+        }
+        let picture = name.rsplit_once('.').is_some_and(|(_, ext)| {
+            PICTURE_EXTENSIONS.contains(&ext.to_ascii_lowercase().as_str())
+        });
+        if !picture {
+            left_out += 1;
             continue;
         }
         total = total.saturating_add(meta.len());
@@ -58,7 +73,10 @@ pub fn pictures(folder: &Path) -> Result<Vec<PathBuf>, FolderError> {
         return Err(FolderError::TooLarge);
     }
     found.sort_by(|(a, _), (b, _)| natural(a, b));
-    Ok(found.into_iter().map(|(_, path)| path).collect())
+    Ok(Found {
+        pictures: found.into_iter().map(|(_, path)| path).collect(),
+        left_out,
+    })
 }
 
 /// Names compared as Finder does: runs of digits by their value, the rest without case.
