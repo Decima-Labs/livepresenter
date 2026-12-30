@@ -212,7 +212,7 @@ impl Server {
 }
 
 #[derive(Debug, Clone)]
-struct Shared {
+pub(super) struct Shared {
     proxy: EventLoopProxy<UserEvent>,
     tokens: Arc<Tokens>,
     arm: Arc<Mutex<Option<Arm>>>,
