@@ -454,6 +454,7 @@ enum LiveAction {
     TimelineSeek {
         position_ms: u64,
     },
+    /// Say whether the live song's timeline starts again when it ends; a free-running clock loops at the last cue, and an audio clock loops at the track's end
     TimelineLoop {
         #[arg(value_enum)]
         switch: Switch,

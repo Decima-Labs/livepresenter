@@ -353,7 +353,7 @@ const TIMELINE_LOOP: Operation = Operation {
     path: "/v1/live/timeline-loop",
     scope: Scope::LiveControl,
     cli: "live timeline-loop",
-    summary: "Say whether the live song's timeline starts again when it ends",
+    summary: "Say whether the live song's timeline starts again when it ends; a free-running clock loops at the last cue, and an audio clock loops at the track's end",
 };
 impl Kind {
     #[must_use]

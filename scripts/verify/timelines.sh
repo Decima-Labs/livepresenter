@@ -44,8 +44,8 @@ set_clock 2000; cli live timeline-seek 2000 > /dev/null 2>> "$log"; cli live tim
 wait_for "the loop to wrap" '[ "$(at | cut -d" " -f1)" = 0 ] && [ "$(at | cut -d" " -f2)" -lt 2000 ]' at
 [ "$(at | cut -d" " -f2)" -lt 2000 ] && ok "loop from slide 2 wraps the position to $(at | cut -d' ' -f2) ms" || fail "loop left $(at)"; cli live timeline-loop off > /dev/null 2>> "$log" || fail "loop off"
 cli live cue '{"kind":"song","song":"timed"}' > /dev/null 2>> "$log"; set_clock 0; cli live timeline-seek 0 > /dev/null 2>> "$log"; cli live timeline-play > /dev/null 2>> "$log"
-set_clock 2000; wait_for "the last cue" '[ "$(at | cut -d" " -f1)" = 2 ]' at; set_clock 2600; hold 0.2
-[ "$(at | cut -d" " -f1)" = 2 ] && ok "a tick past the last cue still shows that cue's slide" || fail "past the last cue: $(at)"
+set_clock 2600; wait_for "the jump past the last cue" '[ "$(at | cut -d" " -f1)" = 2 ]' at
+[ "$(at | cut -d" " -f1)" = 2 ] && [ "$(at | cut -d" " -f3)" = False ] && ok "a jump from below 2000 to 2600 shows slide 2 and stops" || fail "jump past the last cue: $(at)"
 cli live cue '{"kind":"song","song":"timed"}' > /dev/null 2>> "$log"; set_clock 0; cli live timeline-play > /dev/null 2>> "$log"; set_clock 1000; cli live timeline-seek 2000 > /dev/null 2>> "$log" || fail "seeking while cues fire"
 [ "$(at | cut -d" " -f1)" = 2 ] && ok "a seek while cues fire lands on slide 2" || fail "seek during cues left $(at)"; cli live timeline-pause > "$evidence/pause-a.out" 2>> "$log" < /dev/null & pause_pid=$!
 cli live timeline-seek 0 > "$evidence/seek-b.out" 2>> "$log" < /dev/null & seek_pid=$!; wait "$pause_pid"; pause_code=$?; wait "$seek_pid"; seek_code=$?
@@ -66,8 +66,21 @@ cli live timeline-play > /dev/null 2>> "$log" & play_pid=$!; cli live cue '{"kin
 cli live status > "$evidence/batch.json" 2>> "$log" < /dev/null
 python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); live=s.get("live",{}); sys.exit(0 if live.get("cue",{}).get("song")=="plain" else 1)' "$evidence/batch.json" && ok "a manual change during the batch stays up" || fail "the batch overrode the manual change: $(head -c 200 "$evidence/batch.json")"
 cli live cue '{"kind":"song","song":"many"}' > /dev/null 2>> "$log"; set_clock 0; cli live timeline-play > /dev/null 2>> "$log"
-cli live cue '{"kind":"song","song":"plain"}' > /dev/null 2>> "$log" || fail "moving to a song without a timeline"; cli live status > "$evidence/moved.json" 2>> "$log" < /dev/null
+cli live show "Typed words" > /dev/null 2>> "$log" || fail "moving to typed text"; cli live status > "$evidence/moved.json" 2>> "$log" < /dev/null
 python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); sys.exit(0 if not s.get("timeline") else 1)' "$evidence/moved.json" && ok "moving to a non-song timeline item stops the timeline" || fail "timeline kept running after the move"
+setup_to "$files/texted.json" printf '%s' '{"id":"texted","title":"Texted","sections":[{"id":"verse-1","text":"One"},{"id":"verse-2","text":"Two"}],"timeline":{"clock":{"kind":"free"},"cues":[{"at_ms":0,"slide":0},{"at_ms":500,"action":{"area":"live","type":"show_text","text":"Timeline text"}}]}}'
+cli song add "$files/texted.json" > /dev/null 2>> "$log" || fail "adding the texted song"; cli live cue '{"kind":"song","song":"texted"}' > /dev/null 2>> "$log"; set_clock 0; cli live timeline-play > /dev/null 2>> "$log"; set_clock 500
+wait_for "the timeline text" 'at | grep -q "Timeline text"' at; cli live timeline-seek 0 > /dev/null 2>> "$log" || fail "seeking back after the timeline text"
+[ "$(at | cut -d" " -f1)" = 0 ] && ok "seek back after the timeline's own text puts slide 0 up" || fail "seek after timeline text left $(at)"
+cli live cue '{"kind":"song","song":"texted"}' > /dev/null 2>> "$log"; set_clock 0; cli live timeline-seek 0 > /dev/null 2>> "$log"; cli live timeline-play > /dev/null 2>> "$log"; set_clock 200; wait_for "the clock before Next" '[ "$(at | cut -d" " -f2)" -ge 200 ]' at; held="$(at | cut -d" " -f2)"; cli live next > /dev/null 2>> "$log" || fail "pressing Next"
+[ "$(at | cut -d" " -f3)" = True ] && [ "$(at | cut -d" " -f2)" -ge "$held" ] && ok "Next leaves the timeline playing at $(at | cut -d' ' -f2) ms" || fail "Next stopped or rewound the timeline: $(at)"
+cli message add once Once Once > /dev/null 2>> "$log" || fail "adding the once message"
+setup_to "$files/acted.json" printf '%s' '{"id":"acted","title":"Acted","sections":[{"id":"verse-1","text":"One"},{"id":"verse-2","text":"Two"}],"timeline":{"clock":{"kind":"free"},"cues":[{"at_ms":0,"action":{"area":"live","type":"show_message","message":"once"}},{"at_ms":2000,"slide":1}]}}'
+cli song add "$files/acted.json" > /dev/null 2>> "$log" || fail "adding the acted song"; cli live cue '{"kind":"song","song":"acted"}' > /dev/null 2>> "$log"; set_clock 0; cli live timeline-play > /dev/null 2>> "$log"
+wait_for "the first action" 'cli live status | grep -q once' at; cli message clear > /dev/null 2>> "$log" || fail "clearing the message"
+setup_to "$files/acted-edit.json" printf '%s' '{"id":"acted","title":"Acted Edited","sections":[{"id":"verse-1","text":"One"},{"id":"verse-2","text":"Two"}],"timeline":{"clock":{"kind":"free"},"cues":[{"at_ms":0,"action":{"area":"live","type":"show_message","message":"once"}},{"at_ms":2000,"slide":1}]}}'
+cli song update "$files/acted-edit.json" > /dev/null 2>> "$log" || fail "editing the song after its action fired"; hold 0.2; cli live status > "$evidence/edited.json" 2>> "$log" < /dev/null
+python3 -I -c 'import json,sys; s=json.load(open(sys.argv[1])); sys.exit(0 if not s.get("message") else 1)' "$evidence/edited.json" && ok "editing a playing song does not fire an action that already fired" || fail "the edit fired the earlier action again: $(head -c 200 "$evidence/edited.json")"
 cli tokens new "Library laptop" --kind device --scope library:read --scope library:write > "$evidence/mint-writer.out" 2>&1 < /dev/null
 writer="$(python3 -I -c 'import json,sys; print(json.load(open(sys.argv[1]))["token"])' "$evidence/mint-writer.out")"
 setup_to "$files/action.json" printf '%s' '{"id":"actioned","title":"Actioned","sections":[{"id":"verse-1","text":"One"}],"timeline":{"clock":{"kind":"free"},"cues":[{"at_ms":0,"action":{"area":"live","type":"clear"}}]}}'
